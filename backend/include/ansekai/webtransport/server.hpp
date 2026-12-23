@@ -31,6 +31,10 @@ namespace ansekai::webtransport
         std::string key;
         bool rooms = true;                       // WebTransport for players
         const http::Router *peers = nullptr;     // Calls of members, they go to this router like ones over HTTP
+        std::size_t address_limit = 256;         // Connections one address has at once
+
+        // Is it the member of this name: it signed the secret only the two ends of this connection share. Before that nothing of a call is kept
+        std::function<bool(std::string_view name, std::string_view signature, std::string_view secret)> member = nullptr;
 
         // A file on a stream of its own in a session of the modules, its head then its bytes like the body of HTTP, it runs on the thread pool
         std::function<std::expected<std::shared_ptr<http::Exchange>, http::Response>(std::string_view head, const std::string &peer, bool secure, http::StreamContext context,

@@ -3,6 +3,8 @@
 #include "ansekai/http/request.hpp"
 #include "ansekai/http/response.hpp"
 
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -43,6 +45,40 @@ namespace ansekai::http
     {
         tsunagi::Loop &loop;
         core::ThreadPool &blocking;
+        std::shared_ptr<std::atomic<std::size_t>> jobs = nullptr; // Of the thread of the loop that didn't come back yet
+    };
+
+    // Held by a job that comes back to the loop with a post: the thread of the loop waits for all of them before it ends
+    class Returning
+    {
+    public:
+        explicit Returning(std::shared_ptr<std::atomic<std::size_t>> jobs) : jobs_(std::move(jobs))
+        {
+            count(1);
+        }
+
+        Returning(const Returning &other) : jobs_(other.jobs_)
+        {
+            count(1);
+        }
+
+        Returning &operator=(const Returning &) = delete;
+
+        ~Returning()
+        {
+            count(-1);
+        }
+
+    private:
+        void count(int change)
+        {
+            if (jobs_)
+            {
+                *jobs_ += static_cast<std::size_t>(change);
+            }
+        }
+
+        std::shared_ptr<std::atomic<std::size_t>> jobs_;
     };
 
     // Runs on the thread pool with the head of the request, a response means no and nothing of the body is read

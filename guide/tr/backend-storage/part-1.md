@@ -297,7 +297,7 @@ Inline ile attachment arasında karar verir. `;` sonrası parametreleri atar, k�
 #### `class Upload : Exchange` (özel)
 Bir yüklemenin gövdesini Kura'ya alır. Üyeler: context, `NewFile`, `Settings`, `metered_`, bir Kura `ObjectWriter`, `holding_` (Kura'nın callback'ine kadar canlı tutulan baytlar), `failure_` ve `Reservation`.
 - `write(bytes, done)`: oyun için bir `cpu::Scope` açar (CPU hesabı); zaten başarısızsa ya da writer başlayamıyorsa `done(false)`. Aksi halde baytları tutar ve yazar; hatada bir `write_failure` cevabı saklar.
-- `finish(answer)`: başarısızsa saklanan hatayla cevap verir. Değilse writer'ı bitirir; başarıda `commit`'i thread pool'a verir (`context_.blocking.submit`) ve cevabı loop'a geri gönderir. Pool meşgulse `busy_response` cevaplar (trash satırı sonra temizler).
+- `finish(answer)`: başarısızsa saklanan hatayla cevap verir. Değilse writer'ı bitirir; başarıda `commit`'i thread pool'a, `game:<oyun>` grubunun `files:<oyun>` şeridine verir, böylece biten yüklemeler oyunlarının payından gider; cevabı loop'a geri gönderir, iş bir `http::Returning` tutar. Pool meşgulse `busy_response` cevaplar (trash satırı sonra temizler).
 - `start()` (özel): Kura writer'ını content type ile tembel (lazy) olarak oluşturur; oluşturamazsa bir hata saklar.
 - `commit(size, etag)` (özel, thread pool): `commit_file`'ı try/catch içinde çağırır (istisna `NotFound` sayılır). `Done` durumunda: metered ise `usage::meter().add_files(game, 0, size)`; replace için 200, yeni dosya için 201 ile `{file}` cevaplar. Aksi halde yeni object'in trash satırını hemen vadesi gelmiş yapar (elinden gelenin en iyisi, best effort) ve 403 `storage_full`, 403 `too_many_files` ya da 404 `file_not_found` cevaplar.
 

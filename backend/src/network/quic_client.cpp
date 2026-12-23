@@ -98,6 +98,9 @@ namespace ansekai::network::quic
         std::thread thread;
         std::mutex mutex;
         std::deque<Call> outbox; // Under the mutex, the thread of the connection takes them
+        std::size_t outbox_bytes = 0;
+        Client::Hello make_hello;
+        std::string hello; // Made once the handshake is done, every call starts with it
         std::map<int64_t, Call> streams; // Only the thread touches these
         ngtcp2_conn *conn = nullptr;
         SSL *ssl = nullptr;
@@ -438,7 +441,31 @@ namespace
             ::send(state.fd, packet.data(), static_cast<std::size_t>(written), MSG_NOSIGNAL);
         }
 
-        return true;
+        // So many rounds end in the middle of a packet maybe: it has to go before anything else is asked of the connection
+        ngtcp2_pkt_info info{};
+        ngtcp2_ssize last = ngtcp2_conn_writev_stream(state.conn, &path, &info, packet.data(), packet.size(), nullptr, NGTCP2_WRITE_STREAM_FLAG_NONE, -1, nullptr, 0, now);
+
+        if (last > 0)
+        {
+            ::send(state.fd, packet.data(), static_cast<std::size_t>(last), MSG_NOSIGNAL);
+        }
+
+        return last >= 0;
+    }
+
+    // The secret only the two ends of this connection know, signed with the name of this server
+    bool say_hello(State &state)
+    {
+        std::array<unsigned char, ansekai::network::quic::kSecretSize> secret{};
+
+        if (SSL_export_keying_material(state.ssl, secret.data(), secret.size(), ansekai::network::quic::kSecretLabel.data(), ansekai::network::quic::kSecretLabel.size(), nullptr, 0, 0) != 1)
+        {
+            return false;
+        }
+
+        state.hello = state.make_hello ? state.make_hello(std::string_view(reinterpret_cast<const char *>(secret.data()), secret.size())) : "";
+
+        return !state.hello.empty();
     }
 
     void fail_all(State &state)
@@ -460,6 +487,7 @@ namespace
         }
 
         state.outbox.clear();
+        state.outbox_bytes = 0;
     }
 
     void run(const std::shared_ptr<State> &shared)
@@ -479,6 +507,11 @@ namespace
             // Calls that came wait for the handshake and for streams the other side allows
             if (state.ready)
             {
+                if (state.hello.empty() && !say_hello(state))
+                {
+                    break;
+                }
+
                 std::scoped_lock lock(state.mutex);
 
                 while (!state.outbox.empty())
@@ -490,7 +523,11 @@ namespace
                         break;
                     }
 
-                    state.streams.emplace(stream_id, std::move(state.outbox.front()));
+                    Call &next = state.outbox.front();
+
+                    state.outbox_bytes -= next.request.size();
+                    next.request.insert(0, state.hello);
+                    state.streams.emplace(stream_id, std::move(next));
                     state.outbox.pop_front();
                 }
             }
@@ -548,8 +585,9 @@ namespace
 /**
  * Constructor
  */
-Client::Client(std::string host, uint16_t port, bool verify) : state_(std::make_shared<State>())
+Client::Client(std::string host, uint16_t port, bool verify, Hello hello) : state_(std::make_shared<State>())
 {
+    state_->make_hello = std::move(hello);
     state_->host = std::move(host);
     state_->port = port;
     state_->verify = verify;
@@ -587,7 +625,7 @@ std::optional<std::string> Client::call(std::string request, std::chrono::millis
     {
         std::scoped_lock lock(state_->mutex);
 
-        if (!state_->alive)
+        if (!state_->alive || state_->outbox_bytes + request.size() > kMaxWaiting)
         {
             return std::nullopt;
         }
@@ -596,6 +634,7 @@ std::optional<std::string> Client::call(std::string request, std::chrono::millis
 
         call.promise = promise;
         call.request = std::move(request);
+        state_->outbox_bytes += call.request.size();
         state_->outbox.push_back(std::move(call));
     }
 

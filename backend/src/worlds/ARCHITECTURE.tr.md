@@ -34,7 +34,7 @@ Dışa aktarıcı --POST /api/worlds/ticket--> main: upload_ticket()
          <-- {url, ticket, maxSize} (url boş = bu sunucu home)
 Dışa aktarıcı --POST <home>/api/worlds/upload?name&engine, X-Ansekai-Ticket--> open_upload()
    bilet, name, engine, boyut, <=4 yükleme ve oyunun tek yüklemesi denetimi  -> Upload (baytları toplar)
-   Upload::finish() -> blocking havuz (oyun id'sine göre sıralı) -> keep()
+   Upload::finish() -> blocking havuz (worlds:<oyun> şeridi, game:<oyun> grubu) -> keep()
    keep_upload(): oyun durdu mu? 423/403 -> saatte 120? 429 -> sha256 özeti
       yeni özet? -> storage::reserve: boş disk (507), oyun baytı <= 512 MB (413)
       parse -> build (400 invalid_world)
@@ -80,7 +80,7 @@ Tek migration: `150_worlds.sql`. `worlds` (oyun ve ad başına benzersiz, engine
 ## 5. Thread'ler ve kilitler
 
 - JSON rotaları thread havuzunda `RouteMode::Blocking` olarak çalışır (veritabanı kullanırlar).
-- Yükleme: baytlar ağ döngüsüne gelir; `finish`, `keep()`'i oyun id'sine göre blocking havuza verir, yani bir oyunun yüklemeleri sırayla çalışır. Cevap döngüye geri gönderilir. Havuz reddederse meşgul cevabı döner.
+- Yükleme: baytlar ağ döngüsüne gelir; `finish`, `keep()`'i blocking havuza, `game:<oyun>` grubunun `worlds:<oyun>` şeridine verir; bir oyunun yüklemeleri tek sırada bekler ve oyununun thread payından gider. Cevap döngüye geri gönderilir. Havuz reddederse meşgul cevabı döner.
 - `keep_upload` ve `create_world`, 20 dünya limitini ve sürüm numaralarını doğru tutmak için oyun satırını kilitler (`FOR UPDATE`).
 - Şekil önbelleği: üç haritanın çevresinde tek mutex. Üretim kilidin dışında, aynı anda iki thread'de yapılır (`kBuildsAtOnce`, bir semaphore); bekleyenler paylaşılan future kullanır.
 - `Built` değişmezdir ve birçok oda thread'i aynı anda okur.

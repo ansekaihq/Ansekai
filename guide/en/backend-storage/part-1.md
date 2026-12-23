@@ -297,7 +297,7 @@ Builds `Content-Disposition`: `inline` or `attachment`, an ASCII `filename` (non
 #### `class Upload : Exchange` (private)
 Takes the body of an upload into Kura. Members: context, `NewFile`, `Settings`, `metered_`, a Kura `ObjectWriter`, `holding_` (bytes kept alive until Kura's callback), `failure_`, and the `Reservation`.
 - `write(bytes, done)`: opens `cpu::Scope` for the game (CPU accounting); if already failed or the writer cannot start, `done(false)`. Otherwise keeps the bytes and writes; on error stores a `write_failure` response.
-- `finish(answer)`: if failed, answers with the stored failure. Else finishes the writer; on success it submits `commit` to the thread pool (`context_.blocking.submit`), and posts the answer back on the loop. If the pool is busy it answers `busy_response` (the trash row will clean up later).
+- `finish(answer)`: if failed, answers with the stored failure. Else finishes the writer; on success it submits `commit` to the thread pool in the lane `files:<game>` of the group `game:<game>`, so finished uploads take of the share of their game, and posts the answer back on the loop; the job holds an `http::Returning`. If the pool is busy it answers `busy_response` (the trash row will clean up later).
 - `start()` (private): lazily creates the Kura writer with the content type; stores a failure if it cannot.
 - `commit(size, etag)` (private, thread pool): calls `commit_file` in try/catch (an exception counts as `NotFound`). On `Done`: if metered, `usage::meter().add_files(game, 0, size)`; answers 200 for a replace or 201 for a new file with `{file}`. Otherwise sets the new object's trash row due now (best effort) and answers 403 `storage_full`, 403 `too_many_files`, or 404 `file_not_found`.
 

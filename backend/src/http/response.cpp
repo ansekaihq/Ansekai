@@ -1,5 +1,6 @@
 #include "ansekai/http/response.hpp"
 
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -82,7 +83,11 @@ std::string ansekai::http::response_head(const Response &response, bool keep_ali
 
     for (const auto &[name, value] : response.headers)
     {
-        head += std::format("{}: {}\r\n", name, value);
+        // A value may have come from a request, like the address a client is sent on to: a line break in it would start another header
+        std::string line = std::format("{}: {}", name, value);
+
+        std::ranges::replace_if(line, [](unsigned char letter) { return letter < 0x20 || letter == 0x7f; }, ' ');
+        head += line + "\r\n";
     }
 
     head += "\r\n";

@@ -10,11 +10,11 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-8 unit programs            e2e runner  <--------------+
+9 unit programs            e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
- billing_test,               |                  fuzz/machine.hpp, check.hpp
+ billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -108,7 +108,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a numbe
 - **Fakes run in daemon threads** (`ThreadingHTTPServer` or `ThreadingTCPServer` with `allow_reuse_address`). Shared lists are guarded: `mails` by `mails_lock` (the fake SMTP appends, tests poll with `mail_to`). The alerts `Receiver` and the fake Paddle keep their lists for the test to poll (`waited`, `wait_until`).
 - **`FaultProxy`** has one accept thread and one `pump` thread per connection pair, all under a `lock` that guards `mode` and `connections`. `set("down")` closes both sides of every pair under that lock.
 - **Child processes**: the main server, nodes (`start_node`), Node.js scripts, `psql`, `openssl`, `docker exec`. Nodes are tracked in `nodes` so `stop_nodes` can end them in `finally`.
-- **Unit tests with threads**: `realtime_test::test_hub_threads` (four threads, 2000 rounds each, on the `Hub`), `thread_pool_test` (`lanes_take_turns`, `lane_limit` use `std::promise`/`std::future` gates), `limits_test::a_flood_keeps_blocks` (a large flood on the `Limiter`). These are what ThreadSanitizer and AddressSanitizer watch.
+- **Unit tests with threads**: `realtime_test::test_hub_threads` (four threads, 2000 rounds each, on the `Hub`), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `group_limits`, `lane_threads` use `std::promise`/`std::future` gates), `limits_test::a_flood_keeps_blocks` (a large flood on the `Limiter`). These are what ThreadSanitizer and AddressSanitizer watch.
 - **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver, libuv and libcrypto, whose tables OpenSSL 3 reads without a lock (`tsan.supp`). `backend-ci.sh` sets `E2E_SLOWER=3` for them.
 
 ## 5. How it fails and recovers
@@ -125,7 +125,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a numbe
 The tests are the place where the boundaries of the product are checked, not a boundary themselves. What the tests trust and what they check:
 
 - **Trusted by the tests**: the local machine, PostgreSQL user `postgres` without a password (`ADMIN` args), a self-made one-day TLS certificate (`tls_context` has verification off), `ANSEKAI_INSECURE_NETWORK=true` (every test server speaks plain HTTP between members), the fake frontend secret `test-frontend-secret`.
-- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor and slow-client defences (`security.py`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail.
 
 ## 7. Performance limits
@@ -140,7 +140,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
@@ -417,7 +417,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_email_move_ends_sessions`: A second session of the account must stop working (401) after the email moves, while the session that did the move continues.
 - `test_hash_fairness`: Password hashing is expensive, so there is a pool for it. 96 threads flood `/api/players/login` with the key of a game `Flooded`.
 - `test_local_needs_secret`: The "local" flag of `/api/site` is true only for a connection with the right frontend secret.
-- `test_protocol_limits`: Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class records a `ConnectionTerminated`.
+- `test_protocol_limits`: 40 handshakes of one address all connect, some after a Retry; exactly 256 of 300 connections stay; a stranger with a wrong start of a call and a member of an older protocol get nothing on the port of members; silent sockets close.
 - `test_site_limits`: The panel names its visitor with `X-Ansekai-Client`. From one address, about thirty sign-in tries a minute are allowed (the 31st is 429; the first 25 are not); then `Retry-After` is above 60.
 - `test_account_limits`: Ten wrong passwords from one address for one account are 401, the eleventh is 429 with `too_many_logins` and `Retry-After` over 600.
 - `test_player_guesses`: A game without limits of its own counts the wrong passwords of its players: ten for one player and fifty for the game from one address, right ones are free.
@@ -425,6 +425,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_slow_clients`: A silent socket and a half-written request to `PORT` are closed by the server (checked with a 50 s timeout); a normal request still works.
 - `test_slow_body`: A head of 20 KB on `/mcp` gets 431. A head near its limit (15000 filler) followed by a 600,000 byte body sent 20 bytes at a time still arrives whole and gets a 4xx answer that is not 431 (the plugins save route).
 - `test_unread_answers`: 3000 pipelined `GET /api/site` requests are sent with no answer read. Other clients must still get `/api/hello` 200, and the flooding connection must be closed by the server within 6 s (when its unread answers pass the per-connection limit).
+- `test_slow_readers`: 400 clients ask for many pages and read nothing. `/api/hello` must answer 200 all the while: the ones that hold the most go.
+- `test_slow_downloads`: A file of 3 MB, read slowly to its end it comes whole, a client that takes nothing of it is let go.
+- `test_quiet_sockets`: A node with `ANSEKAI_SOCKET_QUIET=15`. A WebSocket that answers its pings stays open, one that doesn't is closed.
 - `test_code_race`: 40 wrong reset codes of one ticket are sent at the same moment (a `threading.Barrier`).
 - `test_reset_spam`: Six reset requests for one address are 202 each; the owner still gets a `sign_in_code` on login (202) and can sign in.
 - `test_known_device`: A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses a new address has three tries, the owner still gets in from its own, and the browser with the cookie has all of its tries.
@@ -561,6 +564,14 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules)
 
+### `link_test.cpp`
+
+- `messages_wait_for_their_turn`: Messages that come before their turn wait up to 32 ids ahead and 64 KB, come out in order, and go after 10 seconds without the missing one.
+- `answers_are_kept`: The last 64 answers and 128 KB stay, the newest one always does, also when its id is the smallest, and a session that is gone keeps nothing.
+- `the_table_is_shared`: 512 sessions of one address (an IPv6 /64 is one), 20000 of one game, and `remove_game` gives both back.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestslink_testcpp--sessions-of-tcp-and-udp-and-their-limits)
+
 ### `realtime_test.cpp`
 
 - `test_paths`: Proves `valid_path`: accepts `config/version` and `a.b:c-d_e/1` (letters, digits, `. : - _ /`).
@@ -583,7 +594,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `thread_pool_test.cpp`
 
 - `lanes_take_turns`: Pool with 1 thread and a queue of 16. The only thread is held busy by a first `flood` job that waits on a gate (a `shared_future`), after signalling that it started.
-- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` and a lane-less job still fit.
+- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` still fits, and jobs without a lane until the queue is full.
+- `group_limits`: Pool of 4 threads, a group may run 2 jobs and queue 8. Ten lanes of one group fill both, another group still runs at once.
+- `lane_threads`: Pool of 4 threads, a lane may run 2 jobs. Another lane of the same group still runs beside a flood of six.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendteststhread_pool_testcpp--fair-thread-pool-with-lanes)
 

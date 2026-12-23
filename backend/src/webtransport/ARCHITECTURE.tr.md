@@ -12,13 +12,13 @@ Dosyalar: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/
  UDP soketi (Tsunagi loop) -> take_datagram
         |
         +-- sürüm pazarlığı / bilinmeyen sürüm -> cevap
-        +-- bilinen CID -> read_packet(connection)
-        '-- bilinmeyen CID -> accept_connection (önce belki send_retry)
+        +-- bilinen CID, aynı adres -> read_packet(connection)
+        '-- bilinmeyen CID -> accept_connection (önce belki send_retry, sonra adresinin bir yeri)
                                |
                         ngtcp2 + OpenSSL nesneleri
                                |
    ngtcp2 callback'leri (quic_*) --> quic_recv_stream_data
-                               |      |-- ALPN ansekai-peer --> take_peer_data
+                               |      |-- ALPN ansekai-peer/2 -> take_peer_data (önce take_hello)
                                |      '-- ALPN h3 ----------> open_h3 + take_stream_data
                                |             |-- Http akışı -> nghttp3 (h3_* callback'leri)
                                |             |       '-> h3_end_headers -> oda oturumu
@@ -33,14 +33,14 @@ Dosyalar: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/
 ```
 
 Parçalar:
-- **Server / Server::State**: loop'un, UDP soketinin, TLS bağlamının, sırların, haritaların (`by_cid`, `connections`, `sessions`, `by_id`) ve bir thread havuzunun sahibi.
+- **Server / Server::State**: loop'un, UDP soketinin, TLS bağlamının, sırların, haritaların (`by_cid`, `connections`, `sessions`, `by_id`), bağlantıların yerlerinin (`core::Places`) ve bir thread havuzunun sahibi.
 - **Connection**: bir QUIC bağlantısı; ngtcp2, nghttp3 ve SSL nesneleri, akışları ve oturumları.
 - **Stream**: bir QUIC akışı; türü (`Unknown`, `Http`, `WebTransport`, `Ignored`, `Peer`) ilk baytlarından belirlenir.
 - **Session**: bir WebTransport oturumu. Oda oturumu (bileti `rooms::socket_accept` kontrol eder) ya da modül oturumu (oyun anahtarını `players::socket_accept` kontrol eder).
 - **Outgoing**: kendi akışlar için yer değiştirmeyen bayt tamponu.
 - **Callback'ler**: ngtcp2 için `quic_*`, nghttp3 için `h3_*`.
 - **Options::files**: dosya aktarımını açan fonksiyon (`storage::open_tunnel`).
-- **Options::peers**: üye çağrılarını alan bir `http::Router`.
+- **Options::peers**: üye çağrılarını alan bir `http::Router`. **Options::member** kimin yolladığını doğrular.
 
 Kim kullanır: `main.cpp` (oyuncular), `network::peers::serve_quic` (yalnız üyeler), `rooms.cpp` ve `players/routes.cpp` (`info()`).
 
@@ -57,7 +57,8 @@ Kim kullanır: `main.cpp` (oyuncular), `network::peers::serve_quic` (yalnız üy
    |<-- 200 + bitmeyen gövde -----|  Session kurulur, hub kanalı açılır, respond()
    |-- ilk çift yönlü akış (0x41 + oturum id) --> data_stream olur
    |-- paketler (durum/ping/sync datagram, diğerleri akışta çerçeveli)
-   |                             |-- rooms::session_message(game, channel, packet) -> cevap -> deliver
+   |                             |-- girdi, move, ack, pong: rooms::socket_quick, loop'ta gelen kutusuna
+   |                             |-- odanın bir çağrısı: kuyruk -> run_call -> havuz: rooms::session_message -> loop->post -> deliver
 ```
 
 ### 2.2 Bir modül çağrısı
@@ -83,14 +84,16 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 ### 2.4 Bir üye çağrısı
 
 ```
- üye --QUIC ALPN ansekai-peer--> take_peer_data (FIN gelene dek tüm akışı topla)
-   -> havuz: network::peers::answer_request(router, request, ip)
-   -> loop->post: cevabı + FIN'i aynı akışa ekle, flush
+ üye --QUIC ALPN ansekai-peer/2--> take_peer_data
+   -> take_hello: [boyut 1][ad][imza 128]; bağlantının ilkini options.member, dışa verilen TLS gizli değeri üzerinden doğrular
+   -> FIN gelene dek tüm akışı topla
+   -> havuz, member:<ad> şeridi: network::peers::answer_request(router, request, ip)
+   -> loop->post: cevabı + FIN'i aynı akışa ekle, pencereyi geri ver (answered), flush
 ```
 
 ### 2.5 Yük altında yeni bağlantı
 
-`accept_connection`, `kMaxConnections`'ta paketleri yok sayar; aynı anda `kRetryAbove` el sıkışmanın üstünde ya da tek adresten `kHandshakesPerAddress` el sıkışmada, hiçbir durum tutmadan önce bir Retry token'ı yollar (adrese ve `retry_secret`'e bağlı, `kRetryTimeout` yaşar).
+`accept_connection`, `kMaxConnections`'ta paketleri yok sayar; aynı anda `kRetryAbove` el sıkışmanın üstünde ya da tek adresten `kHandshakesPerAddress` el sıkışmada, hiçbir durum tutmadan önce bir Retry token'ı yollar (adrese ve `retry_secret`'e bağlı, `kRetryTimeout` yaşar). Sonra bağlantı, adresinin `address_limit` yerinden birini alır; yer yoksa paket yok sayılır.
 
 ## 3. Durum ve nerede durur
 
@@ -103,17 +106,19 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 ## 4. Thread'ler ve kilitler
 
 - **Loop thread'i** (`run()`'ı çağıran thread): her `Connection`, `Stream` ve `Session`'ın sahibi. io_uring bu thread'e aittir, o yüzden `Loop` `run()` içinde kurulur.
-- **Havuz** (8 thread, kuyruk 4096): yalnız veritabanı işi (`accept_modules`, `run_call`, `open_file`, `take_peer_data`). Sonuç `state.loop->post` ile döner ve bağlantı id ile yeniden aranır (`by_id`, `state.sessions`, `file_stream`). `Connection*` bir thread atlamasında asla saklanmaz.
+- **Havuz** (8 thread, kuyruk 4096, şerit başına 256, grup başına 1024 bekleyen iş ve 4 thread): veritabanını ya da bir odanın adımını bekleyen işler (`accept_modules`, `run_call`, `open_file`, `take_peer_data`). Her adres bir şerit, bir oyun ya da üye bir gruptur (`lane_of`); bir odanın oturumu odanın oyununa sayılır (`Session::counts_for`). Sonuç `state.loop->post` ile döner ve bağlantı id ile yeniden aranır (`by_id`, `state.sessions`, `file_stream`). `Connection*` bir thread atlamasında asla saklanmaz.
 - **Hub itme thread'leri**: kanal callback'leri loop'a postalar, sonra `deliver` çağırır.
 - **Kilitler**: yalnız `info_mutex` (`running_info` için). `stopped`, `stop()`'un her thread'den kurduğu atomik bayraktır.
 - **Geç serbest bırakma**: `drop` bağlantıyı hemen unutur ama nesnelerini postalanmış bir işte serbest bırakır, çünkü aynı turdaki bir callback işaretçiyi hâlâ tutuyor olabilir.
-- **Okuma callback'inde yazma yok**: örneğin `open_file` meşgul cevabını sonraki tura postalar.
+- **Okuma callback'inde yazma yok**: örneğin `open_file` meşgul cevabını sonraki tura postalar ve `connection.reading` kuruluyken `flush` hemen döner.
+- **Sıralar**: bir `flush` en çok `kMaxRounds` paket yazar, gerisi diğer bağlantıların arkasına postalanır.
 
 ## 5. Nasıl bozulur, nasıl toparlanır
 
-- **Sınırlar bağlantıyı kapatır** (`closing` kurulur, sonraki `flush` CONNECTION_CLOSE yollar ve düşürür): çok fazla kuyrukta çağrı, `kMaxRoomPacket` üstü paket, `kMaxStreamBuffer` üstü akış tamponu, `kMaxFileHead + 16` üstü dosya başı, bildirilenden fazla yükleme baytı, `kMaxPeerBuffer` üstü üye tamponu.
-- **Havuz dolu**: modül çağrısı düşer (istemci zaman aşımı görür); modül oturumu başlatma 503 döner; dosya açma meşgul döner; üye çağrısı `peers::busy_answer()` döner.
-- **İstisnalar**: `options.files` içindekiler yakalanır, loglanır, 500 `internal_error` olarak cevaplanır.
+- **Sınırlar bağlantıyı kapatır** (`closing` kurulur, sonraki `flush` CONNECTION_CLOSE yollar ve düşürür): çok fazla kuyrukta çağrı, `kMaxRoomPacket` üstü paket, `kMaxStreamBuffer` (onaylanmayanlarla birlikte `kMaxUnacked`) üstü akış tamponu, `kMaxFileHead + 16` üstü dosya başı, bildirilenden fazla yükleme baytı, `kMaxPeerBuffer` üstü üye tamponu, üye bilinmeden önce `kMaxStrangerBuffer`'dan fazlası ya da kötü bir selam.
+- **Toplamda çok bellek**: `let_heaviest_go` 2 sn'de bir bütün bağlantılar için tutulanı toplar; `kMaxHeld` (512 MB) üstünde, yarısı kalana kadar en çok tutanlar kapanır.
+- **Havuz, şerit ya da grup dolu**: modülün ya da odanın çağrısı düşer (istemci zaman aşımı görür); modül oturumu başlatma 503 döner; dosya açma meşgul döner; üye çağrısı `peers::busy_answer()` döner.
+- **İstisnalar**: `options.files` içindekiler yakalanır, loglanır, 500 `internal_error` olarak cevaplanır; oturum açılırken olan 503 döner, bir çağrıdaki yalnızca cevabını kaybettirir.
 - **Karşı taraf kapattı**: `read_packet` `draining` işaretler ve üç PTO sonra düşürür; ölümcül hatalar hemen düşürür.
 - **Boşta kalma**: QUIC idle zaman aşımı `kIdleTimeout` (30 sn); `run()` içindeki 2 saniyelik kontrol zamanlayıcısı, odası bitmiş ya da oyunu durmuş bağlantıları da kapatır (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagramlar tasarım gereği kayıplıdır**: kuyrukta `kMaxDatagrams` üstü olunca en eskisi atılır.
@@ -124,11 +129,11 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 ## 6. Güvenlik sınırları
 
 - **Güvenir**: ağdan gelen hiçbir şeye. TLS sertifika ve anahtar dosyaları operatörden gelir.
-- **Kontrol eder**: en az TLS 1.3; ALPN `h3` (yalnız `rooms` ise) ya da `ansekai-peer` (yalnız `peers` ayarlıysa) olmalı, yoksa ölümcül alarm. CONNECT; yöntem `CONNECT`, protokol `webtransport`, yol `kPath` ya da `kModulePath`, `options.rooms` doğru ve oturum sayısı `kMaxSessions` altında olmalı; yoksa 404.
+- **Kontrol eder**: en az TLS 1.3; ALPN `h3` (yalnız `rooms` ise) ya da `ansekai-peer/2` (yalnız `peers` ayarlıysa) olmalı, yoksa ölümcül alarm. CONNECT; yöntem `CONNECT`, protokol `webtransport`, yol `kPath` ya da `kModulePath`, `options.rooms` doğru ve oturum sayısı `kMaxSessions` altında olmalı; yoksa 404.
 - Oda biletini `rooms::socket_accept`, modül anahtarını `players::socket_accept` kontrol eder (ret durumunda 401/403/400). Modül çağrısı yolu sonra kapıyı uygulayan `players::socket_message`'dan geçer.
-- **Adres kanıtı**: istemci adresine bağlı Retry token'ları.
+- **Adres kanıtı**: istemci adresine bağlı Retry token'ları. Bir adresin (bir IPv6 /64'ü tek adrestir) aynı anda `address_limit` bağlantısı olur ve bir bağlantının paketleri yalnızca açıldığı adresten sayılır.
 - **Stateless reset**: `reset_secret`'ten türetilen token'lar.
-- **Üyeler**: üye çağrılarını `network::peers::answer_request` işler ve kimlik doğrulaması orada yapılır (bkz. `Options::certificate`; ayrıntılar `network/peers.cpp` içinde).
+- **Üyeler**: bir çağrı, üyesinin adı ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki imzayla başlar; `options.member` onu gossip'in bildiği anahtarla doğrular (`network/peers.cpp`). Başkası 64 KB'yi geçemez ve `kHelloTime`'dan (5 sn) uzun kalamaz. Çağrıların kendisi `network::peers::answer_request`'e gider.
 - **Sertifika özeti** yalnız sertifika kendinden imzalı, EC ve en çok 14 gün geçerliyse yayınlanır (tarayıcının özetle sabitlemeye kabul ettiği).
 - **Çerçeve sınırları**: istemciden okunan her boyut kullanılmadan önce kontrol edilir.
 
@@ -136,20 +141,22 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 
 | Sınır | Değer |
 |---|---|
-| Aynı anda bağlantı | `kMaxConnections` 20000 |
+| Aynı anda bağlantı | `kMaxConnections` 20000, bir adresin `address_limit` 256 |
 | Bağlantı başına oturum | `kMaxSessions` 4 |
 | Akış / bağlantı penceresi | 1 MiB / 4 MiB |
 | İstemcinin açabileceği akış | `kMaxStreams` 64 |
 | En büyük oyuncu paketi | 64 KiB |
 | Oda paketi için datagram sınırı | 1100 bayt (`kMaxDatagram`) |
 | Kuyrukta datagram | 256 |
-| Oturum başına kuyruktaki modül çağrısı | 256 çağrı ve 4 MiB |
-| Bağlantı başına üye çağrısı tamponu | 32 MiB |
-| Havuz | 8 thread, kuyruk 4096 |
+| Oturum başına kuyruktaki çağrı | 256 çağrı ve 4 MiB |
+| Bir akıştaki bayt, gönderilmemiş / onaylanmayanlarla | 1 MiB / 4 MiB |
+| Bağlantı başına üye çağrısı tamponu | 32 MiB, selamdan önce 64 KiB ve 5 sn; çalışan çağrılar 16 MiB'ı geçince pencere bekler |
+| Bütün bağlantıların belleği | 512 MiB, sonra 256 MiB'a inene kadar en ağırlar gider |
+| Havuz | 8 thread, kuyruk 4096; bir oyunun ya da üyenin 4 thread'i olur |
 | Loop | 1024 giriş, 2048 baytlık 1024 tampon |
 | `flush` | çağrı başına en çok 1024 tur, tur başına bir paket |
 
-Bir oturumun modül çağrıları sıralıdır; yavaş bir çağrı arkasındakileri geciktirir. Oda bileti kontrolü loop thread'inde çalışır, yavaşlarsa loop durur.
+Bir oturumun çağrıları sıralıdır, bir odanınkiler de; yavaş bir çağrı arkasındakileri geciktirir. Oda bileti kontrolü loop thread'inde çalışır, yavaşlarsa loop durur.
 
 ## 8. Nasıl test edilir
 
@@ -159,6 +166,7 @@ Bu modül için C++ birim test dosyası yok (`backend/tests/*_test.cpp` içinde 
 - `storage.py`: WebTransport akışında dosya baytları ve yol seçimi.
 - `connections.py`: `webtransport` içeren modül kipi listeleri.
 - `content.py`: `webtransport` içeren kip döngüsü.
+- `security.py`: `test_protocol_limits` (çok el sıkışmada Retry, bir adresten tam 256 bağlantı, üye portunda bir yabancı ve eski bir üye).
 - `webtransport_browser.cjs`: gerçek tarayıcı koşusu (`ANSEKAI_E2E_CHROMIUM` ve `playwright-core` ister).
 Test koşucusu: `backend/tests/e2e/__main__.py` (bkz. [../../tests/ARCHITECTURE.tr.md](../../tests/ARCHITECTURE.tr.md)).
 

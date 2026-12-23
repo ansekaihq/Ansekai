@@ -185,7 +185,7 @@ Adım adım:
 
 9. **Depolama ve önbellek.** `storage::open(path)` ve `cache::open(path, config.cache_memory)`. `config.storage_path` / `config.cache_path` boşsa varsayılanlar `<source dir>/storage` ve `<source dir>/cache` olur.
 
-10. **Oturumlar ve HTTP sunucusu.** `link::SessionTable sessions;` HTTP tarafı ile link sunucusu arasında paylaşılır. `http::Server server({...})` adres, port, TLS sertifikası ve anahtarı, TLS adresi (`config.link_address`) ve TLS portundan kurulur.
+10. **Oturumlar ve HTTP sunucusu.** `link::SessionTable sessions;` HTTP tarafı ile link sunucusu arasında paylaşılır. `http::Server server({...})` adres, port, `socket_quiet`, `address_limit`, TLS sertifikası ve anahtarı, TLS adresi (`config.link_address`) ve TLS portundan kurulur.
 
 11. **Rotalar.** `server.router()` üzerinde kaydedilir:
     - `GET /api/hello`, `{"message":"Hello from Ansekai"}` döndürür (basit bir sağlık/merhaba rotası).
@@ -196,7 +196,7 @@ Adım adım:
     - Sonra `auth` (rotalar, dağıtım anahtarları (deploy keys), ikinci faktör), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (`sessions` alır), `data`, `realtime`, `storage`, `cache`, `content`, `usage`, `plugins`, `loops`, `rooms` (`sessions` alır), `worlds`.
     - Sıra yalnızca iki modülün aynı yolu sahiplenebileceği yerlerde önemlidir (belirsiz: yinelenenler için yönlendirici kuralları `http/` içindedir, burada okunmadı).
 
-12. **WebSocket geri çağrıları (callback).** `server.set_sockets({...})` yedi geri çağrı verir:
+12. **WebSocket geri çağrıları (callback).** `server.set_sockets({...})` dokuz geri çağrı verir:
     1. kabul (accept): sorgu boş olmayan bir `ticket` içeriyorsa `rooms::socket_accept` (soket bir odaya aittir), yoksa `players::socket_accept` (bir oyunun modülleri).
     2. mesaj: `game_id`, `rooms::kSocketPrefix` (`"room:"`) ile başlıyorsa `rooms::socket_message`, yoksa `players::socket_message`.
     3. kapandı: `rooms::socket_closed` veya `players::clients_stopped`.
@@ -204,11 +204,13 @@ Adım adım:
     5. hızlı kabul: `rooms::socket_accept_quick`.
     6. hızlı mesaj: oda soketleri için `rooms::socket_quick`, yoksa `std::nullopt`.
     7. ret: `rooms::socket_refusal(message, binary)`.
+    8. bir anahtarın oyunu: `players::game_of_key`; HTTP sunucusu işlerini bununla oyuna göre sıralar.
+    9. bir soketin sayıldığı oyun: `rooms::game_of_socket`; bir odanın mesajları oyununa sayılır.
     Yani `game_id` metni aynı zamanda bir işaret görevi görür: oda kodu önüne `"room:"` koyar.
 
-13. **Link sunucusu ve iş parçacıkları.** `link::Server link({address, tcp_port, udp_port}, sessions, callback)` oyun istemcileri için TCP/UDP sunucusudur. Geri çağrı yine `kSocketPrefix` ile ayrılır: odalar için `rooms::link_message`, modüller için `players::link_call`. `link_thread`, `link.run()` çalıştırır ve istisnada `link server failed` yazar.
+13. **Link sunucusu ve iş parçacıkları.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` oyun istemcileri için TCP/UDP sunucusudur. Geri çağrı yine `kSocketPrefix` ile ayrılır: odalar için `rooms::link_message`, modüller için `players::link_call`. `link_thread`, `link.run()` çalıştırır ve istisnada `link server failed` yazar.
 
-14. **WebTransport.** Yalnızca `config.tls_certificate` boş değilse ve `config.webtransport_port != 0` ise oluşturulur: tarayıcılardaki odalar için UDP üzerinde, TLS sertifikasını kullanan bir `webtransport::Server`; `config.link_address` adresine bağlanır ve `files` geri çağrısı `storage::open_tunnel` olur. Oluşturulamaması yalnızca günlüğe yazılır (`webtransport failed`), sunucu onsuz devam eder. `webtransport_thread`, varsa onu çalıştırır.
+14. **WebTransport.** Yalnızca `config.tls_certificate` boş değilse ve `config.webtransport_port != 0` ise oluşturulur: tarayıcılardaki odalar için UDP üzerinde, TLS sertifikasını kullanan bir `webtransport::Server`; `config.link_address` adresine bağlanır, bir adresten `config.address_limit` bağlantı alır ve `files` geri çağrısı `storage::open_tunnel` olur. Oluşturulamaması yalnızca günlüğe yazılır (`webtransport failed`), sunucu onsuz devam eder. `webtransport_thread`, varsa onu çalıştırır.
 
 15. **Eş (peer) iş parçacıkları.** `config.peer_port != 0` ise `peers_tcp`, `network::peers::serve_tcp(gossip_address, peer_port, router)` çalıştırır ve `peers_quic`, `serve_quic(... certificate, key, router)` çalıştırır. Diğer üyeler bu sunucuyu bu portlardan çağırır; HTTP onlar için de açık kalır. Hatalar günlüğe yazılır.
 
@@ -252,7 +254,7 @@ Adım adım:
 | yeniden deneme uykusu | 1100 ms | Bu denemeler arasındaki bekleme |
 | `kRoomsStopFor` | 20 sn | Durma sırasında odalara verilen süre (systemd 90 sn'ye izin verir) |
 | `WatchdogSec` (servis dosyası) | 60 | Süresinde watchdog mesajı gelmezse systemd yeniden başlatır |
-| kullanılan `config.*` | aşağıdaki listeye bakın | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (varsayılanları `core/config` içindedir, burada okunmadı) |
+| kullanılan `config.*` | aşağıdaki listeye bakın | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (varsayılanları `core/config` içindedir, burada okunmadı) |
 
 ## Isıran şeyler
 

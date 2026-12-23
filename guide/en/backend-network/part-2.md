@@ -296,6 +296,8 @@ There are three transports: `Http` (not handled here: `call()` returns empty at 
 
 TCP wire format. Hello from the caller: magic (`AKP2`), 1 byte name length, name, 8 bytes of time, 16-letter nonce, 64-letter X25519 public key (hex), 128-letter signature (hex). Welcome from the answerer: magic, nonce, 64-letter public key, 128-letter signature. Then frames: 4 bytes size (big-endian), then a sealed block holding a 4-byte call id and the request (or answer) bytes. The send and receive keys are made from the gossip key plus both nonces plus the X25519 shared secret, so someone who only has the gossip key can't read it, and a member can't pretend to be another member. The old format (`AKP1`: only an HMAC of the gossip key) is still in the code but is refused when `readable(1)` is false (today).
 
+On QUIC, TLS seals the bytes and every call starts with a hello of its own: 1 byte name length, name, 128-letter signature (hex). The signature is over the network, the name and a secret that only the two ends of this TLS connection can export, so it works on no other connection.
+
 #### Constants
 - `kMagic` = `"AKP1"`: old hello (gossip key only).
 - `kSignedMagic` = `"AKP2"`: signed hello with key exchange.
@@ -304,7 +306,7 @@ TCP wire format. Hello from the caller: magic (`AKP2`), 1 byte name length, name
 - `kHandshakeLife` = 60 seconds: how far the hello's time may differ from now.
 - `kConnectTimeout` = 3 seconds: connect and hello timeout.
 - `kRestAfterFailure` = 10 seconds: a member that failed is skipped (HTTP used) for this long.
-- `kServerThreads` = 8, `kServerQueue` = 4096: the pool that runs incoming calls.
+- `kServerThreads` = 8, `kServerQueue` = 4096: the pool that runs incoming calls. `kThreadsOfMember` = 6: threads one member has at once, and a quarter of the queue is for one member.
 - `kHelloLife` = 5 seconds: a connection that has not said hello is closed.
 - `kMaxStrangers` = 256: most connections that have not yet finished the hello; more are dropped at accept.
 
@@ -372,6 +374,12 @@ One global object with a mutex and three maps: TCP links, QUIC clients, and "res
 #### `tcp_link(member, host, port)` (private)
 Under the lock: if the member is resting, return null; if a live link exists, return it; else make a new `TcpLink` and put it in the map. Outside the lock it calls `open()` (a slow operation that must not hold the lock). If open fails, the member rests for 10 seconds and the link is removed. Two threads may open at once; both work, and the later one stays in the map.
 
+#### `signed_quic(network, name, secret)` (private)
+The text a member signs over QUIC: `peer-quic`, the network id, its name and the SHA-256 of the secret of the connection.
+
+#### `quic_hello(secret)` (private)
+Makes the start of the calls of this server: the size of its name, the name and `sign(member_private, signed_quic(...))`. Empty when it has no member key, no name or one above 255 bytes; the client then gives up and the calls go over HTTP. It is the `Hello` of every `quic::Client`.
+
 #### `quic_link(member, host, port)` (private)
 Same idea for QUIC, but it only creates the `quic::Client` object (it connects on its own). The client checks the certificate only if the member's URL starts with `https://`.
 
@@ -379,28 +387,28 @@ Same idea for QUIC, but it only creates the `quic::Client` object (it connects o
 Marks a member as resting for 10 seconds and drops its TCP and QUIC links.
 
 #### `struct Incoming` (private)
-One accepted TCP connection on the server side: the stream, the peer IP, the unparsed bytes `pending`, when it opened, whether the hello is done, the two keys and two counters.
+One accepted TCP connection on the server side: the stream, the peer IP, the name of the `member` once it said hello, the unparsed bytes `pending`, when it opened, whether the hello is done, the two keys and two counters.
 
 #### `struct TcpServer` (private)
-Holds the event loop, the router, a thread pool (8 threads, queue 4096) and a map of connections by id. Only the loop thread touches `connections`.
+Holds the event loop, the router, a thread pool (8 threads, queue 4096, at most 1024 waiting jobs and 6 threads for one member) and a map of connections by id. Only the loop thread touches `connections`.
 
 #### `send_frame(server, id, plain)` (private)
 Seals and writes one frame to a connection (on the loop thread). If the connection is gone it returns. If a buffer can't be allocated it erases the connection.
 
 #### `take_hello(server, id, connection)` (private)
-Parses the hello bytes collected so far. It waits for more bytes if incomplete (returns true). A false return means "close this connection". Rules: the signed magic is required unless `readable(1)`; a gossip key must exist; the time must be within 60 seconds; for the signed hello the caller's key must be known from gossip and its signature over `signed_hello` must verify and a key exchange must work. It answers with a signed welcome and derives the keys (note the directions are swapped on the server). For the old hello it requires that the member has no key (a member with a key may not use the weak hello) and a correct MAC. On success it removes the hello bytes from `pending`, sets `ready` and writes the welcome. The `id` parameter is unused.
+Parses the hello bytes collected so far. It waits for more bytes if incomplete (returns true). A false return means "close this connection". Rules: the signed magic is required unless `readable(1)`; a gossip key must exist; the time must be within 60 seconds; for the signed hello the caller's key must be known from gossip and its signature over `signed_hello` must verify and a key exchange must work. It answers with a signed welcome and derives the keys (note the directions are swapped on the server). For the old hello it requires that the member has no key (a member with a key may not use the weak hello) and a correct MAC. On success it removes the hello bytes from `pending`, keeps the name in `member`, sets `ready` and writes the welcome. The `id` parameter is unused.
 
 #### `take_frames(server, id, connection)` (private)
-Reads as many complete frames as `pending` holds. Too large a size returns false. Each frame is decrypted with the next receive counter; a failure to decrypt or a missing id returns false (close). The request then goes to the thread pool; the worker builds the answer with `run_request` and posts the sealed answer back to the loop thread with `loop.post`. If the pool is full, it sends `busy_response` at once and returns false if the connection vanished.
+Reads as many complete frames as `pending` holds. Too large a size returns false. Each frame is decrypted with the next receive counter; a failure to decrypt or a missing id returns false (close). The request then goes to the thread pool, in the lane of its member; the worker builds the answer with `answer_request` and posts the sealed answer back to the loop thread with `loop.post`. If the pool is full, it sends `busy_response` at once and returns false if the connection vanished.
 
 #### `answer_request(router, request, peer)` — public
-`encode_answer(run_request(...))`. The QUIC server in `webtransport/server.cpp` calls it for each stream.
+`encode_answer(run_request(...))`; an answer that doesn't fit `kMaxFrame` with the 64 bytes that go along (the number of the call and the tag) becomes 507 `answer_too_large`: the other side takes no more, a bigger frame would end the connection and every call on it. Called by `take_frames` and by the QUIC server in `webtransport/server.cpp`.
 
 #### `busy_answer()` — public
 The encoded `busy_response` (when the QUIC pool is full).
 
 #### `serve_quic(address, port, certificate, key, router)` — public
-Starts a `webtransport::Server` with `rooms = false` and `peers = &router` and runs it on the calling thread (blocks forever). Called from a thread in `main.cpp`.
+Starts a `webtransport::Server` with `rooms = false`, `peers = &router` and a `member` check, and runs it on the calling thread (blocks forever). `member` looks the key of the name up in gossip (`known_key`) and verifies the signature over `signed_quic`; a name without a known key is nobody. Called from a thread in `main.cpp`.
 
 #### `name_of(transport)` / `transport_from(name)` — public
 Convert between the enum and `"http"`, `"tcp"`, `"quic"`. `transport_from` returns empty for anything else; it is used to validate admin input and answers of the main.
@@ -437,6 +445,7 @@ Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling 
 | `kConnectTimeout` | 3 s | connect and hello wait |
 | `kRestAfterFailure` | 10 s | a failed member gets HTTP for this long |
 | `kServerThreads` / `kServerQueue` | 8 / 4096 | pool for incoming TCP calls |
+| `kThreadsOfMember` | 6 | threads one member has at once, with a quarter of the queue |
 | `kHelloLife` | 5 s | hello deadline |
 | `kMaxStrangers` | 256 | connections without hello |
 | default call timeout of `peers::call` | 15 s | when the caller gives none |

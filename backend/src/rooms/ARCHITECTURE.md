@@ -122,7 +122,7 @@ Threads:
 - The `Host`: one timer thread (`timer_`) decides which room is due; a `ThreadPool` of `kThreads` = 4 runs room steps (queue `kQueue` 4096, one lane per game or home may use a quarter); a room with rate 128 may get an own thread (`max_own_` = max(2, hardware threads)).
 - `remote_data`: a waiting pool of 8 threads (queue 1024) for reads and data calls that wait.
 - HTTP handlers of members and panel are `RouteMode::Blocking` (a worker thread, because they use `thread_connection()`).
-- The quick path `socket_quick` and `socket_accept_quick` run on the network thread and must stay cheap.
+- The quick path `socket_quick` and `socket_accept_quick` run on the network thread and must stay cheap. The messages that go to a thread pool count for the game of the room (`game_of_socket`).
 
 Locks (outer to inner):
 

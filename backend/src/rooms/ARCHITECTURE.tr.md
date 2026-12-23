@@ -122,7 +122,7 @@ Thread'ler:
 - `Host`: bir zamanlayıcı thread'i (`timer_`) hangi odanın sırası geldiğine karar verir; `kThreads` = 4 thread'lik bir `ThreadPool` oda adımlarını çalıştırır (kuyruk `kQueue` 4096, bir oyunun ya da home'un şeridi bunun dörtte birini kullanabilir); 128 hızındaki bir oda kendi thread'ini alabilir (`max_own_` = max(2, donanım thread sayısı)).
 - `remote_data`: bekleyen okumalar ve data çağrıları için 8 thread'lik bir bekleme havuzu (kuyruk 1024).
 - Üyelerin ve panelin HTTP handler'ları `RouteMode::Blocking`'dir (bir işçi thread'i; çünkü `thread_connection()` kullanırlar).
-- Hızlı yol `socket_quick` ve `socket_accept_quick` ağ thread'inde çalışır ve ucuz kalmalıdır.
+- Hızlı yol `socket_quick` ve `socket_accept_quick` ağ thread'inde çalışır ve ucuz kalmalıdır. Bir thread havuzuna giden mesajlar odanın oyununa sayılır (`game_of_socket`).
 
 Kilitler (dıştan içe):
 

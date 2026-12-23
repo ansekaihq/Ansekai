@@ -120,6 +120,9 @@ namespace ansekai::limits
         Policy few_;
     };
 
+    // Whom a count of one address belongs to: an IPv6 line has a whole /64
+    std::string source_of(std::string_view ip);
+
     // The line an address belongs to, wider than what one count covers: a provider gives an IPv6 customer up to a /48, 65536 networks that each count alone
     std::string line_of(std::string_view ip);
 } // namespace ansekai::limits

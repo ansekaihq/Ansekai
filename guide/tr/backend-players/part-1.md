@@ -105,7 +105,7 @@ Panelin oyuncu listesi için bir satır ve bir sayfa. Satırda `id`, `email` (mi
 `Done`, `EmailTaken`, `NotGuest` (oyuncunun zaten bir e-postası var). Misafir yükseltme fonksiyonlarının sonucu.
 
 #### Fonksiyon bildirimleri
-`find_access`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `reset_password`, `create_session`, `session_player`, `delete_session`. Her biri `players.cpp` başlığı altında anlatılır.
+`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `reset_password`, `create_session`, `session_player`, `delete_session`. Her biri `players.cpp` başlığı altında anlatılır.
 
 ### `backend/include/ansekai/players/routes.hpp` — diğer modüllerin çağırabileceği şeyler
 
@@ -266,7 +266,11 @@ Tüm fonksiyonlar bir `Database&` (bir bağlantı) alır. Çoğu tek bir SQL ifa
 - `kSecondsInDay`, `kExpiredLife` "30 days": bir oyuncunun süresi dolmuş oturumları, sonraki girişte bundan eskiyse silinir.
 - `kGuestBatch` 500: ifade başına silinen misafir sayısı.
 - `ANSEKAI_IDLE_GUEST(days)`: SQL koşulu: e-posta yok ve `last_seen_at`, `created_at` ile oyunun `guests_from` değerlerinden en yenisi `days` günden eski.
+- `kMaxCheckedKeys` 10000: `game_of_key`'in aynı anda bilebileceği anahtarlar.
 - `kAccessQuery`: bir `GameAccess` kuran büyük select. games, sahip kullanıcı, üç auth-method satırı (`email_password`, `guest`, `google`) ve `$2` için modül satırını birleştirir (join); `{}` WHERE ile değiştirilir. `stopped` için `games/games.hpp` içindeki `ANSEKAI_GAME_STOPPED("g","u")` kullanılır. (Çift süslü parantezler `std::format` içindir.)
+
+#### `checked_mutex`, `checked_keys` (özel)
+Bu sunucuda yakın zamanda bir oyun açmış anahtarlar, her biri oyununun id'siyle; bir `std::shared_mutex` arkasında.
 
 #### `player_from(row)` (özel)
 Satırdan `Player`'a; NULL e-posta misafir demektir.
@@ -278,7 +282,10 @@ Satırdan `Player`'a; NULL e-posta misafir demektir.
 Boş satırlar boş sonuç verir. Aksi halde `usage::cpu::charge(game_id)` çağırır ("oyununu bir anahtardan öğrenen iş, bundan sonra o oyun için sayılır"), struct'ı doldurur ve `browser_modes`, `sdks`, `google_clients` virgüllü listelerini `views::split` ile böler. Sınır durumu: boş bir liste tek bir boş string elemanı olur (C++ range'lerinde boş metni bölmek hiçbir şey vermez, bu yüzden (belirsiz: boş bir listenin sıfır mı bir mi eleman verdiği; önemliyse boş string üzerinde `std::views::split` kontrol edilmeli)).
 
 #### `find_access(database, api_key, module)`
-Anahtarla erişim (`g.api_key = $1`). Hiçbir oyunda bu anahtar yoksa boş döndürür. Çağıranlar: `access_of`, `socket_accept`.
+Anahtarla erişim (`g.api_key = $1`). Hiçbir oyunda bu anahtar yoksa boş döndürür. Sorgudan sonra anahtarı oyunuyla `checked_keys` içinde hatırlar, hiçbir şey açmadıysa unutur; `kMaxCheckedKeys` üstünde onun için başka bir anahtar çıkar. Çağıranlar: `access_of`, `socket_accept`.
+
+#### `game_of_key(api_key)`
+`find_access`'in burada yakın zamanda kontrol ettiği bir anahtarın oyunu, başkası için boş. Paylaşımlı bir kilit altında yalnızca belleği okur, bu yüzden bir ağ thread'i çağırabilir. HTTP sunucusu işlerini bununla sıraya koyar (`Sockets::game_of`); hiçbir kapıyı açmaz, her istek yine `find_access`'ten geçer.
 
 #### `find_access_by_id(database, game_id, module)`
 Aynısı oyun kimliğiyle. Bir oturum oyunu zaten bildiğinde kullanılır: `link_call`, plugins, storage, rooms, loops.
@@ -436,7 +443,7 @@ Gövdesiz aynısı; handler'a bearer token'ı verir. `logout` ve `me` tarafında
 `POST /api/link/session`. Gövdeden `module` okur (varsayılan `auth`). Modül bilinen bir modül veya plugin anahtarı olmalı ve yalnızca-HTTP olmamalıdır (yoksa 400 `invalid_module`). Erişim `own_road` ile, geçit boş transport ile (bağlantı kontrolünü atlar), sonra `link_session`.
 
 #### `link_session(config, sessions, request, access, session_game)` (herkese açık)
-İstek güvenli değilse 403 `tls_required` ile reddeder, `config.insecure_link` açık değilse (anahtarlar açık metin olarak yolculuk etmemelidir). Modülün `key_exchange` değeri `tls` değilse gövde hex olarak `publicKey` taşımalıdır; `link::encapsulate` (ML-KEM) çalıştırır ve başarısızlıkta beklenen `keyExchange` adıyla 400 `invalid_public_key` yanıtlar. Bir link oturumu oluşturur (`sessions.create`; null sonuç `busy_response` verir). Çağıranın IP'sini (`::ffff:` olmadan) `proven_ips` içine ekler. `sessionId`, `key`, `encryption`, `keyExchange`, `mode`, `tcpPort`, `udpPort` ve (ML-KEM ile) `ciphertext` içeren 201 yanıtlar; oturum anahtarı sonra `derive_key(secret, key)` ile değiştirilir. `session_game` bir oda anahtarı olabilir (`rooms.cpp` içinden bir soket anahtarıyla çağrılır).
+İstek güvenli değilse 403 `tls_required` ile reddeder, `config.insecure_link` açık değilse (anahtarlar açık metin olarak yolculuk etmemelidir). Modülün `key_exchange` değeri `tls` değilse gövde hex olarak `publicKey` taşımalıdır; `link::encapsulate` (ML-KEM) çalıştırır ve başarısızlıkta beklenen `keyExchange` adıyla 400 `invalid_public_key` yanıtlar. Bir link oturumu oluşturur (isteğin adresi ve bir oda oturumunun da sayıldığı `access` oyunuyla `sessions.create`; tablo ya da oyunun veya adresin payı doluysa gelen null sonuç `busy_response` verir). Çağıranın IP'sini (`::ffff:` olmadan) `proven_ips` içine ekler. `sessionId`, `key`, `encryption`, `keyExchange`, `mode`, `tcpPort`, `udpPort` ve (ML-KEM ile) `ciphertext` içeren 201 yanıtlar; oturum anahtarı sonra `derive_key(secret, key)` ile değiştirilir. `session_game` bir oda anahtarı olabilir (`rooms.cpp` içinden bir soket anahtarıyla çağrılır).
 
 #### `add_client_route(router, method, path, handler)`
 Bir `usage::cpu::Scope` ve `with_cors` ile sarılmış Blocking bir route kaydeder (oyun bilinmeden önceki süre de sayılır), artı bir `OPTIONS` preflight. data, realtime, storage, plugins, network ve rooms tarafından kullanılır.
@@ -467,6 +474,7 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 | Parola uzunluğu aralığı (en büyük değer girişte de kontrol edilir) |
+| `kMaxCheckedKeys` | 10000 | `game_of_key`'in aynı anda bildiği anahtarlar |
 | `kMaxGoogleTokenSize` | 4096 | Kabul edilen en uzun Google ID token metni |
 | `kGoogleAgainSeconds` | 120 | Kullanılmış bir Google token'ının yeniden gönderilebileceği süre |
 | `kGuessWindow`, `kGuessesFromOne`, `kGuessesFromAll`, `kGuessesFew` | 15 dk, 10, 50, 3 | Bir oyuncunun bir adresten, her yerden ve ondan sonra her adresten yanlış parolaları |

@@ -98,7 +98,7 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 ## 4. Thread'ler ve kilitler
 
 - Ağ loop'u: HTTP exchange'leri, `Upload::write`, `Upload::finish`, `Download::read`, yükleme ve indirmelerin Kura çağrıları.
-- Thread pool (`context_.blocking`): `Upload::commit` ve panel rotalarının (`RouteMode::Blocking`) bütün veritabanı işi. Thread'in kendi veritabanı bağlantısını (`db::thread_connection()`) kullanırlar.
+- Thread pool (`context_.blocking`): `Upload::commit` (`game:<oyun>` grubunda `files:<oyun>` şeridi) ve panel rotalarının (`RouteMode::Blocking`) bütün veritabanı işi. Thread'in kendi veritabanı bağlantısını (`db::thread_connection()`) kullanırlar.
 - `read_bytes`, `put_object`, `get_object`, `sweep` thread'in kendi loop'unu (`thread_loop()`) kullanır ve `wait_for` ile bekler. Ağ loop'unda çalışmamalıdır. `object_size` Kura `head`'i doğrudan çağırır.
 - `reserved_mutex` rezervasyon sayaçlarını korur. `has_room` dosya sistemine sorarken tutulur, bu yüzden kısa tut.
 - `Reservation`, `Upload` içinde `shared_ptr` ile tutulur; yıkıcı alanı mutex altında geri verir.

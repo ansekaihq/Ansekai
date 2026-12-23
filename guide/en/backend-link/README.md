@@ -61,8 +61,9 @@ The deeper design (parts, flows, locks, failures, tests) is in [ARCHITECTURE.md]
 - **Replay window**: a 64 counter sliding window (`Session::accept_counter`). A repeated counter is dropped.
 - **KEM**: key encapsulation. The client sends a public key, the server makes a secret only the client can open. `derive_key` mixes it with the TLS key, so breaking one of them is not enough.
 - **Message kinds**: 1 request, 2 response, 3 push, 4 probe, 5 probe back.
-- **Ordered session**: messages run in the order of their ids; early ones wait (at most 32).
-- **Stored answers**: the last 64 answers are kept so a resent request only repeats the answer.
+- **Ordered session**: messages run in the order of their ids; early ones wait (at most 32 ahead, 64 KB and 10 s).
+- **Stored answers**: the last 64 answers (128 KB) are kept so a resent request only repeats the answer.
+- **Shares**: a game, with the sessions of its rooms (`counts_for`), has a tenth of the session table and half of the pool's threads, an address 512 sessions and 256 TCP connections.
 - **Address proof**: an unproven UDP address may only receive 3 times what it sent, so the server cannot be used to flood someone else. A probe proves it.
 - **Push**: a message the server starts (id 0, no answer). Comes through a `realtime::Channel`.
 - **Handler**: the function (from `main.cpp`) that runs a message on the thread pool.

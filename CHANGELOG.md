@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Connections: one address has 256 connections at once on the ports of TLS, WebTransport and TCP, `ANSEKAI_ADDRESS_LIMIT` changes it. A WebSocket that says nothing gets a ping after 30 seconds and closes after 90 without an answer (`ANSEKAI_SOCKET_QUIET`), a client that reads nothing for 2 minutes, an upload that sends nothing for a minute and a connection whose last bytes nobody takes for 30 seconds close too.
+- Connections: when the clients of a thread read too slowly, the ones that hold the most go before the memory they share is full, and no longer the one that happened to write. A connection over TLS gives the memory of a big answer back.
+- Performance: slow requests of one game or one address have half of the threads at most, on HTTP, WebSocket, WebTransport and the link, and each address of a game stands in line by itself. A request counts to a game only with a key that was checked, anyone else counts by address.
+- WebTransport: calls of a room no longer hold up the connections of other players while the room is in its step, and a connection with a lot to send at once can't stop the server any more.
+- Link: messages that come before their turn wait in 64 KB for 10 seconds, a game has a tenth of the table of sessions and an address 512 of them, a session that never sends a packet goes after 30 seconds.
+- Network: a call over QUIC starts with the name and a signature of its member, a port that anyone reaches keeps nothing for a stranger. Servers from before this get HTTP from each other in place of QUIC until both are updated.
+- HTTP: a control character inside a line of a request is refused, and none leaves in a header.
 - Worlds: what the bodies of a file name together has a limit, 6 million vertices, 16.8 million samples of heightfields and 1 million points of convex shapes, also when many bodies name the same data. The shapes of a version take 256 MB at most, and so do the worlds of all open rooms of a game on one server. A version kept from before that is over one of these no longer opens a room, export a smaller one. A game uploads one file at a time and 120 in an hour, an upload keeps the room on the disk like a file does.
 - Projects: 50 plugins, loops and templates, 20 deploy keys, the open rooms and the running loops of a plan hold when many requests come at once too.
 - Storage: a game has 10,000 files, or one for every 16 KB of the cloud saves of its plan when that is more, and 10,000 empty folders; above it an upload gets `too_many_files`.

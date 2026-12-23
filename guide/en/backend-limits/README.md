@@ -34,14 +34,14 @@ game owner saves limits (games/routes.cpp -> games/modules.cpp: set_module_limit
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
+Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` and `webtransport/server.cpp` only ask `source_of`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
 
 ## Files
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public functions, `Limiter`, `Guesses`, `line_of` | [part-1](part-1.md#ansekaibackendincludeansekailimitslimitshpp--public-types-and-function-declarations) |
-| `backend/src/limits/limits.cpp` | constants, IP and network parsing, `parse_policy`, `address_allowed`, the counters (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `line_of` | [part-1](part-1.md#ansekaibackendsrclimitslimitscpp--the-implementation) |
+| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public functions, `Limiter`, `Guesses`, `source_of`, `line_of` | [part-1](part-1.md#ansekaibackendincludeansekailimitslimitshpp--public-types-and-function-declarations) |
+| `backend/src/limits/limits.cpp` | constants, IP and network parsing, `parse_policy`, `address_allowed`, the counters (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `source_of`, `line_of` | [part-1](part-1.md#ansekaibackendsrclimitslimitscpp--the-implementation) |
 | `backend/tests/limits_test.cpp` | 10 test functions | [ARCHITECTURE](../../../backend/src/limits/ARCHITECTURE.md#how-it-is-tested) |
 
 Other anchors in part-1: [constants and limits table](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it).
@@ -52,7 +52,7 @@ Other anchors in part-1: [constants and limits table](part-1.md#settings-constan
 - **Scope**: `SameIp` counts each address alone; `AnyIp` counts all addresses together.
 - **Sliding window**: two time buckets; the old bucket counts less as time passes.
 - **Block**: after a limit is hit, the key stays refused for `block_seconds`.
-- **IPv6 /64**: a `SameIp` rule counts all addresses of one /64 together.
+- **IPv6 /64**: a `SameIp` rule counts all addresses of one /64 together, and so does `source_of` for connections, sessions and lanes.
 - **Guesses**: wrong tries of an account. A try is taken before the check, a right one is given back. An address waits after its own wrong tries; once the account got many from everywhere, each address has only a few.
 - **Line**: what one customer of a provider may have, a /48 of IPv6 (`line_of`).
 - **Shards**: 16 separate tables, each with its own lock.

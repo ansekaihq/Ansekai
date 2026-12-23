@@ -90,7 +90,7 @@ ansekai.request("plugins.call", {"name": name, "params": params})
 HTTP üzerinde bu `POST /api/plugins/call`'dır (`PROTOCOL.md`). Sunucuda (`plugins/ARCHITECTURE.md`, 2.2):
 
 1. Gövdenin JSON olduğunu kontrol eder, oyunu bulur, `plugins` modülünün açık olduğuna ve ayarlarına bakar.
-2. `lane_of`: `X-Ansekai-Lane` başlığı bir **şerit** (lane) adlandırır; bu şerit bir oyunun çağrılarını sıralı ve sınırlı tutar (thread havuzu oyun başına bir kuyruk tutar).
+2. `lane_of`: `X-Ansekai-Lane` başlığı bir **şerit** (lane) adlandırır; bu şerit bir oyunun çağrılarını sıralı ve sınırlı tutar (thread havuzu bir oyunun her adresi için bir kuyruk tutar, bir oyunun thread'lerde bir payı vardır).
 3. `join`, `create`, `enter` ya da `rooms` adlı `rpc` işleyicisini bulur, oturumu kontrol eder.
 4. Derlenmiş **bytecode**'u bir önbellekten alır (ya da kaynağı derler) ve **taze bir Luau sandbox'ında**, **tek bir veritabanı transaction'ı** içinde çalıştırır. Kod iyi biterse transaction commit edilir. Başarısız olursa ya da limitleri aşarsa yazdığı her şey geri alınır (rollback), hiç çalışmamış gibi.
 5. Luau kodu bir oda açabilir ya da bir oyuncuyu içeri alabilir: `ansekai.rooms.*` `rooms::open` ve `rooms::add_player`'a gider (rooms rehberi: "plugins/vm.cpp (Luau ansekai.rooms.*) -> rooms::open, add_player, close, open_rooms"). Inkpop README'si bir odanın yalnızca `lobby` eklentisinin eklediği oyuncuları içeri aldığını söyler.

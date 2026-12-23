@@ -31,7 +31,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
 
 - `request`, `response`, `websocket` are pure: bytes in, values out, no threads, no state.
 - `router` holds the route list, the gate function and the forward function. It has no connection knowledge.
-- `stream` is only an interface (`Exchange`, `StreamContext`, `StreamOpen`). Feature modules implement it (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
+- `stream` is only an interface (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Feature modules implement it (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` owns everything stateful: the sockets, the timers, the pool, TLS and the connection records.
 
 ## 2. Main data flows
@@ -39,6 +39,7 @@ Turkish version: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading help, functio
 ### 2.1 An ordinary request
 
 ```
+accept: places_.take(address) -> none: the socket closes as it came; else watch_line, Connection
 client bytes
   -> on_recv (check closing, update heard, TLS feed, size check against kMaxPending)
   -> connection.pending
@@ -52,10 +53,10 @@ client bytes
                                     pool: re-parse, Router::handle, metrics, counters
                                     loop.post -> busy = false, respond, serve again
        otherwise (Inline)      -> Router::handle here, metrics, respond
-  -> respond: head + body (through TLS if any), shutdown if not keep-alive
+  -> respond: head + body (through TLS if any), finish_connection if not keep-alive
 ```
 
-`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors: `Busy` gives 503 `busy`; `db::DatabaseError` with `unavailable()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405.
+`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `db::DatabaseError` with `unavailable()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405.
 
 ### 2.2 A streaming upload or download
 
@@ -65,7 +66,7 @@ serve: parse_head says Stream route
      pool: re-parse head, gate, route.open(request, body_size, StreamContext)
      loop.post:
         refused (Response) -> send it; small body: drain it; huge body: close
-        accepted (Exchange) -> set write limits, on_drain = pull_answer
+        accepted (Exchange) -> limit_writes, on_drain = pull_answer
   pump_stream: pending -> exchange->write(piece <= kStreamPiece) ... until body_left == 0
   exchange->finish(answer) -> send_answer
         no length: normal respond
@@ -81,11 +82,12 @@ serve: wants_socket -> open_socket
    finish_socket: refusal -> HTTP answer + close
                   yes -> realtime::hub().channel(game_id, callback), send 101 + Sec-WebSocket-Accept
 serve_socket: read_frame loop
-   Close -> close_socket   Ping -> Pong   Pong -> ignore
+   Close -> close_socket   Ping -> Pong   Pong -> ignore (it counts as heard)
    data frames -> message (<= kMaxSocketMessage)
    whole message: sockets.quick on the loop, else run_socket_message on the pool
    pool full -> sockets.refuse (connection stays)
 server -> client: hub callback -> loop.post -> send_socket -> make_frame
+idle timer: nothing heard for a third of socket_quiet -> Ping; for socket_quiet -> close
 ```
 
 ### 2.4 A file socket (`GET /api/socket/file`)
@@ -99,6 +101,7 @@ First message is a text head (JSON), then binary frames carry the body. The answ
 | `Router` routes, gate, forward | memory in the `Server` | filled before `run()`, only read afterwards |
 | `Sockets` functions | memory in the `Server` | set before `run()` |
 | `frontend_secret` | file-level string in `server.cpp` | set once before `run()` |
+| `places_` (`core::Places`) | memory in the `Server`, shared by the workers | a place as long as its connection |
 | `Worker::connections` (id to `Connection`) | memory, one map per worker | until the connection is dropped |
 | `Connection::pending`, WebSocket `message`, `file_in` | memory | per connection, bounded (see section 7) |
 | `Exchange` objects | memory (`shared_ptr`) | one stream |
@@ -111,31 +114,36 @@ The module itself writes no database and no file. It reads the certificate files
 
 - `Server::run` starts one `std::jthread` per worker. Count: `options.workers`, or if 0, `hardware_concurrency()/2` clamped to 1..16 (the header comment says "one per physical core"; the code uses half of the hardware threads).
 - Each worker has its own `tsunagi::Loop` and its own listeners on the same ports (`PortMode::Shared`), so the kernel spreads accepts over workers. A connection never moves between workers.
-- The pool (`blocking_`, default 8 threads, queue 256, lane limit `max(queue/4, 1)`) runs `Blocking` routes, stream opens, WebSocket accepts and messages, and file-socket opens.
-- There are no mutexes in this module. Safety comes from the rule: a connection is touched only by its worker thread. The pool captures copies (`shared_ptr<std::string>` of the request bytes) and returns through `loop.post`. Only three atomics are shared (the counters).
+- The pool (`blocking_`, default 8 threads, queue 1024, 64 waiting jobs per lane, a quarter of the queue and half of the threads per group) runs `Blocking` routes, stream opens, WebSocket accepts and messages, and file-socket opens.
+- There are no mutexes in this module. Safety comes from the rule: a connection is touched only by its worker thread. The pool captures copies (`shared_ptr<std::string>` of the request bytes) and returns through `loop.post`. Only atomics are shared: the three counters, and `Worker::jobs`, which every job of `server.cpp` and of the exchanges (`StreamContext::jobs`) raises and lowers through `Returning`. A worker that ends waits until it is zero, so a job never comes back to a worker that is gone.
 - Shared resources used from several threads are guarded elsewhere: the route table is read-only after start, `realtime::hub()` and the pool have their own locking (in their modules).
-- Lanes: `lane_of` gives `key:<X-Ansekai-Key>` or `visitor:<address>`, so one flood waits behind itself.
+- Lanes: `lane_of` gives `game:<id>|<address>` in the group `game:<id>` when the key was checked lately (`sockets.game_of`) or the WebSocket is open (one of a room counts for the game of the room, `sockets.counts_for`), else `visitor:<address>` as lane and group. A flood waits behind itself, and one group never has more than half of the threads.
 
 ## 5. How it fails and recovers
 
 | Situation | What happens |
 |---|---|
-| Malformed request | 400 `bad_request`, connection closed |
+| Malformed request, or a control character inside a line of its head | 400 `bad_request`, connection closed |
 | Too big | 431 `bad_request`, closed |
 | Chunked body | 501 `bad_request`, closed |
-| Pool queue full | 503 `busy` with `Retry-After: 1` (`busy_response`), connection closed for new requests; for WebSocket messages `sockets.refuse` answers and the connection stays |
+| An address has all of its places, or the process no descriptor to spare | the new socket closes at once |
+| Pool queue, lane or group full | 503 `busy` with `Retry-After: 1` (`busy_response`), connection closed for new requests; for WebSocket messages `sockets.refuse` answers and the connection stays |
 | Handler throws `Busy` | 503 `busy` |
 | Database unavailable | 503 `database_unavailable` |
 | Other exception | log `METHOD PATH failed: what` to stderr, 500 `internal_error` |
+| More than `kHeldHigh` waits for the clients of a worker (`make_room`) | the ones that hold the most are dropped until `kHeldLow` is left |
 | Write memory full (`send_raw`) | connection dropped, log at most once per second |
 | Peer does not read (`!writable()`) | connection dropped |
 | TLS error | connection dropped |
-| Slow or idle peer | `idle` timer closes it (`kRequestTime`, `kIdleTime`, `kDrainTime`, `kUploadQuiet`) |
+| Slow or idle peer | `idle` timer closes it (`kRequestTime`, `kIdleTime`, `kDrainTime`, `kUploadQuiet`, `kReadQuiet`, `kCloseTime`) |
+| WebSocket that answers no ping | the `idle` timer closes it after `socket_quiet` |
+| Client that reads slowly | gets all of its answer: what it takes counts for `kCloseTime` and for the ping |
+| Client that lost its network | TCP keep-alive and `TCP_USER_TIMEOUT` (`watch_line`) |
 | Refused upload body | read to the bin up to `kMaxDiscard`, so proxies do not break; then close |
 | Exchange gives an empty or too large piece | connection erased |
 | Game deleted | `sockets.closed` is checked every `kSocketSweep`; its WebSockets close |
 | Bad certificate files | `Server` constructor throws (a startup failure) |
-| `std::system_error` starting a worker | logged |
+| `std::exception` in a worker | logged, that worker ends after its jobs came back |
 
 There is no restart logic inside the module. If the process hangs, the external watchdog in `core` (asking `/api/health`) lets systemd restart it. A non-`std::exception` throw from a handler is not caught by `Router::handle`.
 
@@ -145,11 +153,13 @@ What it trusts: nothing from the network by default. The one exception is `X-Ans
 
 What it checks:
 - size limits before reading bodies (`kMaxRequestSize`, `kMaxLargeRequestSize` only for POST on `kLargeRequestPaths`);
-- request line shape, header shape, `Content-Length` with `std::from_chars`, no `Transfer-Encoding`;
+- request line shape, header shape, no control character but a tab in either, `Content-Length` with `std::from_chars`, no `Transfer-Encoding`;
 - WebSocket: reserved bits, client masking, known opcodes, control frame size 125 and no fragmenting, message and frame size `kMaxSocketMessage`, no message inside a message, version 13;
-- stream bodies never exceed `body_left`.
+- stream bodies never exceed `body_left`;
+- connections of one address (`address_limit`, an IPv6 /64 is one address) and of all together (half of `core::descriptors_for_connections`);
+- extra headers of an answer: a control character becomes a space.
 
-What it does not check (the callers must): `X-Ansekai-Key` (only used for the lane name), header values for line breaks in `response_head`, user text in `error_response` codes, UTF-8 of decoded query values, who owns a route (the gate and handlers do that: `site::gate`, auth in the feature modules).
+What it does not check (the callers must): `X-Ansekai-Key` (only used to find the lane, and only when it was checked before), user text in `error_response` codes, UTF-8 of decoded query values, who owns a route (the gate and handlers do that: `site::gate`, auth in the feature modules).
 
 ## 7. Performance limits
 
@@ -157,17 +167,17 @@ What it does not check (the callers must): `X-Ansekai-Key` (only used for the la
 - `Router::find` is a linear scan, and `serve` may call it twice per request. Cost grows with the number of routes.
 - `Request::header` is a linear search.
 - Per connection memory: `kMaxPending` (2 x 640 KB) normal, `kMaxStreamPending` (16 MB) for streams and file sockets.
-- Streams move in pieces of at most `kStreamPiece` (1 MB), with pause/resume at 2 MB / 512 KB.
+- Streams move in pieces of at most `kStreamPiece` (1 MB), with pause/resume at 2 MB / 512 KB. Of a download at most 1 MB waits for its client before the next piece, and the downloads of a worker share 8 MB of that (`limit_writes`).
 - One worker blocks all its connections if an `Inline` handler waits.
-- A game or address flood is limited by lanes, not by the pool as a whole.
-- Write buffers come from a shared pool of the loop; running out drops the connection.
+- A game or address flood is limited by its lane and its group (waiting jobs and threads), the rest of the pool stays for the others.
+- Write buffers come from a shared pool of the loop; `make_room` keeps it from running out, and a write that still finds none drops the connection.
 - `kEntries` = 256 loop entries per worker.
 
 ## 8. How it is tested
 
 - `backend/tests/http_test.cpp`: `parses_a_whole_request`, `reads_the_body`, `waits_for_more_bytes`, `refuses_bad_requests`, `refuses_big_requests`, `reads_connection_close`, `router_finds_handlers_and_errors`, `writes_the_head`. Built by `ansekai_add_test(http_test ...)` in `backend/tests/CMakeLists.txt`.
 - Fuzzers: `backend/tests/fuzz/http_request_fuzz.cpp` (`parse_request` and helpers) and `backend/tests/fuzz/websocket_fuzz.cpp` (the `read_frame` loop).
-- End to end (real server): `test_http_stress` in `backend/tests/e2e/stress.py` (many clients on kept connections), `backend/tests/e2e/fuzz.py` (hostile HTTP and WebSocket bytes), and files that use WebSockets, streams and files such as `realtime.py`, `storage.py`, `rooms.py`, `network.py`, `sync.py`.
+- End to end (real server): `test_http_stress` in `backend/tests/e2e/stress.py` (many clients on kept connections), `backend/tests/e2e/fuzz.py` (hostile HTTP and WebSocket bytes), and files that use WebSockets, streams and files such as `realtime.py`, `storage.py`, `rooms.py`, `network.py`, `sync.py`. In `security.py`: `test_protocol_limits` (one address gets exactly its places), `test_slow_readers` (many clients that read nothing while others are answered), `test_slow_downloads` (a slow reader gets all of a file, one that takes nothing is let go) and `test_quiet_sockets` (pings, and a silent WebSocket closes).
 - `backend/tests/realtime_test.cpp` includes HTTP headers (unclear: how much of this module it exercises).
 - Not covered by a unit test (unclear): TLS paths, the idle timers, and `serve` itself; these only run in e2e.
 
@@ -175,9 +185,9 @@ What it does not check (the callers must): `X-Ansekai-Key` (only used for the la
 
 1. **Add a normal route.** In the feature module's `routes.cpp`: `server.router().add("POST", "/api/...", handler, RouteMode::Blocking)`. Use `Blocking` for database or hashing, `Inline` only for memory work. Return `error_response(status, "code")`. Nothing changes in `src/http`.
 2. **Allow a bigger body.** Add the prefix to `kLargeRequestPaths` in `request.hpp` and raise the array size. Keep the handler's own smaller check. Remember `kMaxPending` in `server.cpp` derives from `kMaxLargeRequestSize`.
-3. **Add a streaming route.** Derive from `Exchange` (`write` for a body, `finish`, `read` if the answer has a `length`) and register with `router.add_stream`. `open` runs on the pool; return a `Response` to refuse. Use `StreamContext` for slow work and return with `loop.post`.
+3. **Add a streaming route.** Derive from `Exchange` (`write` for a body, `finish`, `read` if the answer has a `length`) and register with `router.add_stream`. `open` runs on the pool; return a `Response` to refuse. Use `StreamContext` for slow work, let the job hold `Returning(context.jobs)` and return with `loop.post`.
 4. **Add a status text.** New `case` in `status_text` (`response.cpp`). Statuses not listed print "Unknown".
-5. **Change a limit or timeout.** Constants at the top of `server.cpp`, defaults in `ServerOptions`. Note `main.cpp` passes only address, port and TLS settings, so pool size, queue and workers use the defaults (unclear: whether config is meant to supply them later).
+5. **Change a limit or timeout.** Constants at the top of `server.cpp`, defaults in `ServerOptions`. Note `main.cpp` passes only address, port, TLS settings, `address_limit` and `socket_quiet`, so pool size, queue and workers use the defaults (unclear: whether config is meant to supply them later).
 6. **Change what WebSockets do.** Fill the `Sockets` functions in `main.cpp`. Edit `serve_socket` only to change framing rules.
-7. **Add an async path.** Copy the request bytes first, send work to the pool, return with `loop.post`, and check `worker.connections.contains(id)` before touching the connection.
+7. **Add an async path.** Copy the request bytes first, send work to the pool, return with `loop.post`, let the job capture a `Returning`, and check `worker.connections.contains(id)` before touching the connection.
 8. **After any change** run `http_test` and the fuzzers, and the e2e stress step.

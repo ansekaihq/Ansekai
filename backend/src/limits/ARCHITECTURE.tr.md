@@ -17,9 +17,9 @@ Ansekai bir oyun arka ucudur. Oyun sahipleri oyunları için "modül" (özellik)
  Guesses::give_back(account, ip, try) --> Limiter::give_back
 ```
 
-- Public başlık: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `line_of`).
+- Public başlık: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `source_of`, `line_of`).
 - Uygulama: `limits.cpp` (özel yardımcılar isimsiz namespace içinde).
-- Çağıranlar: `players/routes.cpp` (modül kapısı, e-posta kontrolü, oyuncuların yanlış şifreleri), `auth/routes.cpp` (`too_many_sign_ups`, yanlış şifreler `guesses` içinde), `auth/second_factor.cpp` (adminin yanlış kodları `admin_guesses` içinde), `site/site.cpp` (site limiti), `worlds/routes.cpp` (bir oyunun bir saatteki yüklemeleri), `games/routes.cpp` (kaydederken `parse_policy` ile doğrular). `games/modules.cpp` (`set_module_limits`) JSON metni `game_modules.limits` alanına yazar; `players/players.cpp` okur.
+- Çağıranlar: `players/routes.cpp` (modül kapısı, e-posta kontrolü, oyuncuların yanlış şifreleri), `auth/routes.cpp` (`too_many_sign_ups`, yanlış şifreler `guesses` içinde), `auth/second_factor.cpp` (adminin yanlış kodları `admin_guesses` içinde), `site/site.cpp` (site limiti), `worlds/routes.cpp` (bir oyunun bir saatteki yüklemeleri), `games/routes.cpp` (kaydederken `parse_policy` ile doğrular). `games/modules.cpp` (`set_module_limits`) JSON metni `game_modules.limits` alanına yazar; `players/players.cpp` okur. `core/places.cpp`, `http/server.cpp`, `link/server.cpp`, `link/sessions.cpp` ve `webtransport/server.cpp` bir bağlantının, oturumun ya da işin kime sayılacağını `source_of`'a sorar.
 
 ## Ana veri akışları
 

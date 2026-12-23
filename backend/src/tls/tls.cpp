@@ -18,6 +18,7 @@ using Session = ansekai::tls::Session;
  * Constants
  */
 constexpr std::size_t kChunkSize = 16 * 1024;
+constexpr std::size_t kKeptOutput = 64 * 1024; // Bytes the memory of an answer keeps for the next one
 
 // A client that knows the hybrid groups gets a key that a quantum computer can't open later
 constexpr const char *kGroups = "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1";
@@ -33,6 +34,9 @@ Context::Context(const std::string &certificate, const std::string &private_key)
     }
 
     SSL_CTX_set_min_proto_version(context_, TLS1_2_VERSION);
+
+    // A connection that waits holds no buffers of records
+    SSL_CTX_set_mode(context_, SSL_MODE_RELEASE_BUFFERS);
 
     // An OpenSSL without the hybrid groups keeps its own list, the log tells it instead of a quiet classical key
     if (SSL_CTX_set1_groups_list(context_, kGroups) != 1)
@@ -148,9 +152,21 @@ std::string Session::output()
 
         if (size <= 0)
         {
-            return bytes;
+            break;
         }
 
         bytes.append(chunk.data(), static_cast<std::size_t>(size));
     }
+
+    // The memory of a BIO only grows: after a big answer it gets a new one, a socket that stays open for hours doesn't keep the size of its biggest
+    if (bytes.size() > kKeptOutput)
+    {
+        if (BIO *fresh = BIO_new(BIO_s_mem()); fresh != nullptr)
+        {
+            SSL_set0_wbio(ssl_, fresh);
+            out_ = fresh;
+        }
+    }
+
+    return bytes;
 }

@@ -412,10 +412,13 @@ Network-thread fast path (no thread pool) for inputs, acks, pongs and moves. Ret
 When the server has no room to queue a message, answers `busy` (status 503) to a call that has an id (binary: a `kCall` packet gets a `kReply` with 503; text: any object with an `id`). Everything else gets an empty string.
 
 ##### `session_message(socket_game, channel, message)`
-WebTransport path: always binary, with `datagrams = true` (so `viewer.reliable = false`). Wrapped in `guarded`. Caller: `webtransport/server.cpp`.
+WebTransport path: always binary, with `datagrams = true` (so `viewer.reliable = false`). Wrapped in `guarded`. Caller: `run_call` in `webtransport/server.cpp`, on its thread pool; what `socket_quick` takes goes there first, on the loop thread.
 
 ##### `link_message(socket_game, channel, message)`
 TCP/UDP path. A first byte of 0x80 or more means the binary format; otherwise JSON shaped like a module call: `{"method": <type>, "params": {"data": ...}}` (the method is the type), and the reply is the `{status, body}` JSON. Wrapped in `guarded`.
+
+##### `game_of_socket(socket_game)`
+Takes the room out of `room:<room>:<player>` (`socket_target`) and returns the `game_id` of that room; an id that is no socket of a room comes back as it is, and a room that is gone gives its own id. The calls of all players of a room stand in line as the game of the room with it. Callers: `Sockets::counts_for` of the HTTP server (`main.cpp`) and the room sessions of `webtransport/server.cpp`.
 
 ##### `socket_closed(socket_game)`
 True when the socket must close: the room is gone or finished, or the player is kicked. (For a malformed `socket_game` it also returns true.) Caller: `main.cpp` and the WebTransport server, which poll it.

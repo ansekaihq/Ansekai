@@ -21,6 +21,7 @@ namespace ansekai::link
         std::string address = "127.0.0.1";
         uint16_t tcp_port = 4001;
         uint16_t udp_port = 4002;
+        std::size_t address_limit = 256; // TCP connections one address has at once
     };
 
     // The Self protocol over TCP and UDP, Tsunagi moves the bytes and everything above them lives here

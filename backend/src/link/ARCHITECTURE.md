@@ -14,7 +14,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
                                     v
                          +---------------------+        remove_game()  <- players/stopped.cpp
                          |    SessionTable     |<----------------------- rooms/rooms.cpp
-                         |  (mutex, 100000)    |        expire()       <- 30 s timer in Server::run
+                         |  (mutex, 200000)    |        expire()       <- 10 s timer in Server::run
                          +----------+----------+
                                     | find(id)  (per packet)
  TCP/UDP packets                    v
@@ -23,7 +23,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
                    | take_packet -> take_route -> take_message|
                    | send_message -> seal -> send_bytes       |
                    +----+------------------------------+------+
-                        | submit(lane = game_id)       ^ loop.post(answer)
+                        | submit({game|address, game}) ^ loop.post(answer)
                         v                              |
                    core::ThreadPool (8 threads) --> Handler (main.cpp lambda)
                                                      |- rooms::link_message
@@ -42,7 +42,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
 ```
 client --POST (publicKey optional)--> link_session
    encapsulate(alg, publicKey) -> {ciphertext, secret}
-   SessionTable::create(game, cipher, ordered) -> Session{id 16 random, key 32 random}
+   SessionTable::create(game, cipher, ordered, ip, counts_for) -> Session{id 16 random, key 32 random}, or none: table, game or address full
    key = derive_key(secret, key)         (HKDF-SHA256, salt = TLS key, info "ansekai link key")
    route marks the TLS source address as proven
 client <-- sessionId, key, ciphertext, ports
@@ -63,12 +63,12 @@ take_message:
    running?               -> ignore
    unordered              -> run
    ordered: id < next_id  -> ignore (old)
-            id > next_id or something running -> waiting (max 32)
+            id > next_id or something running -> wait (32 ahead, 64 KB, 10 s)
             else run
-run_message: running.insert(id); ThreadPool.submit(lane = game_id, Handler)
+run_message: running.insert(id); ThreadPool.submit(lane = counts_for|address, group = counts_for, Handler)
    (refused = forget; the client resends)
 loop.post -> finish_message: running.erase; next_id = id+1 (ordered);
-             send_message(kResponse); responses[id]=answer (max 64); run_waiting
+             send_message(kResponse); keep_answer (64, 128 KB); run_waiting
 ```
 
 ### 2.3 Push
@@ -93,7 +93,9 @@ TCP packet -> proven at once
 
 | State | Where | Lives until |
 |---|---|---|
-| `SessionTable::sessions_`, `of_game_` | memory, behind `mutex_` | removal, `expire` (5 min quiet), `remove_game`, process end |
+| `SessionTable::sessions_`, `of_game_`, `of_address_` | memory, behind `mutex_` | removal, `expire` (5 min quiet, or 30 s without a first packet), `remove_game`, process end |
+| `held_`, the bytes that wait or are kept for all sessions | one shared atomic | a session gives its part back when it goes |
+| `core::Places` of the TCP connections | memory of `Server::run` | a place as long as its connection |
 | `Session` fields (counters, `waiting`, `responses`, `running`, route, proof, `channel`) | memory, loop thread only | the session |
 | `State::connections` (TCP) | memory, loop thread only | close, sweep, process end |
 | cipher cache (`native` static array) | memory, static | process end |
@@ -107,38 +109,40 @@ No database, no files. All session state is lost on restart; clients open a new 
 - 8 pool threads run `Handler`. They must not touch `Session` or `connections`; they return the answer with `loop.post`.
 - The hub push callback may run on any thread. It only posts.
 - `remove_game` and `expire` run from other threads (HTTP side, timer) and only erase table entries. A session being used by the loop stays valid through its `shared_ptr`.
-- Pool limits: 8 threads, queue 256, 64 queued jobs per lane (game).
+- Pool limits: 8 threads, queue 1024, 64 queued jobs per lane (one address of a game), 256 queued jobs and 4 threads per group (game; a session of a room counts for the game of the room, `Session::counts_for`).
 
 ## 5. Failure and recovery
 
 | What goes wrong | What happens |
 |---|---|
 | bad tag, old counter, unknown session, bad version, short packet | dropped, no reply |
-| pool queue or lane full | message forgotten, client resends |
-| too many waiting messages (32) | dropped, client resends |
+| pool queue, lane or group full | message forgotten, client resends |
+| a message more than 32 ahead, or more than 64 KB that wait | dropped, client resends |
+| the message whose turn it is doesn't come for 10 s | the ones behind it are dropped, client resends |
+| an address has all of its TCP places | the new connection closes at once |
 | TCP peer does not read (`writable()` false) or buffer alloc fails | connection closed |
 | TCP frame over 16 KiB, or `pending` over 4 + 2*16 KiB | connection closed |
-| TCP connection silent: 30 s without a valid packet, or 5 min quiet | closed by the 10 s sweep |
+| TCP connection silent: 30 s without a first valid packet, 30 s after its session left it, or 5 min quiet | closed by the 10 s sweep |
 | `listen` or `bind` fails | `run` throws; `main.cpp` prints "link server failed"; the rest of the backend keeps running |
 | a cipher missing in OpenSSL | `native` throws for every cipher |
-| `Handler` throws | `ThreadPool` prints "a job failed"; no answer, id stays in `running`; on an ordered session later messages stall |
-| session table full | `create` returns null; the HTTPS route answers busy |
+| `Handler` throws | logged, the message gets an empty answer and the session goes on with the next one |
+| session table, or the share of the game or the address full | `create` returns null; the HTTPS route answers busy |
 | restart | all sessions gone |
 
 ## 6. Security boundaries
 
 Trusts: the HTTPS route (it creates sessions and sets the first proven address); OpenSSL.
 
-Checks on every packet: size, version, session id, AEAD tag over header and message, then the replay window (after the tag, so forged packets cannot burn counters). The nonce has a direction byte, so the two directions never share a nonce. No reply on failure, so scanners learn nothing. UDP amplification is bounded by the 3x rule and probes. Per-game limit 25000 of 100000 sessions. Key = HKDF(KEM secret, salt TLS key), so one broken part is not enough.
+Checks on every packet: size, version, session id, AEAD tag over header and message, then the replay window (after the tag, so forged packets cannot burn counters). The nonce has a direction byte, so the two directions never share a nonce. No reply on failure, so scanners learn nothing. UDP amplification is bounded by the 3x rule and probes. Shares of the table: 20000 of 200000 sessions for one game, 512 for one address (an IPv6 /64 is one). A session without a packet goes after 30 s. What sessions keep for later (messages before their turn, answers) is limited per session and to 256 MB for all. TCP connections: 256 per address. Key = HKDF(KEM secret, salt TLS key), so one broken part is not enough.
 
 The JSON content is checked by the `Handler`; callers pass a 32 byte key to `key_for`.
 
 ## 7. Performance limits
 
-- Sessions: 100000 total, 25000 per game.
+- Sessions: 200000 total, 20000 per game, 512 per address.
 - Loop: 1024 entries, 1024 receive buffers of 2048 bytes (a practical UDP packet limit). TCP packet max 16384.
-- Pool: 8 threads, queue 256, lane 64.
-- Per session: 32 waiting, 64 stored answers, 4 proven addresses, replay window 64.
+- Pool: 8 threads, queue 1024, lane 64, group 256 and 4 threads.
+- Per session: 32 waiting (64 KB), 64 stored answers (128 KB), 4 proven addresses, replay window 64.
 - Everything but handlers is on one thread, so it must stay fast. Cipher fetch is done once.
 
 ## 8. How it is tested
@@ -147,7 +151,7 @@ The JSON content is checked by the `Handler`; callers pass a 32 byte key to `key
 - `backend/tests/e2e/clients.py`: Python clients (`UdpLink`, `open_link`, `kem_link`, `udp_from`) that speak the protocol.
 - `backend/tests/e2e/security.py`: a link connection that sends nothing is closed.
 - `backend/tests/e2e/fuzz.py`: noise to the TCP and UDP link ports.
-- There is no C++ unit test for this module in `backend/tests` (checked by grep). (unclear: whether the SDK repos have their own tests.)
+- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `answers_are_kept`, `the_table_is_shared` (the limits of `Session` and `SessionTable`, without a network). (unclear: whether the SDK repos have their own tests.)
 
 ## 9. How to add or change
 

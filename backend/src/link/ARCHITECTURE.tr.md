@@ -14,7 +14,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
                                     v
                          +---------------------+        remove_game()  <- players/stopped.cpp
                          |    SessionTable     |<----------------------- rooms/rooms.cpp
-                         |  (mutex, 100000)    |        expire()       <- Server::run içindeki 30 sn zamanlayıcı
+                         |  (mutex, 200000)    |        expire()       <- Server::run içindeki 10 sn zamanlayıcı
                          +----------+----------+
                                     | find(id)  (her pakette)
  TCP/UDP paketleri                  v
@@ -23,7 +23,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
                    | take_packet -> take_route -> take_message|
                    | send_message -> seal -> send_bytes       |
                    +----+------------------------------+------+
-                        | submit(lane = game_id)       ^ loop.post(cevap)
+                        | submit({game|address, game}) ^ loop.post(cevap)
                         v                              |
                    core::ThreadPool (8 thread) --> Handler (main.cpp lambda'sı)
                                                      |- rooms::link_message
@@ -42,7 +42,7 @@ HTTPS ------>| players/routes.cpp  link_session              |
 ```
 istemci --POST (publicKey isteğe bağlı)--> link_session
    encapsulate(alg, publicKey) -> {ciphertext, secret}
-   SessionTable::create(game, cipher, ordered) -> Session{id 16 rastgele, key 32 rastgele}
+   SessionTable::create(game, cipher, ordered, ip, counts_for) -> Session{id 16 rastgele, key 32 rastgele} ya da yok: tablo, oyun veya adres dolu
    key = derive_key(secret, key)         (HKDF-SHA256, salt = TLS anahtarı, info "ansekai link key")
    route, TLS kaynak adresini kanıtlanmış işaretler
 istemci <-- sessionId, key, ciphertext, portlar
@@ -63,12 +63,12 @@ take_message:
    çalışıyor mu?              -> yok say
    sırasız                    -> çalıştır
    sıralı: id < next_id       -> yok say (eski)
-           id > next_id veya bir şey çalışıyor -> waiting (en fazla 32)
+           id > next_id veya bir şey çalışıyor -> wait (32 ilerisi, 64 KB, 10 sn)
            yoksa çalıştır
-run_message: running.insert(id); ThreadPool.submit(lane = game_id, Handler)
+run_message: running.insert(id); ThreadPool.submit(lane = counts_for|adres, grup = counts_for, Handler)
    (reddedilirse unut; istemci tekrar yollar)
 loop.post -> finish_message: running.erase; next_id = id+1 (sıralıysa);
-             send_message(kResponse); responses[id]=cevap (en fazla 64); run_waiting
+             send_message(kResponse); keep_answer (64, 128 KB); run_waiting
 ```
 
 ### 2.3 Push
@@ -93,7 +93,9 @@ TCP paketi -> hemen kanıtlanır
 
 | Durum | Nerede | Ne zamana kadar |
 |---|---|---|
-| `SessionTable::sessions_`, `of_game_` | bellek, `mutex_` arkasında | silinene, `expire` (5 dk sessizlik), `remove_game`, süreç sonuna kadar |
+| `SessionTable::sessions_`, `of_game_`, `of_address_` | bellek, `mutex_` arkasında | silinene, `expire` (5 dk sessizlik ya da 30 sn ilk paketsiz), `remove_game`, süreç sonuna kadar |
+| `held_`, bütün oturumlar için bekleyen ve saklanan bayt | tek bir paylaşılan atomic | oturum giderken payını geri verir |
+| TCP bağlantılarının `core::Places`'i | `Server::run` içinde bellek | bir yer, bağlantısı kadar yaşar |
 | `Session` alanları (sayaçlar, `waiting`, `responses`, `running`, route, kanıt, `channel`) | bellek, sadece loop thread'i | oturum bitene kadar |
 | `State::connections` (TCP) | bellek, sadece loop thread'i | kapanana, sweep'e, süreç sonuna kadar |
 | şifre önbelleği (`native` statik dizisi) | bellek, statik | süreç sonu |
@@ -107,38 +109,40 @@ Veritabanı yok, dosya yok. Yeniden başlatınca bütün oturum durumu kaybolur;
 - 8 havuz thread'i `Handler`'ı çalıştırır. `Session`'a ya da `connections`'a dokunmamalıdırlar; cevabı `loop.post` ile döndürürler.
 - Hub push callback'i herhangi bir thread'de çalışabilir. Sadece post eder.
 - `remove_game` ve `expire` başka thread'lerden (HTTP tarafı, zamanlayıcı) çalışır ve sadece tablo kayıtlarını siler. Loop'un kullandığı oturum `shared_ptr` sayesinde geçerli kalır.
-- Havuz sınırları: 8 thread, kuyruk 256, şerit (oyun) başına 64 bekleyen iş.
+- Havuz sınırları: 8 thread, kuyruk 1024, şerit (bir oyunun bir adresi) başına 64 bekleyen iş, grup (oyun; bir odanın oturumu odanın oyununa sayılır, `Session::counts_for`) başına 256 bekleyen iş ve 4 thread.
 
 ## 5. Nasıl bozulur ve nasıl toparlar
 
 | Ne ters gider | Ne olur |
 |---|---|
 | kötü etiket, eski sayaç, bilinmeyen oturum, kötü sürüm, kısa paket | atılır, cevap yok |
-| havuz kuyruğu ya da şerit dolu | mesaj unutulur, istemci tekrar yollar |
-| çok fazla bekleyen mesaj (32) | atılır, istemci tekrar yollar |
+| havuz kuyruğu, şerit ya da grup dolu | mesaj unutulur, istemci tekrar yollar |
+| 32'den fazla ilerideki bir mesaj ya da 64 KB'den fazla bekleyen | atılır, istemci tekrar yollar |
+| sırası gelen mesaj 10 sn gelmez | arkasındakiler bırakılır, istemci tekrar yollar |
+| bir adresin bütün TCP yerleri dolu | yeni bağlantı hemen kapanır |
 | TCP karşısı okumuyor (`writable()` false) ya da tampon alınamıyor | bağlantı kapatılır |
 | TCP çerçevesi 16 KiB'den büyük ya da `pending` 4 + 2*16 KiB'den büyük | bağlantı kapatılır |
-| TCP bağlantısı sessiz: 30 sn geçerli paket yok ya da 5 dk sessiz | 10 sn'lik sweep kapatır |
+| TCP bağlantısı sessiz: 30 sn ilk geçerli paket yok, oturumu 30 sn önce ayrılmış ya da 5 dk sessiz | 10 sn'lik sweep kapatır |
 | `listen` ya da `bind` başarısız | `run` fırlatır; `main.cpp` "link server failed" yazar; backend'in geri kalanı çalışır |
 | OpenSSL'de bir şifre yok | `native` her şifre için fırlatır |
-| `Handler` fırlatır | `ThreadPool` "a job failed" yazar; cevap yok, id `running`'de kalır; sıralı oturumda sonraki mesajlar takılır |
-| oturum tablosu dolu | `create` null döner; HTTPS route "meşgul" cevabı verir |
+| `Handler` fırlatır | loglanır, mesaj boş cevap alır ve oturum sıradakiyle devam eder |
+| oturum tablosu ya da oyunun veya adresin payı dolu | `create` null döner; HTTPS route "meşgul" cevabı verir |
 | yeniden başlatma | bütün oturumlar gider |
 
 ## 6. Güvenlik sınırları
 
 Güvendikleri: HTTPS route (oturumları o açar, ilk kanıtlanmış adresi o koyar); OpenSSL.
 
-Her pakette denetledikleri: boyut, sürüm, oturum id'si, başlık ve mesaj üstünden AEAD etiketi, sonra tekrar oynatma penceresi (etiketten sonra; sahte paketler sayaç tüketemesin diye). Nonce'ta yön baytı var, iki yön asla aynı nonce'u paylaşmaz. Hata olunca cevap yok, tarayıcılar bir şey öğrenmez. UDP büyütme saldırısı 3 kat kuralı ve probe'larla sınırlanır. Oyun başına 25000 / toplam 100000 oturum sınırı. Anahtar = HKDF(KEM gizlisi, salt TLS anahtarı); bir parçanın kırılması yetmez.
+Her pakette denetledikleri: boyut, sürüm, oturum id'si, başlık ve mesaj üstünden AEAD etiketi, sonra tekrar oynatma penceresi (etiketten sonra; sahte paketler sayaç tüketemesin diye). Nonce'ta yön baytı var, iki yön asla aynı nonce'u paylaşmaz. Hata olunca cevap yok, tarayıcılar bir şey öğrenmez. UDP büyütme saldırısı 3 kat kuralı ve probe'larla sınırlanır. Tablodaki paylar: 200000 oturumun 20000'i bir oyunun, 512'si bir adresin (bir IPv6 /64'ü tek adrestir). Paketi gelmeyen oturum 30 sn sonra gider. Oturumların sonrası için tuttuğu şeyler (sırasından önce gelen mesajlar, cevaplar) oturum başına ve hepsi için 256 MB ile sınırlıdır. TCP bağlantısı: adres başına 256. Anahtar = HKDF(KEM gizlisi, salt TLS anahtarı); bir parçanın kırılması yetmez.
 
 JSON içeriğini `Handler` denetler; çağıranlar `key_for` içine 32 bayt anahtar verir.
 
 ## 7. Performans sınırları
 
-- Oturum: toplam 100000, oyun başına 25000.
+- Oturum: toplam 200000, oyun başına 20000, adres başına 512.
 - Loop: 1024 giriş, her biri 2048 baytlık 1024 alma tamponu (pratik UDP paket sınırı). TCP paketi en çok 16384.
-- Havuz: 8 thread, kuyruk 256, şerit 64.
-- Oturum başına: 32 bekleyen, 64 saklı cevap, 4 kanıtlı adres, pencere 64.
+- Havuz: 8 thread, kuyruk 1024, şerit 64, grup 256 ve 4 thread.
+- Oturum başına: 32 bekleyen (64 KB), 64 saklı cevap (128 KB), 4 kanıtlı adres, pencere 64.
 - Handler'lar dışında her şey tek thread'de, bu yüzden hızlı kalmalı. Şifre getirme (fetch) bir kez yapılır.
 
 ## 8. Nasıl test edilir
@@ -147,7 +151,7 @@ JSON içeriğini `Handler` denetler; çağıranlar `key_for` içine 32 bayt anah
 - `backend/tests/e2e/clients.py`: protokolü konuşan Python istemcileri (`UdpLink`, `open_link`, `kem_link`, `udp_from`).
 - `backend/tests/e2e/security.py`: hiçbir şey yollamayan link bağlantısının kapatıldığı test.
 - `backend/tests/e2e/fuzz.py`: link'in TCP ve UDP portlarına gürültü.
-- `backend/tests` içinde bu modül için C++ birim testi yok (grep ile bakıldı). (unclear: SDK repolarının kendi testleri olup olmadığı.)
+- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `answers_are_kept`, `the_table_is_shared` (`Session` ve `SessionTable` sınırları, ağ olmadan). (unclear: SDK repolarının kendi testleri olup olmadığı.)
 
 ## 9. Nasıl eklenir ya da değiştirilir
 

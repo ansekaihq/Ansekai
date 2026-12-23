@@ -96,6 +96,7 @@ follow_hold(owner): sahibin tüm oyunları için tek SQL -> stop_clients ya da r
 |---|---|---|
 | players, player_sessions, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | veritabanı | oturum token'ı yalnızca SHA-256 özeti olarak; anahtarlar hex metin |
 | durdurulan oyunlar haritası | bellek (`stopped.cpp`) | yeniden başlatmada kaybolur; yalnızca `follow_hold` kurar (unclear: açılışta her sahip için çağrılıp çağrılmadığı) |
+| yakın zamanda kontrol edilen anahtarlar ve oyunları | bellek (`players.cpp`) | en çok 10000; `find_access` doldurur, hiçbir şey açmayan anahtarı unutur; `game_of_key` okur |
 | link `SessionTable` işaretçisi | bellek, atomik | `add_routes` bir kez ayarlar |
 | Google anahtar önbelleği | bellek (`google.cpp`) | süreç başına, yeniden çekilince değişir |
 | e-posta hız sınırlayıcı | bellek, `email_checks` içinde fonksiyon-static `Limiter` | oyun ve IP başına |
@@ -106,6 +107,7 @@ follow_hold(owner): sahibin tüm oyunları için tek SQL -> stop_clients ya da r
 
 - HTTP route'ları `Blocking` route'tur: işçi thread'lerde çalışır. Tüm SQL `db::thread_connection()` kullanır, thread başına bir bağlantı. Olay döngüsünde kullanılmaz.
 - `link_call`, link sunucusunun thread havuzunda (ve WebSocket/WebTransport handler'larında) çalışır; aynı kural.
+- `players.cpp`: `checked_mutex` (paylaşımlı) yakın zamanda kontrol edilen anahtarların haritasını korur; sorgudan sonra alınır, sorgu sürerken tutulmaz.
 - `stopped.cpp`: bir mutex haritayı korur; `remove_game` onun dışında çağrılır. Oturum tablosu işaretçisi atomiktir.
 - `google.cpp`: `keys_mutex` önbelleği ve URL'yi korur. `fetch_mutex` aynı anda tek thread'in çekmesini sağlar; diğerleri onda bekler, sonra tekrar bakar. `fetch_keys` (curl, en çok 10 sn) `keys_mutex` tutulurken asla çağrılmaz. Kilit sırası: önce `fetch_mutex`, sonra `keys_mutex`.
 - İki ilk `token_settings` çağrısı yarışabilir: `INSERT ... ON CONFLICT DO NOTHING`, sonra tekrar oku.
@@ -137,6 +139,7 @@ Kontrol edilenler:
 
 - `find_access` her HTTP isteğinde bir SQL sorgusudur. Link de her mesajda bir `find_access_by_id` yapar.
 - İmzalı token bir SQL araması (özet) tutar; yalnızca kötü imza bunu atlar.
+- `game_of_key` paylaşımlı bir kilit altında bellekte aramadır, ağ thread'i çağırabilir.
 - Google anahtar çekimi bir işçiyi en çok 10 sn bloklar ve `fetch_mutex` tutulur; diğer Google girişleri bekler.
 - `delete_idle_guests` ifade başına 500 siler.
 - `session_player` oyuncu başına günde en çok bir kez `last_seen_at` yazar.

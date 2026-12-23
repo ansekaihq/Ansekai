@@ -53,7 +53,7 @@ Step by step:
 
 A QUIC connection is an encrypted connection over UDP that can carry many independent "streams" at once. This file uses the `ngtcp2` library with OpenSSL for TLS. Each `Client` object owns one connection to one member and one worker thread. The thread does everything with the connection (sockets, timers, packets). Other threads only drop calls in a mailbox (`outbox`) and wake the thread through an eventfd. Each call gets its own stream, so a slow call does not hold back the others. When the other side goes quiet for 30 seconds or the handshake fails, the client marks itself dead, and the caller makes a new one for the next call.
 
-The ALPN name (the protocol label inside TLS) is `ansekai-peer`, declared as `kAlpn` in the header. The server side in `webtransport/server.cpp` compares the offered ALPN to `kAlpn` to know this is a peer and not a browser/h3 client.
+The ALPN name (the protocol label inside TLS) is `ansekai-peer/2`, declared as `kAlpn` in the header. The server side in `webtransport/server.cpp` compares the offered ALPN to `kAlpn` to know this is a peer and not a browser/h3 client.
 
 #### Constants (file top)
 
@@ -81,7 +81,7 @@ One request waiting for its answer. Fields: `promise` (a shared `std::promise<op
 
 #### `struct Client::State`
 
-All the data of one connection: `host`, `port`, `verify`, an atomic `alive` flag, the UDP socket `fd`, the eventfd `wake`, the worker `thread`, a `mutex` and the `outbox` deque (the only things other threads may touch, under the mutex), `streams` (map of stream id to `Call`, only the worker touches it), the ngtcp2 connection `conn`, the OpenSSL `ssl`, the crypto glue `crypto`, `ref` (the object ngtcp2 uses to find the connection from the SSL object), the local and remote addresses, and `ready` (set when the handshake is complete).
+All the data of one connection: `host`, `port`, `verify`, an atomic `alive` flag, the UDP socket `fd`, the eventfd `wake`, the worker `thread`, a `mutex` and the `outbox` deque (the only things other threads may touch, under the mutex) with `outbox_bytes`, the sum of its requests, `make_hello` (the function that signs) and `hello` (what it made for this connection), `streams` (map of stream id to `Call`, only the worker touches it), the ngtcp2 connection `conn`, the OpenSSL `ssl`, the crypto glue `crypto`, `ref` (the object ngtcp2 uses to find the connection from the SSL object), the local and remote addresses, and `ready` (set when the handshake is complete).
 
 The destructor frees the ngtcp2 connection, the SSL object (clearing its app data first), the crypto context and closes both file descriptors. The `State` is held by a `shared_ptr`, and the worker thread holds one too, so it outlives the `Client` if needed.
 
@@ -123,17 +123,21 @@ Prepares the whole client connection. It connects the socket, fills the callback
 
 #### `flush(state)`
 
-Writes everything that waits: handshake packets first, then request bytes. It loops up to 4096 rounds. In each round it picks the first stream that still has unwritten bytes and is not blocked, calls `ngtcp2_conn_writev_stream` (with the FIN flag so the stream ends after the request), and counts accepted bytes. `NGTCP2_ERR_WRITE_MORE` means "pack more into this packet", so it continues. `STREAM_DATA_BLOCKED` or `STREAM_SHUT_WR` marks the call blocked and continues. Another error returns false (the connection is broken). A write of 0 means nothing more to send now, return true. Otherwise the packet is sent with `send(..., MSG_NOSIGNAL)` (the result of `send` is ignored; UDP loss is handled by QUIC). Returns true.
+Writes everything that waits: handshake packets first, then request bytes. It loops up to 4096 rounds. In each round it picks the first stream that still has unwritten bytes and is not blocked, calls `ngtcp2_conn_writev_stream` (with the FIN flag so the stream ends after the request), and counts accepted bytes. `NGTCP2_ERR_WRITE_MORE` means "pack more into this packet", so it continues. `STREAM_DATA_BLOCKED` or `STREAM_SHUT_WR` marks the call blocked and continues. Another error returns false (the connection is broken). A write of 0 means nothing more to send now, return true. Otherwise the packet is sent with `send(..., MSG_NOSIGNAL)` (the result of `send` is ignored; UDP loss is handled by QUIC). When the rounds run out, a last `ngtcp2_conn_writev_stream` without a stream sends the packet that may be half full: ngtcp2 goes on writing into it until it leaves, and nothing else may be asked of the connection before that.
+
+#### `say_hello(state)`
+
+After the handshake, before the first call: exports the secret of this TLS connection (`SSL_export_keying_material` with `kSecretLabel`, `kSecretSize` bytes) and gives it to `make_hello`. The result is kept in `state.hello`. False when the secret can't be exported or this server can't sign; the connection ends then.
 
 #### `fail_all(state)`
 
-Sets `alive = false` and completes every waiting promise with nothing: the calls on streams first (worker-only data), then the `outbox` under the mutex. This is how every waiting caller learns the connection died.
+Sets `alive = false` and completes every waiting promise with nothing: the calls on streams first (worker-only data), then the `outbox` under the mutex, and sets `outbox_bytes` to 0. This is how every waiting caller learns the connection died.
 
 #### `run(shared)`
 
 The worker thread body. It calls `start` and the first `flush`; if either fails it calls `fail_all` and ends. Then the loop, while `alive`:
 
-1. If `ready`, under the mutex move calls from `outbox` to `streams`, each on a new bidirectional stream (`ngtcp2_conn_open_bidi_stream`). If the peer does not allow more streams yet, stop and try again next round.
+1. If `ready`, `say_hello` once; then under the mutex move calls from `outbox` to `streams`, each on a new bidirectional stream (`ngtcp2_conn_open_bidi_stream`) with `hello` in front of its request. If the peer does not allow more streams yet, stop and try again next round.
 2. `flush`. If it fails, leave the loop.
 3. Compute the wait time from `ngtcp2_conn_get_expiry` (at most 1000 ms) and `poll` the UDP socket and the wake eventfd.
 4. If woken, drain the eventfd counter.
@@ -142,9 +146,9 @@ The worker thread body. It calls `start` and the first `flush`; if either fails 
 
 At the end it always calls `fail_all`. The destructor of `Client` sets `alive = false` and writes to the eventfd, which wakes the `poll`.
 
-#### `Client::Client(host, port, verify)`
+#### `Client::Client(host, port, verify, hello)`
 
-Makes the state, makes the eventfd (non-blocking, close-on-exec) and starts the worker thread, which holds its own `shared_ptr` of the state. Called from `peers.cpp` `quic_link`. The connection starts at once in the background; the constructor does not wait for the handshake. (Unclear: the return of `eventfd` is not checked; if it fails, `wake` is -1.)
+Makes the state, keeps `hello` for the start of the calls, makes the eventfd (non-blocking, close-on-exec) and starts the worker thread, which holds its own `shared_ptr` of the state. Called from `peers.cpp` `quic_link`. The connection starts at once in the background; the constructor does not wait for the handshake. (Unclear: the return of `eventfd` is not checked; if it fails, `wake` is -1.)
 
 #### `Client::~Client()`
 
@@ -156,7 +160,7 @@ Returns the atomic `alive` flag. `peers.cpp` uses it to decide to make a new cli
 
 #### `Client::call(request, timeout)`
 
-The only way to send. Under the mutex it checks `alive` (returns nothing if dead) and puts a `Call` in the outbox, then writes to the eventfd and waits on the future for at most `timeout`. Returns the full answer bytes, or `std::nullopt` on timeout, dead connection, stream reset or an answer over 32 MiB. The request is sent with the end of stream, so it must be a whole request (the caller builds the bytes). Edge case: on timeout the call stays in the worker's lists until the stream ends or the connection dies; the promise is shared so nothing dangles.
+The only way to send. Under the mutex it checks `alive` and that no more than `kMaxWaiting` (64 MiB) would wait (returns nothing otherwise), and puts a `Call` in the outbox, then writes to the eventfd and waits on the future for at most `timeout`. Returns the full answer bytes, or `std::nullopt` on timeout, dead connection, stream reset or an answer over 32 MiB. The request is sent with the end of stream, so it must be a whole request (the caller builds the bytes). Edge case: on timeout the call stays in the worker's lists until the stream ends or the connection dies; the promise is shared so nothing dangles.
 
 ### `backend/src/network/releases.cpp` — the routes that give out the signed release and let the main order a take
 
@@ -182,7 +186,7 @@ Route `GET /api/network/release`. Checks the header with `network::is_network_ke
 
 #### `class Package` (a streamed file answer)
 
-Implements `http::Exchange` so a big file is sent in pieces without holding it in memory. The constructor opens the file. `finish(answer)` answers with content type `application/gzip` and the known length. `read(piece)` submits a job to the blocking thread pool that reads up to 256 KiB, then posts back to the event loop (`context_.loop.post`) to call `piece` with the bytes. If the pool does not accept the job, it calls `piece({})` (empty piece ends the connection). A file that ended early produces an empty piece, so the client sees a broken answer (its length does not match). It uses `enable_shared_from_this` so the job keeps the object alive.
+Implements `http::Exchange` so a big file is sent in pieces without holding it in memory. The constructor opens the file. `finish(answer)` answers with content type `application/gzip` and the known length. `read(piece)` submits a job to the blocking thread pool that reads up to 256 KiB, then posts back to the event loop (`context_.loop.post`) to call `piece` with the bytes. If the pool does not accept the job, it calls `piece({})` (empty piece ends the connection). A file that ended early produces an empty piece, so the client sees a broken answer (its length does not match). It uses `enable_shared_from_this` so the job keeps the object alive, and the job holds an `http::Returning`, so the thread of the loop waits for it. The job has no lane: it is of the server itself.
 
 #### `package(request, context, config)`
 
@@ -338,7 +342,10 @@ Moves the deadline sooner. Called by the admin routes in `network.cpp`. Returns 
 
 | Name | Value | Meaning |
 |---|---|---|
-| `kAlpn` | `ansekai-peer` | TLS label of the peer QUIC protocol |
+| `kAlpn` | `ansekai-peer/2` | TLS label of the peer QUIC protocol |
+| `kSecretLabel` / `kSecretSize` | `EXPORTER-ansekai-peer` / 32 | the secret of the connection a member signs |
+| `kSignatureSize` | 128 | the signature at the start of a call, hex |
+| `kMaxWaiting` | 64 MiB | calls that wait for the connection |
 | `kCidSize` | 18 | QUIC connection id length |
 | `kMaxPacket` | 1452 | max UDP payload and send buffer |
 | `kMaxAnswer` | 32 MiB | biggest answer a QUIC call accepts |
@@ -388,4 +395,4 @@ Files in the update folder: `request.json` (deadline, written by release.sh), `s
 2. **Change how many nodes go at once or the canary time**: the defaults live in the column defaults of `113_rollouts.sql` and in the `COALESCE(..., 5)` and `COALESCE(..., 30)` of `open_rollout`; limits are `kMaxWave` and `kMaxCanaryMinutes`. Admins can change them live with `action: "settings"`.
 3. **Add a new route to give out a file of a release**: in `releases.cpp` write a function that first checks `is_network_key`, validates any name strictly, then register it in `releases::add_routes` (`router.add` for small answers in Blocking mode, `add_stream` plus an `Exchange` like `Package` for big files).
 4. **Add a field to what the node reports while updating**: write it in `updating::refresh` into `status.json` (and read it in `release.sh`); to show it on the network, add it to `State` in `updating.hpp` and to gossip (`gossip.cpp` reads `updating::state()`).
-5. **Change QUIC limits (windows, idle time, max answer)**: edit the constants at the top of `quic_client.cpp`. Keep `kMaxPacket` at a size the network path allows, and remember the server side (`webtransport/server.cpp`) has its own limits for `ansekai-peer`.
+5. **Change QUIC limits (windows, idle time, max answer)**: edit the constants at the top of `quic_client.cpp`. Keep `kMaxPacket` at a size the network path allows, and remember the server side (`webtransport/server.cpp`) has its own limits for member calls.

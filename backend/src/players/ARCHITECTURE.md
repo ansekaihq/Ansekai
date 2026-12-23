@@ -96,6 +96,7 @@ follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume
 |---|---|---|
 | players, player_sessions, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | database | session token stored only as SHA-256 hash; keys as hex text |
 | stopped games map | memory (`stopped.cpp`) | lost on restart; rebuilt only by `follow_hold` (unclear: whether startup calls it for every owner) |
+| keys that were checked lately, with their game | memory (`players.cpp`) | at most 10000, `find_access` fills it and forgets keys that open nothing; `game_of_key` reads it |
 | pointer to link `SessionTable` | memory, atomic | set once by `add_routes` |
 | Google key cache | memory (`google.cpp`) | per process, replaced on refetch |
 | email rate limiter | memory, function-static `Limiter` in `email_checks` | per game and IP |
@@ -106,6 +107,7 @@ follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume
 
 - HTTP routes are `Blocking` routes: they run on worker threads. All SQL uses `db::thread_connection()`, one connection per thread. Do not use it on the event loop.
 - `link_call` runs on the link server thread pool (and on WebSocket/WebTransport handlers); same rule.
+- `players.cpp`: `checked_mutex` (shared) guards the map of keys that were checked lately; it is taken after the query, never while one runs.
 - `stopped.cpp`: one mutex guards the map; `remove_game` is called outside it. The session table pointer is atomic.
 - `google.cpp`: `keys_mutex` guards the cache and URL. `fetch_mutex` lets one thread fetch; others wait on it, then look again. `fetch_keys` (curl, up to 10 s) is never called with `keys_mutex` held. Lock order: `fetch_mutex` then `keys_mutex`.
 - Two first calls of `token_settings` can race: `INSERT ... ON CONFLICT DO NOTHING` then read again.
@@ -137,6 +139,7 @@ Checked:
 
 - `find_access` is one SQL query per HTTP request. The link also does one `find_access_by_id` per message.
 - A signed token costs one SQL lookup (hash); only a bad signature skips it.
+- `game_of_key` is a lookup in memory under a shared lock, the network thread may call it.
 - Google key fetch blocks one worker up to 10 s with `fetch_mutex` held; other Google logins wait.
 - `delete_idle_guests` deletes 500 per statement.
 - `session_player` writes `last_seen_at` at most once a day per player.

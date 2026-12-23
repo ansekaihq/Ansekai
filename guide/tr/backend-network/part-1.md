@@ -128,9 +128,9 @@ Her üyeye açık kalan tek bir bağlantı; çağrılar yan yana ilerler. Bir ç
 - `struct Answer` ve `using Headers = vector<pair<string,string>>`.
 - `call(member, method, target, headers, body, content_type, timeout = 15 s)`: ağın transport'u üzerinden gönderir. Boş, HTTP'nin alması gerektiği anlamına gelir. `target` sorgulu yoldur. `timeout` geçince yanıt yok sayılır. `homes::call_member` tarafından çağrılır.
 - `struct Counts { calls, fell_back, average_us }` ve `counts(transport)`: ağ sayfası için transport başına istatistikler. `fell_back` = transport çalışmadığı için HTTP üzerinden gitti.
-- `answer_request(router, request, peer)`: bir çağrının baytlarını çalıştırır ve yanıt baytlarını döndürür; QUIC sunucusu bunu her stream için kullanır. `busy_answer()`: sunucu çok meşgul olduğunda verilen yanıt.
+- `answer_request(router, request, peer)`: bir çağrının baytlarını çalıştırır ve yanıt baytlarını döndürür, 32 MiB'ın üstündeki bir yanıt yerine 507 `answer_too_large`; TCP ve QUIC sunucuları bunu her çağrı için kullanır. `busy_answer()`: sunucu çok meşgul olduğunda verilen yanıt.
 - `serve_tcp(address, port, router)`: TCP çağrılarını mevcut thread üzerinde alır; router sunucudan uzun yaşamalıdır.
-- `serve_quic(address, port, certificate, key, router)`: aynısı QUIC üzerinden. Bir sertifika gerekir, ancak üyeler birbirini o sertifikayla değil gossip anahtarıyla doğrular.
+- `serve_quic(address, port, certificate, key, router)`: aynısı QUIC üzerinden. Bir sertifika gerekir; çağıran üye kendini her çağrının başında, üye anahtarıyla attığı imzayla kanıtlar.
 
 ### `backend/include/ansekai/network/protocol.hpp` — format numaraları (uygulama: `protocol.cpp`, başka bir bölüm)
 
@@ -145,8 +145,11 @@ Sunucuların birbirine gönderdiği şeyler (gossip paketleri, çağrılar, tick
 - `of(request)`: bir çağrının kendisinin olduğunu söylediği format; başlık yoksa 1; okunamayan başlık metni 0 verir.
 
 ### `backend/include/ansekai/network/quic_client.hpp` — bir üyeye QUIC istemcisi (uygulama: `quic_client.cpp`, başka bir bölüm)
-- `kAlpn = "ansekai-peer"`: üye protokolünün ALPN adı.
-- `class Client`: bir üyeye QUIC bağlantısı, her çağrı kendi stream'inde olduğundan yavaş bir çağrı hiçbir şeyi geride tutmaz. Kendi thread'inde çalışır ve karşı taraf sustuğunda sona erer; bir sonraki çağrı yeni bir tane yapar. Constructor `Client(host, port, verify)`: `verify` sertifikayı HTTPS gibi kontrol eder (geliştirici makinesinde yoktur). Kopyalanamaz. `alive()` bağlantının hâlâ yaşayıp yaşamadığını söyler. `call(request_bytes, timeout)` isteği stream sonu ile gönderir ve yanıt baytlarını döndürür, zamanında gelmezse hiçbir şey döndürmez. `struct State` gizli paylaşılan durumdur (`shared_ptr` ile tutulur).
+- `kAlpn = "ansekai-peer/2"`: üye protokolünün ALPN adı. İmzalı çağrılardan önceki sunucular onu numarasız adlandırırdı; ikisi ortak bir protokol bulamaz ve HTTP kullanır.
+- `kSecretLabel` (`EXPORTER-ansekai-peer`), `kSecretSize` 32, `kSignatureSize` 128 (hex olarak Ed25519): bir çağrının başının yapıldığı şeyler. `webtransport/server.cpp` içindeki sunucu tarafı da aynılarını kullanır.
+- `kMaxWaiting` = 64 MiB: bağlantıyı bekleyebilecek çağrı baytları, sonrakiler HTTP'den gider.
+- `Client::Hello`: bağlantının iki ucunun paylaştığı gizli değerden her çağrının başını yapan fonksiyon; bu sunucu imzalayamıyorsa boş döner.
+- `class Client`: bir üyeye QUIC bağlantısı, her çağrı kendi stream'inde olduğundan yavaş bir çağrı hiçbir şeyi geride tutmaz. Kendi thread'inde çalışır ve karşı taraf sustuğunda sona erer; bir sonraki çağrı yeni bir tane yapar. Constructor `Client(host, port, verify, hello)`: `verify` sertifikayı HTTPS gibi kontrol eder (geliştirici makinesinde yoktur). Kopyalanamaz. `alive()` bağlantının hâlâ yaşayıp yaşamadığını söyler. `call(request_bytes, timeout)` isteği stream sonu ile gönderir ve yanıt baytlarını döndürür, zamanında gelmezse hiçbir şey döndürmez. `struct State` gizli paylaşılan durumdur (`shared_ptr` ile tutulur).
 
 ### `backend/include/ansekai/network/releases.hpp` — release route'ları (uygulama: `releases.cpp`)
 - `add_routes(router, config)`: bir üyeye bu sunucunun release'ini ve paketini veren route'lar, yalnızca ağ anahtarını bilen üyeye. Soran hiçbir şeye güvenmez: `release.sh` imzaları kendi root anahtarına göre kontrol eder.
@@ -391,7 +394,8 @@ Kaydeder: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games`
 | `kPendingGiveUp` | 2 minutes | bekleyen oyunun düşürülmeden önceki yaşı |
 | `kPurgeAfter` | 60 days | silinen oyun verisinin saklanma süresi |
 | `peers::call` default timeout | 15 s | üye çağrısı bekleme süresi |
-| `quic::kAlpn` | `ansekai-peer` | QUIC protokol adı |
+| `quic::kAlpn` | `ansekai-peer/2` | QUIC protokol adı |
+| `quic::kMaxWaiting` | 64 MiB | Tek bir QUIC bağlantısını bekleyen çağrılar |
 | header `X-Ansekai-Protocol` / `X-Ansekai-Ticket` / `X-Ansekai-Key` | | format, ticket, oyun API anahtarı |
 
 ## Dikkat edilmesi gerekenler

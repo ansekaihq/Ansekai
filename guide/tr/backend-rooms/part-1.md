@@ -228,6 +228,9 @@ Bir odanın WebSocket'i: upgrade, `join`'den gelen bir ticket gösterir. İkili 
 #### `socket_accept_quick`, `socket_quick`
 Ağ thread'inde hızlı yol: ticket bellekte denetlenir; girdiler, ack'ler ve pong'lar thread pool'a uğramadan odaya gider. Boş sonuç "pool gerekir" demektir (hello ya da bir çağrı); boş string cevap, geri hiçbir şey gitmeyeceği anlamına gelir.
 
+#### `game_of_socket`
+Bir soketin hangi oyuna sayıldığı: bir odanın soketi için odanın oyunu, modüllerinki için kendi oyunu.
+
 #### `socket_refusal`, `socket_closed`
 `socket_refusal`, sunucunun bir mesaj için yeri olmadığında bir "busy" (meşgul) cevabı üretir (çağrı için id'li bir cevap, ihtiyacı olmayanlar için hiçbir şey; metin ya da ikili). `socket_closed` odaya bir socket'in kapandığını söyler.
 

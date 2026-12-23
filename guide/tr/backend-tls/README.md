@@ -26,7 +26,7 @@ OpenSSL (memory BIO, dosya tanıtıcısı yok)
 | Dosya | İçeriği | Bölüm |
 |---|---|---|
 | `backend/include/ansekai/tls/tls.hpp` | `Context` ve `Session` bildirimleri | [bölüm 1, başlık dosyası](part-1.md#dosyalar) |
-| `backend/src/tls/tls.cpp` | OpenSSL kodu, `kChunkSize`, `kGroups` | [bölüm 1, kaynak](part-1.md#dosyalar) |
+| `backend/src/tls/tls.cpp` | OpenSSL kodu, `kChunkSize`, `kKeptOutput`, `kGroups` | [bölüm 1, kaynak](part-1.md#dosyalar) |
 | sabitler ve sınırlar | ayar tablosu | [bölüm 1, ayarlar](part-1.md#ayarlar-sabitler-ve-sınırlar) |
 | tuzaklar ve tarifler | dikkat edilecekler, nasıl değişir | [bölüm 1, dikkat](part-1.md#dikkat-edilmesi-gerekenler) |
 

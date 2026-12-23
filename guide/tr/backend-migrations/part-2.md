@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 168 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
+# backend-migrations — bölüm 2: 128 ile 169 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 168 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 169 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -207,6 +207,10 @@ Docs: `email_taken`, bir oyunda adres başına saatte 100 ile hız sınırlıdı
 
 Docs. `worlds`: köşe, hull noktası ve örnek toplamları, şekillerin belleği, bir oyunun yüklemeleri. `files`: bir oyunun kaç dosya tuttuğu. `errors`: `too_many_files` ve yanlış parolalar için `rate_limited`. `authentication`: "Wrong passwords" bölümü ve bir Google ID token'ının bir kez giriş yaptığı. `configuration`: sekiz karakterlik kodlar ve beş mail. `installing`: kurulum kodu.
 
+### `169_connection_limits_docs.sql` — bir bağlantı ne kadar yaşar
+
+Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` ve `ANSEKAI_SOCKET_QUIET`. `connections`: "How long a connection lives" bölümü (bir şey söylemeyen WebSocket'in ping'i, hiçbir şey okumayan istemci, duran yükleme, her portta bir adresin 256 bağlantısı).
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -231,7 +235,7 @@ Docs. `worlds`: köşe, hull noktası ve örnek toplamları, şekillerin belleğ
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `169_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `170_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).

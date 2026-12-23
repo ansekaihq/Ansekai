@@ -87,7 +87,7 @@ SIGTERM -> signal thread
 
 ## Nasıl test edilir
 
-`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
 
 ## Nasıl eklenir veya değiştirilir
 

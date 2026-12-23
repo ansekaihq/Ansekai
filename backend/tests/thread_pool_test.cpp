@@ -1,12 +1,16 @@
 #include "ansekai/core/thread_pool.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <future>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+using ansekai::core::Lane;
 using ansekai::core::ThreadPool;
 
 // Stop the test if the condition is false, it also works in release builds
@@ -77,8 +81,76 @@ namespace
         ANSEKAI_CHECK(pool.submit("flood", [] {}));
         ANSEKAI_CHECK(!pool.submit("flood", [] {}));
         ANSEKAI_CHECK(pool.submit("quiet", [] {}));
-        ANSEKAI_CHECK(pool.submit([] {}));
+        // The jobs of the server itself have no limit but the one of the queue
+        for (int index = 0; index < 5; index++)
+        {
+            ANSEKAI_CHECK(pool.submit([] {}));
+        }
+
+        ANSEKAI_CHECK(!pool.submit([] {}));
         open.set_value();
+    }
+
+    // Slow jobs of one group hold only its share of the threads, however many lanes it has, and the queue keeps room for the others
+    void group_limits()
+    {
+        std::promise<void> open;
+        std::shared_future<void> gate = open.get_future().share();
+        std::atomic<int> slow = 0;
+        std::promise<void> quick;
+        std::atomic<int> done = 0;
+        ThreadPool pool(4, {.queue = 32, .lane = 4, .group = 8, .running = 2});
+
+        for (int index = 0; index < 10; index++)
+        {
+            pool.submit(Lane{"flood " + std::to_string(index), "flood"}, [&] { slow++; gate.wait(); done++; });
+        }
+
+        // Two run, eight wait: the queue of the group is full in every lane of it
+        while (slow < 2)
+        {
+            std::this_thread::yield();
+        }
+
+        while (pool.submit(Lane{"flood more", "flood"}, [&] { slow++; gate.wait(); done++; }))
+        {
+        }
+
+        ANSEKAI_CHECK(!pool.submit(Lane{"flood again", "flood"}, [] {}));
+        ANSEKAI_CHECK(pool.submit(Lane{"quiet", "quiet"}, [&] { quick.set_value(); }));
+        ANSEKAI_CHECK(quick.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        ANSEKAI_CHECK(slow == 2);
+        open.set_value();
+
+        while (done < 10)
+        {
+            std::this_thread::yield();
+        }
+    }
+
+    // One lane has so many threads at once, the other lanes of its group take the rest
+    void lane_threads()
+    {
+        std::promise<void> open;
+        std::shared_future<void> gate = open.get_future().share();
+        std::atomic<int> slow = 0;
+        std::promise<void> quick;
+        ThreadPool pool(4, {.queue = 32, .lane = 8, .group = 16, .running = 0, .lane_running = 2});
+
+        for (int index = 0; index < 6; index++)
+        {
+            ANSEKAI_CHECK(pool.submit(Lane{"flood", "home"}, [&] { slow++; gate.wait(); }));
+        }
+
+        ANSEKAI_CHECK(pool.submit(Lane{"quiet", "home"}, [&] { quick.set_value(); }));
+        ANSEKAI_CHECK(quick.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        ANSEKAI_CHECK(slow == 2);
+        open.set_value();
+
+        while (slow < 6)
+        {
+            std::this_thread::yield();
+        }
     }
 } // namespace
 
@@ -86,6 +158,8 @@ int main()
 {
     lanes_take_turns();
     lane_limit();
+    group_limits();
+    lane_threads();
 
     std::puts("thread pool tests passed");
 }

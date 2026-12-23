@@ -102,6 +102,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.setup_token = env_or("ANSEKAI_SETUP_TOKEN", "");
     config.peer_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_PEER_PORT", "4006")));
     config.webtransport_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_WEBTRANSPORT_PORT", std::to_string(config.tls_port).c_str())));
+    config.address_limit = static_cast<std::size_t>(std::max(1, std::stoi(env_or("ANSEKAI_ADDRESS_LIMIT", "256"))));
+    config.socket_quiet = std::max(15, std::stoi(env_or("ANSEKAI_SOCKET_QUIET", "90")));
     config.link_address = env_or("ANSEKAI_LINK_ADDRESS", "127.0.0.1");
     config.tcp_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_TCP_PORT", "4001")));
     config.udp_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_UDP_PORT", "4002")));

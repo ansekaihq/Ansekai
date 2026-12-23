@@ -52,14 +52,29 @@ const Route *Router::find(const Request &request) const
  */
 Response Router::handle(const Request &request) const
 {
-    if (auto stop = gate(request))
+    // A bad handler or gate must not take the worker down with it
+    try
     {
-        return *stop;
+        if (auto stop = gate(request))
+        {
+            return *stop;
+        }
+    }
+    catch (const std::exception &error)
+    {
+        auto *database = dynamic_cast<const ansekai::db::DatabaseError *>(&error);
+
+        if (database != nullptr && database->unavailable())
+        {
+            return error_response(503, "database_unavailable");
+        }
+
+        std::cerr << request.method << " " << request.path << " failed at the gate: " << error.what() << std::endl;
+        return error_response(500, "internal_error");
     }
 
     if (const Route *route = find(request))
     {
-        // A bad handler must not take the worker down with it
         try
         {
             if (forward_ && route->mode == RouteMode::Blocking)

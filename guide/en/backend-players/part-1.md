@@ -105,7 +105,7 @@ One line and one page for the panel's player list. The row has `id`, `email` (em
 `Done`, `EmailTaken`, `NotGuest` (player already has an email). Result of the guest upgrade functions.
 
 #### Function declarations
-`find_access`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `reset_password`, `create_session`, `session_player`, `delete_session`. Each is described under `players.cpp`.
+`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `reset_password`, `create_session`, `session_player`, `delete_session`. Each is described under `players.cpp`.
 
 ### `backend/include/ansekai/players/routes.hpp` — what other modules may call
 
@@ -266,7 +266,11 @@ All functions take a `Database&` (a connection). Most are one SQL statement. Tab
 - `kSecondsInDay`, `kExpiredLife` "30 days": expired sessions of a player are deleted when it is older than this at the next sign-in.
 - `kGuestBatch` 500: guests deleted per statement.
 - `ANSEKAI_IDLE_GUEST(days)`: SQL condition: no email and the latest of `last_seen_at`, `created_at` and the game's `guests_from` is older than `days`.
+- `kMaxCheckedKeys` 10000: keys `game_of_key` can know at once.
 - `kAccessQuery`: the big select that builds a `GameAccess`. It joins games, owner user, three auth-method rows (`email_password`, `guest`, `google`) and the module row for `$2`; `{}` is replaced with the WHERE. It uses `ANSEKAI_GAME_STOPPED("g","u")` from `games/games.hpp` for `stopped`. (The doubled braces are for `std::format`.)
+
+#### `checked_mutex`, `checked_keys` (private)
+Keys that opened a game on this server lately, each with the id of its game, behind a `std::shared_mutex`.
 
 #### `player_from(row)` (private)
 Row to `Player`; a NULL email means guest.
@@ -278,7 +282,10 @@ Binary keys are stored as hex text in `game_tokens`. `from_hex` uses `std::stoi`
 Empty rows give empty. Otherwise it calls `usage::cpu::charge(game_id)` ("work that learns its game from a key is counted for that game from now on"), fills the struct, and splits the comma lists `browser_modes`, `sdks`, `google_clients` with `views::split`. Edge: an empty list becomes one empty string element (splitting empty text gives nothing in C++ ranges, so (unclear: whether an empty list yields zero or one element; check `std::views::split` on an empty string if it matters)).
 
 #### `find_access(database, api_key, module)`
-Access by key (`g.api_key = $1`). Returns empty when no game has this key. Callers: `access_of`, `socket_accept`.
+Access by key (`g.api_key = $1`). Returns empty when no game has this key. After the query it remembers the key with its game in `checked_keys`, or forgets it when it opened nothing; above `kMaxCheckedKeys` another key leaves for it. Callers: `access_of`, `socket_accept`.
+
+#### `game_of_key(api_key)`
+The game of a key `find_access` checked here lately, empty for any other. It reads only memory under a shared lock, so a network thread may call it. The HTTP server sorts its jobs with it (`Sockets::game_of`); it opens nothing, every request still goes through `find_access`.
 
 #### `find_access_by_id(database, game_id, module)`
 Same by game id. Used when a session already knows the game: `link_call`, plugins, storage, rooms, loops.
@@ -436,7 +443,7 @@ Same without a body; hands the handler the bearer token. Used by `logout` and `m
 `POST /api/link/session`. Reads `module` from the body (default `auth`). The module must be a known module or plugin key and must not be HTTP-only (else 400 `invalid_module`). Access via `own_road`, the gate with an empty transport (skips the connection check), then `link_session`.
 
 #### `link_session(config, sessions, request, access, session_game)` (public)
-Refuses (403 `tls_required`) if the request is not secure, unless `config.insecure_link` is on (keys must not travel in the clear). If the module's `key_exchange` is not `tls`, the body must carry `publicKey` in hex; it runs `link::encapsulate` (ML-KEM) and on failure answers 400 `invalid_public_key` naming the expected `keyExchange`. Creates a link session (`sessions.create`; a null result gives `busy_response`). Adds the caller's IP (without `::ffff:`) to `proven_ips`. Answers 201 with `sessionId`, `key`, `encryption`, `keyExchange`, `mode`, `tcpPort`, `udpPort`, and (with ML-KEM) `ciphertext`; the session key is then replaced by `derive_key(secret, key)`. `session_game` may be a room key (called from `rooms.cpp` with a socket key).
+Refuses (403 `tls_required`) if the request is not secure, unless `config.insecure_link` is on (keys must not travel in the clear). If the module's `key_exchange` is not `tls`, the body must carry `publicKey` in hex; it runs `link::encapsulate` (ML-KEM) and on failure answers 400 `invalid_public_key` naming the expected `keyExchange`. Creates a link session (`sessions.create` with the address of the request and the game of `access`, which a session of a room counts for too; a null result, when the table or the share of the game or the address is full, gives `busy_response`). Adds the caller's IP (without `::ffff:`) to `proven_ips`. Answers 201 with `sessionId`, `key`, `encryption`, `keyExchange`, `mode`, `tcpPort`, `udpPort`, and (with ML-KEM) `ciphertext`; the session key is then replaced by `derive_key(secret, key)`. `session_game` may be a room key (called from `rooms.cpp` with a socket key).
 
 #### `add_client_route(router, method, path, handler)`
 Registers a Blocking route wrapped in a `usage::cpu::Scope` (time before the game is known still counts) and `with_cors`, plus an `OPTIONS` preflight. Used by data, realtime, storage, plugins, network and rooms.
@@ -467,6 +474,7 @@ Wraps `link_call`: the answer is `{"id": <the id of the message>, "reply": <link
 | Name | Value | Meaning |
 |---|---|---|
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 | Password length range (max is also checked at login) |
+| `kMaxCheckedKeys` | 10000 | Keys `game_of_key` knows at once |
 | `kMaxGoogleTokenSize` | 4096 | Longest accepted Google ID token text |
 | `kGoogleAgainSeconds` | 120 | How long a used Google token may be sent again |
 | `kGuessWindow`, `kGuessesFromOne`, `kGuessesFromAll`, `kGuessesFew` | 15 min, 10, 50, 3 | Wrong passwords of one player from one address, from everywhere, and from each address after that |

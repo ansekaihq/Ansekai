@@ -164,6 +164,9 @@ namespace ansekai::rooms
     // Empty means that the message needs the pool, like a hello or a call; an empty answer means nothing goes back
     std::optional<std::string> socket_quick(const std::string &socket_game, std::string_view message, bool binary);
 
+    // The game a socket counts for: a socket of a room for the game of the room, one of the modules for its own
+    std::string game_of_socket(const std::string &socket_game);
+
     // Busy for a message of a WebSocket that the server had no room for: a reply with its id to a call, nothing to what needs no reply
     // The text format is the one of every WebSocket of a game, the binary one is of rooms
     std::string socket_refusal(std::string_view message, bool binary);

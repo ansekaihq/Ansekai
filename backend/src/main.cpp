@@ -157,6 +157,8 @@ int main()
 
         ansekai::http::Server server({.address = config.address,
                                       .port = config.port,
+                                      .socket_quiet = std::chrono::seconds(config.socket_quiet),
+                                      .address_limit = config.address_limit,
                                       .tls_certificate = config.tls_certificate,
                                       .tls_key = config.tls_key,
                                       .tls_address = config.link_address,
@@ -231,9 +233,11 @@ int main()
                             [](const ansekai::http::Request &request, std::string &game_id) { return ansekai::rooms::socket_accept_quick(request, game_id); },
                             [](const std::string &game_id, std::string_view message, bool binary)
                             { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::socket_quick(game_id, message, binary) : std::nullopt; },
-                            [](const std::string &, std::string_view message, bool binary) { return ansekai::rooms::socket_refusal(message, binary); }});
+                            [](const std::string &, std::string_view message, bool binary) { return ansekai::rooms::socket_refusal(message, binary); },
+                            ansekai::players::game_of_key,
+                            ansekai::rooms::game_of_socket});
 
-        ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port},
+        ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port, .address_limit = config.address_limit},
                                    sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
                                    {
                                        // A session of a room was opened with its ticket, everything else belongs to the modules of a game
@@ -263,7 +267,7 @@ int main()
             {
                 webtransport = std::make_unique<ansekai::webtransport::Server>(
                     ansekai::webtransport::Options{.address = config.link_address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
-                                                   .files = ansekai::storage::open_tunnel});
+                                                   .address_limit = config.address_limit, .files = ansekai::storage::open_tunnel});
                 std::cout << "webtransport on udp " << config.link_address << ":" << config.webtransport_port << std::endl;
             }
             catch (const std::exception &error)

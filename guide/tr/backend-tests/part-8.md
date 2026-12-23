@@ -1,12 +1,12 @@
-# backend-tests — bölüm 8: http, limits, realtime, rooms, thread pool ve tokens testleri
+# backend-tests — bölüm 8: http, limits, link, realtime, rooms, thread pool ve tokens testleri
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan altısını anlatır: `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan yedisini anlatır: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
-Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Altı testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
+Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Yedi testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
 
 Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ motorudur. **Room** (oda), oyuncuların durumu paylaştığı canlı bir maçtır. **Plugin** (eklenti), sunucuda çalışan bir Luau betiğidir. **Replica**, bir odanın oyunculara gönderilen durum kopyasıdır. **Lane** (şerit), thread pool içindeki adlandırılmış bir kuyruktur (genelde oyun veya hesap başına bir şerit). **Hub**, gerçek zamanlı olaylar için bellekte çalışan yayınla/abone ol (publish/subscribe) santralidir. **Token**, oyuncunun kim olduğunu kanıtlamak için gösterdiği imzalı bir metindir.
 
@@ -16,13 +16,14 @@ Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ mot
 ctest
   |-- http_test         -> HTTP parser, Router, response head
   |-- limits_test       -> rate limiter, IP networks, policy parsing
+  |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
-  |-- thread_pool_test  -> fair lanes, per-lane limit
+  |-- thread_pool_test  -> fair lanes, limits of a lane and of a group
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `thread_pool_test` `thread pool tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -105,6 +106,22 @@ Aynı /48'in iki adresinin `line_of` değeri aynıdır, farklı /48'lerdeki ikis
 
 #### `main()`
 On testi sırayla çalıştırır.
+
+### `Ansekai/backend/tests/link_test.cpp` — TCP ve UDP oturumları ve sınırları
+
+`ansekai/link/sessions.hpp` dosyasını ağ olmadan test eder: oturumları bir `SessionTable` yapar, test link sunucusunun çağıracağı şeyleri çağırır.
+
+#### `messages_wait_for_their_turn()`
+Sıralı bir oturum, 1 eksikken 3, 2, 5 ve 4 id'leri için 16 KB'lık mesajlar alır: beklerler, `take_next` bir şey vermez. Çok ilerideki bir id (1000) ve 64 KB'nin üstüne bir bayt fazlası reddedilir; `waiting_bytes` ve ortak `held` 64 KB der. Sıraları gelince `take_next` her birini verir ve iki sayaç da 0'a döner. Hiç gelmeyen bir mesajın arkasındaki mesaj 5 saniye sonra hâlâ bekler, 11 saniye sonra gitmiştir (`give_up_waiting` zamanı argüman olarak alır).
+
+#### `answers_are_kept()`
+100 küçük cevabın son 64'ü kalır. 1 MB'lık bir cevap, ne kadar büyük olursa olsun, yalnızca kendini bırakır. Sırasız bir oturumda 2 ile 65 arasındakilerden sonra gelen 1 id'li cevap kalır, 2'ninki gider. Oturum gidince `held` yine 0'dır.
+
+#### `the_table_is_shared()`
+Bir adres (her seferinde yeni bir adresiyle bir IPv6 /64'ü) 512 oturum alır, başka bir oyun için de artık alamaz; başka bir adres hâlâ alır. Sonra çok sayıda adres bir oyunu doldurur: 20000'de durur, başka bir oyun devam eder. `remove_game` yerleri geri verir, adreslere de.
+
+#### `main()`
+Üçünü çalıştırır ve `link tests passed` yazar.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — gerçek zamanlı yollar, erişim kuralları, WebSocket çerçeveleri, Hub
 
@@ -197,7 +214,7 @@ Dört testi çalıştırır ve `rooms tests passed` yazar.
 
 ### `Ansekai/backend/tests/thread_pool_test.cpp` — şeritli adil thread pool
 
-`ansekai/core/thread_pool.hpp` dosyasını test eder. Yapıcı: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)`. `submit(lane, job)` bool döndürür (false = kuyruk dolu); şeritsiz `submit(job)` da vardır. Şerit bir addır (bir oyun gibi); pool işleri şerit şerit sırayla çalıştırır, böylece gürültücü bir şerit diğerlerini aç bırakamaz.
+`ansekai/core/thread_pool.hpp` dosyasını test eder. Yapıcılar: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` ve `PoolLimits` alan bir tane. `submit(lane, job)` bool döndürür (false = kuyruk, şerit ya da grup dolu); şeritsiz `submit(job)` da vardır. Şerit bir addır (bir oyun gibi); pool işleri şerit şerit sırayla çalıştırır, böylece gürültücü bir şerit diğerlerini aç bırakamaz.
 
 #### Using declarations ve `ANSEKAI_CHECK`
 Kapılar (gate) için `<future>` ve `<mutex>` ekler.
@@ -206,10 +223,16 @@ Kapılar (gate) için `<future>` ve `<mutex>` ekler.
 1 thread'li ve 16'lık kuyruklu pool. Tek thread, başladığını bildirdikten sonra bir kapıda (`shared_future`) bekleyen ilk `flood` işiyle meşgul tutulur. O tutulurken üç `flood` işi daha, bir `quiet` ve bir `other` kuyruğa alınır. Sonra kapı açılır. Sıra `flood 1, quiet, other, flood 2, flood 3` olmalıdır: şeritler arasında dönüşümlü (round robin), ilk gelen ilk hizmet değil. Yerel lambda `record(name, last)` adı mutex korumalı bir vektöre ekler ve son iş için `finished` değerini set eder. Pool kendi kapsamındadır, böylece sıra karşılaştırılmadan önce yıkıcısı bitirir.
 
 #### `lane_limit()`
-Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` ve şeritsiz bir iş hâlâ sığar. Bir şeridin tüm kuyruğu dolduramayacağını kanıtlar. Kapı sonunda açılır, böylece pool kapanabilir.
+Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` hâlâ sığar, şeritsiz işler de bütün kuyruk dolana kadar sığar (beş tane daha, altıncısı reddedilir). Bir şeridin tüm kuyruğu dolduramayacağını kanıtlar. Kapı sonunda açılır, böylece pool kapanabilir.
+
+#### `group_limits()`
+`{.queue = 32, .lane = 4, .group = 8, .running = 2}` ile 4 thread'li bir pool. `flood` grubunun her biri kendi şeridinde duran on işi bir kapıda bekler: ikisi çalışır, grubun kuyruğu dolar, sonra grubun yeni bir şeridi de reddedilir. Başka bir grubun işi boş thread'lerde yine hemen çalışır ve selden yalnızca iki iş çalışmıştır. Kapı açılınca hepsi biter: grubun yerleri birer birer boşalır.
+
+#### `lane_threads()`
+`lane_running` 2 olan, grup limiti olmayan 4 thread'li bir pool. `flood` şeridinin altı işi bir kapıda bekler: ikisi çalışır. Aynı grubun `quiet` şeridinin işi yine hemen çalışır. Kapı açılınca kalan dördü de gelir.
 
 #### `main()`
-İkisini de çalıştırır ve `thread pool tests passed` yazar.
+Dördünü çalıştırır ve `thread pool tests passed` yazar.
 
 ### `Ansekai/backend/tests/tokens_test.cpp` — oyuncu token'ları (JWT ve PASETO)
 
@@ -253,6 +276,8 @@ Beş testi çalıştırır.
 | `kState` | 0x93 | bir durum paketinin ilk baytı (`replica.hpp`) |
 | `History(4)` | 4 kare | vuruş kontrolü testinde tutulan kareler |
 | `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | thread, kuyruk sınırı, şerit sınırı | testlerde kullanılan pool boyutları |
+| `ThreadPool(4, {32, 4, 8, 2})` | thread, kuyruk, şerit, grup, çalışan | `group_limits`'in pool'u |
+| `ThreadPool(4, {32, 8, 16, 0, 2})` | aynısı, sonra `lane_running` | `lane_threads`'in pool'u |
 | `kClaims` | game, player, session, 1000, 2000 | token testlerinde kullanılan claim'ler |
 
 ## Isıran şeyler

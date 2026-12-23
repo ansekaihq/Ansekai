@@ -1,12 +1,12 @@
-# backend-tests — part 8: http, limits, realtime, rooms, thread pool and tokens tests
+# backend-tests — part 8: http, limits, link, realtime, rooms, thread pool and tokens tests
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers six of them: `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers seven of them: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
-The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All six tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
+The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All seven tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
 
 Words used here. **Tsunagi** is the io_uring network engine under the server. **Room** is a live match where players share state. **Plugin** is a Luau script that runs on the server. **Replica** is the state copy of a room that is sent to players. **Lane** is a named queue inside the thread pool (usually one lane per game or account). **Hub** is the in-memory publish/subscribe switchboard for realtime events. **Token** is a signed string a player shows to prove who they are.
 
@@ -16,13 +16,14 @@ Words used here. **Tsunagi** is the io_uring network engine under the server. **
 ctest
   |-- http_test         -> HTTP parser, Router, response head
   |-- limits_test       -> rate limiter, IP networks, policy parsing
+  |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
-  |-- thread_pool_test  -> fair lanes, per-lane limit
+  |-- thread_pool_test  -> fair lanes, limits of a lane and of a group
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `thread_pool_test` prints `thread pool tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -105,6 +106,22 @@ Two addresses of one /48 have the same `line_of`, two of different /48s don't, a
 
 #### `main()`
 Runs the ten tests in order.
+
+### `Ansekai/backend/tests/link_test.cpp` — sessions of TCP and UDP and their limits
+
+Tests `ansekai/link/sessions.hpp` without a network: a `SessionTable` makes the sessions, the test calls what the link server would call.
+
+#### `messages_wait_for_their_turn()`
+An ordered session gets messages of 16 KB for ids 3, 2, 5 and 4 while 1 is missing: they wait, `take_next` gives nothing. An id far ahead (1000) and one more byte than 64 KB are refused, and `waiting_bytes` and the shared `held` say 64 KB. When their turn comes, `take_next` gives each one and both counts go back to 0. A message behind one that never comes still waits after 5 seconds and is gone after 11 (`give_up_waiting` gets the time as an argument).
+
+#### `answers_are_kept()`
+Of 100 small answers the last 64 stay. An answer of 1 MB leaves only itself, however big it is. In a session without an order the answer to id 1 that comes after those to 2 to 65 stays, the one to 2 goes. When the session goes, `held` is 0 again.
+
+#### `the_table_is_shared()`
+One address (a /64 of IPv6 with a new address each time) gets 512 sessions, for another game it gets none either, and another address still gets one. Then many addresses fill one game: it stops at 20000, another game goes on. `remove_game` gives the places back, to the addresses too.
+
+#### `main()`
+Runs the three and prints `link tests passed`.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — realtime paths, access rules, WebSocket frames, Hub
 
@@ -197,7 +214,7 @@ Runs the four tests and prints `rooms tests passed`.
 
 ### `Ansekai/backend/tests/thread_pool_test.cpp` — fair thread pool with lanes
 
-Tests `ansekai/core/thread_pool.hpp`. Constructor: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)`. `submit(lane, job)` returns bool (false = queue full); `submit(job)` with no lane also exists. A lane is a name (like a game); the pool runs jobs lane by lane in turn so one noisy lane cannot starve the others.
+Tests `ansekai/core/thread_pool.hpp`. Constructors: `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` and one that takes a `PoolLimits`. `submit(lane, job)` returns bool (false = the queue, the lane or the group is full); `submit(job)` with no lane also exists. A lane is a name (like a game); the pool runs jobs lane by lane in turn so one noisy lane cannot starve the others.
 
 #### Using declarations and `ANSEKAI_CHECK`
 Includes `<future>` and `<mutex>` for the gates.
@@ -206,10 +223,16 @@ Includes `<future>` and `<mutex>` for the gates.
 Pool with 1 thread and a queue of 16. The only thread is held busy by a first `flood` job that waits on a gate (a `shared_future`), after signalling that it started. While it is held, three more `flood` jobs, one `quiet` and one `other` are queued. Then the gate opens. The order must be `flood 1, quiet, other, flood 2, flood 3`: round robin between lanes, not first come first served. The local lambda `record(name, last)` pushes the name into a mutex-guarded vector and sets `finished` for the last job. The pool is in its own scope so its destructor finishes before the order is compared.
 
 #### `lane_limit()`
-Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` and a lane-less job still fit. Proves one lane cannot fill the whole queue. The gate is opened at the end so the pool can shut down.
+Pool `(1, 8, 2)`: 1 thread, queue 8, at most 2 waiting jobs per lane. With the thread held, `flood` can queue 2 jobs and the third `submit` returns false; `quiet` still fits, and jobs without a lane fit until the whole queue is full (five more, the sixth is refused). Proves one lane cannot fill the whole queue. The gate is opened at the end so the pool can shut down.
+
+#### `group_limits()`
+A pool of 4 threads with `{.queue = 32, .lane = 4, .group = 8, .running = 2}`. Ten jobs of the group `flood`, each in a lane of its own, wait on a gate: two run and the queue of the group fills, then a new lane of the group is refused too. A job of another group still runs at once on the free threads, and only two of the flood ever ran. When the gate opens, all of them finish: the places of the group come free one after the other.
+
+#### `lane_threads()`
+A pool of 4 threads with `lane_running` 2 and no limit for the group. Six jobs of the lane `flood` wait on a gate: two run. A job of the lane `quiet` in the same group still runs at once. When the gate opens, the other four follow.
 
 #### `main()`
-Runs both and prints `thread pool tests passed`.
+Runs the four and prints `thread pool tests passed`.
 
 ### `Ansekai/backend/tests/tokens_test.cpp` — player tokens (JWT and PASETO)
 
@@ -253,6 +276,8 @@ Runs the five tests.
 | `kState` | 0x93 | first byte of a state packet (`replica.hpp`) |
 | `History(4)` | 4 frames | frames kept in the hit-check test |
 | `ThreadPool(1, 16)`, `ThreadPool(1, 8, 2)` | threads, queue limit, lane limit | pool sizes used in the tests |
+| `ThreadPool(4, {32, 4, 8, 2})` | threads, queue, lane, group, running | the pool of `group_limits` |
+| `ThreadPool(4, {32, 8, 16, 0, 2})` | the same, then `lane_running` | the pool of `lane_threads` |
 | `kClaims` | game, player, session, 1000, 2000 | claims used for token tests |
 
 ## Things that bite

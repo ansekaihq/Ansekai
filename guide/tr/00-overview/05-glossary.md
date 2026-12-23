@@ -82,7 +82,7 @@ Projenin her terimi, düz kelimelerle. Önce gruplar, sonda hızlı arama için 
 | **Wire biçimi** | Odaların JSON yerine kullanabildiği sıkıştırılmış ikili biçim |
 | **JSON** | Veri için metin biçimi: `{"key":"level","value":3}` |
 | **Push** | Sunucunun kendiliğinden başlattığı mesaj, "bu değer değişti" gibi |
-| **Lane (şerit)** | Bir oyunun çağrılarını sıralı ve sınırlı tutan adlandırılmış hat (`X-Ansekai-Lane` başlığı); thread havuzları oyun başına kuyruk tutar |
+| **Lane (şerit)** | Bir oyunun çağrılarını sıralı ve sınırlı tutan adlandırılmış hat (`X-Ansekai-Lane` başlığı). Portların thread havuzlarında şerit bir oyunun bir adresidir, bir oyunun bütün şeritleri thread'lerin bir kısmını paylaşır |
 | **421** | HTTP durumu "yanlış sunucu". Home'un adresiyle gelir |
 | **Callback** | Bir iş bitince çağrılsın diye verdiğin fonksiyon. Tsunagi'nin API'si callback tabanlı |
 | **io_uring** | Bir Linux özelliği: çekirdek için ortak bir kuyruğa birçok iş koy, biten işleri başka bir kuyruktan oku. Az sistem çağrısı |

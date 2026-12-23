@@ -53,7 +53,7 @@ Adım adım:
 
 QUIC bağlantısı, UDP üzerinde aynı anda birçok bağımsız "stream" (akış) taşıyabilen şifreli bir bağlantıdır. Bu dosya TLS için OpenSSL ile birlikte `ngtcp2` kütüphanesini kullanır. Her `Client` nesnesi tek bir üyeye giden tek bir bağlantıya ve tek bir worker thread'e sahiptir. Bağlantıyla ilgili her şeyi (soketler, zamanlayıcılar, paketler) bu thread yapar. Diğer thread'ler yalnızca bir posta kutusuna (`outbox`) çağrı bırakır ve thread'i bir eventfd ile uyandırır. Her çağrı kendi stream'ini alır, bu yüzden yavaş bir çağrı diğerlerini geciktirmez. Karşı taraf 30 saniye sessiz kalırsa ya da el sıkışma (handshake) başarısız olursa istemci kendini ölü olarak işaretler ve çağıran bir sonraki çağrı için yenisini oluşturur.
 
-ALPN adı (TLS içindeki protokol etiketi) `ansekai-peer` olup header'da `kAlpn` olarak tanımlıdır. `webtransport/server.cpp` içindeki sunucu tarafı, gelen ALPN'i `kAlpn` ile karşılaştırarak bunun bir tarayıcı/h3 istemcisi değil bir peer olduğunu anlar.
+ALPN adı (TLS içindeki protokol etiketi) `ansekai-peer/2` olup header'da `kAlpn` olarak tanımlıdır. `webtransport/server.cpp` içindeki sunucu tarafı, gelen ALPN'i `kAlpn` ile karşılaştırarak bunun bir tarayıcı/h3 istemcisi değil bir peer olduğunu anlar.
 
 #### Sabitler (dosyanın başı)
 
@@ -81,7 +81,7 @@ Cevabını bekleyen tek bir istek. Alanlar: `promise` (paylaşılan bir `std::pr
 
 #### `struct Client::State`
 
-Tek bir bağlantının tüm verisi: `host`, `port`, `verify`, atomik bir `alive` bayrağı, UDP soketi `fd`, eventfd `wake`, worker `thread`, bir `mutex` ve `outbox` deque'si (diğer thread'lerin mutex altında dokunabildiği tek şeyler), `streams` (stream id'den `Call`'a harita, yalnızca worker dokunur), ngtcp2 bağlantısı `conn`, OpenSSL `ssl`, kripto yapıştırıcısı `crypto`, `ref` (ngtcp2'nin SSL nesnesinden bağlantıyı bulmak için kullandığı nesne), yerel ve uzak adresler ve `ready` (el sıkışma tamamlanınca ayarlanır).
+Tek bir bağlantının tüm verisi: `host`, `port`, `verify`, atomik bir `alive` bayrağı, UDP soketi `fd`, eventfd `wake`, worker `thread`, bir `mutex` ve `outbox` deque'si (diğer thread'lerin mutex altında dokunabildiği tek şeyler) ile isteklerinin toplamı `outbox_bytes`, `make_hello` (imzalayan fonksiyon) ve `hello` (bu bağlantı için yaptığı), `streams` (stream id'den `Call`'a harita, yalnızca worker dokunur), ngtcp2 bağlantısı `conn`, OpenSSL `ssl`, kripto yapıştırıcısı `crypto`, `ref` (ngtcp2'nin SSL nesnesinden bağlantıyı bulmak için kullandığı nesne), yerel ve uzak adresler ve `ready` (el sıkışma tamamlanınca ayarlanır).
 
 Yıkıcı (destructor) ngtcp2 bağlantısını, SSL nesnesini (önce uygulama verisini temizleyerek), kripto bağlamını serbest bırakır ve iki dosya tanıtıcısını da kapatır. `State` bir `shared_ptr` ile tutulur ve worker thread de bir tane tutar, bu yüzden gerekirse `Client`'tan daha uzun yaşar.
 
@@ -123,17 +123,21 @@ Tüm istemci bağlantısını hazırlar. Soketi bağlar, callback tablosunu dold
 
 #### `flush(state)`
 
-Bekleyen her şeyi yazar: önce el sıkışma paketleri, sonra istek baytları. En fazla 4096 tur döner. Her turda yazılmamış baytı olan ve bloklanmamış ilk stream'i seçer, `ngtcp2_conn_writev_stream` çağırır (FIN bayrağıyla, böylece stream istekten sonra biter) ve kabul edilen baytları sayar. `NGTCP2_ERR_WRITE_MORE` "bu pakete daha fazla yükle" demektir, bu yüzden devam eder. `STREAM_DATA_BLOCKED` veya `STREAM_SHUT_WR` çağrıyı bloklu olarak işaretler ve devam eder. Başka bir hata false döndürür (bağlantı bozuk). 0 yazılması, şimdilik gönderilecek başka bir şey olmadığı anlamına gelir, true döner. Aksi halde paket `send(..., MSG_NOSIGNAL)` ile gönderilir (`send` sonucu yok sayılır; UDP kaybını QUIC halleder). True döndürür.
+Bekleyen her şeyi yazar: önce el sıkışma paketleri, sonra istek baytları. En fazla 4096 tur döner. Her turda yazılmamış baytı olan ve bloklanmamış ilk stream'i seçer, `ngtcp2_conn_writev_stream` çağırır (FIN bayrağıyla, böylece stream istekten sonra biter) ve kabul edilen baytları sayar. `NGTCP2_ERR_WRITE_MORE` "bu pakete daha fazla yükle" demektir, bu yüzden devam eder. `STREAM_DATA_BLOCKED` veya `STREAM_SHUT_WR` çağrıyı bloklu olarak işaretler ve devam eder. Başka bir hata false döndürür (bağlantı bozuk). 0 yazılması, şimdilik gönderilecek başka bir şey olmadığı anlamına gelir, true döner. Aksi halde paket `send(..., MSG_NOSIGNAL)` ile gönderilir (`send` sonucu yok sayılır; UDP kaybını QUIC halleder). Turlar biterse, stream'siz son bir `ngtcp2_conn_writev_stream` belki yarı dolu olan paketi gönderir: ngtcp2 paket çıkana kadar onun içine yazmayı sürdürür ve ondan önce bağlantıdan başka bir şey istenemez.
+
+#### `say_hello(state)`
+
+El sıkışmadan sonra, ilk çağrıdan önce: bu TLS bağlantısının gizli değerini dışa verir (`kSecretLabel` ile `SSL_export_keying_material`, `kSecretSize` bayt) ve `make_hello`'ya verir. Sonuç `state.hello` içinde kalır. Gizli değer alınamıyorsa ya da bu sunucu imzalayamıyorsa false döner; bağlantı o zaman biter.
 
 #### `fail_all(state)`
 
-`alive = false` yapar ve bekleyen her promise'i boş olarak tamamlar: önce stream'lerdeki çağrılar (yalnızca worker'ın verisi), sonra mutex altında `outbox`. Bekleyen her çağıran bağlantının öldüğünü böyle öğrenir.
+`alive = false` yapar ve bekleyen her promise'i boş olarak tamamlar: önce stream'lerdeki çağrılar (yalnızca worker'ın verisi), sonra mutex altında `outbox`; `outbox_bytes` da 0 olur. Bekleyen her çağıran bağlantının öldüğünü böyle öğrenir.
 
 #### `run(shared)`
 
 Worker thread'in gövdesi. `start` ve ilk `flush` çağrılır; biri başarısız olursa `fail_all` çağrılır ve thread biter. Sonra, `alive` iken döngü:
 
-1. `ready` ise, mutex altında çağrılar `outbox`'tan `streams`'e taşınır; her biri yeni bir çift yönlü stream üzerindedir (`ngtcp2_conn_open_bidi_stream`). Karşı taraf henüz daha fazla stream'e izin vermiyorsa durur ve bir sonraki turda tekrar dener.
+1. `ready` ise bir kez `say_hello` çağrılır; sonra mutex altında çağrılar `outbox`'tan `streams`'e taşınır; her biri yeni bir çift yönlü stream üzerindedir (`ngtcp2_conn_open_bidi_stream`) ve isteğinin önünde `hello` durur. Karşı taraf henüz daha fazla stream'e izin vermiyorsa durur ve bir sonraki turda tekrar dener.
 2. `flush`. Başarısız olursa döngüden çıkılır.
 3. Bekleme süresi `ngtcp2_conn_get_expiry` ile hesaplanır (en fazla 1000 ms) ve UDP soketi ile wake eventfd'si üzerinde `poll` yapılır.
 4. Uyandırıldıysa eventfd sayacı boşaltılır.
@@ -142,9 +146,9 @@ Worker thread'in gövdesi. `start` ve ilk `flush` çağrılır; biri başarısı
 
 Sonunda her zaman `fail_all` çağrılır. `Client` yıkıcısı `alive = false` yapar ve eventfd'ye yazar; bu da `poll`'u uyandırır.
 
-#### `Client::Client(host, port, verify)`
+#### `Client::Client(host, port, verify, hello)`
 
-State'i oluşturur, eventfd'yi yaratır (bloklamayan, close-on-exec) ve state'in kendi `shared_ptr`'ini tutan worker thread'i başlatır. `peers.cpp` içindeki `quic_link` tarafından çağrılır. Bağlantı hemen arka planda başlar; yapıcı el sıkışmayı beklemez. (Belirsiz: `eventfd` dönüş değeri kontrol edilmez; başarısız olursa `wake` -1 olur.)
+State'i oluşturur, çağrıların başı için `hello`'yu saklar, eventfd'yi yaratır (bloklamayan, close-on-exec) ve state'in kendi `shared_ptr`'ini tutan worker thread'i başlatır. `peers.cpp` içindeki `quic_link` tarafından çağrılır. Bağlantı hemen arka planda başlar; yapıcı el sıkışmayı beklemez. (Belirsiz: `eventfd` dönüş değeri kontrol edilmez; başarısız olursa `wake` -1 olur.)
 
 #### `Client::~Client()`
 
@@ -156,7 +160,7 @@ Atomik `alive` bayrağını döndürür. `peers.cpp`, ölü bir istemci yerine y
 
 #### `Client::call(request, timeout)`
 
-Göndermenin tek yolu. Mutex altında `alive` kontrol edilir (ölüyse hiçbir şey döndürmez) ve outbox'a bir `Call` konur, sonra eventfd'ye yazılır ve future üzerinde en fazla `timeout` kadar beklenir. Tam cevap baytlarını döndürür; zaman aşımı, ölü bağlantı, stream sıfırlanması veya 32 MiB'ı aşan cevap durumunda `std::nullopt` döndürür. İstek stream sonuyla birlikte gönderilir, bu yüzden bütün bir istek olmalıdır (baytları çağıran oluşturur). Uç durum: zaman aşımında çağrı, stream bitene ya da bağlantı ölene kadar worker'ın listelerinde kalır; promise paylaşıldığı için hiçbir şey askıda kalmaz.
+Göndermenin tek yolu. Mutex altında `alive` ve bekleyenlerin `kMaxWaiting`'i (64 MiB) aşmayacağı kontrol edilir (değilse hiçbir şey döndürmez) ve outbox'a bir `Call` konur, sonra eventfd'ye yazılır ve future üzerinde en fazla `timeout` kadar beklenir. Tam cevap baytlarını döndürür; zaman aşımı, ölü bağlantı, stream sıfırlanması veya 32 MiB'ı aşan cevap durumunda `std::nullopt` döndürür. İstek stream sonuyla birlikte gönderilir, bu yüzden bütün bir istek olmalıdır (baytları çağıran oluşturur). Uç durum: zaman aşımında çağrı, stream bitene ya da bağlantı ölene kadar worker'ın listelerinde kalır; promise paylaşıldığı için hiçbir şey askıda kalmaz.
 
 ### `backend/src/network/releases.cpp` — imzalı sürümü dağıtan ve main'in bir take (alma) emri vermesini sağlayan route'lar
 
@@ -182,7 +186,7 @@ Route `GET /api/network/release`. Header'ı `network::is_network_key` ile kontro
 
 #### `class Package` (stream edilen dosya cevabı)
 
-Büyük bir dosyanın belleğe alınmadan parçalar halinde gönderilmesi için `http::Exchange` arayüzünü uygular. Yapıcı dosyayı açar. `finish(answer)`, içerik türü `application/gzip` ve bilinen uzunlukla cevap verir. `read(piece)`, bloklayan thread havuzuna en fazla 256 KiB okuyan bir iş gönderir, sonra olay döngüsüne geri post eder (`context_.loop.post`) ve `piece` fonksiyonunu baytlarla çağırır. Havuz işi kabul etmezse `piece({})` çağırır (boş parça bağlantıyı bitirir). Erken biten bir dosya boş bir parça üretir, böylece istemci bozuk bir cevap görür (uzunluğu uyuşmaz). İş nesneyi canlı tutsun diye `enable_shared_from_this` kullanır.
+Büyük bir dosyanın belleğe alınmadan parçalar halinde gönderilmesi için `http::Exchange` arayüzünü uygular. Yapıcı dosyayı açar. `finish(answer)`, içerik türü `application/gzip` ve bilinen uzunlukla cevap verir. `read(piece)`, bloklayan thread havuzuna en fazla 256 KiB okuyan bir iş gönderir, sonra olay döngüsüne geri post eder (`context_.loop.post`) ve `piece` fonksiyonunu baytlarla çağırır. Havuz işi kabul etmezse `piece({})` çağırır (boş parça bağlantıyı bitirir). Erken biten bir dosya boş bir parça üretir, böylece istemci bozuk bir cevap görür (uzunluğu uyuşmaz). İş nesneyi canlı tutsun diye `enable_shared_from_this` kullanır; iş bir `http::Returning` de tutar, böylece loop'un thread'i onu bekler. İşin şeridi yoktur: sunucunun kendisinindir.
 
 #### `package(request, context, config)`
 
@@ -338,7 +342,10 @@ Deadline'ı daha erkene çeker. `network.cpp` içindeki admin route'ları taraf�
 
 | Name | Value | Meaning |
 |---|---|---|
-| `kAlpn` | `ansekai-peer` | peer QUIC protokolünün TLS etiketi |
+| `kAlpn` | `ansekai-peer/2` | peer QUIC protokolünün TLS etiketi |
+| `kSecretLabel` / `kSecretSize` | `EXPORTER-ansekai-peer` / 32 | bir üyenin imzaladığı, bağlantının gizli değeri |
+| `kSignatureSize` | 128 | bir çağrının başındaki imza, hex |
+| `kMaxWaiting` | 64 MiB | bağlantıyı bekleyen çağrılar |
 | `kCidSize` | 18 | QUIC bağlantı kimliği uzunluğu |
 | `kMaxPacket` | 1452 | en büyük UDP yükü ve gönderim tamponu |
 | `kMaxAnswer` | 32 MiB | bir QUIC çağrısının kabul ettiği en büyük cevap |
@@ -388,4 +395,4 @@ Güncelleme klasöründeki dosyalar: `request.json` (deadline, release.sh yazar)
 2. **Aynı anda giden node sayısını ya da canary süresini değiştirmek**: varsayılanlar `113_rollouts.sql` içindeki sütun varsayılanlarında ve `open_rollout` içindeki `COALESCE(..., 5)` ile `COALESCE(..., 30)` ifadelerinde bulunur; sınırlar `kMaxWave` ve `kMaxCanaryMinutes` değerleridir. Adminler bunları `action: "settings"` ile canlı olarak değiştirebilir.
 3. **Bir sürümün dosyasını dağıtan yeni bir route eklemek**: `releases.cpp` içinde önce `is_network_key` kontrolü yapan, herhangi bir ismi sıkı biçimde doğrulayan bir fonksiyon yazın, sonra `releases::add_routes` içinde kaydedin (küçük cevaplar için Blocking modda `router.add`, büyük dosyalar için `add_stream` artı `Package` gibi bir `Exchange`).
 4. **Node'un güncelleme sırasında bildirdiği bir alan eklemek**: `updating::refresh` içinde `status.json` dosyasına yazın (ve `release.sh` içinde okuyun); ağda göstermek için `updating.hpp` içindeki `State` yapısına ve gossip'e ekleyin (`gossip.cpp`, `updating::state()` değerini okur).
-5. **QUIC sınırlarını (pencereler, boşta kalma süresi, en büyük cevap) değiştirmek**: `quic_client.cpp` dosyasının başındaki sabitleri düzenleyin. `kMaxPacket` değerini ağ yolunun izin verdiği bir boyutta tutun ve sunucu tarafının (`webtransport/server.cpp`) `ansekai-peer` için kendi sınırları olduğunu unutmayın.
+5. **QUIC sınırlarını (pencereler, boşta kalma süresi, en büyük cevap) değiştirmek**: `quic_client.cpp` dosyasının başındaki sabitleri düzenleyin. `kMaxPacket` değerini ağ yolunun izin verdiği bir boyutta tutun ve sunucu tarafının (`webtransport/server.cpp`) üye çağrıları için kendi sınırları olduğunu unutmayın.

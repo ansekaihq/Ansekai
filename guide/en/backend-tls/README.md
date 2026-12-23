@@ -26,7 +26,7 @@ OpenSSL (memory BIOs, no file descriptors)
 | File | What it holds | Part |
 |---|---|---|
 | `backend/include/ansekai/tls/tls.hpp` | declarations of `Context` and `Session` | [part 1, header](part-1.md#backendincludeansekaitlstlshpp--declarations-of-context-and-session) |
-| `backend/src/tls/tls.cpp` | OpenSSL code, `kChunkSize`, `kGroups` | [part 1, source](part-1.md#backendsrctlstlscpp--the-openssl-implementation) |
+| `backend/src/tls/tls.cpp` | OpenSSL code, `kChunkSize`, `kKeptOutput`, `kGroups` | [part 1, source](part-1.md#backendsrctlstlscpp--the-openssl-implementation) |
 | constants and limits | table of settings | [part 1, settings](part-1.md#settings-constants-and-limits) |
 | pitfalls and recipes | what bites, how to change | [part 1, pitfalls](part-1.md#things-that-bite) |
 

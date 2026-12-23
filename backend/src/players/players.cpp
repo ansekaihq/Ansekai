@@ -6,7 +6,10 @@
 
 #include <chrono>
 #include <format>
+#include <mutex>
 #include <ranges>
+#include <shared_mutex>
+#include <unordered_map>
 
 /**
  * Usings
@@ -36,6 +39,7 @@ using ansekai::players::TokenSettings;
 #define ANSEKAI_ISO_TIME(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 constexpr std::size_t kTokenSize = 32;
+constexpr std::size_t kMaxCheckedKeys = 10000;
 constexpr std::size_t kSessionIdSize = 16;
 constexpr int64_t kSecondsInDay = 24 * 60 * 60;
 constexpr const char *kExpiredLife = "30 days";
@@ -59,6 +63,10 @@ constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, fals
 
 namespace
 {
+    // Keys that opened a game here lately, with the game
+    std::shared_mutex checked_mutex;
+    std::unordered_map<std::string, std::string> checked_keys;
+
     Player player_from(const Row &row)
     {
         // A guest has no email
@@ -132,7 +140,34 @@ namespace
  */
 std::optional<GameAccess> ansekai::players::find_access(Database &database, std::string_view api_key, const std::string &module)
 {
-    return access_from(database.query(std::format(kAccessQuery, "g.api_key = $1"), {std::string(api_key), module}), module);
+    auto access = access_from(database.query(std::format(kAccessQuery, "g.api_key = $1"), {std::string(api_key), module}), module);
+    std::unique_lock lock(checked_mutex);
+
+    if (!access)
+    {
+        checked_keys.erase(std::string(api_key));
+        return access;
+    }
+
+    if (checked_keys.size() >= kMaxCheckedKeys && !checked_keys.contains(std::string(api_key)))
+    {
+        checked_keys.erase(checked_keys.begin());
+    }
+
+    checked_keys.insert_or_assign(std::string(api_key), access->game_id);
+
+    return access;
+}
+
+/**
+ * The game of a key that was checked here lately
+ */
+std::string ansekai::players::game_of_key(std::string_view api_key)
+{
+    std::shared_lock lock(checked_mutex);
+    auto found = checked_keys.find(std::string(api_key));
+
+    return found == checked_keys.end() ? "" : found->second;
 }
 
 /**

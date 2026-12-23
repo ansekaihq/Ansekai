@@ -93,7 +93,7 @@ homes::call_member
   breaker açık veya 16 çağrı havada? -> hemen 503
   peers::call(member, ...)  -- transport http: boş döner
         tcp:  TcpLink (üye anahtarlarıyla imzalı hello, X25519, ChaCha20-Poly1305 frame'ler)
-        quic: quic::Client (ALPN ansekai-peer), çağrı başına bir stream
+        quic: quic::Client (ALPN ansekai-peer/2), çağrı başına bir stream, önünde [ad][bağlantının gizli değeri üzerinde imza]
         cevap yok / 501 peer_unsupported -> boş döner, üye 10 sn "dinlenir"
   boş -> libcurl HTTPS, X-Ansekai-Ticket ve X-Ansekai-Protocol başlıklarıyla
 ```
@@ -142,8 +142,8 @@ Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla
 | gossip `Worker` | `gossip::run` içinde yapılır | veritabanı ve DNS işi; sonucu loop'a geri postalar |
 | `homes::run` | `main.cpp` içinde `std::jthread` | her 10 sn: bekleyenleri tara, hesapları teslim et, silinen oyunları durdur, purge; her 6. turda `refresh_key` ve `write_members` |
 | `rollouts::run` | `main.cpp` içinde `std::jthread` | her `rollout_check_seconds` `step` çağırır (yalnız kurulumu bitmiş main'de) |
-| TCP peer sunucusu | `main.cpp` içinde `peers::serve_tcp` çalıştıran thread (yalnız `peer_port` 0 değilse) | Tsunagi loop'u; hello ve frame'ler; çağrılar 8 thread'lik havuza gider, kuyruk 4096 |
-| QUIC peer sunucusu | `peers::serve_quic` çalıştıran thread | `peers = &router` ile `webtransport::Server` |
+| TCP peer sunucusu | `main.cpp` içinde `peers::serve_tcp` çalıştıran thread (yalnız `peer_port` 0 değilse) | Tsunagi loop'u; hello ve frame'ler; çağrılar 8 thread'lik havuza gider, kuyruk 4096, bir üye aynı anda 6 thread alır |
+| QUIC peer sunucusu | `peers::serve_quic` çalıştıran thread | `peers = &router` ve imzayı denetleyen `member` ile `webtransport::Server` |
 | TCP link okuyucusu | her `TcpLink` için bir tane | cevapları okur, promise'leri tamamlar |
 | QUIC istemci worker'ı | her `quic::Client` için bir tane | tüm ngtcp2 işi; diğer thread'ler `outbox` ve eventfd kullanır |
 | route thread'leri | router, `RouteMode::Blocking` route'lar için | bu modülün tüm route'ları Blocking'dir, veritabanı kullanabilir; release paketi route'u bir stream route'tur, dosyayı blocking havuzu ile okur |
@@ -184,6 +184,7 @@ Neyi kontrol eder:
 - Katılma ve anahtar istekleri: member secret ile network, name ve zaman üzerinde HMAC proof (60 sn); yeni member key eski key ile imzalanmalı; çıkarılmış isimler reddedilir.
 - Ticket'lar: imza, süre, üye hash'i, amaç; bir `t2` hiçbir `t3` route'unu açmaz. Yalnız `/api/storage/file` adresinde ticket alabilir. Oyun id'leri `is_uuid`'den geçer. Üye route'ları kendilerini gizlemek için 403 değil 404 döner.
 - Peers TCP: 60 sn zaman penceresiyle imzalı hello, X25519 anahtar değişimi, yön başına anahtarlar, nonce olarak sayaçlar, 32 MiB'a kadar frame, hello yapmamış en çok 256 bağlantı, hello için 5 sn.
+- Peers QUIC: her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; gossip'in bildiği anahtarla doğrulanır. Ondan önce en çok 64 KiB tutulur, 5 sn; bağlantı başına 32 MiB çağrı, adres başına 256 bağlantı.
 - Release paketi: network key başlığı, sıkı isim regex'i `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, `..` yok. Modül release'e güvenmez: kurucu imzaları kendi root anahtarıyla doğrular, sunucu kendisi hiçbir şey kurmaz.
 - Admin route'ları: `site::admin_of`, yoksa 404.
 
@@ -197,8 +198,8 @@ Yapmadıkları: hem network key'e hem gossip key'e sahip birinin gürültüyle h
 | Tüm liste sync | her 30 sn bir üyeye |
 | Replay belleği | en çok 200000 paket |
 | Üye başına havadaki çağrı | 16 (`kMaxInFlight`); çağrı zaman aşımı 15 sn, bağlanma 3 sn |
-| TCP frame | en çok 32 MiB; sunucu havuzu 8 thread, kuyruk 4096 |
-| QUIC cevabı | en çok 32 MiB; stream başına akış penceresi 16 MiB; boşta 30 sn |
+| TCP frame | en çok 32 MiB, üstündeki cevap 507 `answer_too_large`; sunucu havuzu 8 thread, kuyruk 4096, bir üye için 1024'ü ve 6 thread |
+| QUIC cevabı | en çok 32 MiB, üstünde 507 `answer_too_large`; en çok 64 MiB çağrı bekler; stream başına akış penceresi 16 MiB; boşta 30 sn |
 | Release paketi okuma | 256 KiB parçalar, akıtılır |
 | Rollout | `wave` 1 ile 50; `canaryMinutes` 0 ile 10080 |
 | Bekleyen oyun | her 10 sn denenir, 2 dakikada bırakılır |

@@ -1,9 +1,11 @@
 #include "ansekai/webtransport/server.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/places.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/request.hpp"
 #include "ansekai/http/router.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/quic_client.hpp"
 #include "ansekai/players/routes.hpp"
@@ -26,11 +28,13 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -52,6 +56,7 @@ constexpr std::size_t kCidSize = 18;
 constexpr std::size_t kMaxPacket = 1452;         // Bytes of one UDP packet this server writes
 constexpr std::size_t kMaxDatagram = 1100;       // A packet of a room above this goes on the stream, a datagram has to fit one packet
 constexpr std::size_t kMaxStreamBuffer = 1 << 20; // Bytes that wait on one stream, a player that doesn't read is dropped
+constexpr std::size_t kMaxUnacked = 4 << 20;      // With those that went out and weren't acked, they stay here until they are
 constexpr std::size_t kMaxCallBytes = 4 << 20;    // Calls of the modules that wait on one session, their count alone let a gigabyte wait
 constexpr std::size_t kMaxRoomPacket = 64 * 1024;
 constexpr std::size_t kMaxFileHead = 16 * 1024;     // The head of a file on a stream of its own, like a message of the WebSocket
@@ -67,6 +72,14 @@ constexpr std::size_t kHandshakesPerAddress = 16;           // Handshakes of one
 constexpr std::chrono::seconds kRetryTimeout(10);           // A Retry token works this long
 constexpr std::size_t kMaxDatagrams = 256;                  // Datagrams that wait for room in a packet, the oldest go first: a datagram may be lost anyway
 constexpr std::size_t kMaxPeerBuffer = 32 * 1024 * 1024;    // Bytes of calls of a member that wait on one connection, the calls over TCP stop at the same size
+constexpr std::size_t kMaxPeerRunning = 16 * 1024 * 1024;   // Bytes of calls that run above this hold back the window of the member
+constexpr std::size_t kMaxStrangerBuffer = 64 * 1024;       // Before it said which member it is,
+constexpr std::chrono::seconds kHelloTime(5);               // and how long it has for that
+constexpr std::size_t kMaxHeld = 512 * 1024 * 1024;         // Bytes this server keeps for all players: above it the connections that hold the most go
+constexpr std::size_t kHeldAfter = kMaxHeld / 2;            // until this much is left
+constexpr int kMaxRounds = 1024;                            // Writes of one connection in a row, the others have their turn after that
+constexpr unsigned kThreads = 8;
+constexpr unsigned kThreadsOfGame = 4;                      // One game or one member has at once
 constexpr std::chrono::seconds kCheckEvery(2); // Sessions of rooms that ended close this often
 constexpr int64_t kFakeControlStream = (int64_t{1} << 60) + 3; // nghttp3 writes its own SETTINGS there and they go nowhere, ours have WebTransport in them
 
@@ -164,6 +177,8 @@ namespace
     struct Outgoing
     {
         std::deque<std::string> chunks;
+        std::size_t at = 0;     // The chunk the next bytes come from,
+        std::size_t inside = 0; // and where in it
         uint64_t base = 0;    // The stream offset of the first byte of the first chunk
         uint64_t size = 0;    // Bytes in the chunks
         uint64_t written = 0; // Bytes handed to QUIC, counted from base
@@ -204,24 +219,20 @@ namespace
         // The next bytes for QUIC, from one chunk
         std::string_view next() const
         {
-            uint64_t skip = written;
-
-            for (const std::string &chunk : chunks)
-            {
-                if (skip < chunk.size())
-                {
-                    return std::string_view(chunk).substr(skip);
-                }
-
-                skip -= chunk.size();
-            }
-
-            return {};
+            return at < chunks.size() ? std::string_view(chunks[at]).substr(inside) : std::string_view();
         }
 
         void wrote(std::size_t count)
         {
             written += count;
+            inside += count;
+
+            while (at < chunks.size() && inside >= chunks[at].size())
+            {
+                inside -= chunks[at].size();
+                at++;
+            }
+
             fin_written = fin && written == size;
         }
 
@@ -237,6 +248,7 @@ namespace
                 base += gone;
                 size -= gone;
                 written -= gone;
+                at -= std::min<std::size_t>(at, 1);
                 chunks.pop_front();
             }
         }
@@ -254,6 +266,7 @@ namespace ansekai::webtransport
         int64_t connect_stream = -1;
         int64_t data_stream = -1; // The first stream the player opened, what must arrive goes there
         std::string socket_game; // A game for the modules, a room and a player for a room
+        std::string counts_for;  // The game whose share of the threads its calls take
         std::shared_ptr<ansekai::realtime::Channel> channel;
         std::deque<std::string> waiting; // Packets for the player before it opened its stream
         std::size_t waiting_bytes = 0;
@@ -279,6 +292,8 @@ namespace ansekai::webtransport
         Kind kind = Kind::Unknown;
         std::string head;    // Bytes until the kind is known
         std::string in;      // Packets of a room that aren't whole yet, or the head and bytes of a file
+        std::size_t credited = 0; // Bytes of a file in there whose room was given back already
+        bool said_hello = false;  // The start of a call of a member that says who it is was read
         int64_t session = -1;
         Outgoing out;        // Only streams this server writes itself
 
@@ -322,6 +337,12 @@ namespace ansekai::webtransport
         ngtcp2_ccerr error{};
         bool handshaking = true;       // Counted among the handshakes of the server and of its address until it ends
         std::size_t peer_buffered = 0; // Bytes of calls of a member that wait for the end of their stream
+        std::size_t peer_running = 0;  // Bytes of calls that run or wait for a thread,
+        std::size_t peer_owed = 0;     // and what the member may only send once those are answered
+        std::string member;            // Which member it is, empty until it proved it
+        std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
+        std::optional<ansekai::core::Places::Place> place; // Among the connections of its address
+        bool reading = false;          // Inside ngtcp2, which takes no write there
     };
 
     struct Server::State
@@ -341,6 +362,7 @@ namespace ansekai::webtransport
         tsunagi::net::Address local;
         std::atomic<bool> stopped{false};
         std::optional<ansekai::core::ThreadPool> pool; // Calls of members use the database
+        std::optional<ansekai::core::Places> places;
         std::unordered_map<uint64_t, Connection *> by_id;
         uint64_t next_connection = 1;
     };
@@ -435,7 +457,7 @@ namespace
 
         Stream &stream = connection.streams[session.data_stream];
 
-        if (stream.out.unsent() + framed.size() > kMaxStreamBuffer)
+        if (stream.out.unsent() + framed.size() > kMaxStreamBuffer || stream.out.size + framed.size() > kMaxUnacked)
         {
             connection.closing = true;
             return;
@@ -459,34 +481,44 @@ namespace
 
     void run_call(ServerState &state, uint64_t session_id);
 
-    // A whole packet of a room from the player, the answer goes back on the stream
-    // A call of the modules uses the database, it runs on the pool one at a time like on the WebSocket
+    // Can a packet of a room pass the ones that wait: moves, acks and pongs do, an input stays behind the call before it
+    bool passes(std::string_view packet)
+    {
+        uint8_t kind = packet.empty() ? 0 : static_cast<uint8_t>(packet.front());
+
+        return kind == ansekai::plugins::replica::kMove || kind == ansekai::plugins::replica::kAck || kind == ansekai::plugins::replica::kPong;
+    }
+
+    // A whole packet of a player, the answer goes back on the stream. Inputs, moves and pongs of a room go into its inbox here; everything else,
+    // the calls of the modules and those of a room, runs on the pool one at a time like on the WebSocket: this thread serves every connection,
+    // it never waits for a room that is in the middle of its step
     void take_room_packet(Connection &connection, Session &session, std::string_view packet)
     {
-        if (session.module)
+        if (!session.module && (passes(packet) || (!session.busy && session.calls.empty())))
         {
-            if (session.calls.size() >= 256 || session.call_bytes + packet.size() > kMaxCallBytes)
+            if (auto answer = ansekai::rooms::socket_quick(session.socket_game, packet, true))
             {
-                connection.closing = true;
+                if (!answer->empty())
+                {
+                    deliver(connection, session, *answer);
+                }
+
                 return;
             }
+        }
 
-            session.call_bytes += packet.size();
-            session.calls.emplace_back(packet);
-
-            if (!session.busy)
-            {
-                run_call(*connection.server, session.id);
-            }
-
+        if (session.calls.size() >= 256 || session.call_bytes + packet.size() > kMaxCallBytes)
+        {
+            connection.closing = true;
             return;
         }
 
-        std::string answer = ansekai::rooms::session_message(session.socket_game, session.channel, packet);
+        session.call_bytes += packet.size();
+        session.calls.emplace_back(packet);
 
-        if (!answer.empty())
+        if (!session.busy)
         {
-            deliver(connection, session, answer);
+            run_call(*connection.server, session.id);
         }
     }
 
@@ -519,6 +551,14 @@ namespace
     }
 
     void pump_file(Connection &connection, int64_t stream_id);
+
+    // Each address stands in line for the threads by itself, and the lines of a game share a part of them
+    ansekai::core::Lane lane_of(const std::string &ip, const std::string &game)
+    {
+        std::string address = ansekai::limits::source_of(ip);
+
+        return game.empty() ? ansekai::core::Lane{"visitor:" + address, "visitor:" + address} : ansekai::core::Lane{"game:" + game + "|" + address, "game:" + game};
+    }
 
     // The answer of the exchange: its head framed like a packet, then the bytes of a download, then the end of the stream
     void file_answer(Connection &connection, int64_t stream_id, const ansekai::http::Response &response)
@@ -633,8 +673,12 @@ namespace
             std::string piece = std::move(stream.in);
 
             stream.in.clear();
+            // The room of what came with the head was given back when it came
+            std::size_t known = std::min(stream.credited, piece.size());
+
+            stream.credited = 0;
             stream.feeding = true;
-            stream.exchange->write(piece, [&state, connection_id, stream_id, size = piece.size()](bool more)
+            stream.exchange->write(piece, [&state, connection_id, stream_id, size = piece.size() - known](bool more)
             {
                 Connection *connection = nullptr;
                 Stream *stream = file_stream(state, connection_id, stream_id, &connection);
@@ -687,7 +731,9 @@ namespace
 
         stream.feeding = true;
 
-        bool accepted = state.pool->submit([&state, connection_id, stream_id, head = std::move(head), ip = connection.peer_ip]
+        Session *session = session_of(connection, stream.session);
+        bool accepted = state.pool->submit(lane_of(connection.peer_ip, session != nullptr ? session->counts_for : ""),
+                                           [&state, connection_id, stream_id, head = std::move(head), ip = connection.peer_ip]
         {
             uint64_t size = 0;
             std::expected<std::shared_ptr<ansekai::http::Exchange>, ansekai::http::Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
@@ -717,7 +763,7 @@ namespace
                 {
                     // The bytes that came or come are thrown away, the answer says why
                     stream->skip = true;
-                    ngtcp2_conn_extend_max_stream_offset(connection->conn, stream_id, stream->in.size());
+                    ngtcp2_conn_extend_max_stream_offset(connection->conn, stream_id, stream->in.size() - std::min(stream->credited, stream->in.size()));
                     stream->in.clear();
                     file_answer(*connection, stream_id, opened.error());
                     return;
@@ -786,6 +832,7 @@ namespace
 
             stream.in.erase(0, position + size);
             stream.file_head = true;
+            stream.credited = stream.in.size();
 
             // What came with the head was given back to flow control already, only bytes after this wait for the disk
             open_file(connection, stream_id, stream, std::move(head));
@@ -1046,7 +1093,7 @@ namespace
         // The session is only made when the pool answers, CONNECTs that come before that count for the limit already
         connection.opening++;
 
-        bool accepted = state.pool->submit([&state, connection_id, stream_id, query = std::move(query), ip]
+        bool accepted = state.pool->submit(lane_of(ip, ""), [&state, connection_id, stream_id, query = std::move(query), ip]
         {
             ansekai::http::Request request;
             std::string game_id;
@@ -1057,9 +1104,19 @@ namespace
             request.secure = true;
             request.peer = ip;
 
-            auto refused = ansekai::players::socket_accept(request, game_id);
+            int status = 503;
 
-            state.loop->post([&state, connection_id, stream_id, game_id, ip, status = refused.status]
+            // The connection counts this session until it hears back, whatever goes wrong
+            try
+            {
+                status = ansekai::players::socket_accept(request, game_id).status;
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "opening a session of WebTransport failed: " << error.what() << std::endl;
+            }
+
+            state.loop->post([&state, connection_id, stream_id, game_id, ip, status]
             {
                 auto found = state.by_id.find(connection_id);
 
@@ -1072,9 +1129,15 @@ namespace
 
                 connection.opening -= std::min<std::size_t>(connection.opening, 1);
 
+                // The player closed the stream while the pool looked, there is no one to open a session for
+                if (!connection.streams.contains(stream_id))
+                {
+                    return;
+                }
+
                 if (status != 0)
                 {
-                    respond(connection, stream_id, status == 401 ? "401" : status == 403 ? "403" : "400", false);
+                    respond(connection, stream_id, status == 401 ? "401" : status == 403 ? "403" : status == 503 ? "503" : "400", false);
                     flush(connection);
                     return;
                 }
@@ -1085,6 +1148,7 @@ namespace
                 session.id = id;
                 session.connect_stream = stream_id;
                 session.socket_game = game_id;
+                session.counts_for = game_id;
                 session.module = true;
                 session.ip = ip;
                 state.sessions[id] = {&connection, stream_id};
@@ -1154,9 +1218,20 @@ namespace
         session->calls.pop_front();
         session->call_bytes -= std::min(session->call_bytes, call.size());
 
-        bool accepted = state.pool->submit([&state, session_id, game_id = session->socket_game, ip = session->ip, channel = session->channel, call = std::move(call)]
+        bool accepted = state.pool->submit(lane_of(connection->peer_ip, session->counts_for),
+                                           [&state, session_id, module = session->module, game_id = session->socket_game, ip = session->ip, channel = session->channel, call = std::move(call)]
         {
-            std::string answer = ansekai::players::socket_message(game_id, ip, channel, call, "webtransport");
+            std::string answer;
+
+            // The next call of the session waits for this one, a call that fails loses only its answer
+            try
+            {
+                answer = module ? ansekai::players::socket_message(game_id, ip, channel, call, "webtransport") : ansekai::rooms::session_message(game_id, channel, call);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "a call over WebTransport failed: " << error.what() << std::endl;
+            }
 
             state.loop->post([&state, session_id, answer = std::move(answer)]
             {
@@ -1171,7 +1246,12 @@ namespace
 
                 if (Session *session = session_of(*connection, stream); session != nullptr)
                 {
-                    deliver(*connection, *session, answer);
+                    if (!answer.empty())
+                    {
+                        deliver(*connection, *session, answer);
+                    }
+
+                    // The flush may close the connection, the next call looks for its session again
                     flush(*connection);
                     run_call(state, session_id);
                 }
@@ -1236,6 +1316,8 @@ namespace
         session.id = id;
         session.connect_stream = stream_id;
         session.socket_game = socket_game;
+        session.counts_for = ansekai::rooms::game_of_socket(socket_game);
+        session.ip = connection.peer_ip;
         state.sessions[id] = {&connection, stream_id};
 
         // A push of the room comes from any thread and goes to the loop of this server
@@ -1344,14 +1426,62 @@ namespace
         return static_cast<Connection *>(ref->user_data)->conn;
     }
 
+    // Who sends a call stands at its start. 0 while it isn't all there, below 0 for one that is no member
+    int take_hello(Connection &connection, Stream &stream)
+    {
+        std::size_t name = stream.in.empty() ? 0 : static_cast<uint8_t>(stream.in.front());
+        std::size_t size = 1 + name + ansekai::network::quic::kSignatureSize;
+
+        if (stream.in.empty() || stream.in.size() < size)
+        {
+            return 0;
+        }
+
+        std::string_view hello(stream.in);
+
+        // Every call says it, the first one is checked: the signature is of a secret only this connection has
+        if (connection.member.empty())
+        {
+            std::array<unsigned char, ansekai::network::quic::kSecretSize> secret{};
+
+            if (name == 0 || !connection.server->options.member ||
+                SSL_export_keying_material(connection.ssl, secret.data(), secret.size(), ansekai::network::quic::kSecretLabel.data(), ansekai::network::quic::kSecretLabel.size(), nullptr,
+                                           0, 0) != 1 ||
+                !connection.server->options.member(hello.substr(1, name), hello.substr(1 + name, ansekai::network::quic::kSignatureSize),
+                                                   std::string_view(reinterpret_cast<const char *>(secret.data()), secret.size())))
+            {
+                return -1;
+            }
+
+            connection.member = hello.substr(1, name);
+        }
+
+        stream.in.erase(0, size);
+        stream.said_hello = true;
+        connection.peer_buffered -= size;
+
+        return 1;
+    }
+
+    // A call of a member was answered, the room its bytes held goes back
+    void answered(Connection &connection, std::size_t held)
+    {
+        connection.peer_running -= std::min(connection.peer_running, held);
+
+        if (connection.peer_running <= kMaxPeerRunning && connection.peer_owed > 0)
+        {
+            ngtcp2_conn_extend_max_offset(connection.conn, std::exchange(connection.peer_owed, 0));
+        }
+    }
+
     // A call of a member is the whole stream, its answer goes back with the end of the stream
     int take_peer_data(Connection &connection, int64_t stream_id, const uint8_t *data, std::size_t size, bool fin)
     {
         Stream &stream = connection.streams[stream_id];
         ServerState &state = *connection.server;
 
-        // The window opens as the bytes come, so the bytes that wait are counted here: a stranger on this port can't fill the memory
-        if (connection.peer_buffered + size > kMaxPeerBuffer)
+        // The window opens as the bytes come, so the bytes that wait are counted here: a stranger on this port keeps almost nothing in the memory
+        if (connection.peer_buffered + size > (connection.member.empty() ? kMaxStrangerBuffer : kMaxPeerBuffer))
         {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
@@ -1360,23 +1490,37 @@ namespace
         stream.in.append(reinterpret_cast<const char *>(data), size);
         connection.peer_buffered += size;
         ngtcp2_conn_extend_max_stream_offset(connection.conn, stream_id, size);
-        ngtcp2_conn_extend_max_offset(connection.conn, size);
+
+        // A member that sends faster than its calls run waits for them
+        connection.peer_running > kMaxPeerRunning ? void(connection.peer_owed += size) : ngtcp2_conn_extend_max_offset(connection.conn, size);
+
+        if (!stream.said_hello && take_hello(connection, stream) < 0)
+        {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
 
         if (!fin)
         {
             return 0;
         }
 
+        if (!stream.said_hello)
+        {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+
         uint64_t id = connection.id;
         std::string ip = connection.peer_ip;
+        std::size_t held = stream.in.size();
 
-        connection.peer_buffered -= stream.in.size();
+        connection.peer_buffered -= std::min(connection.peer_buffered, held);
+        connection.peer_running += held;
 
-        bool accepted = state.pool->submit([&state, id, stream_id, request = std::move(stream.in), ip]
+        bool accepted = state.pool->submit("member:" + connection.member, [&state, id, stream_id, held, request = std::move(stream.in), ip]
         {
             std::string answer = ansekai::network::peers::answer_request(*state.options.peers, request, ip);
 
-            state.loop->post([&state, id, stream_id, answer = std::move(answer)]
+            state.loop->post([&state, id, stream_id, held, answer = std::move(answer)]
             {
                 auto found = state.by_id.find(id);
 
@@ -1385,17 +1529,26 @@ namespace
                     return;
                 }
 
-                Stream &stream = found->second->streams[stream_id];
+                Connection &connection = *found->second;
 
-                stream.kind = Stream::Kind::Peer;
-                stream.out.append(answer);
-                stream.out.fin = true;
-                flush(*found->second);
+                answered(connection, held);
+
+                // The member gave up on this call, its stream is gone
+                if (auto stream = connection.streams.find(stream_id); stream != connection.streams.end())
+                {
+                    stream->second.out.append(answer);
+                    stream->second.out.fin = true;
+                }
+
+                flush(connection);
             });
         });
 
+        stream.in.clear();
+
         if (!accepted)
         {
+            answered(connection, held);
             stream.out.append(ansekai::network::peers::busy_answer());
             stream.out.fin = true;
         }
@@ -1669,7 +1822,11 @@ namespace
 
         connection.timer->after(delay, [pointer]
         {
+            pointer->reading = true;
+
             int result = ngtcp2_conn_handle_expiry(pointer->conn, now_ns());
+
+            pointer->reading = false;
 
             if (result != 0)
             {
@@ -1684,7 +1841,8 @@ namespace
     // Write what waits: HTTP/3 first, then the streams of sessions, then datagrams
     void flush(Connection &connection)
     {
-        if (connection.draining)
+        // Inside a callback of ngtcp2 nothing may be written, who called it writes after it
+        if (connection.draining || connection.reading)
         {
             return;
         }
@@ -1712,7 +1870,9 @@ namespace
         ngtcp2_path path = path_of(connection);
         ngtcp2_tstamp now = now_ns();
 
-        for (int rounds = 0; rounds < 1024; rounds++)
+        bool finished = false;
+
+        for (int rounds = 0; rounds < kMaxRounds; rounds++)
         {
             ngtcp2_pkt_info info{};
             int64_t stream_id = -1;
@@ -1849,10 +2009,38 @@ namespace
 
             if (written == 0)
             {
+                finished = true;
                 break;
             }
 
             send_packet(*connection.server, connection.address, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(written)));
+        }
+
+        // The rounds ran out, maybe with a packet that is half full: ngtcp2 writes into it until it goes, so it goes now, and the rest has its turn
+        // after the other connections
+        if (!finished)
+        {
+            ngtcp2_pkt_info info{};
+            ngtcp2_ssize last = ngtcp2_conn_writev_stream(connection.conn, &path, &info, packet.data(), packet.size(), nullptr, NGTCP2_WRITE_STREAM_FLAG_NONE, -1, nullptr, 0, now);
+
+            if (last < 0)
+            {
+                drop(connection);
+                return;
+            }
+
+            if (last > 0)
+            {
+                send_packet(*connection.server, connection.address, std::string_view(reinterpret_cast<const char *>(packet.data()), static_cast<std::size_t>(last)));
+            }
+
+            connection.server->loop->post([server = connection.server, id = connection.id]
+            {
+                if (auto found = server->by_id.find(id); found != server->by_id.end())
+                {
+                    flush(*found->second);
+                }
+            });
         }
 
         arm_timer(connection);
@@ -1921,7 +2109,12 @@ namespace
     {
         ngtcp2_path path = path_of(connection);
         ngtcp2_pkt_info info{};
+
+        connection.reading = true;
+
         int result = ngtcp2_conn_read_pkt(connection.conn, &path, &info, reinterpret_cast<const uint8_t *>(data.data()), data.size(), now_ns());
+
+        connection.reading = false;
 
         // The other side closed, the connection waits three PTOs for late packets and goes
         if (result == NGTCP2_ERR_DRAINING)
@@ -2009,9 +2202,18 @@ namespace
             return;
         }
 
+        // A client that proved its address counts too: connections that live, not only handshakes, are what an address has a number of
+        auto place = state.places->take(ip);
+
+        if (!place)
+        {
+            return;
+        }
+
         auto owned = std::make_unique<Connection>();
         Connection &connection = *owned;
 
+        connection.place = std::move(place);
         connection.server = &state;
         connection.peer = -1;
         connection.address = from;
@@ -2043,6 +2245,7 @@ namespace
         params.initial_max_streams_uni = kMaxStreams;
         params.max_idle_timeout = static_cast<ngtcp2_duration>(std::chrono::duration_cast<std::chrono::nanoseconds>(kIdleTimeout).count());
         params.max_datagram_frame_size = 65535;
+        params.disable_active_migration = 1; // A connection stays on the address it came from, a new network is a new connection
         params.original_dcid = original;
         params.original_dcid_present = 1;
 
@@ -2127,11 +2330,74 @@ namespace
 
         if (found != state.by_cid.end())
         {
-            read_packet(*found->second, data);
+            // From another address it isn't of this client: its answers go to the first one, and what a stranger sends must not count for it
+            if (from.size() == found->second->address.size() && std::memcmp(from.native(), found->second->address.native(), from.size()) == 0)
+            {
+                read_packet(*found->second, data);
+            }
+
             return;
         }
 
         accept_connection(state, data, from);
+    }
+
+    // What a connection keeps here: bytes its player didn't ack or didn't finish, and calls that wait
+    std::size_t held_by(const Connection &connection)
+    {
+        std::size_t bytes = connection.peer_buffered + connection.peer_running;
+
+        for (const auto &[id, stream] : connection.streams)
+        {
+            bytes += stream.out.size + stream.in.size() + stream.head.size();
+        }
+
+        for (const auto &[id, session] : connection.sessions)
+        {
+            bytes += session.waiting_bytes + session.call_bytes;
+        }
+
+        for (const std::string &datagram : connection.datagrams)
+        {
+            bytes += datagram.size();
+        }
+
+        return bytes;
+    }
+
+    // Each connection keeps to its own limits, thousands of them that all sit at theirs would still fill the memory: the ones that hold the most go
+    void let_heaviest_go(ServerState &state)
+    {
+        std::vector<std::pair<std::size_t, Connection *>> holding;
+        std::size_t held = 0;
+
+        for (const auto &[pointer, connection] : state.connections)
+        {
+            std::size_t bytes = held_by(*connection);
+
+            held += bytes;
+            holding.emplace_back(bytes, pointer);
+        }
+
+        if (held <= kMaxHeld)
+        {
+            return;
+        }
+
+        std::ranges::sort(holding, std::greater<>());
+        std::cerr << "quic holds " << (held >> 20) << " MB for its clients, the heaviest connections go" << std::endl;
+
+        for (const auto &[bytes, connection] : holding)
+        {
+            if (held <= kHeldAfter)
+            {
+                return;
+            }
+
+            held -= bytes;
+            connection->closing = true;
+            flush(*connection);
+        }
     }
 
     int select_alpn(SSL *, const unsigned char **out, unsigned char *out_size, const unsigned char *in, unsigned int in_size, void *argument)
@@ -2266,7 +2532,8 @@ Server::Server(Options options) : state_(std::make_unique<State>())
     SSL_CTX_set_alpn_select_cb(state_->tls, select_alpn, &state_->options);
 
     // Calls of members and of the modules use the database
-    state_->pool.emplace(8, 4096);
+    state_->pool.emplace(kThreads, ansekai::core::PoolLimits{.queue = 4096, .lane = 256, .group = 1024, .running = kThreadsOfGame});
+    state_->places.emplace(state_->options.address_limit, kMaxConnections);
     random_bytes(state_->reset_secret.data(), state_->reset_secret.size());
     random_bytes(state_->retry_secret.data(), state_->retry_secret.size());
 
@@ -2344,6 +2611,13 @@ void Server::run()
 
         for (auto &[pointer, connection] : state.connections)
         {
+            // The port of members keeps nobody who doesn't say which one it is, packets that say nothing hold no place
+            if (state.options.peers != nullptr && connection->member.empty() && std::chrono::steady_clock::now() - connection->opened > kHelloTime)
+            {
+                ended.push_back(pointer);
+                continue;
+            }
+
             for (const auto &[stream, session] : connection->sessions)
             {
                 if (session.module ? ansekai::players::clients_stopped(session.socket_game) : ansekai::rooms::socket_closed(session.socket_game))
@@ -2359,6 +2633,8 @@ void Server::run()
             connection->closing = true;
             flush(*connection);
         }
+
+        let_heaviest_go(state);
     });
 
     state.loop->run();

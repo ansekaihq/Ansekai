@@ -1,7 +1,9 @@
 #include "ansekai/link/server.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/places.hpp"
 #include "ansekai/http/server.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/link/cipher.hpp"
 
 #include "tsunagi/tsunagi.hpp"
@@ -10,6 +12,7 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -38,7 +41,7 @@ constexpr unsigned kEntries = 1024;
 constexpr unsigned kBufferCount = 1024;
 constexpr unsigned kBufferSize = 2048;
 constexpr unsigned kBlockingThreads = 8;
-constexpr std::size_t kBlockingQueue = 256;
+constexpr std::size_t kBlockingQueue = 1024;
 
 constexpr uint8_t kVersion = 1;
 constexpr std::size_t kIdSize = 16;
@@ -59,9 +62,7 @@ constexpr std::size_t kProvenKept = 4;
 constexpr uint8_t kFromClient = 0;
 constexpr uint8_t kFromServer = 1;
 
-constexpr std::size_t kMaxWaiting = 32;
-constexpr std::size_t kMaxResponses = 64;
-constexpr std::chrono::seconds kExpirePeriod(30);
+constexpr std::chrono::seconds kExpirePeriod(10);
 constexpr std::chrono::seconds kSweepEvery(10);
 constexpr std::chrono::seconds kFirstPacket(30); // A connection brings a packet of a session within this, an open socket that says nothing costs an attacker nothing
 constexpr std::chrono::minutes kQuiet(5);         // Like a session, a connection without a packet of one this long closes
@@ -75,6 +76,8 @@ namespace
         std::string pending = {};
         std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point heard = {}; // The last packet of a session, nothing before the first
+        std::weak_ptr<Session> session = {};              // The one that sent it
+        std::optional<ansekai::core::Places::Place> place = std::nullopt; // Among the connections of its address
     };
 
     // Everything of the thread of the server
@@ -198,17 +201,15 @@ namespace
     // Start the messages whose turn came while they waited
     void run_waiting(State &state, const std::shared_ptr<Session> &session)
     {
-        auto next = session->waiting.find(session->next_id);
-
-        if (next == session->waiting.end() || !session->running.empty())
+        if (!session->running.empty())
         {
             return;
         }
 
-        std::string text = std::move(next->second);
-
-        session->waiting.erase(next);
-        run_message(state, session, session->next_id, std::move(text));
+        if (auto text = session->take_next())
+        {
+            run_message(state, session, session->next_id, std::move(*text));
+        }
     }
 
     void finish_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string answer)
@@ -222,13 +223,7 @@ namespace
 
         send_message(state, *session, kResponse, id, answer);
 
-        session->responses.insert_or_assign(id, std::move(answer));
-
-        if (session->responses.size() > kMaxResponses)
-        {
-            session->responses.erase(session->responses.begin());
-        }
-
+        session->keep_answer(id, std::move(answer));
         run_waiting(state, session);
     }
 
@@ -260,10 +255,21 @@ namespace
 
         const char *transport = session->via == Transport::Tcp ? "tcp" : "udp";
 
-        // Each game is a lane of the threads, the calls of one game wait behind each other and not in front of the others
-        bool accepted = state.blocking.submit(session->game_id, [&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
+        // Each address of a game stands in line by itself and the game has a share of the threads, nobody waits in front of the others
+        ansekai::core::Lane lane{session->counts_for + "|" + ansekai::limits::source_of(session->ip), session->counts_for};
+        bool accepted = state.blocking.submit(lane, [&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
         {
-            auto answer = std::make_shared<std::string>(state.handler(session->game_id, transport, ip, channel, text));
+            auto answer = std::make_shared<std::string>();
+
+            // The next message of the session waits for this one, one that fails loses only its answer
+            try
+            {
+                *answer = state.handler(session->game_id, transport, ip, channel, text);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "a message over " << transport << " failed: " << error.what() << std::endl;
+            }
 
             state.loop.post([&state, session, id, answer]
             {
@@ -313,11 +319,7 @@ namespace
 
         if (id > session->next_id || !session->running.empty())
         {
-            if (session->waiting.size() < kMaxWaiting)
-            {
-                session->waiting.emplace(id, std::move(text));
-            }
-
+            session->wait(id, std::move(text));
             return;
         }
 
@@ -422,7 +424,13 @@ namespace
         }
 
         session->last_seen = std::chrono::steady_clock::now();
+        session->heard = true;
         take_route(state, *session, route, packet, *message);
+
+        if (auto connection = route.via == Transport::Tcp ? state.connections.find(route.connection) : state.connections.end(); connection != state.connections.end())
+        {
+            connection->second.session = session;
+        }
 
         take_message(state, session, *message);
 
@@ -472,7 +480,8 @@ namespace
 } // namespace
 
 Server::Server(ServerOptions options, SessionTable &sessions, Handler handler)
-    : options_(std::move(options)), sessions_(sessions), handler_(std::move(handler)), blocking_(kBlockingThreads, kBlockingQueue, kBlockingQueue / 4)
+    : options_(std::move(options)), sessions_(sessions), handler_(std::move(handler)),
+      blocking_(kBlockingThreads, ansekai::core::PoolLimits{.queue = kBlockingQueue, .lane = 64, .group = kBlockingQueue / 4, .running = kBlockingThreads / 2})
 {
 }
 
@@ -487,8 +496,9 @@ void Server::run()
     auto socket = UdpSocket::bind(loop, options_.address, options_.udp_port);
 
     State state{loop, socket, sessions_, handler_, blocking_, {}};
+    ansekai::core::Places places(options_.address_limit, ansekai::core::descriptors_for_connections() / 2);
 
-    listener.on_accept([&state](AcceptResult accepted)
+    listener.on_accept([&state, &places](AcceptResult accepted)
     {
         if (!accepted)
         {
@@ -496,9 +506,19 @@ void Server::run()
             return;
         }
 
-        uint64_t id = state.next_connection++;
         std::string ip = ansekai::http::peer_address(accepted->fd());
+        auto place = places.take(ip);
+
+        // One address with hundreds of connections: this one closes as it came
+        if (!place)
+        {
+            return;
+        }
+
+        uint64_t id = state.next_connection++;
         auto &connection = state.connections.emplace(id, Connection{std::move(*accepted), std::move(ip)}).first->second;
+
+        connection.place = std::move(place);
 
         connection.stream.on_recv([&state, id](tsunagi::net::tcp::RecvResult data)
         {
@@ -551,7 +571,16 @@ void Server::run()
         {
             const Connection &connection = entry.second;
 
-            return connection.heard == std::chrono::steady_clock::time_point{} ? now - connection.opened > kFirstPacket : now - connection.heard > kQuiet;
+            if (connection.heard == std::chrono::steady_clock::time_point{})
+            {
+                return now - connection.opened > kFirstPacket;
+            }
+
+            // A session is on one connection, the ones it left behind close soon
+            auto session = connection.session.lock();
+            bool current = session && session->via == Transport::Tcp && session->connection == entry.first;
+
+            return now - connection.heard > (current ? std::chrono::seconds(kQuiet) : kFirstPacket);
         });
     });
 

@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 168 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 169 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 168, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 169, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -207,6 +207,10 @@ For every game with `purged_at`: deletes its rows in `content_versions` (its bun
 
 Docs. `worlds`: totals of vertices, hull points and samples, memory of the shapes, uploads of a game. `files`: how many files a game keeps. `errors`: `too_many_files`, and `rate_limited` for wrong passwords. `authentication`: a section "Wrong passwords", and that an ID token of Google signs in once. `configuration`: codes of eight letters and five mails. `installing`: the setup code.
 
+### `169_connection_limits_docs.sql` — how long a connection lives
+
+Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` and `ANSEKAI_SOCKET_QUIET`. `connections`: a section "How long a connection lives" (the ping of a WebSocket that says nothing, a client that reads nothing, an upload that stops, 256 connections of one address on each port).
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -231,7 +235,7 @@ Docs. `worlds`: totals of vertices, hull points and samples, memory of the shape
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `169_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `170_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

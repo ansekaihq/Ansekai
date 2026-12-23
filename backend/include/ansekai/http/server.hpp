@@ -1,11 +1,13 @@
 #pragma once
 
+#include "ansekai/core/places.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/router.hpp"
 #include "ansekai/http/stream.hpp"
 #include "ansekai/realtime/hub.hpp"
 #include "ansekai/tls/tls.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -22,7 +24,9 @@ namespace ansekai::http
         uint16_t port = 4000;
         unsigned workers = 0; // Zero means one for every physical core
         unsigned blocking_threads = 8; // Database connections and password hashes at the same time
-        std::size_t blocking_queue = 256; // Blocking requests that can wait, the next ones get a 503
+        std::size_t blocking_queue = 1024; // Blocking requests that can wait, the next ones get a 503
+        std::chrono::seconds socket_quiet{90}; // A WebSocket that answers no ping this long is gone, a phone that lost its network never says so
+        std::size_t address_limit = 256;  // Connections one address has at once, those of this machine aren't counted: Caddy brings everyone
         std::string tls_certificate = {}; // Empty keeps the TLS port closed
         std::string tls_key = {};
         std::string tls_address = "127.0.0.1"; // Game clients reach this port from outside
@@ -58,6 +62,12 @@ namespace ansekai::http
         // The answer to a message the thread pool had no room for: busy for a call, nothing for an input, a pong or an ack
         // The connection stays, a full queue never costs a player its room
         std::function<std::string(const std::string &game_id, std::string_view message, bool binary)> refuse = nullptr;
+
+        // The game of a key that was checked lately, empty for any other: requests of a game stand in line as its own, it runs on the network thread
+        std::function<std::string(std::string_view key)> game_of = nullptr;
+
+        // The game a socket counts for, the messages of all players of a room stand in line as the game of the room
+        std::function<std::string(const std::string &game_id)> counts_for = nullptr;
     };
 
     // Get the address of the other side of a socket, empty if the system doesn't know
@@ -107,6 +117,7 @@ namespace ansekai::http
         ServerOptions options_;
         Router router_;
         Sockets sockets_;
+        core::Places places_;
         core::ThreadPool blocking_;
         std::unique_ptr<tls::Context> tls_;
     };

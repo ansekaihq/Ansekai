@@ -105,6 +105,7 @@ Each row links to the part file that explains every function of that file. The p
 | `fuzz/seeds/luau/*.luau` | starter scripts for `luau_fuzz` | [part 7](part-7.md#ansekaibackendtestsfuzzseedsluauluau--starter-scripts-for-luau_fuzz) |
 | `http_test.cpp` | HTTP parser, router and response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head) |
 | `limits_test.cpp` | rate limiter and IP rules | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules) |
+| `link_test.cpp` | sessions of TCP and UDP and their limits | [part 8](part-8.md#ansekaibackendtestslink_testcpp--sessions-of-tcp-and-udp-and-their-limits) |
 | `realtime_test.cpp` | realtime paths, access rules, WebSocket frames, Hub | [part 8](part-8.md#ansekaibackendtestsrealtime_testcpp--realtime-paths-access-rules-websocket-frames-hub) |
 | `rooms_test.cpp` | wire format, room state replica, hit-check history | [part 8](part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history) |
 | `thread_pool_test.cpp` | fair thread pool with lanes | [part 8](part-8.md#ansekaibackendteststhread_pool_testcpp--fair-thread-pool-with-lanes) |
@@ -125,7 +126,7 @@ For a list of every test function with one line about what it proves, see the en
 ## Reading order for a newcomer
 
 1. This file, then [ARCHITECTURE.md](../../../backend/tests/ARCHITECTURE.md) (the big picture).
-2. [Part 8](part-8.md): the small C++ unit tests (`http_test`, `limits_test`, `realtime_test`, `rooms_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
+2. [Part 8](part-8.md): the small C++ unit tests (`http_test`, `limits_test`, `link_test`, `realtime_test`, `rooms_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
 3. [Part 1](part-1.md): CMake wiring, `auth_test`, `billing_test`, then the e2e runner, accounts, alerts, billing and the test clients.
 4. [Part 2](part-2.md): `harness.py` (the toolbox every e2e file uses), connections, content, fault tests, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): the rest of the e2e suites (network, OAuth/MCP, players, realtime, rooms, security, plugins, storage, soak, stress, native SDKs, latency, load, sync, website, worlds). Read the ones for the area you work on.

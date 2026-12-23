@@ -17,7 +17,7 @@ Ansekai oyun backend'idir (sunucu programı, adı `ansekai`). Tsunagi onun io_ur
 ```
 ctest
  |- http_test, auth_test, limits_test, tokens_test, realtime_test,
- |  rooms_test, billing_test, thread_pool_test   (her biri tek bir C++ çalıştırılabilir dosyası, düz main())
+ |  rooms_test, billing_test, thread_pool_test, link_test   (her biri tek bir C++ çalıştırılabilir dosyası, düz main())
  '- e2e  =  python3 tests/e2e <ansekai ikili dosyasının yolu> [names...]
         |
         v
@@ -37,10 +37,10 @@ Her e2e test fonksiyonu sunucuyla `harness.py` içindeki yardımcılar üzerinde
 
 ### `Ansekai/backend/tests/CMakeLists.txt` — birim testlerini ve e2e testini CTest'e kaydeder
 
-Tek bir küçük dosya. Bir CMake fonksiyonu tanımlar ve onu sekiz kez kullanır, sonra e2e testini ekler.
+Tek bir küçük dosya. Bir CMake fonksiyonu tanımlar ve onu dokuz kez kullanır, sonra e2e testini ekler.
 
 #### `ansekai_add_test(name source)` (CMake fonksiyonu)
-`source` dosyasından bir çalıştırılabilir dosya üretir, onu `ansekai_core` ile (sunucu kodunu tutan kütüphane) bağlar, `-Wall -Wextra` ile derler ve `ctest` çalıştırsın diye `add_test` ile kaydeder. Şunlar için çağrılır: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`. Bu bölümde yalnızca `auth_test` ve `billing_test` vardır.
+`source` dosyasından bir çalıştırılabilir dosya üretir, onu `ansekai_core` ile (sunucu kodunu tutan kütüphane) bağlar, `-Wall -Wextra` ile derler ve `ctest` çalıştırsın diye `add_test` ile kaydeder. Şunlar için çağrılır: `http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`. Bu bölümde yalnızca `auth_test` ve `billing_test` vardır.
 
 #### `e2e` testinin kaydı
 Python 3 yorumlayıcısını bulur (`find_package(Python3 ... REQUIRED)`; o yoksa yapılandırma (configure) başarısız olur) ve `python3 <tests dir>/e2e $<TARGET_FILE:ansekai>` komutunu çalıştıran `e2e` adlı bir test kaydeder. Python bir klasörü çalıştırırken onun `__main__.py` dosyasını çalıştırır, bu yüzden yalnızca klasör yolu yeterlidir. Generator expression, derlenmiş `ansekai` ikili dosyasının yolunu ilk argüman olarak verir. Zaman aşımı 900 saniyedir (`TIMEOUT 900`). Bir yorum, `postgres` kullanıcısına güvenen (parolasız) yerel bir PostgreSQL gerektiğini söyler.

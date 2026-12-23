@@ -43,7 +43,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 ```
  internet ---> Caddy / panel (Next.js, kullanıcı ansekai-web) ---> ansekai sunucusu (kullanıcı ansekai)
    oyuncular: HTTPS, WebSocket, WebTransport, Self paketleri (TCP/UDP)
-   üyeler:    gossip (UDP), peer TCP, QUIC (ansekai-peer), biletli HTTPS
+   üyeler:    gossip (UDP), peer TCP, QUIC (ansekai-peer/2), biletli HTTPS
    root:      release.sh / ansekai-release (root) <-- /var/lib/ansekai dosyaları --> sunucu
    sahibin bilgisayarı: root.key (hiçbir sunucuda yok)
 ```
@@ -92,6 +92,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 | D | Yanlış denemelerle hesabın sahibini dışarıda bırakmak | doğru parolalar sayılmaz ve her adresin kendi denemeleri vardır; daha önce giriş yapmış bir tarayıcı hem parola hem ikinci adım için ayrı sayılır (`known_device`); bir kod yaşarken 5 posta almış bir e-posta en yeni kodla açılan biletler alır (`auth/codes.cpp`) |
 | D | Kayıt ve posta seli | adres başına saatte 30, IPv6 hattı başına 100 kayıt; hesapların kodları her şeyden önce gider, yan yana 4 posta (`mail/mail.cpp`) |
 | D | Site route'larına istek seli | IP başına `site_limit` 3000/dk ve `kAuthPaths` üzerinde daha sıkı `auth_limit` 30/dk (`site/site.cpp` `limited`); her sunucuda adres başına nft guard (`deploy/guard/guard.nft.template`) |
+| D | Başlıkta satır sonu ya da başka bir kontrol karakteri | istek satırında ve başlık satırlarında reddedilir (`http/request.cpp` içindeki `plain_line`), cevabın başlıklarında boşluğa çevrilir (`response_head`) |
 | D | Argon2 CPU/bellek tüketimi | 64 MiB, 3 tur, slot havuzu `clamp(çekirdek/2,1,4)`, oyunlar arası adil pay, slot için 1 sn bekleme (`auth/crypto.cpp`) |
 | E | Yasaklı veya askıdaki kullanıcı erişimi korur | banlı için `session_user` boş döner; `refuse_held` askıdaki hesabın değişikliklerini, `games::refuse_stopped` onun oyunlarına ve kilitli oyunlara yüklemeyi engeller |
 | D | Bir limiti geçmek için aynı anda çok istek | saymak ve eklemek, oyunun bir sırasında tek transaction'dır (`db::line_up`): loop'lar, plugin'ler, şablonlar, deploy anahtarları, klasörler; bir oda id'sini ancak bir yerle birlikte alır (`rooms/rooms.cpp` içindeki `take_place`) |
@@ -114,7 +115,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 - Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
 - Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok); yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
-- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256 bağlantı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer` ile QUIC, veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
+- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256 bağlantı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: ağ anahtarı sabit zamanlı karşılaştırılır; ağ, ad ve zaman üzerinde üye sırrıyla HMAC kanıtı (60 sn); main'in imzaladığı sertifika; yeni üye anahtarı eskisiyle imzalanmalı; kaldırılmış adlar sonsuza dek reddedilir (`network_removed`).
 - Adlar gerçek alan adı olmalı (`allowed_address`); `insecure_network` bunu yalnız geliştirici makinelerinde gevşetir.
 
@@ -126,7 +127,8 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 |---|---|---|
 | S | Sahte node katılır | ağ anahtarı, HMAC kanıtı, main'in bilet açık anahtarına giden sertifika zinciri; katılan her alanı yeniden kontrol eder (`network/network.cpp`) |
 | S | Sahte gossip | MAC + tekrar + imza + sertifika |
-| S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası |
+| S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası; TCP'de imzalı hello, QUIC'te çağrının başında yalnız tek bir bağlantıda geçen imza (`network/peers.cpp`, `webtransport/server.cpp` içindeki `take_hello`) |
+| D | Üye portunda bir yabancı | TCP: 5 sn içinde hello, hello'suz 256 bağlantı; QUIC: 5 sn ve 64 KiB içinde imza, adres başına 256 bağlantı, Retry; ikisinde de bir üyenin çağrıları kuyruğun ve thread'lerin bir kısmını alır; QUIC'te çağrıları çalıştığından hızlı gönderen üye bekler |
 | T | Değiştirilmiş node çağrısı | imza bilet metnini kapsar; peer çerçeveleri AEAD |
 | R | Üye bir eylemi inkâr eder | imzalar üyeyi adlandırır |
 | I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, üye listesi |
@@ -171,14 +173,14 @@ Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel
 - **Oyun API anahtarı** (`X-Ansekai-Key` veya `key`) tasarım gereği açıktır (CORS bilerek açık). Yalnız oyunu seçer (`players::request_access`).
 - **Oyuncu token'ı** oyuncuyu kanıtlar. Token tipleri tam kontrol edilir (`alg: none` yok, `CRYPTO_memcmp` ile HMAC, Ed25519, PASETO ön-kodlama); `iss` = `ansekai`, `aud` = oyun id, `exp`. İmzalı token'ın bir oturum satırı da olmalı ve satır birleşimi oyun id'sini içerir (`players/ARCHITECTURE.md`).
 - **Biletler**: oda bileti tek kullanımlık, 60 sn, onu üreten sunucunun belleğinde (`rooms/ARCHITECTURE.md`). Depolama linki, `id.expires.etag.access` metninin oyunun token sırrıyla HMAC-SHA256'sıdır, en fazla 7 gün. World yükleme bileti `world.<user>.<game>.<until>.<hmac>` veya amacı `world_upload` olan üye biletidir.
-- **Linkler** (TCP/UDP üzerinde Self paketi): oturum anahtarı = HKDF(KEM sırrı, tuz = TLS anahtarı); `config.insecure_link` olmadıkça yalnız TLS üzerinden; AEAD etiketi tekrar penceresinden önce kontrol edilir; hatada cevap yok; UDP yükseltmesi 3x kuralı ve problarla sınırlı; 100000 oturum, oyun başına 25000 (`link/ARCHITECTURE.md`).
-- **WebTransport**: TLS 1.3, ALPN `h3`, adrese bağlı Retry tokenları, `kMaxSessions`; oda biletleri `rooms::socket_accept` ile, modül anahtarları `players::socket_accept` ile (`webtransport/ARCHITECTURE.md`).
+- **Linkler** (TCP/UDP üzerinde Self paketi): oturum anahtarı = HKDF(KEM sırrı, tuz = TLS anahtarı); `config.insecure_link` olmadıkça yalnız TLS üzerinden; AEAD etiketi tekrar penceresinden önce kontrol edilir; hatada cevap yok; UDP yükseltmesi 3x kuralı ve problarla sınırlı; 200000 oturum, oyun başına 20000, adres başına 512, paketi gelmeyen 30 sn sonra gider; bir oturumun sonrası için tuttuğu şey hem biri hem hepsi için baytla sınırlı (`link/ARCHITECTURE.md`).
+- **WebTransport**: TLS 1.3, ALPN `h3`, adrese bağlı Retry tokenları, adres başına 256 bağlantı, bir bağlantının paketleri yalnız açıldığı adresten, `kMaxSessions`; oda biletleri `rooms::socket_accept` ile, modül anahtarları `players::socket_accept` ile (`webtransport/ARCHITECTURE.md`).
 
 ### Kapı (gate)
 
 Her istemci route'u `request_access` sonra `check_gate` çağırır (`players/routes.cpp` `refused`), şu sırayla: oyun durdurulmuş (403 `game_stopped`), SDK kapalı (403 `sdk_disabled`), motor SDK'sı kapalı (403 `sdk_off`), `auth` ve `data` dışında aşım limiti (403 `overage_limit`), yanlış bağlantı modu (403 `wrong_connection`), sonra `limits`'ten oyun-ve-modül başına IP politikası (`backend/src/limits`).
 
-`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). Oyuncuların yanlış parolaları, sahibinin kuralları olsun olmasın her oyunda sayılır: oyuncu ve adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, oyun ve adres başına 50 (`login`). İş ayrıca havuzla sınırlıdır: link sunucusunda şerit (oyun) başına 64 kuyruklu iş, HTTP'de oyun başına şeritler (`http/ARCHITECTURE.md`).
+`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). Oyuncuların yanlış parolaları, sahibinin kuralları olsun olmasın her oyunda sayılır: oyuncu ve adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, oyun ve adres başına 50 (`login`). İş ayrıca havuzlarla sınırlıdır: bir oyunun her adresinin HTTP'de ve link'te 64 kuyruklu işlik bir şeridi vardır; oyunun bütün şeritleri kuyruğun çeyreğini ve thread'lerin yarısını paylaşır (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
 
 ### Route tablosu
 
@@ -194,7 +196,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `POST /api/players/google` | aynı | Key, Gate; `kid`'li RS256, issuer, audience, süre, `email_verified`, token en fazla 4096, bir token bir kez giriş yapar (2 dk boyunca yeniden) | Gate |
 | `POST /api/players/upgrade` | girişli misafir | Key, Gate, bearer token | Gate; saatte 100 e-posta cevabı |
 | `POST /api/players/logout`, `GET /api/players/me` | oyuncu | Key, Token | Gate (token çağrıları) |
-| `POST /api/link/session` | anahtarı olan herkes (TLS) | Key, Gate; insecure_link yoksa `tls_required` | 100000 oturum, oyun başına 25000 |
+| `POST /api/link/session` | anahtarı olan herkes (TLS) | Key, Gate; insecure_link yoksa `tls_required` | 200000 oturum, oyun başına 20000, adres başına 512 |
 | `GET /api/link/webtransport` | herkes | yok (açık bağlantı bilgisi) | site sınırı oyun yollarına uygulanmaz |
 | `GET /api/network/ping` | herkes | yok | guard dışında yok |
 | `GET /api/network/home` | anahtarı olan herkes | yalnız Key araması | guard dışında yok |
@@ -208,7 +210,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `GET /api/content` | anahtarı olan herkes | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | oyuncu | Key (`rooms`), Token (`session_player`), Gate; ayarlıysa `tls_required` | eşleşme 120 sn bekleme; oda limitleri (bölüm 7) |
 | `POST /api/rooms/link` | oda bileti sahibi | tek kullanımlık 60 sn bilet, TLS | bilet ömrü |
-| Link ve WebTransport mesajları | oturum sahibi | AEAD oturum / bilet, sonra `players::link_call` / `socket_message` aynı Gate'i uygular | oturum başına 32 bekleyen, 64 saklı cevap |
+| Link ve WebTransport mesajları | oturum sahibi | AEAD oturum / bilet, sonra `players::link_call` / `socket_message` aynı Gate'i uygular | link: oturum başına 32 ilerisi (64 KB, 10 sn), 64 saklı cevap (128 KB); WebTransport: oturum başına 256 çağrı ve 4 MiB |
 
 #### Panel route aileleri (giriş yapmış sahip; admin route'ları ayrıca gizli yol ister)
 
@@ -255,8 +257,12 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | I | Başka oyuncuların verisinin varlığı | özel veri ve dosyalar 404 döner |
 | I | Yüklenen dosya tarayıcıda script çalıştırır | `shown_inline` yalnız güvenli tipler; `Content-Security-Policy: sandbox`, `nosniff` |
 | D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, yanlış parolaların özetten önce reddi, guard nft |
-| D | Çok sayıda oturum | oyun başına 25000 üst sınır |
+| D | Çok sayıda oturum | 200000'in 20000'i bir oyunun, 512'si bir adresin; hiç paket göndermeyen 30 sn sonra gider (`link/sessions.cpp`) |
+| D | Tek adresten çok bağlantı | her portta aynı anda 256 (`ANSEKAI_ADDRESS_LIMIT`), bir IPv6 /64'ü tek adres sayılır, hepsi için dosya tanımlayıcılarının %80'i, yarısı HTTP'nin yarısı link'in (`core/places.cpp`) |
 | D | Link portlarına çöp | sessizce atılır; 16 KiB üstü TCP çerçevesi bağlantıyı kapatır; sessiz bağlantılar 30 sn sonra kapanır |
+| D | Yavaş gönderen ya da hiç göndermeyen istemciler | bir istek 30 sn içinde tamamlanır, bir yükleme 60 sn sessiz kalamaz; bir şey söylemeyen WebSocket 30 sn sonra ping alır, 90 sn cevapsız kalınca kapanır (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
+| D | İsteyip hiçbir şey okumayan istemciler | 2 dakika bir bayt okumayan kapanır, cevap sonuncuysa 30 sn; bir thread'in indirmelerinin bekleyen baytları 8 MB'ı paylaşır (`limit_writes`), bir thread'in istemcileri 32 MB'ı aşınca en çok tutanlar gider (`http/server.cpp` içindeki `make_room`), QUIC'te hepsi 512 MB'ı aşınca (`webtransport/server.cpp` içindeki `let_heaviest_go`) |
+| D | Tek adresin ya da oyunun yavaş istekleri | her adres 64 bekleyen istekle kendi sırasındadır; bir oyunun istekleri, soketlerindeki ve odalarındaki çağrılar kuyruğun çeyreğini ve thread'lerin yarısını paylaşır, kontrol edilmiş bir anahtar taşımayan istek adresine sayılır (`lane_of`, `core/thread_pool.cpp`) |
 | E | Oyuncu sahip route'u çağırır | sahip route'ları çerezli kullanıcı ister; anahtar ve tokenlar onlarla eşleşmez |
 | E | Hız-limit anahtarı çakışması | `Limiter`'a geçirilen `owner` |
 

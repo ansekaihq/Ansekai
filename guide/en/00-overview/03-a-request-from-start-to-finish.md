@@ -90,7 +90,7 @@ ansekai.request("plugins.call", {"name": name, "params": params})
 Over HTTP this is `POST /api/plugins/call` (`PROTOCOL.md`). On the server (`plugins/ARCHITECTURE.md`, 2.2):
 
 1. Checks that the body is JSON, finds the game, checks the module `plugins` is on and its settings.
-2. `lane_of`: a header `X-Ansekai-Lane` names a **lane**, which keeps calls of one game in order and limited (the thread pool keeps a queue per game).
+2. `lane_of`: a header `X-Ansekai-Lane` names a **lane**, which keeps calls of one game in order and limited (the thread pool keeps a queue per address of a game, and a game has a share of its threads).
 3. Finds the `rpc` handler named `join`, `create`, `enter` or `rooms`, checks the session.
 4. Takes the compiled **bytecode** from a cache (or compiles the source) and **runs it in a fresh Luau sandbox**, inside **one database transaction**. If the code finishes well, the transaction is committed. If it fails or runs out of limits, everything it wrote is rolled back, as if it never ran.
 5. The Luau code can open a room or let a player into one: `ansekai.rooms.*` goes to `rooms::open` and `rooms::add_player` (`rooms/README` of the guide: "plugins/vm.cpp (Luau ansekai.rooms.*) -> rooms::open, add_player, close, open_rooms"). The Inkpop README says a room lets in only the players that the `lobby` plugin adds.

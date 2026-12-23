@@ -21,6 +21,8 @@ namespace ansekai::core
         std::string tls_certificate; // Empty keeps the TLS port closed
         std::string tls_key;
         uint16_t tls_port;
+        std::size_t address_limit;  // Connections one address has at once on each port of players; the ones of this machine, like those of Caddy, aren't counted over HTTP
+        int socket_quiet;           // Seconds after which a WebSocket that answers no ping is closed, it is asked after a third of them
         uint16_t webtransport_port; // UDP for rooms in browsers, the same number as TLS unless set, 0 keeps it closed
         std::string link_address;
         uint16_t tcp_port;

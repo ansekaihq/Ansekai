@@ -116,7 +116,7 @@ namespace
 
         void read(std::function<void(std::string_view)> piece) override
         {
-            bool accepted = context_.blocking.submit([self = shared_from_this(), piece]
+            bool accepted = context_.blocking.submit([returning = ansekai::http::Returning(context_.jobs), self = shared_from_this(), piece]
             {
                 auto bytes = std::make_shared<std::string>(kPieceBytes, '\0');
                 self->file_.read(bytes->data(), static_cast<std::streamsize>(bytes->size()));

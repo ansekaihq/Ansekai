@@ -1,12 +1,14 @@
 #include "ansekai/http/server.hpp"
 
 #include "ansekai/http/websocket.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/metrics/metrics.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <netinet/tcp.h>
 #include <openssl/crypto.h>
 #include <sys/socket.h>
 
@@ -14,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <expected>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -59,8 +62,8 @@ constexpr std::size_t kMaxStreamPending = 16 * 1024 * 1024; // Body bytes that w
 constexpr std::size_t kStreamPiece = 1024 * 1024;            // Most bytes that go to an exchange at once
 constexpr std::size_t kStreamPause = 2 * 1024 * 1024;        // Body bytes that wait for the disk above this stop the reading, TCP slows the peer down
 constexpr std::size_t kStreamResume = 512 * 1024;            // and below this the reading goes on
-constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this
-constexpr std::size_t kStreamLowWater = 256 * 1024;
+constexpr std::size_t kStreamHighWater = 1024 * 1024;        // An answer waits for the peer above this,
+constexpr std::size_t kStreamLeast = 32 * 1024;              // or above less when many files go out at once
 constexpr uint64_t kMaxDiscard = 256 * 1024 * 1024; // A refused body is read to the end up to this, proxies break on a connection that closes under them
 constexpr std::chrono::seconds kSlowRequest(1); // A blocking request above this is logged with where its time went
 constexpr std::string_view kSocketPath = "/api/socket";
@@ -71,7 +74,15 @@ constexpr std::chrono::seconds kIdleSweep(5);
 constexpr std::chrono::seconds kRequestTime(30); // A request that started arriving must be whole by then, a client that sends a byte now and then holds nothing
 constexpr std::chrono::minutes kIdleTime(5);     // Above the two minutes Caddy keeps a connection, so it never sends on one that just closed
 constexpr std::chrono::minutes kDrainTime(2);    // A refused body is read to the end within this, a client that sends it a byte now and then holds nothing
-constexpr std::chrono::seconds kUploadQuiet(60); // An upload on a file socket that sends nothing this long, while the server reads, is given up
+constexpr std::chrono::seconds kUploadQuiet(60); // An upload that sends nothing this long, while the server reads, is given up
+constexpr std::chrono::seconds kReadQuiet(120);  // Bytes that wait for a client this long without one of them read, it is gone or holds them on purpose
+constexpr std::chrono::seconds kCloseTime(30);   // The last bytes of a connection go out within this, or while the client takes some of them now and then
+constexpr std::size_t kHeldHigh = 32 * 1024 * 1024; // Bytes that wait for all clients of a thread; above it the ones that hold the most go,
+constexpr std::size_t kHeldLow = 16 * 1024 * 1024;  // until this much is left. The memory of the writes is twice that, everyone else never finds it full
+constexpr std::size_t kHeldLook = 4 * 1024 * 1024;  // Bytes a thread sends before it looks at them again
+constexpr std::size_t kHeldByFiles = 8 * 1024 * 1024; // What all files on their way out keep waiting together, slow downloads are no reason to cut one
+constexpr std::size_t kJobsOfLane = 64;             // Requests of one address that wait for a thread,
+constexpr std::size_t kSharesOfQueue = 4;           // and a game has a quarter of the queue
 
 namespace
 {
@@ -90,6 +101,7 @@ namespace
         bool closing = false; // The last response is going out, more bytes mean nothing
         bool busy = false;    // A blocking request runs, responses must keep the order of requests
         std::string game_id = {}; // Filled in when this became a WebSocket
+        std::string counts_for = {}; // The game whose share of the threads its messages take
         std::string message = {}; // Frames of a message that isn't whole yet
         bool binary = false;      // The message came in binary frames
         std::shared_ptr<ansekai::realtime::Channel> channel = nullptr; // Only a WebSocket has one
@@ -108,7 +120,12 @@ namespace
         std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point heard = opened; // The last bytes from the client
         std::chrono::steady_clock::time_point waiting_since = {}; // Part of a request is here since then
-        std::chrono::steady_clock::time_point changed = opened;   // It started to drain a body or became a file socket
+        std::chrono::steady_clock::time_point changed = opened;   // It started to drain a body or to close, or became a file socket
+        std::chrono::steady_clock::time_point moved = opened;     // The client last took some of the bytes that wait for it, or none waited
+        std::chrono::steady_clock::time_point took = opened;      // It last took some, that says it is there like anything it sends
+        std::chrono::steady_clock::time_point pinged = opened;
+        std::size_t left = 0; // Bytes that waited for the client at the last look
+        std::optional<ansekai::core::Places::Place> place = std::nullopt; // Among the connections of its address
         std::size_t head_scanned = 0; // Pending bytes known to hold no end of a head, the next search starts near there
         std::size_t request_size = 0; // The whole first request once its head was read, the pieces of its body wait without another parse
         bool spoke = false; // A first request came, before that the time to send one counts from the opening
@@ -124,7 +141,15 @@ namespace
         std::unordered_map<uint64_t, Connection> connections;
         uint64_t next_id = 0;
         std::chrono::steady_clock::time_point quiet_until = {}; // A full memory of writes is told once a second, not for every connection it takes
+        std::size_t sent = 0;                                   // Bytes that went out since the last look at what waits
+        std::shared_ptr<std::atomic<std::size_t>> jobs = std::make_shared<std::atomic<std::size_t>>(0); // On the thread pool, each comes back to this worker
     };
+
+    // A job of the pool that comes back to its worker: a worker that ends waits for all of them, and one that throws still answers
+    ansekai::http::Returning returning_to(const Worker &worker)
+    {
+        return ansekai::http::Returning(worker.jobs);
+    }
 
     void serve(Worker &worker, uint64_t id);
 
@@ -157,6 +182,59 @@ namespace
         worker.connections.erase(found);
     }
 
+    // How much of a file waits for a slow client before the next piece is read, the files of a thread share what may wait. Every file has the same
+    // part, so one that opens takes some of the others
+    void limit_writes(Worker &worker)
+    {
+        auto files = static_cast<std::size_t>(std::ranges::count_if(worker.connections, [](const auto &entry) { return entry.second.exchange != nullptr; }));
+        std::size_t high = std::clamp(kHeldByFiles / std::max<std::size_t>(files, 1), kStreamLeast, kStreamHighWater);
+
+        for (auto &[id, connection] : worker.connections)
+        {
+            if (connection.exchange)
+            {
+                connection.stream.set_write_limits(high, high / 4);
+            }
+        }
+    }
+
+    // The writes of a thread share one memory. Clients that read nothing fill it: the ones that hold the most go before it is full,
+    // or the next one to write would find no room and lose its connection for what they did
+    void make_room(Worker &worker)
+    {
+        std::vector<std::pair<std::size_t, uint64_t>> holding;
+        std::size_t held = 0;
+
+        for (const auto &[id, connection] : worker.connections)
+        {
+            if (std::size_t bytes = connection.stream.pending_bytes(); bytes > 0)
+            {
+                held += bytes;
+                holding.emplace_back(bytes, id);
+            }
+        }
+
+        worker.sent = 0;
+
+        if (held <= kHeldHigh)
+        {
+            return;
+        }
+
+        std::ranges::sort(holding, std::greater<>());
+
+        for (const auto &[bytes, id] : holding)
+        {
+            if (held <= kHeldLow)
+            {
+                return;
+            }
+
+            held -= bytes;
+            drop(worker, id, "the clients read too slowly and it holds the most", true);
+        }
+    }
+
     // Send bytes as they are, false means that the connection is gone
     bool send_raw(Worker &worker, uint64_t id, std::string_view first, std::string_view second = {})
     {
@@ -186,8 +264,27 @@ namespace
         }
 
         worker.connections.at(id).stream.write(std::move(*buffer));
+        worker.sent += first.size() + second.size();
 
-        return true;
+        if (worker.sent > kHeldLook)
+        {
+            make_room(worker);
+        }
+
+        return worker.connections.contains(id);
+    }
+
+    // The last bytes are on their way, the connection goes once the client took them or after a while
+    void finish_connection(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        connection.closing = true;
+        connection.changed = std::chrono::steady_clock::now();
+        connection.stream.shutdown([&worker, id](WriteResult)
+        {
+            worker.connections.erase(id);
+        });
     }
 
     // Send bytes through TLS if the connection has it, false means that the connection is gone
@@ -276,24 +373,35 @@ namespace
             return;
         }
 
-        connection.closing = true;
-        connection.stream.shutdown([&worker, id](WriteResult)
+        finish_connection(worker, id);
+    }
+
+    // Where a job stands in line: each address in a lane of its own, and the lanes of a game together have a share of the queue and of the threads.
+    // A flood of one address or one game waits behind itself, the panel and the other games go on.
+    // Only a key that was checked says which game it is: anyone can send a key that is none, or the key of another game from its own address
+    ansekai::core::Lane lane_of(const Worker &worker, const std::string &visitor, std::string_view key, const std::string &game = "")
+    {
+        std::string address = ansekai::limits::source_of(visitor);
+        std::string known = !game.empty() || key.empty() || !worker.sockets.game_of ? game : worker.sockets.game_of(key);
+
+        if (known.empty())
         {
-            worker.connections.erase(id);
-        });
+            return {"visitor:" + address, "visitor:" + address};
+        }
+
+        return {"game:" + known + "|" + address, "game:" + known};
+    }
+
+    ansekai::core::Lane lane_of(const Worker &worker, const Connection &connection, const Request &request)
+    {
+        std::string_view key = request.header("X-Ansekai-Key");
+        std::string query = key.empty() ? request.query_value("key") : std::string();
+
+        return lane_of(worker, ansekai::http::visitor(connection.peer, request), key.empty() ? std::string_view(query) : key);
     }
 
     // Run a request on the thread pool, the answer comes back to the thread of the loop
-    // The lane of a request in the pool: a game client by the key of its game, anyone else by its address.
-    // A flood of one game or one address waits behind itself, the panel and the other games go on
-    std::string lane_of(const Connection &connection, const Request &request)
-    {
-        std::string key(request.header("X-Ansekai-Key"));
-
-        return key.empty() ? "visitor:" + ansekai::http::visitor(connection.peer, request) : "key:" + key;
-    }
-
-    void run_blocking(Worker &worker, uint64_t id, std::string_view bytes, const std::string &lane)
+    void run_blocking(Worker &worker, uint64_t id, std::string_view bytes, const ansekai::core::Lane &lane)
     {
         Connection &connection = worker.connections.at(id);
 
@@ -305,7 +413,7 @@ namespace
         connection.busy = true;
 
         auto queued = std::chrono::steady_clock::now();
-        bool accepted = worker.blocking.submit(lane, [&worker, id, copy, secure, peer = connection.peer, queued]
+        bool accepted = worker.blocking.submit(lane, [&worker, id, copy, secure, peer = connection.peer, queued, returning = returning_to(worker)]
         {
             Request request;
             ansekai::http::parse_request(*copy, request);
@@ -363,6 +471,7 @@ namespace
         Connection &connection = worker.connections.at(id);
 
         connection.exchange.reset();
+        connection.stream.set_write_limits(kStreamHighWater, kStreamHighWater / 4); // The limit of a file, not of what comes after it
         connection.busy = false;
         connection.feeding = false;
         connection.answering = false;
@@ -380,12 +489,7 @@ namespace
                 }
             }
 
-            connection.closing = true;
-            connection.stream.shutdown([&worker, id](WriteResult)
-            {
-                worker.connections.erase(id);
-            });
-
+            finish_connection(worker, id);
             return;
         }
 
@@ -474,6 +578,7 @@ namespace
         if (!response.length)
         {
             connection.exchange.reset();
+            connection.stream.set_write_limits(kStreamHighWater, kStreamHighWater / 4);
             connection.busy = false;
             connection.feeding = false;
             respond(worker, id, response, keep_alive);
@@ -592,7 +697,7 @@ namespace
     }
 
     // Ask the route on the thread pool, the body waits in the pending bytes meanwhile
-    void open_stream(Worker &worker, uint64_t id, const ansekai::http::Route &route, std::string_view head, uint64_t body_size)
+    void open_stream(Worker &worker, uint64_t id, const ansekai::http::Route &route, std::string_view head, uint64_t body_size, const ansekai::core::Lane &lane)
     {
         Connection &connection = worker.connections.at(id);
         auto copy = std::make_shared<std::string>(head);
@@ -600,7 +705,7 @@ namespace
         connection.busy = true;
         connection.body_left = body_size;
 
-        bool accepted = worker.blocking.submit([&worker, &route, id, copy, body_size, secure = connection.tls != nullptr, peer = connection.peer]
+        bool accepted = worker.blocking.submit(lane, [&worker, &route, id, copy, body_size, secure = connection.tls != nullptr, peer = connection.peer, returning = returning_to(worker)]
         {
             Request request;
             uint64_t size = 0;
@@ -619,7 +724,7 @@ namespace
                 }
                 else
                 {
-                    opened = route.open(request, body_size, {worker.loop, worker.blocking});
+                    opened = route.open(request, body_size, {worker.loop, worker.blocking, worker.jobs});
                 }
             }
             catch (const std::exception &error)
@@ -675,7 +780,7 @@ namespace
 
                 connection.exchange = std::move(**result);
                 connection.stream_keep_alive = keep_alive;
-                connection.stream.set_write_limits(kStreamHighWater, kStreamLowWater);
+                limit_writes(worker);
                 connection.stream.on_drain([&worker, id] { pull_answer(worker, id); });
                 pump_stream(worker, id);
             });
@@ -738,6 +843,7 @@ namespace
         // Every message of the socket comes from who opened it
         connection.peer = visitor;
         connection.game_id = game_id;
+        connection.counts_for = worker.sockets.counts_for ? worker.sockets.counts_for(game_id) : game_id;
         connection.channel = ansekai::realtime::hub().channel(game_id, [&worker, id](const std::string &text, bool binary)
         {
             worker.loop.post([&worker, id, text, binary] { send_socket(worker, id, binary ? Opcode::Binary : Opcode::Text, text); });
@@ -767,12 +873,13 @@ namespace
     {
         Connection &connection = worker.connections.at(id);
 
+        Request request;
+
+        ansekai::http::parse_request(bytes, request);
+
         // A ticket of a room is checked in memory, its socket opens here: a crowd that joins at once never waits for the pool
         if (worker.sockets.accept_quick)
         {
-            Request request;
-
-            ansekai::http::parse_request(bytes, request);
             request.secure = connection.tls != nullptr;
 
             std::string visitor = ansekai::http::visitor(connection.peer, request);
@@ -791,7 +898,7 @@ namespace
 
         connection.busy = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, copy, secure = connection.tls != nullptr, peer = connection.peer]
+        bool accepted = worker.blocking.submit(lane_of(worker, connection, request), [&worker, id, copy, secure = connection.tls != nullptr, peer = connection.peer, returning = returning_to(worker)]
         {
             Request request;
             ansekai::http::parse_request(*copy, request);
@@ -799,7 +906,18 @@ namespace
             request.peer = ansekai::http::visitor(peer, request);
 
             auto game_id = std::make_shared<std::string>();
-            auto refused = std::make_shared<Response>(request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept(request, *game_id) : ansekai::http::error_response(400, "bad_request"));
+            auto refused = std::make_shared<Response>(ansekai::http::error_response(503, "database_unavailable"));
+
+            // The connection waits for this answer, whatever goes wrong it gets one
+            try
+            {
+                *refused = request.header("Sec-WebSocket-Version") == kSocketVersion ? worker.sockets.accept(request, *game_id) : ansekai::http::error_response(400, "bad_request");
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "opening a WebSocket failed: " << error.what() << std::endl;
+            }
+
             auto answer = std::make_shared<std::string>(ansekai::http::socket_accept_key(request.header("Sec-WebSocket-Key")));
             auto visitor = std::make_shared<std::string>(request.peer);
 
@@ -821,9 +939,20 @@ namespace
         connection.busy = true;
 
         auto text = std::make_shared<std::string>(std::move(message));
-        bool accepted = worker.blocking.submit([&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, text, binary]
+        bool accepted = worker.blocking.submit(lane_of(worker, connection.peer, "", connection.counts_for),
+                                               [&worker, id, game_id = connection.game_id, peer = connection.peer, channel = connection.channel, text, binary, returning = returning_to(worker)]
         {
-            auto answer = std::make_shared<std::string>(worker.sockets.message(game_id, peer, channel, *text, binary));
+            auto answer = std::make_shared<std::string>();
+
+            // A message that fails loses only its answer, the next one of the socket still has its turn
+            try
+            {
+                *answer = worker.sockets.message(game_id, peer, channel, *text, binary);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "a message of a WebSocket failed: " << error.what() << std::endl;
+            }
 
             worker.loop.post([&worker, id, answer]
             {
@@ -872,18 +1001,12 @@ namespace
 
     void close_socket(Worker &worker, uint64_t id)
     {
-        Connection &connection = worker.connections.at(id);
-
         if (!send_bytes(worker, id, ansekai::http::make_frame(Opcode::Close, "")))
         {
             return;
         }
 
-        connection.closing = true;
-        connection.stream.shutdown([&worker, id](WriteResult)
-        {
-            worker.connections.erase(id);
-        });
+        finish_connection(worker, id);
     }
 
     bool wants_file_socket(const Request &request)
@@ -1076,14 +1199,18 @@ namespace
         connection.busy = true;
         connection.file_head = true;
 
-        bool accepted = worker.blocking.submit([&worker, id, head = std::move(head), secure = connection.tls != nullptr, peer = connection.peer]
+        // The head has the key of its game, the ticket of the panel names no game this thread knows
+        json named = json::parse(head, nullptr, false);
+        std::string key = named.is_object() && named.contains("key") && named["key"].is_string() ? named["key"].get<std::string>() : "";
+        bool accepted = worker.blocking.submit(lane_of(worker, connection.peer, key),
+                                               [&worker, id, head = std::move(head), secure = connection.tls != nullptr, peer = connection.peer, returning = returning_to(worker)]
         {
             uint64_t size = 0;
             std::expected<std::shared_ptr<Exchange>, Response> opened = std::unexpected(ansekai::http::error_response(500, "internal_error"));
 
             try
             {
-                opened = worker.sockets.file(head, peer, secure, {worker.loop, worker.blocking}, size);
+                opened = worker.sockets.file(head, peer, secure, {worker.loop, worker.blocking, worker.jobs}, size);
             }
             catch (const std::exception &error)
             {
@@ -1121,7 +1248,7 @@ namespace
 
                 connection.exchange = std::move(**result);
                 connection.body_left = size;
-                connection.stream.set_write_limits(kStreamHighWater, kStreamLowWater);
+                limit_writes(worker);
                 connection.stream.on_drain([&worker, id] { pull_file(worker, id); });
                 serve_file_socket(worker, id);
             });
@@ -1404,7 +1531,7 @@ namespace
 
                 if (route != nullptr && route->mode == RouteMode::Stream)
                 {
-                    open_stream(worker, id, *route, data.substr(0, head.consumed), body_size);
+                    open_stream(worker, id, *route, data.substr(0, head.consumed), body_size, lane_of(worker, connection, request));
 
                     if (!worker.connections.contains(id) || connection.closing)
                     {
@@ -1479,7 +1606,7 @@ namespace
 
             if (route != nullptr && route->mode == RouteMode::Blocking)
             {
-                run_blocking(worker, id, data.substr(0, result.consumed), lane_of(connection, request));
+                run_blocking(worker, id, data.substr(0, result.consumed), lane_of(worker, connection, request));
 
                 if (!worker.connections.contains(id) || connection.closing)
                 {
@@ -1574,7 +1701,11 @@ std::string ansekai::http::peer_address(int fd)
 }
 
 Server::Server(ServerOptions options)
-    : options_(std::move(options)), blocking_(options_.blocking_threads, options_.blocking_queue, std::max<std::size_t>(options_.blocking_queue / 4, 1))
+    : options_(std::move(options)), places_(options_.address_limit, ansekai::core::descriptors_for_connections() / 2),
+      blocking_(options_.blocking_threads, ansekai::core::PoolLimits{.queue = options_.blocking_queue,
+                                                                     .lane = kJobsOfLane,
+                                                                     .group = std::max<std::size_t>(options_.blocking_queue / kSharesOfQueue, 1),
+                                                                     .running = std::max(options_.blocking_threads / 2, 1u)})
 {
     if (!options_.tls_certificate.empty())
     {
@@ -1620,13 +1751,32 @@ void Server::run()
             {
                 work();
             }
-            catch (const std::system_error &error)
+            catch (const std::exception &error)
             {
                 std::cerr << "worker failed: " << error.what() << std::endl;
             }
         });
     }
 }
+
+namespace
+{
+    // The system asks a silent client whether it is there and gives up on bytes nobody acks: a client that lost its network never closes by itself
+    void watch_line(int fd)
+    {
+        int on = 1;
+        int idle = 60;
+        int interval = 15;
+        int count = 4;
+        auto unacked = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::milliseconds>(kReadQuiet).count()); // Also for a client that reads nothing
+
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+        setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &unacked, sizeof(unacked));
+    }
+} // namespace
 
 /**
  * Serve on the current thread
@@ -1637,7 +1787,21 @@ void Server::work()
 
     Worker worker{loop, router_, blocking_, sockets_, {}};
 
-    auto accept = [&worker](AcceptResult accepted, const ansekai::tls::Context *tls)
+    // Whatever ends this worker, its jobs on the pool still point at it: they come back first
+    struct WaitForJobs
+    {
+        const Worker &worker;
+
+        ~WaitForJobs()
+        {
+            while (*worker.jobs > 0)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+    } wait_for_jobs{worker};
+
+    auto accept = [this, &worker](AcceptResult accepted, const ansekai::tls::Context *tls)
     {
         if (!accepted)
         {
@@ -1645,9 +1809,22 @@ void Server::work()
             return;
         }
 
-        uint64_t id = worker.next_id++;
         std::string peer = ansekai::http::peer_address(accepted->fd());
+        bool here = peer.starts_with("127.") || peer == "::1" || peer.starts_with("::ffff:127.");
+        auto place = places_.take(peer, !here);
+
+        // One address with hundreds of connections, or a process with no descriptor to spare: this one closes as it came
+        if (!place)
+        {
+            return;
+        }
+
+        watch_line(accepted->fd());
+
+        uint64_t id = worker.next_id++;
         auto &connection = worker.connections.emplace(id, Connection{std::move(*accepted), std::move(peer)}).first->second;
+
+        connection.place = std::move(place);
 
         if (tls != nullptr)
         {
@@ -1768,13 +1945,59 @@ void Server::work()
     // A connection that holds a part of a request too long, or nothing for minutes, closes: open sockets that send nothing cost an attacker nothing
     tsunagi::Timer idle(loop);
 
-    idle.every(kIdleSweep, [&worker]
+    idle.every(kIdleSweep, [&worker, socket_quiet = options_.socket_quiet]
     {
         auto now = std::chrono::steady_clock::now();
         std::vector<uint64_t> closing;
+        std::vector<uint64_t> asking;
+
+        make_room(worker);
 
         for (auto &[id, connection] : worker.connections)
         {
+            // The client took some of what waited for it, or nothing waits
+            std::size_t waits = connection.stream.pending_bytes();
+
+            if (waits == 0 || waits < connection.left)
+            {
+                connection.moved = now;
+                connection.took = connection.left > 0 ? now : connection.took;
+            }
+
+            connection.left = waits;
+
+            // The last bytes went out long ago or the client takes no more of them, or it reads none of what is there for it. One that reads slowly
+            // gets all of its answer
+            if ((connection.closing && now - connection.changed > kCloseTime && now - connection.took > kCloseTime) || now - connection.moved > kReadQuiet)
+            {
+                closing.push_back(id);
+                continue;
+            }
+
+            // A WebSocket that says nothing is asked, the answer counts like anything else it sends
+            if ((connection.channel || connection.file_socket) && !connection.closing)
+            {
+                // A ping stands behind the bytes that wait, a client that takes them is there
+                if (now - std::max(connection.heard, connection.took) > socket_quiet && !connection.stream.recv_paused())
+                {
+                    closing.push_back(id);
+                    continue;
+                }
+
+                if (now - std::max(connection.heard, connection.pinged) > socket_quiet / 3)
+                {
+                    connection.pinged = now;
+                    asking.push_back(id);
+                }
+            }
+
+            // The body of an upload over HTTP keeps coming while the server reads it
+            if (connection.exchange && !connection.file_socket && connection.body_left > 0 && !connection.stream.recv_paused() && now - connection.heard > kUploadQuiet)
+            {
+                closing.push_back(id);
+                continue;
+            }
+
             // A refused body that crawls in holds the connection only so long
             if (connection.draining && !connection.closing && now - connection.changed > kDrainTime)
             {
@@ -1819,7 +2042,15 @@ void Server::work()
 
         for (uint64_t id : closing)
         {
-            drop(worker, id, "it sent no whole request in time");
+            drop(worker, id, "it sent or read nothing in time");
+        }
+
+        for (uint64_t id : asking)
+        {
+            if (worker.connections.contains(id))
+            {
+                send_socket(worker, id, Opcode::Ping, "");
+            }
         }
     });
 

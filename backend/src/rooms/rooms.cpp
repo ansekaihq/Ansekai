@@ -3044,6 +3044,23 @@ std::string ansekai::rooms::link_message(const std::string &socket_game, const s
 }
 
 /**
+ * The game a socket counts for
+ */
+std::string ansekai::rooms::game_of_socket(const std::string &socket_game)
+{
+    auto target = socket_target(socket_game);
+
+    if (!target)
+    {
+        return socket_game;
+    }
+
+    auto room = host().find(target->first);
+
+    return room ? room->game_id : target->first;
+}
+
+/**
  * Should a socket of a room close now
  */
 bool ansekai::rooms::socket_closed(const std::string &socket_game)

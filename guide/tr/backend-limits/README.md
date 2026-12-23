@@ -34,14 +34,14 @@ oyun sahibi limitleri kaydeder (games/routes.cpp -> games/modules.cpp: set_modul
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
+Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` ve `webtransport/server.cpp` yalnızca `source_of`'u sorar. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
 
 ## Dosyalar
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public fonksiyonlar, `Limiter`, `Guesses`, `line_of` | [part-1](part-1.md) (başlık dosyası bölümü) |
-| `backend/src/limits/limits.cpp` | sabitler, IP ve ağ ayrıştırma, `parse_policy`, `address_allowed`, sayaçlar (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `line_of` | [part-1](part-1.md) (uygulama bölümü) |
+| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public fonksiyonlar, `Limiter`, `Guesses`, `source_of`, `line_of` | [part-1](part-1.md) (başlık dosyası bölümü) |
+| `backend/src/limits/limits.cpp` | sabitler, IP ve ağ ayrıştırma, `parse_policy`, `address_allowed`, sayaçlar (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `source_of`, `line_of` | [part-1](part-1.md) (uygulama bölümü) |
 | `backend/tests/limits_test.cpp` | 10 test fonksiyonu | [ARCHITECTURE.tr](../../../backend/src/limits/ARCHITECTURE.tr.md#nasıl-test-edilir) |
 
 ## Temel kavramlar
@@ -50,7 +50,7 @@ Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_facto
 - **Scope**: `SameIp` her adresi ayrı sayar; `AnyIp` tüm adresleri birlikte sayar.
 - **Kayan pencere**: iki zaman kovası; eski kova zaman geçtikçe daha az sayılır.
 - **Block**: limite çarpınca anahtar `block_seconds` boyunca reddedilir.
-- **IPv6 /64**: `SameIp` kuralı aynı /64 içindeki tüm adresleri birlikte sayar.
+- **IPv6 /64**: `SameIp` kuralı aynı /64 içindeki tüm adresleri birlikte sayar; bağlantılar, oturumlar ve şeritler için `source_of` da öyle.
 - **Guesses**: bir hesabın yanlış denemeleri. Deneme kontrolden önce alınır, doğru olan geri verilir. Bir adres kendi yanlış denemelerinden sonra bekler; hesap her yerden çok sayıda yanlış aldığında her adresin yalnızca birkaç denemesi olur.
 - **Hat (line)**: sağlayıcının bir müşterisinin alabileceği en geniş alan, IPv6'nın bir /48'i (`line_of`).
 - **Shard**: her birinin kendi kilidi olan 16 ayrı tablo.

@@ -17,9 +17,9 @@ Ansekai is a game backend. Game owners turn on "modules" (features) for a game. 
  Guesses::give_back(account, ip, try) --> Limiter::give_back
 ```
 
-- Public header: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `line_of`).
+- Public header: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `source_of`, `line_of`).
 - Implementation: `limits.cpp` (private helpers in anonymous namespaces).
-- Callers: `players/routes.cpp` (module gate, email check, wrong passwords of players), `auth/routes.cpp` (`too_many_sign_ups`, wrong passwords in `guesses`), `auth/second_factor.cpp` (wrong codes of the admin in `admin_guesses`), `site/site.cpp` (site limit), `worlds/routes.cpp` (uploads of a game in an hour), `games/routes.cpp` (validates with `parse_policy` on save). `games/modules.cpp` (`set_module_limits`) stores the JSON text in `game_modules.limits`; `players/players.cpp` reads it.
+- Callers: `players/routes.cpp` (module gate, email check, wrong passwords of players), `auth/routes.cpp` (`too_many_sign_ups`, wrong passwords in `guesses`), `auth/second_factor.cpp` (wrong codes of the admin in `admin_guesses`), `site/site.cpp` (site limit), `worlds/routes.cpp` (uploads of a game in an hour), `games/routes.cpp` (validates with `parse_policy` on save). `games/modules.cpp` (`set_module_limits`) stores the JSON text in `game_modules.limits`; `players/players.cpp` reads it. `core/places.cpp`, `http/server.cpp`, `link/server.cpp`, `link/sessions.cpp` and `webtransport/server.cpp` ask `source_of` for whom a connection, a session or a job counts.
 
 ## Main data flows
 

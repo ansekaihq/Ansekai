@@ -82,7 +82,7 @@ Every term of the project, in plain words. Groups first, then an alphabetical li
 | **Wire format** | The compact binary format that rooms can use instead of JSON |
 | **JSON** | Text format for data: `{"key":"level","value":3}` |
 | **Push** | A message the server starts on its own, like "this value changed" |
-| **Lane** | A named line (header `X-Ansekai-Lane`) that keeps calls of one game in order and limited; the thread pools queue per game |
+| **Lane** | A named line (header `X-Ansekai-Lane`) that keeps calls of one game in order and limited. In the thread pools of the ports a lane is one address of a game, and all lanes of a game share a part of the threads |
 | **421** | HTTP status "wrong server". Comes with the address of the home |
 | **Callback** | A function you hand over to be called when a job finishes. Tsunagi's API is callback based |
 | **io_uring** | A Linux feature: put many jobs in a shared queue for the kernel, read finished jobs from another. Few system calls |

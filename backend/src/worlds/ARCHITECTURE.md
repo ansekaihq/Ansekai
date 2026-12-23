@@ -34,7 +34,7 @@ Exporter --POST /api/worlds/ticket--> main: upload_ticket()
          <-- {url, ticket, maxSize} (url empty = this server is the home)
 Exporter --POST <home>/api/worlds/upload?name&engine, X-Ansekai-Ticket--> open_upload()
    checks ticket, name, engine, size, <=4 uploads and one of the game  -> Upload (streams bytes)
-   Upload::finish() -> blocking pool (keyed by game id) -> keep()
+   Upload::finish() -> blocking pool (lane worlds:<game>, group game:<game>) -> keep()
    keep_upload(): game stopped? 423/403 -> 120 an hour? 429 -> sha256 hash
       new hash? -> storage::reserve: free disk (507), game bytes <= 512 MB (413)
       parse -> build (400 invalid_world)
@@ -80,7 +80,7 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 ## 5. Threads and locks
 
 - JSON routes run as `RouteMode::Blocking` on the thread pool (they use the database).
-- Upload: bytes arrive on the network loop; `finish` submits `keep()` to the blocking pool keyed by game id, so uploads of one game run one after another. The reply is posted back to the loop. If the pool refuses: busy response.
+- Upload: bytes arrive on the network loop; `finish` submits `keep()` to the blocking pool in the lane `worlds:<game>` of the group `game:<game>`, so uploads of one game stand in one line and take of the threads their game has. The reply is posted back to the loop. If the pool refuses: busy response.
 - `keep_upload` and `create_world` lock the game row (`FOR UPDATE`) to keep the 20-world limit and version numbers right.
 - Shape cache: one mutex around three maps. Building runs outside the lock, on two threads at once (`kBuildsAtOnce`, a semaphore); waiters use a shared future.
 - `Built` is immutable and read by many room threads at once.

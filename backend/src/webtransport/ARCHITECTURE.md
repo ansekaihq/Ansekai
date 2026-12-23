@@ -12,13 +12,13 @@ Files: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/web
  UDP socket (Tsunagi loop) -> take_datagram
         |
         +-- version negotiation / unknown version -> answer
-        +-- known CID -> read_packet(connection)
-        '-- unknown CID -> accept_connection (maybe send_retry first)
+        +-- known CID, same address -> read_packet(connection)
+        '-- unknown CID -> accept_connection (maybe send_retry first, then a place of its address)
                                |
                         ngtcp2 + OpenSSL objects
                                |
    ngtcp2 callbacks (quic_*) --+--> quic_recv_stream_data
-                               |      |-- ALPN ansekai-peer --> take_peer_data
+                               |      |-- ALPN ansekai-peer/2 -> take_peer_data (take_hello first)
                                |      '-- ALPN h3 ----------> open_h3 + take_stream_data
                                |             |-- Http stream -> nghttp3 (h3_* callbacks)
                                |             |       '-> h3_end_headers -> room session
@@ -33,14 +33,14 @@ Files: [../../include/ansekai/webtransport/server.hpp](../../include/ansekai/web
 ```
 
 Parts:
-- **Server / Server::State**: owns the loop, the UDP socket, the TLS context, secrets, the maps (`by_cid`, `connections`, `sessions`, `by_id`) and a thread pool.
+- **Server / Server::State**: owns the loop, the UDP socket, the TLS context, secrets, the maps (`by_cid`, `connections`, `sessions`, `by_id`), the places of the connections (`core::Places`) and a thread pool.
 - **Connection**: one QUIC connection with its ngtcp2, nghttp3 and SSL objects, its streams and sessions.
 - **Stream**: one QUIC stream; its kind (`Unknown`, `Http`, `WebTransport`, `Ignored`, `Peer`) is decided from its first bytes.
 - **Session**: one WebTransport session. Room session (ticket checked by `rooms::socket_accept`) or module session (game key checked by `players::socket_accept`).
 - **Outgoing**: a never-moving byte buffer per own stream.
 - **Callbacks**: `quic_*` for ngtcp2, `h3_*` for nghttp3.
 - **Options::files**: a function that opens a file transfer (`storage::open_tunnel`).
-- **Options::peers**: a `http::Router` that takes member calls.
+- **Options::peers**: a `http::Router` that takes member calls. **Options::member** checks who sends them.
 
 Who uses it: `main.cpp` (players), `network::peers::serve_quic` (members only), `rooms.cpp` and `players/routes.cpp` (`info()`).
 
@@ -57,7 +57,8 @@ Who uses it: `main.cpp` (players), `network::peers::serve_quic` (members only), 
    |<-- 200 + never-ending body --|  Session created, hub channel made, respond()
    |-- first bidi stream (0x41 + session id) --> becomes data_stream
    |-- packets (state/ping/sync as datagrams, others framed on the stream)
-   |                             |-- rooms::session_message(game, channel, packet) -> answer -> deliver
+   |                             |-- input, move, ack, pong: rooms::socket_quick, into the inbox on the loop
+   |                             |-- a call of the room: queue -> run_call -> pool: rooms::session_message -> loop->post -> deliver
 ```
 
 ### 2.2 A module call
@@ -83,14 +84,16 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 ### 2.4 A member call
 
 ```
- member --QUIC ALPN ansekai-peer--> take_peer_data (collect whole stream until FIN)
-   -> pool: network::peers::answer_request(router, request, ip)
-   -> loop->post: append answer + FIN on the same stream, flush
+ member --QUIC ALPN ansekai-peer/2--> take_peer_data
+   -> take_hello: [size 1][name][signature 128], the first one of a connection checked by options.member over the exported TLS secret
+   -> collect the whole stream until FIN
+   -> pool, lane member:<name>: network::peers::answer_request(router, request, ip)
+   -> loop->post: append answer + FIN on the same stream, give the window back (answered), flush
 ```
 
 ### 2.5 A new connection under load
 
-`accept_connection` ignores packets at `kMaxConnections`; above `kRetryAbove` handshakes at once, or `kHandshakesPerAddress` from one address, it sends a Retry token (bound to the address and `retry_secret`, lives `kRetryTimeout`) before keeping any state.
+`accept_connection` ignores packets at `kMaxConnections`; above `kRetryAbove` handshakes at once, or `kHandshakesPerAddress` from one address, it sends a Retry token (bound to the address and `retry_secret`, lives `kRetryTimeout`) before keeping any state. Then the connection takes one of the `address_limit` places of its address; without one the packet is ignored.
 
 ## 3. State and where it lives
 
@@ -103,17 +106,19 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 ## 4. Threads and locks
 
 - **Loop thread** (the thread that calls `run()`): owns every `Connection`, `Stream` and `Session`. Io_uring belongs to this thread, so the `Loop` is created inside `run()`.
-- **Pool** (8 threads, queue 4096): database work only (`accept_modules`, `run_call`, `open_file`, `take_peer_data`). Results come back with `state.loop->post` and the connection is looked up again by id (`by_id`, `state.sessions`, `file_stream`). A `Connection*` is never kept across a thread hop.
+- **Pool** (8 threads, queue 4096, 256 waiting jobs per lane, 1024 and 4 threads per group): what waits for the database or for the step of a room (`accept_modules`, `run_call`, `open_file`, `take_peer_data`). Each address is a lane, a game or a member is a group (`lane_of`); a session of a room counts for the game of the room (`Session::counts_for`). Results come back with `state.loop->post` and the connection is looked up again by id (`by_id`, `state.sessions`, `file_stream`). A `Connection*` is never kept across a thread hop.
 - **Hub push threads**: channel callbacks post to the loop and then call `deliver`.
 - **Locks**: only `info_mutex` (for `running_info`). `stopped` is an atomic flag set by `stop()` from any thread.
 - **Late free**: `drop` forgets a connection at once but frees its objects in a posted job, because a callback of the same turn may still hold the pointer.
-- **No write in a read callback**: for example `open_file` posts its busy answer to the next turn.
+- **No write in a read callback**: for example `open_file` posts its busy answer to the next turn, and `flush` returns at once while `connection.reading` is set.
+- **Turns**: one `flush` writes at most `kMaxRounds` packets, the rest is posted behind the other connections.
 
 ## 5. How it fails and recovers
 
-- **Limits close the connection** (`closing` set, next `flush` sends CONNECTION_CLOSE and drops): too many queued calls, a packet above `kMaxRoomPacket`, a stream buffer above `kMaxStreamBuffer`, a file head above `kMaxFileHead + 16`, more upload bytes than declared, member buffer above `kMaxPeerBuffer`.
-- **Pool full**: a module call is dropped (client sees a timeout); a module session start answers 503; a file open answers busy; a member call answers `peers::busy_answer()`.
-- **Exceptions** in `options.files` are caught, logged and answered as 500 `internal_error`.
+- **Limits close the connection** (`closing` set, next `flush` sends CONNECTION_CLOSE and drops): too many queued calls, a packet above `kMaxRoomPacket`, a stream buffer above `kMaxStreamBuffer` (or `kMaxUnacked` with the unacked bytes), a file head above `kMaxFileHead + 16`, more upload bytes than declared, member buffer above `kMaxPeerBuffer`, more than `kMaxStrangerBuffer` or a bad hello before the member is known.
+- **Much memory in all**: every 2 s `let_heaviest_go` adds up what is kept for all connections; above `kMaxHeld` (512 MB) the ones that hold the most close until half of it is left.
+- **Pool, lane or group full**: a call of a module or a room is dropped (client sees a timeout); a module session start answers 503; a file open answers busy; a member call answers `peers::busy_answer()`.
+- **Exceptions** in `options.files` are caught, logged and answered as 500 `internal_error`; one while a session opens answers 503, one in a call loses only its answer.
 - **Peer closed**: `read_packet` marks `draining` and drops after three PTOs; fatal errors drop at once.
 - **Idle**: QUIC idle timeout `kIdleTimeout` (30 s); the 2 second check timer in `run()` also closes connections whose room ended or game stopped (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagrams are lossy by design**: above `kMaxDatagrams` queued, the oldest is dropped.
@@ -124,11 +129,11 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 ## 6. Security boundaries
 
 - **Trusts**: nothing from the network. The TLS certificate and key files come from the operator.
-- **Checks**: TLS 1.3 minimum; ALPN must be `h3` (only if `rooms`) or `ansekai-peer` (only if `peers` set), else fatal alert. CONNECT must be method `CONNECT`, protocol `webtransport`, path `kPath` or `kModulePath`, with `options.rooms` true and sessions below `kMaxSessions`; else 404.
+- **Checks**: TLS 1.3 minimum; ALPN must be `h3` (only if `rooms`) or `ansekai-peer/2` (only if `peers` set), else fatal alert. CONNECT must be method `CONNECT`, protocol `webtransport`, path `kPath` or `kModulePath`, with `options.rooms` true and sessions below `kMaxSessions`; else 404.
 - Room tickets are checked by `rooms::socket_accept`; module keys by `players::socket_accept` (401/403/400 on refusal). The module call path then goes through `players::socket_message`, which applies the gate.
-- **Address proof**: Retry tokens bound to the client address.
+- **Address proof**: Retry tokens bound to the client address. An address (an IPv6 /64 is one) has `address_limit` connections at once, and packets of a connection count only from the address it was opened from.
 - **Stateless reset**: tokens derived from `reset_secret`.
-- **Members**: member calls are handled by `network::peers::answer_request` which owns their authentication (see `Options::certificate`; details live in `network/peers.cpp`).
+- **Members**: a call starts with the name of its member and a signature over a secret exported from this TLS connection; `options.member` checks it with the key gossip knows (`network/peers.cpp`). Nobody else gets past 64 KB or stays longer than `kHelloTime` (5 s). The calls themselves go to `network::peers::answer_request`.
 - **Certificate hash** is published only when the certificate is self-signed, EC and valid at most 14 days (what a browser accepts for pinning).
 - **Framing limits**: every size read from a client is checked before use.
 
@@ -136,20 +141,22 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 
 | Limit | Value |
 |---|---|
-| Connections at once | `kMaxConnections` 20000 |
+| Connections at once | `kMaxConnections` 20000, `address_limit` 256 of one address |
 | Sessions per connection | `kMaxSessions` 4 |
 | Stream / connection window | 1 MiB / 4 MiB |
 | Streams a client may open | `kMaxStreams` 64 |
 | Biggest player packet | 64 KiB |
 | Datagram size limit for room packets | 1100 bytes (`kMaxDatagram`) |
 | Queued datagrams | 256 |
-| Queued module calls per session | 256 calls and 4 MiB |
-| Member call buffer per connection | 32 MiB |
-| Pool | 8 threads, queue 4096 |
+| Queued calls per session | 256 calls and 4 MiB |
+| Bytes on a stream, unsent / with the unacked | 1 MiB / 4 MiB |
+| Member call buffer per connection | 32 MiB, 64 KiB and 5 s before the hello; above 16 MiB of running calls the window waits |
+| Memory of all connections | 512 MiB, then the heaviest go until 256 MiB |
+| Pool | 8 threads, queue 4096; a game or a member has 4 threads |
 | Loop | 1024 entries, 1024 buffers of 2048 bytes |
 | `flush` | at most 1024 rounds per call, one packet per round |
 
-Module calls of one session are serial; a slow call delays the ones behind it. The room ticket check runs on the loop thread, so a slow check stalls the loop.
+Calls of one session are serial, those of a room too; a slow call delays the ones behind it. The room ticket check runs on the loop thread, so a slow check stalls the loop.
 
 ## 8. How it is tested
 
@@ -159,6 +166,7 @@ There is no C++ unit test file for this module (`backend/tests/*_test.cpp` has n
 - `storage.py`: file bytes on a stream of WebTransport and the road choice.
 - `connections.py`: the module mode lists that include `webtransport`.
 - `content.py`: mode loop that includes `webtransport`.
+- `security.py`: `test_protocol_limits` (Retry under many handshakes, exactly 256 connections of one address, a stranger and an old member on the port of members).
 - `webtransport_browser.cjs`: a real browser run (needs `ANSEKAI_E2E_CHROMIUM` and `playwright-core`).
 Test runner: `backend/tests/e2e/__main__.py` (see [../../tests/ARCHITECTURE.md](../../tests/ARCHITECTURE.md)).
 

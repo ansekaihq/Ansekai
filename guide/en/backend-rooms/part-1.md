@@ -228,6 +228,9 @@ WebSocket of a room: the upgrade shows a ticket from `join`. A binary message is
 #### `socket_accept_quick`, `socket_quick`
 Fast path on the network thread: ticket checked in memory; inputs, acks and pongs go to the room without the thread pool. Empty result means "needs the pool" (hello or a call); an empty string answer means nothing goes back.
 
+#### `game_of_socket`
+The game a socket counts for: the game of the room for a socket of a room, its own game for one of the modules.
+
 #### `socket_refusal`, `socket_closed`
 `socket_refusal` makes a "busy" reply when the server had no room for a message (a reply with the id for a call, nothing for what needs none; text or binary). `socket_closed` tells the room that a socket closed.
 

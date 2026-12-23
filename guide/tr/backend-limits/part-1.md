@@ -87,6 +87,9 @@ Hesapların yanlış şifreleri. Kurucusu `Guesses(window_seconds, from_one, fro
 #### `struct Guesses::Try`
 `take`'in döndürdüğü ve `give_back`'in istediği şey: `wait` (bu adresin bir sonraki denemeden önce beklediği saniye, hemen deneyebiliyorsa 0) ve `few` (deneme, hesap çok yanlış aldıktan sonra her adrese kalan birkaç denemeden mi geldi).
 
+#### `std::string source_of(std::string_view ip)`
+Bir adresin sayımının kime ait olduğu: bir IPv4 adresi kendisidir, bir IPv6 hattının bütün bir /64'ü vardır. Diğer modüller, bir policy kuralı olmayan şeyleri bununla sayar: bağlantıları, oturumları ve şeritleri.
+
 #### `std::string line_of(std::string_view ip)`
 Bir adresin ait olduğu hat; tek bir sayımın kapsadığından daha geniştir: sağlayıcı bir IPv6 müşterisine bir /48'e kadar yer verir, bu da her biri ayrı sayılan 65536 tane /64 demektir.
 
@@ -111,7 +114,7 @@ Dosya `using` satırları ve sabitlerle başlar. Sonra özel yardımcıların bu
 Metni `inet_pton` ile bir `Address`'e çevirir. Önce IPv4'ü, sonra IPv6'yı dener. İkisi de olmazsa `nullopt` döner. Özel durum: `::ffff:a.b.c.d` biçimindeki bir IPv6 adresi (çift yığınlı (dual-stack) bir soketteki IPv4 istemci), son 4 bayt öne taşınıp family `AF_INET` yapılarak düz bir IPv4 adresine çevrilir. Böylece `1.2.3.0/24`, `::ffff:1.2.3.9` ile eşleşir. `inet_pton` sonu null olan bir metin istediği için metni bir `std::string`'e kopyalar. `counted_source`, `parse_network`, `network_contains` tarafından çağrılır.
 
 #### `counted_source(std::string_view ip)` (özel)
-Bir sayacın ait olduğu metni verir. Geçerli bir IP değilse metni olduğu gibi döndürür. IPv4: normal metin. IPv6: son 8 bayt sıfırlanır ve `/64` eklenir. Nedeni: bir ev hattına genellikle tam bir /64 verilir, bu yüzden bir bot her denemede adresini değiştirip hiç sayılmayabilirdi. Örnek: `2001:db8:1:2:aaaa::5`, `2001:db8:1:2::/64` olur. `Limiter::check` ve `Limiter::give_back` tarafından çağrılır.
+Bir sayacın ait olduğu metni verir. Geçerli bir IP değilse metni olduğu gibi döndürür. IPv4: normal metin. IPv6: son 8 bayt sıfırlanır ve `/64` eklenir. Nedeni: bir ev hattına genellikle tam bir /64 verilir, bu yüzden bir bot her denemede adresini değiştirip hiç sayılmayabilirdi. Örnek: `2001:db8:1:2:aaaa::5`, `2001:db8:1:2::/64` olur. `Limiter::check`, `Limiter::give_back` ve `source_of` tarafından çağrılır.
 
 #### `struct Network` (özel)
 Bir `Address` ile bit cinsinden bir `prefix` uzunluğu.
@@ -194,6 +197,9 @@ Bir deneme alır. Önce `one_`: reddederse `wait` onun `retry_after` değeridir.
 
 #### `Guesses::give_back(std::string_view account, std::string_view ip, const Try &taken, Clock::time_point now)`
 Şifre doğruydu. Deneme `one_`'a ve hangisinden geldiyse `few_`'a ya da `all_`'a geri döner: hesabın sahibi giriş yaptığında yabancıların yanlışları sayılmış kalır.
+
+#### `source_of(std::string_view ip)` (herkese açık)
+Backend'in geri kalanı için `counted_source`. Çağıranlar: `core::Places::take` (`core/places.cpp`), `http/server.cpp` ve `webtransport/server.cpp` içindeki `lane_of`, `link/server.cpp` içindeki `run_message` ve `link/sessions.cpp` içindeki `SessionTable::create`.
 
 #### `line_of(std::string_view ip)` (herkese açık)
 IPv4 ya da adres olmayan bir metin: olduğu gibi. IPv6: ilk 48 bit, gerisi sıfırlanır (`2001:db8:1:2::5`, `2001:db8:1::` olur). Çağıran: `auth/routes.cpp` içindeki `too_many_sign_ups`.

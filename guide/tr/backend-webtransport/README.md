@@ -12,12 +12,12 @@ Aynı `Server` sınıfı üç iş yapar:
 
 1. **Oda oturumları** (CONNECT yolu `/api/rooms/webtransport`): tarayıcıdaki oyuncu bir bilet (ticket) ile odaya girer. Durum, ping ve sync paketleri datagram olarak gider; gerisi tek bir akışta.
 2. **Modül oturumları** (CONNECT yolu `/api/webtransport`): WebSocket `/api/socket`'in ikizi. İstemci çağrı yollar, sunucu onları sırayla birer birer çalıştırır, cevabı akışta döner. Realtime Database değişiklikleri de buraya gelir. Dosyalar ek akışlarda taşınabilir.
-3. **Üye çağrıları** (ALPN `ansekai-peer`): filodaki diğer sunucular bu sunucuyu düz QUIC ile çağırır. Bir çağrı = bir tam akış, cevap aynı akışta döner.
+3. **Üye çağrıları** (ALPN `ansekai-peer/2`): filodaki diğer sunucular bu sunucuyu düz QUIC ile çağırır. Bir çağrı = başında üyenin adı ve imzası olan bir tam akış, cevap aynı akışta döner.
 
 ## Sistemde nerede durur
 
 ```
-  tarayıcı (WebTransport)           diğer üyeler (ALPN ansekai-peer)
+  tarayıcı (WebTransport)           diğer üyeler (ALPN ansekai-peer/2)
           |  UDP/QUIC                         |  UDP/QUIC
           v                                   v
    +--------------------- webtransport::Server ----------------------+
@@ -34,10 +34,10 @@ Aynı `Server` sınıfı üç iş yapar:
 
 Modülü kim çağırır:
 - `main.cpp`, bir TLS sertifikası ve `webtransport_port` ayarlıysa oyuncular için bir `Server` kurar (rooms açık, files açık).
-- `network::peers::serve_quic` (`network/peers.cpp` içinde) yalnız-üye bir `Server` kurar (`rooms = false`, `peers = &router`).
+- `network::peers::serve_quic` (`network/peers.cpp` içinde) yalnız-üye bir `Server` kurar (`rooms = false`, `peers = &router`, `member` bir çağrının imzasını doğrular).
 - `rooms.cpp` ve `players/routes.cpp` (route `GET /api/link/webtransport`), istemciye port ve sertifika özetini (hash) söylemek için `webtransport::info()` çağırır.
 
-Modülün çağırdıkları: `rooms::socket_accept`, `rooms::session_message`, `rooms::socket_closed`, `players::socket_accept`, `players::socket_message`, `players::clients_stopped`, `network::peers::answer_request`, `network::peers::busy_answer`, seçeneklerdeki `files` fonksiyonu (`main.cpp`'de `storage::open_tunnel`), `auth::sha256_hex` ve realtime hub (kanallar).
+Modülün çağırdıkları: `rooms::socket_accept`, `rooms::socket_quick`, `rooms::session_message`, `rooms::socket_closed`, `players::socket_accept`, `players::socket_message`, `players::clients_stopped`, `network::peers::answer_request`, `network::peers::busy_answer`, seçeneklerdeki `files` fonksiyonu (`main.cpp`'de `storage::open_tunnel`), `auth::sha256_hex`, `limits::source_of`, `core::Places` ve realtime hub (kanallar).
 
 ## Dosyalar
 
@@ -58,7 +58,8 @@ Modülün çağırdıkları: `rooms::socket_accept`, `rooms::session_message`, `
 | `file_stream`, `file_answer`, `pump_file`, `open_file`, `take_file_data` | Akışlarda dosya aktarımı | [pump_file](part-1.md#pump_fileconnection-stream_id), [open_file](part-1.md#open_fileconnection-stream_id-stream-head) |
 | `take_webtransport_data`, `take_stream_data` | Akış baytları: akışın türü, çerçeveleme | [take_stream_data](part-1.md#take_stream_dataconnection-stream_id-data-size-fin) |
 | `h3_*`, `respond`, `open_h3`, `accept_modules`, `run_call` | HTTP/3 ve iki oturum türü | [h3_end_headers](part-1.md#h3_end_headers), [accept_modules](part-1.md#accept_modulesconnection-stream_id-query), [run_call](part-1.md#run_callstate-session_id) |
-| `take_peer_data` | Üye çağrıları | [take_peer_data](part-1.md#take_peer_dataconnection-stream_id-data-size-fin) |
+| `take_hello`, `answered`, `take_peer_data` | Üye çağrıları | [take_hello](part-1.md#take_helloconnection-stream), [take_peer_data](part-1.md#take_peer_dataconnection-stream_id-data-size-fin) |
+| `lane_of`, `held_by`, `let_heaviest_go` | Havuzdaki ve bellekteki paylar | [lane_of](part-1.md#lane_ofip-game), [let_heaviest_go](part-1.md#let_heaviest_gostate) |
 | `quic_*` callback'leri, `quic_callbacks`, `get_conn` | ngtcp2 callback'leri | [QUIC callback'leri](part-1.md#quic-callbackleri-quic_recv_stream_data--quic_handshake_completed), [quic_callbacks](part-1.md#quic_callbacks) |
 | `path_of`, `arm_timer`, `flush`, `drop`, `read_packet` | Yazıcı ve bağlantının ömrü | [flush](part-1.md#flushconnection), [drop](part-1.md#dropconnection), [read_packet](part-1.md#read_packetconnection-data) |
 | `send_retry`, `accept_connection`, `take_datagram`, `select_alpn` | Yeni bağlantılar ve ALPN | [accept_connection](part-1.md#accept_connectionstate-data-from), [take_datagram](part-1.md#take_datagramstate-data-from), [select_alpn](part-1.md#select_alpn) |
@@ -72,8 +73,10 @@ Modülün çağırdıkları: `rooms::socket_accept`, `rooms::session_message`, `
 - **Datagram**: güvenilir olmayan bir QUIC mesajı. Yalnız durum, ping ve sync paketleri bunu kullanır.
 - **Veri akışı (data stream)**: oyuncunun oturum içinde açtığı ilk çift yönlü akış; güvenilir paketler buraya gider, varint uzunlukla çerçevelenir.
 - **CID**: QUIC bağlantı kimliği. Sunucu CID'den bağlantıya bir harita tutar.
-- **ALPN**: TLS'te konuşulan protokol adı: tarayıcı için `h3`, üyeler için `ansekai-peer`.
+- **ALPN**: TLS'te konuşulan protokol adı: tarayıcı için `h3`, üyeler için `ansekai-peer/2`.
 - **Retry**: istemcinin adresinin gerçekten kendisinin olduğunu durum tutmadan doğrulayan kontrol; aynı anda çok el sıkışma varken istenir.
+- **Üyenin selamı (hello)**: bir çağrının başındaki ad ve imza; yalnızca bağlantının iki ucunun paylaştığı bir gizli değer üzerindedir. Ondan önce bağlantı en çok 64 KB tutar ve selamsız 5 sn sonra kapanır.
+- **Paylar**: bir adresin 256 bağlantısı, bir oyunun ya da üyenin havuz thread'lerinin yarısı vardır; bütün bağlantılar birlikte 512 MB'tan fazla tutunca en ağırlar gider.
 - **Outgoing**: baytları yer değiştirmeyen tampon; çünkü QUIC yolladığı baytlara işaretçi tutar.
 - **Her şeyin sahibi tek thread**: loop thread'i. Diğer thread'ler `loop->post` kullanır ve nesneyi id ile yeniden arar.
 - **Akış kontrolü elle**: alınan her bayt QUIC'e geri verilmeli, yoksa bağlantı kilitlenir.

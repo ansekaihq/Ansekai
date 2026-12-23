@@ -2,11 +2,12 @@
 
 ## What this part is
 
-Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has four independent pieces:
+Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has five independent pieces:
 
 - **Config**: one struct (`Config`) that holds every setting of the server, and the code that fills it from environment variables (`load_config`) and from a `.env` file (`load_env_file`).
 - **Disk helper**: a way for a normal thread to call **Kura** and wait for the answer. Kura is the project's object store (files and blobs on disk). Kura is built on **Tsunagi**, the io_uring network/IO engine, and Tsunagi works with callbacks and a `Loop` (an event loop). A normal thread does not have a loop, so this part gives each thread one and a helper that blocks until the callback fires.
-- **ThreadPool**: a pool of worker threads with a bounded queue and "lanes" (for example one lane per game), so one busy game cannot starve the others.
+- **ThreadPool**: a pool of worker threads with a bounded queue, "lanes" (for example one lane per address of a game) and "groups" of lanes (for example one per game), so one busy game or address cannot starve the others.
+- **Places**: a counter of open connections, by address and in total. A connection takes a `Place` when it opens and gives it back when it goes.
 - **Watchdog**: a thread that asks the server's own `/api/health` URL and tells systemd "I am alive". If the server hangs, systemd restarts it.
 
 Some words used here. **main** is the central server of a network of servers; a **node** is another server in the same network. Each server (main or node) runs this same program. A **room** is a live game session on a server. A **plugin** is a Luau script a game developer uploads that the server runs. A **link** is a game client's connection to the server (the `link_*`, `tcp_port`, `udp_port` settings). A **member** is any server in the network. You do not need all of that for this part, but the config comments use these words.
@@ -24,9 +25,12 @@ process start (src/main.cpp)
   |-- ... database, HTTP server, link server, loops ...
   |
   |   anywhere in the server:
-  |     ThreadPool pool(threads, queue_limit, lane_limit)
-  |     pool.submit("game-id", job)  -> true  (queued)  /  false (queue or lane full)
-  |     worker thread: take next lane in turn, run one job, lane goes to the back
+  |     ThreadPool pool(threads, {.queue, .lane, .group, .running})
+  |     pool.submit({"address", "game"}, job)  -> true (queued)  /  false (queue, lane or group full)
+  |     worker thread: next lane in turn whose group has a thread left, run one job, lane goes to the back
+  |
+  |     Places places(of_address, total)
+  |     connection.place = places.take(ip)     -> empty: close it   (given back when the connection goes)
   |
   |   storage / cache modules, on a pool or ticker thread:
   |     loop = thread_loop()                       (one Tsunagi Loop per thread)
@@ -69,6 +73,8 @@ TLS and link ports
 - `link_address`: the address of the game "link" server.
 - `tcp_port`, `udp_port`: the link ports.
 - `insecure_link`: hands out keys without TLS. Only for a developer's machine.
+- `address_limit`: connections one address has at once on each port of players (HTTP and TLS, the link over TCP, WebTransport). Over HTTP the connections of this machine, like those of Caddy, aren't counted.
+- `socket_quiet`: seconds after which a WebSocket that answers no ping is closed. It is asked after a third of them.
 - `admin_second_step`: every admin must set up a second step (TOTP) before the admin side opens. Default true; tests turn it off.
 - `secret_key_path`: the file with the key that locks the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets) (64 hex letters). Default `/etc/ansekai/secret.key`. Core only holds the path; `site::secrets::configure` reads the file.
 
@@ -174,27 +180,52 @@ if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Edge cases: the loop passed to `wait_for` must be the same loop the Kura call uses, and must belong to the calling thread, or the callback may run on a loop nobody is waiting on.
 
+### `Ansekai/backend/include/ansekai/core/places.hpp` — places of connections
+
+Declares who may hold how many connections. The servers of the ports that players reach (`src/http/server.cpp`, `src/link/server.cpp`, `src/webtransport/server.cpp`) each keep one `Places`.
+
+#### `class Places`
+Made with two numbers: `of_address`, the places of one address, and `total`, the places of all of them together. The counts live in a `std::shared_ptr<Place::Counts>`, so a place that outlives its `Places` still gives itself back safely.
+
+#### `std::optional<Place> take(std::string_view ip, bool counted = true)` (declaration)
+Takes a place for a connection, empty when there is none. With `counted` false the address isn't looked at, only the total: the HTTP server asks so for the connections of this machine. See the `.cpp` entry.
+
+#### `class Places::Place`
+One taken place. It can be moved and not copied, and its destructor gives the place back, so a connection that keeps it in its object can't forget to. Private: `counts_` (empty in one that was moved away) and `address_`.
+
+#### `std::size_t descriptors_for_connections()` (declaration)
+How many connections this process can have at once, from the descriptors the system gives it. The ports of HTTP and the one of the link take half of them each.
+
 ### `Ansekai/backend/include/ansekai/core/thread_pool.hpp` — class declaration of ThreadPool
 
-Declares the class. Members: a mutex, a `std::condition_variable_any` (so it can wait with a stop token), a map `lanes_` from lane name to a queue of jobs, a deque `turns_` that lists each lane that has jobs once, the counter `queued_` of all queued jobs, the two limits, and a vector of `std::jthread`.
+Declares the class. Members: a mutex, a `std::condition_variable_any` (so it can wait with a stop token), a map `lanes_` from lane name to its group and its queue of jobs, a map `groups_` with what each group has queued and running, a deque `turns_` that lists each lane that has jobs once, the counter `queued_` of all queued jobs, the limits, and a vector of `std::jthread`.
+
+#### `struct Lane`
+Where a job waits: `name`, the lane it stands in line in, like one address, and `group`, the group the lane is of, like the game that address plays.
+
+#### `struct PoolLimits`
+How much one pool, one lane and one group may take. `queue` (default 256): jobs that wait. `lane`: waiting jobs of one lane. `group`: waiting jobs of one group, in all of its lanes. `running`: threads one group has at once. `lane_running`: threads one lane has at once. 0 in all but the first means no limit of its own.
 
 #### `class ThreadPool`
-Runs jobs that would block a network thread (database queries, disk, slow calls). Jobs wait in lanes, for example one lane per game. Workers take one job from each lane in turn, so a lane with a flood of jobs waits behind its own jobs and not in front of the others. Used by: `src/http/server.cpp` and `src/link/server.cpp` (blocking routes), `src/loops/loops.cpp`, `src/rooms/rooms.cpp` (a `pool_` member), `src/plugins/routes.cpp` (background pool, 4 threads, queue 1024, lane limit 256), `src/rooms/remote_data.cpp` (waiting pool, 8 threads, queue 1024), `src/network/peers.cpp` and `src/webtransport/server.cpp` (calls of members).
+Runs jobs that would block a network thread (database queries, disk, slow calls). Jobs wait in lanes, for example one lane per address of a game. Workers take one job from each lane in turn, so a lane with a flood of jobs waits behind its own jobs and not in front of the others. The lanes of a group share its part of the queue and of the threads: slow jobs of one game leave the other threads to everyone else. Used by: `src/http/server.cpp` and `src/link/server.cpp` (blocking routes), `src/loops/loops.cpp`, `src/rooms/rooms.cpp` (a `pool_` member), `src/plugins/routes.cpp` (background pool, 4 threads, queue 1024, lane limit 256), `src/rooms/remote_data.cpp` (waiting pool, 8 threads, queue 1024), `src/network/peers.cpp` and `src/webtransport/server.cpp` (calls of members).
 
-#### `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` (declaration)
-Constructor. Details in the `.cpp` entry.
+#### `ThreadPool(unsigned threads, PoolLimits limits)` and `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` (declarations)
+Constructors. The second one makes a pool without limits for groups. Details in the `.cpp` entry.
 
 #### `~ThreadPool()` (declaration)
 Destructor. See the `.cpp` entry.
 
-#### `bool submit(std::function<void()> job)` and `bool submit(const std::string &lane, std::function<void()> job)`
-Add a job. Return false if the queue or the lane is full. The first form puts the job in the lane named `""` (the empty name).
+#### `bool submit(std::function<void()> job)`, `bool submit(const std::string &lane, job)` and `bool submit(const Lane &lane, job)`
+Add a job. Return false if the queue, the lane or its group is full. The first form puts the job in the lane named `""` (the empty name), which has no group: such a job is of the server itself and has no limit but the one of the queue. The second one makes the lane a group of its own.
 
 #### `void work(std::stop_token stop)` (private)
 The loop each worker thread runs.
 
+#### `next_turn()` and `let_go(const std::string &group)` (private)
+`next_turn` finds the first lane in line that has a thread left, in its group too. `let_go` forgets a group that has no job any more. Both are called with the lock held.
+
 #### Private members
-`mutex_` protects everything below it. `ready_` wakes workers. `lanes_` holds the jobs. `turns_` holds lane names in the order they get service. `queued_` is the total of jobs in all lanes. `queue_limit_` and `lane_limit_` are the limits. `threads_` holds the workers; it is declared last so it is destroyed first (the workers must stop before the data they use disappears).
+`mutex_` protects everything below it. `ready_` wakes workers. `lanes_` holds a `Waiting` for each lane (its group and its jobs). `groups_` holds a `Group` for each group: `queued` and `running`. `running_` counts the jobs of each lane that are on a thread, only with a `lane_running` limit. `turns_` holds lane names in the order they get service. `queued_` is the total of jobs in all lanes. `limits_` are the `PoolLimits`. `threads_` holds the workers; it is declared last so it is destroyed first (the workers must stop before the data they use disappears).
 
 ### `Ansekai/backend/include/ansekai/core/watchdog.hpp` — declaration of the systemd watchdog
 
@@ -247,6 +278,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_PEER_PORT` 4006.
 - `ANSEKAI_WEBTRANSPORT_PORT`: default is the TLS port number, so it is read after `tls_port`. This ordering matters.
 - `ANSEKAI_LINK_ADDRESS` `127.0.0.1`, `ANSEKAI_TCP_PORT` 4001, `ANSEKAI_UDP_PORT` 4002, `ANSEKAI_INSECURE_LINK` (true only if `true`).
+- `ANSEKAI_ADDRESS_LIMIT` -> `address_limit`, 256, at least 1. `ANSEKAI_SOCKET_QUIET` -> `socket_quiet`, 90, at least 15 (the server looks every 5 s, a socket is always asked before it closes).
 - `ANSEKAI_STORAGE_PATH`, `ANSEKAI_CACHE_PATH`: empty.
 - `ANSEKAI_CACHE_MEMORY`: default `256`, in megabytes, multiplied by 1,000,000 (decimal megabytes, not 1,048,576) into `cache_memory` bytes. Read with `stoll`, no lower clamp.
 - `ANSEKAI_LOGIN`: `login_enabled` is true unless the text is exactly `false`.
@@ -276,31 +308,55 @@ Callers: only `src/main.cpp`, once, at startup.
 #### `tsunagi::Loop &thread_loop()`
 Returns a `thread_local` `tsunagi::Loop` created with `{.entries = 64}` (the io_uring queue size) the first time this thread calls it, and the same loop on every later call from that thread. Why: pool threads and ticker threads have no loop of their own, and Kura needs one to reach the disk. Each thread gets its own, so no locking is needed. The loop is destroyed when the thread ends. A thread that never calls it pays nothing. Callers: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
 
+### `Ansekai/backend/src/core/places.cpp` — counting the connections
+
+#### `kFewDescriptors = 1024` and `kMostConnections = 500000`
+A limit of descriptors up to the first one is used whole, and all connections together are never more than the second one.
+
+#### `struct Places::Place::Counts`
+What all places of one `Places` share: a `mutex`, `of` (taken places by address) and `taken` (all of them). An address with no place is not in the map, so the map only grows with the addresses that are connected.
+
+#### `Places::take(ip, counted)`
+Asks `limits::source_of` for whom the address counts (an IPv4 address inside IPv6 is the IPv4 one, an IPv6 address is its /64). Under the mutex: no place when `taken` reached the total, none when the address has its share; else both counts go up and a `Place` comes back. The connections of an address that isn't counted only add to `taken`.
+
+#### `Places::Place::give_back()` (private)
+Lowers both counts and forgets an address without a place. The destructor and the move assignment call it; a place that was moved away does nothing.
+
+#### `std::size_t descriptors_for_connections()`
+Reads `RLIMIT_NOFILE`. Without a limit it is `kMostConnections`, a limit up to `kFewDescriptors` is used whole (a developer's machine or a test), above it 80% of the limit, at most `kMostConnections`: files and the connections of the database need descriptors too. The service gets 1048576 from its unit file. Callers: the constructor of `http::Server` and `link::Server::run`, each takes half of it.
+
 ### `Ansekai/backend/src/core/thread_pool.cpp` — the pool with lanes
 
-#### `ThreadPool::ThreadPool(threads, queue_limit, lane_limit)`
-Stores `queue_limit_`. `lane_limit_` is `lane_limit`, or the whole `queue_limit` when `lane_limit` is 0 (so "no lane limit" means one lane may fill the queue). Then starts `threads` `std::jthread`s that each run `work`. Example: `ThreadPool pool(4, 1024, 256)` is 4 workers, at most 1024 waiting jobs, at most 256 of them in one lane.
+#### `ThreadPool::ThreadPool(threads, limits)` and `ThreadPool(threads, queue_limit, lane_limit)`
+Stores the `PoolLimits` and starts `threads` `std::jthread`s that each run `work`. The second one fills the limits from two numbers, without a limit for groups. Example: `ThreadPool pool(4, 1024, 256)` is 4 workers, at most 1024 waiting jobs, at most 256 of them in one lane; a `lane_limit` of 0 lets one lane fill the queue.
 
 #### `ThreadPool::~ThreadPool()`
-Calls `threads_.clear()`. Destroying a `std::jthread` requests stop and joins it, so the destructor waits for the running jobs. The header says it "drops the queued ones". Reading `work`: a worker waits with `ready_.wait(lock, stop, pred)`. When stop is requested, the wait returns the value of the predicate (`queued_ > 0`). So a worker that wakes with jobs still queued returns true and takes another job, and only leaves when the queue is empty. That means queued jobs may still run during shutdown (unclear: the exact behavior depends on the standard library; the comment in the header says they are dropped). Do not rely on either.
+Calls `threads_.clear()`. Destroying a `std::jthread` requests stop and joins it, so the destructor waits for the running jobs. The header says it "drops the queued ones". Reading `work`: a worker waits with `ready_.wait(lock, stop, pred)`. When stop is requested, the wait returns the value of the predicate (is there a lane that may run a job). So a worker that wakes with such a job still queued returns true and takes it, and only leaves when there is none. That means queued jobs may still run during shutdown (unclear: the exact behavior depends on the standard library; the comment in the header says they are dropped). Do not rely on either.
 
-#### `bool ThreadPool::submit(std::function<void()> job)`
-Calls `submit("", job)`: the default lane.
+#### `bool ThreadPool::submit(std::function<void()> job)` and `submit(const std::string &lane, job)`
+Both call the form with a `Lane`: the first one with an empty name and no group, the second one with the name as the lane and as its group.
 
-#### `bool ThreadPool::submit(const std::string &lane, std::function<void()> job)`
-Adds a job to a lane.
-- Under the mutex: get (or create) the lane's deque. If `queued_ >= queue_limit_` or this lane already has `lane_limit_` jobs, return false. If the lane was just created and is empty it is erased again, so a refused submit leaves no empty lane behind.
-- If the lane was empty, push its name on `turns_` (it gets a place in the round).
-- Push the job, `queued_++`.
+#### `bool ThreadPool::submit(const Lane &lane, std::function<void()> job)`
+Adds a job to a lane of a group.
+- Under the mutex: return false if `queued_` reached `limits_.queue`, if the lane has `limits_.lane` waiting jobs, or if the group has `limits_.group` of them (the empty lane isn't held by the second one, a lane without a group not by the last one). The counts are read before anything is created, so a refused submit leaves no empty lane behind.
+- If the lane was empty, remember its group and push its name on `turns_` (it gets a place in the round).
+- Push the job, count it in the group and in `queued_`.
 - After releasing the lock, `ready_.notify_one()` wakes one worker. Return true.
 - A `false` return means the caller must handle overload (for example answer "busy" to a client). The job is not run and not kept.
-- Example: `pool.submit(game_id, [=]{ ... })`.
+- Example: `pool.submit({address, game_id}, [=]{ ... })`.
+
+#### `ThreadPool::next_turn()` (private)
+Walks `turns_` and returns the first lane that may run now: it has fewer jobs on a thread than `lane_running`, and its group fewer than `running` (no such limit, the empty lane and a lane without a group always pass). A lane at a limit keeps its place in line and is passed over.
+
+#### `ThreadPool::let_go(const std::string &group)` (private)
+Removes a group with nothing queued and nothing running, so `groups_` doesn't grow with every address that ever came.
 
 #### `void ThreadPool::work(std::stop_token stop)`
 The body of each worker thread.
-1. Wait until `queued_ > 0` or stop. If stop and nothing queued, return.
-2. Take the lane at the front of `turns_`, pop it, take its first job, `queued_--`. If the lane is now empty, erase it from `lanes_`; otherwise push the lane name to the back of `turns_`. This gives round-robin fairness: each lane gets one job per turn.
+1. Wait until `next_turn` finds a lane, or stop. If stop and there is none, return.
+2. Take that lane out of `turns_`, take its first job, count it from queued to running in its group, and in `running_` with a `lane_running` limit. If the lane is now empty, erase it from `lanes_`; otherwise push the lane name to the back of `turns_`. This gives round-robin fairness: each lane gets one job per turn.
 3. Release the lock and run the job inside `try`/`catch (const std::exception&)`. An exception is printed to `std::cerr` ("a job failed: ...") and the worker continues. Only `std::exception` is caught: any other thrown type would escape the thread and end the process (`std::terminate`).
+4. Destroy the job (`job = nullptr`), so what it held is gone before its place is; then take the lock, lower `running` of the group, `let_go`, and lower the count of the lane. This thread looks for the next job itself right after, so a job that waited for this place of its lane or group needs no other wake-up.
 The job runs without the lock held, so jobs can call `submit` on the same pool.
 
 ### `Ansekai/backend/src/core/watchdog.cpp` — the systemd watchdog
@@ -340,10 +396,12 @@ A hand-written `sd_notify`, so the server does not need libsystemd. Builds a `so
 | Watchdog interval | `WATCHDOG_USEC / 3` | How often it asks and notifies |
 | `thread_loop` entries | 64 | io_uring queue size of each thread's loop |
 | `wait_for` timer | 1 ms | Keeps the loop awake |
-| `ThreadPool` `lane_limit` 0 | = `queue_limit` | No lane limit |
+| `PoolLimits` | queue 256, lane 0, group 0, running 0, lane_running 0 | Defaults; 0 is no limit of its own |
+| `kFewDescriptors` | 1024 | A limit of descriptors up to this is used whole |
+| `kMostConnections` | 500000 | Connections of the process at most, above `kFewDescriptors` 80% of the descriptors; HTTP and the link take half each |
 | `cache_memory` | MB x 1,000,000 | Default 256 MB |
 | Env defaults for ports | port 4000, tls 4443, tcp 4001, udp 4002, gossip 4004, peer 4006, scylla 9042, smtp 587 | See `load_config` |
-| Minimum clamps | most timers at least 1 s; `database_wait_seconds` and `store_grace_seconds` at least 0 | Stops zero timers |
+| Minimum clamps | most timers at least 1 s; `socket_quiet` at least 15 s; `database_wait_seconds` and `store_grace_seconds` at least 0 | Stops zero timers |
 
 All env names and defaults are listed in the `load_config` entry above.
 
@@ -369,6 +427,6 @@ All env names and defaults are listed in the `load_config` entry above.
 
 1. **Add a new setting.** In `include/ansekai/core/config.hpp` add a field to `Config` (give it a default if it is not set in `load_config`). In `src/core/config.cpp`, inside `load_config`, add `config.my_setting = env_or("ANSEKAI_MY_SETTING", "default");` with `std::stoi` and a `std::max` clamp for numbers, and a check at the end if some values are invalid (throw `std::runtime_error`). If it must come from a deploy, also add the variable to the install/deploy scripts (outside this module). Use the field from code through the `Config` reference you already get.
 2. **Add a new Paddle field per environment.** Add it to `Config::PaddleAccount`, then add one line `account->new_field = read("NEW_FIELD");` in the loop in `load_config`. The env names become `ANSEKAI_PADDLE_SANDBOX_NEW_FIELD`, `ANSEKAI_PADDLE_PRODUCTION_NEW_FIELD` and the unprefixed fallback.
-3. **Use a thread pool for slow work.** Create `ansekai::core::ThreadPool pool(threads, queue_limit, lane_limit);` (look at `src/plugins/routes.cpp` `background()` for a static example). Submit with a lane such as the game id: `if (!pool.submit(game_id, job)) { /* answer "busy" */ }`. Keep jobs short and let them catch their own errors.
+3. **Use a thread pool for slow work.** Create `ansekai::core::ThreadPool pool(threads, queue_limit, lane_limit);` (look at `src/plugins/routes.cpp` `background()` for a static example), or give it a `PoolLimits` when one game may only have some of the threads (`src/link/server.cpp`). Submit with a lane such as the game id: `if (!pool.submit(game_id, job)) { /* answer "busy" */ }`, or with `Lane{address, game_id}` when many clients share a game. Keep jobs short and let them catch their own errors.
 4. **Call Kura from a normal thread.** `auto &loop = ansekai::core::thread_loop();` then `auto result = ansekai::core::wait_for<T>(loop, [&](kura::Callback<T> done){ store.op(loop, ..., std::move(done)); });` and check `result` for an error. Follow `src/storage/storage.cpp`.
 5. **Change how the watchdog behaves.** Edit `src/core/watchdog.cpp`: the grace time is `kStartAtMost`, the ask timeout is `kAskSeconds`, the URL is built in `run`, and the decision (notify or not) is in the `do` body. Remember systemd only cares if `WatchdogSec` is set in the service file.

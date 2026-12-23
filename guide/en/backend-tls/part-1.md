@@ -70,13 +70,16 @@ Includes OpenSSL's `bio.h`, `err.h`, `ssl.h`, plus `<array>`, `<iostream>`, `<st
 #### `constexpr std::size_t kChunkSize = 16 * 1024`
 Size (16 KiB) of the temporary stack buffer used when reading plain text out of OpenSSL and when draining the output BIO. 16 KiB is also the biggest TLS record, so one read fits one record.
 
+#### `constexpr std::size_t kKeptOutput = 64 * 1024`
+Bytes the output buffer of a session may keep for the next answer, see `Session::output`.
+
 #### `constexpr const char *kGroups`
 The list of key-exchange groups, in order of preference: `X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1`. The first three are hybrid post-quantum groups (classical curve plus ML-KEM). The code comment explains why: a client that knows them gets a key that a quantum computer cannot open later ("harvest now, decrypt later"). The last three are classical fallbacks so older clients still connect.
 
 #### `Context::Context(certificate, private_key)`
 What it does, in order:
 1. `SSL_CTX_new(TLS_server_method())` makes a server-side context. In the member-init list. If it is null, throws `std::runtime_error("tls context failed")`.
-2. `SSL_CTX_set_min_proto_version(TLS1_2_VERSION)`: TLS 1.0 and 1.1 are refused. TLS 1.2 and 1.3 are allowed.
+2. `SSL_CTX_set_min_proto_version(TLS1_2_VERSION)`: TLS 1.0 and 1.1 are refused. TLS 1.2 and 1.3 are allowed. Then `SSL_CTX_set_mode(SSL_MODE_RELEASE_BUFFERS)`: a connection that waits holds no buffers of records.
 3. `SSL_CTX_set1_groups_list(kGroups)`. If this fails (an OpenSSL that does not know the hybrid names, i.e. older than the version with ML-KEM), it clears the error queue and prints one line to `std::cerr` saying the OpenSSL default list stays. It does not throw. Reason: the log says so instead of silently using a classical-only key.
 4. Loads the certificate chain file, the private key file (PEM), and checks that key and certificate match (`SSL_CTX_check_private_key`). If any step fails it frees the context and throws `std::runtime_error("tls certificate or key can't be used")`. The free is needed because a throwing constructor never runs the destructor.
 
@@ -109,13 +112,15 @@ Empty input returns `true` at once (`SSL_write` of zero bytes is not allowed). O
 Calls `SSL_shutdown` (queues the close_notify alert) and clears errors. It does not wait for the peer's reply, so it is a one-way "I am done". The caller then sends `output()` and closes the socket.
 
 #### `std::string Session::output()`
-Loops `BIO_read` from the output buffer in 16 KiB pieces until nothing is left (size <= 0) and returns everything as one string. Returns an empty string when there is nothing to send. Calling it twice in a row is safe: the second call is empty.
+Loops `BIO_read` from the output buffer in 16 KiB pieces until nothing is left (size <= 0) and returns everything as one string. Returns an empty string when there is nothing to send. Calling it twice in a row is safe: the second call is empty. The memory of a BIO only grows, so after more than `kKeptOutput` (64 KB) the session gets a new empty output BIO (`SSL_set0_wbio` frees the old one): a socket that stays open for hours doesn't keep the size of its biggest answer.
 
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
 |---|---|---|
 | `kChunkSize` | 16 * 1024 | Stack buffer size for reading plain text and draining output |
+| `kKeptOutput` | 64 * 1024 | After a bigger answer the output buffer is made new |
+| `SSL_MODE_RELEASE_BUFFERS` | on | A waiting connection holds no record buffers |
 | `kGroups` | `X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1` | Allowed key-exchange groups, hybrid post-quantum first |
 | min protocol | `TLS1_2_VERSION` | Oldest TLS version accepted (max is OpenSSL's default, so TLS 1.3 works) |
 | Context arguments | file paths | `options_.tls_certificate` and `options_.tls_key` from the HTTP server options |

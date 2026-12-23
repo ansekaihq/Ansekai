@@ -10,11 +10,11 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-8 birim programı           e2e çalıştırıcı <----------+
+9 birim programı           e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
- billing_test,               |                  fuzz/machine.hpp, check.hpp
+ billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -108,7 +108,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 - **Sahteler daemon thread'lerde çalışır** (`allow_reuse_address` ile `ThreadingHTTPServer` ya da `ThreadingTCPServer`). Paylaşılan listeler korunur: `mails`, `mails_lock` ile (sahte SMTP ekler, testler `mail_to` ile yoklar). Alerts `Receiver`'ı ve sahte Paddle, listelerini testin yoklaması için tutar (`waited`, `wait_until`).
 - **`FaultProxy`**'nin bir accept thread'i ve her bağlantı çifti için bir `pump` thread'i vardır; hepsi `mode` ve `connections`'ı koruyan bir `lock` altındadır. `set("down")` her çiftin iki ucunu da bu kilit altında kapatır.
 - **Alt süreçler**: main sunucu, node'lar (`start_node`), Node.js betikleri, `psql`, `openssl`, `docker exec`. Node'lar `nodes` içinde izlenir, böylece `stop_nodes` `finally` içinde bitirebilir.
-- **Thread'li birim testleri**: `realtime_test::test_hub_threads` (dört thread, her biri 2000 tur, `Hub` üzerinde), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `std::promise`/`std::future` kapıları kullanır), `limits_test::a_flood_keeps_blocks` (`Limiter` üzerinde büyük bir sel). ThreadSanitizer ve AddressSanitizer'ın izlediği yerler bunlardır.
+- **Thread'li birim testleri**: `realtime_test::test_hub_threads` (dört thread, her biri 2000 tur, `Hub` üzerinde), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `group_limits`, `lane_threads`, `std::promise`/`std::future` kapıları kullanır), `limits_test::a_flood_keeps_blocks` (`Limiter` üzerinde büyük bir sel). ThreadSanitizer ve AddressSanitizer'ın izlediği yerler bunlardır.
 - **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü, libuv'yi ve OpenSSL 3'ün tablolarını kilitsiz okuduğu libcrypto'yu yok sayar (`tsan.supp`). `backend-ci.sh` onlar için `E2E_SLOWER=3` verir.
 
 ## 5. Nasıl bozulur, nasıl toparlanır
@@ -125,7 +125,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sınır değildir. Testlerin neye güvendiği ve neyi kontrol ettiği:
 
 - **Testlerin güvendikleri**: yerel makine, parolasız PostgreSQL kullanıcısı `postgres` (`ADMIN` argümanları), kendi yapılmış bir günlük TLS sertifikası (`tls_context`'te doğrulama kapalı), `ANSEKAI_INSECURE_NETWORK=true` (üyeler arasında her test sunucusu düz HTTP konuşur), sahte frontend sırrı `test-frontend-secret`.
-- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör ve yavaş istemci savunmaları (`security.py`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar.
 
 ## 7. Performans sınırları
@@ -140,7 +140,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
@@ -417,7 +417,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_email_move_ends_sessions`: Hesabın ikinci bir oturumu e-posta taşındıktan sonra çalışmayı bırakmalıdır (401), taşımayı yapan oturum ise devam eder.
 - `test_hash_fairness`: Parola özetleme (hashing) pahalıdır, bu yüzden onun için bir havuz vardır. 96 thread, `Flooded` oyununun anahtarıyla `/api/players/login` adresini doldurur.
 - `test_local_needs_secret`: `/api/site` içindeki "local" bayrağı yalnızca doğru frontend sırrına sahip bir bağlantı için doğrudur.
-- `test_protocol_limits`: `aioquic` kullanır (ve içeride `asyncio`, `ssl` içe aktarır). Yerel `Client` sınıfı bir `ConnectionTerminated` kaydeder.
+- `test_protocol_limits`: Bir adresin 40 el sıkışmasının hepsi bağlanır, bazıları Retry'dan sonra; 300 bağlantının tam 256'sı kalır; çağrısının başı yanlış olan bir yabancı ve eski protokoldeki bir üye üye portunda bir şey alamaz; sessiz soketler kapanır.
 - `test_site_limits`: Panel ziyaretçisini `X-Ansekai-Client` ile adlandırır. Tek bir adresten dakikada yaklaşık otuz oturum açma denemesine izin verilir (31. deneme 429'dur; ilk 25 değildir); sonra `Retry-After` 60'ın üstündedir.
 - `test_account_limits`: Tek bir adresten bir hesap için on yanlış parola 401'dir, on birincisi `too_many_logins` ile 429'dur ve `Retry-After` 600'ün üzerindedir.
 - `test_player_guesses`: Kendi limiti olmayan bir oyun da oyuncularının yanlış parolalarını sayar: tek bir adresten bir oyuncu için on, oyun için elli; doğrular sayılmaz.
@@ -425,6 +425,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_slow_clients`: `PORT`a açılmış sessiz bir soket ve yarım yazılmış bir istek sunucu tarafından kapatılır (50 sn zaman aşımıyla kontrol edilir); normal bir istek yine çalışır.
 - `test_slow_body`: `/mcp` üzerinde 20 KB'lık bir baş 431 alır. Sınırına yakın bir baş (15000 dolgu) ve ardından her seferinde 20 bayt gönderilen 600.000 baytlık bir gövde yine de bütün olarak ulaşır ve 431 olmayan bir 4xx cevabı alır (eklentileri kaydetme rotası).
 - `test_unread_answers`: Hiçbir cevap okunmadan 3000 boru hattıyla `GET /api/site` isteği gönderilir. Diğer istemciler yine de `/api/hello` için 200 almalıdır ve dolduran bağlantı sunucu tarafından 6 sn içinde kapatılmalıdır (okunmamış cevapları bağlantı başına sınırı geçtiğinde).
+- `test_slow_readers`: 400 istemci çok sayfa ister ve hiçbir şey okumaz. `/api/hello` bu sırada hep 200 vermelidir: en çok tutanlar gider.
+- `test_slow_downloads`: 3 MB'lık bir dosya; sonuna kadar yavaş okuyan tamamını alır, hiçbir şey almayan istemci bırakılır.
+- `test_quiet_sockets`: `ANSEKAI_SOCKET_QUIET=15` ile bir node. Ping'lerine cevap veren WebSocket açık kalır, vermeyen kapatılır.
 - `test_code_race`: Tek bir biletin 40 yanlış sıfırlama kodu aynı anda gönderilir (bir `threading.Barrier`).
 - `test_reset_spam`: Tek bir adres için altı sıfırlama isteğinin her biri 202'dir; sahip yine de girişte bir `sign_in_code` alır (202) ve oturum açabilir.
 - `test_known_device`: Bir oturum açma, `HttpOnly` ile bir `ansekai_device` çerezi koyar. Beş adresten elli yanlış parola sonrası yeni bir adresin üç denemesi olur, sahibi kendi adresinden yine girer ve çerezli tarayıcının denemelerinin hepsi durur.
@@ -561,6 +564,14 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları)
 
+### `link_test.cpp`
+
+- `messages_wait_for_their_turn`: Sırasından önce gelen mesajlar en çok 32 id ilerisi ve 64 KB kadar bekler, sırayla çıkar ve eksik olan 10 saniye gelmezse gider.
+- `answers_are_kept`: Son 64 cevap ve 128 KB kalır, en yenisi, id'si en küçük olsa da, her zaman kalır; giden bir oturum hiçbir şey tutmaz.
+- `the_table_is_shared`: Bir adresin (bir IPv6 /64'ü tek adrestir) 512, bir oyunun 20000 oturumu olur; `remove_game` ikisini de geri verir.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestslink_testcpp--tcp-ve-udp-oturumları-ve-sınırları)
+
 ### `realtime_test.cpp`
 
 - `test_paths`: `valid_path` fonksiyonunu kanıtlar: `config/version` ve `a.b:c-d_e/1` kabul edilir (harfler, rakamlar, `. : - _ /`).
@@ -583,7 +594,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `thread_pool_test.cpp`
 
 - `lanes_take_turns`: 1 thread'li ve 16'lık kuyruklu pool. Tek thread, başladığını bildirdikten sonra bir kapıda (`shared_future`) bekleyen ilk `flood` işiyle meşgul tutulur.
-- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` ve şeritsiz bir iş hâlâ sığar.
+- `lane_limit`: Pool `(1, 8, 2)`: 1 thread, kuyruk 8, şerit başına en çok 2 bekleyen iş. Thread tutulurken `flood` 2 iş kuyruğa alabilir ve üçüncü `submit` false döndürür; `quiet` hâlâ sığar, şeritsiz işler de kuyruk dolana kadar.
+- `group_limits`: 4 thread'li pool, bir grup 2 iş çalıştırıp 8 iş bekletebilir. Bir grubun on şeridi ikisini de doldurur, başka bir grup yine hemen çalışır.
+- `lane_threads`: 4 thread'li pool, bir şerit 2 iş çalıştırabilir. Altı işlik bir selin yanında aynı grubun başka bir şeridi yine çalışır.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendteststhread_pool_testcpp--şeritli-adil-thread-pool)
 

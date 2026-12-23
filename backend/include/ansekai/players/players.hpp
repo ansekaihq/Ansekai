@@ -89,6 +89,9 @@ namespace ansekai::players
     // Get the game of a key, empty means that the key is wrong
     std::optional<GameAccess> find_access(db::Database &database, std::string_view api_key, const std::string &module = "auth");
 
+    // The game of a key that was checked here lately, empty for any other: it waits for nothing, a network thread sorts requests with it
+    std::string game_of_key(std::string_view api_key);
+
     // Get the same for a game that a session already knows
     std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id, const std::string &module = "auth");
 

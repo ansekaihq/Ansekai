@@ -2,11 +2,12 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız dört parçası vardır:
+Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız beş parçası vardır:
 
 - **Config (yapılandırma)**: sunucunun tüm ayarlarını tutan tek bir struct (`Config`) ve onu ortam değişkenlerinden (`load_config`) ve bir `.env` dosyasından (`load_env_file`) dolduran kod.
 - **Disk yardımcısı**: normal bir iş parçacığının (thread) **Kura**'yı çağırıp cevabı beklemesini sağlayan yol. Kura, projenin nesne deposudur (diskteki dosyalar ve blob'lar). Kura, io_uring tabanlı ağ/IO motoru olan **Tsunagi**'nin üzerine kuruludur ve Tsunagi callback'lerle ve bir `Loop` (olay döngüsü, event loop) ile çalışır. Normal bir thread'in döngüsü yoktur; bu bölüm her thread'e bir döngü ve callback tetiklenene kadar bekleyen bir yardımcı verir.
-- **ThreadPool (iş parçacığı havuzu)**: sınırlı bir kuyruğu ve "şeritleri" (lane; örneğin oyun başına bir şerit) olan bir işçi thread havuzu. Böylece meşgul bir oyun diğerlerini aç bırakamaz.
+- **ThreadPool (iş parçacığı havuzu)**: sınırlı bir kuyruğu, "şeritleri" (lane; örneğin bir oyunun her adresi için bir şerit) ve şerit "grupları" (group; örneğin oyun başına bir grup) olan bir işçi thread havuzu. Böylece meşgul bir oyun ya da adres diğerlerini aç bırakamaz.
+- **Places (yerler)**: açık bağlantıları adrese göre ve toplamda sayar. Bağlantı açılırken bir `Place` alır, giderken geri verir.
 - **Watchdog (bekçi)**: sunucunun kendi `/api/health` adresine soru soran ve systemd'ye "yaşıyorum" diyen bir thread. Sunucu donarsa systemd onu yeniden başlatır.
 
 Burada kullanılan bazı kelimeler. **main**, bir sunucu ağının merkezi sunucusudur; **node** aynı ağdaki başka bir sunucudur. Her sunucu (main ya da node) aynı programı çalıştırır. **Room** (oda), bir sunucudaki canlı bir oyun oturumudur. **Plugin**, bir oyun geliştiricisinin yüklediği ve sunucunun çalıştırdığı bir Luau betiğidir. **Link**, bir oyun istemcisinin sunucuya bağlantısıdır (`link_*`, `tcp_port`, `udp_port` ayarları). **Member** (üye), ağdaki herhangi bir sunucudur. Bu bölüm için bunların hepsini bilmek gerekmez, ama config yorumları bu kelimeleri kullanır.
@@ -24,9 +25,12 @@ process start (src/main.cpp)
   |-- ... database, HTTP server, link server, loops ...
   |
   |   anywhere in the server:
-  |     ThreadPool pool(threads, queue_limit, lane_limit)
-  |     pool.submit("game-id", job)  -> true  (queued)  /  false (queue or lane full)
-  |     worker thread: take next lane in turn, run one job, lane goes to the back
+  |     ThreadPool pool(threads, {.queue, .lane, .group, .running})
+  |     pool.submit({"address", "game"}, job)  -> true (queued)  /  false (queue, lane or group full)
+  |     worker thread: next lane in turn whose group has a thread left, run one job, lane goes to the back
+  |
+  |     Places places(of_address, total)
+  |     connection.place = places.take(ip)     -> empty: close it   (given back when the connection goes)
   |
   |   storage / cache modules, on a pool or ticker thread:
   |     loop = thread_loop()                       (one Tsunagi Loop per thread)
@@ -69,6 +73,8 @@ TLS ve link portları
 - `link_address`: oyun "link" sunucusunun adresi.
 - `tcp_port`, `udp_port`: link portları.
 - `insecure_link`: TLS olmadan anahtar verir. Yalnızca geliştiricinin makinesi için.
+- `address_limit`: bir adresin oyuncuların her portunda (HTTP ve TLS, TCP üzerinden link, WebTransport) aynı anda tuttuğu bağlantı. HTTP'de bu makinenin bağlantıları, örneğin Caddy'ninkiler, sayılmaz.
+- `socket_quiet`: ping'e cevap vermeyen bir WebSocket'in kaç saniye sonra kapandığı. Bunun üçte biri geçince sorulur.
 - `admin_second_step`: admin tarafı açılmadan önce her admin ikinci adım (TOTP) kurmalıdır. Varsayılan true; testler kapatır.
 - `secret_key_path`: veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyası (64 hex harf). Varsayılan `/etc/ansekai/secret.key`. Core yalnız yolu tutar; dosyayı `site::secrets::configure` okur.
 
@@ -174,27 +180,52 @@ if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Sınır durumları: `wait_for`'a verilen döngü, Kura çağrısının kullandığı döngüyle aynı olmalı ve çağıran thread'e ait olmalıdır; yoksa callback kimsenin beklemediği bir döngüde çalışabilir.
 
+### `Ansekai/backend/include/ansekai/core/places.hpp` — bağlantıların yerleri
+
+Kimin kaç bağlantı tutabileceğini bildirir. Oyuncuların ulaştığı portların sunucuları (`src/http/server.cpp`, `src/link/server.cpp`, `src/webtransport/server.cpp`) birer `Places` tutar.
+
+#### `class Places`
+İki sayıyla kurulur: `of_address` bir adresin, `total` hepsinin birlikte tutabileceği yer. Sayaçlar bir `std::shared_ptr<Place::Counts>` içindedir; `Places`'ten uzun yaşayan bir yer de kendini güvenle geri verir.
+
+#### `std::optional<Place> take(std::string_view ip, bool counted = true)` (bildirim)
+Bir bağlantı için yer alır, yer yoksa boş döner. `counted` false ise adrese bakılmaz, yalnızca toplama bakılır: HTTP sunucusu bu makinenin bağlantıları için böyle sorar. `.cpp` bölümüne bakın.
+
+#### `class Places::Place`
+Alınmış tek bir yer. Taşınabilir, kopyalanamaz ve yıkıcısı yeri geri verir; onu kendi nesnesinde tutan bir bağlantı geri vermeyi unutamaz. Private: `counts_` (başka yere taşınmış olanda boş) ve `address_`.
+
+#### `std::size_t descriptors_for_connections()` (bildirim)
+Bu işlemin aynı anda kaç bağlantısı olabileceği; sistemin verdiği dosya tanımlayıcılarından hesaplanır. HTTP portları ve link portu bunun yarısını alır.
+
 ### `Ansekai/backend/include/ansekai/core/thread_pool.hpp` — ThreadPool sınıfının bildirimi
 
-Sınıfı bildirir. Üyeler: bir mutex, (bir stop token ile beklenebilsin diye) bir `std::condition_variable_any`, şerit adından iş kuyruğuna bir harita olan `lanes_`, işi olan her şeridi bir kez listeleyen bir deque olan `turns_`, kuyruktaki tüm işlerin sayacı `queued_`, iki limit ve bir `std::jthread` vektörü.
+Sınıfı bildirir. Üyeler: bir mutex, (bir stop token ile beklenebilsin diye) bir `std::condition_variable_any`, şerit adından grubuna ve iş kuyruğuna bir harita olan `lanes_`, her grubun bekleyen ve çalışan işlerini tutan `groups_` haritası, işi olan her şeridi bir kez listeleyen bir deque olan `turns_`, kuyruktaki tüm işlerin sayacı `queued_`, limitler ve bir `std::jthread` vektörü.
+
+#### `struct Lane`
+İşin nerede beklediği: `name` sıraya girdiği şerit (örneğin bir adres), `group` şeridin grubu (örneğin o adresin oynadığı oyun).
+
+#### `struct PoolLimits`
+Bir havuzun, bir şeridin ve bir grubun ne kadar alabileceği. `queue` (varsayılan 256): bekleyen işler. `lane`: bir şeridin bekleyen işleri. `group`: bir grubun bütün şeritlerindeki bekleyen işler. `running`: bir grubun aynı anda kullandığı thread. `lane_running`: bir şeridin aynı anda kullandığı thread. İlki dışında 0, ayrı bir limit yok demektir.
 
 #### `class ThreadPool`
-Bir ağ thread'ini bloklayacak işleri (veritabanı sorguları, disk, yavaş çağrılar) çalıştırır. İşler şeritlerde bekler, örneğin oyun başına bir şerit. İşçiler her şeritten sırayla bir iş alır; böylece işi taşan bir şerit diğerlerinin önünde değil, kendi işlerinin arkasında bekler. Kullanıldığı yerler: `src/http/server.cpp` ve `src/link/server.cpp` (bloklayan route'lar), `src/loops/loops.cpp`, `src/rooms/rooms.cpp` (bir `pool_` üyesi), `src/plugins/routes.cpp` (arka plan havuzu, 4 thread, kuyruk 1024, şerit limiti 256), `src/rooms/remote_data.cpp` (bekleme havuzu, 8 thread, kuyruk 1024), `src/network/peers.cpp` ve `src/webtransport/server.cpp` (üye çağrıları).
+Bir ağ thread'ini bloklayacak işleri (veritabanı sorguları, disk, yavaş çağrılar) çalıştırır. İşler şeritlerde bekler, örneğin bir oyunun her adresi için bir şerit. İşçiler her şeritten sırayla bir iş alır; böylece işi taşan bir şerit diğerlerinin önünde değil, kendi işlerinin arkasında bekler. Bir grubun şeritleri, grubun kuyruktaki ve thread'lerdeki payını paylaşır: bir oyunun yavaş işleri kalan thread'leri herkese bırakır. Kullanıldığı yerler: `src/http/server.cpp` ve `src/link/server.cpp` (bloklayan route'lar), `src/loops/loops.cpp`, `src/rooms/rooms.cpp` (bir `pool_` üyesi), `src/plugins/routes.cpp` (arka plan havuzu, 4 thread, kuyruk 1024, şerit limiti 256), `src/rooms/remote_data.cpp` (bekleme havuzu, 8 thread, kuyruk 1024), `src/network/peers.cpp` ve `src/webtransport/server.cpp` (üye çağrıları).
 
-#### `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` (bildirim)
-Yapıcı (constructor). Ayrıntılar `.cpp` bölümünde.
+#### `ThreadPool(unsigned threads, PoolLimits limits)` ve `ThreadPool(unsigned threads, std::size_t queue_limit, std::size_t lane_limit = 0)` (bildirimler)
+Yapıcılar (constructor). İkincisi grup limiti olmayan bir havuz kurar. Ayrıntılar `.cpp` bölümünde.
 
 #### `~ThreadPool()` (bildirim)
 Yıkıcı (destructor). `.cpp` bölümüne bakın.
 
-#### `bool submit(std::function<void()> job)` ve `bool submit(const std::string &lane, std::function<void()> job)`
-Bir iş ekler. Kuyruk ya da şerit doluysa false döndürür. İlk biçim işi adı `""` (boş ad) olan şeride koyar.
+#### `bool submit(std::function<void()> job)`, `bool submit(const std::string &lane, job)` ve `bool submit(const Lane &lane, job)`
+Bir iş ekler. Kuyruk, şerit ya da grubu doluysa false döndürür. İlk biçim işi adı `""` (boş ad) olan, grupsuz şeride koyar: böyle bir iş sunucunun kendisinindir ve kuyruğunkinden başka limiti yoktur. İkincisi şeridi kendi başına bir grup yapar.
 
 #### `void work(std::stop_token stop)` (private)
 Her işçi thread'in çalıştırdığı döngü.
 
+#### `next_turn()` ve `let_go(const std::string &group)` (private)
+`next_turn` sıradaki, hem kendinin hem grubunun boş thread hakkı olan ilk şeridi bulur. `let_go` artık işi kalmayan grubu unutur. İkisi de kilit tutulurken çağrılır.
+
 #### Private üyeler
-`mutex_` altındaki her şeyi korur. `ready_` işçileri uyandırır. `lanes_` işleri tutar. `turns_` şerit adlarını hizmet alma sırasıyla tutar. `queued_` tüm şeritlerdeki işlerin toplamıdır. `queue_limit_` ve `lane_limit_` limitlerdir. `threads_` işçileri tutar; en son bildirilir ki ilk o yok edilsin (işçiler, kullandıkları veri yok olmadan önce durmalıdır).
+`mutex_` altındaki her şeyi korur. `ready_` işçileri uyandırır. `lanes_` her şerit için bir `Waiting` tutar (grubu ve işleri). `groups_` her grup için bir `Group` tutar: `queued` ve `running`. `running_` her şeridin bir thread'deki işlerini sayar, yalnızca `lane_running` limiti varken. `turns_` şerit adlarını hizmet alma sırasıyla tutar. `queued_` tüm şeritlerdeki işlerin toplamıdır. `limits_` `PoolLimits`'tir. `threads_` işçileri tutar; en son bildirilir ki ilk o yok edilsin (işçiler, kullandıkları veri yok olmadan önce durmalıdır).
 
 ### `Ansekai/backend/include/ansekai/core/watchdog.hpp` — systemd watchdog'unun bildirimi
 
@@ -247,6 +278,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_PEER_PORT` 4006.
 - `ANSEKAI_WEBTRANSPORT_PORT`: varsayılan TLS portu numarasıdır, bu yüzden `tls_port`'tan sonra okunur. Bu sıra önemlidir.
 - `ANSEKAI_LINK_ADDRESS` `127.0.0.1`, `ANSEKAI_TCP_PORT` 4001, `ANSEKAI_UDP_PORT` 4002, `ANSEKAI_INSECURE_LINK` (yalnızca `true` ise true).
+- `ANSEKAI_ADDRESS_LIMIT` -> `address_limit`, 256, en az 1. `ANSEKAI_SOCKET_QUIET` -> `socket_quiet`, 90, en az 15 (sunucu 5 sn'de bir bakar, bir soket kapanmadan önce her zaman sorulur).
 - `ANSEKAI_STORAGE_PATH`, `ANSEKAI_CACHE_PATH`: boş.
 - `ANSEKAI_CACHE_MEMORY`: varsayılan `256`, megabayt cinsinden, `cache_memory` baytı için 1.000.000 ile çarpılır (ondalık megabayt, 1.048.576 değil). `stoll` ile okunur, alt sınır yok.
 - `ANSEKAI_LOGIN`: `login_enabled`, metin tam olarak `false` olmadıkça true.
@@ -276,31 +308,55 @@ Okuduktan sonra doğrulama (her biri `std::runtime_error` fırlatır):
 #### `tsunagi::Loop &thread_loop()`
 Bu thread onu ilk çağırdığında `{.entries = 64}` (io_uring kuyruk boyutu) ile oluşturulan bir `thread_local` `tsunagi::Loop` döndürür ve o thread'den sonraki her çağrıda aynı döngüyü döndürür. Neden: havuz thread'lerinin ve ticker thread'lerinin kendi döngüsü yoktur ve Kura'nın diske ulaşmak için bir döngüye ihtiyacı vardır. Her thread kendi döngüsünü alır, yani kilit gerekmez. Döngü, thread bittiğinde yok edilir. Onu hiç çağırmayan thread bir bedel ödemez. Çağıranlar: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
 
+### `Ansekai/backend/src/core/places.cpp` — bağlantıları saymak
+
+#### `kFewDescriptors = 1024` ve `kMostConnections = 500000`
+İlkine kadar olan bir dosya tanımlayıcısı limiti tümüyle kullanılır; bütün bağlantılar birlikte ikincisini geçmez.
+
+#### `struct Places::Place::Counts`
+Bir `Places`'in bütün yerlerinin paylaştığı şey: bir `mutex`, `of` (adrese göre alınmış yerler) ve `taken` (hepsi). Yeri olmayan adres haritada durmaz; harita yalnızca bağlı olan adresler kadar büyür.
+
+#### `Places::take(ip, counted)`
+Adresin kime sayılacağını `limits::source_of`'a sorar (IPv6 içindeki bir IPv4 adresi o IPv4 adresidir, bir IPv6 adresi kendi /64'üdür). Mutex altında: `taken` toplama ulaştıysa yer yoktur, adres payını doldurduysa yine yoktur; değilse iki sayaç da artar ve bir `Place` döner. Sayılmayan bir adresin bağlantıları yalnızca `taken`'a eklenir.
+
+#### `Places::Place::give_back()` (private)
+İki sayacı da azaltır ve yeri kalmayan adresi unutur. Yıkıcı ve taşıma ataması çağırır; başka yere taşınmış bir yer hiçbir şey yapmaz.
+
+#### `std::size_t descriptors_for_connections()`
+`RLIMIT_NOFILE`'ı okur. Limit yoksa `kMostConnections`'tır; `kFewDescriptors`'a kadar olan limit tümüyle kullanılır (bir geliştiricinin makinesi ya da bir test); üstünde limitin %80'i, en çok `kMostConnections`: dosyalar ve veritabanı bağlantıları da tanımlayıcı ister. Servis, unit dosyasından 1048576 alır. Çağıranlar: `http::Server`'ın yapıcısı ve `link::Server::run`; her biri yarısını alır.
+
 ### `Ansekai/backend/src/core/thread_pool.cpp` — şeritli havuz
 
-#### `ThreadPool::ThreadPool(threads, queue_limit, lane_limit)`
-`queue_limit_`'i saklar. `lane_limit_`, `lane_limit`'tir; `lane_limit` 0 ise tüm `queue_limit`'tir (yani "şerit limiti yok", tek şeridin kuyruğu doldurabileceği anlamına gelir). Sonra her biri `work` çalıştıran `threads` adet `std::jthread` başlatır. Örnek: `ThreadPool pool(4, 1024, 256)` 4 işçi, en fazla 1024 bekleyen iş ve bunların en fazla 256'sı tek bir şeritte demektir.
+#### `ThreadPool::ThreadPool(threads, limits)` ve `ThreadPool(threads, queue_limit, lane_limit)`
+`PoolLimits`'i saklar ve her biri `work` çalıştıran `threads` adet `std::jthread` başlatır. İkincisi limitleri iki sayıdan doldurur, grup limiti koymaz. Örnek: `ThreadPool pool(4, 1024, 256)` 4 işçi, en fazla 1024 bekleyen iş ve bunların en fazla 256'sı tek bir şeritte demektir; `lane_limit` 0 ise tek şerit kuyruğu doldurabilir.
 
 #### `ThreadPool::~ThreadPool()`
-`threads_.clear()` çağırır. Bir `std::jthread`'i yok etmek durdurma ister ve onu join eder; yani yıkıcı çalışan işleri bekler. Başlık dosyası "kuyruktakileri bırakır" der. `work`'ü okuyunca: bir işçi `ready_.wait(lock, stop, pred)` ile bekler. Durdurma istendiğinde wait, predicate'in değerini (`queued_ > 0`) döndürür. Yani hâlâ kuyrukta iş varken uyanan bir işçi true alır ve başka bir iş alır, ancak kuyruk boşalınca çıkar. Bu, kuyruktaki işlerin kapanış sırasında yine de çalışabileceği anlamına gelir (belirsiz: tam davranış standart kütüphaneye bağlıdır; başlıktaki yorum onların bırakıldığını söyler). İkisine de güvenmeyin.
+`threads_.clear()` çağırır. Bir `std::jthread`'i yok etmek durdurma ister ve onu join eder; yani yıkıcı çalışan işleri bekler. Başlık dosyası "kuyruktakileri bırakır" der. `work`'ü okuyunca: bir işçi `ready_.wait(lock, stop, pred)` ile bekler. Durdurma istendiğinde wait, predicate'in değerini (bir iş daha çalıştırabilen bir şerit var mı) döndürür. Yani böyle bir iş hâlâ kuyruktayken uyanan bir işçi true alır ve o işi alır, ancak öyle bir iş kalmayınca çıkar. Bu, kuyruktaki işlerin kapanış sırasında yine de çalışabileceği anlamına gelir (belirsiz: tam davranış standart kütüphaneye bağlıdır; başlıktaki yorum onların bırakıldığını söyler). İkisine de güvenmeyin.
 
-#### `bool ThreadPool::submit(std::function<void()> job)`
-`submit("", job)` çağırır: varsayılan şerit.
+#### `bool ThreadPool::submit(std::function<void()> job)` ve `submit(const std::string &lane, job)`
+İkisi de `Lane` alan biçimi çağırır: ilki boş ad ve grupsuz, ikincisi adı hem şerit hem grup olarak vererek.
 
-#### `bool ThreadPool::submit(const std::string &lane, std::function<void()> job)`
-Bir şeride iş ekler.
-- Mutex altında: şeridin deque'sini al (ya da oluştur). `queued_ >= queue_limit_` ise ya da bu şeritte zaten `lane_limit_` iş varsa false döndür. Şerit yeni oluşturulduysa ve boşsa tekrar silinir; böylece reddedilen bir submit arkasında boş şerit bırakmaz.
-- Şerit boşsa adı `turns_`'e eklenir (turda bir yer alır).
-- İş eklenir, `queued_++`.
+#### `bool ThreadPool::submit(const Lane &lane, std::function<void()> job)`
+Bir grubun şeridine iş ekler.
+- Mutex altında: `queued_` `limits_.queue`'ya ulaştıysa, şeridin `limits_.lane` kadar bekleyen işi varsa ya da grubun `limits_.group` kadar varsa false döndür (ikincisi boş adlı şeride, sonuncusu grupsuz şeride uygulanmaz). Sayılar hiçbir şey oluşturulmadan okunur; reddedilen bir submit arkasında boş şerit bırakmaz.
+- Şerit boşsa grubu hatırlanır ve adı `turns_`'e eklenir (turda bir yer alır).
+- İş eklenir, grupta ve `queued_`'da sayılır.
 - Kilit bırakıldıktan sonra `ready_.notify_one()` bir işçiyi uyandırır. true döndürür.
 - `false` dönüşü, çağıranın aşırı yükü ele alması gerektiği anlamına gelir (örneğin bir istemciye "meşgul" cevabı vermek). İş çalıştırılmaz ve saklanmaz.
-- Örnek: `pool.submit(game_id, [=]{ ... })`.
+- Örnek: `pool.submit({address, game_id}, [=]{ ... })`.
+
+#### `ThreadPool::next_turn()` (private)
+`turns_`'ü baştan gezer ve şimdi çalışabilecek ilk şeridi döndürür: bir thread'deki işleri `lane_running`'den, grubununkiler `running`'den azdır (böyle bir limit yoksa, boş adlı ya da grupsuz bir şeritse her zaman geçer). Limitte olan bir şerit sıradaki yerini korur, üzerinden geçilir.
+
+#### `ThreadPool::let_go(const std::string &group)` (private)
+Bekleyen ve çalışan işi kalmayan grubu siler; `groups_` gelmiş geçmiş her adresle büyümez.
 
 #### `void ThreadPool::work(std::stop_token stop)`
 Her işçi thread'in gövdesi.
-1. `queued_ > 0` olana ya da durdurmaya kadar bekle. Durdurma varsa ve kuyruk boşsa dön.
-2. `turns_`'ün başındaki şeridi al, çıkar, ilk işini al, `queued_--`. Şerit artık boşsa `lanes_`'ten sil; değilse şerit adını `turns_`'ün sonuna ekle. Bu round-robin adaleti sağlar: her şerit tur başına bir iş alır.
+1. `next_turn` bir şerit bulana ya da durdurmaya kadar bekle. Durdurma varsa ve şerit yoksa dön.
+2. O şeridi `turns_`'ten çıkar, ilk işini al ve grubunda bekleyenden çalışana geçir, `lane_running` limiti varsa `running_`'de de say. Şerit artık boşsa `lanes_`'ten sil; değilse şerit adını `turns_`'ün sonuna ekle. Bu round-robin adaleti sağlar: her şerit tur başına bir iş alır.
 3. Kilidi bırak ve işi `try`/`catch (const std::exception&)` içinde çalıştır. Bir istisna `std::cerr`'e yazdırılır ("a job failed: ...") ve işçi devam eder. Yalnızca `std::exception` yakalanır: fırlatılan başka herhangi bir tür thread'den kaçar ve işlemi sonlandırır (`std::terminate`).
+4. İşi yok et (`job = nullptr`); tuttuğu şeyler, yeri boşalmadan önce gider. Sonra kilidi al, grubun `running`'ini azalt, `let_go` çağır ve şeridin sayısını azalt. Bu thread hemen ardından sıradaki işe kendisi bakar; şeridinin ya da grubunun bu yerini bekleyen bir işin ayrıca uyandırılması gerekmez.
 İş kilit tutulmadan çalışır, bu yüzden işler aynı havuzda `submit` çağırabilir.
 
 ### `Ansekai/backend/src/core/watchdog.cpp` — systemd watchdog'u
@@ -340,10 +396,12 @@ El yazımı bir `sd_notify`; böylece sunucunun libsystemd'ye ihtiyacı olmaz. `
 | Watchdog aralığı | `WATCHDOG_USEC / 3` | Ne sıklıkla sorar ve bildirir |
 | `thread_loop` entries | 64 | Her thread'in döngüsünün io_uring kuyruk boyutu |
 | `wait_for` timer | 1 ms | Döngüyü uyanık tutar |
-| `ThreadPool` `lane_limit` 0 | = `queue_limit` | Şerit limiti yok |
+| `PoolLimits` | queue 256, lane 0, group 0, running 0, lane_running 0 | Varsayılanlar; 0, ayrı bir limit yok demektir |
+| `kFewDescriptors` | 1024 | Buna kadar olan dosya tanımlayıcısı limiti tümüyle kullanılır |
+| `kMostConnections` | 500000 | İşlemin en çok bağlantısı; `kFewDescriptors` üstünde tanımlayıcıların %80'i; HTTP ve link yarısını alır |
 | `cache_memory` | MB x 1.000.000 | Varsayılan 256 MB |
 | Portlar için ortam varsayılanları | port 4000, tls 4443, tcp 4001, udp 4002, gossip 4004, peer 4006, scylla 9042, smtp 587 | Bkz. `load_config` |
-| Alt sınırlar | çoğu zamanlayıcı en az 1 sn; `database_wait_seconds` ve `store_grace_seconds` en az 0 | Sıfır zamanlayıcıları engeller |
+| Alt sınırlar | çoğu zamanlayıcı en az 1 sn; `socket_quiet` en az 15 sn; `database_wait_seconds` ve `store_grace_seconds` en az 0 | Sıfır zamanlayıcıları engeller |
 
 Tüm ortam değişkeni adları ve varsayılanlar yukarıdaki `load_config` bölümünde listelenmiştir.
 
@@ -369,6 +427,6 @@ Tüm ortam değişkeni adları ve varsayılanlar yukarıdaki `load_config` böl�
 
 1. **Yeni bir ayar ekleme.** `include/ansekai/core/config.hpp` içinde `Config`'e bir alan ekleyin (`load_config` içinde ayarlanmıyorsa varsayılan verin). `src/core/config.cpp` içinde, `load_config`'in içine `config.my_setting = env_or("ANSEKAI_MY_SETTING", "default");` ekleyin; sayılar için `std::stoi` ve bir `std::max` sınırı kullanın, bazı değerler geçersizse sonda bir kontrol ekleyin (`std::runtime_error` fırlatın). Bir deploy'dan gelmesi gerekiyorsa değişkeni install/deploy betiklerine de ekleyin (bu modülün dışında). Alanı, zaten aldığınız `Config` referansı üzerinden koddan kullanın.
 2. **Ortam başına yeni bir Paddle alanı ekleme.** Onu `Config::PaddleAccount`'a ekleyin, sonra `load_config` içindeki döngüye `account->new_field = read("NEW_FIELD");` satırını ekleyin. Ortam değişkeni adları `ANSEKAI_PADDLE_SANDBOX_NEW_FIELD`, `ANSEKAI_PADDLE_PRODUCTION_NEW_FIELD` ve öneksiz yedek olur.
-3. **Yavaş iş için thread havuzu kullanma.** `ansekai::core::ThreadPool pool(threads, queue_limit, lane_limit);` oluşturun (statik bir örnek için `src/plugins/routes.cpp` içindeki `background()`'a bakın). Oyun kimliği gibi bir şeritle gönderin: `if (!pool.submit(game_id, job)) { /* answer "busy" */ }`. İşleri kısa tutun ve kendi hatalarını kendileri yakalasın.
+3. **Yavaş iş için thread havuzu kullanma.** `ansekai::core::ThreadPool pool(threads, queue_limit, lane_limit);` oluşturun (statik bir örnek için `src/plugins/routes.cpp` içindeki `background()`'a bakın); bir oyun thread'lerin ancak bir kısmını alacaksa `PoolLimits` verin (`src/link/server.cpp`). Oyun kimliği gibi bir şeritle gönderin: `if (!pool.submit(game_id, job)) { /* answer "busy" */ }`; bir oyunu çok istemci paylaşıyorsa `Lane{address, game_id}` ile. İşleri kısa tutun ve kendi hatalarını kendileri yakalasın.
 4. **Normal bir thread'den Kura çağırma.** `auto &loop = ansekai::core::thread_loop();` sonra `auto result = ansekai::core::wait_for<T>(loop, [&](kura::Callback<T> done){ store.op(loop, ..., std::move(done)); });` ve `result`'ta hata olup olmadığını kontrol edin. `src/storage/storage.cpp`'yi izleyin.
 5. **Watchdog'un davranışını değiştirme.** `src/core/watchdog.cpp` dosyasını düzenleyin: ek süre `kStartAtMost`, sorgu zaman aşımı `kAskSeconds`, URL `run` içinde kurulur ve karar (bildir ya da bildirme) `do` gövdesindedir. systemd'nin yalnızca servis dosyasında `WatchdogSec` ayarlıysa ilgilendiğini unutmayın.

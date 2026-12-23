@@ -296,6 +296,8 @@ Fikir: her seferinde yeni bir HTTPS isteği yapmak yerine her üye için bir ba�
 
 TCP tel biçimi (wire format). Çağıranın hello'su: sihirli değer (magic, `AKP2`), 1 baytlık ad uzunluğu, ad, 8 bayt zaman, 16 harflik nonce, 64 harflik X25519 açık anahtarı (hex), 128 harflik imza (hex). Cevaplayanın welcome'u: magic, nonce, 64 harflik açık anahtar, 128 harflik imza. Sonra frame'ler: 4 bayt boyut (big-endian), sonra 4 baytlık bir çağrı id'si ve istek (ya da cevap) baytlarını tutan mühürlü bir blok. Gönderme ve alma anahtarları gossip anahtarı artı iki nonce artı X25519 ortak sırrından üretilir; böylece yalnızca gossip anahtarına sahip biri bunu okuyamaz ve bir üye başka bir üyeymiş gibi davranamaz. Eski biçim (`AKP1`: yalnızca gossip anahtarının HMAC'i) kodda hâlâ durur ama `readable(1)` false olduğunda (bugün) reddedilir.
 
+QUIC'te baytları TLS mühürler ve her çağrı kendi hello'suyla başlar: 1 baytlık ad uzunluğu, ad, 128 harflik imza (hex). İmza; ağ, ad ve yalnızca bu TLS bağlantısının iki ucunun dışa verebildiği gizli bir değer üzerindedir, yani başka bir bağlantıda işe yaramaz.
+
 #### Sabitler
 - `kMagic` = `"AKP1"`: eski hello (yalnızca gossip anahtarı).
 - `kSignedMagic` = `"AKP2"`: anahtar değişimli imzalı hello.
@@ -304,7 +306,7 @@ TCP tel biçimi (wire format). Çağıranın hello'su: sihirli değer (magic, `A
 - `kHandshakeLife` = 60 saniye: hello zamanının şimdiden ne kadar farklı olabileceği.
 - `kConnectTimeout` = 3 saniye: bağlanma ve hello zaman aşımı.
 - `kRestAfterFailure` = 10 saniye: başarısız olan bir üye bu süre boyunca atlanır (HTTP kullanılır).
-- `kServerThreads` = 8, `kServerQueue` = 4096: gelen çağrıları çalıştıran havuz (pool).
+- `kServerThreads` = 8, `kServerQueue` = 4096: gelen çağrıları çalıştıran havuz (pool). `kThreadsOfMember` = 6: bir üyenin aynı anda kullandığı thread; kuyruğun çeyreği de bir üyeye kadardır.
 - `kHelloLife` = 5 saniye: hello demeyen bir bağlantı kapatılır.
 - `kMaxStrangers` = 256: hello'yu henüz bitirmemiş en fazla bağlantı sayısı; fazlası accept sırasında bırakılır.
 
@@ -372,6 +374,12 @@ Bir mutex ve üç map içeren tek bir global nesne: TCP bağlantıları, QUIC is
 #### `tcp_link(member, host, port)` (özel)
 Kilit altında: üye dinleniyorsa (resting) null döner; canlı bir bağlantı varsa onu döner; yoksa yeni bir `TcpLink` yapar ve map'e koyar. Kilidin dışında `open()` çağırır (kilidi tutmaması gereken yavaş bir işlem). Open başarısız olursa üye 10 saniye dinlenir ve bağlantı kaldırılır. İki thread aynı anda açabilir; ikisi de çalışır ve sonraki map'te kalır.
 
+#### `signed_quic(network, name, secret)` (özel)
+Bir üyenin QUIC'te imzaladığı metin: `peer-quic`, ağın id'si, adı ve bağlantının gizli değerinin SHA-256'sı.
+
+#### `quic_hello(secret)` (özel)
+Bu sunucunun çağrılarının başını yapar: adının boyutu, adı ve `sign(member_private, signed_quic(...))`. Üye anahtarı ya da adı yoksa veya ad 255 baytı aşıyorsa boş döner; istemci o zaman vazgeçer ve çağrılar HTTP'den gider. Her `quic::Client`'ın `Hello`'su budur.
+
 #### `quic_link(member, host, port)` (özel)
 QUIC için aynı fikir, ama yalnızca `quic::Client` nesnesini oluşturur (kendi başına bağlanır). İstemci sertifikayı yalnızca üyenin URL'si `https://` ile başlıyorsa denetler.
 
@@ -379,28 +387,28 @@ QUIC için aynı fikir, ama yalnızca `quic::Client` nesnesini oluşturur (kendi
 Bir üyeyi 10 saniye dinleniyor olarak işaretler ve TCP ile QUIC bağlantılarını bırakır.
 
 #### `struct Incoming` (özel)
-Sunucu tarafında kabul edilen bir TCP bağlantısı: stream, peer IP'si, ayrıştırılmamış baytlar `pending`, ne zaman açıldığı, hello'nun bitip bitmediği, iki anahtar ve iki sayaç.
+Sunucu tarafında kabul edilen bir TCP bağlantısı: stream, peer IP'si, hello dedikten sonra üyenin adı `member`, ayrıştırılmamış baytlar `pending`, ne zaman açıldığı, hello'nun bitip bitmediği, iki anahtar ve iki sayaç.
 
 #### `struct TcpServer` (özel)
-Olay döngüsünü, router'ı, bir thread havuzunu (8 thread, kuyruk 4096) ve id'ye göre bir bağlantı map'ini tutar. `connections` map'ine yalnızca döngü thread'i dokunur.
+Olay döngüsünü, router'ı, bir thread havuzunu (8 thread, kuyruk 4096, bir üye için en çok 1024 bekleyen iş ve 6 thread) ve id'ye göre bir bağlantı map'ini tutar. `connections` map'ine yalnızca döngü thread'i dokunur.
 
 #### `send_frame(server, id, plain)` (özel)
 Bir bağlantıya tek bir frame mühürleyip yazar (döngü thread'inde). Bağlantı gitmişse döner. Bir buffer ayrılamazsa bağlantıyı siler.
 
 #### `take_hello(server, id, connection)` (özel)
-Şimdiye kadar toplanan hello baytlarını ayrıştırır. Eksikse daha fazla bayt için bekler (true döner). false dönüşü "bu bağlantıyı kapat" demektir. Kurallar: `readable(1)` olmadıkça imzalı magic gerekir; bir gossip anahtarı var olmalıdır; zaman 60 saniye içinde olmalıdır; imzalı hello için çağıranın anahtarı gossip'ten bilinmeli, `signed_hello` üzerindeki imzası doğrulanmalı ve bir anahtar değişimi çalışmalıdır. İmzalı bir welcome ile cevap verir ve anahtarları türetir (sunucuda yönlerin yer değiştirdiğine dikkat edin). Eski hello için üyenin anahtarının olmamasını şart koşar (anahtarı olan bir üye zayıf hello'yu kullanamaz) ve doğru bir MAC ister. Başarıda hello baytlarını `pending` içinden siler, `ready` ayarlar ve welcome'u yazar. `id` parametresi kullanılmaz.
+Şimdiye kadar toplanan hello baytlarını ayrıştırır. Eksikse daha fazla bayt için bekler (true döner). false dönüşü "bu bağlantıyı kapat" demektir. Kurallar: `readable(1)` olmadıkça imzalı magic gerekir; bir gossip anahtarı var olmalıdır; zaman 60 saniye içinde olmalıdır; imzalı hello için çağıranın anahtarı gossip'ten bilinmeli, `signed_hello` üzerindeki imzası doğrulanmalı ve bir anahtar değişimi çalışmalıdır. İmzalı bir welcome ile cevap verir ve anahtarları türetir (sunucuda yönlerin yer değiştirdiğine dikkat edin). Eski hello için üyenin anahtarının olmamasını şart koşar (anahtarı olan bir üye zayıf hello'yu kullanamaz) ve doğru bir MAC ister. Başarıda hello baytlarını `pending` içinden siler, adı `member` içinde tutar, `ready` ayarlar ve welcome'u yazar. `id` parametresi kullanılmaz.
 
 #### `take_frames(server, id, connection)` (özel)
-`pending` içindeki tüm tam frame'leri okur. Çok büyük bir boyut false döndürür. Her frame bir sonraki alma sayacıyla çözülür; şifre çözme hatası ya da eksik id false döndürür (kapat). İstek sonra thread havuzuna gider; worker cevabı `run_request` ile üretir ve mühürlü cevabı `loop.post` ile döngü thread'ine geri gönderir. Havuz doluysa hemen `busy_response` gönderir ve bağlantı kaybolmuşsa false döner.
+`pending` içindeki tüm tam frame'leri okur. Çok büyük bir boyut false döndürür. Her frame bir sonraki alma sayacıyla çözülür; şifre çözme hatası ya da eksik id false döndürür (kapat). İstek sonra thread havuzuna, üyesinin şeridine gider; worker cevabı `answer_request` ile üretir ve mühürlü cevabı `loop.post` ile döngü thread'ine geri gönderir. Havuz doluysa hemen `busy_response` gönderir ve bağlantı kaybolmuşsa false döner.
 
 #### `answer_request(router, request, peer)` — public
-`encode_answer(run_request(...))`. `webtransport/server.cpp` içindeki QUIC sunucusu bunu her stream için çağırır.
+`encode_answer(run_request(...))`; yanında giden 64 baytla (çağrının numarası ve etiket) `kMaxFrame`'e sığmayan bir cevap 507 `answer_too_large` olur: karşı taraf fazlasını almaz, daha büyük bir frame bağlantıyı ve üzerindeki her çağrıyı bitirirdi. `take_frames` ve `webtransport/server.cpp` içindeki QUIC sunucusu çağırır.
 
 #### `busy_answer()` — public
 Kodlanmış `busy_response` (QUIC havuzu dolduğunda).
 
 #### `serve_quic(address, port, certificate, key, router)` — public
-`rooms = false` ve `peers = &router` ile bir `webtransport::Server` başlatır ve çağıran thread üzerinde çalıştırır (sonsuza dek bloke eder). `main.cpp` içinde bir thread'den çağrılır.
+`rooms = false`, `peers = &router` ve bir `member` denetimiyle bir `webtransport::Server` başlatır ve çağıran thread üzerinde çalıştırır (sonsuza dek bloke eder). `member`, adın anahtarını gossip'te arar (`known_key`) ve `signed_quic` üzerindeki imzayı doğrular; bilinen anahtarı olmayan bir ad kimse değildir. `main.cpp` içinde bir thread'den çağrılır.
 
 #### `name_of(transport)` / `transport_from(name)` — public
 Enum ile `"http"`, `"tcp"`, `"quic"` arasında dönüştürür. `transport_from` başka her şey için boş döner; yönetici girdisini ve main'in cevaplarını doğrulamak için kullanılır.
@@ -437,6 +445,7 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 | `kConnectTimeout` | 3 s | bağlanma ve hello bekleme |
 | `kRestAfterFailure` | 10 s | başarısız bir üye bu süre HTTP alır |
 | `kServerThreads` / `kServerQueue` | 8 / 4096 | gelen TCP çağrıları için havuz |
+| `kThreadsOfMember` | 6 | bir üyenin aynı anda kullandığı thread, kuyruğun çeyreğiyle |
 | `kHelloLife` | 5 s | hello son tarihi |
 | `kMaxStrangers` | 256 | hello demeyen bağlantılar |
 | `peers::call` varsayılan çağrı zaman aşımı | 15 s | çağıran vermediğinde |

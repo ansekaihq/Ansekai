@@ -93,7 +93,7 @@ homes::call_member
   breaker open or 16 in flight? -> 503 at once
   peers::call(member, ...)  -- transport http: empty
         tcp:  TcpLink (hello signed with member keys, X25519, ChaCha20-Poly1305 frames)
-        quic: quic::Client (ALPN ansekai-peer), one stream per call
+        quic: quic::Client (ALPN ansekai-peer/2), one stream per call, [name][signature over the secret of the connection] in front
         no answer / 501 peer_unsupported -> empty, member "rests" 10 s
   empty -> libcurl HTTPS with X-Ansekai-Ticket and X-Ansekai-Protocol
 ```
@@ -142,8 +142,8 @@ Migrations used by this module (append-only; never edit a written one): see the 
 | gossip `Worker` | made inside `gossip::run` | database and DNS work; posts results back to the loop |
 | `homes::run` | `std::jthread` in `main.cpp` | every 10 s: sweep pending, deliver accounts, stop deleted games, purge; every 6th round `refresh_key` and `write_members` |
 | `rollouts::run` | `std::jthread` in `main.cpp` | calls `step` every `rollout_check_seconds` (only on a set-up main) |
-| TCP peer server | thread in `main.cpp` running `peers::serve_tcp` (only if `peer_port` is not 0) | Tsunagi loop; hello and frames; calls go to a pool of 8 threads, queue 4096 |
-| QUIC peer server | thread running `peers::serve_quic` | `webtransport::Server` with `peers = &router` |
+| TCP peer server | thread in `main.cpp` running `peers::serve_tcp` (only if `peer_port` is not 0) | Tsunagi loop; hello and frames; calls go to a pool of 8 threads, queue 4096, one member has 6 threads at once |
+| QUIC peer server | thread running `peers::serve_quic` | `webtransport::Server` with `peers = &router` and `member`, the check of the signature |
 | TCP link reader | one per `TcpLink` | reads answers, completes promises |
 | QUIC client worker | one per `quic::Client` | all ngtcp2 work; other threads use `outbox` and an eventfd |
 | route threads | the router, for `RouteMode::Blocking` routes | all routes of this module are Blocking, so they may use the database; the release package route is a stream route reading files through the blocking pool |
@@ -184,6 +184,7 @@ What it checks:
 - Join and key requests: HMAC proof with the member secret over network, name and time (60 s); a new member key must be signed by the old key; removed names are refused.
 - Tickets: signature, expiry, member hash, purpose; a `t2` never opens a `t3` route. Only `/api/storage/file` may take a ticket in its address. Game ids go through `is_uuid`. Member routes answer 404 (not 403) to hide themselves.
 - Peers TCP: signed hello with time window of 60 s, X25519 key exchange, per-direction keys, counters as nonces, frames up to 32 MiB, at most 256 connections without hello, hello within 5 s.
+- Peers QUIC: every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection, checked with the key gossip knows. Before that at most 64 KiB are kept, for 5 s; 32 MiB of calls per connection, 256 connections per address.
 - Release package: network key header, strict name regex `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, no `..`. The module never trusts the release: the installer verifies signatures with its own root key, and the server never installs anything itself.
 - Admin routes: `site::admin_of`, else 404.
 
@@ -197,8 +198,8 @@ What it does not do: it does not protect against someone who holds both the netw
 | Full list sync | every 30 s to one member |
 | Replay memory | at most 200000 packets |
 | Calls in flight per member | 16 (`kMaxInFlight`); call timeout 15 s, connect 3 s |
-| TCP frame | at most 32 MiB; server pool 8 threads, queue 4096 |
-| QUIC answer | at most 32 MiB; flow window 16 MiB per stream; idle 30 s |
+| TCP frame | at most 32 MiB, an answer above it is 507 `answer_too_large`; server pool 8 threads, queue 4096, 1024 of it and 6 threads for one member |
+| QUIC answer | at most 32 MiB, above it 507 `answer_too_large`; 64 MiB of calls wait at most; flow window 16 MiB per stream; idle 30 s |
 | Release package read | 256 KiB pieces, streamed |
 | Rollout | `wave` 1 to 50; `canaryMinutes` 0 to 10080 |
 | Pending game | retried every 10 s, dropped after 2 minutes |

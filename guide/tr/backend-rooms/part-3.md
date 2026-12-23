@@ -412,10 +412,13 @@ Girdiler, ack'ler, pong'lar ve hareketler için ağ thread'i hızlı yolu (threa
 Sunucunun bir mesajı kuyruğa koyacak yeri olmadığında, id'li bir çağrıya `busy` (durum 503) ile yanıt verir (ikili: bir `kCall` paketi 503'lü bir `kReply` alır; metin: `id`'si olan herhangi bir nesne). Geri kalan her şey boş string alır.
 
 ##### `session_message(socket_game, channel, message)`
-WebTransport yolu: her zaman ikili, `datagrams = true` ile (yani `viewer.reliable = false`). `guarded` içinde sarılıdır. Çağıran: `webtransport/server.cpp`.
+WebTransport yolu: her zaman ikili, `datagrams = true` ile (yani `viewer.reliable = false`). `guarded` içinde sarılıdır. Çağıran: `webtransport/server.cpp` içindeki `run_call`, kendi thread havuzunda; `socket_quick`'in aldıkları önce ona, loop thread'inde gider.
 
 ##### `link_message(socket_game, channel, message)`
 TCP/UDP yolu. 0x80 ya da daha büyük bir ilk bayt ikili biçim demektir; aksi halde bir modül çağrısı biçiminde JSON: `{"method": <type>, "params": {"data": ...}}` (method, türdür) ve yanıt `{status, body}` JSON'udur. `guarded` içinde sarılıdır.
+
+##### `game_of_socket(socket_game)`
+`room:<oda>:<oyuncu>` içinden odayı alır (`socket_target`) ve o odanın `game_id`'sini döndürür; bir odanın soketi olmayan id olduğu gibi döner, gitmiş bir oda kendi id'sini verir. Bir odanın bütün oyuncularının çağrıları bununla odanın oyunu olarak sıraya girer. Çağıranlar: HTTP sunucusunun `Sockets::counts_for`'u (`main.cpp`) ve `webtransport/server.cpp`'nin oda oturumları.
 
 ##### `socket_closed(socket_game)`
 Soketin kapanması gerekiyorsa true: oda gitti ya da bitti, ya da oyuncu atıldı. (Hatalı biçimli bir `socket_game` için de true döndürür.) Çağıran: `main.cpp` ve bunu yoklayan (poll) WebTransport sunucusu.

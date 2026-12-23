@@ -70,13 +70,16 @@ OpenSSL'in `bio.h`, `err.h`, `ssl.h` başlıklarını, ayrıca `<array>`, `<iost
 #### `constexpr std::size_t kChunkSize = 16 * 1024`
 OpenSSL'den düz metin okurken ve çıkış BIO'sunu boşaltırken kullanılan geçici yığın (stack) tamponunun boyutu (16 KiB). 16 KiB aynı zamanda en büyük TLS kaydıdır, yani tek bir okuma tek bir kayda sığar.
 
+#### `constexpr std::size_t kKeptOutput = 64 * 1024`
+Bir oturumun çıkış tamponunun sonraki cevap için tutabileceği bayt, bkz. `Session::output`.
+
 #### `constexpr const char *kGroups`
 Anahtar değişimi gruplarının tercih sırasına göre listesi: `X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1`. İlk üçü hibrit kuantum sonrası (post-quantum) gruplardır (klasik eğri artı ML-KEM). Kod yorumu nedenini açıklar: bunları bilen bir istemci, bir kuantum bilgisayarın sonradan açamayacağı bir anahtar elde eder ("şimdi topla, sonra çöz", harvest now, decrypt later). Son üçü klasik yedeklerdir; eski istemciler de bağlanabilsin diye vardır.
 
 #### `Context::Context(certificate, private_key)`
 Sırasıyla yaptıkları:
 1. `SSL_CTX_new(TLS_server_method())` sunucu tarafı bir bağlam oluşturur. Üye başlatma listesinde yapılır. Sonuç null ise `std::runtime_error("tls context failed")` fırlatır.
-2. `SSL_CTX_set_min_proto_version(TLS1_2_VERSION)`: TLS 1.0 ve 1.1 reddedilir. TLS 1.2 ve 1.3'e izin verilir.
+2. `SSL_CTX_set_min_proto_version(TLS1_2_VERSION)`: TLS 1.0 ve 1.1 reddedilir. TLS 1.2 ve 1.3'e izin verilir. Ardından `SSL_CTX_set_mode(SSL_MODE_RELEASE_BUFFERS)`: bekleyen bir bağlantı kayıt tamponu tutmaz.
 3. `SSL_CTX_set1_groups_list(kGroups)`. Bu başarısız olursa (hibrit adları tanımayan bir OpenSSL, yani ML-KEM'li sürümden eski), hata kuyruğunu temizler ve `std::cerr`'e OpenSSL varsayılan listesinin kaldığını söyleyen tek bir satır yazar. Fırlatmaz. Nedeni: günlük, sessizce yalnızca klasik bir anahtar kullanmak yerine bunu söyler.
 4. Sertifika zinciri dosyasını ve özel anahtar dosyasını (PEM) yükler, anahtarın ve sertifikanın eşleştiğini denetler (`SSL_CTX_check_private_key`). Herhangi bir adım başarısız olursa bağlamı serbest bırakır ve `std::runtime_error("tls certificate or key can't be used")` fırlatır. Serbest bırakma gereklidir, çünkü fırlatan bir yapıcı için yıkıcı hiç çalışmaz.
 
@@ -109,13 +112,15 @@ Boş girdi hemen `true` döndürür (sıfır baytlık `SSL_write`'a izin verilme
 `SSL_shutdown` çağırır (close_notify uyarısını kuyruğa alır) ve hataları temizler. Karşı tarafın yanıtını beklemez, yani tek yönlü bir "işim bitti"dir. Çağıran sonra `output()` gönderir ve soketi kapatır.
 
 #### `std::string Session::output()`
-Çıkış tamponundan 16 KiB'lık parçalar halinde, hiçbir şey kalmayana kadar (boyut <= 0) `BIO_read` döngüsü yapar ve her şeyi tek bir string olarak döndürür. Gönderilecek bir şey yoksa boş string döndürür. Art arda iki kez çağırmak güvenlidir: ikinci çağrı boş döner.
+Çıkış tamponundan 16 KiB'lık parçalar halinde, hiçbir şey kalmayana kadar (boyut <= 0) `BIO_read` döngüsü yapar ve her şeyi tek bir string olarak döndürür. Gönderilecek bir şey yoksa boş string döndürür. Art arda iki kez çağırmak güvenlidir: ikinci çağrı boş döner. Bir BIO'nun belleği yalnızca büyür; bu yüzden `kKeptOutput`'tan (64 KB) fazlasından sonra oturum yeni, boş bir çıkış BIO'su alır (`SSL_set0_wbio` eskisini serbest bırakır): saatlerce açık kalan bir soket en büyük cevabının boyutunu tutmaz.
 
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `kChunkSize` | 16 * 1024 | Düz metin okumak ve çıkışı boşaltmak için yığın tamponu boyutu |
+| `kKeptOutput` | 64 * 1024 | Daha büyük bir cevaptan sonra çıkış tamponu yenilenir |
+| `SSL_MODE_RELEASE_BUFFERS` | açık | Bekleyen bir bağlantı kayıt tamponu tutmaz |
 | `kGroups` | `X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:secp256r1:secp384r1` | İzin verilen anahtar değişimi grupları, önce hibrit kuantum sonrası olanlar |
 | min protocol | `TLS1_2_VERSION` | Kabul edilen en eski TLS sürümü (en yükseği OpenSSL varsayılanıdır, yani TLS 1.3 çalışır) |
 | Context arguments | dosya yolları | HTTP sunucusu seçeneklerinden `options_.tls_certificate` ve `options_.tls_key` |

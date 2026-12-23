@@ -128,9 +128,9 @@ One connection that stays open to each member; calls travel side by side. A call
 - `struct Answer` and `using Headers = vector<pair<string,string>>`.
 - `call(member, method, target, headers, body, content_type, timeout = 15 s)`: send over the network's transport. Empty means HTTP has to take it. `target` is the path with query. Past `timeout` the answer counts as missing. Called by `homes::call_member`.
 - `struct Counts { calls, fell_back, average_us }` and `counts(transport)`: stats per transport for the network page. `fell_back` = went over HTTP because the transport did not work.
-- `answer_request(router, request, peer)`: run the bytes of a call and return the answer bytes; the QUIC server uses it for each stream. `busy_answer()`: the answer when the server is too busy.
+- `answer_request(router, request, peer)`: run the bytes of a call and return the answer bytes, 507 `answer_too_large` for one above 32 MiB; the servers of TCP and QUIC use it for each call. `busy_answer()`: the answer when the server is too busy.
 - `serve_tcp(address, port, router)`: take TCP calls on the current thread; the router must outlive the server.
-- `serve_quic(address, port, certificate, key, router)`: same over QUIC. It needs a certificate, but members check each other with the gossip key, not with that certificate.
+- `serve_quic(address, port, certificate, key, router)`: same over QUIC. It needs a certificate, and the member that calls proves itself with a signature of its member key at the start of each call.
 
 ### `backend/include/ansekai/network/protocol.hpp` — format numbers (implementation: `protocol.cpp`, another part)
 
@@ -145,8 +145,11 @@ What servers send each other (gossip packets, calls, tickets, certificates) has 
 - `of(request)`: the format a call says it is in; no header means 1; unreadable header text gives 0.
 
 ### `backend/include/ansekai/network/quic_client.hpp` — QUIC client to a member (implementation: `quic_client.cpp`, another part)
-- `kAlpn = "ansekai-peer"`: the ALPN name of the member protocol.
-- `class Client`: a QUIC connection to one member, each call on its own stream so a slow one holds nothing back. It runs on its own thread and ends when the other side goes quiet; the next call makes a new one. Constructor `Client(host, port, verify)`: `verify` checks the certificate like HTTPS (a developer machine has none). Not copyable. `alive()` says whether the connection still lives. `call(request_bytes, timeout)` sends the request with end-of-stream and returns the answer bytes, or nothing if they did not come in time. `struct State` is the hidden shared state (held by `shared_ptr`).
+- `kAlpn = "ansekai-peer/2"`: the ALPN name of the member protocol. Servers before the signed calls named it without a number; the two find no common protocol and use HTTP.
+- `kSecretLabel` (`EXPORTER-ansekai-peer`), `kSecretSize` 32, `kSignatureSize` 128 (Ed25519 as hex): what the start of a call is made of. The server side in `webtransport/server.cpp` uses the same ones.
+- `kMaxWaiting` = 64 MiB: bytes of calls that may wait for the connection, the next ones go over HTTP.
+- `Client::Hello`: a function that makes the start of every call from the secret both ends of the connection share, empty when this server can't sign.
+- `class Client`: a QUIC connection to one member, each call on its own stream so a slow one holds nothing back. It runs on its own thread and ends when the other side goes quiet; the next call makes a new one. Constructor `Client(host, port, verify, hello)`: `verify` checks the certificate like HTTPS (a developer machine has none). Not copyable. `alive()` says whether the connection still lives. `call(request_bytes, timeout)` sends the request with end-of-stream and returns the answer bytes, or nothing if they did not come in time. `struct State` is the hidden shared state (held by `shared_ptr`).
 
 ### `backend/include/ansekai/network/releases.hpp` — release routes (implementation: `releases.cpp`)
 - `add_routes(router, config)`: routes that give a member the release of this server and its package, only to a member that knows the network key. The asker trusts nothing: `release.sh` checks the signatures against its own root key.
@@ -391,7 +394,8 @@ Registers: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games
 | `kPendingGiveUp` | 2 minutes | pending game age before being dropped |
 | `kPurgeAfter` | 60 days | deleted game data kept |
 | `peers::call` default timeout | 15 s | member call wait |
-| `quic::kAlpn` | `ansekai-peer` | QUIC protocol name |
+| `quic::kAlpn` | `ansekai-peer/2` | QUIC protocol name |
+| `quic::kMaxWaiting` | 64 MiB | Calls that wait for one QUIC connection |
 | header `X-Ansekai-Protocol` / `X-Ansekai-Ticket` / `X-Ansekai-Key` | | format, ticket, game API key |
 
 ## Things that bite

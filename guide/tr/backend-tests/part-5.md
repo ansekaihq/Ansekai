@@ -181,7 +181,7 @@ Parola özetleme (hashing) pahalıdır, bu yüzden onun için bir havuz vardır.
 `/api/site` içindeki "local" bayrağı yalnızca doğru frontend sırrına sahip bir bağlantı için doğrudur. Yanlış bir `X-Ansekai-Frontend`, `X-Ansekai-Client: 127.0.0.1` ile boş olan ya da ikisi de boş olan local değildir. Neden: aksi halde başlıkları geçiren bir proxy her internet ziyaretçisini local gösterebilirdi.
 
 #### `test_protocol_limits(_admin, _path)`
-`aioquic` kullanır (ve içeride `asyncio`, `ssl` içe aktarır). Yerel `Client` sınıfı bir `ConnectionTerminated` kaydeder. `handshakes()` tek bir adresten `TLS_PORT`a 40 QUIC bağlantısı açar; hepsi bağlanmalı ve en az biri bir Retry'dan geçmiş olmalıdır. `flood_member()` ALPN `ansekai-peer` ile `PEER_PORT`a bağlanır ve tek bir akışta 40 kereye kadar 1 MB'lık parçalar gönderir; sunucu bağlantıyı kapatmalıdır. Ayrıca: `TCP_PORT` üzerinde boşta bir TCP soketi ve açılıp sessiz bırakılan bir dosya WebSocket'i sunucu tarafından yaklaşık 50 sn içinde kapatılmalıdır; 97 baytlık parçalarla gönderilen bir baş (head; 2000 bayt dolgu) yine de `HTTP/1.1 200` alır; dosya soketi önce 101 alır.
+`aioquic` kullanır (ve içeride `asyncio`, `ssl` içe aktarır). Yerel `Client` sınıfı bir `ConnectionTerminated` kaydeder. `handshakes()` tek bir adresten `TLS_PORT`a 40 QUIC bağlantısı açar; hepsi bağlanmalı ve en az biri bir Retry'dan geçmiş olmalıdır. `stranger(first, pieces, end)` ALPN `ansekai-peer/2` ile `PEER_PORT`a bağlanır ve bir çağrının başını gönderir; sunucu, hiç bitmeyen bir ad ve ardından 16 KB'lık parçalar için, main'in adı ama onun olmayan bir imza için ve başı tamamlanmadan biten bir çağrı için bağlantıyı kapatmalıdır. `old_member()` eski sunucuların `ansekai-peer` ALPN'ini sunar ve bağlantı alamaz. `crowd()` tek bir adresten aynı anda 300 bağlantı açar, tam 256'sı açılır. Ayrıca: `TCP_PORT` üzerinde boşta bir TCP soketi ve açılıp sessiz bırakılan bir dosya WebSocket'i sunucu tarafından yaklaşık 50 sn içinde kapatılmalıdır; 97 baytlık parçalarla gönderilen bir baş (head; 2000 bayt dolgu) yine de `HTTP/1.1 200` alır; dosya soketi önce 101 alır.
 
 #### `test_site_limits()`
 Panel ziyaretçisini `X-Ansekai-Client` ile adlandırır. Tek bir adresten dakikada yaklaşık otuz oturum açma denemesine izin verilir (31. deneme 429'dur; ilk 25 değildir); sonra `Retry-After` 60'ın üstündedir. Başka bir adres ve client başlığı olmayan panel sınırlanmaz. `/api/site`'in kendi sınırı vardır ve tek bir ziyaretçiden gelen 3500 isteğin hepsi 200 olmalıdır (frontend onu her sayfadan önce sorar).
@@ -203,6 +203,15 @@ Kendi limiti olmayan bir oyun da oyuncularının yanlış parolalarını sayar. 
 
 #### `test_unread_answers()`
 Hiçbir cevap okunmadan 3000 boru hattıyla `GET /api/site` isteği gönderilir. Diğer istemciler yine de `/api/hello` için 200 almalıdır ve dolduran bağlantı sunucu tarafından 6 sn içinde kapatılmalıdır (okunmamış cevapları bağlantı başına sınırı geçtiğinde).
+
+#### `test_slow_readers()`
+Alma tamponu 4 KB olan 400 istemcinin her biri boru hattıyla 900 `GET /api/site` isteği gönderir ve hiçbir şey okumaz, aynı anda 64'ü. Bu sırada, sonrasında da 50 kez, `/api/hello` sorulur: her cevap 200 olmalıdır. Ortak yazma belleğinin en çoğunu tutan istemciler gider, soran gitmez.
+
+#### `test_slow_downloads()`
+3 MB'lık bir dosya yükler ve onu `Connection: close` ve 16 KB'lık alma tamponuyla iki kez açar. İlk istemci 2 MB'ı hemen, sonrasını çeyrek saniyede 16 KB okur: sonu, sunucunun kimsenin almadığı baytları beklediğinden uzun sürse de (toplam 14 sn'den fazla) dosyanın tamamını almalıdır. İkincisi bu sırada hiçbir şey almaz: sonunda okuduğunda dosyanın tamamını alamamalıdır.
+
+#### `test_quiet_sockets()`
+`ANSEKAI_SOCKET_QUIET=15` ile bir node başlatır ve veritabanına elle bir oyun yazar. İki `realtime` WebSocket'i açılır ve bir şey söylemez. Birincisi her ping'e (`opcode` 9) pong ile cevap verir: 27 saniyede en az üç ping alır ve üzerindeki bir çağrı hâlâ çalışır. İkincisi hiç cevap vermez ve kapatılmalıdır.
 
 #### `test_code_race()`
 Tek bir biletin 40 yanlış sıfırlama kodu aynı anda gönderilir (bir `threading.Barrier`). En fazla beşi 401 ile cevaplanabilir, sonra doğru kod çok geçtir (410). Her deneme karşılaştırmadan önce kendi hakkını alır.
@@ -235,6 +244,8 @@ Bunların hepsi testlerce kontrol edilir, burada tanımlanmaz. Sunucu bunları d
 | Panel plan sınırları (live) | `maxTickRate` 128, `maxRooms` 1000 | oda listesinden |
 | Admin kurtarma kodları | 10 | açılırken ayarlanır |
 | Bilet başına ikinci faktör denemesi | 5 | sonra 410 |
+| Bir adresin QUIC bağlantıları | 256 | 300 açılır, 256'sı kalır |
+| `test_quiet_sockets` içindeki node'un `ANSEKAI_SOCKET_QUIET` değeri | 15 sn | 5 sn sonra ping |
 | Adres başına dakikada oturum açma | yaklaşık 30 | sonra 429, `Retry-After` 60'ın üstünde |
 | Hesap ve adres başına yanlış giriş | 10 | 11. 429'dur, `Retry-After` 600'ün üstünde |
 | Hesap başına toplam yanlış giriş | 50 | sonra her adresten 3 |

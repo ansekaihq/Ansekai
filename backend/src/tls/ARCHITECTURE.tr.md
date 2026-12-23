@@ -28,7 +28,7 @@ kapatma: Session::close -> SSL_shutdown (close_notify out_ içine) -> output() -
 ## Durum
 
 - Sadece bellekte. Veritabanı yok, tutulan dosya yok. Sertifika ve anahtar dosyaları `Context` yapıcısında bir kez okunur.
-- Bağlantı başına: SSL nesnesi ve büyüyebilen iki BIO.
+- Bağlantı başına: SSL nesnesi ve büyüyebilen iki BIO. `kKeptOutput`'tan (64 KB) büyük bir cevaptan sonra çıkış BIO'su yenilenir; `SSL_MODE_RELEASE_BUFFERS` bekleyen bir bağlantının kayıt tamponlarını bırakır.
 
 ## İş parçacıkları ve kilitler
 

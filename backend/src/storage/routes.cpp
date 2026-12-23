@@ -438,7 +438,7 @@ namespace
                     return;
                 }
 
-                bool accepted = self->context_.blocking.submit([self, answer, size = static_cast<int64_t>(info->size), etag = info->etag]
+                bool accepted = self->context_.blocking.submit(ansekai::core::Lane{"files:" + self->file_.game_id, "game:" + self->file_.game_id}, [returning = ansekai::http::Returning(self->context_.jobs), self, answer, size = static_cast<int64_t>(info->size), etag = info->etag]
                 {
                     Response response = self->commit(size, etag);
 

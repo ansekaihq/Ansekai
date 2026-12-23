@@ -694,7 +694,7 @@ Response ansekai::players::link_session(const Config &config, SessionTable &sess
         }
     }
 
-    auto session = sessions.create(session_game, ansekai::link::cipher_from(access.encryption), access.delivery == "reliable");
+    auto session = sessions.create(session_game, ansekai::link::cipher_from(access.encryption), access.delivery == "reliable", request.peer, access.game_id);
 
     if (!session)
     {

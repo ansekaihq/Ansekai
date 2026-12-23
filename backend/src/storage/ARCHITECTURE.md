@@ -98,7 +98,7 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 ## 4. Threads and locks
 
 - Network loop: HTTP exchanges, `Upload::write`, `Upload::finish`, `Download::read`, Kura calls of uploads and downloads.
-- Thread pool (`context_.blocking`): `Upload::commit` and all database work of the panel routes (`RouteMode::Blocking`). They use the thread's own database connection (`db::thread_connection()`).
+- Thread pool (`context_.blocking`): `Upload::commit` (lane `files:<game>` in the group `game:<game>`) and all database work of the panel routes (`RouteMode::Blocking`). They use the thread's own database connection (`db::thread_connection()`).
 - `read_bytes`, `put_object`, `get_object`, `sweep` use the thread's own loop (`thread_loop()`) and block with `wait_for`. They must not run on the network loop. `object_size` calls Kura `head` directly.
 - `reserved_mutex` guards the reservation counters. It is held while `has_room` asks the filesystem, so keep that short.
 - `Reservation` is held by `shared_ptr` inside `Upload`; the destructor gives the room back under the mutex.

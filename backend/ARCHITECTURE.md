@@ -87,7 +87,7 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 

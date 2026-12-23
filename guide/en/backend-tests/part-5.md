@@ -181,7 +181,7 @@ Password hashing is expensive, so there is a pool for it. 96 threads flood `/api
 The "local" flag of `/api/site` is true only for a connection with the right frontend secret. A wrong `X-Ansekai-Frontend`, an empty one with `X-Ansekai-Client: 127.0.0.1`, or empty both, are not local. Why: otherwise a proxy that passes headers could make every internet visitor look local.
 
 #### `test_protocol_limits(_admin, _path)`
-Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class records a `ConnectionTerminated`. `handshakes()` opens 40 QUIC connections from one address to `TLS_PORT`; all must connect and at least one must have gone through a Retry. `flood_member()` connects to `PEER_PORT` with ALPN `ansekai-peer` and sends 1 MB pieces on one stream up to 40 times; the server must close the connection. Also: an idle TCP socket on `TCP_PORT` and a file WebSocket opened and left silent must be closed by the server within about 50 s; a head sent in 97-byte pieces (2000 bytes of filler) still gets `HTTP/1.1 200`; the file socket first gets 101.
+Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class records a `ConnectionTerminated`. `handshakes()` opens 40 QUIC connections from one address to `TLS_PORT`; all must connect and at least one must have gone through a Retry. `stranger(first, pieces, end)` connects to `PEER_PORT` with ALPN `ansekai-peer/2` and sends the start of a call; the server must close the connection for a name that never ends followed by 16 KB pieces, for the name of the main with a signature that isn't its own, and for a call that ends before its start does. `old_member()` offers the ALPN `ansekai-peer` of older servers and gets no connection. `crowd()` opens 300 connections from one address at once, exactly 256 of them open. Also: an idle TCP socket on `TCP_PORT` and a file WebSocket opened and left silent must be closed by the server within about 50 s; a head sent in 97-byte pieces (2000 bytes of filler) still gets `HTTP/1.1 200`; the file socket first gets 101.
 
 #### `test_site_limits()`
 The panel names its visitor with `X-Ansekai-Client`. From one address, about thirty sign-in tries a minute are allowed (the 31st is 429; the first 25 are not); then `Retry-After` is above 60. Another address, and the panel without a client header, are not limited. `/api/site` has its own limit and 3500 requests from one visitor must all be 200 (the frontend asks it before every page).
@@ -203,6 +203,15 @@ A head of 20 KB on `/mcp` gets 431. A head near its limit (15000 filler) followe
 
 #### `test_unread_answers()`
 3000 pipelined `GET /api/site` requests are sent with no answer read. Other clients must still get `/api/hello` 200, and the flooding connection must be closed by the server within 6 s (when its unread answers pass the per-connection limit).
+
+#### `test_slow_readers()`
+400 clients with a receive buffer of 4 KB each send 900 pipelined `GET /api/site` requests and read nothing, 64 at a time. Meanwhile, and 50 times after it, `/api/hello` is asked: every answer must be 200. The clients that hold the most of the shared write memory go, the one that asks doesn't.
+
+#### `test_slow_downloads()`
+Uploads a file of 3 MB and opens it twice with `Connection: close` and a receive buffer of 16 KB. The first client reads at once for 2 MB and then 16 KB every quarter of a second: it must get the whole file, although the end takes longer than the server waits for bytes that nobody takes (over 14 s in all). The second one takes nothing meanwhile: when it reads at last it must not get the whole file.
+
+#### `test_quiet_sockets()`
+Starts a node with `ANSEKAI_SOCKET_QUIET=15` and writes a game into its database by hand. Two `realtime` WebSockets open and say nothing. The first answers each ping (`opcode` 9) with a pong: in 27 seconds it gets at least three, and a call on it still works. The second never answers and must be closed.
 
 #### `test_code_race()`
 40 wrong reset codes of one ticket are sent at the same moment (a `threading.Barrier`). At most five may be answered 401, and then the right code is too late (410). Each try takes its try before the comparison.
@@ -235,6 +244,8 @@ All of these are checked by the tests, not defined here. If the server changes t
 | Panel plan limits (live) | `maxTickRate` 128, `maxRooms` 1000 | from the rooms list |
 | Admin recovery codes | 10 | set at turn-on |
 | Second factor tries per ticket | 5 | then 410 |
+| QUIC connections of one address | 256 | 300 are opened, 256 stay |
+| `ANSEKAI_SOCKET_QUIET` of the node in `test_quiet_sockets` | 15 s | a ping after 5 s |
 | Sign-ins per minute per address | about 30 | then 429, `Retry-After` over 60 |
 | Wrong logins per account per address | 10 | 11th is 429, `Retry-After` over 600 |
 | Wrong logins per account in total | 50 | then 3 from each address |

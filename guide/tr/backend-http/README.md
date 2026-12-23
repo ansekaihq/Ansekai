@@ -56,7 +56,7 @@ Neyi çağırır: Tsunagi (loop, TCP akışları, zamanlayıcılar), `core::Thre
 | `src/http/response.cpp` | yukarıdakilerin tanımları | [bölüm 1](part-1.md#backendsrchttpresponsecpp--gerçeklemeler) |
 | `include/ansekai/http/router.hpp` | `Handler`, `RouteMode`, `Route`, `Router` | [bölüm 1](part-1.md#backendincludeansekaihttprouterhpp--rotalar) |
 | `src/http/router.cpp` | `Router::add`, `add_stream`, `find`, `handle`, `set_gate`, `set_forward`, `gate` | [bölüm 1](part-1.md#backendsrchttproutercpp--router-kodu) |
-| `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `StreamOpen` | [bölüm 1](part-1.md#backendincludeansekaihttpstreamhpp--akış-arayüzü) |
+| `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `Returning`, `StreamOpen` | [bölüm 1](part-1.md#backendincludeansekaihttpstreamhpp--akış-arayüzü) |
 | `src/http/stream.cpp` | `Exchange::write` ve `Exchange::read` varsayılanları | [bölüm 1](part-1.md#backendsrchttpstreamcpp--varsayılan-davranış) |
 | `include/ansekai/http/websocket.hpp` | `kMaxSocketMessage`, `Opcode`, `FrameStatus`, `Frame`, `socket_accept_key`, `read_frame`, `make_frame` | [bölüm 1](part-1.md#backendincludeansekaihttpwebsockethpp--websocket-çerçeveleri) |
 | `src/http/websocket.cpp` | çerçeve sabitleri, `byte_at`, `known_opcode` ve üç fonksiyon | [bölüm 1](part-1.md#backendsrchttpwebsocketcpp--websocket-kodu) |
@@ -76,8 +76,11 @@ Testler: `backend/tests/http_test.cpp` (ayrıştırıcı, boyut sınırları, ro
 - **`busy`.** Bir bağlantının isteği çalışırken sonraki (pipeline) istekler bekler. Böylece cevap sırası korunur.
 - **Gate ve forward.** Gate isteği hemen reddedebilir. Forward kancası, başka sunucuda yaşayan oyunların blocking isteklerini o sunucuya gönderir.
 - **Frontend güveni.** `X-Ansekai-Client` ancak peer yerelse ve `X-Ansekai-Frontend` sırra eşitse (`from_frontend`) inanılır.
-- **Geri basınç (back pressure).** Yüklemelerde okuma bir sınırın üstünde durur; cevapları okumayan istemci düşürülür.
-- **Sınırlar.** Normal istekler 16 KB, listedeki POST yolları 640 KB, WebSocket mesajı 16 KB; chunked gövde yok.
+- **Geri basınç (back pressure).** Yüklemelerde okuma bir sınırın üstünde durur; cevapları okumayan istemci düşürülür, bir worker'ın bütün istemcileri birlikte çok şey tutuyorsa en çok tutanlar gider (`make_room`).
+- **Yerler (places).** Bir adresin aynı anda `address_limit` bağlantısı olur, yer bulamayan bağlantı geldiği gibi kapanır.
+- **Şeritler ve gruplar.** `lane_of` her adresi kendi sırasına, bir oyunun bütün sıralarını tek bir gruba koyar; grup havuzun thread'lerinin en çok yarısını alır.
+- **Sessizlik.** `idle` zamanlayıcısı sessiz bir WebSocket'e ping ile sorar; zamanında ne gönderen ne okuyan istemcileri kapatır.
+- **Sınırlar.** Normal istekler 16 KB, listedeki POST yolları 640 KB, WebSocket mesajı 16 KB; chunked gövde yok, başlıkta kontrol karakteri yok.
 
 ## Yeni gelen için okuma sırası
 

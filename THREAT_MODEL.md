@@ -43,7 +43,7 @@ Contents:
 ```
  internet ---> Caddy / panel (Next.js, user ansekai-web) ---> ansekai server (user ansekai)
    players:  HTTPS, WebSocket, WebTransport, Self packets (TCP/UDP)
-   members:  gossip (UDP), peer TCP, QUIC (ansekai-peer), HTTPS with tickets
+   members:  gossip (UDP), peer TCP, QUIC (ansekai-peer/2), HTTPS with tickets
    root:     release.sh / ansekai-release (root) <-- files in /var/lib/ansekai --> server
    owner's computer: root.key (never on a server)
 ```
@@ -92,6 +92,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 | D | Lock an owner out with wrong tries | right passwords don't count and every address has tries of its own; a browser that signed in before counts apart (`known_device`), for the password and for the second step; an e-mail that got 5 mails while a code lives gets tickets that open with the newest code (`auth/codes.cpp`) |
 | D | Flood of sign ups and mails | 30 sign ups an hour per address, 100 per line of IPv6; codes of accounts go out before everything else, 4 mails side by side (`mail/mail.cpp`) |
 | D | Request flood on site routes | per-IP `site_limit` 3000/min and stricter `auth_limit` 30/min on `kAuthPaths` (`site/site.cpp` `limited`); nft guard per address on every server (`deploy/guard/guard.nft.template`) |
+| D | A line break or another control character in a head | refused in a request line and in header lines (`plain_line` in `http/request.cpp`), turned into a space in the headers of an answer (`response_head`) |
 | D | Argon2 CPU/memory exhaustion | 64 MiB, 3 iterations, slot pool `clamp(cores/2,1,4)`, fair share between games, 1 s wait for a slot (`auth/crypto.cpp`) |
 | E | A banned or held user keeps access | `session_user` returns nothing for banned; `refuse_held` blocks changes of held accounts, `games::refuse_stopped` uploads into their games and into locked ones |
 | D | Many requests at once to pass a limit | counting and adding is one transaction in a line of the game (`db::line_up`): loops, plugins, templates, deploy keys, folders; a room gets its id only with a place (`take_place` in `rooms/rooms.cpp`) |
@@ -114,7 +115,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 - Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
 - Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC); only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
-- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer`, or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
+- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: network key compared in constant time; HMAC proof with the member secret over network, name and time (60 s); certificate signed by the main; a new member key must be signed by the old one; removed names are refused forever (`network_removed`).
 - Names must be real domain names (`allowed_address`); `insecure_network` relaxes this for developer machines only.
 
@@ -126,7 +127,8 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 |---|---|---|
 | S | Fake node joins | network key, HMAC proof, certificate chain to the main's ticket public key; joiner re-checks every field (`network/network.cpp`) |
 | S | Fake gossip | MAC + replay + signature + certificate |
-| S | Fake member call | signed tickets, Ed25519 caller signature |
+| S | Fake member call | signed tickets, Ed25519 caller signature; over TCP a signed hello, over QUIC a signature at the start of the call that works on one connection only (`network/peers.cpp`, `take_hello` in `webtransport/server.cpp`) |
+| D | A stranger on the port of members | TCP: hello within 5 s, 256 connections without one; QUIC: the signature within 5 s and 64 KiB, 256 connections per address, Retry; both: calls of one member have a part of the queue and of the threads; over QUIC a member that sends faster than its calls run waits |
 | T | Altered node call | signature covers the ticket text; peer frames are AEAD |
 | R | A member denies an action | signatures name the member |
 | I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, member list |
@@ -171,14 +173,14 @@ Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only ga
 - The **game API key** (`X-Ansekai-Key` or `key`) is public by design (CORS is open on purpose). It only picks the game (`players::request_access`).
 - A **player token** proves the player. Token types are checked exactly (no `alg: none`, HMAC with `CRYPTO_memcmp`, Ed25519, PASETO pre-auth encoding); `iss` = `ansekai`, `aud` = game id, `exp`. A signed token also needs a session row, and the row join includes the game id (`players/ARCHITECTURE.md`).
 - **Tickets**: a room ticket is one use, 60 s, in the memory of the server that made it (`rooms/ARCHITECTURE.md`). A storage link is an HMAC-SHA256 of `id.expires.etag.access` with the game's token secret, at most 7 days. A world upload ticket is `world.<user>.<game>.<until>.<hmac>` or a member ticket with purpose `world_upload`.
-- **Links** (Self packet over TCP/UDP): session key = HKDF(KEM secret, salt = TLS key); only over TLS unless `config.insecure_link`; AEAD tag checked before the replay window; no reply on failure; UDP amplification bounded by the 3x rule and probes; 100000 sessions, 25000 per game (`link/ARCHITECTURE.md`).
-- **WebTransport**: TLS 1.3, ALPN `h3`, address-bound Retry tokens, `kMaxSessions`; room tickets by `rooms::socket_accept`, module keys by `players::socket_accept` (`webtransport/ARCHITECTURE.md`).
+- **Links** (Self packet over TCP/UDP): session key = HKDF(KEM secret, salt = TLS key); only over TLS unless `config.insecure_link`; AEAD tag checked before the replay window; no reply on failure; UDP amplification bounded by the 3x rule and probes; 200000 sessions, 20000 per game, 512 per address, one without a packet goes after 30 s; what a session keeps for later is limited in bytes, for one and for all (`link/ARCHITECTURE.md`).
+- **WebTransport**: TLS 1.3, ALPN `h3`, address-bound Retry tokens, 256 connections per address, packets of a connection only from the address it was opened from, `kMaxSessions`; room tickets by `rooms::socket_accept`, module keys by `players::socket_accept` (`webtransport/ARCHITECTURE.md`).
 
 ### The gate
 
 Every client route calls `request_access` then `check_gate` (`players/routes.cpp` `refused`), in this order: game stopped (403 `game_stopped`), SDK off (403 `sdk_disabled`), engine SDK off (403 `sdk_off`), overage limit except for `auth` and `data` (403 `overage_limit`), wrong connection mode (403 `wrong_connection`), then the per-game-and-module IP policy from `limits` (`backend/src/limits`).
 
-`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Wrong passwords of players are counted in every game, with rules of its owner or without: 10 per player and address in 15 min, after 50 from everywhere 3 per address, and 50 per game and address (`login`). Work is also bounded by the pool: 64 queued jobs per lane (game) on the link server, per-game lanes on HTTP (`http/ARCHITECTURE.md`).
+`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Wrong passwords of players are counted in every game, with rules of its owner or without: 10 per player and address in 15 min, after 50 from everywhere 3 per address, and 50 per game and address (`login`). Work is also bounded by the pools: each address of a game has a lane with 64 queued jobs on HTTP and the link, and all lanes of a game share a quarter of the queue and half of the threads (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
 
 ### Route table
 
@@ -194,7 +196,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `POST /api/players/google` | same | Key, Gate; RS256 with `kid`, issuer, audience, expiry, `email_verified`, token at most 4096, a token signs in once (again for 2 min) | Gate |
 | `POST /api/players/upgrade` | signed-in guest | Key, Gate, bearer token | Gate; 100 e-mail answers/h |
 | `POST /api/players/logout`, `GET /api/players/me` | the player | Key, Token | Gate (token calls) |
-| `POST /api/link/session` | anyone with the key (TLS) | Key, Gate; `tls_required` unless insecure_link | 100000 sessions, 25000 per game |
+| `POST /api/link/session` | anyone with the key (TLS) | Key, Gate; `tls_required` unless insecure_link | 200000 sessions, 20000 per game, 512 per address |
 | `GET /api/link/webtransport` | anyone | none (public connection info) | site limit not applied to game paths |
 | `GET /api/network/ping` | anyone | none | none beyond guard |
 | `GET /api/network/home` | anyone with the key | Key lookup only | none beyond guard |
@@ -208,7 +210,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `GET /api/content` | anyone with the key | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | player | Key (`rooms`), Token (`session_player`), Gate; `tls_required` where set | matching 120 s wait; room limits (section 7) |
 | `POST /api/rooms/link` | holder of a room ticket | one-use 60 s ticket, TLS | ticket life |
-| Link and WebTransport messages | session holder | AEAD session / ticket, then `players::link_call` / `socket_message` apply the same Gate | per-session 32 waiting, 64 stored answers |
+| Link and WebTransport messages | session holder | AEAD session / ticket, then `players::link_call` / `socket_message` apply the same Gate | link: per session 32 ahead (64 KB, 10 s), 64 stored answers (128 KB); WebTransport: 256 calls and 4 MiB per session |
 
 #### Panel route families (signed-in owner; admin routes also need the hidden path)
 
@@ -255,8 +257,12 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | I | Existence of other players' data | private data and files answer 404 |
 | I | Uploaded file runs script in the browser | `shown_inline` only safe types; `Content-Security-Policy: sandbox`, `nosniff` |
 | D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, wrong passwords refused before the hash, guard nft |
-| D | Many sessions | 25000 per game cap |
+| D | Many sessions | a game has 20000 of 200000, an address 512; one that never sends a packet goes after 30 s (`link/sessions.cpp`) |
+| D | Many connections of one address | 256 at once on each port (`ANSEKAI_ADDRESS_LIMIT`), an IPv6 /64 counts as one address, and for all of them 80% of the descriptors, half for HTTP and half for the link (`core/places.cpp`) |
 | D | Garbage on link ports | dropped silently; TCP frame over 16 KiB closes; silent connections closed after 30 s |
+| D | Clients that send slowly or nothing | a request whole within 30 s, an upload never silent for 60 s; a WebSocket that says nothing gets a ping after 30 s and closes after 90 s without an answer (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
+| D | Clients that ask and read nothing | 2 minutes without a byte read closes, 30 s when the answer was the last one; the downloads of a thread share 8 MB of what may wait (`limit_writes`), and the clients of a thread that hold the most go above 32 MB (`make_room` in `http/server.cpp`), over QUIC above 512 MB of all (`let_heaviest_go` in `webtransport/server.cpp`) |
+| D | Slow requests of one address or one game | each address stands in line by itself with 64 waiting requests; the requests, the calls on its sockets and those of its rooms share a quarter of the queue and half of the threads of a game, one that names no checked key counts by its address (`lane_of`, `core/thread_pool.cpp`) |
 | E | Player calls an owner route | owner routes need a cookie user; keys and tokens do not map to them |
 | E | Join with a rate-limit key collision | `owner` passed to `Limiter` |
 

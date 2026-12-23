@@ -185,7 +185,7 @@ Step by step:
 
 9. **Storage and cache.** `storage::open(path)` and `cache::open(path, config.cache_memory)`. If `config.storage_path` / `config.cache_path` is empty, the defaults are `<source dir>/storage` and `<source dir>/cache`.
 
-10. **Sessions and HTTP server.** `link::SessionTable sessions;` is shared by the HTTP side and the link server. `http::Server server({...})` is built from the address, port, TLS certificate and key, TLS address (`config.link_address`) and TLS port.
+10. **Sessions and HTTP server.** `link::SessionTable sessions;` is shared by the HTTP side and the link server. `http::Server server({...})` is built from the address, port, `socket_quiet`, `address_limit`, TLS certificate and key, TLS address (`config.link_address`) and TLS port.
 
 11. **Routes.** Registered on `server.router()`:
     - `GET /api/hello` returns `{"message":"Hello from Ansekai"}` (a simple health/hello route).
@@ -196,7 +196,7 @@ Step by step:
     - Then `auth` (routes, deploy keys, second factor), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (takes `sessions`), `data`, `realtime`, `storage`, `cache`, `content`, `usage`, `plugins`, `loops`, `rooms` (takes `sessions`), `worlds`.
     - The order matters only where two modules could claim the same path (unclear: the router rules for duplicates are in `http/`, not read here).
 
-12. **WebSocket callbacks.** `server.set_sockets({...})` gives seven callbacks:
+12. **WebSocket callbacks.** `server.set_sockets({...})` gives nine callbacks:
     1. accept: if the query has a non-empty `ticket`, `rooms::socket_accept` (the socket belongs to a room), else `players::socket_accept` (a game's modules).
     2. message: if `game_id` starts with `rooms::kSocketPrefix` (`"room:"`), `rooms::socket_message`, else `players::socket_message`.
     3. closed: `rooms::socket_closed` or `players::clients_stopped`.
@@ -204,11 +204,13 @@ Step by step:
     5. quick accept: `rooms::socket_accept_quick`.
     6. quick message: for room sockets `rooms::socket_quick`, else `std::nullopt`.
     7. refusal: `rooms::socket_refusal(message, binary)`.
+    8. game of a key: `players::game_of_key`, the HTTP server sorts its jobs by game with it.
+    9. game a socket counts for: `rooms::game_of_socket`, the messages of a room count for its game.
     So the `game_id` string doubles as a marker: the room code puts `"room:"` in front of it.
 
-13. **Link server and threads.** `link::Server link({address, tcp_port, udp_port}, sessions, callback)` is the TCP/UDP server for game clients. The callback again splits by `kSocketPrefix`: `rooms::link_message` for rooms, `players::link_call` for modules. `link_thread` runs `link.run()` and prints `link server failed` on an exception.
+13. **Link server and threads.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` is the TCP/UDP server for game clients. The callback again splits by `kSocketPrefix`: `rooms::link_message` for rooms, `players::link_call` for modules. `link_thread` runs `link.run()` and prints `link server failed` on an exception.
 
-14. **WebTransport.** Created only if `config.tls_certificate` is non-empty and `config.webtransport_port != 0`: a `webtransport::Server` for rooms in browsers, on UDP, using the TLS certificate; it binds `config.link_address`, and its `files` callback is `storage::open_tunnel`. A failure to create it is only logged (`webtransport failed`), the server goes on without it. `webtransport_thread` runs it if it exists.
+14. **WebTransport.** Created only if `config.tls_certificate` is non-empty and `config.webtransport_port != 0`: a `webtransport::Server` for rooms in browsers, on UDP, using the TLS certificate; it binds `config.link_address`, takes `config.address_limit` connections of one address, and its `files` callback is `storage::open_tunnel`. A failure to create it is only logged (`webtransport failed`), the server goes on without it. `webtransport_thread` runs it if it exists.
 
 15. **Peer threads.** If `config.peer_port != 0`, `peers_tcp` runs `network::peers::serve_tcp(gossip_address, peer_port, router)` and `peers_quic` runs `serve_quic(... certificate, key, router)`. Other members call this server on these ports; HTTP stays open for them too. Errors are logged.
 
@@ -252,7 +254,7 @@ Step by step:
 | retry sleep | 1100 ms | Wait between those tries |
 | `kRoomsStopFor` | 20 s | Time given to rooms at stop (systemd allows 90 s) |
 | `WatchdogSec` (service file) | 60 | systemd restarts if no watchdog message in time |
-| `config.*` used | see list below | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (their defaults are in `core/config`, not read here) |
+| `config.*` used | see list below | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (their defaults are in `core/config`, not read here) |
 
 ## Things that bite
 

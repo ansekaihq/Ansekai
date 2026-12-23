@@ -87,6 +87,9 @@ Wrong passwords of accounts. Constructor `Guesses(window_seconds, from_one, from
 #### `struct Guesses::Try`
 What `take` returns and `give_back` needs: `wait` (seconds this address waits before its next try, 0 when it may try now) and `few` (the try came out of the few an address has once the account got many wrong ones).
 
+#### `std::string source_of(std::string_view ip)`
+Whom a count of one address belongs to: an IPv4 address is itself, an IPv6 line has a whole /64. Other modules count with it what isn't a rule of a policy: connections, sessions and lanes.
+
 #### `std::string line_of(std::string_view ip)`
 The line an address belongs to, wider than what one count covers: a provider gives an IPv6 customer up to a /48, that is 65536 networks of a /64 that each count alone.
 
@@ -111,7 +114,7 @@ Holds `family` (`AF_INET` or `AF_INET6`) and 16 `bytes`. IPv4 uses the first 4 b
 Turns text into an `Address` with `inet_pton`. Tries IPv4 first, then IPv6. Returns `nullopt` if neither works. Special case: an IPv6 address of the form `::ffff:a.b.c.d` (an IPv4 client on a dual-stack socket) is turned into a plain IPv4 address by moving the last 4 bytes to the front and setting family to `AF_INET`. This way `1.2.3.0/24` matches `::ffff:1.2.3.9`. It copies the text into a `std::string` because `inet_pton` needs a null-terminated string. Called by `counted_source`, `parse_network`, `network_contains`.
 
 #### `counted_source(std::string_view ip)` (private)
-Gives the text that a counter belongs to. Not a valid IP: returns the text unchanged. IPv4: the normal text. IPv6: the last 8 bytes are zeroed and `/64` is added. Why: one home line usually gets a whole /64, so a bot could change its address on every try and never be counted. Example: `2001:db8:1:2:aaaa::5` becomes `2001:db8:1:2::/64`. Called by `Limiter::check` and `Limiter::give_back`.
+Gives the text that a counter belongs to. Not a valid IP: returns the text unchanged. IPv4: the normal text. IPv6: the last 8 bytes are zeroed and `/64` is added. Why: one home line usually gets a whole /64, so a bot could change its address on every try and never be counted. Example: `2001:db8:1:2:aaaa::5` becomes `2001:db8:1:2::/64`. Called by `Limiter::check`, `Limiter::give_back` and `source_of`.
 
 #### `struct Network` (private)
 An `Address` plus a `prefix` length in bits.
@@ -194,6 +197,9 @@ Takes a try. First `one_`: refused means `wait` is its `retry_after`. Then `all_
 
 #### `Guesses::give_back(std::string_view account, std::string_view ip, const Try &taken, Clock::time_point now)`
 The password was right. The try comes back in `one_`, and in `few_` or `all_`, whichever it came out of: the wrong ones of strangers stay counted when the owner signs in.
+
+#### `source_of(std::string_view ip)` (public)
+`counted_source` for the rest of the backend. Callers: `core::Places::take` (`core/places.cpp`), `lane_of` in `http/server.cpp` and `webtransport/server.cpp`, `run_message` in `link/server.cpp` and `SessionTable::create` in `link/sessions.cpp`.
 
 #### `line_of(std::string_view ip)` (public)
 IPv4 or a text that isn't an address: unchanged. IPv6: the first 48 bits, the rest is zeroed (`2001:db8:1:2::5` becomes `2001:db8:1::`). Caller: `too_many_sign_ups` in `auth/routes.cpp`.

@@ -12,12 +12,12 @@ The same `Server` class does three jobs:
 
 1. **Room sessions** (CONNECT path `/api/rooms/webtransport`): a browser player joins a room with a ticket. State, ping and sync packets travel as datagrams; the rest goes on one stream.
 2. **Module sessions** (CONNECT path `/api/webtransport`): the twin of the WebSocket `/api/socket`. The client sends calls, the server runs them one at a time and answers on the stream. Realtime Database changes also arrive here. Files can move on extra streams.
-3. **Member calls** (ALPN `ansekai-peer`): other servers of the fleet call this one over plain QUIC. One call is one whole stream, the answer comes back on the same stream.
+3. **Member calls** (ALPN `ansekai-peer/2`): other servers of the fleet call this one over plain QUIC. One call is one whole stream with the name and the signature of its member at the start, the answer comes back on the same stream.
 
 ## Where it sits in the system
 
 ```
-  browser (WebTransport)            other members (ALPN ansekai-peer)
+  browser (WebTransport)            other members (ALPN ansekai-peer/2)
           |  UDP/QUIC                         |  UDP/QUIC
           v                                   v
    +--------------------- webtransport::Server ----------------------+
@@ -34,10 +34,10 @@ The same `Server` class does three jobs:
 
 Who calls the module:
 - `main.cpp` creates a `Server` for players (rooms on, files on) when a TLS certificate and `webtransport_port` are set.
-- `network::peers::serve_quic` (in `network/peers.cpp`) creates a members-only `Server` (`rooms = false`, `peers = &router`).
+- `network::peers::serve_quic` (in `network/peers.cpp`) creates a members-only `Server` (`rooms = false`, `peers = &router`, `member` checks the signature of a call).
 - `rooms.cpp` and `players/routes.cpp` (route `GET /api/link/webtransport`) call `webtransport::info()` to tell clients the port and the certificate hash.
 
-What the module calls: `rooms::socket_accept`, `rooms::session_message`, `rooms::socket_closed`, `players::socket_accept`, `players::socket_message`, `players::clients_stopped`, `network::peers::answer_request`, `network::peers::busy_answer`, the `files` function from the options (`storage::open_tunnel` in `main.cpp`), `auth::sha256_hex`, and the realtime hub (channels).
+What the module calls: `rooms::socket_accept`, `rooms::socket_quick`, `rooms::session_message`, `rooms::socket_closed`, `players::socket_accept`, `players::socket_message`, `players::clients_stopped`, `network::peers::answer_request`, `network::peers::busy_answer`, the `files` function from the options (`storage::open_tunnel` in `main.cpp`), `auth::sha256_hex`, `limits::source_of`, `core::Places`, and the realtime hub (channels).
 
 ## Files
 
@@ -58,7 +58,8 @@ Entries inside `server.cpp` (all in [part-1.md](part-1.md)):
 | `file_stream`, `file_answer`, `pump_file`, `open_file`, `take_file_data` | File transfers on streams | [pump_file](part-1.md#pump_fileconnection-stream_id), [open_file](part-1.md#open_fileconnection-stream_id-stream-head) |
 | `take_webtransport_data`, `take_stream_data` | Stream bytes: what kind of stream, framing | [take_stream_data](part-1.md#take_stream_dataconnection-stream_id-data-size-fin) |
 | `h3_*`, `respond`, `open_h3`, `accept_modules`, `run_call` | HTTP/3 and the two session types | [h3_end_headers](part-1.md#h3_end_headers), [accept_modules](part-1.md#accept_modulesconnection-stream_id-query), [run_call](part-1.md#run_callstate-session_id) |
-| `take_peer_data` | Member calls | [take_peer_data](part-1.md#take_peer_dataconnection-stream_id-data-size-fin) |
+| `take_hello`, `answered`, `take_peer_data` | Member calls | [take_hello](part-1.md#take_helloconnection-stream), [take_peer_data](part-1.md#take_peer_dataconnection-stream_id-data-size-fin) |
+| `lane_of`, `held_by`, `let_heaviest_go` | Shares of the pool and of the memory | [lane_of](part-1.md#lane_ofip-game), [let_heaviest_go](part-1.md#let_heaviest_gostate) |
 | `quic_*` callbacks, `quic_callbacks`, `get_conn` | ngtcp2 callbacks | [QUIC callbacks](part-1.md#quic-callbacks-quic_recv_stream_data--quic_handshake_completed), [quic_callbacks](part-1.md#quic_callbacks) |
 | `path_of`, `arm_timer`, `flush`, `drop`, `read_packet` | The writer and the life of a connection | [flush](part-1.md#flushconnection), [drop](part-1.md#dropconnection), [read_packet](part-1.md#read_packetconnection-data) |
 | `send_retry`, `accept_connection`, `take_datagram`, `select_alpn` | New connections and ALPN | [accept_connection](part-1.md#accept_connectionstate-data-from), [take_datagram](part-1.md#take_datagramstate-data-from), [select_alpn](part-1.md#select_alpn) |
@@ -72,8 +73,10 @@ Entries inside `server.cpp` (all in [part-1.md](part-1.md)):
 - **Datagram**: an unreliable QUIC message. Only state, ping and sync packets use it.
 - **Data stream**: the first bidirectional stream the player opens inside a session; reliable packets go there, framed with a varint length.
 - **CID**: QUIC connection id. The server keeps a map from CID to connection.
-- **ALPN**: the protocol name negotiated in TLS: `h3` for browsers, `ansekai-peer` for members.
+- **ALPN**: the protocol name negotiated in TLS: `h3` for browsers, `ansekai-peer/2` for members.
 - **Retry**: a stateless check that a client really owns its address, required when many handshakes run at once.
+- **Hello of a member**: name and signature at the start of a call, over a secret only the two ends of the connection share. Before it the connection keeps at most 64 KB, and it closes after 5 s without one.
+- **Shares**: an address has 256 connections, a game or a member half of the pool's threads, and when all connections together hold more than 512 MB the heaviest go.
 - **Outgoing**: a buffer whose bytes never move, because QUIC keeps pointers to bytes it sent.
 - **One thread owns everything**: the loop thread. Other threads use `loop->post` and look things up again by id.
 - **Flow control by hand**: every received byte must be given back to QUIC or the connection stalls.

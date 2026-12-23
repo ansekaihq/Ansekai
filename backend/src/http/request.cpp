@@ -78,13 +78,20 @@ namespace
         return decoded;
     }
 
+    // A line of a head ends with CR LF, neither of the two nor any other control character stands inside one: another program that reads
+    // the same bytes may see two lines there. A tab is a space
+    bool plain_line(std::string_view line)
+    {
+        return std::ranges::none_of(line, [](unsigned char letter) { return (letter < 0x20 && letter != '\t') || letter == 0x7f; });
+    }
+
     // Read "GET /path?query HTTP/1.1"
     bool parse_request_line(std::string_view line, Request &request)
     {
         std::size_t first_space = line.find(' ');
         std::size_t last_space = line.rfind(' ');
 
-        if (first_space == std::string_view::npos || first_space == last_space)
+        if (first_space == std::string_view::npos || first_space == last_space || !plain_line(line))
         {
             return false;
         }
@@ -114,7 +121,7 @@ namespace
             std::string_view line = text.substr(0, end);
             std::size_t colon = line.find(':');
 
-            if (colon == std::string_view::npos || colon == 0)
+            if (colon == std::string_view::npos || colon == 0 || !plain_line(line))
             {
                 return false;
             }

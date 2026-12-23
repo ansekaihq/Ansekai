@@ -28,7 +28,7 @@ The caller is `backend/src/http/server.cpp`: the `Server` constructor builds `Co
 ## State
 
 - Memory only. No database, no files kept. Certificate and key files are read once, in the `Context` constructor.
-- Per connection: SSL object and two growing BIOs.
+- Per connection: SSL object and two growing BIOs. The output one is made new after an answer above `kKeptOutput` (64 KB), and `SSL_MODE_RELEASE_BUFFERS` frees the record buffers of a connection that waits.
 
 ## Threads and locks
 

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import itertools
 import json
+import os
 import re
 import socket
 import struct
@@ -14,6 +15,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+from clients import Socket
 from harness import *  # noqa: F401,F403
 
 
@@ -265,27 +267,55 @@ def test_protocol_limits(_admin, _path):
         await asyncio.wait_for(asyncio.gather(*(one() for _ in range(40))), 30)
         return retried
 
-    async def flood_member():
-        # The port of members takes a call as a whole stream: one that never ends doesn't grow without end
-        configuration = QuicConfiguration(is_client=True, alpn_protocols=["ansekai-peer"], verify_mode=ssl.CERT_NONE)
+    async def stranger(first, pieces, end=False):
+        # The port of members takes calls of members alone: who sends one stands at its start with a signature of a secret only this connection has
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=["ansekai-peer/2"], verify_mode=ssl.CERT_NONE)
 
         async with connect("127.0.0.1", PEER_PORT, configuration=configuration, create_protocol=Client) as client:
             stream = client._quic.get_next_available_stream_id()
-            piece = b"x" * (1024 * 1024)
+            client._quic.send_stream_data(stream, first, end_stream=end)
+            client.transmit()
 
-            for _ in range(40):
+            for _ in range(pieces):
                 if client.closed.done():
                     break
 
-                client._quic.send_stream_data(stream, piece)
+                client._quic.send_stream_data(stream, b"x" * 16384)
                 client.transmit()
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.02)
 
             try:
-                await asyncio.wait_for(client.closed, 20)
+                await asyncio.wait_for(client.closed, 5)
                 return True
             except asyncio.TimeoutError:
                 return False
+
+    async def old_member():
+        # Members of before signed calls over QUIC find no protocol they know there and take HTTP
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=["ansekai-peer"], verify_mode=ssl.CERT_NONE)
+
+        try:
+            async with connect("127.0.0.1", PEER_PORT, configuration=configuration, create_protocol=Client):
+                return False
+        except ConnectionError:
+            return True
+
+    async def crowd():
+        # An address has so many connections, a client that proved itself with a Retry too
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, verify_mode=ssl.CERT_NONE)
+        opened = []
+
+        async def one():
+            try:
+                async with asyncio.timeout(6):
+                    async with connect("127.0.0.1", TLS_PORT, configuration=configuration, create_protocol=Client, wait_connected=True) as client:
+                        opened.append(client)
+                        await asyncio.sleep(4)
+            except (TimeoutError, ConnectionError):
+                pass
+
+        await asyncio.gather(*(one() for _ in range(300)))
+        return len(opened)
 
     # A socket of the link and a file socket that never say anything wait meanwhile
     link = socket.create_connection(("127.0.0.1", TCP_PORT))
@@ -296,7 +326,13 @@ def test_protocol_limits(_admin, _path):
 
     retried = asyncio.run(handshakes())
     check(len(retried) == 40 and any(count > 0 for count in retried), f"every handshake connects, the ones above the share of the address after a Retry, got {retried}")
-    check(asyncio.run(flood_member()), "a call of a member that grows past its limit closes its connection")
+    name = MAIN_NAME.encode()
+    hello = bytes([len(name)]) + name + b"0" * 128
+    check(asyncio.run(stranger(bytes([255]) + b"x" * 200, 20)), "a stranger that says no name closes long before its bytes fill anything")
+    check(asyncio.run(stranger(hello, 0, end=True)), "a name with a signature that isn't of it closes")
+    check(asyncio.run(stranger(b"\x05short", 0, end=True)), "a call that ends before its start does too")
+    check(asyncio.run(old_member()), "a member from before gets no connection")
+    check(asyncio.run(crowd()) == 256, "256 connections of one address and no more")
 
     # A head that comes a byte at a time is still read
     slow = socket.create_connection(("127.0.0.1", PORT), timeout=10)
@@ -505,6 +541,134 @@ def test_unread_answers():
 
     flood.close()
     check(closed, "the connection that reads no answers is closed at once")
+
+
+def test_slow_readers():
+    # Hundreds of clients that read nothing hold their answers in the memory every connection of a thread shares: the ones that hold the most go,
+    # someone who asks for a page meanwhile always gets it
+    head = "".join(f"{name}: {value}\r\n" for name, value in PANEL.items())
+    asked = f"GET /api/site HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() * 900
+    crowd = []
+
+    def flood(_):
+        slow = socket.socket()
+        slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        slow.settimeout(5)
+        slow.connect(("127.0.0.1", PORT))
+        crowd.append(slow)
+
+        try:
+            slow.sendall(asked)
+        except OSError:
+            pass
+
+    answers = []
+
+    with ThreadPoolExecutor(64) as pool:
+        flooding = [pool.submit(flood, index) for index in range(400)]
+
+        while not all(one.done() for one in flooding):
+            answers.append(call("GET", "/api/hello")[0])
+
+    for _ in range(50):
+        answers.append(call("GET", "/api/hello")[0])
+
+    check(answers.count(200) == len(answers) and len(answers) > 50, f"every page came meanwhile, got {len(answers) - answers.count(200)} refusals of {len(answers)}")
+
+    for slow in crowd:
+        slow.close()
+
+
+def test_slow_downloads():
+    # Someone on a bad line gets the whole answer however long its end takes
+    owner = new_account("slow.reader@example.com")
+    game_id = json.loads(create_game(owner, "Slow Reader")[2])["game"]["id"]
+    content = os.urandom(3000000)
+    request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/storage/upload?gameId={game_id}&name=slow.bin", data=content, method="POST",
+                                     headers={**PANEL, "Cookie": owner, "Content-Type": "application/octet-stream"})
+
+    with urllib.request.urlopen(request, timeout=20) as reply:
+        status, text = reply.status, reply.read().decode()
+
+    check(status in (200, 201), f"a file to read slowly, got {status} {text}")
+    file = json.loads(text)["file"]["id"]
+
+    def open_download():
+        slow = socket.socket()
+        slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        slow.settimeout(20)
+        slow.connect(("127.0.0.1", PORT))
+        head = "".join(f"{name}: {value}\r\n" for name, value in PANEL.items())
+        slow.sendall(f"GET /api/storage/file?id={file} HTTP/1.1\r\nHost: x\r\n{head}Cookie: {owner}\r\nConnection: close\r\n\r\n".encode())
+        return slow
+
+    slow = open_download()
+    got = b""
+    started = time.time()
+
+    # Faster at first, then the last megabyte in thirty five seconds: longer than the server waits for bytes that nobody takes
+    while True:
+        piece = slow.recv(16384)
+
+        if not piece:
+            break
+
+        got += piece
+
+        if len(got) > 2000000:
+            time.sleep(0.55)
+
+    took = time.time() - started
+    check(got.partition(b"\r\n\r\n")[2] == content and took > 32, f"a slow reader gets all of it, got {len(got)} bytes in {took:.0f} s")
+
+
+def test_quiet_sockets():
+    # A WebSocket that says nothing is asked with a ping, one that answers stays open and one that doesn't closes; the last bytes of a connection
+    # that nobody reads don't hold it for ever either
+    node, url = start_node(0, ANSEKAI_SOCKET_QUIET="15")
+    port = int(url.rsplit(":", 1)[1])
+    owner = new_account("quiet.owner@example.com")
+    game_id = json.loads(create_game(owner, "Quiet Game")[2])["game"]["id"]
+    key = game_detail(owner, game_id)["apiKey"]
+    # The node isn't in a network, the game is written into its database by hand
+    user = main_sql(f"SELECT owner_id FROM games WHERE id = '{game_id}'")
+    node_sql("UPDATE site_settings SET setup_done = true")
+    node_sql(f"INSERT INTO users (id, email, display_name) VALUES ('{user}', 'quiet.owner@example.com', 'Quiet')")
+    node_sql(f"INSERT INTO games (id, owner_id, name, api_key) VALUES ('{game_id}', '{user}', 'Quiet Game', '{key}')")
+    stop_node(node)
+    node, url = start_node_again(node, 0)
+
+    try:
+        lively = Socket(key, port=port, module="realtime")
+        silent = Socket(key, port=port, module="realtime")
+        check(lively.status == 101 and silent.status == 101, f"both open, got {lively.head} {silent.head}")
+        lively.socket.settimeout(12)
+        ending = time.time() + 27
+        pings = 0
+
+        while time.time() < ending:
+            opcode, payload = lively.read_frame()
+
+            if opcode == 9:
+                pings += 1
+                lively.socket.sendall(lively.frame(10, payload))
+
+        check(pings >= 3, f"a socket that says nothing is asked again and again, got {pings} pings")
+        check(lively.call("realtime.get", {"path": "nothing"})["status"] in (200, 404), "the one that answered is still open")
+        silent.socket.settimeout(5)
+        closed = False
+
+        try:
+            while not closed:
+                closed = silent.socket.recv(4096) == b""
+        except ConnectionResetError:
+            closed = True
+        except TimeoutError:
+            pass
+
+        check(closed, "the one that didn't is closed")
+    finally:
+        stop_node(node)
 
 
 def test_code_race():

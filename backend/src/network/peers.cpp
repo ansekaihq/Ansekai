@@ -62,6 +62,7 @@ constexpr unsigned kServerThreads = 8;
 constexpr std::chrono::seconds kHelloLife(5);              // A member says hello at once, a connection that doesn't is closed
 constexpr std::size_t kMaxStrangers = 256;                 // Connections that haven't said hello yet, more are closed as they come
 constexpr std::size_t kServerQueue = 4096;
+constexpr unsigned kThreadsOfMember = 6; // Slow calls of one member leave the others some
 
 namespace
 {
@@ -738,6 +739,25 @@ namespace
         return link;
     }
 
+    // What a member signs over QUIC: who it is and the secret of the connection
+    std::string signed_quic(std::string_view network, std::string_view name, std::string_view secret)
+    {
+        return "peer-quic\n" + std::string(network) + "\n" + std::string(name) + "\n" + ansekai::auth::sha256_hex(std::string(secret));
+    }
+
+    std::string quic_hello(std::string_view secret)
+    {
+        auto settings = ansekai::site::settings();
+
+        if (settings->member_private.empty() || settings->node_name.empty() || settings->node_name.size() > 255)
+        {
+            return "";
+        }
+
+        return std::string(1, static_cast<char>(settings->node_name.size())) + settings->node_name +
+               ansekai::auth::sign(settings->member_private, signed_quic(settings->network_id, settings->node_name, secret));
+    }
+
     std::shared_ptr<ansekai::network::quic::Client> quic_link(const std::string &member, const std::string &host, uint16_t port)
     {
         Links &all = links();
@@ -754,7 +774,7 @@ namespace
         }
 
         // The certificate is checked like HTTPS checks it, a member over plain HTTP on a machine of a developer has none
-        auto client = std::make_shared<ansekai::network::quic::Client>(host, port, ansekai::network::url_of(member).starts_with("https://"));
+        auto client = std::make_shared<ansekai::network::quic::Client>(host, port, ansekai::network::url_of(member).starts_with("https://"), quic_hello);
 
         all.quic[member] = client;
 
@@ -780,6 +800,7 @@ namespace
 
         tsunagi::net::tcp::Stream stream;
         std::string ip;
+        std::string member;
         std::string pending;
         Clock::time_point opened = Clock::now();
         bool ready = false;
@@ -797,7 +818,7 @@ namespace
 
         tsunagi::Loop &loop;
         const ansekai::http::Router &router;
-        ansekai::core::ThreadPool pool{kServerThreads, kServerQueue};
+        ansekai::core::ThreadPool pool{kServerThreads, {.queue = kServerQueue, .lane = kServerQueue / 4, .group = 0, .running = kThreadsOfMember}};
         std::unordered_map<uint64_t, Incoming> connections;
         uint64_t next = 1;
     };
@@ -907,6 +928,7 @@ namespace
             connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
         }
         connection.pending.erase(0, size);
+        connection.member = name;
         connection.ready = true;
 
         auto buffer = server.loop.allocate(welcome.size());
@@ -958,12 +980,12 @@ namespace
             }
 
             // The route may use the database, the answer comes back to the loop
-            bool accepted = server.pool.submit([&server, id, call, request = plain->substr(offset), ip = connection.ip]
+            bool accepted = server.pool.submit(connection.member, [&server, id, call, request = plain->substr(offset), ip = connection.ip]
             {
                 std::string answer;
 
                 put_u32(answer, call);
-                answer += encode_answer(run_request(server.router, request, ip));
+                answer += ansekai::network::peers::answer_request(server.router, request, ip);
 
                 server.loop.post([&server, id, answer = std::move(answer)] { send_frame(server, id, answer); });
             });
@@ -991,7 +1013,10 @@ namespace
  */
 std::string ansekai::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
 {
-    return encode_answer(run_request(router, request, peer));
+    std::string answer = encode_answer(run_request(router, request, peer));
+
+    // The other side takes no more than this, a bigger frame would end the connection and every call on it. The number of the call and the tag go along
+    return answer.size() + 64 <= kMaxFrame ? answer : encode_answer(http::error_response(507, "answer_too_large"));
 }
 
 std::string ansekai::network::peers::busy_answer()
@@ -1004,7 +1029,14 @@ std::string ansekai::network::peers::busy_answer()
  */
 void ansekai::network::peers::serve_quic(const std::string &address, uint16_t port, const std::string &certificate, const std::string &key, const http::Router &router)
 {
-    ansekai::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router});
+    auto member = [](std::string_view name, std::string_view signature, std::string_view secret)
+    {
+        std::string key = known_key(std::string(name));
+
+        return !key.empty() && ansekai::auth::verify_signature(key, signed_quic(ansekai::site::settings()->network_id, name, secret), signature);
+    };
+
+    ansekai::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router, .member = member});
 
     std::cout << "members call on quic " << address << ":" << port << std::endl;
     server.run();
