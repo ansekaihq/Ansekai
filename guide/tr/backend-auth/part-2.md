@@ -30,7 +30,7 @@ POST /api/auth/register/code ->register_code: check_code(ticket, code)
 Giriş:
 
 ```
-POST /api/auth/login  -> rate limit -> verify_login(email,password)
+POST /api/auth/login  -> take a try -> verify_login(email,password) -> right: give it back
    admin (or account without email):  second factor needed? -> 200 {secondFactor:{ticket}}
                                                        else -> signed_in (200)
    normal user: send_code(kSignIn) -> 202 {code:{ticket,email}}
@@ -59,16 +59,14 @@ Dosya şöyle başlar: using ifadeleri, sabitler, sonra özel yardımcıları ve
 - `kDevicesKept` 10: bir hesabın kaç tarayıcıyı hatırladığı.
 - `kStateSeconds` 10 dakika: Google state çerezinin ömrü.
 - `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxNameSize` 80, `kMaxAvatarSize` 256 KiB, `kStateSize` 32 (state için rastgele bayt sayısı).
-- `kLoginWindow` 15 dakika, `kLoginsFromOne` 10, `kLoginsFromAll` 50: giriş sınırlayıcısı (bkz. `too_many_logins`).
+- `kLoginWindow` 15 dakika, `kLoginsFromOne` 10, `kLoginsFromAll` 50, `kLoginsFew` 3: bir hesabın yanlış şifreleri (bkz. `guesses`).
+- `kSignUps` 30 ve `kSignUpsOfLine` 100: bir adresin ve bütün bir IPv6 hattının bir saatteki kayıtları (bkz. `too_many_sign_ups`).
 
 #### `cookie_header(config, name, value, max_age)`
 Bir `Set-Cookie` değeri üretir: `Path=/; HttpOnly; SameSite=Lax; Max-Age=...`, ayrıca `config.secure_cookies` açıksa `Secure`. Max-Age 0 çerezi siler. `logout`, `google_start`, `google_callback`, `signed_in` tarafından kullanılır.
 
 #### `remember_device(config, user_id)`
-Yeni bir rastgele token üretir, özetini hesap için `login_devices` tablosuna yazar, 180 günden eski olan veya en yeni 10'un dışında kalan cihazları siler ve cihaz çerezi için bir `Set-Cookie` metni döndürür (`Path=/api/auth`, `HttpOnly`, `SameSite=Strict`, 180 gün). Neden: daha önce giriş yapmış bir tarayıcı daha yumuşak bir hız sınırı (rate limit) alır (yabancılar hesabın sahibini dışarıda bırakamaz). Yan etki: iki veritabanı yazması. Çağıranlar: `signed_in`, `google_callback`.
-
-#### `known_device(request, name)`
-Cihaz çerezi, e-postası VEYA kullanıcı adı `name` olan hesabın bir `login_devices` satırıyla eşleşirse ve satır 180 günden yeniyse true döner. Çerez veya isim boşsa false. Çağıran: `login`. Çerezi yalnızca sunucu okur (`HttpOnly`'dir ve sadece `/api/auth` yoluna gönderilir).
+Yeni bir rastgele token üretir, özetini hesap için `login_devices` tablosuna yazar, 180 günden eski olan veya en yeni 10'un dışında kalan cihazları siler ve cihaz çerezi için bir `Set-Cookie` metni döndürür (`Path=/api/auth`, `HttpOnly`, `SameSite=Strict`, 180 gün). Neden: daha önce giriş yapmış bir tarayıcının yanlış şifreleri yabancılarınkinden ayrı sayılır (bkz. `known_device`). Yan etki: iki veritabanı yazması. Çağıranlar: `signed_in`, `google_callback`.
 
 #### `banned(user)`
 `{error:"account_banned", until: <tarih veya null>}` içeren 403 cevabını üretir. Çağıranlar: `login`, `login_code`, `reset_password`.
@@ -88,8 +86,11 @@ JSON'dan bir metin alanı okur; alan yoksa veya metin değilse `""` verir. Yanl�
 #### `code_failed(check)`
 Yanlış kod 401 `wrong_code` verir; başka her durum (süresi dolmuş, tükenmiş) 410 `code_expired` verir.
 
+#### `too_many_sign_ups(request)`
+Kayıtları statik bir `Limiter` ile sayar: bir adresten saatte 30 (bir sınıf tek adresi paylaşır), bir IPv6 hattından (`limits::line_of`, bir /48) saatte 100. Sınır aşılırsa `retryAfter` ve bir `Retry-After` başlığıyla 429 `too_many_codes` cevaplar; boş sonuç devam et demektir. Bu makineden gelen istek (`site::is_local`) sayılmaz, o panelin kendisidir. Çağıran: `register_user`.
+
 #### `register_user(config, request)` — POST /api/auth/register
-Kaydın 1. adımı. Şu durumlarda reddeder: config'te giriş kapalıysa (`login_disabled`) veya site ayarlarında kayıt kapalıysa (`signup_disabled`), gövde bir JSON nesnesi değilse (`invalid_request`), `normalize_email` sonrası e-posta boşsa (`invalid_email`), şifre 8..128 bayt değilse (`invalid_password`), görünen isim 80'den uzunsa (`invalid_name`) veya şartlar kutusu işaretli değilse (`terms_required`, `site::accepted_terms` üzerinden). İsim yoksa e-postanın `@` öncesi kısmı kullanılır. Sonra e-postanın alınmış olup olmadığına bakar ve şifreyi HER ZAMAN özetler (böylece süre hiçbir şey ele vermez). Alınmışsa `send_taken` sahibine "zaten bir hesabın var" postası yollar; boşsa `send_code(kSignUp, {email,"",name,hash})` bekleyen veriyi saklar ve bir kod postalar. İkisi de aynı şekilde 202 cevabı verir, böylece hangi e-postaların hesabı olduğunu kimse öğrenemez. Henüz hesap oluşturulmaz. Çok fazla kod isteği 429 `too_many_codes` verir.
+Kaydın 1. adımı. Şu durumlarda reddeder: config'te giriş kapalıysa (`login_disabled`) veya site ayarlarında kayıt kapalıysa (`signup_disabled`), gövde bir JSON nesnesi değilse (`invalid_request`), `normalize_email` sonrası e-posta boşsa (`invalid_email`), şifre 8..128 bayt değilse (`invalid_password`), görünen isim 80'den uzunsa (`invalid_name`) veya şartlar kutusu işaretli değilse (`terms_required`, `site::accepted_terms` üzerinden). İsim yoksa e-postanın `@` öncesi kısmı kullanılır. Ardından `too_many_sign_ups` isteği 429 `too_many_codes` ile reddedebilir. Sonra e-postanın alınmış olup olmadığına bakar ve şifreyi HER ZAMAN özetler (böylece süre hiçbir şey ele vermez). Alınmışsa `send_taken` sahibine "zaten bir hesabın var" postası yollar; boşsa `send_code(kSignUp, {email,"",name,hash})` bekleyen veriyi saklar ve bir kod postalar. İkisi de aynı şekilde 202 cevabı verir, böylece hangi e-postaların hesabı olduğunu kimse öğrenemez. Henüz hesap oluşturulmaz.
 
 #### `register_code(config, request)` — POST /api/auth/register/code
 2. adım. Aynı anahtar (switch) kontrolleri, sonra `check_code(kSignUp, ticket, code)`. Site ayarlarında ön kayıt (pre-registration) açıksa şartların kabulünü kaydeder ve veriyi `site::pre_register` fonksiyonuna verir (admin hesapları elle içeri alır). Değilse `create_user_hashed` çalışır; null dönerse e-posta bu arada alınmış demektir (409 `email_taken`). Başarılı olursa kabulü kaydeder, hoş geldin postasını yollar ve `signed_in(config, user, 201)` döndürür.
@@ -115,29 +116,38 @@ Avatar sütunlarını NULL yapar.
 #### `avatar(request)` — GET /api/account/avatar
 Yalnızca giriş yapmış hesabın resmini döndürür (yoksa 404 `not_found`). `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` ve `Content-Security-Policy: default-src 'none'` ayarlar; böylece dosya asla bir sayfa olarak çalışamaz.
 
-#### `too_many_logins` (bildirim, tanım sonra gelir)
-`password_of` fonksiyonunun komşuları ve `check_password` buna ihtiyaç duyduğu için varsayılan `known = false` ile erken bildirilir. Aşağıdaki tanıma bakın.
+#### `too_many_logins` ve `right_login` (bildirimler, tanımlar sonra gelir)
+`change_email` ve komşuları dosyada bunlardan önce geldiği için erken bildirilirler. Aşağıdaki tanımlara bakın.
 
 #### `password_of(database, user_id)`
 Hesabın `password_hash` değerini döndürür; satır yoksa veya özet NULL ise hiçbir şey döndürmez. Bir veritabanı değeri `std::optional<std::string>`'dir (`db::Value`), bu yüzden NULL bir sütun boş bir optional olarak çıkar. Yalnızca Google ile açılmış bir hesabın özeti NULL'dur, bu yüzden "şifresiz" sayılır. Sorgu `id::text` değerini kimlik metniyle karşılaştırır. Çağıranlar: `change_email`, `change_email_code`, `me`, `check_password`.
 
 #### `change_email(request)` — POST /api/account/email
-Bir e-posta değişikliğini başlatır. Oturum gerekir. Yeni e-posta normalize edilir (boşsa 400 `invalid_email`). Hesabın şifresi varsa `check_password` geçmelidir (şifre sahibin kendisi olduğunu kanıtlar; çalınmış bir oturum tek başına yetmez). Şifresi yoksa ve hiç e-postası da yoksa (admin) 409 `password_required`. Sonra, kayıttaki gibi, alınmış bir e-posta boş biri gibi cevaplanır (`send_taken` ile `send_code(kEmail, {newEmail, userId})`). Şifresiz (Google) bir hesap ayrıca mevcut adresine ikinci bir kod alır ve cevap iki bileti de içerir (`code` ve `current`). Sınırlarda 429 `too_many_codes`.
+Bir e-posta değişikliğini başlatır. Oturum gerekir. Yeni e-posta normalize edilir (boşsa 400 `invalid_email`). Hesabın şifresi varsa `check_password` geçmelidir (şifre sahibin kendisi olduğunu kanıtlar; çalınmış bir oturum tek başına yetmez). Şifresi yoksa ve hiç e-postası da yoksa (admin) 409 `password_required`. Sonra, kayıttaki gibi, alınmış bir e-posta boş biri gibi cevaplanır (`send_taken` ile `send_code(kEmail, {newEmail, userId})`). Şifresiz (Google) bir hesap ayrıca mevcut adresine ikinci bir kod alır ve cevap iki bileti de içerir (`code` ve `current`).
 
 #### `change_email_code(request)` — POST /api/account/email/code
 Değişikliği bitirir. Şifresiz ve e-postası olan bir hesap için önce `currentTicket` ve `currentCode` kontrol edilir (böylece yeni kod boşa harcanmaz); her iki bilet de bu hesaba ait olmalıdır. Mevcut bilet veya kod eksikse 400 `current_code_required`; mevcut bilet ayrıca bu hesabın kimliğini ve mevcut e-postasını taşımalıdır, yoksa 410 `code_expired`. Sonra yeni kod kontrol edilir ve bu hesaba ait olmalıdır. Sonra tek bir try bloğunda: `users.email` güncellenir ve `account_revision` artırılır, tüm `login_devices` silinir, mevcut oturum dışındaki tüm oturumlar silinir. Benzersizlik (unique) ihlali 409 `email_taken` verir; diğer veritabanı hataları yeniden fırlatılır. Ardından: `homes::push_user` (home'lara değişikliği bildirir), `oauth::end_all` (OAuth token'larını bitirir) ve ESKİ adrese "e-posta değişti" postası. `{email}` döndürür.
 
-#### `too_many_logins(request, name, known)` — sınırlayıcı
-Giriş denemelerini küçük harfe çevrilmiş hesap adına göre sayar. Statik bir `Limiter` ve iki politika vardır: normal = aynı adresten pencere başına 10 VE tüm adreslerden 50 (pencere 15 dakika, bekleme de 15 dakika); `own` (tanınan tarayıcılar için) = yalnızca adres başına 10 kuralı. Makinenin kendisinden gelen istekler (`site::is_local`) hiçbir zaman sınırlanmaz. Var olmayan hesaplar var olanlarla aynı şekilde sayılır, bu yüzden bekleme hiçbir şey sızdırmaz. İzin verilirse boş bir optional döner, aksi halde `retryAfter` ve bir `Retry-After` başlığıyla 429 `too_many_logins` döner. Çağıranlar: `login`, `check_password` (`"password:"+userId` anahtarıyla).
+#### `lowered(text)`
+Metnin küçük harfli hali; `Ada@x.com` ile `ada@x.com` tek hesap olarak sayılır.
+
+#### `guesses()` ve `guesses_of(name, known)`
+`guesses()` panelin tek `limits::Guesses` nesnesidir: bir hesabın yanlış şifreleri, bir adresten 15 dakikada 10, sonra 15 dakika bekleme; hesap her yerden toplam 50 yanlış aldığında her adresin 3 denemesi olur. `guesses_of` hesabın hangi anahtarla sayıldığını verir: `"login:" + name`, hesaba daha önce giriş yapmış bir tarayıcı için `"device:" + name`; ikisi ayrı sayılır.
+
+#### `too_many_logins(request, name, known, taken)` — sınırlayıcı
+Şifre kontrol edilmeden önce `Guesses::take` ile bir deneme alır ve onu `taken` içinde bırakır. Her istek sayılır, bu makineden gelen de. Var olmayan bir hesap var olanla aynı şekilde sayılır, bu yüzden bekleme hiçbir şey sızdırmaz. İzin verilirse boş bir optional döner, aksi halde `retryAfter` ve bir `Retry-After` başlığıyla 429 `too_many_logins` döner. Çağıranlar: `login`, `check_password` (`"password:"+userId` anahtarıyla).
+
+#### `right_login(request, name, known, taken)`
+Şifre doğruydu: denemeyi `Guesses::give_back` ile geri verir, yani yalnızca yanlış şifreler sayılır. Çağıranlar: `login`, `check_password`.
 
 #### `login(config, request)` — POST /api/auth/login
-`email` alanı bir e-posta veya adminin adını tutar (`@` yok, bu yüzden normalize edilmez). 128 baytı aşan şifre hemen 401 verir (özetleme yapılmaz). Sonra hız sınırı, sonra `verify_login`. Başarısız olursa `site::pre_registration_state` sorulur; böylece onay bekleyen biri "yanlış şifre" yerine `pre_registration_<state>` (403) görür; değilse 401 `invalid_credentials`. Yasaklı hesap `banned()` alır. Giriş kapalıysa (config veya site ayarı) ve kullanıcı admin değilse 403 `login_disabled`. Admin veya e-postasız hesap için: `second_factor::required` doğruysa `{secondFactor:{ticket}}` (200) cevaplanır, değilse hemen giriş yapılır. Diğerleri için: bir kod postalanır (`kSignIn`) ve 202 cevaplanır.
+`email` alanı bir e-posta veya adminin adını tutar (`@` yok, bu yüzden normalize edilmez). 128 baytı aşan şifre hemen 401 verir (özetleme yapılmaz). Sonra `known_device` ve `too_many_logins`, sonra `verify_login`. Doğru şifre `right_login`'den geçer. Başarısız olursa `site::pre_registration_state` sorulur; böylece onay bekleyen biri "yanlış şifre" yerine `pre_registration_<state>` (403) görür; değilse 401 `invalid_credentials`. Yasaklı hesap `banned()` alır. Giriş kapalıysa (config veya site ayarı) ve kullanıcı admin değilse 403 `login_disabled`. Admin veya e-postasız hesap için: `second_factor::required` doğruysa `{secondFactor:{ticket}}` (200) cevaplanır, değilse hemen giriş yapılır. Diğerleri için: bir kod postalanır (`kSignIn`) ve 202 cevaplanır.
 
 #### `login_code(config, request)` — POST /api/auth/login/code
 Postalanan kodu kontrol eder, kullanıcıyı yükler (yoksa 410 `code_expired`), yasak ve kapalı giriş kontrollerini tekrar yapar (kod yoldayken değişmiş olabilirler), `tell_sign_in` gönderir ve `signed_in` çalışır.
 
 #### `forgot(config, request)` — POST /api/auth/forgot
-Girişin açık olması gerekir. E-postayı arar; hesap varsa `send_code(kReset, ...)` çalışır. Aksi halde (veya kod gönderilemezse) `fake_ticket()` ile cevap verir. Her zaman aynı cevabı verir, böylece hangi e-postaların var olduğunu kimse öğrenemez. (Gönderim sınırı hatası da bilerek başarı gibi görünür.)
+Girişin açık olması gerekir. E-postayı arar; hesap varsa `send_code(kReset, ...)` çalışır. Aksi halde `fake_ticket()` ile cevap verir. Her zaman aynı cevabı verir, böylece hangi e-postaların var olduğunu kimse öğrenemez. Yeterince posta almış bir e-posta yeni posta olmadan bir bilet alır; bilet en yeni postanın koduyla açılır.
 
 #### `reset_password(config, request)` — POST /api/auth/reset
 Önce şifre uzunluğunu kontrol eder (böylece kötü bir şifre kodu tüketmez), sonra kodu. Sonra: yeni şifre özeti, hesabın tüm oturumları ve cihazları silinir, `oauth::end_all`, "şifre değişti" postası. Sonra kullanıcıyı yeniden yükler ve aynı yasak / kapalı kontrollerini uygular; hesabın ikinci adımı varsa giriş yapmak yerine `{secondFactor:{ticket}}` ile cevap verir (gelen kutusu e-postayı kanıtlar, uygulamayı değil). Yoksa `signed_in`.
@@ -158,7 +168,10 @@ Her hata `/login?error=<code>` adresine yönlendirir ve state çerezini temizler
 Veritabanında bir oturum oluşturur ve `{user}` ile iki çerez içeren bir cevap döndürür: oturum ve cihaz. Kayıt, giriş, sıfırlama ve ikinci adım tarafından kullanılır.
 
 #### `ansekai::auth::check_password(request, user_id, typed)` (public)
-Hassas bir adım şifreyi yeniden istediğinde kullanılır. Sorun yoksa veya hesabın şifresi yoksa boş döner. Boş yazılmış şifre 400 `password_required` verir; sınırlayıcı tahmini sayar; çok uzun veya yanlış olan 401 `wrong_password` verir. Çağıranlar (grep): `change_email` ve `second_factor::admin_start`. Başlıkta bildirilmiştir, böylece diğer modüller kullanabilir, ama henüz hiçbiri kullanmıyor.
+Hassas bir adım şifreyi yeniden istediğinde kullanılır. Sorun yoksa veya hesabın şifresi yoksa boş döner. Boş yazılmış şifre 400 `password_required` verir; sınırlayıcı bir deneme alır (doğru şifre onu geri verir); çok uzun veya yanlış olan 401 `wrong_password` verir. Çağıranlar (grep): `change_email` ve `second_factor::admin_start`. Başlıkta bildirilmiştir, böylece diğer modüller kullanabilir, ama henüz hiçbiri kullanmıyor.
+
+#### `ansekai::auth::known_device(request, name)` (public)
+Cihaz çerezi, e-postası, kullanıcı adı ya da kimliği `name` olan hesabın bir `login_devices` satırıyla eşleşirse ve satır 180 günden yeniyse true döner. Çerez veya isim boşsa false. Çağıranlar: `login`, `second_factor::login_second`. Çerezi yalnızca sunucu okur (`HttpOnly`'dir) ve yalnızca `/api/auth` altındaki yollar alır.
 
 #### `ansekai::auth::is_json(request)` (public)
 `Content-Type` `application/json` ile başlıyorsa true. Başka bir siteden gelen tarayıcı formu bunu CORS ön isteği (preflight) olmadan gönderemez, bu yüzden bir CSRF koruması olarak işe yarar. Hemen her POST işleyicisi tarafından kullanılır.
@@ -177,7 +190,7 @@ Kimin istek yaptığını söyleyen tek fonksiyon. Bir node üzerinde (`site::se
 RFC 6238 TOTP'yi (6 hane, 30 saniyelik adım, OpenSSL `EVP_Q_mac` üzerinden HMAC-SHA1) ve 10 kurtarma kodunu uygular. Yalnızca admin tarafı bunu açabilir. Şifreyle girişte (`login`) ikinci adım yalnızca admin veya e-postasız hesap için istenir; `reset_password` ve `google_callback` bunu `totp_secret` değeri olan her hesap için ister. Kullanılan veritabanı sütunları: `users.totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`; tablolar `second_factor_tickets` ve `recovery_codes`. `totp_secret` ve `totp_pending` AES-256-GCM ile kilitli tutulur (`site::secrets`, değerler `enc1:` ile başlar).
 
 #### Sabitler
-`kStepSeconds` 30; `kTicketMinutes` 5 (bilet ömrü); `kTicketTries` 5 (bilet başına deneme); `kMaxFails` 10 ve `kFailWindowMinutes` 15 (hesap beklemeye geçmeden önceki yanlış kod sayısı); `kRecoveryCodes` 10; `kSessionCookie` (routes.cpp'dekinin kopyası, diğerleri kapatılırken mevcut oturumu korumak için gerekir); `kBase32` RFC 4648 alfabesi.
+`kStepSeconds` 30; `kTicketMinutes` 5 (bilet ömrü); `kTicketTries` 5 (bilet başına deneme); `kMaxFails` 10 ve `kFailWindowMinutes` 15 (hesap beklemeye geçmeden önceki yanlış kod sayısı); `kRecoveryCodes` 10; `kRecoveryBytes` 8 (bir kurtarma kodunun rastgele baytları, 16 karakter); `kOldRecoverySize` 10 (eski sürümlerin verdiği kodların uzunluğu, kullanılana ya da yenilenene kadar çalışırlar); `kSessionCookie` (routes.cpp'dekinin kopyası, diğerleri kapatılırken mevcut oturumu korumak için gerekir); `kBase32` RFC 4648 alfabesi.
 
 #### `enum class Check { Right, Wrong, Locked }`
 Bir kodu kontrol etmenin sonucu.
@@ -195,19 +208,34 @@ base32'ye kodlar / base32'den çözer (dolgu yok). Çözme, alfabede olmayan kar
 Unix saniyesi bölü 30.
 
 #### `cleaned(code)`
-Yalnızca harf ve rakamları tutar, küçük harfe çevirir; böylece "123 456", "ABCDE-12345" çalışır.
+Yalnızca harf ve rakamları tutar, küçük harfe çevirir; böylece "123 456", "ABCD-EF12-3456-7890" çalışır.
 
 #### `right_step(secret, code, last_step)`
-now-1, now, now+1 adımlarını dener (saat kayması) ve yalnızca `last_step` değerinden büyük bir adımı kabul eder (böylece bir kod bir kez çalışır). `same_text` ile karşılaştırır (sabit zamanlı, `crypto.hpp` içinden). Adımı veya hiçbir şeyi döndürür.
+now-1, now, now+1 adımlarını dener (saat kayması) ve yalnızca `last_step` değerinden büyük bir adımı kabul eder (böylece bir kod bir kez çalışır). `same_text` ile karşılaştırır (sabit zamanlı, `crypto.hpp` içinden). Boş bir sırrın (açılamayan) kodu yoktur. Adımı veya hiçbir şeyi döndürür.
 
-#### `count_fail(database, user_id)`
-Tek bir SQL güncellemesi: 15 dakikalık pencere içinde `second_factor_fails` değerini artırır veya sayımı 1'den yeniden başlatır. Sayım tam 10'a ulaştığında bir admin uyarısı yollar (`site::alerts::tell`): biri şifreyi biliyor.
+#### `enum class Who { Stranger, Admin }`
+Kodu kimin yazdığı: yalnızca şifreyi göstermiş biri ya da daha önce giriş yapmış (`known_device`) veya şu anda girişli bir tarayıcıdaki admin. İkisi ayrı sayılır, böylece şifreyi bilen biri admini bekletemez.
 
-#### `check(database, user_id, typed, secret_column = "totp_secret")`
-Sırrı (sütun adı güvenilir bir sabittir, "totp_secret" veya "totp_pending"), son adımı ve kilit bayrağını yükler. Sır yoksa Wrong verir; pencerede 10 veya daha fazla hata varsa Locked verir. 6 karakterlik bir kod TOTP olarak denenir: sır `site::secrets::open` ile açılır ve `right_step`'e verilir; son adım koşullu bir `UPDATE ... WHERE totp_last_step < $2` ile ilerletilir, böylece aynı kodla iki paralel istek ikisi de kazanamaz. 10 karakterlik bir kod kurtarma kodudur (yalnızca gerçek sır sütunu için, bekleyen için değil): özeti `used_at IS NULL` koşuluyla kullanıldı olarak işaretlenir. Başarı hata sayacını sıfırlar. Başka her şey `count_fail` çağırır ve Wrong döndürür.
+#### `admin_guesses()`
+`Who::Admin` için bellekte duran statik bir `limits::Guesses` (15 dakikada 10 yanlış kod).
+
+#### `take_try(database, user_id, who)`
+Kod karşılaştırılmadan önce bir deneme alır, yani aynı anda gönderilen kodların her biri bir deneme harcar. Admin için `admin_guesses`'tan; yabancı için tek bir SQL güncellemesi 15 dakikalık pencere içinde `second_factor_fails` değerini artırır veya sayımı 1'den yeniden başlatır, 10 deneme bittiyse hiçbir satırı değiştirmez. False, deneme kalmadı demektir.
+
+#### `right_try(database, user_id, who)`
+Kod doğruydu: admin denemesini geri alır, yabancı için `second_factor_fails` 0 olur.
+
+#### `tell_wrong(database, user_id)`
+Bir yabancının yanlış kodundan sonra: sayım tam 10 ise bir admin uyarısı yollar (`site::alerts::tell`), biri şifreyi biliyor.
+
+#### `tell_recovery(database, user_id)`
+Bir kurtarma kodu kullanıldıktan sonra: adminin adını ve kaç kod kaldığını söyleyen bir admin uyarısı; kodu kendisi kullanmamış bir admin böylece öğrenir.
+
+#### `check(database, user_id, typed, who, secret_column = "totp_secret")`
+Sırrı (sütun adı güvenilir bir sabittir, "totp_secret" veya "totp_pending") ve son adımı yükler. Sır yoksa Wrong verir; deneme kalmadıysa (`take_try`) doğru kod için bile Locked verir. 6 karakterlik bir kod TOTP olarak denenir: sır `site::secrets::open` ile açılır ve `right_step`'e verilir; son adım koşullu bir `UPDATE ... WHERE totp_last_step < $2` ile ilerletilir, böylece aynı kodla iki paralel istek ikisi de kazanamaz. 16 karakterlik bir kod (ya da eski bir sürümün verdiği 10 karakterlik) kurtarma kodudur (yalnızca gerçek sır sütunu için, bekleyen için değil): özeti `used_at IS NULL` koşuluyla kullanıldı olarak işaretlenir ve `tell_recovery` adminlere haber verir. Başarı `right_try` çağırır. Başka her şey Wrong'dur; kodu bir yabancı yazdıysa `tell_wrong` sayıma bakar.
 
 #### `new_recovery_codes(database, user_id)`
-Eski kodları siler, 10 rastgele 10 karakterlik kod üretir, her birinin yalnızca SHA-256 özetini saklar ve onları `xxxxx-xxxxx` metinleri olarak döndürür (kullanıcının onları gördüğü tek an).
+Eski kodları siler, 10 rastgele 16 karakterlik kod üretir (hex olarak 8 rastgele bayt), her birinin yalnızca SHA-256 özetini saklar ve onları `xxxx-xxxx-xxxx-xxxx` metinleri olarak döndürür (kullanıcının onları gördüğü tek an).
 
 #### `state_of(database, user_id)`
 `{enabled, recoveryLeft}`: `totp_secret` değerinin ayarlı olup olmadığı ve kaç kurtarma kodunun kullanılmadığı.
@@ -219,7 +247,7 @@ Gövdedeki `code` metni, 40 karaktere kesilmiş, veya boş.
 Locked 429 `too_many_tries` verir, diğer durumda 401 `wrong_code`.
 
 #### `login_second(config, request)` — POST /api/auth/login/second
-JSON ve metin bir `ticket` gerekir. Tek bir SQL ifadesi, canlı bir bilet (süresi dolmamış, 5 denemenin altında) için `attempts` değerini artırır ve kullanıcı kimliğini döndürür; satır yoksa 410 `code_expired`. Sonra `check`. Başarılıysa o bileti ve süresi dolmuş tüm biletleri siler, kullanıcıyı yeniden yükler (yoksa veya yasaklıysa 410) ve `signed_in`. Not: yanlış kodla kullanılmış bir bilet, kod kontrol edilmeden önce bile denemeyi sayar.
+JSON ve metin bir `ticket` gerekir. Tek bir SQL ifadesi, canlı bir bilet (süresi dolmamış, 5 denemenin altında) için `attempts` değerini artırır ve kullanıcı kimliğini döndürür; satır yoksa 410 `code_expired`. Sonra `check`; `known_device` tarayıcıyı tanıyorsa `Who::Admin`, tanımıyorsa `Who::Stranger` olarak. Başarılıysa o bileti ve süresi dolmuş tüm biletleri siler, kullanıcıyı yeniden yükler (yoksa veya yasaklıysa 410) ve `signed_in`. Not: yanlış kodla kullanılmış bir bilet, kod kontrol edilmeden önce bile denemeyi sayar.
 
 #### `admin_state(request)` — GET /api/admin/second-factor
 `site::admin_before_second_step(request)` admini verir, yoksa rota 404 cevaplar (admin tarafı gizlidir). `state_of` döndürür. `admin_of` değildir: ikinci adımı olmayan admin kurmak için bu route'lara ulaşabilmelidir, çünkü `admin_of` o admine 404 verir.
@@ -252,11 +280,12 @@ POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`,
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 bayt | şifre uzunluğu |
 | `kMaxNameSize` | 80 | görünen isim uzunluğu |
 | `kMaxAvatarSize` | 256 KiB | avatar yükleme |
-| `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll` | 15 dk, 10, 50 | hesap adı başına giriş sınırı |
+| `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew` | 15 dk, 10, 50, 3 | hesap adı başına yanlış şifre: bir adresten, her yerden ve ondan sonra her adresten |
+| `kSignUps`, `kSignUpsOfLine` | saatte 30, 100 | adres başına ve IPv6 hattı başına kayıt |
 | `kStepSeconds` | 30 | TOTP adımı |
 | `kTicketMinutes`, `kTicketTries` | 5, 5 | ikinci adım bileti |
 | `kMaxFails`, `kFailWindowMinutes` | 10, 15 | yanlış ikinci adım kodları |
-| `kRecoveryCodes` | 10 | kurtarma kodları |
+| `kRecoveryCodes`, `kRecoveryBytes` | 10, 8 | kurtarma kodları, her biri 16 karakter |
 | Config `login_enabled`, `secure_cookies`, `public_url`, `google_client_id` | (config'ten) | anahtarlar ve URL'ler |
 | Site ayarları `sign_in`, `sign_up`, `pre_registration`, `admin_path`, `role`, `node_name` | (site ayarlarından) | çalışma zamanı anahtarları |
 
@@ -265,6 +294,7 @@ POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`,
 - Bir e-postanın hesabı olup olmadığını asla belli etme: kayıt, şifremi unuttum ve e-posta değiştirme, alınmış ve boş adreslere aynı cevabı verir ve şifreyi her iki durumda da özetler. Düzenlerken bunu koru.
 - `request_user` bir sorgu çalıştırır; yalnızca `RouteMode::Blocking` rotalarda kullan.
 - Her POST işleyicisi `is_json` kontrolü yapmalıdır (CSRF koruması). `change_avatar` aynı sebeple `image/` tür kontrolünü kullanır.
+- Deneme, şifre ya da kod kontrol edilmeden önce alınır ve yalnızca doğru olan geri verilir (`right_login`, `right_try`). Şifre kontrol eden yeni bir yer ikisini de yapmalıdır.
 - Şifre sıfırlama ve e-posta değiştirme oturumları, cihazları ve OAuth token'larını bilerek siler; bunu koru.
 - `reset_password` içinde şifre uzunluğu kod tüketilmeden önce kontrol edilir, böylece kötü bir şifre kodu yakmaz.
 - `second_factor.cpp` içinde SQL'e eklenen sütun adı (`secret_column`) güvenilir bir sabit kalmalı, asla kullanıcı metni olmamalıdır.
@@ -277,6 +307,6 @@ POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`,
 
 1. **Yeni bir hesap alanı rotası ekle** (örneğin bir dil ayarı): `routes.cpp` anonim namespace'ine `change_name` fonksiyonunu kopyalayan bir işleyici ekle (is_json, `request_user`, `text_field` ile doğrulama, `UPDATE users`), panel ihtiyaç duyuyorsa alanı `user_json` içine ekle, sonra `auth::add_routes` içinde kaydet. Sütun için bir migration ekle (eski bir migration'ı asla düzenleme).
 2. **Şifre kurallarını değiştir**: `kMinPasswordSize` / `kMaxPasswordSize` değerlerini düzenle; bunlar `register_user`, `login` ve `reset_password` tarafından kullanılır.
-3. **Giriş hız sınırını değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll` değerlerini veya `too_many_logins` içindeki iki `Policy` nesnesini düzenle.
+3. **Giriş hız sınırını değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew` değerlerini düzenle; birlikte nasıl çalıştıkları `limits::Guesses` içindedir.
 4. **Başka bir resim türünü destekle**: `picture_type` içine bir imza kontrolü ekle; `avatar` işleyicisi saklanan mime türü her neyse onu döndürür.
 5. **Normal kullanıcılar için ikinci adımı zorunlu kıl**: `login` içinde `user->is_admin || user->email.empty()` dalı `second_factor::required` fonksiyonunun sorulduğu yerdir; yalnızca admine ait etkinleştirme rotaları `second_factor.cpp` içindedir (`admin_start` ve diğerleri `site::admin_of` kullanır), bu yüzden admin olmayanlar için etkinleştirme rotaları da gerekir.

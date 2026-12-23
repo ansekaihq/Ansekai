@@ -4,7 +4,7 @@ Fonksiyon fonksiyon ayrıntı: [guide/tr/frontend-app-setup/part-1.md](../../../
 
 ## Parçalar
 
-- `page.tsx`: server component. `Logo` ve `<SetupForm/>` çizer. State yok, kontrol yok.
+- `page.tsx`: server component. `Logo`'yu ve `Suspense` içinde, `getSite()` okuyup `<SetupForm needsToken/>` çizen `Setup`'ı çizer. State yok, kontrol yok.
 - `setup-form.tsx`: client component (`"use client"`). Tüm state, tüm ekranlar, tüm `fetch` çağrıları burada.
 - `setup.module.css`: stiller. `page.tsx` ve `setup-form.tsx` ayrıca `../login/login.module.css` dosyasını da kullanır.
 - Klasör dışı: `frontend/src/proxy.ts` (`/setup` sayfasını kim açabilir), `frontend/src/lib/i18n` (metinler), `backend/src/site/site.cpp` (yollar).
@@ -19,7 +19,7 @@ proxy.ts --izin verir--> page.tsx --çizer--> setup-form.tsx --fetch--> backend 
 
 Main:
 ```
-welcome > language > role(+region) > admin > access > [verify] > done
+welcome > language > role(+region, code) > admin > access > [verify] > done
                                       |        |         |
                          checkAdmin() |        | finish()| verify()
                          (sadece yerel)|       v         v
@@ -29,8 +29,8 @@ welcome > language > role(+region) > admin > access > [verify] > done
 ```
 Node:
 ```
-welcome > language > role(+region) > node > done
-                                       | join(): POST /api/setup {role:"node", key, seed, name, language, region}
+welcome > language > role(+region, code) > node > done
+                                       | join(): POST /api/setup {token, role:"node", key, seed, name, language, region}
                                        v  -> members (done ekranında gösterilir)
 ```
 `finish` cevabında `code.ticket` yoksa sihirbaz `verify` adımını atlar ve `done`'a gider.
@@ -46,7 +46,7 @@ Yok. Tarayıcı olay döngüsünde çalışır. `pending`, çift gönderimi enge
 ## Hata ve toparlanma
 
 - Ağ hatası veya JSON olmayan cevap: `body` `null` olur, kullanıcı `words.failed` görür ve tekrar gönderebilir.
-- Bilinen hata kodları (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) kullanıcıyı `admin` adımına döndürür; `invalid_region` `role` adımına döndürür. Diğer kodlar `words.errors[code]` veya `words.failed` gösterir.
+- Bilinen hata kodları (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) kullanıcıyı `admin` adımına döndürür; `invalid_region` ve `wrong_setup_token` `role` adımına döndürür. Diğer kodlar `words.errors[code]` veya `words.failed` gösterir.
 - Ortada yenileme: state kaybolur, sihirbaz baştan başlar. Kurulum bitmişse `proxy.ts` başka yere yönlendirir.
 - Son ekrandaki panoya kopyalama hatası ele alınmaz (`copied` sadece false kalır).
 
@@ -54,6 +54,7 @@ Yok. Tarayıcı olay döngüsünde çalışır. `pending`, çift gönderimi enge
 
 - Bu klasör "sadece bu makine, sadece kurulumdan önce" kuralı için proxy'ye ve backend'e güvenir. Sayfaya ulaşan herkes için sayfa çizilirdi.
 - Tarayıcı kontrolleri (uzunluk, desen, eşleşen parolalar) sadece kolaylıktır; backend tekrar doğrular (bkz. `backend/tests/e2e/website.py`, `test_setup`).
+- `ANSEKAI_SETUP_TOKEN` ayarlıysa backend kurulumu yalnızca bu kodla kabul eder; `/api/site` `setupToken` diyorsa sayfa onu sorar.
 - Admin yolu backend'den gelir ve sadece son ekranda gösterilir.
 
 ## Performans sınırları

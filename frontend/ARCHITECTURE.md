@@ -49,7 +49,7 @@ One node process, one event loop. No locks, no workers. Top-level `await app.pre
 
 - Trusts: the socket address; `X-Forwarded-For` only if `ANSEKAI_TRUST_PROXY=true`, the socket is loopback, and then only the last entry.
 - Checks: incoming `x-ansekai-client` and `x-ansekai-frontend` are always overwritten. The backend accepts them only with the right secret and a local socket (`backend/src/http/server.cpp`).
-- Frames: `X-Frame-Options: DENY` and `frame-ancestors 'none'` on every path.
+- Headers on every path: `X-Frame-Options: DENY` and a Content-Security-Policy with `frame-ancestors 'none'`, `base-uri 'self'` and `object-src 'none'`.
 - Admin side: gated by `adminState` in `proxy.ts`; pages such as `[admin]/plan-requests/page.tsx` also call `adminState` themselves.
 - The service runs as user `ansekai-web` with `ProtectSystem=strict` and `/etc/ansekai` hidden except the env file.
 - API, OAuth and MCP are not gated by the proxy; the backend gates them.

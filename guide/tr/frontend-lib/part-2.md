@@ -346,7 +346,7 @@ Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in me
 Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herhangi bir sayfadan önce çalıştırır ve onların başlıklarını okuyamaz. `server-only` import'u yoktur, bu yüzden Next'in sunucu tarafında her yerde çalışabilir.
 
 #### `export type Site`
-`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
+`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` veya `http://127.0.0.1:4000`.

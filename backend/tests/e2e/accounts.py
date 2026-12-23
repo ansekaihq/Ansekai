@@ -142,10 +142,11 @@ def test_codes():
     ticket, code = first("/api/auth/register", {"email": email, "password": password, "displayName": "Kai", "acceptTerms": True}, "sign_up_code")
     check(sql_count(f"SELECT count(*) FROM users WHERE email = '{email}'") == "0", "no account before the code")
     check(sql_count("SELECT count(*) FROM email_codes WHERE code_hash LIKE '%" + code + "%'") == "0", "the code itself isn't kept")
-    wrong = "000000" if code != "000000" else "111111"
+    wrong = "22222222" if code != "22222222" else "33333333"
+    check(re.fullmatch("[2-9A-HJ-NP-Z]{8}", code) is not None, f"eight letters without the ones that look alike, got {code}")
     check(call("POST", "/api/auth/register/code", {"ticket": ticket, "code": wrong})[2] == '{"error":"wrong_code"}', "a wrong code")
     check(call("POST", "/api/auth/login/code", {"ticket": ticket, "code": code})[0] == 410, "a sign up code doesn't sign in")
-    status, headers, text = call("POST", "/api/auth/register/code", {"ticket": ticket, "code": code[:3] + " " + code[3:]})
+    status, headers, text = call("POST", "/api/auth/register/code", {"ticket": ticket, "code": code[:4].lower() + "-" + code[4:]})
     check(status == 201 and json.loads(text)["user"]["displayName"] == "Kai" and session_cookie(headers), f"the code opens the account, got {status} {text}")
     check(call("POST", "/api/auth/register/code", {"ticket": ticket, "code": code})[0] == 410, "a code works once")
     check(mail_to(email, "welcome") is not None, "and the welcome comes after it")
@@ -181,11 +182,29 @@ def test_codes():
     check(call("POST", "/api/auth/login", {"email": email, "password": password})[0] == 401, "the old password is gone")
     check(sign_in({"email": email, "password": "a new password"})[0] == 200, "the new one signs in")
 
-    # An inbox doesn't fill up, five codes in a while and no more
+    # An inbox doesn't fill up, five mails in a while and no more. A stranger who asks for them doesn't close the way of the owner: the next ticket takes
+    # the code of the newest mail, and it works once
     main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
-    check(all(call("POST", "/api/auth/login", {"email": email, "password": "a new password"})[0] == 202 for _ in range(5)), "five codes")
-    check(call("POST", "/api/auth/login", {"email": email, "password": "a new password"})[2] == '{"error":"too_many_codes"}', "the sixth waits")
+    before = len(code_mails(email, "reset_code"))
+    tickets = [json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"] for _ in range(8)]
+    code = new_code(email, "reset_code", before + 4)
+    time.sleep(1)
+    check(len(code_mails(email, "reset_code")) == before + 5, f"five mails for eight tickets, got {len(code_mails(email, 'reset_code')) - before}")
+    check(call("POST", "/api/auth/reset", {"ticket": tickets[7], "code": wrong, "password": "a newer password"})[0] == 401, "a ticket without a mail isn't open")
+    status, headers, _ = call("POST", "/api/auth/reset", {"ticket": tickets[7], "code": code, "password": "a newer password"})
+    check(status == 200 and session_cookie(headers), f"the last ticket takes the code of the newest mail, got {status}")
+    check(call("POST", "/api/auth/reset", {"ticket": tickets[6], "code": code, "password": "a stolen password"})[0] == 401, "the code opens nothing after that")
+    check(call("POST", "/api/auth/login/code", {"ticket": tickets[5], "code": code})[0] == 410, "and never another step")
     main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
+
+    # Codes go out before everything else that waits, and one that ran out not at all
+    main_sql("INSERT INTO mail_outbox (to_address, template, values, next_at) SELECT 'flood' || n || '@example.com', 'welcome', '{\"name\":\"Flood\"}', now() FROM generate_series(1, 300) n")
+    main_sql("INSERT INTO mail_outbox (to_address, template, values, priority, expires_at) VALUES ('late@example.com', 'sign_in_code', '{\"code\":\"AAAA AAAA\",\"minutes\":10}', 0, now() - interval '1 second')")
+    ticket, code = first("/api/auth/login", {"email": email, "password": "a newer password"}, "sign_in_code")
+    waiting = int(main_sql("SELECT count(*) FROM mail_outbox WHERE sent_at IS NULL AND to_address LIKE 'flood%'"))
+    check(waiting > 0, "the code passes the mails that waited longer")
+    check(code_mails("late@example.com", "sign_in_code") == [], "a code that ran out stays here")
+    main_sql("DELETE FROM mail_outbox WHERE to_address LIKE 'flood%' OR to_address = 'late@example.com'")
 
 
 def test_cors():

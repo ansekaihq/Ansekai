@@ -98,4 +98,7 @@ namespace ansekai::wire
 
     // A value in bytes as JSON, null when they are broken
     nlohmann::json to_json(std::string_view bytes);
+
+    // Text as JSON has to be UTF-8, nlohmann throws when it writes anything else: no overlong forms, no surrogates, nothing above U+10FFFF
+    bool utf8(std::string_view text);
 } // namespace ansekai::wire

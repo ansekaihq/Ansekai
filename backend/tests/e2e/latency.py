@@ -25,6 +25,7 @@ TICK_RATE = 128
 
 def delay(on):
     # Ports 4096 to 4223 of the tests wait, PostgreSQL and ScyllaDB stay quick; needs root through sudo
+    check(SLOT == 0, "the delay is of the ports of slot 0 and of the whole machine, this test runs alone")
     run = lambda *command: subprocess.run(["sudo", "-n", "tc", *command], check=False, capture_output=True)
     run("qdisc", "del", "dev", "lo", "root")
 

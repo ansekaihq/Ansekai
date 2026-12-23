@@ -40,13 +40,15 @@ Bu alet çantasıdır. Diğer test dosyaları `from harness import *` yapar. Por
 
 #### Portlar ve sabitler
 
+- `SLOT` (env `E2E_SLOT`, varsayılan 0) ve `SUFFIX` (boş ya da `_1`, `_2` ...): yan yana çalışan koşuların her biri kendi slotunu alır. `PORT`, `4100 + 100 * SLOT`'tur ve takımların diğer bütün portları ondan sayılır; veritabanları, keyspace ve anahtar dosyası bu ekle biter. Bu rehberdeki sayılar slot 0'ındır.
 - `PORT` 4100 main HTTP. `GOOGLE_PORT` 4101 sahte Google. `TLS_PORT` 4102 HTTPS. `TCP_PORT` 4103 ve `UDP_PORT` 4104 link portları. `GOSSIP_PORT` 4105 üyeler arası gossip. `SMTP_PORT` 4106 sahte posta sunucusu. `PEER_PORT` 4107 üyeden üyeye çağrılar (TCP ve QUIC). `PADDLE_PORT` 4108 sahte Paddle (ödemeler gerçek Paddle'a asla ulaşmaz). `DATABASE_PROXY_PORT` 4117 ve `SCYLLA_PROXY_PORT` 4118: sunucu PostgreSQL ve ScyllaDB'ye proxy'ler üzerinden bağlanır, böylece arıza testleri onları bozabilir.
 - `proxies`: çalıştırıcının `"database"` ve `"scylla"` `FaultProxy` nesneleriyle doldurduğu sözlük.
-- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, varsayılan 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, varsayılan `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test`, `WITH_SCYLLA` (env `E2E_NO_SCYLLA` ayarlıysa false).
+- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, varsayılan 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, varsayılan `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` artı `SUFFIX`, `WITH_SCYLLA` (env `E2E_NO_SCYLLA` ayarlıysa false).
 - `BASE` = `http://127.0.0.1:4100`, `SECURE_BASE` = `https://127.0.0.1:4102`, `PUBLIC` = `http://public.test`.
 - `FRONTEND_SECRET` ve `PANEL`: `X-Ansekai-Frontend` ve `X-Ansekai-Client: 127.0.0.1` başlıkları. Sunucu ziyaretçi adresine yalnızca frontend sırrı doğruysa güvenir, bu yüzden her çağrı bunları varsayılan olarak gönderir (test, bu makinenin paneli "gibi" konuşur).
-- `MAIN_NAME` = `BASE`: üyeler, kendilerine ulaşılan adresle tanınır. `DATABASE` = `ansekai_test`. `ADMIN` = localhost'ta postgres kullanıcısı için psql argümanları. `CLIENT_ID` = `test-client`. `google_claims`: bir testin sahte Google'ın ID token'ına koyacağı claim'lerle doldurduğu sözlük.
-- `NODE_DATABASES`: üç veritabanı adı, `ansekai_test_node1..3`, her test node'u için bir tane.
+- `SETUP_TOKEN`: main'in kurulum kodu, `install.sh`'ın yazacağı şey. `SECRET_KEY`: `site_settings` sırlarının kilitlendiği anahtar dosyası (geçici klasörde `ansekai-e2e-secret.key`, `SUFFIX` ile).
+- `MAIN_NAME` = `BASE`: üyeler, kendilerine ulaşılan adresle tanınır. `DATABASE` = `ansekai_test` artı `SUFFIX`. `ADMIN` = localhost'ta postgres kullanıcısı için psql argümanları. `CLIENT_ID` = `test-client`. `google_claims`: bir testin sahte Google'ın ID token'ına koyacağı claim'lerle doldurduğu sözlük.
+- `NODE_DATABASES`: üç veritabanı adı, `ansekai_test_node1..3` (`_node`'dan önce `SUFFIX`), her test node'u için bir tane.
 - `server_environment`: main'in başlatıldığı ortam değişkenlerinin sözlüğü (çalıştırıcı doldurur); main'i yeniden başlatmak veya node başlatmak için tekrar kullanılır.
 - `nodes`: testlerin başlattığı node süreçlerinin listesi, bir test başarısız olursa durdurulabilsinler diye.
 - `running`: `{"test": ""}`, şu an çalışan testin adı. `check` bunu yazdırır.
@@ -105,7 +107,7 @@ Doğrulama (assertion). Yanlışsa: `FAILED in <running test>: <name>` yazdırı
 Bir adres ve tür için saklanan tüm postaları döndürür.
 
 #### `new_code(address, kind, before, seconds=10)`
-O türden `before` sayısından fazla posta olana kadar bekler, sonra en yeni olandan altı haneli kodu (`\d{3} \d{3}`) çeker. Eski kodlar sayılmaz. Hiçbiri gelmezse başarısız olur.
+O türden `before` sayısından fazla posta olana kadar bekler, sonra en yeni olandan kodu (`K7QM 4TXP` gibi dörder karakterlik iki grup) boşluksuz olarak çeker. Eski kodlar sayılmaz. Hiçbiri gelmezse başarısız olur.
 
 #### `with_code(path, body, kind, extra, base)`
 Panelin iki adımlı akışını modeller: birinci adım bir kod postalar ve `code.ticket` ile 202 döndürür; ikinci adım `{ticket, code}` değerini `path + "/code"` yoluna gönderir. İlk cevap kodlu 202 değilse o cevabı olduğu gibi döndürür.
@@ -132,7 +134,7 @@ Ana veritabanında psql çalıştırır, kırpılmış stdout'u döndürür. Ad�
 `nodes` içindeki her süreci sonlandırır ve bekler, listeyi temizler.
 
 #### `start_node(index, wait=True, **values)`
-Başka bir sunucuyu ("node") kendi portlarında başlatır (`PORT + 10*(index+1)`, ayrıca TCP için 3, UDP için 4, gossip için 5, peer için 6), veritabanını silip yeniden oluşturur, depolama, önbellek, güncelleme ve üyeler dosyası için geçici klasör kullanır, `ANSEKAI_TLS_CERT` boştur, `ANSEKAI_UPDATE_EMPTY=2`, ayrıca `values` env ezmeleri olarak eklenir. İkili dosya olarak `sys.argv[1]` kullanır. Süreç nesnesine `files` ve `environment` ekler. `(process, url)` döndürür. `wait=False` ile hâlâ başlarken döner.
+Başka bir sunucuyu ("node") kendi portlarında başlatır (`PORT + 10*(index+1)`, ayrıca TCP için 3, UDP için 4, gossip için 5, peer için 6), veritabanını silip yeniden oluşturur, depolama, önbellek, güncelleme ve üyeler dosyası için geçici klasör kullanır, `ANSEKAI_TLS_CERT` ve `ANSEKAI_SETUP_TOKEN` boştur, `ANSEKAI_UPDATE_EMPTY=2`, ayrıca `values` env ezmeleri olarak eklenir. İkili dosya olarak `sys.argv[1]` kullanır. Süreç nesnesine `files` ve `environment` ekler. `(process, url)` döndürür. `wait=False` ile hâlâ başlarken döner.
 
 #### `forget_member(admin, path, name)`
 Bir test node'unun adını yeniden kullanılabilir yapar: orada home olan oyunları SQL'de silinmiş ve durmuş olarak işaretler, `forget: True` ile `/api/admin/network/remove` çağırır, sonra `/api/admin/network` okur ve yeni ağ `key` değerini döndürür (unutmak anahtarı döndürür). Çağıranlar: `alerts.py`, `latency.py`.
@@ -147,7 +149,7 @@ Sonlandır ve bekle.
 psql `-tAc`; psql başarısız olursa stderr ile `RuntimeError` fırlatır. Cevap `unlocked`'tan geçer.
 
 #### `unlocked(value)`
-`enc1:` ile başlayan değer sunucunun kilitlediği bir `site_settings` sırrıdır: testlerin anahtar dosyasıyla (geçici klasördeki `ansekai-e2e-secret.key`, sunucuların `ANSEKAI_SECRET_KEY_FILE`'ı) AESGCM ile açılır. Bir üyeyi oynayan veya bilet uyduran testler düz anahtara ihtiyaç duyar. Diğer her değer olduğu gibi döner.
+`enc1:` ile başlayan değer sunucunun kilitlediği bir `site_settings` sırrıdır: testlerin anahtar dosyasıyla (`SECRET_KEY`, sunucuların `ANSEKAI_SECRET_KEY_FILE`'ı) AESGCM ile açılır. Bir üyeyi oynayan veya bilet uyduran testler düz anahtara ihtiyaç duyar. Diğer her değer olduğu gibi döner.
 
 #### `node_sql(text)` / `main_sql(text)`
 Sırasıyla ilk node veritabanında / ana veritabanında `sql`.
@@ -257,7 +259,7 @@ ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncul
 #### `test_main_crash(admin, path)`
 Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla eşittir; oyuncu yeni bir odaya katılır ve saymaya devam eder. Main başka bir süreç olduğu için son testtir.
 
-#### Sabit `SILENT_PROXY_PORT` = 4129
+#### Sabit `SILENT_PROXY_PORT` = `PORT + 29`
 Bir oyuncunun main'e ulaştığı port.
 
 #### `test_silent_player(admin, path)`
@@ -269,7 +271,7 @@ Europe'da bir node, orada bir oda, sonra `restart_main()`. Dört saniye sonra (t
 #### `cpu_seconds(pid)`
 `/proc/<pid>/stat` içindeki user+system tick'lerini okur ve `SC_CLK_TCK`'e böler.
 
-#### Sabit `START_PROXY_PORT` = 4138
+#### Sabit `START_PROXY_PORT` = `PORT + 38`
 PostgreSQL geri gelmeden önce başlayan bir sunucunun veritabanı portu.
 
 #### `test_start_waits_for_database()`
@@ -372,6 +374,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 
 | Ad | Değer | Anlamı |
 |---|---|---|
+| `E2E_SLOT` | 0 | harness'ın `SLOT`'u: aşağıdaki her port slot başına 100 artar, veritabanları, keyspace ve anahtar dosyası numarasını alır |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, sahte Google, HTTPS, TCP, UDP, gossip, sahte SMTP, peer |
 | `PADDLE_PORT` | 4108 | sahte Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | PostgreSQL ve ScyllaDB için arıza proxy'leri |

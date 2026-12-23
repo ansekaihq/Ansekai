@@ -61,7 +61,7 @@ None in this module. It runs in the Next.js server (async) and in the browser. T
 - `/connect` is `robots: { index: false }`, needs a logged-in user, and passes the user's cookie to the backend.
 - `getOAuthRequest` checks the id shape (`/^[0-9a-f-]{36}$/`) before calling the backend.
 - The form can only show scopes listed in `groups`; the real decision is by the backend (unclear: backend code is outside this module). Scopes in `changing` are labeled as able to change a game. The form warns that the app is not verified (`words.unverified`).
-- The redirect after approve comes from the backend response; the form follows it as given.
+- The redirect after approve or deny comes from the backend response, which checked it; the form follows it only when its scheme leaves the page (`leavesThePage`: no `javascript:`, `data:` and similar).
 - Sitemap URLs go through `escape()`. The sitemap part name is checked against `sitemapParts`.
 - `llms.txt` holds no secrets.
 

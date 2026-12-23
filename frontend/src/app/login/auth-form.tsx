@@ -288,10 +288,10 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
                 type="text"
                 name="code"
                 autoComplete="off"
-                maxLength={12}
+                maxLength={24}
                 required
                 autoFocus
-                placeholder="abcd-ef12-34"
+                placeholder="abcd-ef12-3456-7890"
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
               />
@@ -339,13 +339,14 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
               className={styles.code}
               type="text"
               name="code"
-              inputMode="numeric"
               autoComplete="one-time-code"
-              pattern="[0-9 ]{6,7}"
-              maxLength={7}
+              autoCapitalize="characters"
+              spellCheck={false}
+              pattern="[0-9A-Za-z \-]{8,10}"
+              maxLength={10}
               required
               autoFocus
-              placeholder="123 456"
+              placeholder="K7QM 4TXP"
               value={code}
               onChange={(event) => setCode(event.target.value)}
             />

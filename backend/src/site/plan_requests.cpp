@@ -192,11 +192,10 @@ namespace
         bool fresh = *rows.front()[0] == "t";
         if (fresh)
         {
-            std::string from = kind == "company" ? company + " (" + name + ")" : name;
-
+            // The name and the company are words of whoever asks, they stay on the page of the admin side: a mail of the site only says its own
             for (const Row &admin : database.query("SELECT id FROM users WHERE is_admin AND email IS NOT NULL"))
             {
-                ansekai::mail::send_to_user(database, *admin[0], ansekai::mail::templates::kPlanRequested, {{"name", from}, {"kind", kind}, {"plan", plan_name(plan)}});
+                ansekai::mail::send_to_user(database, *admin[0], ansekai::mail::templates::kPlanRequested, {{"account", user->email}, {"kind", kind}, {"plan", plan_name(plan)}});
             }
         }
 

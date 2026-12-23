@@ -303,6 +303,11 @@ def test_google_players():
     check(status == 200 and body["player"]["id"] == ada, "the subject finds the player again, even with another email")
     check(player("me", who={**key, "Authorization": f"Bearer {body['token']}"}, verb="GET")[1]["player"]["id"] == ada, "its token works")
 
+    # A token signs in once: the client that lost the answer may send it again for a moment, a copy that turns up later is refused
+    check(google(good)[0] == 200, "the same token again at once")
+    main_sql("UPDATE google_tokens_used SET used_at = now() - interval '3 minutes'")
+    check(google(good)[1].get("error") == "invalid_google_token", "a used token later")
+
     # Tokens that must not pass
     other = google_key("other")
     bad = {
@@ -345,7 +350,7 @@ def test_google_players():
     method("guest", True)
     guest = player("guest", {})[1]
     guest_key = {**key, "Authorization": f"Bearer {guest['token']}"}
-    status, body = player("upgrade", {"idToken": good}, guest_key)
+    status, body = player("upgrade", {"idToken": google_id_token(claims())}, guest_key)
     check(status == 409 and body["error"] == "google_taken", "an account of another player can't be added")
     status, body = player("upgrade", {"idToken": google_id_token(claims(sub="google-guest", email="guest@example.com"))}, guest_key)
     check(status == 200 and body["player"] == {"id": guest["player"]["id"], "email": "guest@example.com", "guest": False}, f"the guest has Google now, got {status} {body}")
@@ -358,7 +363,7 @@ def test_google_players():
     check(marked == ["ada@example.com", "grace@example.com", "guest@example.com"], f"the panel marks Google players, got {marked}")
 
     socket_client = Socket(game_key, module="auth")
-    reply = socket_client.call("auth.google", {"idToken": good})
+    reply = socket_client.call("auth.google", {"idToken": google_id_token(claims())})
     check(reply["status"] == 200 and reply["body"]["player"]["id"] == ada, f"Google over a WebSocket, got {reply}")
     socket_client.socket.close()
 

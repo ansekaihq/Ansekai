@@ -87,12 +87,15 @@ The main is the most valuable target: it holds the account database, signs ticke
 | T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
 | R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
-| I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
-| D | Login brute force | 5 tries per mail code; 5 codes per e-mail and purpose in 15 min; login limiter 10 per address and 50 total in 15 min; second step 5 tries per ticket, 10 fails per 15 min (`auth/ARCHITECTURE.md`) |
+| I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start, and a server whose key can't open the secrets of the site, of a node or of an admin doesn't start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
+| D | Login brute force | codes of 8 letters (40 random bits), 5 tries per ticket; wrong passwords of an account: 10 per address in 15 min, after 50 from everywhere 3 per address, the server's own machine counts too (`limits::Guesses`); second step 5 tries per ticket, 10 wrong codes per 15 min; every try is taken before it is compared (`auth/ARCHITECTURE.md`) |
+| D | Lock an owner out with wrong tries | right passwords don't count and every address has tries of its own; a browser that signed in before counts apart (`known_device`), for the password and for the second step; an e-mail that got 5 mails while a code lives gets tickets that open with the newest code (`auth/codes.cpp`) |
+| D | Flood of sign ups and mails | 30 sign ups an hour per address, 100 per line of IPv6; codes of accounts go out before everything else, 4 mails side by side (`mail/mail.cpp`) |
 | D | Request flood on site routes | per-IP `site_limit` 3000/min and stricter `auth_limit` 30/min on `kAuthPaths` (`site/site.cpp` `limited`); nft guard per address on every server (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/memory exhaustion | 64 MiB, 3 iterations, slot pool `clamp(cores/2,1,4)`, fair share between games, 1 s wait for a slot (`auth/crypto.cpp`) |
 | E | A banned or held user keeps access | `session_user` returns nothing for banned; `refuse_held` blocks changes of held accounts |
 | E | SQL injection | all SQL uses parameters; the one string glue (`secret_column` in `auth/second_factor.cpp`) must stay a constant |
+| S | Words of a stranger in a mail of the site | the name in a greeting has only letters of an alphabet, digits, space, `-`, `'`, `_` and 32 bytes (`greeting_name`); the mail about a plan request names the account only (`site/plan_requests.cpp`) |
 | E | Google sign-in forged | panel login uses the claims of the id token received directly from Google over TLS (`auth/ARCHITECTURE.md`) |
 
 ---
@@ -139,9 +142,9 @@ Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /ap
 
 Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only gates.
 
-- **Setup wizard** (`POST /api/setup`, `site/site.cpp`): only on a request that is `is_local` (loopback and frontend secret) and only while `setup_done = false`. The write is `UPDATE ... WHERE setup_done = false RETURNING id`, so only one setup wins. The setup creates the admin path (`random_token(kAdminPathBytes)`).
+- **Setup wizard** (`POST /api/setup`, `site/site.cpp`): only on a request that is `is_local` (loopback and frontend secret) and only while `setup_done = false`. With `ANSEKAI_SETUP_TOKEN` set, which `install.sh` makes for a new server, it also needs that code (constant-time compare): an account on the machine isn't enough. The write is `UPDATE ... WHERE setup_done = false RETURNING id`, so only one setup wins. The setup creates the admin path (`random_token(kAdminPathBytes)`).
 - **Hidden admin path**: the panel sends `X-Ansekai-Admin: <path>`; `admin_of` compares it in constant time with the stored path, then requires a signed-in user with `is_admin`; otherwise the route answers 404 `not_found` (`site::admin_of`). All `/api/admin/*` routes go through it.
-- **TOTP**: every admin must set up an authenticator app and recovery codes (an admin without it gets nothing from `admin_of`, only the setup routes use `admin_before_second_step`; `auth/second_factor.cpp`, routes `/api/admin/second-factor/*`). When enabled, login returns a second-step ticket; 5 tries per ticket, 10 fails per 15 min; a TOTP step is single use (`UPDATE ... WHERE totp_last_step < $2`); recovery codes are single use (`used_at IS NULL`). Enabling or disabling asks the password again (`check_password`).
+- **TOTP**: every admin must set up an authenticator app and recovery codes (an admin without it gets nothing from `admin_of`, only the setup routes use `admin_before_second_step`; `auth/second_factor.cpp`, routes `/api/admin/second-factor/*`). When enabled, login returns a second-step ticket; 5 tries per ticket, 10 wrong codes per 15 min, taken before the code is compared, those of the admin's own browsers apart from those of others; a TOTP step is single use (`UPDATE ... WHERE totp_last_step < $2`); recovery codes have 16 letters (64 random bits), are single use (`used_at IS NULL`), and using one tells the admins. Enabling asks the password again (`check_password`), disabling and new recovery codes ask a right code.
 - **Admin sign-in does not need a mail code** on purpose, so a broken mail server cannot lock out the person who fixes it (`auth/routes.cpp`).
 - **Private site and nodes**: 404 for anything not allowed (`site::gate`).
 - **`/metrics`** needs `is_local` or a bearer token from the env file (`metrics/metrics.cpp` `may_scrape`).
@@ -149,13 +152,14 @@ Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only ga
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Guess the admin path | 64 random bits; constant-time compare; 404 on mismatch; plus sign-in and `is_admin` |
-| S | Stolen admin password | Argon2id, login limiter, TOTP second step required for every admin |
+| S | Stolen admin password | Argon2id, wrong passwords counted, TOTP second step required for every admin; ten wrong codes or a used recovery code tell the admins |
 | T | Cross-site request to admin | JSON content type required; `Origin` check; cookies `SameSite` |
 | E | Second admin created | `create_admin` is reached only through setup |
+| E | Setup by another user of the machine | the setup code of `install.sh` (`wrong_setup_token` without it), in a file only root and the server read |
 | E | Local-only setup hit from outside | `is_local` needs loopback and the frontend secret; a proxy that passes headers cannot fake it (comment in `site::is_local`) |
 | I | Settings leak | secrets never in public settings JSON; `good_webhook` blocks server-side requests to other hosts; `web_address`, `github_repo`, `version_api` limit outgoing URLs (https, known hosts) |
 | D | Many admin calls | same per-IP limit as the site |
-| E | Admin lockdown | none beyond path + login |
+| E | Reaching the admin side | the hidden path, the login and a second step every admin sets up |
 
 ---
 
@@ -173,7 +177,7 @@ Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only ga
 
 Every client route calls `request_access` then `check_gate` (`players/routes.cpp` `refused`), in this order: game stopped (403 `game_stopped`), SDK off (403 `sdk_disabled`), engine SDK off (403 `sdk_off`), overage limit except for `auth` and `data` (403 `overage_limit`), wrong connection mode (403 `wrong_connection`), then the per-game-and-module IP policy from `limits` (`backend/src/limits`).
 
-`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Work is also bounded by the pool: 64 queued jobs per lane (game) on the link server, per-game lanes on HTTP (`http/ARCHITECTURE.md`).
+`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Wrong passwords of players are counted in every game, with rules of its owner or without: 10 per player and address in 15 min, after 50 from everywhere 3 per address, and 50 per game and address (`login`). Work is also bounded by the pool: 64 queued jobs per lane (game) on the link server, per-game lanes on HTTP (`http/ARCHITECTURE.md`).
 
 ### Route table
 
@@ -184,9 +188,9 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | Route | Who may call | Auth check | Limit |
 |---|---|---|---|
 | `POST /api/players/register` | anyone with the game key | Key, Gate; body JSON | Gate; 100 e-mail answers/h per game+IP; Argon2 slot pool |
-| `POST /api/players/login` | same | Key, Gate; password 8-128; fake hash on unknown e-mail | Gate; Argon2 pool |
+| `POST /api/players/login` | same | Key, Gate; password 8-128; fake hash on unknown e-mail | Gate; wrong passwords per player and per address; Argon2 pool |
 | `POST /api/players/guest` | same | Key, Gate | Gate; idle guests cleaned by owner setting |
-| `POST /api/players/google` | same | Key, Gate; RS256 with `kid`, issuer, audience, expiry, `email_verified`, token at most 4096 | Gate |
+| `POST /api/players/google` | same | Key, Gate; RS256 with `kid`, issuer, audience, expiry, `email_verified`, token at most 4096, a token signs in once (again for 2 min) | Gate |
 | `POST /api/players/upgrade` | signed-in guest | Key, Gate, bearer token | Gate; 100 e-mail answers/h |
 | `POST /api/players/logout`, `GET /api/players/me` | the player | Key, Token | Gate (token calls) |
 | `POST /api/link/session` | anyone with the key (TLS) | Key, Gate; `tls_required` unless insecure_link | 100000 sessions, 25000 per game |
@@ -209,13 +213,13 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 
 | Route family | Who may call | Auth check | Limit |
 |---|---|---|---|
-| `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; code and login limiters |
+| `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; mails per e-mail, wrong passwords per account, sign ups per address |
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
 | `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | `kTopupsPerHour` 10 |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
-| `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404 | site limit |
+| `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
 | `/api/plan-requests` | owner | sign-in | site limit |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | see section 10 | | |
 | `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
@@ -243,11 +247,13 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 |---|---|---|
 | S | Forged player token | exact header text, constant-time HMAC, signature checks, session row bound to game |
 | S | API key abuse | key is public; real power needs a token; gate order does the cheap checks first |
+| S | Guessing the passwords of players, or a list of leaked ones from one address | wrong passwords counted per player and per address in every game (`limits::Guesses`) |
+| S | A Google token copied from a log or a device | a token signs in once per game (`google_tokens_used`), again only for 2 minutes |
 | T | Replay of Self packets | counter nonce with direction byte, 64-bit replay window after the tag |
 | R | Player denies an action | plugin and room logs (owner only) |
 | I | Existence of other players' data | private data and files answer 404 |
 | I | Uploaded file runs script in the browser | `shown_inline` only safe types; `Content-Security-Policy: sandbox`, `nosniff` |
-| D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, guard nft |
+| D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, wrong passwords refused before the hash, guard nft |
 | D | Many sessions | 25000 per game cap |
 | D | Garbage on link ports | dropped silently; TCP frame over 16 KiB closes; silent connections closed after 30 s |
 | E | Player calls an owner route | owner routes need a cookie user; keys and tokens do not map to them |
@@ -410,7 +416,7 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp` (`backend/src/mcp`) as its first client.
 
 - **Approval**: only a signed-in cookie user can approve (`panel_user` refuses any `Authorization` header, so a token can never approve). The consent page is `/connect`.
-- **Authorization code**: PKCE S256 only (challenge 43 chars, verifier 43-128), exact redirect match, `good_redirect` rules (https, loopback, app scheme; no `@` in host; no `javascript` and similar), resource must be `public_url` or `public_url/mcp`, scopes known and a subset of the offered ones, games owned and not deleted. Codes are single use; reuse kills the token family.
+- **Authorization code**: PKCE S256 only (challenge 43 chars, verifier 43-128), exact redirect match, `good_redirect` rules (https, loopback, app scheme; only letters an address may have; no `@` in host; no `javascript` and similar) at registration, when a sign in starts and each time the waiting request is loaded, resource must be `public_url` or `public_url/mcp`, scopes known and a subset of the offered ones, games owned and not deleted. Codes are single use; reuse kills the token family.
 - **Tokens**: access 1 hour (`kAccessSeconds`), refresh 30 days (`kRefreshDays`); stored as SHA-256; never admin (`is_admin = false`); banned users refused; nodes refuse tokens; `end_all` on password change. Unused dynamic clients are removed after 30 days.
 - **Route allow-list**: `kRoutes` (70 routes) maps a route to a scope (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, 12 scopes in `kScopes`). Deleting a game, game secrets, the account and everything of the admin are not in it. A limited-games grant cannot call `/api/games`.
 - **MCP** (`mcp/mcp.cpp`): checks the token before parsing; scope before listing or calling a tool (a tool without scope looks unknown); `call_api` accepts only GET or POST on `/api/games`, `/api/game` or `/api/game/*`; direct database tools filter with `reaches_game` / `owns`; forwards only the `Authorization` header, never cookies; `search_docs` reads only published docs (query at most 200 bytes and 8 words).
@@ -419,6 +425,7 @@ A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Malicious client pretends to be another app | consent screen shows the client; exact redirect match; PKCE |
+| T | A redirect address that isn't one | addresses are stored and read whole, as JSON; checked again at every step (`good_redirect`); the panel leaves only for a scheme that takes the browser out of the page (`leavesThePage`), its pages carry `base-uri 'self'` and `object-src 'none'` |
 | S | Stolen refresh token | reuse of a code kills the family; revoke endpoints; `end_all` on password change |
 | T | Prompt injection through MCP data (logs, docs, game content) makes an assistant change a live game | scope limits what a token can do; `kInstructions` tells the assistant to ask the user |
 | I | Token reaches other games | games checked on every call; limited grants |
@@ -461,7 +468,7 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 
 Backups: `deploy/scripts/backup.sh` makes nightly dumps, kept 14 days.
 
-This document was written from the state of the code on 2026-12-21. Update it when a trust boundary, a route or a limit changes.
+This document was written from the state of the code on 2026-12-22. Update it when a trust boundary, a route or a limit changes.
 
 ## Reporting
 

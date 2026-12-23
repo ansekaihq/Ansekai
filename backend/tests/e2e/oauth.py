@@ -94,6 +94,8 @@ def test_oauth():
     check(register(["cursor://anysphere.cursor-retrieval/oauth/callback"])[0] == 201, "the scheme of an app is a way back")
     for hidden in ("https://ansekai.dev@evil.example/cb", "http://localhost:80@evil.example/cb"):
         check(register([hidden])[0] == 400, f"a name before an @ hides the host of {hidden}")
+    for odd in ("https://a.example/cb javascript:alert(1)", "https://a.example/{cb}", 'https://a.example/"cb"', "https://a.example\\@evil.example/", "https://a.example/\ncb"):
+        check(register([odd])[0] == 400, f"an address has no letters like in {odd!r}")
     check(register(logo_uri="http://a.example/logo.png")[0] == 400, "a logo comes over https")
     status, logo_client = register(logo_uri="https://a.example/logo.png")
     check(status == 201 and logo_client["logo_uri"] == "https://a.example/logo.png", "and is kept")
@@ -114,6 +116,28 @@ def test_oauth():
     check(location.endswith("/connect?error=invalid_scope"), f"an unknown scope, got {location}")
     status, location = authorize(client, ["games:read"], verifier, resource="https://other.example/mcp")
     check(location.endswith("/connect?error=invalid_target"), f"a token for another server, got {location}")
+
+    # A comma is a letter of an address, not the end of one: the piece after it was never registered
+    comma = "https://a.example/cb?a=1,javascript:alert(1)//"
+    status, listed = register([comma])
+    check(status == 201 and listed["redirect_uris"] == [comma], f"an address with a comma is one address, got {status} {listed}")
+    status, location = authorize(listed["client_id"], ["games:read"], verifier, redirect="javascript:alert(1)//")
+    check(status == 302 and location.endswith("/connect?error=unknown_redirect"), f"its second half is no way back, got {location}")
+    status, location = authorize(listed["client_id"], ["games:read"], verifier, redirect=comma)
+    request = location_values(location)["request"]
+    status, _, text = call("POST", "/api/oauth/deny", {"request": request}, cookie=owner)
+    check(status == 200 and json.loads(text)["redirect"].startswith(comma + "&"), f"the whole address is, got {text}")
+
+    # What an older build stored is checked again at every step
+    sql(DATABASE, f"UPDATE oauth_clients SET redirect_uris = ARRAY['https://a.example/cb', 'javascript:alert(1)//'] WHERE id = '{listed['client_id']}'")
+    status, location = authorize(listed["client_id"], ["games:read"], verifier, redirect="javascript:alert(1)//")
+    check(location.endswith("/connect?error=unknown_redirect"), f"a stored script is no way back, got {location}")
+    status, location = authorize(listed["client_id"], ["games:read"], verifier, redirect="https://a.example/cb")
+    request = location_values(location)["request"]
+    sql(DATABASE, f"UPDATE oauth_requests SET redirect_uri = 'javascript:alert(1)//' WHERE id = '{request}'")
+    for way in ("approve", "deny"):
+        body = {"request": request, "scopes": ["games:read"], "games": "all"}
+        check(call("POST", f"/api/oauth/{way}", body, cookie=owner)[0] == 404, f"a waiting request with one can't be answered with {way}")
 
     # Only a signed in person decides on the consent page, the user may give less but never more
     status, location = authorize(client, ["games:read", "code:read"], verifier)

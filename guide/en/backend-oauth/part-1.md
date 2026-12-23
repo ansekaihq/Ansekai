@@ -122,11 +122,14 @@ True when the text is 36 chars with dashes at positions 8, 13, 18, 23 and hex di
 #### `text_field(json body, name) -> std::string`
 Returns the string value of a key in a JSON object, or `""` when the key is missing or not a string.
 
-#### `array_of(db::Value) -> std::vector<std::string>`
-Parses a Postgres array text like `{a,b}` (what `::text` casts give) into a vector. A NULL or too short value gives an empty vector. It strips the first and last character and splits at commas. Edge cases: it does not handle quotes or commas inside items; this is fine because scopes and uuids never contain them. `{}` gives an empty vector.
+#### `ANSEKAI_LIST(parameter)` (macro)
+A piece of SQL: `ARRAY(SELECT jsonb_array_elements_text($n::jsonb))`, the list of a JSON parameter as an array of Postgres. Used where scopes, addresses and game ids are written.
 
-#### `array_text(items) -> std::string`
-The reverse: builds `{a,b}`. No escaping. Callers only pass scopes and uuid values that were already checked.
+#### `list_of(db::Value) -> std::vector<std::string>`
+Reads a list that came as JSON text; the queries select arrays with `to_jsonb(...)::text`. A NULL list is an empty vector. Lists travel to and from Postgres as JSON, so an item is kept whole whatever letters it has, a comma too.
+
+#### `list_text(items) -> std::string`
+The reverse: the items as JSON text, for a parameter that the query reads through `ANSEKAI_LIST`.
 
 #### `joined(items, between) -> std::string`
 Joins items with one character. Used for the `scope` answer of the token endpoint (space separated).
@@ -159,12 +162,13 @@ PKCE S256: SHA-256 of the verifier, as base64url. It gets the hash as hex from `
 RFC 7636 rule: length 43 to 128 and only letters, digits, `- . _ ~`.
 
 #### `good_redirect(uri) -> bool`
-Decides if a redirect address may be registered. Rules in order:
+Decides if a redirect address may be used. It is asked when a program registers, when a sign in starts (`authorize`), and each time a waiting request is loaded for the consent page or the answer of the user. Rules in order:
 1. Not empty, at most `kMaxUriSize`, no `#`.
-2. If there is `://`, the part before the first `/` or `?` must not contain `@` (stops `https://ansekai.dev@evil.example/` tricks where the shown host differs from the real host).
-3. `https://` plus something: allowed.
-4. Loopback `http://localhost`, `127.0.0.1`, `[::1]` followed by `:` or `/`: allowed (a program on the user's machine).
-5. Otherwise a custom app scheme (starts with a letter, letters/digits/`+ - .`), except `http`, `javascript`, `data`, `file`, `vbscript`, `blob`, `about`.
+2. Only letters an address may have: no spaces, control letters or anything outside ASCII, and none of `" \ { } < > ^ |` or a backtick.
+3. If there is `://`, the part before the first `/` or `?` must not contain `@` (stops `https://ansekai.dev@evil.example/` tricks where the shown host differs from the real host).
+4. `https://` plus something: allowed.
+5. Loopback `http://localhost`, `127.0.0.1`, `[::1]` followed by `:` or `/`: allowed (a program on the user's machine).
+6. Otherwise a custom app scheme (starts with a letter, letters/digits/`+ - .`), except `http`, `javascript`, `data`, `file`, `vbscript`, `blob`, `about`.
 Edge case: `https://` alone is rejected (size must exceed 8).
 
 #### `read_resource(resource) -> std::optional<std::string>`
@@ -215,14 +219,14 @@ Runs in Blocking mode (it uses the database).
 #### `authorize(request) -> Response`
 `GET /oauth/authorize`. Does not log anyone in; it only checks the request and parks it for the consent page. Steps:
 1. Load the client by `client_id`; unknown gives `consent_error("unknown_client")`.
-2. If no `redirect_uri` is given and the client has exactly one, use it. The redirect must match a registered one exactly, else `unknown_redirect`.
+2. If no `redirect_uri` is given and the client has exactly one, use it. The redirect must match a registered one exactly and pass `good_redirect`, else `unknown_redirect`: the rules of today count for a program that registered earlier too.
 3. Check `response_type == code` (`unsupported_response_type`), `code_challenge_method == S256`, challenge length exactly 43, state at most 500 chars (`invalid_request`), scopes all known (`invalid_scope`), resource valid (`invalid_target`). No scope given means all scopes are offered; the user picks on the consent page.
 4. Database: deletes expired `oauth_requests`, inserts a new one (10 minute life) and gets its id.
 5. Redirects to `public_url/connect?request=<id>`.
 Why errors stay on the consent page: anyone can register a client, so redirecting errors back would turn this server into an open redirect.
 
 #### `pending(database, id) -> std::optional<Row>`
-Loads a not-yet-expired consent request joined to its client. Returns empty if `id` is not a uuid or nothing found. Row columns in order: 0 client_id, 1 client name, 2 client uri, 3 redirect_uri, 4 state, 5 challenge, 6 scopes (text), 7 resource, 8 logo uri.
+Loads a not-yet-expired consent request joined to its client. Returns empty if `id` is not a uuid, nothing is found or its redirect address doesn't pass `good_redirect`, because the browser of the user goes there in the end, whatever the answer is. Row columns in order: 0 client_id, 1 client name, 2 client uri, 3 redirect_uri, 4 state, 5 challenge, 6 scopes (JSON text), 7 resource, 8 logo uri.
 
 #### `panel_user(request) -> std::optional<User>`
 The signed-in person of the panel. Returns empty if the request has any `Authorization` header: a token must never approve things; only a person decides. Otherwise `auth::request_user`.
@@ -326,7 +330,7 @@ Sets `public_url` from `config.public_url` (trailing slashes removed), then regi
 - **Errors from `authorize` do not go back to the program.** This prevents an open redirect. Only token endpoint errors use `oauth_error`.
 - **Codes are single use and stolen-code detection** deletes the token family; the commit before returning the error matters, or the delete would roll back.
 - **Refresh rotation:** reuse of an old refresh token kills the whole family. A client that retries a refresh after a network failure may therefore lose its session.
-- **`array_of` / `array_text` do no quoting.** Only put safe values (scopes, uuids) in them.
+- **Arrays travel as JSON.** Read one with `to_jsonb(...)::text` and `list_of`, write one with `ANSEKAI_LIST` and `list_text`; never build the text of a Postgres array by hand.
 - **Nodes** answer no OAuth token: `bearer_access` returns empty when `role == "node"`.
 - **Password change** must call `end_all` (it already does in `auth/routes.cpp`).
 - **`logs:read`** is offered in the scope list but no route uses it yet.
@@ -338,5 +342,5 @@ Sets `public_url` from `config.public_url` (trailing slashes removed), then regi
 1. **Let tokens reach a new panel route.** Add a `{"METHOD", "/api/...", "scope"}` line to `kRoutes` in `oauth.cpp` and raise the array size. Pick the lowest scope that fits. If the route works on one game it must carry a game id the way `homes::request_game` reads it. MCP picks the route up through `token_routes()`. Nothing else is needed for `oauth_user`.
 2. **Add a new scope.** Append it to `kScopes` (and raise its array size 12), use it in `kRoutes`, and update the consent page text in the site frontend (the consent page explains every scope; its file is outside this module, unclear where). Old grants will not have the scope until the user approves again.
 3. **Change token lifetimes.** Edit `kAccessSeconds`, `kRefreshDays`, `kCodeSeconds` or `kRequestMinutes`. They are used in SQL through `std::to_string`, so no schema change is needed.
-4. **Allow another redirect style or resource.** Edit `good_redirect` (for addresses) or `read_resource` (for the token audience). Keep the `@` host check and the blocked scheme list.
+4. **Allow another redirect style or resource.** Edit `good_redirect` (for addresses) or `read_resource` (for the token audience). Keep the check of letters, the `@` host check and the blocked scheme list.
 5. **Add a column to a table.** Write a new migration with the next number in `Ansekai/backend/migrations`, then change the SELECT/INSERT in the right handler, remembering the column position order.

@@ -264,7 +264,7 @@ The column list used in the queries: `r.id ... r.status`, and the two times as I
 
 #### `ask(request)`
 
-`POST /api/plan-requests`. Needs sign-in (401), the switch `plan_requests` on (403 `plan_requests_closed`), a JSON object (400). Validation: kind `individual` or `company` (`invalid_kind`); name and, for company, company name non-empty and <=120 (`invalid_name`); `askable` plan (`invalid_plan`); purpose 1..500 and message <=2000 (`invalid_text`). One `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING (xmax = 0), ...`: `xmax = 0` is a PostgreSQL trick that is true when the row was newly inserted. If new: every admin with an email gets a mail (`mail::templates::kPlanRequested`). If it only updated a waiting request: no mail (to not fill the admin inbox). Returns 201 for new, 200 for a change, with `request`. The email comes from the account, not the form.
+`POST /api/plan-requests`. Needs sign-in (401), the switch `plan_requests` on (403 `plan_requests_closed`), a JSON object (400). Validation: kind `individual` or `company` (`invalid_kind`); name and, for company, company name non-empty and <=120 (`invalid_name`); `askable` plan (`invalid_plan`); purpose 1..500 and message <=2000 (`invalid_text`). One `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING (xmax = 0), ...`: `xmax = 0` is a PostgreSQL trick that is true when the row was newly inserted. If new: every admin with an email gets a mail (`mail::templates::kPlanRequested`) with the email of the account, the kind and the plan. The name, the company and the texts are words of whoever asks, they stay on the page of the admin side: a mail of the site only says its own. If it only updated a waiting request: no mail (to not fill the admin inbox). Returns 201 for new, 200 for a change, with `request`. The email comes from the account, not the form.
 
 #### `list(request)`
 
@@ -356,13 +356,13 @@ The public JSON of the settings: `setup`, `local`, `language`, `public`, `landin
 
 `GET /api/site/regions`. Returns `{regions: rooms::network::regions(db)}`: how many servers each region has and how many answer. The visitor's browser pings each region's probe itself.
 
-#### `site_info(request)`
+#### `site_info(config, request)`
 
-`GET /api/site` (not blocking). The frontend asks this for every visitor. A node that is set up answers only `{setup, local, public:false, role:"node"}`. A visitor who is not local on a server that is not set up or not public learns only `setup` and `public:false`. Everyone else gets `settings_json`. (Gate lets this path through always.)
+`GET /api/site` (not blocking). The frontend asks this for every visitor. A node that is set up answers only `{setup, local, public:false, role:"node"}`. A visitor who is not local on a server that is not set up or not public learns only `setup` and `public:false`. Everyone else gets `settings_json`, and until the setup is done also `setupToken`: does the setup ask for the code of `install.sh`. (Gate lets this path through always.)
 
 #### `setup(config, request)`
 
-`POST /api/setup`: the first-run wizard. Needs a JSON object, a not-yet-set-up server and a local request (else 404). `role` is `main` (default) or `node`. A node calls `network::setup_node(body, config)` (language must be known). For a main: a `role` that is neither `main` nor `node` is refused (400 `invalid_region` if the body has a `region` field, else `invalid_request`; a quirk of one shared check); an optional `region` must clean to something through `network::clean_region` (`invalid_region`); username valid (`invalid_username`); password 8..128 (`invalid_password`); an email that normalizes to non-empty (`invalid_email`); language known and boolean `public` and `landing`, optional boolean `unlimited` (else `invalid_request`). Then in a `Transaction`: `UPDATE site_settings SET setup_done = true ... WHERE setup_done = false RETURNING id` (this makes two open setup windows unable to both win; the loser gets 404), generates a random `admin_path`, creates the admin (`auth::create_admin`; 409 `username_taken` if taken), calls `network::create(database, config, region)`, commits and reloads settings. After the commit it sends an email code with `auth::send_code(... kEmail ...)` (the email is only saved once the code comes back; without a mail server the code goes to the log) and returns `auth::signed_in(config, admin, 201)` with extra `code: {ticket, email}` if a ticket was made. The admin is signed in right away.
+`POST /api/setup`: the first-run wizard. Needs a JSON object, a not-yet-set-up server and a local request (else 404). When `config.setup_token` is set, the field `token` must be the same (`same_text`), for a main and for a node: else 403 `wrong_setup_token`. `role` is `main` (default) or `node`. A node calls `network::setup_node(body, config)` (language must be known). For a main: a `role` that is neither `main` nor `node` is refused (400 `invalid_region` if the body has a `region` field, else `invalid_request`; a quirk of one shared check); an optional `region` must clean to something through `network::clean_region` (`invalid_region`); username valid (`invalid_username`); password 8..128 (`invalid_password`); an email that normalizes to non-empty (`invalid_email`); language known and boolean `public` and `landing`, optional boolean `unlimited` (else `invalid_request`). Then in a `Transaction`: `UPDATE site_settings SET setup_done = true ... WHERE setup_done = false RETURNING id` (this makes two open setup windows unable to both win; the loser gets 404), generates a random `admin_path`, creates the admin (`auth::create_admin`; 409 `username_taken` if taken), calls `network::create(database, config, region)`, commits and reloads settings. After the commit it sends an email code with `auth::send_code(... kEmail ...)` (the email is only saved once the code comes back; without a mail server the code goes to the log) and returns `auth::signed_in(config, admin, 201)` with extra `code: {ticket, email}`. The admin is signed in right away.
 
 #### `admin_state(request)`
 
@@ -447,7 +447,7 @@ The 404 is the same as for a route that does not exist, so a private server show
 
 #### `site::add_routes(router, config)`
 
-Stores the limits and the public origin, then registers `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (captures `config` by reference, so the config must outlive the router), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content`.
+Stores the limits and the public origin, then registers `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (it and `GET /api/site` capture `config` by reference, so the config must outlive the router), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content`.
 
 ### `src/site/status.cpp` — the status page and the minute check
 

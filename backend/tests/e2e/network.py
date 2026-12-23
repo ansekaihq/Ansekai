@@ -158,7 +158,7 @@ def test_network(admin, path):
         check(json.loads(text)["role"] == "node", "a node stays a node")
 
         # A second node joins from .env through the first one, any member can admit
-        second, second_url = start_node(1, ANSEKAI_NETWORK_KEY=key, ANSEKAI_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANSEKAI_NODE_NAME="http://127.0.0.1:4120", ANSEKAI_REGION="Europe")
+        second, second_url = start_node(1, ANSEKAI_NETWORK_KEY=key, ANSEKAI_NETWORK_SEEDS=f"http://127.0.0.1:1, {node_url}", ANSEKAI_NODE_NAME=f"http://127.0.0.1:{PORT + 20}", ANSEKAI_REGION="Europe")
 
         try:
             _, _, text = call("GET", "/api/site", base=second_url)
@@ -218,7 +218,7 @@ def test_network(admin, path):
 
             # Only a member itself signs that it is alive, the first node can't keep a dead one alive with a higher incarnation
             liar = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            alive = {"n": second_url, "r": "node", "g": "Europe", "p": 4125, "s": "alive", "i": int(time.time() * 1000) * 2}
+            alive = {"n": second_url, "r": "node", "g": "Europe", "p": PORT + 25, "s": "alive", "i": int(time.time() * 1000) * 2}
             liar.sendto(gossip_packet({"t": "sync", "f": node_url, "x": [alive, {**alive, "k": "00" * 64}]}, 2, member_private(NODE_DATABASES[0])), ("127.0.0.1", GOSSIP_PORT))
             liar.close()
             time.sleep(2)
@@ -240,7 +240,7 @@ def test_network(admin, path):
 
             # It knew the key of the network too, that turns as well: under another name it would be a member again at once
             outside = {"X-Ansekai-Client": "203.0.113.7"}
-            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": "http://127.0.0.1:4199", "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra=outside)[2])["error"] == "wrong_key",
+            check(json.loads(call("POST", "/api/network/join", {"key": key, "name": f"http://127.0.0.1:{PORT + 99}", "protocol": {"oldest": 2, "newest": 2}, "memberKey": fresh_key()}, extra=outside)[2])["error"] == "wrong_key",
                   "the key it knew admits nobody")
             key = network()[1]["key"]
             check(node_sql("SELECT network_secret FROM site_settings") == key.split(":")[2], "the others get the new key of the network for their releases")

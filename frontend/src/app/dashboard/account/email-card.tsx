@@ -8,7 +8,6 @@ import styles from "./account.module.css";
 const problems: Record<string, string> = {
   invalid_email: "That doesn't look like an email address.",
   email_taken: "Another account already uses that email.",
-  too_many_codes: "Too many codes were sent to it, wait a little and try again.",
   wrong_code: "That code isn't right, check the mail and try again.",
   code_expired: "That code ran out, ask for a new one.",
   rate_limited: "Too many tries from here, wait a few minutes.",
@@ -140,9 +139,9 @@ export function EmailCard({ email, hasPassword }: { email: string; hasPassword: 
           className={styles.inline}
           onSubmit={(event) => {
             event.preventDefault();
-            const both = oldTicket ? { currentTicket: oldTicket.ticket, currentCode: currentCode.replace(/\D/g, "") } : {};
+            const both = oldTicket ? { currentTicket: oldTicket.ticket, currentCode } : {};
 
-            void post("/api/account/email/code", { ticket: ticket.ticket, code: code.replace(/\D/g, ""), ...both }).then((answer) => {
+            void post("/api/account/email/code", { ticket: ticket.ticket, code, ...both }).then((answer) => {
               if (answer?.email) {
                 setCurrent(answer.email);
                 close();
@@ -158,8 +157,9 @@ export function EmailCard({ email, hasPassword }: { email: string; hasPassword: 
               <div className={styles.field}>
                 <input
                   id="email-current-code"
-                  inputMode="numeric"
                   autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   value={currentCode}
                   required
                   onChange={(event) => setCurrentCode(event.target.value)}
@@ -169,11 +169,11 @@ export function EmailCard({ email, hasPassword }: { email: string; hasPassword: 
           )}
           <label htmlFor="email-code">The code sent to {ticket.email}</label>
           <div className={styles.field}>
-            <input id="email-code" inputMode="numeric" autoComplete="one-time-code" value={code} required onChange={(event) => setCode(event.target.value)} />
+            <input id="email-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} value={code} required onChange={(event) => setCode(event.target.value)} />
             <button
               type="submit"
               className={styles.primary}
-              disabled={pending || code.replace(/\D/g, "") === "" || (oldTicket !== null && currentCode.replace(/\D/g, "") === "")}
+              disabled={pending || code.trim() === "" || (oldTicket !== null && currentCode.trim() === "")}
             >
               {pending ? "Checking" : "Confirm"}
             </button>

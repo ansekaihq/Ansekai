@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,7 @@ namespace ansekai::players
     {
         std::string id; // The subject, it stays when the email changes
         std::string email;
+        int64_t expires = 0; // Unix seconds, when the token runs out
     };
 
     // Where the public keys of Google are read, tests point it at a fake one

@@ -32,6 +32,13 @@ using ansekai::oauth::Access;
 using json = nlohmann::json;
 
 /**
+ * Pieces of queries
+ */
+
+// A list of a JSON parameter as an array of Postgres
+#define ANSEKAI_LIST(parameter) "ARRAY(SELECT jsonb_array_elements_text(" parameter "::jsonb))"
+
+/**
  * Constants
  */
 constexpr std::string_view kAccessPrefix = "ansekai_at_";
@@ -165,45 +172,15 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    // Postgres writes an array as {a,b}, a NULL array is empty here
-    std::vector<std::string> array_of(const ansekai::db::Value &value)
+    // Lists travel to and from Postgres as JSON, a text of an array built by hand would cut an item with a comma in two. A NULL list is empty here
+    std::vector<std::string> list_of(const ansekai::db::Value &value)
     {
-        std::vector<std::string> items;
-
-        if (!value || value->size() < 2)
-        {
-            return items;
-        }
-
-        std::string inner = value->substr(1, value->size() - 2);
-
-        for (std::size_t start = 0; !inner.empty();)
-        {
-            std::size_t end = inner.find(',', start);
-
-            items.push_back(inner.substr(start, end == std::string::npos ? std::string::npos : end - start));
-
-            if (end == std::string::npos)
-            {
-                break;
-            }
-
-            start = end + 1;
-        }
-
-        return items;
+        return value ? json::parse(*value).get<std::vector<std::string>>() : std::vector<std::string>();
     }
 
-    std::string array_text(const std::vector<std::string> &items)
+    std::string list_text(const std::vector<std::string> &items)
     {
-        std::string text = "{";
-
-        for (const std::string &item : items)
-        {
-            text += (text.size() > 1 ? "," : "") + item;
-        }
-
-        return text + "}";
+        return json(items).dump();
     }
 
     std::string joined(const std::vector<std::string> &items, char between)
@@ -439,6 +416,12 @@ namespace
     bool good_redirect(std::string_view uri)
     {
         if (uri.empty() || uri.size() > kMaxUriSize || uri.find('#') != std::string_view::npos)
+        {
+            return false;
+        }
+
+        // Nothing an address never has: a browser drops some of these or reads a backslash as a slash and lands somewhere else than what is shown
+        if (std::ranges::any_of(uri, [](unsigned char letter) { return letter <= 0x20 || letter >= 0x7f || std::string_view("\"\\{}<>^`|").contains(static_cast<char>(letter)); }))
         {
             return false;
         }
@@ -725,8 +708,8 @@ namespace
 
         // Programs that registered and never got a grant go after a month, nothing piles up from those that only tried
         database.query("DELETE FROM oauth_clients c WHERE c.created_at < now() - interval '30 days' AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)");
-        database.query("INSERT INTO oauth_clients (id, name, uri, logo_uri, redirect_uris, secret_hash) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5::text[], NULLIF($6, ''))",
-                       {id, name, uri, logo, array_text(redirects), secret.empty() ? "" : ansekai::auth::sha256_hex(secret)});
+        database.query("INSERT INTO oauth_clients (id, name, uri, logo_uri, redirect_uris, secret_hash) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), " ANSEKAI_LIST("$5") ", NULLIF($6, ''))",
+                       {id, name, uri, logo, list_text(redirects), secret.empty() ? "" : ansekai::auth::sha256_hex(secret)});
 
         json answer = {{"client_id", id},
                        {"client_name", name},
@@ -763,7 +746,7 @@ namespace
         std::string client_id = request.query_value("client_id");
         std::string redirect = request.query_value("redirect_uri");
         auto &database = ansekai::db::thread_connection();
-        auto clients = database.query("SELECT redirect_uris::text FROM oauth_clients WHERE id = $1", {client_id});
+        auto clients = database.query("SELECT to_jsonb(redirect_uris)::text FROM oauth_clients WHERE id = $1", {client_id});
 
         // Without a known program and one of its own addresses there is nowhere safe to send an error back
         if (clients.empty())
@@ -771,14 +754,15 @@ namespace
             return consent_error("unknown_client");
         }
 
-        auto redirects = array_of(clients.front()[0]);
+        auto redirects = list_of(clients.front()[0]);
 
         if (redirect.empty() && redirects.size() == 1)
         {
             redirect = redirects.front();
         }
 
-        if (std::ranges::find(redirects, redirect) == redirects.end())
+        // Registered isn't enough, the rules of today count for a program that registered under older ones too
+        if (std::ranges::find(redirects, redirect) == redirects.end() || !good_redirect(redirect))
         {
             return consent_error("unknown_redirect");
         }
@@ -825,8 +809,8 @@ namespace
         database.query("DELETE FROM oauth_requests WHERE expires_at < now()");
 
         auto rows = database.query("INSERT INTO oauth_requests (client_id, redirect_uri, state, challenge, scopes, resource, expires_at) "
-                                   "VALUES ($1, $2, $3, $4, $5::text[], $6, now() + $7 * interval '1 minute') RETURNING id",
-                                   {client_id, redirect, state, challenge, array_text(*scopes), *resource, std::to_string(kRequestMinutes)});
+                                   "VALUES ($1, $2, $3, $4, " ANSEKAI_LIST("$5") ", $6, now() + $7 * interval '1 minute') RETURNING id",
+                                   {client_id, redirect, state, challenge, list_text(*scopes), *resource, std::to_string(kRequestMinutes)});
 
         return redirect_response(public_url + "/connect?request=" + *rows.front()[0]);
     }
@@ -839,11 +823,12 @@ namespace
             return std::nullopt;
         }
 
-        auto rows = database.query("SELECT r.client_id, c.name, COALESCE(c.uri, ''), r.redirect_uri, r.state, r.challenge, r.scopes::text, r.resource, COALESCE(c.logo_uri, '') "
+        auto rows = database.query("SELECT r.client_id, c.name, COALESCE(c.uri, ''), r.redirect_uri, r.state, r.challenge, to_jsonb(r.scopes)::text, r.resource, COALESCE(c.logo_uri, '') "
                                    "FROM oauth_requests r JOIN oauth_clients c ON c.id = r.client_id WHERE r.id = $1 AND r.expires_at > now()",
                                    {id});
 
-        return rows.empty() ? std::nullopt : std::optional(rows.front());
+        // The browser of the user goes to this address in the end, whatever the answer is
+        return rows.empty() || !good_redirect(*rows.front()[3]) ? std::nullopt : std::optional(rows.front());
     }
 
     // Only a person on the panel decides, never a token
@@ -876,17 +861,17 @@ namespace
 
         std::string redirect = *(*row)[3];
         std::size_t start = redirect.find("://");
-        std::string host = start == std::string::npos ? redirect.substr(0, redirect.find(':')) : redirect.substr(start + 3, redirect.find('/', start + 3) - start - 3);
-        auto granted = database.query("SELECT scopes::text, games::text FROM oauth_grants WHERE user_id::text = $1 AND client_id = $2", {user->id, *(*row)[0]});
+        std::string host = start == std::string::npos ? redirect.substr(0, redirect.find(':')) : redirect.substr(start + 3, redirect.find_first_of("/?", start + 3) - start - 3);
+        auto granted = database.query("SELECT to_jsonb(scopes)::text, to_jsonb(games)::text FROM oauth_grants WHERE user_id = $1 AND client_id = $2", {user->id, *(*row)[0]});
         json previous = nullptr;
 
         if (!granted.empty())
         {
-            previous = {{"scopes", array_of(granted.front()[0])}, {"games", granted.front()[1] ? json(array_of(granted.front()[1])) : json(nullptr)}};
+            previous = {{"scopes", list_of(granted.front()[0])}, {"games", granted.front()[1] ? json(list_of(granted.front()[1])) : json(nullptr)}};
         }
 
         return {.body = json{{"client", {{"name", *(*row)[1]}, {"uri", *(*row)[2]}, {"logo", *(*row)[8]}, {"redirectHost", host}}},
-                             {"scopes", array_of((*row)[6])},
+                             {"scopes", list_of((*row)[6])},
                              {"games", games_json(database, user->id)},
                              {"previous", previous},
                              {"user", {{"email", user->email}, {"name", user->display_name}}}}
@@ -918,7 +903,7 @@ namespace
         }
 
         // The user may give less than the program asked, never more
-        auto offered = array_of((*row)[6]);
+        auto offered = list_of((*row)[6]);
         std::vector<std::string> chosen;
         auto scopes = body.find("scopes");
 
@@ -969,7 +954,7 @@ namespace
                 return error_response(400, "invalid_games");
             }
 
-            games = array_text(ids);
+            games = list_text(ids);
         }
         else if (picked == body.end() || !picked->is_string() || *picked != "all")
         {
@@ -978,9 +963,9 @@ namespace
 
         std::string code = ansekai::auth::random_token(kSecretBytes);
         ansekai::db::Transaction transaction(database);
-        auto grant = database.query("INSERT INTO oauth_grants (user_id, client_id, scopes, games) VALUES ($1::uuid, $2, $3::text[], NULLIF($4, '')::uuid[]) "
+        auto grant = database.query("INSERT INTO oauth_grants (user_id, client_id, scopes, games) VALUES ($1::uuid, $2, " ANSEKAI_LIST("$3") ", CASE WHEN $4 = '' THEN NULL ELSE " ANSEKAI_LIST("NULLIF($4, '')") "::uuid[] END) "
                                     "ON CONFLICT (user_id, client_id) DO UPDATE SET scopes = EXCLUDED.scopes, games = EXCLUDED.games RETURNING id",
-                                    {user->id, *(*row)[0], array_text(chosen), games});
+                                    {user->id, *(*row)[0], list_text(chosen), games});
 
         database.query("INSERT INTO oauth_codes (code_hash, grant_id, redirect_uri, challenge, resource, expires_at) VALUES ($1, $2, $3, $4, $5, now() + $6 * interval '1 second')",
                        {ansekai::auth::sha256_hex(code), *grant.front()[0], *(*row)[3], *(*row)[5], *(*row)[7], std::to_string(kCodeSeconds)});
@@ -1062,7 +1047,7 @@ namespace
                        "VALUES ($1, $2, $3, $4, $5, now() + $6 * interval '1 second', now() + $7 * interval '1 day')",
                        {grant, family, ansekai::auth::sha256_hex(access), ansekai::auth::sha256_hex(refresh), resource, std::to_string(kAccessSeconds), std::to_string(kRefreshDays)});
 
-        auto rows = database.query("UPDATE oauth_grants SET last_used_at = now() WHERE id = $1 RETURNING scopes::text, client_id", {grant});
+        auto rows = database.query("UPDATE oauth_grants SET last_used_at = now() WHERE id = $1 RETURNING to_jsonb(scopes)::text, client_id", {grant});
 
         database.query("UPDATE oauth_clients SET last_used_at = now() WHERE id = $1", {*rows.front()[1]});
 
@@ -1070,7 +1055,7 @@ namespace
                                               {"token_type", "Bearer"},
                                               {"expires_in", kAccessSeconds},
                                               {"refresh_token", refresh},
-                                              {"scope", joined(array_of(rows.front()[0]), ' ')}}
+                                              {"scope", joined(list_of(rows.front()[0]), ' ')}}
                                              .dump()});
     }
 
@@ -1217,7 +1202,7 @@ namespace
         auto &database = ansekai::db::thread_connection();
         json list = json::array();
 
-        for (const Row &row : database.query("SELECT c.id, c.name, COALESCE(c.uri, ''), g.scopes::text, g.games::text, "
+        for (const Row &row : database.query("SELECT c.id, c.name, COALESCE(c.uri, ''), to_jsonb(g.scopes)::text, to_jsonb(g.games)::text, "
                                              "to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
                                              "to_char(g.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(c.logo_uri, '') "
                                              "FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id::text = $1 ORDER BY g.created_at DESC",
@@ -1229,7 +1214,7 @@ namespace
             {
                 games = json::array();
 
-                for (const std::string &id : array_of(row[4]))
+                for (const std::string &id : list_of(row[4]))
                 {
                     auto names = database.query("SELECT name FROM games WHERE id = $1 AND deleted_at IS NULL", {id});
 
@@ -1244,7 +1229,7 @@ namespace
                             {"name", *row[1]},
                             {"uri", *row[2]},
                             {"logo", *row[7]},
-                            {"scopes", array_of(row[3])},
+                            {"scopes", list_of(row[3])},
                             {"games", games},
                             {"createdAt", *row[5]},
                             {"lastUsedAt", row[6] ? json(*row[6]) : json(nullptr)}});
@@ -1289,7 +1274,7 @@ std::optional<Access> ansekai::oauth::bearer_access(const Request &request)
     }
 
     auto &database = ansekai::db::thread_connection();
-    auto rows = database.query("SELECT g.id, g.user_id, g.client_id, g.scopes::text, g.games::text, g.last_used_at IS NULL OR g.last_used_at < now() - interval '1 minute' "
+    auto rows = database.query("SELECT g.id, g.user_id, g.client_id, to_jsonb(g.scopes)::text, to_jsonb(g.games)::text, g.last_used_at IS NULL OR g.last_used_at < now() - interval '1 minute' "
                                "FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.access_hash = $1 AND t.access_expires_at > now()",
                                {ansekai::auth::sha256_hex(*token)});
 
@@ -1315,11 +1300,11 @@ std::optional<Access> ansekai::oauth::bearer_access(const Request &request)
         database.query("UPDATE oauth_grants SET last_used_at = now() WHERE id = $1", {*row[0]});
     }
 
-    Access access{*user, *row[0], *row[2], array_of(row[3]), std::nullopt};
+    Access access{*user, *row[0], *row[2], list_of(row[3]), std::nullopt};
 
     if (row[4])
     {
-        access.games = array_of(row[4]);
+        access.games = list_of(row[4]);
     }
 
     return access;

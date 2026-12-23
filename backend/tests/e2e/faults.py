@@ -238,7 +238,7 @@ def test_main_restart_keeps_regions(admin, path):
         network.stop()
 
 
-SILENT_PROXY_PORT = 4129  # One player reaches the main through here and goes silent
+SILENT_PROXY_PORT = PORT + 29  # One player reaches the main through here and goes silent
 
 
 def test_silent_player(admin, path):
@@ -301,7 +301,7 @@ def cpu_seconds(pid):
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
-START_PROXY_PORT = 4138  # The database of a server that starts before PostgreSQL is back
+START_PROXY_PORT = PORT + 38  # The database of a server that starts before PostgreSQL is back
 
 
 def test_start_waits_for_database():

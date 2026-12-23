@@ -122,11 +122,14 @@ Metin 36 karakterse, 8, 13, 18, 23. konumlarda tire ve diğer her yerde hex raka
 #### `text_field(json body, name) -> std::string`
 Bir JSON nesnesindeki anahtarın string değerini döndürür; anahtar yoksa ya da string değilse `""` döner.
 
-#### `array_of(db::Value) -> std::vector<std::string>`
-`{a,b}` gibi bir Postgres dizi metnini (`::text` dönüşümlerinin verdiği) vektöre ayrıştırır. NULL ya da çok kısa bir değer boş vektör verir. İlk ve son karakteri kırpar ve virgüllerden böler. Uç durumlar: öğelerin içindeki tırnakları veya virgülleri işlemez; scope'lar ve uuid'ler bunları hiçbir zaman içermediği için sorun olmaz. `{}` boş vektör verir.
+#### `ANSEKAI_LIST(parameter)` (makro)
+Bir SQL parçası: `ARRAY(SELECT jsonb_array_elements_text($n::jsonb))`, yani bir JSON parametresindeki listenin Postgres dizisi hali. Scope'ların, adreslerin ve oyun kimliklerinin yazıldığı yerlerde kullanılır.
 
-#### `array_text(items) -> std::string`
-Tersi: `{a,b}` üretir. Kaçış (escape) yok. Çağıranlar yalnızca zaten denetlenmiş scope'ları ve uuid değerlerini verir.
+#### `list_of(db::Value) -> std::vector<std::string>`
+JSON metni olarak gelen bir listeyi okur; sorgular dizileri `to_jsonb(...)::text` ile seçer. NULL liste boş vektördür. Listeler Postgres'e JSON olarak gidip gelir; bir öğe içinde hangi karakter olursa olsun, virgül de olsa, bütün kalır.
+
+#### `list_text(items) -> std::string`
+Tersi: öğeleri JSON metni olarak verir; sorgu bu parametreyi `ANSEKAI_LIST` ile okur.
 
 #### `joined(items, between) -> std::string`
 Öğeleri tek bir karakterle birleştirir. Token endpoint'inin `scope` cevabı için kullanılır (boşlukla ayrılmış).
@@ -159,12 +162,13 @@ PKCE S256: verifier'ın SHA-256 özeti, base64url olarak. Özeti `auth::sha256_h
 RFC 7636 kuralı: uzunluk 43 ile 128 arasında ve yalnızca harfler, rakamlar, `- . _ ~`.
 
 #### `good_redirect(uri) -> bool`
-Bir yönlendirme adresinin kaydedilip kaydedilemeyeceğine karar verir. Kurallar sırayla:
+Bir yönlendirme adresinin kullanılıp kullanılamayacağına karar verir. Bir program kaydolurken, bir giriş başlarken (`authorize`) ve bekleyen bir istek onay sayfası ya da kullanıcının cevabı için her yüklendiğinde sorulur. Kurallar sırayla:
 1. Boş olmamalı, en çok `kMaxUriSize` uzunluğunda olmalı, `#` içermemeli.
-2. `://` varsa, ilk `/` ya da `?` öncesindeki kısım `@` içermemeli (gösterilen host'un gerçek host'tan farklı olduğu `https://ansekai.dev@evil.example/` gibi hileleri engeller).
-3. `https://` ve ardından bir şey: izinli.
-4. Loopback `http://localhost`, `127.0.0.1`, `[::1]` ve ardından `:` ya da `/`: izinli (kullanıcının kendi makinesindeki bir program).
-5. Aksi halde özel bir uygulama şeması (bir harfle başlar, harfler/rakamlar/`+ - .`); `http`, `javascript`, `data`, `file`, `vbscript`, `blob`, `about` hariç.
+2. Yalnızca bir adreste olabilecek karakterler: boşluk, kontrol karakteri ya da ASCII dışı bir şey yok; `" \ { } < > ^ |` ve ters tırnak da yok.
+3. `://` varsa, ilk `/` ya da `?` öncesindeki kısım `@` içermemeli (gösterilen host'un gerçek host'tan farklı olduğu `https://ansekai.dev@evil.example/` gibi hileleri engeller).
+4. `https://` ve ardından bir şey: izinli.
+5. Loopback `http://localhost`, `127.0.0.1`, `[::1]` ve ardından `:` ya da `/`: izinli (kullanıcının kendi makinesindeki bir program).
+6. Aksi halde özel bir uygulama şeması (bir harfle başlar, harfler/rakamlar/`+ - .`); `http`, `javascript`, `data`, `file`, `vbscript`, `blob`, `about` hariç.
 Uç durum: tek başına `https://` reddedilir (boyut 8'i aşmalı).
 
 #### `read_resource(resource) -> std::optional<std::string>`
@@ -215,14 +219,14 @@ Blocking modunda çalışır (veritabanını kullanır).
 #### `authorize(request) -> Response`
 `GET /oauth/authorize`. Kimseyi oturum açtırmaz; yalnızca isteği denetler ve onay sayfası için park eder. Adımlar:
 1. İstemciyi `client_id` ile yükler; bilinmiyorsa `consent_error("unknown_client")`.
-2. `redirect_uri` verilmemişse ve istemcinin tam olarak bir tane varsa onu kullanır. Yönlendirme, kayıtlı olanlardan biriyle tam olarak eşleşmeli, yoksa `unknown_redirect`.
+2. `redirect_uri` verilmemişse ve istemcinin tam olarak bir tane varsa onu kullanır. Yönlendirme, kayıtlı olanlardan biriyle tam olarak eşleşmeli ve `good_redirect`'i geçmeli, yoksa `unknown_redirect`: bugünkü kurallar daha önce kaydolmuş bir program için de geçerlidir.
 3. Şunları denetler: `response_type == code` (`unsupported_response_type`), `code_challenge_method == S256`, challenge uzunluğu tam 43, state en çok 500 karakter (`invalid_request`), scope'ların hepsi bilinen (`invalid_scope`), resource geçerli (`invalid_target`). Scope verilmemişse tüm scope'lar sunulur; kullanıcı onay sayfasında seçer.
 4. Veritabanı: süresi dolmuş `oauth_requests` kayıtlarını siler, yenisini ekler (10 dakika ömürlü) ve id'sini alır.
 5. `public_url/connect?request=<id>` adresine yönlendirir.
 Hatalar neden onay sayfasında kalır: herkes bir istemci kaydedebilir; hataları geri yönlendirmek bu sunucuyu açık bir yönlendirmeye (open redirect) çevirirdi.
 
 #### `pending(database, id) -> std::optional<Row>`
-Süresi dolmamış bir onay isteğini istemcisiyle birleştirerek yükler. `id` bir uuid değilse ya da hiçbir şey bulunamazsa boş döner. Satır sütunları sırayla: 0 client_id, 1 istemci adı, 2 istemci uri, 3 redirect_uri, 4 state, 5 challenge, 6 scopes (metin), 7 resource, 8 logo uri.
+Süresi dolmamış bir onay isteğini istemcisiyle birleştirerek yükler. `id` bir uuid değilse, hiçbir şey bulunamazsa ya da yönlendirme adresi `good_redirect`'i geçmezse boş döner; çünkü cevap ne olursa olsun kullanıcının tarayıcısı sonunda oraya gider. Satır sütunları sırayla: 0 client_id, 1 istemci adı, 2 istemci uri, 3 redirect_uri, 4 state, 5 challenge, 6 scopes (JSON metni), 7 resource, 8 logo uri.
 
 #### `panel_user(request) -> std::optional<User>`
 Panelde giriş yapmış kişi. İstekte herhangi bir `Authorization` başlığı varsa boş döner: bir token hiçbir zaman bir şeyi onaylamamalı; yalnızca bir insan karar verir. Aksi halde `auth::request_user`.
@@ -326,7 +330,7 @@ Kullanıcının her grant'ine ait tüm token'ları siler. Grant'lerin kendisi ka
 - **`authorize` hataları programa geri gitmez.** Bu, açık yönlendirmeyi (open redirect) önler. Yalnızca token endpoint hataları `oauth_error` kullanır.
 - **Kodlar tek kullanımlıktır ve çalıntı kod tespiti** token ailesini siler; hatayı döndürmeden önceki commit önemlidir, yoksa silme geri alınırdı.
 - **Yenileme rotasyonu:** eski bir yenileme token'ının yeniden kullanılması tüm aileyi öldürür. Bu yüzden bir ağ hatasından sonra yenilemeyi tekrar deneyen bir istemci oturumunu kaybedebilir.
-- **`array_of` / `array_text` tırnaklama yapmaz.** İçlerine yalnızca güvenli değerler (scope'lar, uuid'ler) koyun.
+- **Diziler JSON olarak gidip gelir.** Okurken `to_jsonb(...)::text` ve `list_of`, yazarken `ANSEKAI_LIST` ve `list_text` kullanın; Postgres dizi metnini asla elle kurmayın.
 - **Node'lar** hiçbir OAuth token'ına cevap vermez: `role == "node"` iken `bearer_access` boş döner.
 - **Parola değişikliği** `end_all` fonksiyonunu çağırmalıdır (`auth/routes.cpp` içinde zaten çağırıyor).
 - **`logs:read`** scope listesinde sunulur ama henüz hiçbir route onu kullanmaz.
@@ -338,5 +342,5 @@ Kullanıcının her grant'ine ait tüm token'ları siler. Grant'lerin kendisi ka
 1. **Token'ların yeni bir panel route'una ulaşmasını sağlamak.** `oauth.cpp` içindeki `kRoutes` dizisine bir `{"METHOD", "/api/...", "scope"}` satırı ekleyin ve dizi boyutunu artırın. Uyan en düşük scope'u seçin. Route tek bir oyun üzerinde çalışıyorsa, `homes::request_game`'in okuduğu biçimde bir oyun id'si taşımalıdır. MCP route'u `token_routes()` üzerinden alır. `oauth_user` için başka bir şey gerekmez.
 2. **Yeni bir scope eklemek.** `kScopes` sonuna ekleyin (ve dizi boyutu 12'yi artırın), `kRoutes` içinde kullanın ve site frontend'indeki onay sayfası metnini güncelleyin (onay sayfası her scope'u açıklar; dosyası bu modülün dışındadır, nerede olduğu belirsiz). Eski grant'ler, kullanıcı yeniden onaylayana kadar bu scope'a sahip olmaz.
 3. **Token ömürlerini değiştirmek.** `kAccessSeconds`, `kRefreshDays`, `kCodeSeconds` ya da `kRequestMinutes` değerlerini düzenleyin. SQL'de `std::to_string` ile kullanılırlar, bu yüzden şema değişikliği gerekmez.
-4. **Başka bir yönlendirme biçimine ya da resource'a izin vermek.** `good_redirect` (adresler için) ya da `read_resource` (token hedef kitlesi için) fonksiyonunu düzenleyin. `@` host denetimini ve engellenen şema listesini koruyun.
+4. **Başka bir yönlendirme biçimine ya da resource'a izin vermek.** `good_redirect` (adresler için) ya da `read_resource` (token hedef kitlesi için) fonksiyonunu düzenleyin. Karakter denetimini, `@` host denetimini ve engellenen şema listesini koruyun.
 5. **Bir tabloya sütun eklemek.** `Ansekai/backend/migrations` içinde sıradaki numarayla yeni bir migration yazın, sonra ilgili handler'daki SELECT/INSERT'i değiştirin ve sütun konumu sırasını unutmayın.

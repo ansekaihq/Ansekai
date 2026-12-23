@@ -246,8 +246,10 @@ Bir rotayı `Authorization: Bearer <token>` ile çağırır. `(status, text)` d�
 İddialar, sırayla:
 
 - Metadata: `/.well-known/oauth-authorization-server` içinde `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]` vardır; `/.well-known/oauth-protected-resource/mcp` kaynağı `PUBLIC/mcp` olarak adlandırır.
-- Kayıt `javascript:`, gerçek bir ana makineye düz http, bir fragment, boş bir liste ve gizli ana makineleri (`user@host`, aksi halde iyi bir ana makine gibi görünürdü) reddeder. Bir uygulama şemasına (`cursor://...`) izin verilir. Bir logo https olmalıdır. Herkese açık (public) bir istemci `ansekai_client_...` kimliği alır ve sır almaz.
+- Kayıt `javascript:`, gerçek bir ana makineye düz http, bir fragment, boş bir liste, gizli ana makineleri (`user@host`, aksi halde iyi bir ana makine gibi görünürdü) ve içinde boşluk, süslü parantez, tırnak, ters eğik çizgi ya da satır sonu olan adresleri reddeder. Bir uygulama şemasına (`cursor://...`) izin verilir. Bir logo https olmalıdır. Herkese açık (public) bir istemci `ansekai_client_...` kimliği alır ve sır almaz.
 - Güvenli bir geri dönüş yolundan önceki hatalar `/connect?error=...` adresine gider (unknown_client, unknown_redirect, PKCE `plain` için invalid_request, invalid_scope, başka bir kaynak için invalid_target).
+- Virgül içeren kayıtlı bir adres tek adrestir: bütün olarak geri gelir, bir parçası geri dönüş yolu değildir (`unknown_redirect`) ve `deny` tarayıcıyı bütününe gönderir.
+- Saklanan adresler yeniden kontrol edilir: SQL ile `oauth_clients`'a ya da bekleyen bir `oauth_requests` satırına yazılmış, adres olmayan bir değer `unknown_redirect`, `approve` ve `deny` için 404 verir.
 - Onay sayfası: oturum gerektirir (401); istemci adını, scope'ları ve oyunları gösterir; onaylama, istenmemiş bir scope'u (400) ve başka birinin oyununu (400) reddeder; reddetme `access_denied` ile yönlendirir ve istek artık yoktur (404).
 - Bir token ile: oyunları listeler, birini okur, `code:write` ile bir eklenti oluşturur, ancak yayımlamak `code:publish` gerektirir (401 ya da 404); oyun silme bir token için asla çalışmaz; `/api/auth/me` ve `/api/oauth/apps` token'lar için değildir; başkalarının oyunları kapalı kalır; uydurma bir token 401 verir.
 - Bir kod bir kez çalışır; yeniden kullanmak 400 `invalid_grant` verir ve verdiği token'ları sonlandırır. Yanlış bir PKCE verifier 400 verir.
@@ -300,7 +302,7 @@ Yönetici tarafındaki Operations sayfası iki şey gösterir: SDK'ların nerede
 
 #### `OPERATIONS_PORT`
 
-4145. Sahtenin portu.
+`PORT + 45`, slot 0'da 4145. Sahtenin portu.
 
 #### `KEY_ID`
 
@@ -367,7 +369,7 @@ Misafir hesaplarını kanıtlar. Misafirler varsayılan olarak kapalıdır (403 
 
 #### `test_google_players()`
 
-Google ile girişi kanıtlar. Test, `google_id_token(claims, kid, signer, alg)` ile ve `google_key` anahtarlarıyla kendi sahte Google ID token'larını üretir; sunucu Google anahtarlarını bir sahteden alır (`google_key_fetches` alımları sayar). İddialar: varsayılan olarak kapalı; istemci kimliği yoksa hiçbir token kabul edilmez; `google-clients` kimlikleri doğrular (biçim `...apps.googleusercontent.com`, tırnak hileleri yok, en fazla 10; kopyalar bir kez kaydedilir). Geçerli bir token bir oyuncu oluşturur (e-posta küçük harfe çevrilir, misafir değil); `sub`, başka bir e-posta olsa bile sonradan aynı oyuncuyu bulur. Reddedilen token'lar (her biri 401 `invalid_google_token`): yanlış audience, eski, yanlış issuer, doğrulanmamış e-posta, e-posta yok, yanlış anahtar, bilinmeyen anahtar kimliği, `alg` HS256, değiştirilmiş payload, JWT olmayan. Bilinmeyen bir anahtar bir dakika içinde başka bir anahtar alımını tetiklemez. Önce bir e-posta kaydetmiş bir oyuncu Google hesabını alır: önceki oturum kapanır ve şifre çalışmaz olur (kayıt sırasında kimse o e-postayı kanıtlamadı). Aynı e-postalı başka bir Google hesabı 409 `email_taken` verir. Bir Google oyuncusunun şifresi yoktur. Bir misafir Google ekleyebilir (`idToken` ile `upgrade`), id'sini korur; başka bir oyuncunun Google hesabı 409 `google_taken` verir. Panel Google oyuncularını işaretler. WebSocket üzerinden `auth.google` çalışır. Google'ı kapatmak 403 verir.
+Google ile girişi kanıtlar. Test, `google_id_token(claims, kid, signer, alg)` ile ve `google_key` anahtarlarıyla kendi sahte Google ID token'larını üretir; sunucu Google anahtarlarını bir sahteden alır (`google_key_fetches` alımları sayar). İddialar: varsayılan olarak kapalı; istemci kimliği yoksa hiçbir token kabul edilmez; `google-clients` kimlikleri doğrular (biçim `...apps.googleusercontent.com`, tırnak hileleri yok, en fazla 10; kopyalar bir kez kaydedilir). Geçerli bir token bir oyuncu oluşturur (e-posta küçük harfe çevrilir, misafir değil); `sub`, başka bir e-posta olsa bile sonradan aynı oyuncuyu bulur. Bir token bir kez giriş yapar: aynısı hemen yeniden kabul edilir, üç dakika önce kullanılmış olan (`google_tokens_used.used_at` SQL ile geri alınır) reddedilir. Reddedilen token'lar (her biri 401 `invalid_google_token`): yanlış audience, eski, yanlış issuer, doğrulanmamış e-posta, e-posta yok, yanlış anahtar, bilinmeyen anahtar kimliği, `alg` HS256, değiştirilmiş payload, JWT olmayan. Bilinmeyen bir anahtar bir dakika içinde başka bir anahtar alımını tetiklemez. Önce bir e-posta kaydetmiş bir oyuncu Google hesabını alır: önceki oturum kapanır ve şifre çalışmaz olur (kayıt sırasında kimse o e-postayı kanıtlamadı). Aynı e-postalı başka bir Google hesabı 409 `email_taken` verir. Bir Google oyuncusunun şifresi yoktur. Bir misafir Google ekleyebilir (`idToken` ile `upgrade`), id'sini korur; başka bir oyuncunun Google hesabı 409 `google_taken` verir. Panel Google oyuncularını işaretler. WebSocket üzerinden `auth.google` çalışır. Google'ı kapatmak 403 verir.
 
 #### `test_guest_cleanup()`
 

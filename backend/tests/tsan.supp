@@ -1,3 +1,6 @@
 # ThreadSanitizer sees the threads of the Cassandra driver of ScyllaDB and its libuv, which aren't built with it: what happens inside them isn't ours
 called_from_lib:libcassandra.so.2
 called_from_lib:libuv.so.1
+# OpenSSL 3 reads its tables shared by every thread without a lock and writes them under one, ThreadSanitizer sees only the copy
+# of the write and the compare of the read inside libcrypto, which isn't built with it, and calls the two TLS starts of two threads a race
+called_from_lib:libcrypto.so.3

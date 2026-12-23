@@ -91,6 +91,7 @@ Network of servers
 - `region`: where this server is. A new game picks a region and stays on a server of it.
 - `insecure_network`: lets members talk over plain HTTP. Only for a developer's machine.
 - `frontend_secret`: a secret that Caddy (the reverse proxy), the panel and the docs of this machine send. Only a request that carries it can name its visitor or count as "this machine".
+- `setup_token`: the setup asks for it when it is set. `install.sh` makes it and shows it to whoever installed the server; every user of the machine reaches the port of the panel, only that person knows this.
 - `metrics_token`: a bearer token for `/metrics` (Prometheus). Empty lets only this machine in.
 
 Timers (all in seconds, the tests make them short)
@@ -241,6 +242,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (at least 1), `ANSEKAI_ROLLOUT_CHECK` 15 (at least 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: empty.
+- `ANSEKAI_SETUP_TOKEN` -> `setup_token`, empty: the setup asks for no code then.
 - `ANSEKAI_ADMIN_SECOND_STEP`: `admin_second_step` is true unless the text is exactly `false`. `ANSEKAI_SECRET_KEY_FILE` -> `secret_key_path`, `/etc/ansekai/secret.key`.
 - `ANSEKAI_PEER_PORT` 4006.
 - `ANSEKAI_WEBTRANSPORT_PORT`: default is the TLS port number, so it is read after `tls_port`. This ordering matters.

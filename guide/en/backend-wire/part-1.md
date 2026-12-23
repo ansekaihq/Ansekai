@@ -53,7 +53,7 @@ So the bytes are `07 01 02 'h' 'p' 03 14`. Note the key has no tag, only a varin
 
 ### `backend/include/ansekai/wire/wire.hpp` — the public interface
 
-The header declares the tag enum, the depth limit, the `Writer` and `Reader` classes and `to_json`. It includes `nlohmann/json.hpp` (needed because the signatures use `nlohmann::json`), `<cstdint>`, `<string>` and `<string_view>`. The comment at the top says the idea: smaller than JSON, a vector is twelve bytes, a value starts with its tag, whole numbers are varints, text and lists start with their length.
+The header declares the tag enum, the depth limit, the `Writer` and `Reader` classes, `to_json` and `utf8`. It includes `nlohmann/json.hpp` (needed because the signatures use `nlohmann::json`), `<cstdint>`, `<string>` and `<string_view>`. The comment at the top says the idea: smaller than JSON, a vector is twelve bytes, a value starts with its tag, whole numbers are varints, text and lists start with their length.
 
 #### `enum class Tag : uint8_t`
 The one-byte kind of a value. Values:
@@ -118,8 +118,8 @@ Maps signed to unsigned so small negatives stay small: 0->0, -1->1, 1->2, -2->3.
 #### `int64_t unzigzag(uint64_t)`
 The reverse: `(value >> 1) ^ -(value & 1)`.
 
-#### `bool utf8(std::string_view)`
-Strict UTF-8 check. Why: nlohmann throws an exception when it writes JSON with bad UTF-8, so bad text must never get into a json value. It works out the length from the first byte (1 to 4; other starts such as a stray 0x80 byte or 0xF8+ give size 0 = false), checks there are enough bytes, checks every following byte looks like `10xxxxxx`, and then checks the code point: no overlong forms (smaller than the minimum for its length), nothing above U+10FFFF, no surrogates (U+D800 to U+DFFF). Returns true for an empty string. Called only by `Reader::json` for Text values and map keys.
+#### `bool ansekai::wire::utf8(std::string_view)` (public)
+Strict UTF-8 check. Why: nlohmann throws an exception when it writes JSON with bad UTF-8, so bad text must never get into a json value. It works out the length from the first byte (1 to 4; other starts such as a stray 0x80 byte or 0xF8+ give size 0 = false), checks there are enough bytes, checks every following byte looks like `10xxxxxx`, and then checks the code point: no overlong forms (smaller than the minimum for its length), nothing above U+10FFFF, no surrogates (U+D800 to U+DFFF). Returns true for an empty string. Called by `Reader::json` for Text values and map keys, and by `greeting_name` of the mail module for a name.
 
 #### `Writer::byte`
 `push_back` one char.

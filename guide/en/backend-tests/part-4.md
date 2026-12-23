@@ -246,8 +246,10 @@ Calls a route with `Authorization: Bearer <token>`. Returns `(status, text)`.
 Claims, in order:
 
 - Metadata: `/.well-known/oauth-authorization-server` has `issuer`, `token_endpoint`, `code_challenge_methods_supported == ["S256"]`; `/.well-known/oauth-protected-resource/mcp` names resource `PUBLIC/mcp`.
-- Registration refuses `javascript:`, plain http to a real host, a fragment, an empty list, and hidden hosts (`user@host`, which would otherwise look like a good host). An app scheme (`cursor://...`) is allowed. A logo must be https. A public client gets an id `ansekai_client_...` and no secret.
+- Registration refuses `javascript:`, plain http to a real host, a fragment, an empty list, hidden hosts (`user@host`, which would otherwise look like a good host) and addresses with a space, a brace, a quote, a backslash or a line break. An app scheme (`cursor://...`) is allowed. A logo must be https. A public client gets an id `ansekai_client_...` and no secret.
 - Errors before a safe way back go to `/connect?error=...` (unknown_client, unknown_redirect, invalid_request for PKCE `plain`, invalid_scope, invalid_target for another resource).
+- A registered address with a comma is one address: it comes back whole, a piece of it is no way back (`unknown_redirect`), and the whole one is where `deny` sends the browser.
+- Stored addresses are checked again: one that is no address, written into `oauth_clients` or a waiting `oauth_requests` row with SQL, gives `unknown_redirect` or 404 for `approve` and `deny`.
 - Consent page: needs a session (401); shows client name, scopes, and the games; approve refuses a scope not asked (400) and another person's game (400); deny redirects with `access_denied` and the request is then gone (404).
 - With a token: lists the games, reads one, with `code:write` creates a plugin, but publish needs `code:publish` (401 or 404); delete game never works for a token; `/api/auth/me` and `/api/oauth/apps` are not for tokens; others' games stay closed; a made-up token gives 401.
 - A code works once; using it again gives 400 `invalid_grant` and ends the tokens it gave. A wrong PKCE verifier gives 400.
@@ -300,7 +302,7 @@ The Operations page of the admin side shows two things: where the SDKs are publi
 
 #### `OPERATIONS_PORT`
 
-4145. Port of the fake.
+`PORT + 45`, 4145 in slot 0. Port of the fake.
 
 #### `KEY_ID`
 
@@ -367,7 +369,7 @@ Proves guest accounts. Guests are off by default (403 `method_disabled`); the pa
 
 #### `test_google_players()`
 
-Proves Google sign in. The test makes its own fake Google ID tokens with `google_id_token(claims, kid, signer, alg)` and keys from `google_key`; the server fetches Google keys from a fake (`google_key_fetches` counts fetches). Claims: off by default; with no client ids no token is taken; `google-clients` validates ids (shape `...apps.googleusercontent.com`, no quote tricks, max 10; duplicates saved once). A valid token creates a player (email lowercased, not a guest); the `sub` finds the same player later even with another email. Refused tokens (each 401 `invalid_google_token`): wrong audience, old, wrong issuer, unverified email, no email, wrong key, unknown key id, `alg` HS256, changed payload, not a JWT. An unknown key does not trigger another key fetch within a minute. A player who registered an email first gets the Google account: the early session closes and the password stops working (nobody proved that email at registration). Another Google account with the same email gives 409 `email_taken`. A Google player has no password. A guest can add Google (`upgrade` with `idToken`), keeps its id; another player's Google account gives 409 `google_taken`. The panel marks Google players. Over WebSocket `auth.google` works. Turning Google off gives 403.
+Proves Google sign in. The test makes its own fake Google ID tokens with `google_id_token(claims, kid, signer, alg)` and keys from `google_key`; the server fetches Google keys from a fake (`google_key_fetches` counts fetches). Claims: off by default; with no client ids no token is taken; `google-clients` validates ids (shape `...apps.googleusercontent.com`, no quote tricks, max 10; duplicates saved once). A valid token creates a player (email lowercased, not a guest); the `sub` finds the same player later even with another email. A token signs in once: the same one again at once is fine, one that was used three minutes ago (`google_tokens_used.used_at` moved with SQL) is refused. Refused tokens (each 401 `invalid_google_token`): wrong audience, old, wrong issuer, unverified email, no email, wrong key, unknown key id, `alg` HS256, changed payload, not a JWT. An unknown key does not trigger another key fetch within a minute. A player who registered an email first gets the Google account: the early session closes and the password stops working (nobody proved that email at registration). Another Google account with the same email gives 409 `email_taken`. A Google player has no password. A guest can add Google (`upgrade` with `idToken`), keeps its id; another player's Google account gives 409 `google_taken`. The panel marks Google players. Over WebSocket `auth.google` works. Turning Google off gives 403.
 
 #### `test_guest_cleanup()`
 

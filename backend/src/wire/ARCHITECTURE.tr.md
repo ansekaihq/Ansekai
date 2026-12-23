@@ -39,7 +39,7 @@ Replica:  oda durumunda tutulan değer baytı -> Writer::raw ile pakete (yeniden
           durum değişikliği baytı -> to_json -> oda koduna JSON
 ```
 
-Çağıranlar: `backend/src/rooms/rooms.cpp`, `backend/src/rooms/sync.cpp`, `backend/src/plugins/replica.cpp`. Paket türü baytları (`kCall`, `kReply`, `kEvent`) burada değil, `backend/include/ansekai/plugins/replica.hpp` içindedir.
+Çağıranlar: `backend/src/rooms/rooms.cpp`, `backend/src/rooms/sync.cpp`, `backend/src/plugins/replica.cpp`; mail modülü yalnızca `utf8` kullanır. Paket türü baytları (`kCall`, `kReply`, `kEvent`) burada değil, `backend/include/ansekai/plugins/replica.hpp` içindedir.
 
 ## Durum ve nerede yaşar
 

@@ -44,7 +44,8 @@ POST /api/players/login  {email, password}
   -> http_call: JSON nesnesi + Content-Type? (yoksa 400 invalid_request)
   -> access_of: X-Ansekai-Key başlığı -> find_access (1 SQL)   (yok -> 401 invalid_key)
   -> refused(): stopped / sdk_access / sdk_off / overage / wrong_connection / hız sınırı
-  -> login(): parola > 128? 401 -> verify_player (özet kontrolü, satır yoksa waste_password_check)
+  -> login(): parola > 128? 401 -> adresin ve oyuncunun yanlış parolaları: doldu mu? 429 rate_limited
+             -> verify_player (özet kontrolü, satır yoksa waste_password_check) -> doğru: denemeler geri verilir
   -> signed_in -> create_session: token_settings, issue_token ya da rastgele, sha256(token) INSERT
   -> plugin olayı player.signed_in
   -> with_protocol: X-Ansekai-Protocol başlıkları
@@ -67,6 +68,7 @@ token
 idToken -> verify_google_token
    3 parçaya böl -> başlık alg RS256 + kid olmalı -> google_key(kid) -> RS256 doğrula
    -> iss, aud client_ids içinde, exp, email_verified, sub, email
+-> google_tokens_used: ilk kullanım ya da 2 dakika içinde yeniden (yoksa 401 invalid_google_token)
 -> google_player (en çok 2 tur): google_id ile bul | aynı e-postalı oyuncuyu devral (parolayı sil, oturumları sil) | INSERT
 -> signed_in
 ```
@@ -92,11 +94,12 @@ follow_hold(owner): sahibin tüm oyunları için tek SQL -> stop_clients ya da r
 
 | Durum | Nerede | Not |
 |---|---|---|
-| players, player_sessions, game_tokens, games, users, game_auth_methods, game_modules | veritabanı | oturum token'ı yalnızca SHA-256 özeti olarak; anahtarlar hex metin |
+| players, player_sessions, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | veritabanı | oturum token'ı yalnızca SHA-256 özeti olarak; anahtarlar hex metin |
 | durdurulan oyunlar haritası | bellek (`stopped.cpp`) | yeniden başlatmada kaybolur; yalnızca `follow_hold` kurar (unclear: açılışta her sahip için çağrılıp çağrılmadığı) |
 | link `SessionTable` işaretçisi | bellek, atomik | `add_routes` bir kez ayarlar |
 | Google anahtar önbelleği | bellek (`google.cpp`) | süreç başına, yeniden çekilince değişir |
 | e-posta hız sınırlayıcı | bellek, `email_checks` içinde fonksiyon-static `Limiter` | oyun ve IP başına |
+| yanlış parolalar | bellek, `login` içinde fonksiyon-static `Guesses` ve `Limiter` | oyuncu başına ve oyun ile IP başına, yeniden başlatmada kaybolur |
 | dosyalar | yok | |
 
 ## 4. Thread'ler ve kilitler
@@ -123,8 +126,9 @@ Güvenilen: veritabanı içeriği, config, API anahtarı başlığı (herkese a�
 Kontrol edilenler:
 - Token'lar: JWT başlık metni birebir (`alg: none` yok), HMAC `CRYPTO_memcmp` ile karşılaştırılır, Ed25519 doğrulama, PASETO pre-auth kodlaması, `iss` = `ansekai`, `aud` = oyun id'si, `exp`. İmzalı token'ın ayrıca bir oturum satırı olmalı ve satır birleştirmesi oyun id'sini içerir.
 - Parolalar: uzunluk 8 ile 128; özet `hash_password(password, game_id)` ile; yanlış e-posta ve yanlış parola için aynı hata; `waste_password_check` süreyi eşit tutar.
+- Yanlış parolalar, her oyunda: bir oyuncu için bir adresten 15 dakikada 10, her yerden 50 olduktan sonra her adresten 3, bir oyun için bir adresten 50. Yalnızca yanlışlar sayılır.
 - E-postalar: kayıt ve yükseltmede oyun ve IP başına saatte 100 sınır.
-- Google: yalnızca `kid`'li RS256; issuer, audience listesi, süre, `email_verified`; token boyutu en çok 4096. Google girişi, aynı e-postalı parolayla kayıtlı oyuncuyu devralır ve parolasını ve oturumlarını siler.
+- Google: yalnızca `kid`'li RS256; issuer, audience listesi, süre, `email_verified`; token boyutu en çok 4096. Bir token bir oyunda bir kez giriş yapar (aynısı yalnızca 2 dakika boyunca yeniden kabul edilir). Google girişi, aynı e-postalı parolayla kayıtlı oyuncuyu devralır ve parolasını ve oturumlarını siler.
 - Geçit sırası: durdurulmuş, sdk kapalı, motor SDK kapalı, limit aşımı (`auth`/`data` hariç), yanlış bağlantı, hız sınırı. Pahalı özet işlemi geçitten sonra gelir.
 - Link anahtarları `config.insecure_link` yoksa yalnızca TLS üzerinden gider.
 - CORS bilerek her origin'e açıktır (anahtarlar herkese açık).
@@ -143,7 +147,7 @@ Kontrol edilenler:
 - `backend/tests/tokens_test.cpp`: `every_type_expires_on_time`, `zero_never_ends`, `other_games_and_changed_tokens_fail`, `a_forged_old_token_is_invalid`, `no_algorithm_tricks` (dört imzalı tip).
 - `backend/tests/auth_test.cpp`: parola tarafı (`hash_password`, auth modülünde).
 - `backend/tests/e2e/players.py`: `test_tokens`, `test_guests`, `test_google_players` (`google_keys_url` ile sahte anahtar sunucusu), `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`.
-- `backend/tests/e2e/security.py`: tek oyun anahtarıyla giriş seli diğer oyunları yavaşlatmamalı.
+- `backend/tests/e2e/security.py`: `test_player_guesses` (oyuncu ve adres başına yanlış parolalar) ve tek oyun anahtarıyla giriş seli diğer oyunları yavaşlatmamalı.
 - Diğer e2e dosyaları route'ları kullanır (`games.py`, `clients.py`, `realtime.py`, `rooms.py`, `storage.py`, `connections.py`).
 
 ## 9. Nasıl eklenir / değiştirilir

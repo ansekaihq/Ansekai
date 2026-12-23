@@ -84,7 +84,7 @@ There are no CSS files in this module.
 - **Memory copy of settings.** The table `site_settings` has one row. `site::load(database)` copies it into a `shared_ptr<const Settings>`. Readers call `site::settings()`. After you write the table you must call `load`.
 - **Hidden admin path.** Admin routes answer 404 (never 401/403) unless the request carries the secret path in the `X-Ansekai-Admin` header and the user is an admin. The check is `admin_of(request)`. An admin without a second step gets 404 as well until it sets TOTP up; `admin_before_second_step` is the one check that still lets it in, for the setup routes.
 - **The gate.** `site::gate` is set on the router. It does the flood limit, cross-site cookie block, the node rules and the "private site" rules before any handler runs.
-- **Local.** A request is "local" only if it comes from loopback and the frontend proved itself with its secret (`is_local`). The setup wizard needs it.
+- **Local.** A request is "local" only if it comes from loopback and the frontend proved itself with its secret (`is_local`). The setup wizard needs it, and also the setup code of `install.sh` when `ANSEKAI_SETUP_TOKEN` is set.
 - **Alert life cycle.** `raise` (starts), `clear` (ends), `tell` (once). Nodes send them to the main; the main tells the admins at once, again every 30 minutes, and once when over.
 - **Notification channels.** Each developer chooses e-mail and Telegram per event (`balance_low`, `spend_fast`, `topup`, `regions_stopped`, `game_stopped`). `once` plus `clear` keeps an event quiet until the condition ends.
 - **Status minutes.** The main checks each region once a minute and writes `status_days` and `incidents`.

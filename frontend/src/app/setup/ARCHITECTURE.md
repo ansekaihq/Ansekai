@@ -4,7 +4,7 @@ Details per function: [guide/en/frontend-app-setup/part-1.md](../../../../guide/
 
 ## Parts
 
-- `page.tsx`: server component. Draws `Logo` and `<SetupForm/>`. No state, no checks.
+- `page.tsx`: server component. Draws `Logo` and, inside `Suspense`, `Setup`, which reads `getSite()` and draws `<SetupForm needsToken/>`. No state, no checks.
 - `setup-form.tsx`: client component (`"use client"`). All state, all screens, all `fetch` calls.
 - `setup.module.css`: styles. `page.tsx` and `setup-form.tsx` also reuse `../login/login.module.css`.
 - Outside the folder: `frontend/src/proxy.ts` (who may open `/setup`), `frontend/src/lib/i18n` (texts), `backend/src/site/site.cpp` (the routes).
@@ -19,7 +19,7 @@ proxy.ts --allows--> page.tsx --renders--> setup-form.tsx --fetch--> backend sit
 
 Main:
 ```
-welcome > language > role(+region) > admin > access > [verify] > done
+welcome > language > role(+region, code) > admin > access > [verify] > done
                                       |        |         |
                          checkAdmin() |        | finish()| verify()
                          (local only) |        v         v
@@ -29,8 +29,8 @@ welcome > language > role(+region) > admin > access > [verify] > done
 ```
 Node:
 ```
-welcome > language > role(+region) > node > done
-                                       | join(): POST /api/setup {role:"node", key, seed, name, language, region}
+welcome > language > role(+region, code) > node > done
+                                       | join(): POST /api/setup {token, role:"node", key, seed, name, language, region}
                                        v  -> members (shown on done)
 ```
 If `finish` gets no `code.ticket`, the wizard skips `verify` and goes to `done`.
@@ -46,7 +46,7 @@ None. It runs in the browser event loop. `pending` blocks double submits (button
 ## Failure and recovery
 
 - Network error or non-JSON body: `body` becomes `null`, the user sees `words.failed`, and can submit again.
-- Known error codes (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) return the user to `admin`; `invalid_region` returns to `role`. Other codes show `words.errors[code]` or `words.failed`.
+- Known error codes (`invalid_username`, `username_taken`, `invalid_password`, `invalid_email`) return the user to `admin`; `invalid_region` and `wrong_setup_token` return to `role`. Other codes show `words.errors[code]` or `words.failed`.
 - Reload in the middle: state is lost, the wizard restarts. If setup already finished, `proxy.ts` redirects away.
 - Clipboard failure on the final screen is not handled (`copied` just stays false).
 
@@ -54,6 +54,7 @@ None. It runs in the browser event loop. `pending` blocks double submits (button
 
 - This folder trusts the proxy and the backend for "only this machine, only before setup". The page itself would render for anyone who reaches it.
 - Browser checks (length, pattern, matching passwords) are comfort only; the backend validates again (see `backend/tests/e2e/website.py`, `test_setup`).
+- With `ANSEKAI_SETUP_TOKEN` set the backend takes a setup only with that code; the page asks for it when `/api/site` says `setupToken`.
 - The admin path comes from the backend and is shown only on the final screen.
 
 ## Performance limits

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import alerts
 from harness import *  # noqa: F401,F403
 
-OPERATIONS_PORT = 4145
+OPERATIONS_PORT = PORT + 45
 KEY_ID = "AKIATESTOPERATIONS"
 # What the fakes tell, the tests change them
 fake = {"godot": "v1.1.0", "web": "v1.0.0", "npm": "1.0.0", "assetlib": "1.0.3", "store": ["v1.0.3", "v1.1.0"], "costs": []}

@@ -47,7 +47,7 @@ Declares the configuration object. It is the default export, typed as `NextConfi
 - `cacheComponents: true` and `partialPrefetching: true`: Next 16 features for caching and prefetching parts of pages. (unclear: the exact effect on each page; the code only turns them on.)
 - `poweredByHeader: false`: removes the `X-Powered-By: Next.js` header.
 - `async headers()`: returns two groups.
-  1. For every path (`/:path*`): `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`. Why: no other site may put a page of this panel in a frame; a hidden frame of the consent page (`/connect`) or the admin side could steal a click.
+  1. For every path (`/:path*`): `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'`. Why: no other site may put a page of this panel in a frame; a hidden frame of the consent page (`/connect`) or the admin side could steal a click. The other two keep a page from pointing its relative addresses at another site and from loading plugins.
   2. For `/models/:path*` and `/landing/:path*`: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (one week, plus one day of serving stale while refreshing). Models and landing pictures rarely change. (In the source, the comment about this caching sits just above `poweredByHeader`, but it describes this rule.)
 - `async rewrites()`: returns `beforeFiles`, `afterFiles`, `fallback`.
   - `beforeFiles` (run before pages, so the hidden admin path, which is a catch-all single segment, never swallows them): `/oauth/:path*` to backend `/oauth/:path*`; `/mcp` to backend `/mcp`; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. In production Caddy sends these to the backend directly; the rewrites are for development and for setups without Caddy. (OAuth = login protocol for outside apps; MCP = the tool server for AI assistants.)
@@ -156,7 +156,7 @@ Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chu
 | `x-ansekai-client` | header | real client address |
 | `x-ansekai-admin` | header (set in `site-fetch.ts`) | hidden admin path being checked |
 | cache for `/models`, `/landing` | `max-age=604800`, `stale-while-revalidate=86400` | one week plus one day |
-| frame headers | `X-Frame-Options: DENY`, `frame-ancestors 'none'` | no framing |
+| page headers | `X-Frame-Options: DENY`, `frame-ancestors 'none'; base-uri 'self'; object-src 'none'` | no framing, no other base address, no plugins |
 | `missing` | `/_/missing` | 404 target |
 
 ## Things that bite

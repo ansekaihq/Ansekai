@@ -91,6 +91,7 @@ Sunucu ağı
 - `region`: bu sunucunun bulunduğu yer. Yeni bir oyun bir bölge seçer ve o bölgedeki bir sunucuda kalır.
 - `insecure_network`: üyelerin düz HTTP üzerinden konuşmasına izin verir. Yalnızca geliştiricinin makinesi için.
 - `frontend_secret`: bu makinedeki Caddy'nin (reverse proxy), panelin ve dokümanların gönderdiği bir sır. Yalnızca bunu taşıyan bir istek ziyaretçisini adlandırabilir ya da "bu makine" sayılabilir.
+- `setup_token`: ayarlıysa kurulum bunu sorar. `install.sh` üretir ve sunucuyu kurana gösterir; makinenin her kullanıcısı panelin portuna ulaşır, bunu yalnızca o kişi bilir.
 - `metrics_token`: `/metrics` (Prometheus) için bir bearer token. Boşsa yalnızca bu makine girebilir.
 
 Zamanlayıcılar (hepsi saniye cinsinden, testler bunları kısa yapar)
@@ -241,6 +242,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (en az 1), `ANSEKAI_ROLLOUT_CHECK` 15 (en az 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: boş.
+- `ANSEKAI_SETUP_TOKEN` -> `setup_token`, boş: o zaman kurulum kod sormaz.
 - `ANSEKAI_ADMIN_SECOND_STEP`: `admin_second_step` metin tam olarak `false` olmadıkça true. `ANSEKAI_SECRET_KEY_FILE` -> `secret_key_path`, `/etc/ansekai/secret.key`.
 - `ANSEKAI_PEER_PORT` 4006.
 - `ANSEKAI_WEBTRANSPORT_PORT`: varsayılan TLS portu numarasıdır, bu yüzden `tls_port`'tan sonra okunur. Bu sıra önemlidir.

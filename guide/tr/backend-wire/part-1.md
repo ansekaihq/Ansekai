@@ -53,7 +53,7 @@ Yani baytlar `07 01 02 'h' 'p' 03 14` olur. Anahtarın tag'i olmadığına dikka
 
 ### `backend/include/ansekai/wire/wire.hpp` — genel arayüz
 
-Başlık dosyası tag enum'unu, derinlik sınırını, `Writer` ve `Reader` sınıflarını ve `to_json`'ı bildirir. `nlohmann/json.hpp` (imzalar `nlohmann::json` kullandığı için gerekli), `<cstdint>`, `<string>` ve `<string_view>` dosyalarını include eder. En üstteki yorum fikri anlatır: JSON'dan küçük, bir vektör on iki bayt, bir değer kendi tag'iyle başlar, tam sayılar varint'tir, metin ve listeler uzunluklarıyla başlar.
+Başlık dosyası tag enum'unu, derinlik sınırını, `Writer` ve `Reader` sınıflarını, `to_json` ve `utf8`'i bildirir. `nlohmann/json.hpp` (imzalar `nlohmann::json` kullandığı için gerekli), `<cstdint>`, `<string>` ve `<string_view>` dosyalarını include eder. En üstteki yorum fikri anlatır: JSON'dan küçük, bir vektör on iki bayt, bir değer kendi tag'iyle başlar, tam sayılar varint'tir, metin ve listeler uzunluklarıyla başlar.
 
 #### `enum class Tag : uint8_t`
 Bir değerin tek baytlık türü. Değerler:
@@ -118,8 +118,8 @@ Bir liste ya da haritada en fazla 1.048.576 öğe. Daha büyük bir sayı bozuk 
 #### `int64_t unzigzag(uint64_t)`
 Tersi: `(value >> 1) ^ -(value & 1)`.
 
-#### `bool utf8(std::string_view)`
-Katı UTF-8 kontrolü. Neden: nlohmann, kötü UTF-8 ile JSON yazarken exception fırlatır, bu yüzden kötü metin bir json değerine asla girmemelidir. Uzunluğu ilk bayttan çıkarır (1 ile 4; başıboş bir 0x80 baytı ya da 0xF8+ gibi diğer başlangıçlar boyut 0 = false verir), yeterli bayt olup olmadığına bakar, sonraki her baytın `10xxxxxx` biçiminde olduğunu kontrol eder, sonra kod noktasını (code point) kontrol eder: gereğinden uzun kodlama (overlong; o uzunluk için asgariden küçük) yok, U+10FFFF üstü yok, vekil (surrogate) yok (U+D800 ile U+DFFF arası). Boş metin için true döner. Yalnızca `Reader::json` tarafından, Text değerleri ve harita anahtarları için çağrılır.
+#### `bool ansekai::wire::utf8(std::string_view)` (herkese açık)
+Katı UTF-8 kontrolü. Neden: nlohmann, kötü UTF-8 ile JSON yazarken exception fırlatır, bu yüzden kötü metin bir json değerine asla girmemelidir. Uzunluğu ilk bayttan çıkarır (1 ile 4; başıboş bir 0x80 baytı ya da 0xF8+ gibi diğer başlangıçlar boyut 0 = false verir), yeterli bayt olup olmadığına bakar, sonraki her baytın `10xxxxxx` biçiminde olduğunu kontrol eder, sonra kod noktasını (code point) kontrol eder: gereğinden uzun kodlama (overlong; o uzunluk için asgariden küçük) yok, U+10FFFF üstü yok, vekil (surrogate) yok (U+D800 ile U+DFFF arası). Boş metin için true döner. `Reader::json` tarafından Text değerleri ve harita anahtarları için, mail modülünün `greeting_name` fonksiyonu tarafından bir ad için çağrılır.
 
 #### `Writer::byte`
 Bir char'ı `push_back` yapar.

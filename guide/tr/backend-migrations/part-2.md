@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 164 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler ve sync)
+# backend-migrations — bölüm 2: 128 ile 166 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 164 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 166 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -189,6 +189,16 @@ Docs: tutulan bir top yine düşer (yeni rapor türü `float`, şüphe 0.25), ki
 
 Docs: `email_taken`, bir oyunda adres başına saatte 100 ile hız sınırlıdır; tutanına sürekli itilen tutulan bir nesne geri alınır.
 
+### `165_oauth_redirects.sql` — yönlendirme adresleri
+
+`redirect_uri` değeri adres olmayan (`javascript:` gibi bir şema ya da içinde boşluk, kontrol karakteri, tırnak, süslü parantez veya ters eğik çizgi olan) bekleyen `oauth_requests` satırlarını ve `redirect_uris` içinde böyle bir adresi olan her programı `oauth_clients` tablosundan, ona ait her şeyle birlikte siler. Böyle bir program yeniden kaydolur.
+
+### `166_codes_and_mail_order.sql` — e-postanın kodu, mail sırası, kullanılmış Google token'ları
+
+- `email_codes.mailed` BOOLEAN: hangi satırların posta gönderdiği ve kod tuttuğu. Kod artık e-postasına aittir, bu yüzden bekleyen bütün kodlar bir kez silinir.
+- `mail_outbox.priority` SMALLINT (0 hesapların kodları, 1 kayıtlar, 2 gerisi, varsayılan) ve `expires_at` (süresi dolan kod gönderilmez). Kısmi indeks `mail_outbox_waiting`, `(priority, id)` üzerinde yeniden kurulur.
+- `google_tokens_used` tablosu (`token_hash` birincil anahtar, `used_at`, `expires_at`, `expires_at` üzerinde indeks): Google oyuncularının giriş yaptığı ID token'lar, süreleri dolana kadar.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -213,7 +223,7 @@ Docs: `email_taken`, bir oyunda adres başına saatte 100 ile hız sınırlıdı
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `165_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `167_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).

@@ -35,7 +35,7 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
 | `accounts.cpp` | `User`, create and find users, sessions, Google identity link | `Database`, `crypto` |
 | `codes.cpp` | one-time e-mail codes with tickets | `Database`, `crypto`, `mail` |
 | `google.cpp` | consent URL, code to profile | libcurl, OpenSSL |
-| `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `site` (admin, alerts, secrets) |
+| `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `limits` (tries of the admin), `site` (admin, alerts, secrets) |
 | `deploy_keys.cpp` | key CRUD, allow-list, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limits, global unlimited flag | nothing |
 | `routes.cpp` | HTTP handlers, limiter, `request_user`, `refuse_held` | all of the above, `site`, `oauth`, `limits`, `network::homes` |
@@ -51,6 +51,7 @@ browser                 routes.cpp                     codes.cpp / accounts.cpp 
 POST /api/auth/register
    |--------------> register_user
    |                 checks: switches, JSON, email, password 8..128, name, terms
+   |                 too_many_sign_ups: 30 an hour per address --> 429 too_many_codes
    |                 hash_password (ALWAYS, even if email is taken)
    |                 email taken?  --yes--> send_taken --> row with random code hash + "account exists" mail
    |                              --no---> send_code(kSignUp, {email,name,hash}) --> email_codes row + code mail
@@ -68,7 +69,7 @@ If the site setting `pre_registration` is on, `register_code` hands the data to 
 ### 2.2 Sign in
 
 ```
-POST /api/auth/login --> too_many_logins (limiter) --> verify_login (Argon2id; fake check if no account)
+POST /api/auth/login --> too_many_logins (takes a try) --> verify_login (Argon2id; fake check if no account) --> right_login (gives it back)
    banned           -> 403 account_banned
    admin / no email -> second_factor::required ?  yes: 200 {secondFactor:{ticket}}   no: signed_in
    normal user      -> send_code(kSignIn) -> 202 {code:{ticket,email}}
@@ -117,11 +118,11 @@ change_email_code : (Google-only accounts: current-address code first) -> check_
 | Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
 | Google link | Postgres `identities` (provider `google`) | Made in one transaction with the user row. |
 | Sessions | Postgres `sessions` (token hash, expiry 30 days) | Raw token only in the cookie. |
-| Known browsers | Postgres `login_devices` (hash, newest 10, max 180 days) | Softens the rate limit. |
-| E-mail codes | Postgres `email_codes` (migrations `072_email_codes.sql`, `079_account_email.sql`) | Rows older than a day are deleted on every send. |
+| Known browsers | Postgres `login_devices` (hash, newest 10, max 180 days) | Their wrong passwords and second-step codes count apart from those of strangers. |
+| E-mail codes | Postgres `email_codes` (migrations `072_email_codes.sql`, `079_account_email.sql`, `166_codes_and_mail_order.sql`) | Rows that ran out are deleted on every send. `mailed` tells which rows sent a mail and hold a code. |
 | Second-step tickets, recovery codes | Postgres `second_factor_tickets`, `recovery_codes` | Hash only. |
 | Deploy keys | Postgres `deploy_keys` | Hash only; the secret is shown once. |
-| Login rate limit | Memory: a `static limits::Limiter` in `routes.cpp` | Lost on restart. |
+| Wrong passwords and sign ups | Memory: a `static limits::Guesses` (`guesses`) and a `static limits::Limiter` (`too_many_sign_ups`) in `routes.cpp`; the second-step tries of the admin in `admin_guesses` of `second_factor.cpp` | Lost on restart. The second-step tries of strangers are in `users`. |
 | Hash slots | Memory: function-local statics in `crypto.cpp` (`panel()` semaphore, `players()` `PlayerSlots`) | Per process. |
 | Placeholder hash | Memory: a function-local static in `waste_password_check` | Made on first use. |
 | "Everyone unlimited" flag | Memory: `std::atomic<bool>` in `plans.cpp` | Set by `site` from settings. |
@@ -135,9 +136,9 @@ No files are used by the module itself. Which migration made each table other th
 - Route handlers are registered as `RouteMode::Blocking`. They run on blocking worker threads of the HTTP layer, not on the Tsunagi I/O threads, and each thread has its own database connection (`db::thread_connection()`). `google_start` is not Blocking because it uses no database.
 - `PlayerSlots` (in `crypto.cpp`) has one `std::mutex` and a condition variable. The mutex protects the counters only. The Argon2 work runs outside the lock.
 - The panel pool is a `std::counting_semaphore`. A `HashSlot` object holds a slot for the life of one hash (RAII).
-- The login limiter (`limits::Limiter`) is shared by all threads; its thread safety is inside the `limits` module (unclear: not read here).
+- The counters (`limits::Guesses`, `limits::Limiter`) are shared by all threads; every shard of a `Limiter` has its own mutex.
 - `unlimited_for_everyone` is an atomic flag; no lock.
-- Database races are solved in SQL, not with C++ locks: `check_code` counts the attempt in the same UPDATE that selects the row, and uses `DELETE ... RETURNING` so a code works once; the TOTP step uses `UPDATE ... WHERE totp_last_step < $2`; a recovery code uses `used_at IS NULL`.
+- Database races are solved in SQL, not with C++ locks: `check_code` counts the attempt in the same UPDATE that selects the row, and uses `DELETE ... RETURNING` so a code works once; `take_try` counts a second-step code of a stranger in one UPDATE before it is compared; the TOTP step uses `UPDATE ... WHERE totp_last_step < $2`; a recovery code uses `used_at IS NULL`.
 - Blocking calls inside a handler: Argon2id (CPU, 64 MiB), Postgres queries, mail send, the Google token request (libcurl, 10 s timeout).
 
 ## 5. How it fails and recovers
@@ -148,8 +149,9 @@ No files are used by the module itself. Which migration made each table other th
 - **Mail server broken**: normal users cannot finish sign in (they need a code). The admin signs in with name and password (plus TOTP), on purpose.
 - **Google fails**: every failure redirects to `/login?error=<code>` and clears the state cookie.
 - **Wrong code or expired ticket**: 401 `wrong_code` (may retry) or 410 `code_expired`.
-- **Too many tries**: 429 `too_many_logins` with `Retry-After`; 429 `too_many_codes`; 429 `too_many_tries` for the second step. Ten wrong second-step codes in 15 minutes raise an admin alert.
-- **Restart**: sessions, tickets and codes survive (database). The login limiter and hash slots reset.
+- **Too many tries**: 429 `too_many_logins` with `Retry-After`; 429 `too_many_codes` for an address that signs up too often; 429 `too_many_tries` for the second step. Ten wrong second-step codes of a stranger in 15 minutes raise an admin alert, and so does every used recovery code.
+- **An email got enough mails**: no error. The ticket is a normal one and opens with the code of the newest mail in the inbox.
+- **Restart**: sessions, tickets and codes survive (database). The counters of wrong passwords and hash slots reset.
 - **Old data**: expired `email_codes` and second-step tickets are deleted during later sends and logins (no background job in this module).
 
 ## 6. Security boundaries
@@ -164,7 +166,9 @@ What it checks:
 - Cookies: only the SHA-256 is looked up. Constant-time compare (`same_text`, `CRYPTO_memcmp`) for codes, TOTP and passwords.
 - CSRF: every POST requires `is_json` (a cross-site form cannot send that type without a pre-check); `change_avatar` requires `image/` for the same reason. Cookies are `SameSite`. The Google flow compares the `state` query with the state cookie.
 - Enumeration: sign up, forgot, change e-mail answer the same for taken and free addresses. Password is always hashed. Missing accounts burn a fake Argon2 check (`waste_password_check`).
-- Brute force: per-code limit (5 tries), per-e-mail-and-purpose limit (5 codes in 15 minutes), per-account login limiter (10 per address, 50 total, 15 minutes), second step (5 tries per ticket, 10 fails per 15 minutes).
+- Brute force: codes have 8 letters out of 32 (40 random bits), a ticket takes 5 tries and an e-mail gets 5 mails per purpose while a code lives. Wrong passwords per account: 10 from one address in 15 minutes, and after 50 from everywhere each address has 3; right ones don't count, and the machine itself counts too. Second step: 5 tries per ticket, 10 wrong codes per 15 minutes, taken before the code is compared, those of the admin's own browsers apart from those of strangers.
+- Sign ups: 30 an hour per address, 100 per line of IPv6.
+- Recovery codes have 16 letters (64 random bits), and using one tells the admins.
 - Sensitive steps ask for the password again (`check_password`) so a stolen session is not enough.
 - Password change and e-mail change end other sessions, known browsers and OAuth tokens.
 - Avatar: magic bytes are checked (`picture_type`), the claimed type is not trusted; the download has `nosniff` and `Content-Security-Policy: default-src 'none'`.
@@ -179,7 +183,7 @@ What it checks:
 
 - Argon2id: 64 MiB memory, 3 iterations, 1 lane per hash, so about 64 MiB and one core each. Parallel hashes: `clamp(cores / 2, 1, 4)`. Panel pool: `max(1, slots / 2)`. Players share fairly: when another game waits, one game holds at most `max(1, slots / 2)`. Wait for a slot: 1 second.
 - Every sign-in costs one Argon2 hash plus a few queries; a code step costs an UPDATE and a DELETE.
-- `room_for_code` runs a cleanup DELETE on every send (cheap if the table is small).
+- `room_for_mail` runs two cleanup DELETEs on every send (cheap, only live rows stay in the table and an e-mail keeps at most 1000 tickets without a mail per purpose).
 - `user_json` runs several queries (locked games, subscription state, avatar version). It runs on sign-in and `me`.
 - Avatar up to 256 KiB, stored in Postgres as hex text on the way in (so about twice the size on the wire to the database).
 - `deploy_user` runs one SELECT per key request (plus one owner load) and one UPDATE per minute.
@@ -202,8 +206,8 @@ What it checks:
 4. **New or changed plan**: edit `kPlans` and `std::array<Plan, N>` in `plans.cpp`; new fields go into `struct Plan` and into all rows and `kUnlimitedPlan`. `choosable_plan` follows automatically. Billing may need a price (see the billing module).
 5. **New account route** (for example a locale): copy `change_name` (check `is_json`, `request_user`, validate with `text_field`, `UPDATE users`), add the field to `user_json` if the panel needs it, register in `add_routes`. Add a NEW migration for the column; never edit an old one.
 6. **Stronger password hashing**: change `kMemoryKib` / `kIterations` in `crypto.cpp`. Old hashes still verify, because the parameters are stored in each hash.
-7. **Change the sign-in limit**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, or the two `Policy` objects in `too_many_logins`.
+7. **Change the sign-in limit**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew`; how they work together is in `limits::Guesses`.
 8. **Second step for normal users**: the branch `user->is_admin || user->email.empty()` in `login` asks `second_factor::required`; the enable routes in `second_factor.cpp` use `site::admin_before_second_step`, so you also need enable routes for non-admins.
 9. **Another picture type**: add a signature check in `picture_type`.
 
-Always: keep answers equal for existing and missing accounts; keep `check_code` counting before comparing; keep the one-time `DELETE ... RETURNING`; and add a line to `CHANGELOG.md` under Unreleased.
+Always: keep answers equal for existing and missing accounts; keep taking a try before comparing (codes, passwords, the second step); keep the one-time `DELETE ... RETURNING`; and add a line to `CHANGELOG.md` under Unreleased.

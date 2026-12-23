@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-- CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one.
+- Security: a program that registers with OAuth keeps each of its addresses whole, one with a comma was stored as two. An address has only the letters an address may have, and it is checked again when a sign in starts, on the consent page and when the user answers. The panel leaves only for an address that isn't a script.
+- Security: the codes in mails have 8 letters and digits in place of 6 digits. A code belongs to its email: once an address got 5 mails while a code lives, a new ticket takes the code of the newest one, so a stranger who asks for resets no longer closes the way of the owner.
+- Security: wrong passwords of a developer account no longer lock its owner out. After 50 wrong ones from everywhere each address has 3 tries, an address of the owner included, and right passwords don't count. This machine counts too.
+- Security: players have the same protection in every game, without limits of its own too: 10 wrong passwords for one player and 50 for a game from one address in 15 minutes, then `rate_limited`. Many players behind one address sign in as before.
+- Security: the ID token of a Google player signs in once, the same client may send it again for 2 minutes.
+- Security: wrong codes of the second step are counted before they are compared, and those of someone who only has the password no longer keep the admin waiting in a browser it used before. Recovery codes have 16 letters, using one tells the admins. A server whose secrets of nodes or admins are locked with another key doesn't start.
+- Security: `POST /api/setup` asks for the setup code that `install.sh` prints, when `ANSEKAI_SETUP_TOKEN` is set.
+- Mail: codes go out before everything else, 4 mails at a time, and a code that ran out isn't sent any more. An address signs up 30 times an hour at most. The mail about a plan request names the account, its words stay on the admin page.
+- CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one. ThreadSanitizer leaves libcrypto alone like the Cassandra driver: OpenSSL 3 reads its shared tables without a lock, two TLS starts on two threads looked like a race.
 
 ## 1.18.0
 

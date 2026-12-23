@@ -3,6 +3,7 @@
 #include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/wire/wire.hpp"
 
 #include <curl/curl.h>
 
@@ -20,6 +21,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 /**
@@ -32,11 +35,15 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr std::chrono::seconds kRound(3);
-constexpr int kBatch = 20;
+constexpr int kSenders = 4;         // Mail servers take a moment for each mail, some go out side by side
+constexpr int kBatch = 5;           // Mails a sender takes at once
+constexpr int kClaimMinutes = 5;    // A mail a sender took is free again after this, a server that stopped in the middle sends it then
+constexpr int kOldestEvery = 4;     // One batch in this many takes what waits longest, a flood of codes doesn't hold back the rest for good
 constexpr long kTimeoutSeconds = 20;
 constexpr int kMaxDelayMinutes = 180;
 constexpr const char *kGiveUpAfter = "1 day";
 constexpr const char *kKeepSentFor = "30 days";
+constexpr std::chrono::minutes kCleanEvery(1);
 
 namespace
 {
@@ -120,13 +127,58 @@ namespace
     // short name of letters, digits and spaces is used, anything else gets a hello without it
     std::string greeting_name(const std::string &name)
     {
-        bool plain = name.size() <= 32 && std::ranges::all_of(name, [](char letter)
+        if (name.size() > 32 || !ansekai::wire::utf8(name))
         {
-            auto byte = static_cast<unsigned char>(letter);
-            return byte >= 128 || std::isalnum(byte) || letter == ' ' || letter == '-' || letter == '\'' || letter == '_';
-        });
+            return "";
+        }
 
-        return plain ? name : "";
+        for (std::size_t index = 0; index < name.size();)
+        {
+            auto byte = static_cast<unsigned char>(name[index]);
+
+            if (byte < 128)
+            {
+                if (!std::isalnum(byte) && byte != ' ' && byte != '-' && byte != '\'' && byte != '_')
+                {
+                    return "";
+                }
+
+                index++;
+                continue;
+            }
+
+            // Letters of other alphabets start at U+00C0. Below are signs, and U+2000 to U+2BFF has the marks that turn text around, dots and slashes that
+            // look like those of an address, arrows and pictures. From U+FE00 on come wide copies of the ASCII signs and more pictures
+            std::size_t size = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : 2;
+            uint32_t letter = byte & (0xffu >> (size + 1));
+
+            for (std::size_t next = 1; next < size; next++)
+            {
+                letter = (letter << 6) | (static_cast<unsigned char>(name[index + next]) & 63);
+            }
+
+            if (letter < 0xc0 || (letter >= 0x2000 && letter < 0x2c00) || (letter >= 0x3000 && letter < 0x3040) || letter >= 0xe000)
+            {
+                return "";
+            }
+
+            index += size;
+        }
+
+        return name;
+    }
+
+    // What goes out first: a person waits for a code, and a flood of sign ups must not hold back the codes of accounts
+    int priority_of(std::string_view template_name)
+    {
+        using namespace ansekai::mail::templates;
+
+        if (template_name == kSignInCode || template_name == kResetCode || template_name == kEmailCode)
+        {
+            return 0;
+        }
+
+        return template_name == kSignUpCode || template_name == kAccountExists ? 1 : 2;
     }
 
     // A header with letters outside of ASCII, like a Turkish subject. A line break would end the header and start another one: the title of an
@@ -480,7 +532,7 @@ namespace
             content.title = content.subject;
             content.lines.push_back(tr ? "Bir hesap ödeme yapmadan plan istedi. Başvuruyu admin panelinde Plan başvuruları sayfasında onaylayabilir ya da reddedebilirsin."
                                        : "An account asked for a plan without paying. Approve or reject it on the Plan requests page of the admin side.");
-            content.facts = {{tr ? "Başvuran" : "From", text_of(values, "name")}, {tr ? "Tür" : "Kind", text_of(values, "kind")}, {"Plan", plan}};
+            content.facts = {{tr ? "Hesap" : "Account", text_of(values, "account")}, {tr ? "Tür" : "Kind", text_of(values, "kind")}, {"Plan", plan}};
         }
         else if (template_name == ansekai::mail::templates::kPlanRequestRejected)
         {
@@ -739,19 +791,32 @@ namespace
         return server;
     }
 
-    void send_waiting(Database &database, const ansekai::core::Config &config)
+    // Send a few of the mails that wait, false when there was none. Other senders skip what this one took
+    bool send_waiting(Database &database, const ansekai::core::Config &config, bool oldest)
     {
-        auto site = ansekai::site::settings();
         std::string address = config.public_url;
+        auto taken = database.query(std::format("UPDATE mail_outbox SET next_at = now() + interval '{} minutes' WHERE id IN (SELECT id FROM mail_outbox WHERE sent_at IS NULL "
+                                                "AND next_at <= now() AND (expires_at IS NULL OR expires_at > now()) ORDER BY {} LIMIT {} FOR UPDATE SKIP LOCKED) "
+                                                "RETURNING id, to_address, template, language, values::text, attempts",
+                                                kClaimMinutes, oldest ? "id" : "priority, id", kBatch));
 
-        for (const auto &row : database.query("SELECT id, to_address, template, language, values::text, attempts FROM mail_outbox "
-                                              "WHERE sent_at IS NULL AND next_at <= now() ORDER BY id LIMIT $1",
-                                              {std::to_string(kBatch)}))
+        for (const auto &row : taken)
         {
             json values = json::parse(*row[4], nullptr, false);
             bool tr = *row[3] == "tr";
-            Content content = content_of(*row[2], *row[3], values.is_object() ? values : json::object(), address);
-            auto failed = deliver(config, *row[1], message_of(config, *row[1], *row[2], content, tr));
+            std::optional<std::string> failed;
+
+            // One mail that can't be written stays alone, the others of the batch go out
+            try
+            {
+                Content content = content_of(*row[2], *row[3], values.is_object() ? values : json::object(), address);
+
+                failed = deliver(config, *row[1], message_of(config, *row[1], *row[2], content, tr));
+            }
+            catch (const std::exception &error)
+            {
+                failed = error.what();
+            }
 
             if (!failed)
             {
@@ -768,8 +833,38 @@ namespace
                            {*row[0], std::to_string(attempts), *failed, std::to_string(minutes)});
         }
 
-        database.query(std::format("DELETE FROM mail_outbox WHERE (sent_at IS NOT NULL AND sent_at < now() - interval '{}') OR (sent_at IS NULL AND created_at < now() - interval '{}')",
-                                   kKeepSentFor, kGiveUpAfter));
+        return !taken.empty();
+    }
+
+    // One of the threads that send, it goes on without a pause while mails wait
+    void send_all(std::stop_token stop)
+    {
+        std::mutex wait_mutex;
+        std::condition_variable_any wake;
+        std::unique_lock lock(wait_mutex);
+        int batches = 0;
+        bool more = false;
+
+        while (more ? !stop.stop_requested() : !wake.wait_for(lock, stop, kRound, [] { return false; }))
+        {
+            auto config = current();
+
+            more = false;
+
+            if (!config || config->smtp_host.empty())
+            {
+                continue;
+            }
+
+            try
+            {
+                more = send_waiting(ansekai::db::thread_connection(), *config, ++batches % kOldestEvery == 0);
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "mail failed: " << error.what() << std::endl;
+            }
+        }
     }
 } // namespace
 
@@ -812,8 +907,14 @@ void ansekai::mail::send(Database &database, const std::string &to, const char *
     // A mail must never break what it tells about, the line in the log is enough
     try
     {
-        database.query("INSERT INTO mail_outbox (to_address, template, language, values) VALUES ($1, $2, $3, $4::jsonb)",
-                       {to, template_name, ansekai::site::settings()->language, values.dump()});
+        // A code that ran out is only a riddle in the inbox, it isn't sent any more
+        auto minutes = values.find("minutes");
+        bool runs_out = priority_of(template_name) < 2 && minutes != values.end() && minutes->is_number_integer();
+
+        database.query("INSERT INTO mail_outbox (to_address, template, language, values, priority, expires_at) "
+                       "VALUES ($1, $2, $3, $4::jsonb, $5, now() + NULLIF($6, '')::int * interval '1 minute')",
+                       {to, template_name, ansekai::site::settings()->language, values.dump(), std::to_string(priority_of(template_name)),
+                        runs_out ? std::to_string(minutes->get<int>()) : ""});
     }
     catch (const std::exception &error)
     {
@@ -857,26 +958,29 @@ std::string ansekai::mail::client_address(const http::Request &request)
  */
 void ansekai::mail::run(std::stop_token stop)
 {
+    std::vector<std::jthread> senders;
+
+    for (int index = 0; index < kSenders; index++)
+    {
+        senders.emplace_back([stop] { send_all(stop); });
+    }
+
     std::mutex wait_mutex;
     std::condition_variable_any wake;
     std::unique_lock lock(wait_mutex);
 
-    while (!wake.wait_for(lock, stop, kRound, [] { return false; }))
+    // What was sent long ago, what nobody took for a day and codes that ran out go
+    while (!wake.wait_for(lock, stop, kCleanEvery, [] { return false; }))
     {
-        auto config = current();
-
-        if (!config || config->smtp_host.empty())
-        {
-            continue;
-        }
-
         try
         {
-            send_waiting(ansekai::db::thread_connection(), *config);
+            ansekai::db::thread_connection().query(std::format("DELETE FROM mail_outbox WHERE (sent_at IS NOT NULL AND sent_at < now() - interval '{}') "
+                                                               "OR (sent_at IS NULL AND (created_at < now() - interval '{}' OR expires_at < now()))",
+                                                               kKeepSentFor, kGiveUpAfter));
         }
         catch (const std::exception &error)
         {
-            std::cerr << "mail failed: " << error.what() << std::endl;
+            std::cerr << "cleaning mails failed: " << error.what() << std::endl;
         }
     }
 }

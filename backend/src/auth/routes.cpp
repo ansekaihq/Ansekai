@@ -54,9 +54,12 @@ constexpr std::size_t kMaxPasswordSize = 128;
 constexpr std::size_t kMaxNameSize = 80;
 constexpr std::size_t kMaxAvatarSize = 256 * 1024; // The panel sends 256 pixels a side, far below this
 constexpr std::size_t kStateSize = 32;
-constexpr int kLoginWindow = 15 * 60;   // Sign ins of one account: 10 from one address or 50 from all in this window, then it waits as long
+constexpr int kLoginWindow = 15 * 60;   // Wrong passwords of one account: 10 from one address in this window, then it waits as long
 constexpr int kLoginsFromOne = 10;
-constexpr int kLoginsFromAll = 50;
+constexpr int kLoginsFromAll = 50;      // After this many from everywhere an address has only a few tries
+constexpr int kLoginsFew = 3;
+constexpr ansekai::limits::Rule kSignUps{ansekai::limits::Scope::SameIp, 3600, 30, 0};      // Sign ups of an address in an hour, a class shares one
+constexpr ansekai::limits::Rule kSignUpsOfLine{ansekai::limits::Scope::SameIp, 3600, 100, 0}; // And of a whole line of IPv6
 
 namespace
 {
@@ -80,24 +83,6 @@ namespace
 
         return std::format("{}={}; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age={}{}", kDeviceCookie, token, kDeviceDays * 24 * 60 * 60,
                            config.secure_cookies ? "; Secure" : "");
-    }
-
-    // Has this browser signed in to the account named, by its email or by the name of the admin
-    bool known_device(const Request &request, const std::string &name)
-    {
-        std::string_view token = request.cookie(kDeviceCookie);
-
-        if (token.empty() || name.empty())
-        {
-            return false;
-        }
-
-        return !ansekai::db::thread_connection()
-                    .query(std::format("SELECT 1 FROM login_devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = $1 AND (u.email = $2 OR u.username = $2) "
-                                       "AND d.created_at > now() - interval '{} days'",
-                                       kDeviceDays),
-                           {ansekai::auth::sha256_hex(token), name})
-                    .empty();
     }
 
     Response banned(const User &user)
@@ -167,6 +152,33 @@ namespace
         return check == CodeCheck::Wrong ? error_response(401, "wrong_code") : error_response(410, "code_expired");
     }
 
+    // Sign ups of one address, and of one line of IPv6 that has thousands of networks. This machine is the panel itself
+    std::optional<Response> too_many_sign_ups(const Request &request)
+    {
+        static ansekai::limits::Limiter limiter;
+
+        if (ansekai::site::is_local(request))
+        {
+            return std::nullopt;
+        }
+
+        auto verdict = limiter.check("signup", {.rules = {kSignUps}, .allow = {}, .block = {}}, request.peer);
+
+        if (verdict.status == 0)
+        {
+            verdict = limiter.check("signup:line", {.rules = {kSignUpsOfLine}, .allow = {}, .block = {}}, ansekai::limits::line_of(request.peer));
+        }
+
+        if (verdict.status == 0)
+        {
+            return std::nullopt;
+        }
+
+        return Response{.status = 429,
+                        .body = json{{"error", "too_many_codes"}, {"retryAfter", verdict.retry_after}}.dump(),
+                        .headers = {{"Retry-After", std::to_string(verdict.retry_after)}}};
+    }
+
     Response register_user(const Config &config, const Request &request)
     {
         if (!config.login_enabled)
@@ -216,6 +228,12 @@ namespace
             name = email.substr(0, email.find('@'));
         }
 
+        // Each new address is a new mail, a flood of them would leave no room for the codes of others
+        if (auto refused = too_many_sign_ups(request))
+        {
+            return *refused;
+        }
+
         auto &database = ansekai::db::thread_connection();
 
         // A taken email answers like a free one, or the sign up would tell which addresses have accounts: its owner reads in the mail that it has one.
@@ -226,7 +244,7 @@ namespace
         // Nothing is made until the code shows that the email is the one of who signs up
         auto ticket = taken ? ansekai::auth::send_taken(database, codes::kSignUp, email) : ansekai::auth::send_code(database, codes::kSignUp, {email, "", name, hash});
 
-        return ticket ? code_sent(*ticket, email) : error_response(429, "too_many_codes");
+        return code_sent(ticket, email);
     }
 
     Response register_code(const Config &config, const Request &request)
@@ -454,7 +472,8 @@ namespace
         return response;
     }
 
-    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known = false);
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known, ansekai::limits::Guesses::Try &taken);
+    void right_login(const Request &request, const std::string &name, bool known, const ansekai::limits::Guesses::Try &taken);
 
     // The password of an account, empty for one that signs in with Google alone
     std::optional<std::string> password_of(ansekai::db::Database &database, const std::string &user_id)
@@ -509,24 +528,14 @@ namespace
 
         auto ticket = taken ? ansekai::auth::send_taken(database, codes::kEmail, email) : ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
 
-        if (!ticket)
-        {
-            return error_response(429, "too_many_codes");
-        }
-
         if (password)
         {
-            return code_sent(*ticket, email);
+            return code_sent(ticket, email);
         }
 
         auto current = ansekai::auth::send_code(database, codes::kEmail, {user->email, user->id, "", ""});
 
-        if (!current)
-        {
-            return error_response(429, "too_many_codes");
-        }
-
-        return {.status = 202, .body = json{{"code", {{"ticket", *ticket}, {"email", email}}}, {"current", {{"ticket", *current}, {"email", user->email}}}}.dump()};
+        return {.status = 202, .body = json{{"code", {{"ticket", ticket}, {"email", email}}}, {"current", {{"ticket", current}, {"email", user->email}}}}.dump()};
     }
 
     Response change_email_code(const Request &request)
@@ -612,38 +621,46 @@ namespace
         return {.body = json{{"email", result.ticket.email}}.dump()};
     }
 
-    // The limit of one address doesn't stop many addresses on one account, this one counts the account.
-    // An account that doesn't exist counts the same, so a wait tells nothing about who has one.
-    // A browser that signed in to the account before only has the limit of its address: strangers can't keep its owner out
-    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known)
+    std::string lowered(std::string text)
     {
-        static ansekai::limits::Limiter limiter;
-        static const ansekai::limits::Policy policy{.rules = {{ansekai::limits::Scope::SameIp, kLoginWindow, kLoginsFromOne, kLoginWindow},
-                                                              {ansekai::limits::Scope::AnyIp, kLoginWindow, kLoginsFromAll, kLoginWindow}},
-                                                    .allow = {},
-                                                    .block = {}};
-        static const ansekai::limits::Policy own{.rules = {{ansekai::limits::Scope::SameIp, kLoginWindow, kLoginsFromOne, kLoginWindow}}, .allow = {}, .block = {}};
+        std::ranges::transform(text, text.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
 
-        // The panel on this machine is its admin, the limit of the site doesn't count it either
-        if (ansekai::site::is_local(request))
-        {
-            return std::nullopt;
-        }
+        return text;
+    }
 
-        std::string key = name;
+    // The limit of one address doesn't stop many addresses on one account, this one counts the wrong passwords of the account.
+    // An account that doesn't exist counts the same, so a wait tells nothing about who has one. A browser that signed in to the account before
+    // counts alone. This machine counts too: every user of the server reaches the port of the panel
+    ansekai::limits::Guesses &guesses()
+    {
+        static ansekai::limits::Guesses guesses(kLoginWindow, kLoginsFromOne, kLoginsFromAll, kLoginsFew);
 
-        std::ranges::transform(key, key.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+        return guesses;
+    }
 
-        auto verdict = known ? limiter.check("device:" + key, own, request.peer) : limiter.check("login:" + key, policy, request.peer);
+    std::string guesses_of(const std::string &name, bool known)
+    {
+        return (known ? "device:" : "login:") + lowered(name);
+    }
 
-        if (verdict.status == 0)
+    std::optional<Response> too_many_logins(const Request &request, const std::string &name, bool known, ansekai::limits::Guesses::Try &taken)
+    {
+        taken = guesses().take(guesses_of(name, known), request.peer);
+
+        if (taken.wait == 0)
         {
             return std::nullopt;
         }
 
         return Response{.status = 429,
-                        .body = json{{"error", "too_many_logins"}, {"retryAfter", verdict.retry_after}}.dump(),
-                        .headers = {{"Retry-After", std::to_string(verdict.retry_after)}}};
+                        .body = json{{"error", "too_many_logins"}, {"retryAfter", taken.wait}}.dump(),
+                        .headers = {{"Retry-After", std::to_string(taken.wait)}}};
+    }
+
+    // The password was right, the try doesn't count
+    void right_login(const Request &request, const std::string &name, bool known, const ansekai::limits::Guesses::Try &taken)
+    {
+        guesses().give_back(guesses_of(name, known), request.peer, taken);
     }
 
     Response login(const Config &config, const Request &request)
@@ -666,7 +683,11 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
-        if (auto refused = too_many_logins(request, email, known_device(request, email)))
+        bool known = ansekai::auth::known_device(request, email);
+
+        ansekai::limits::Guesses::Try taken;
+
+        if (auto refused = too_many_logins(request, email, known, taken))
         {
             return *refused;
         }
@@ -680,6 +701,8 @@ namespace
 
             return error_response(state.empty() ? 401 : 403, state.empty() ? "invalid_credentials" : "pre_registration_" + state);
         }
+
+        right_login(request, email, known, taken);
 
         if (user->hold == "banned")
         {
@@ -707,7 +730,7 @@ namespace
         // The password is right, the code in the inbox finishes the sign in
         auto ticket = ansekai::auth::send_code(ansekai::db::thread_connection(), codes::kSignIn, {user->email, user->id, user->display_name, ""});
 
-        return ticket ? code_sent(*ticket, user->email) : error_response(429, "too_many_codes");
+        return code_sent(ticket, user->email);
     }
 
     Response login_code(const Config &config, const Request &request)
@@ -773,15 +796,9 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT id, display_name FROM users WHERE email = $1", {email});
-        std::optional<std::string> ticket;
-
-        if (!rows.empty())
-        {
-            ticket = ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], ""});
-        }
 
         // An email without an account gets the same answer, nobody learns here who has one
-        return code_sent(ticket ? *ticket : ansekai::auth::fake_ticket(), email);
+        return code_sent(rows.empty() ? ansekai::auth::fake_ticket() : ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], ""}), email);
     }
 
     Response reset_password(const Config &config, const Request &request)
@@ -1018,7 +1035,9 @@ std::optional<Response> ansekai::auth::check_password(const Request &request, co
     }
 
     // Guessing it counts like guessing a sign in
-    if (auto refused = too_many_logins(request, "password:" + user_id))
+    ansekai::limits::Guesses::Try taken;
+
+    if (auto refused = too_many_logins(request, "password:" + user_id, false, taken))
     {
         return refused;
     }
@@ -1028,7 +1047,29 @@ std::optional<Response> ansekai::auth::check_password(const Request &request, co
         return error_response(401, "wrong_password");
     }
 
+    right_login(request, "password:" + user_id, false, taken);
+
     return std::nullopt;
+}
+
+/**
+ * Has this browser signed in to the account before
+ */
+bool ansekai::auth::known_device(const Request &request, const std::string &name)
+{
+    std::string_view token = request.cookie(kDeviceCookie);
+
+    if (token.empty() || name.empty())
+    {
+        return false;
+    }
+
+    return !ansekai::db::thread_connection()
+                .query(std::format("SELECT 1 FROM login_devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = $1 AND (u.email = $2 OR u.username = $2 OR u.id::text = $2) "
+                                   "AND d.created_at > now() - interval '{} days'",
+                                   kDeviceDays),
+                       {ansekai::auth::sha256_hex(token), name})
+                .empty();
 }
 
 /**

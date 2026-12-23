@@ -146,7 +146,7 @@ Several tests share a login: `test_setup` returns `(admin cookie, admin path)` a
 #### `test_setup()`
 Proves the first-run setup:
 - A fresh server answers `/api/site` with `setup: false, local: true` locally; a remote visitor only learns `{"setup": false, "local": false, "public": false}`; even game API is 404 for strangers; a local connection without the frontend secret counts as a stranger.
-- `POST /api/setup` works only from this machine (404 from remote) and checks username (`invalid_username`), password (`invalid_password`), email (`invalid_email`), language (400 for `de`), and that `unlimited` is a boolean.
+- `POST /api/setup` works only from this machine (404 from remote) and only with the setup code (`SETUP_TOKEN`): `/api/site` says `setupToken: true`, a missing or wrong `token` gives 403 `wrong_setup_token`, for a node too. Then it checks username (`invalid_username`), password (`invalid_password`), email (`invalid_email`), language (400 for `de`), and that `unlimited` is a boolean.
 - A good setup returns 201, makes the admin user (`isAdmin`), a 16-hex `adminPath`, and a session cookie. It works only once (404 afterwards).
 - The admin's email is only kept after the mailed code comes back: `/api/account/email/code` with a wrong code gives `wrong_code`, the right one keeps it, reusing it gives `code_expired`. Until then `/api/admin/payments` refuses to move to production (`admin_email_required`).
 Returns `(admin, path)`. Inner helpers `site`, `setup`, `me`, `payments`, `email_code`.

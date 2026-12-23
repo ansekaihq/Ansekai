@@ -61,7 +61,7 @@ The remove buttons appear only while a secret is stored (`alerts.telegram` / `al
 
 ### `Ansekai/frontend/src/app/[admin]/admin-email.tsx` — the admin's own email, changed with a mailed code
 
-Two exports. The first card changes the admin's email in two steps (type new email + password, then type the 6-digit code that was mailed). The second is a small banner shown on other tabs while the admin has no email at all (older setups created the admin without one; payments and site mails need it).
+Two exports. The first card changes the admin's email in two steps (type new email + password, then type the code of 8 letters and digits that was mailed). The second is a small banner shown on other tabs while the admin has no email at all (older setups created the admin without one; payments and site mails need it).
 
 #### `type Words`
 English admin dictionary type.
@@ -71,8 +71,8 @@ Rendered in the "setup" tab. It uses `dictionaries[language].setup.errors` to tu
 - On mount: `GET /api/auth/me`, takes `user.email`, defaults to `""`.
 - `post(path, body)`: sets `pending`, clears the message, POSTs JSON. A non-OK answer shows `errors[answer.error]` or the generic failed text and returns `null`. A network error does the same. On success returns the parsed answer.
 - `send(event)`: step one. POST `/api/account/email` with `{ email: typed, password }`. The password is required so a stolen session alone cannot move the account to another inbox. On `answer.code` it keeps `answer.code.ticket`, clears password and code, and shows "code sent to {email}".
-- `confirm(event)`: step two. POST `/api/account/email/code` with `{ ticket, code }` where the code has every non-digit removed (so "123 456" works). On `answer.email` it stores the new email, drops the ticket and shows "saved".
-The code input: `inputMode="numeric"`, `autoComplete="one-time-code"`, pattern `[0-9 ]{6,7}`, `maxLength` 7. The email input has `maxLength` 254, the password 128.
+- `confirm(event)`: step two. POST `/api/account/email/code` with `{ ticket, code }`, the code as it was typed: the server takes small letters, spaces and a dash too. On `answer.email` it stores the new email, drops the ticket and shows "saved".
+The code input: `autoComplete="one-time-code"`, `autoCapitalize="characters"`, no spell check, pattern `[0-9A-Za-z \-]{8,10}`, `maxLength` 10. The email input has `maxLength` 254, the password 128.
 
 #### `AdminEmailMissing({ words, adminPath })`
 A banner with a link to `/<adminPath>/setup`. It calls `GET /api/auth/me` and shows only if the call succeeded and the user has no email. `AdminPanel` draws it on every tab except "setup". If `/api/auth/me` fails it stays hidden.
@@ -256,7 +256,7 @@ Card in setup. `GET /api/admin/second-factor` on mount. State: `state`, `setup` 
 - `post(route, body)`: POST `/api/admin/second-factor<route>`. Error codes mapped to texts: `wrong_code`, `too_many_tries`, `wrong_password`, `too_many_logins`. On success clears status and code and returns the answer; on failure returns `null`.
 - `start(event)`: POST `/start` with the password (re-checked first). On `secret` and `uri` it shows the QR step and clears the password.
 - `submit(event, route)`: POST `/confirm`, `/disable` or `/recovery` with `{ code }`. On success it updates `state`, leaves the QR step and shows `recoveryCodes` if the answer has them. When the answer says `enabled` it also calls the optional prop `onEnabled` (the second-step gate uses it).
-- `codeField` and `statusLine` (inner render values, not functions): the shared one-time-code input (`autoComplete="one-time-code"`, `maxLength` 12, required) and the status span (`role="alert"` when `problem`, else `status`).
+- `codeField` and `statusLine` (inner render values, not functions): the shared one-time-code input (`autoComplete="one-time-code"`, `maxLength` 24, required; a recovery code fits too) and the status span (`role="alert"` when `problem`, else `status`).
 - Render: recovery codes box (copy via `navigator.clipboard?.writeText`, and "I saved them" clears them from memory); when off: password form; when enrolling: QR (`QrCode`, value is the `otpauth` URI), open link, the secret in groups of four characters, code field; when on: code field with two submit buttons. The enabled form decides between `/disable` and `/recovery` by the `value` attribute of the submitter button.
 Gotcha: recovery codes exist only in React state; if the admin does not copy them before pressing "saved" they are gone.
 

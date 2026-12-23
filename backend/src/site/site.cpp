@@ -116,7 +116,7 @@ namespace
     }
 
     // The frontend asks this for every visitor, one it must turn away only learns that much
-    Response site_info(const Request &request)
+    Response site_info(const Config &config, const Request &request)
     {
         auto settings = ansekai::site::settings();
         bool local = ansekai::site::is_local(request);
@@ -132,7 +132,14 @@ namespace
             return {.body = json{{"setup", settings->setup_done}, {"local", false}, {"public", false}}.dump()};
         }
 
-        return {.body = settings_json(*settings, local).dump()};
+        json answer = settings_json(*settings, local);
+
+        if (!settings->setup_done)
+        {
+            answer["setupToken"] = !config.setup_token.empty();
+        }
+
+        return {.body = answer.dump()};
     }
 
     Response setup(const Config &config, const Request &request)
@@ -148,6 +155,11 @@ namespace
         if (ansekai::site::settings()->setup_done || !ansekai::site::is_local(request))
         {
             return error_response(404, "not_found");
+        }
+
+        if (!config.setup_token.empty() && !ansekai::auth::same_text(text_field(body, "token"), config.setup_token))
+        {
+            return error_response(403, "wrong_setup_token");
         }
 
         std::string role = body.contains("role") ? text_field(body, "role") : "main";
@@ -222,9 +234,9 @@ namespace
         Response response = ansekai::auth::signed_in(config, *admin, 201);
         json answer = json::parse(response.body, nullptr, false);
 
-        if (ticket && answer.is_object())
+        if (answer.is_object())
         {
-            answer["code"] = {{"ticket", *ticket}, {"email", email}};
+            answer["code"] = {{"ticket", ticket}, {"email", email}};
             response.body = answer.dump();
         }
 
@@ -689,7 +701,7 @@ void ansekai::site::add_routes(Router &router, const Config &config)
     auth_limit = config.auth_limit;
     public_origin = origin_of(config.public_url);
 
-    router.add("GET", "/api/site", [](const Request &request) { return site_info(request); });
+    router.add("GET", "/api/site", [&config](const Request &request) { return site_info(config, request); });
     router.add("GET", "/api/site/regions", [](const Request &request) { return regions(request); }, RouteMode::Blocking);
     router.add("POST", "/api/setup", [&config](const Request &request) { return setup(config, request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/state", [](const Request &request) { return admin_state(request); }, RouteMode::Blocking);

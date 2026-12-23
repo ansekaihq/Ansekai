@@ -51,6 +51,7 @@ namespace ansekai::core
         std::string os_updates_path;    // ansekai-os-check counts the security updates of the system that wait here
         std::string members_path;       // The addresses of the other members, ansekai-firewall opens gossip and the calls of members to them alone
         int rollout_check_seconds;      // How often the main looks at its rollout, the tests make it shorter
+        std::string setup_token;     // The setup asks for it when it is set: every user of the machine reaches the port of the panel, only who installed it knows this
         std::string frontend_secret; // Caddy, the panel and the docs of this machine send it, only then a request names its visitor or is this machine
         std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it

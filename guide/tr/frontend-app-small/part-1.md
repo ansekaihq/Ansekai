@@ -52,6 +52,9 @@ Canlı bir oyunu veya oyuncularını değiştirebilen scope'ların bir `Set`'i: 
 #### `splitName(name)`
 Özel yardımcı. `Claude Code (ansekai-dev)` gibi bir istemci adını bir regex ile `main` ("Claude Code") ve `tag` ("ansekai-dev", kullanıcının buraya verdiği ad) olarak ayırır. Parantez yoksa adın tamamını `main` olarak, `tag` olarak boş değer döndürür. `ConsentForm` içinde bir kez çağrılır.
 
+#### `leavesThePage(address)`
+Özel yardımcı. Adres, şeması tarayıcıyı başka bir yere götüren geçerli bir URL ise true: `javascript:`, `data:`, `vbscript:`, `blob:`, `file:` ve `about:` reddedilir, tarayıcı bunları bu sayfanın içinde çalıştırır ya da gösterirdi. Sunucu adresi zaten kontrol etmiştir. `decide` içinde çağrılır.
+
 #### `ConsentForm({ request, detail, words })` (dışa aktarılan component)
 Parametreler: `request` bekleyen OAuth isteğinin id dizesidir, `detail` `lib/auth` içinden bir `OAuthRequest`'tir (istemci adı/logosu/yönlendirme host'u, istenen scope'lar, kullanıcının oyunları, önceki izin, kullanıcı), `words` metinlerdir. Kartı döndürür.
 
@@ -69,8 +72,8 @@ State (durum):
 İç `decide(allow)`:
 - İzin verirken hiç scope seçilmemişse `words.pickScope` ayarlar ve durur. İzin verirken "bazı oyunlar" seçilmiş ama hiçbiri işaretlenmemişse `words.pickGame` ayarlar ve durur.
 - `pending` ayarlar, hatayı temizler, sonra `/api/oauth/approve` adresine `{ request, scopes, games: every ? "all" : games }` ile ya da `/api/oauth/deny` adresine `{ request }` ile JSON POST eder.
-- Cevap ok ise ve `redirect` içeriyorsa `window.location.assign(redirect)` çağrılır. Program kodunu (veya reddini) kendi adresinde alır; bu adres kullanıcının makinesindeki bir uygulama olabilir. Bu durumda sayfa `pending` durumundan hiç çıkmaz.
-- Başka her sonuç (kötü durum kodu, `redirect` yok, ağ hatası; boş bir `catch` ile yakalanır) `words.failed` gösterir ve `pending` değerini false yapar.
+- Cevap ok ise ve `leavesThePage`'in kabul ettiği bir `redirect` içeriyorsa `window.location.assign(redirect)` çağrılır. Program kodunu (veya reddini) kendi adresinde alır; bu adres kullanıcının makinesindeki bir uygulama olabilir. Bu durumda sayfa `pending` durumundan hiç çıkmaz.
+- Başka her sonuç (kötü durum kodu, `redirect` yok ya da kabul edilmedi, ağ hatası; boş bir `catch` ile yakalanır) `words.failed` gösterir ve `pending` değerini false yapar.
 İki API uç noktası backend/Next API katmanındadır, bu bölümde değildir (belirsiz: kodları bu parçanın dışındadır).
 
 Çizim (render): bir "köprü" resmi (uygulama işareti, bir tel üzerinde kilit, Ansekai işareti), `words.title` içindeki `{app}` yerine kalın uygulama adının konduğu bir başlık, chip'ler (etiket ve "ana makineye döner"; `words.returns` içindeki `{host}` yerine `detail.client.redirectHost` konur), bir giriş metni, giriş yapmış hesap (ad veya e-postanın ilk harfi), `role="switch"` checkbox'larıyla scope grupları, oyunlar bölümü (kullanıcının oyunu yoksa `words.noGames` gösterir; varsa iki düğmeli bir radyo grubu ve "bazı" için her oyuna bir chip), `words.unverified` uyarısı (uygulama doğrulanmamıştır), hata satırı ve iki düğme. Uç durum: avatar `detail.user.name || detail.user.email` kullanır.

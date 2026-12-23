@@ -53,7 +53,7 @@ Kimler çağırır:
 | `include/ansekai/auth/deploy_keys.hpp` | `deploy_user`, `add_deploy_key_routes`, dört scope | [bölüm 1](part-1.md#includeansekaiauthdeploy_keyshpp--deploy-anahtarı-apisi) |
 | `include/ansekai/auth/google.hpp` | `GoogleProfile`, Google fonksiyonları | [bölüm 1](part-1.md#includeansekaiauthgooglehpp--google-apisi) |
 | `include/ansekai/auth/plans.hpp` | `Plan`, `kUnlimited`, plan fonksiyonları | [bölüm 1](part-1.md#includeansekaiauthplanshpp--plan-tablosu-apisi) |
-| `include/ansekai/auth/routes.hpp` | `request_user`, `signed_in`, `check_password`, `is_json`, `refuse_held`, `add_routes` | [bölüm 1](part-1.md#includeansekaiauthrouteshpp--oturum-routeları-apisi-gerçekleme-2-bölümde) ve [bölüm 2](part-2.md#srcauthroutescpp--hesap-rotaları-oturum-yardımcıları-request_user) |
+| `include/ansekai/auth/routes.hpp` | `request_user`, `signed_in`, `check_password`, `known_device`, `is_json`, `refuse_held`, `add_routes` | [bölüm 1](part-1.md#includeansekaiauthrouteshpp--oturum-routeları-apisi-gerçekleme-2-bölümde) ve [bölüm 2](part-2.md#srcauthroutescpp--hesap-rotaları-oturum-yardımcıları-request_user) |
 | `include/ansekai/auth/second_factor.hpp` | admin ikinci adımının `required`, `ticket_for`, `add_routes` | [bölüm 1](part-1.md#includeansekaiauthsecond_factorhpp--yönetici-ikinci-adım-apisi-gerçekleme-2-bölümde) |
 | `src/auth/accounts.cpp` | Postgres'te hesaplar ve oturumlar, `normalize_email` | [bölüm 1](part-1.md#srcauthaccountscpp--postgreste-hesaplar-ve-oturumlar) |
 | `src/auth/codes.cpp` | tek kullanımlık e-posta kodları (gönder, kontrol et, sahte ticket) | [bölüm 1](part-1.md#srcauthcodescpp--tek-kullanımlık-e-posta-kodları) |
@@ -70,7 +70,7 @@ Diğer işe yarar bağlantılar: sabitler ve limitler tablosu ([bölüm 1](part-
 
 - **Oturum (session)**: `ansekai_session` cookie'sindeki rastgele token. Veritabanı yalnızca SHA-256 özetini tutar. Ömrü 30 gün.
 - **Ticket**: Bir adım yarım kalmışken tarayıcının elinde tuttuğu rastgele token ("koda e-posta gönderildi, onunla geri gel"). Yalnızca özeti saklanır. Tek başına hiçbir şey açmaz.
-- **Kod**: Gelen kutusundaki altı rakam. Kod ticket'ına bağlıdır (`ticket:code` özeti), bir kez çalışır, 5 yanlış denemeden veya 10 dakikadan sonra ölür.
+- **Kod**: Gelen kutusundaki sekiz harf ve rakam. Kod e-postasına ve amacına bağlıdır (`purpose:email:code` özeti), bir kez çalışır ve 10 dakika yaşar. Bir ticket 5 yanlış deneme alır. Bir kod yaşarken bir e-postaya aynı amaçtan en fazla 5 posta gider; bundan sonra alınan bir ticket gelen kutusunda zaten duran postanın koduyla açılır.
 - **Amaç (purpose)**: `sign_in`, `sign_up`, `reset`, `email`. Bir amacın kodu başka amacı açmaz.
 - **Ham sır asla saklanmaz**: oturum, ticket, kod, deploy anahtarı, kurtarma kodu yalnızca SHA-256 olarak saklanır.
 - **Alınmış ve boş e-posta için aynı cevap**: kimse hangi e-postaların hesabı olduğunu öğrenemez (`send_taken`, `fake_ticket`, `waste_password_check`).

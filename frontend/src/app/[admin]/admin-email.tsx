@@ -67,7 +67,7 @@ export function AdminEmail({ words, language }: { words: Words; language: Langua
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const answer = await post("/api/account/email/code", { ticket, code: code.replace(/\D/g, "") });
+    const answer = await post("/api/account/email/code", { ticket, code });
 
     if (answer?.email) {
       setEmail(answer.email);
@@ -89,7 +89,7 @@ export function AdminEmail({ words, language }: { words: Words; language: Langua
         <form className={styles.inline} onSubmit={confirm}>
           <label className={styles.field}>
             <span>{words.adminEmailCode}</span>
-            <input inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9 ]{6,7}" maxLength={7} value={code} onChange={(event) => setCode(event.target.value)} />
+            <input autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} required pattern="[0-9A-Za-z \-]{8,10}" maxLength={10} value={code} onChange={(event) => setCode(event.target.value)} />
           </label>
           <button className="button" type="submit" disabled={pending}>
             {words.adminEmailConfirm}

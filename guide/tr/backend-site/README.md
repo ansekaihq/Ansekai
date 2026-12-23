@@ -84,7 +84,7 @@ Bu modülde CSS dosyası yoktur.
 - **Ayarların bellek kopyası.** `site_settings` tablosunda tek satır var. `site::load(database)` onu bir `shared_ptr<const Settings>` içine kopyalar. Okuyanlar `site::settings()` çağırır. Tabloya yazdıktan sonra mutlaka `load` çağırmalısın.
 - **Gizli admin yolu.** Admin route'ları, istek `X-Ansekai-Admin` başlığında gizli yolu taşımıyorsa ve kullanıcı admin değilse 404 döner (asla 401/403 değil). Kontrol `admin_of(request)` ile yapılır. İkinci adımı olmayan admin, TOTP kurana kadar yine 404 alır; kurulum route'ları için onu yine içeri alan tek kontrol `admin_before_second_step`'tir.
 - **Gate.** `site::gate` router'a bağlıdır. Hiçbir handler çalışmadan önce flood limitini, siteler arası çerez engelini, node kurallarını ve "özel site" kurallarını uygular.
-- **Local.** Bir istek ancak loopback'ten geliyorsa ve frontend kendi gizli anahtarıyla kendini kanıtladıysa "local"dir (`is_local`). Kurulum sihirbazı buna ihtiyaç duyar.
+- **Local.** Bir istek ancak loopback'ten geliyorsa ve frontend kendi gizli anahtarıyla kendini kanıtladıysa "local"dir (`is_local`). Kurulum sihirbazı buna, `ANSEKAI_SETUP_TOKEN` ayarlıysa `install.sh`'ın kurulum koduna da ihtiyaç duyar.
 - **Uyarının yaşam döngüsü.** `raise` (başlar), `clear` (biter), `tell` (bir kez). Node'lar bunları main'e yollar; main admin'lere hemen, sonra 30 dakikada bir, bitince bir kez söyler.
 - **Bildirim kanalları.** Her geliştirici her olay için e-posta ve Telegram seçer (`balance_low`, `spend_fast`, `topup`, `regions_stopped`, `game_stopped`). `once` ile `clear` birlikte, durum bitene kadar olayı susturur.
 - **Durum dakikaları.** Main her bölgeyi dakikada bir kontrol eder ve `status_days` ile `incidents` tablolarına yazar.

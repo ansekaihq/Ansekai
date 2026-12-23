@@ -37,6 +37,15 @@ function splitName(name: string) {
   return match ? { main: match[1], tag: match[2] } : { main: name, tag: "" };
 }
 
+// The server checked the address already, a scheme the browser would run or show in this page never leaves from here
+function leavesThePage(address: string) {
+  try {
+    return !["javascript:", "data:", "vbscript:", "blob:", "file:", "about:"].includes(new URL(address).protocol);
+  } catch {
+    return false;
+  }
+}
+
 // Every scope the program asked for starts on, or what the user gave it the last time
 export function ConsentForm({ request, detail, words }: { request: string; detail: OAuthRequest; words: Words }) {
   const previous = detail.previous;
@@ -79,7 +88,7 @@ export function ConsentForm({ request, detail, words }: { request: string; detai
       });
       const answer = (await response.json().catch(() => null)) as { redirect?: string } | null;
 
-      if (response.ok && answer?.redirect) {
+      if (response.ok && answer?.redirect && leavesThePage(answer.redirect)) {
         window.location.assign(answer.redirect);
         return;
       }

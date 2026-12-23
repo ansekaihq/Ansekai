@@ -47,7 +47,7 @@ Yapılandırma nesnesini tanımlar. Varsayılan dışa aktarımdır (default exp
 - `cacheComponents: true` ve `partialPrefetching: true`: sayfaların bölümlerini önbelleğe alma ve önceden getirme (prefetch) için Next 16 özellikleri. (belirsiz: her sayfadaki tam etkisi; kod yalnızca bunları açar.)
 - `poweredByHeader: false`: `X-Powered-By: Next.js` başlığını kaldırır.
 - `async headers()`: iki grup döndürür.
-  1. Her yol için (`/:path*`): `X-Frame-Options: DENY` ve `Content-Security-Policy: frame-ancestors 'none'`. Neden: hiçbir başka site bu panelin bir sayfasını çerçeve (frame) içine koyamamalı; onay sayfasının (`/connect`) ya da yönetici tarafının gizli bir çerçevesi bir tıklamayı çalabilir.
+  1. Her yol için (`/:path*`): `X-Frame-Options: DENY` ve `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'`. Neden: hiçbir başka site bu panelin bir sayfasını çerçeve (frame) içine koyamamalı; onay sayfasının (`/connect`) ya da yönetici tarafının gizli bir çerçevesi bir tıklamayı çalabilir. Diğer ikisi, bir sayfanın göreli adreslerini başka bir siteye çevirmesini ve eklenti (plugin) yüklemesini engeller.
   2. `/models/:path*` ve `/landing/:path*` için: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (bir hafta, artı yenilenirken bir gün eski içeriği sunma). Modeller ve landing resimleri nadiren değişir. (Kaynakta bu önbellek yorumu `poweredByHeader`'ın hemen üstünde durur, ama bu kuralı anlatır.)
 - `async rewrites()`: `beforeFiles`, `afterFiles`, `fallback` döndürür.
   - `beforeFiles` (sayfalardan önce çalışır; böylece her şeyi yakalayan tek parçalı gizli yönetici yolu bunları yutamaz): `/oauth/:path*` backend'deki `/oauth/:path*`'a; `/mcp` backend'deki `/mcp`'ye; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. Üretimde Caddy bunları doğrudan backend'e gönderir; rewrite kuralları geliştirme ve Caddy'siz kurulumlar içindir. (OAuth = dış uygulamalar için giriş protokolü; MCP = yapay zekâ asistanları için araç sunucusu.)
@@ -156,7 +156,7 @@ Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her iste
 | `x-ansekai-client` | başlık | gerçek istemci adresi |
 | `x-ansekai-admin` | başlık (`site-fetch.ts` içinde ayarlanır) | kontrol edilen gizli yönetici yolu |
 | `/models`, `/landing` önbelleği | `max-age=604800`, `stale-while-revalidate=86400` | bir hafta artı bir gün |
-| çerçeve başlıkları | `X-Frame-Options: DENY`, `frame-ancestors 'none'` | çerçevelemek yasak |
+| sayfa başlıkları | `X-Frame-Options: DENY`, `frame-ancestors 'none'; base-uri 'self'; object-src 'none'` | çerçevelemek, başka bir taban adres ve eklenti yasak |
 | `missing` | `/_/missing` | 404 hedefi |
 
 ## Dikkat edilmesi gerekenler

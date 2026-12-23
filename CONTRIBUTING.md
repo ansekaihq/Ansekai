@@ -23,6 +23,7 @@ cd frontend && npm ci && ANSEKAI_FRONTEND_SECRET=... npm run dev   # the panel
 ```sh
 python3 backend/tests/e2e backend/build/ansekai            # every end to end test (creates and drops ansekai_test)
 python3 backend/tests/e2e backend/build/ansekai rooms      # one suite or one test by name
+E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai # beside another run, with ports and databases of its own
 cd frontend && npx next typegen && npx tsc --noEmit -p . && npx eslint . && npm test
 ```
 Sanitizer builds (`ANSEKAI_FUZZ`, ThreadSanitizer, AddressSanitizer) and the fuzzers run in CI through `.github/scripts/backend-ci.sh e2e|tsan|asan|fuzz`. Usage and logs live in ScyllaDB, the e2e header in `backend/tests/e2e/__main__.py` says how to start the container.

@@ -6,7 +6,7 @@
 #include <string>
 
 // Codes that go to an email: every sign in, every sign up and a new password wait for one
-// The browser holds a ticket and the inbox holds the code, only both together open the step
+// The browser holds a ticket and the inbox holds the code, only both together open the step. A code is of its email: any ticket of the same step takes it
 namespace ansekai::auth
 {
     // What a code is for, a code of one never opens another
@@ -40,12 +40,12 @@ namespace ansekai::auth
         CodeTicket ticket;
     };
 
-    // Mail a new code and get the ticket for it, empty when the email got too many codes lately
-    std::optional<std::string> send_code(db::Database &database, const char *purpose, const CodeTicket &ticket);
+    // Mail a new code and get the ticket for it. An email that got enough mails lately gets no other one, the ticket takes the code of the newest
+    std::string send_code(db::Database &database, const char *purpose, const CodeTicket &ticket);
 
     // In place of a code to an email that has an account: the answer looks like a code was sent, the owner reads that the account is there.
     // It counts like a code, no code opens its ticket
-    std::optional<std::string> send_taken(db::Database &database, const char *purpose, const std::string &email);
+    std::string send_taken(db::Database &database, const char *purpose, const std::string &email);
 
     // Check a code against its ticket, a right one is used up
     CodeResult check_code(db::Database &database, const char *purpose, const std::string &ticket, const std::string &code);

@@ -270,7 +270,7 @@ Durumlar:
 
 #### `test_native_tls()`
 Neyi kanıtlar: SDK'nın TLS'i önce X25519MLKEM768'i (kuantum sonrası (post-quantum) hibrit anahtar değişimi) sunar, sunucuda yoksa X25519 kullanır, eski bir sunucuda TLS 1.2 kullanır; güvenilmeyen bir sertifika reddedilir; `insecure` kipi yalnızca bu makinedeki bir sunucu için çalışır; oturum biletleri (session ticket) oturumu sürdürür; Ansekai sunucusunun kendisi HTTPS'te ve QUIC'te hibriti konuşur.
-`ansekai_tls_group` aracına ve `openssl` komutuna ihtiyaç duyar. `openssl s_server` için 4611 portunu kullanır.
+`ansekai_tls_group` aracına ve `openssl` komutuna ihtiyaç duyar. İstemcinin hangi grupları istediğini gösteren `openssl s_server` için `PICKED_PORT`'u (`PORT + 60`) kullanır.
 Adımlar:
 - İç `group(*args)` aracı çalıştırır (zaman aşımı 30 sn) ve kırpılmış çıktısını döndürür.
 - Üç `s_server` çalıştırması (`-tls1_3 -groups X25519MLKEM768`, `-groups X25519`, `-tls1_2`); sırasıyla `X25519MLKEM768`, `x25519`, `TLS 1.2` beklenir. Başarısız bir sunucu `finally` içinde öldürülür.
@@ -333,7 +333,7 @@ Neyi kanıtlar: bir istemcinin gerçek zamanlı aboneliği, sunucunun oyunun her
 | `ANSEKAI_TEST_UDP_LOSS` | sync testinde 0.25 | hata kütüphanesinin düşürdüğü UDP alımı oranı |
 | `ANSEKAI_TEST_BLOCKED_PORTS` | TCP ve UDP portu | hata kütüphanesinin reddettiği portlar |
 | `ANSEKAI_TEST_UDP_FROM` | 127.0.0.2 | UDP için sahte kaynak adres |
-| openssl test portu | 4611 | `test_native_tls` içindeki `s_server` |
+| `PICKED_PORT` | 4160 | `test_native_tls` içindeki `s_server` |
 | `tc` portları | 4096 ile 4223 | yavaşlatılan portlar (maske `0xff80`) |
 
 ## Dikkat edilecek tuzaklar

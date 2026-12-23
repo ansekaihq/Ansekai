@@ -21,7 +21,7 @@ Every term of the project, in plain words. Groups first, then an alphabetical li
 | **Docs** | The documentation website; pages are written in the Docs tab of the admin side |
 | **Panel** | The web page where a developer manages games. Also called the dashboard |
 | **Site** | The public website (landing page, legal pages). Same Next.js app as the panel |
-| **Setup** | The wizard that opens on first start, on the machine itself, and asks the language and whether this server is a Main or a Node |
+| **Setup** | The wizard that opens on first start, on the machine itself, and asks the language, whether this server is a Main or a Node, and the setup code `install.sh` printed |
 
 ## Group B: people and keys
 

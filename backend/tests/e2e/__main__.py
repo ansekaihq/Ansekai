@@ -49,7 +49,7 @@ import stress
 import usage
 import website
 from faultproxy import FaultProxy
-from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, FRONTEND_SECRET, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SMTP_PORT, TCP_PORT,
+from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, FRONTEND_SECRET, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SECRET_KEY, SETUP_TOKEN, SMTP_PORT, TCP_PORT,
                      TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, proxies, running, server_environment, server_process, stop_nodes, wait_for_server)
 
 
@@ -166,6 +166,7 @@ PLAN = [
     Step(security, security.test_protocol_limits, needs="admin"),
     Step(security, security.test_site_limits),
     Step(security, security.test_account_limits),
+    Step(security, security.test_player_guesses),
     Step(security, security.test_code_race),
     Step(security, security.test_reset_spam),
     Step(security, security.test_known_device),
@@ -268,6 +269,7 @@ def main():
         "ANSEKAI_PORT": str(PORT),
         "ANSEKAI_PUBLIC_URL": PUBLIC,
         "ANSEKAI_FRONTEND_SECRET": FRONTEND_SECRET,
+        "ANSEKAI_SETUP_TOKEN": SETUP_TOKEN,
         "ANSEKAI_NODE_NAME": MAIN_NAME,
         "GOOGLE_CLIENT_ID": CLIENT_ID,
         "GOOGLE_CLIENT_SECRET": "test-secret",
@@ -275,7 +277,7 @@ def main():
         "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
         "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, test_second_factor sets the step up by hand
-        "ANSEKAI_SECRET_KEY_FILE": os.path.join(tempfile.gettempdir(), "ansekai-e2e-secret.key"),  # The secrets of site_settings are locked in the tests too
+        "ANSEKAI_SECRET_KEY_FILE": SECRET_KEY,  # The secrets of site_settings are locked in the tests too
         # Mails go to the server of the tests, never to the real one a developer put in .env
         "ANSEKAI_SMTP_HOST": "127.0.0.1",
         "ANSEKAI_SMTP_PORT": str(SMTP_PORT),

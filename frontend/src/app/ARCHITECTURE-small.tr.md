@@ -61,7 +61,7 @@ Bu modülde yok. Next.js sunucusunda (async) ve tarayıcıda çalışır. `fonts
 - `/connect` `robots: { index: false }` taşır, giriş yapmış kullanıcı ister ve kullanıcının cookie'sini backend'e iletir.
 - `getOAuthRequest` backend'i çağırmadan önce id biçimini (`/^[0-9a-f-]{36}$/`) kontrol eder.
 - Form yalnızca `groups` içindeki scope'ları gösterebilir; asıl karar backend'dedir (belirsiz: backend kodu bu modülün dışında). `changing` içindeki scope'lar bir oyunu değiştirebilen olarak etiketlenir. Form, uygulamanın doğrulanmadığı uyarısını gösterir (`words.unverified`).
-- Approve sonrası yönlendirme backend cevabından gelir; form onu olduğu gibi izler.
+- Approve ya da deny sonrası yönlendirme, onu kontrol etmiş olan backend'in cevabından gelir; form onu yalnızca şeması sayfadan çıkıyorsa izler (`leavesThePage`: `javascript:`, `data:` ve benzerleri olmaz).
 - Site haritası URL'leri `escape()` içinden geçer. Harita parçasının adı `sitemapParts` ile kontrol edilir.
 - `llms.txt` sır içermez.
 

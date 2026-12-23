@@ -27,8 +27,8 @@ Testler: `backend/tests/rooms_test.cpp` (gidiş-dönüş ve bozuk girdi) ve `bac
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `backend/include/ansekai/wire/wire.hpp` | `Tag`, `kMaxDepth`, `Writer`, `Reader`, `to_json` bildirimi | [part-1.md](part-1.md#dosyalar) (başlık: genel arayüz) |
-| `backend/src/wire/wire.cpp` | `kMaxWhole`, `kMaxCount` sınırları; `zigzag`, `unzigzag`, `utf8` yardımcıları; tüm `Writer` ve `Reader` metotları; `to_json` | [part-1.md](part-1.md#dosyalar) (başlık: gerçekleştirme) |
+| `backend/include/ansekai/wire/wire.hpp` | `Tag`, `kMaxDepth`, `Writer`, `Reader`, `to_json` ve `utf8` bildirimleri | [part-1.md](part-1.md#dosyalar) (başlık: genel arayüz) |
+| `backend/src/wire/wire.cpp` | `kMaxWhole`, `kMaxCount` sınırları; `zigzag`, `unzigzag` yardımcıları; tüm `Writer` ve `Reader` metotları; `to_json`, `utf8` | [part-1.md](part-1.md#dosyalar) (başlık: gerçekleştirme) |
 
 [part-1.md](part-1.md) içinde işe yarayan başlıklar: [bu bölüm nedir](part-1.md#bu-bölüm-nedir), [baştan sona nasıl çalışır](part-1.md#baştan-sona-nasıl-çalışır), [ayarlar ve sınırlar](part-1.md#ayarlar-sabitler-ve-sınırlar), [ısıran noktalar](part-1.md#ısıran-noktalar), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir).
 

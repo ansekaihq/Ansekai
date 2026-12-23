@@ -146,7 +146,7 @@ Birkaç test bir oturumu paylaşır: `test_setup` `(admin cookie, admin path)` d
 #### `test_setup()`
 İlk çalıştırma kurulumunu kanıtlar:
 - Yeni bir sunucu `/api/site` isteğine yerelde `setup: false, local: true` cevaplar; uzaktan bir ziyaretçi yalnızca `{"setup": false, "local": false, "public": false}` öğrenir; oyun API'si bile yabancılar için 404'tür; ön yüz sırrı olmayan yerel bir bağlantı yabancı sayılır.
-- `POST /api/setup` yalnızca bu makineden çalışır (uzaktan 404) ve kullanıcı adını (`invalid_username`), parolayı (`invalid_password`), e-postayı (`invalid_email`), dili (`de` için 400) ve `unlimited` değerinin boolean olduğunu kontrol eder.
+- `POST /api/setup` yalnızca bu makineden (uzaktan 404) ve yalnızca kurulum koduyla (`SETUP_TOKEN`) çalışır: `/api/site`, `setupToken: true` der, eksik ya da yanlış bir `token`, node için de, 403 `wrong_setup_token` verir. Sonra kullanıcı adını (`invalid_username`), parolayı (`invalid_password`), e-postayı (`invalid_email`), dili (`de` için 400) ve `unlimited` değerinin boolean olduğunu kontrol eder.
 - İyi bir kurulum 201 döndürür, yönetici kullanıcıyı (`isAdmin`), 16 onaltılık bir `adminPath` ve bir oturum çerezi oluşturur. Yalnızca bir kez çalışır (sonrasında 404).
 - Yöneticinin e-postası ancak postalanan kod geri geldikten sonra saklanır: yanlış kodla `/api/account/email/code` `wrong_code` verir, doğrusu saklar, yeniden kullanmak `code_expired` verir. O zamana kadar `/api/admin/payments` üretime geçmeyi reddeder (`admin_email_required`).
 `(admin, path)` döndürür. İç yardımcılar `site`, `setup`, `me`, `payments`, `email_code`.

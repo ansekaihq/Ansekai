@@ -107,6 +107,7 @@ Bu sekiz birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`
 python3 backend/tests/e2e backend/build/ansekai            # hepsi
 python3 backend/tests/e2e backend/build/ansekai rooms      # adıyla tek bir suite
 E2E_ONLY=test_x python3 backend/tests/e2e backend/build/ansekai   # tek bir test
+E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # başka bir koşunun yanında ikincisi, kendi portları ve veritabanlarıyla
 ```
 
 `fuzz` ve `soak` yalnızca adlarını yazarsan çalışır. WebTransport testleri Python kütüphanesi `aioquic`'i ister, o olmadan atlanır. Native SDK, `SDKs/native/build/ansekai_smoke` derlenmişse oynatılır.
@@ -194,6 +195,7 @@ Kodu SSH ile kopyalar ve `install.sh` çalıştırır. Debian 13 ya da Ubuntu 26
 | Belirti | Olası neden (dokümanlardan) |
 | --- | --- |
 | Kurulum sayfası açılmıyor | `ANSEKAI_FRONTEND_SECRET` boş ya da iki yerde farklı, ya da `next dev`'i doğrudan başlattın |
+| Kurulum "Bu kurulum kodu bu sunucunun kodu değil" diyerek reddediyor | `ANSEKAI_SETUP_TOKEN` ayarlı: kodu `install.sh` yazdı, `/etc/ansekai/ansekai.env` içinde duruyor |
 | Admin tarafı yalnız "Önce ikinci adımı kur" diyor | Adminin henüz doğrulayıcı uygulaması yok: o sayfada kur, yerel sunucuda ise `backend/.env` içine `ANSEKAI_ADMIN_SECOND_STEP=false` yaz |
 | Sunucu logunda `no secret key in ...` | Anahtar dosyası yok ve klasör yapmaya izin vermiyor: `ANSEKAI_SECRET_KEY_FILE` değerini sana ait bir dosyaya ayarla. Başka sunucudan kopyalanan veritabanının kilitli sırları, o sunucunun anahtar dosyasını kullanana kadar boş kalır |
 | Bir node'da her şey 404 veriyor | Bilerek böyle: node'da sayfa yok, sadece oyun API'si var |

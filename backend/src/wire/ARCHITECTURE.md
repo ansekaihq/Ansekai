@@ -39,7 +39,7 @@ Replica: state value bytes kept in room state -> Writer::raw into a packet (no r
          state change bytes -> to_json -> JSON for the room code
 ```
 
-Callers: `backend/src/rooms/rooms.cpp`, `backend/src/rooms/sync.cpp`, `backend/src/plugins/replica.cpp`. The packet kind bytes (`kCall`, `kReply`, `kEvent`) are not here; they are in `backend/include/ansekai/plugins/replica.hpp`.
+Callers: `backend/src/rooms/rooms.cpp`, `backend/src/rooms/sync.cpp`, `backend/src/plugins/replica.cpp`; the mail module uses only `utf8`. The packet kind bytes (`kCall`, `kReply`, `kEvent`) are not here; they are in `backend/include/ansekai/plugins/replica.hpp`.
 
 ## State and where it lives
 

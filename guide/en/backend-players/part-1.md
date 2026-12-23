@@ -66,7 +66,7 @@ The stop list: when a game is deleted, locked or its account is held, `stop_clie
 A small header. It includes only what it needs. It declares the struct and two functions that are defined in `google.cpp`.
 
 #### `struct GoogleAccount`
-What a valid Google token tells us: `id` (the "subject", which stays the same when the email changes) and `email`. Used by `google_player`, `upgrade_guest_google` and the route `google`.
+What a valid Google token tells us: `id` (the "subject", which stays the same when the email changes), `email` and `expires` (Unix seconds, when the token runs out). Used by `google_player`, `upgrade_guest_google` and the route `google`.
 
 #### `set_google_keys_url(std::string url)`
 Sets where Google's public keys are read from. Tests point it at a fake server. Called once by `add_routes` with `config.google_keys_url`.
@@ -183,7 +183,7 @@ Public. Steps, in order, each failing step returns empty:
 4. Get the key with `google_key` and verify the signature over `header.payload`.
 5. Parse claims. `iss` must be `https://accounts.google.com` or `accounts.google.com`. `aud` must be a string in `client_ids`. `exp` must be an integer in the future.
 6. `email_verified` must be boolean true, `sub` and `email` non-empty strings. (Google serves other domains whose email may be unverified.)
-Returns `GoogleAccount{sub, email}`. Callers: `google_account` in `routes.cpp`. Note: there is no check of `nbf` or `iat`.
+Returns `GoogleAccount{sub, email, exp}`. Callers: `google_account` in `routes.cpp`. Note: there is no check of `nbf` or `iat`.
 
 ### `backend/src/players/stopped.cpp` — which games are cut off
 
@@ -337,7 +337,7 @@ Deletes the session of this token hash for this game. Logout.
 
 ### `backend/src/players/routes.cpp` — client routes, the gate and the message router
 
-Constants: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kEmailChecks` (a rate rule `limits::Rule`: scope same IP, window 3600 s, 100 requests, `block_seconds` 0).
+Constants: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kGoogleAgainSeconds` 120 (a client that lost the answer may send its Google token again this long), `kGuessWindow` 15 minutes with `kGuessesFromOne` 10, `kGuessesFromAll` 50 and `kGuessesFew` 3 (wrong passwords of one player: from one address, from everywhere, and what each address has after that), `kGuessesOfAddress` (a `limits::Rule`: 50 wrong passwords of one address in a game in `kGuessWindow`, whoever they are of), `kEmailChecks` (a rate rule `limits::Rule`: scope same IP, window 3600 s, 100 requests, `block_seconds` 0).
 
 Everything in the anonymous namespace is private; the exported functions are at the bottom.
 
@@ -374,11 +374,14 @@ A rate limit per game and IP for routes that tell whether an email exists (regis
 #### `register_player(access, body, ip)`
 Needs `email_password` on (else 403 `method_disabled`). Normalizes email; empty gives 400 `invalid_email`; password length 8-128 else 400 `invalid_password`; then the email limit; `create_player`; empty gives 409 `email_taken`; fires plugin event `player.registered`; answers 201.
 
-#### `login(access, body)`
-403 if disabled. A password over 128 gives 401 `invalid_credentials` at once (a long password would only make the hash slow). `verify_player`; wrong gives 401 `invalid_credentials` (same text for wrong email and wrong password). Fires `player.signed_in`. 200.
+#### `wait_for(seconds)`
+The 429 `rate_limited` answer with `retryAfter` and a `Retry-After` header. Caller: `login`.
+
+#### `login(access, body, ip)`
+403 if disabled. A password over 128 gives 401 `invalid_credentials` at once (a long password would only make the hash slow). Then two counters of wrong passwords, in every game, with limits of its own or without: a static `Limiter` for the address in this game (`kGuessesOfAddress`), and a static `limits::Guesses` for the player (`game id|email`). Either one full answers with `wait_for`, before the password hash runs. `verify_player`; wrong gives 401 `invalid_credentials` (same text for wrong email and wrong password). A right one gives both tries back, so many players behind one address sign in as they like. Fires `player.signed_in`. 200.
 
 #### `google_account(access, body)`
-Reads `idToken` (empty or over 4096 chars gives empty), verifies with the game's client ids, and normalizes the email.
+Reads `idToken` (empty or over 4096 chars gives empty), verifies with the game's client ids, and normalizes the email. Then the token is used up: its hash (with the game id) goes into `google_tokens_used` until the token runs out, and rows that ran out are deleted. A token signs in once; the same token again is accepted for `kGoogleAgainSeconds` after its first use, for a client that lost the answer, and gives empty after that. Callers: `google`, `upgrade`.
 
 #### `google(access, body)`
 403 if Google is off; 401 `invalid_google_token`; `google_player`; empty gives 409 `email_taken`; fires `player.registered` when new else `player.signed_in`; 201 or 200.
@@ -465,6 +468,9 @@ Wraps `link_call`: the answer is `{"id": <the id of the message>, "reply": <link
 |---|---|---|
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 | Password length range (max is also checked at login) |
 | `kMaxGoogleTokenSize` | 4096 | Longest accepted Google ID token text |
+| `kGoogleAgainSeconds` | 120 | How long a used Google token may be sent again |
+| `kGuessWindow`, `kGuessesFromOne`, `kGuessesFromAll`, `kGuessesFew` | 15 min, 10, 50, 3 | Wrong passwords of one player from one address, from everywhere, and from each address after that |
+| `kGuessesOfAddress` | per IP and game, 15 min, 50 | Wrong passwords of one address in a game |
 | `kEmailChecks` | per IP, 3600 s, 100 | Register/upgrade answers about emails an address may get per hour |
 | `kBearer` | `Bearer ` | Authorization prefix |
 | `kTokenSize` / `kSessionIdSize` | 32 / 16 | Sizes for random opaque token and JWT `jti` |
@@ -485,9 +491,10 @@ Wraps `link_call`: the answer is `{"id": <the id of the message>, "reply": <link
 ## Things that bite
 
 - **The stop list is memory only.** After a restart it is empty. It is rebuilt only when `follow_hold` runs for an account. (unclear: whether startup calls `follow_hold` for every owner; no caller at startup was found in the files grepped.) `stop_clients` for a deleted game in `games/routes.cpp` is never undone (`resume_clients` is only called inside `follow_hold`).
-- **`refused` order matters.** The stopped check is first and the rate limit last, so a stopped game never spends rate budget. The password hash must stay behind the gate.
+- **`refused` order matters.** The stopped check is first and the rate limit last, so a stopped game never spends rate budget. The password hash must stay behind the gate, and in `login` behind the counters of wrong passwords.
 - **`overage_limit` skips `auth` and `data`** on purpose. Do not add costly work to these modules without thinking about it.
 - **Same message for wrong email and wrong password.** Keep it so, and keep `waste_password_check` for missing emails and Google players, or timing leaks which emails exist.
+- **A Google token signs in once.** A client asks Google for a new one at every sign-in; tests that sign in twice need two tokens.
 - **Google claim step.** A password registration is cancelled (hash set NULL, sessions deleted) when the real owner signs in with Google. That is on purpose.
 - **Tokens stay valid after a type change.** `check_token` accepts any type. Never remove keys from `game_tokens`, or old tokens fail.
 - **Tokens are stored hashed.** Only `sha256_hex(token)` is in `player_sessions`. A signed token must also have a row, so logout and reset really close it.

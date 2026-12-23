@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
@@ -39,6 +40,8 @@ constexpr int kTicketTries = 5;
 constexpr int kMaxFails = 10;        // Wrong codes of an account in the window, then it waits; whoever types them knows the password
 constexpr int kFailWindowMinutes = 15;
 constexpr int kRecoveryCodes = 10;
+constexpr std::size_t kRecoveryBytes = 8;       // 16 letters
+constexpr std::size_t kOldRecoverySize = 10;    // Letters of the codes older builds gave, they work until they are used or made again
 constexpr const char *kSessionCookie = "ansekai_session";
 constexpr const char *kBase32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -167,6 +170,12 @@ namespace
         auto key = from_base32(secret);
         int64_t now = current_step();
 
+        // A secret that couldn't be opened has no codes
+        if (key.empty())
+        {
+            return std::nullopt;
+        }
+
         for (int64_t step = now - 1; step <= now + 1; step++)
         {
             if (step > last_step && ansekai::auth::same_text(code_at(key, step), code))
@@ -178,14 +187,52 @@ namespace
         return std::nullopt;
     }
 
-    // Count a wrong code, the tenth in the window tells the admins: someone has the password
-    void count_fail(Database &database, const std::string &user_id)
+    // Who types the code: someone with the password only, or the admin in a browser that signed in before or is signed in now. The two count apart,
+    // so whoever has the password can't keep the admin waiting
+    enum class Who
     {
-        auto rows = database.query(std::format("UPDATE users SET second_factor_fails = CASE WHEN second_factor_fails_since > now() - interval '{} minutes' THEN second_factor_fails + 1 ELSE 1 END, "
-                                               "second_factor_fails_since = CASE WHEN second_factor_fails_since > now() - interval '{} minutes' THEN second_factor_fails_since ELSE now() END "
-                                               "WHERE id::text = $1 RETURNING second_factor_fails, COALESCE(username, '')",
-                                               kFailWindowMinutes, kFailWindowMinutes),
-                                   {user_id});
+        Stranger,
+        Admin
+    };
+
+    ansekai::limits::Guesses &admin_guesses()
+    {
+        static ansekai::limits::Guesses guesses(kFailWindowMinutes * 60, kMaxFails, kMaxFails, 0);
+
+        return guesses;
+    }
+
+    // Take a try before the code is compared, in one statement: codes sent at once each take one. False when none is left in the window
+    bool take_try(Database &database, const std::string &user_id, Who who)
+    {
+        if (who == Who::Admin)
+        {
+            return admin_guesses().take(user_id, "").wait == 0;
+        }
+
+        return !database.query(std::format("UPDATE users SET second_factor_fails = CASE WHEN second_factor_fails_since > now() - interval '{0} minutes' THEN second_factor_fails + 1 ELSE 1 END, "
+                                           "second_factor_fails_since = CASE WHEN second_factor_fails_since > now() - interval '{0} minutes' THEN second_factor_fails_since ELSE now() END "
+                                           "WHERE id = $1 AND NOT (second_factor_fails >= {1} AND COALESCE(second_factor_fails_since > now() - interval '{0} minutes', false)) RETURNING 1",
+                                           kFailWindowMinutes, kMaxFails),
+                               {user_id})
+                    .empty();
+    }
+
+    void right_try(Database &database, const std::string &user_id, Who who)
+    {
+        if (who == Who::Admin)
+        {
+            admin_guesses().give_back(user_id, "", {});
+            return;
+        }
+
+        database.query("UPDATE users SET second_factor_fails = 0 WHERE id = $1", {user_id});
+    }
+
+    // The tenth wrong code in the window tells the admins: someone has the password
+    void tell_wrong(Database &database, const std::string &user_id)
+    {
+        auto rows = database.query("SELECT second_factor_fails, COALESCE(username, '') FROM users WHERE id = $1", {user_id});
 
         if (!rows.empty() && std::stoi(*rows.front()[0]) == kMaxFails)
         {
@@ -195,20 +242,29 @@ namespace
         }
     }
 
-    // A code of the app or a recovery code of the account
-    Check check(Database &database, const std::string &user_id, const std::string &typed, const char *secret_column = "totp_secret")
+    // A recovery code stands for the app: one that was used without the admin knowing means that someone else has the list
+    void tell_recovery(Database &database, const std::string &user_id)
     {
-        auto rows = database.query(std::format("SELECT COALESCE({}, ''), totp_last_step, second_factor_fails >= {} AND second_factor_fails_since > now() - interval '{} minutes' "
-                                               "FROM users WHERE id::text = $1",
-                                               secret_column, kMaxFails, kFailWindowMinutes),
-                                   {user_id});
+        auto rows = database.query("SELECT COALESCE(username, ''), (SELECT count(*) FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) FROM users u WHERE id = $1", {user_id});
+
+        if (!rows.empty())
+        {
+            ansekai::site::alerts::tell("The admin " + *rows.front()[0] + " used a recovery code",
+                                        "In place of a code of the authenticator app, " + *rows.front()[1] + " are left. Change the password and make new recovery codes if it wasn't you.");
+        }
+    }
+
+    // A code of the app or a recovery code of the account
+    Check check(Database &database, const std::string &user_id, const std::string &typed, Who who, const char *secret_column = "totp_secret")
+    {
+        auto rows = database.query(std::format("SELECT COALESCE({}, ''), totp_last_step FROM users WHERE id = $1", secret_column), {user_id});
 
         if (rows.empty() || rows.front()[0]->empty())
         {
             return Check::Wrong;
         }
 
-        if (*rows.front()[2] == "t")
+        if (!take_try(database, user_id, who))
         {
             return Check::Locked;
         }
@@ -220,28 +276,32 @@ namespace
             if (auto step = right_step(ansekai::site::secrets::open(*rows.front()[0]), code, std::stoll(*rows.front()[1])))
             {
                 // Two requests with the same code: only one moves the step
-                auto moved = database.query("UPDATE users SET totp_last_step = $2, second_factor_fails = 0 WHERE id::text = $1 AND totp_last_step < $2 RETURNING 1",
-                                            {user_id, std::to_string(*step)});
+                auto moved = database.query("UPDATE users SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2 RETURNING 1", {user_id, std::to_string(*step)});
 
                 if (!moved.empty())
                 {
+                    right_try(database, user_id, who);
                     return Check::Right;
                 }
             }
         }
-        else if (code.size() == 10 && std::string_view(secret_column) == "totp_secret")
+        else if ((code.size() == kRecoveryBytes * 2 || code.size() == kOldRecoverySize) && std::string_view(secret_column) == "totp_secret")
         {
             auto used = database.query("UPDATE recovery_codes SET used_at = now() WHERE user_id::text = $1 AND code_hash = $2 AND used_at IS NULL RETURNING 1",
                                        {user_id, ansekai::auth::sha256_hex(code)});
 
             if (!used.empty())
             {
-                database.query("UPDATE users SET second_factor_fails = 0 WHERE id::text = $1", {user_id});
+                right_try(database, user_id, who);
+                tell_recovery(database, user_id);
                 return Check::Right;
             }
         }
 
-        count_fail(database, user_id);
+        if (who == Who::Stranger)
+        {
+            tell_wrong(database, user_id);
+        }
 
         return Check::Wrong;
     }
@@ -255,10 +315,10 @@ namespace
 
         for (int index = 0; index < kRecoveryCodes; index++)
         {
-            std::string code = ansekai::auth::random_token(5);
+            std::string code = ansekai::auth::random_token(kRecoveryBytes);
 
             database.query("INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1::uuid, $2)", {user_id, ansekai::auth::sha256_hex(code)});
-            codes.push_back(code.substr(0, 5) + "-" + code.substr(5));
+            codes.push_back(code.substr(0, 4) + "-" + code.substr(4, 4) + "-" + code.substr(8, 4) + "-" + code.substr(12));
         }
 
         return codes;
@@ -303,7 +363,7 @@ namespace
         }
 
         std::string user_id = *ticket.front()[0];
-        Check result = check(database, user_id, code_of(request));
+        Check result = check(database, user_id, code_of(request), ansekai::auth::known_device(request, user_id) ? Who::Admin : Who::Stranger);
 
         if (result != Check::Right)
         {
@@ -395,7 +455,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        Check result = check(database, admin->id, code_of(request), "totp_pending");
+        Check result = check(database, admin->id, code_of(request), Who::Admin, "totp_pending");
 
         if (result != Check::Right)
         {
@@ -425,7 +485,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        Check result = check(database, admin->id, code_of(request));
+        Check result = check(database, admin->id, code_of(request), Who::Admin);
 
         if (result != Check::Right)
         {

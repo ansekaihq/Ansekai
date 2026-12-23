@@ -4,9 +4,10 @@
 
 Ansekai is a game backend: game developers turn on "modules" (one feature each, like players, rooms or storage) for their game. The `limits` module is the small gate in front of those modules. It answers one question for every request: "may this client come in right now?"
 
-It does two things:
+It does three things:
 - It checks the client's IP address against an allow list and a block list.
 - It counts requests and says "too many" when a client is too fast (a rate limiter).
+- It counts wrong passwords and codes of accounts (`Guesses`), for the panel, the players of a game and the second step of the admin.
 
 Everything lives in memory. Nothing is written to the database or disk, and counters are lost on restart. It is safe to call from many threads.
 
@@ -26,21 +27,22 @@ game owner saves limits (games/routes.cpp -> games/modules.cpp: set_module_limit
         |
  players/routes.cpp  (reads it through players/players.cpp / games/modules.cpp)
         |  parse_policy, then Limiter::check
- auth/routes.cpp     (too_many_logins, fixed policy)
+ auth/routes.cpp     (sign ups: fixed policy; wrong passwords: Guesses)
+ auth/second_factor.cpp, players/routes.cpp  (wrong codes and passwords: Guesses)
  site/site.cpp       (site-wide limit, fixed policy)
         v
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `site/site.cpp`, `games/routes.cpp`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
+Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `games/routes.cpp`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
 
 ## Files
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public functions, `Limiter` | [part-1](part-1.md#ansekaibackendincludeansekailimitslimitshpp--public-types-and-function-declarations) |
-| `backend/src/limits/limits.cpp` | constants, IP and network parsing, `parse_policy`, `address_allowed`, the counters (`check_rule`, `make_room`), `Limiter::check` | [part-1](part-1.md#ansekaibackendsrclimitslimitscpp--the-implementation) |
-| `backend/tests/limits_test.cpp` | 8 test functions | [ARCHITECTURE](../../../backend/src/limits/ARCHITECTURE.md#how-it-is-tested) |
+| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public functions, `Limiter`, `Guesses`, `line_of` | [part-1](part-1.md#ansekaibackendincludeansekailimitslimitshpp--public-types-and-function-declarations) |
+| `backend/src/limits/limits.cpp` | constants, IP and network parsing, `parse_policy`, `address_allowed`, the counters (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `line_of` | [part-1](part-1.md#ansekaibackendsrclimitslimitscpp--the-implementation) |
+| `backend/tests/limits_test.cpp` | 10 test functions | [ARCHITECTURE](../../../backend/src/limits/ARCHITECTURE.md#how-it-is-tested) |
 
 Other anchors in part-1: [constants and limits table](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it).
 
@@ -51,6 +53,8 @@ Other anchors in part-1: [constants and limits table](part-1.md#settings-constan
 - **Sliding window**: two time buckets; the old bucket counts less as time passes.
 - **Block**: after a limit is hit, the key stays refused for `block_seconds`.
 - **IPv6 /64**: a `SameIp` rule counts all addresses of one /64 together.
+- **Guesses**: wrong tries of an account. A try is taken before the check, a right one is given back. An address waits after its own wrong tries; once the account got many from everywhere, each address has only a few.
+- **Line**: what one customer of a provider may have, a /48 of IPv6 (`line_of`).
 - **Shards**: 16 separate tables, each with its own lock.
 - **Allow/block lists**: block wins; an empty allow list allows everyone.
 

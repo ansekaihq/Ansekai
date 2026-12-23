@@ -11,11 +11,15 @@ Ansekai bir oyun arka ucudur. Oyun sahipleri oyunları için "modül" (özellik)
      |-- address_allowed --> network_contains --> parse_network, parse_address, same_prefix
      |-- counted_source  --> parse_address
      '-- her kural için: check_rule(key, rule, now) --> make_room (sadece shard dolunca)
+ Limiter::give_back(owner, policy, ip, now)   (sayılmış bir isteği geri alır)
+
+ Guesses::take(account, ip) --> Limiter::check: one_, sonra all_, sonra few_
+ Guesses::give_back(account, ip, try) --> Limiter::give_back
 ```
 
-- Public başlık: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`).
+- Public başlık: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `line_of`).
 - Uygulama: `limits.cpp` (özel yardımcılar isimsiz namespace içinde).
-- Çağıranlar: `players/routes.cpp` (modül kapısı ve e-posta kontrolü), `auth/routes.cpp` (`too_many_logins`), `site/site.cpp` (site limiti), `games/routes.cpp` (kaydederken `parse_policy` ile doğrular). `games/modules.cpp` (`set_module_limits`) JSON metni `game_modules.limits` alanına yazar; `players/players.cpp` okur.
+- Çağıranlar: `players/routes.cpp` (modül kapısı, e-posta kontrolü, oyuncuların yanlış şifreleri), `auth/routes.cpp` (`too_many_sign_ups`, yanlış şifreler `guesses` içinde), `auth/second_factor.cpp` (adminin yanlış kodları `admin_guesses` içinde), `site/site.cpp` (site limiti), `games/routes.cpp` (kaydederken `parse_policy` ile doğrular). `games/modules.cpp` (`set_module_limits`) JSON metni `game_modules.limits` alanına yazar; `players/players.cpp` okur.
 
 ## Ana veri akışları
 
@@ -38,10 +42,19 @@ istek(ip) -> parse_policy(saklı metin) -> Limiter::check
   sonuç = en büyük retry_after'lı reddeden verdict, yoksa status 0
 ```
 
+Bir hesabın tek bir şifre denemesi (`Guesses`):
+```
+take(account, ip)   şifre kontrol edilmeden önce
+  one_ (bu adresin denemeleri) doldu mu?     -> bekle
+  all_ (tüm adreslerin denemeleri) yer var mı? -> devam
+  few_ (all_ dolunca her adrese kalan)       -> devam ya da bekle
+şifre doğru -> give_back(account, ip, try)   yalnızca yanlışlar sayılı kalır
+```
+
 ## Durum ve nerede durur
 
 - Sadece bellek: `Limiter::shards_` (16 shard; her biri bir mutex ve `unordered_map<string, Counter>`) ve `seed_` (rastgele tuz).
-- Her çağıran kendi `static Limiter` nesnesini tutar, yani çağıranların sayaçları karışmaz.
+- Her çağıran kendi `static Limiter` ya da (içinde bir `Limiter` tutan) `static Guesses` nesnesini tutar, yani çağıranların sayaçları karışmaz.
 - Veritabanı: sadece policy metni (`game_modules.limits`); bunun sahibi `games`, bu modül değil.
 - Dosya: yok. Yeniden başlatmada her şey kaybolur.
 
@@ -65,7 +78,7 @@ istek(ip) -> parse_policy(saklı metin) -> Limiter::check
 
 - Güvenir: çağıranın verdiği `ip` metnine (çağıran gerçek eş adresini vermelidir) ve `owner` metnine.
 - Kontrol eder: policy içindeki her sayı aralık kontrolünden geçer (`kMaxRules`, `kMaxNetworks`, `kMaxWindow`, `kMaxBlock`, `kMaxRequests`); ağlar ayrıştırılabilmeli.
-- IPv6 /64 olarak gruplanır, bot adres değiştirerek sayılmaktan kaçamaz; `seed_` saldırganın anahtarları tek shard'a yöneltmesini engeller.
+- IPv6 /64 olarak gruplanır, bot adres değiştirerek sayılmaktan kaçamaz; `line_of`, daha genişini isteyen limitler için bütün hattın /48'ini verir; `seed_` saldırganın anahtarları tek shard'a yöneltmesini engeller.
 
 ## Performans sınırları
 
@@ -75,13 +88,14 @@ istek(ip) -> parse_policy(saklı metin) -> Limiter::check
 
 ## Nasıl test edilir
 
-`backend/tests/limits_test.cpp` (`backend/tests/CMakeLists.txt` içinde `limits_test` olarak kayıtlı). `main` içinden çalışan fonksiyonlar: `networks_match`, `bad_policies_are_refused`, `block_time_is_kept`, `scopes_count_differently`, `games_do_not_share_counts`, `the_window_slides`, `lists_win_over_rules`, `a_flood_keeps_blocks`. Testler zamanı kontrol etmek için sahte `now` verir.
+`backend/tests/limits_test.cpp` (`backend/tests/CMakeLists.txt` içinde `limits_test` olarak kayıtlı). `main` içinden çalışan fonksiyonlar: `networks_match`, `bad_policies_are_refused`, `block_time_is_kept`, `scopes_count_differently`, `games_do_not_share_counts`, `the_window_slides`, `lists_win_over_rules`, `a_flood_keeps_blocks`, `guesses_count_the_wrong_ones`, `lines_are_wide`. Testler zamanı kontrol etmek için sahte `now` verir.
 
 ## Nasıl eklenir veya değiştirilir
 
-1. Yeni kural alanı: `Rule` sonuna varsayılanla ekle, `parse_policy` içinde `read_number` ile oku, `check_rule` içinde kullan, `Limiter::check` içindeki anahtara ekle. Çağıranlar `Rule` nesnesini süslü parantez sırasıyla kurar.
+1. Yeni kural alanı: `Rule` sonuna varsayılanla ekle, `parse_policy` içinde `read_number` ile oku, `check_rule` içinde kullan, `counter_key` içindeki anahtara ekle. Çağıranlar `Rule` nesnesini süslü parantez sırasıyla kurar.
 2. Limit değiştirmek: `limits.cpp` içindeki `k...` sabitini değiştir; panel ve dokümandaki sayıyı güncelle.
 3. Yeni scope: `Scope`'a ekle, `parse_policy` içinde metnini kabul et, anahtar kurmada ele al.
 4. Yeni rotayı sınırlamak: `static ansekai::limits::Limiter` tut, `Policy` kur, `check(owner, policy, ip)` çağır; status 0 değilse `status`, `code`, `retry_after` ile cevap ver.
 5. IPv6 gruplama: `counted_source` değiştirilir.
-6. `limits_test.cpp` içine test fonksiyonu ekle ve `main` içinden çağır.
+6. Yanlış denemeleri saymak: `static ansekai::limits::Guesses` tut, kontrolden önce `take`, doğruysa `give_back` çağır.
+7. `limits_test.cpp` içine test fonksiyonu ekle ve `main` içinden çağır.

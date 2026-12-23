@@ -4,9 +4,10 @@
 
 Ansekai bir oyun arka ucudur (game backend). Oyun geliştiricileri oyunları için "modül" açar (modül = oyunun tek bir özelliği; oyuncular, odalar, depolama gibi). `limits` modülü bu modüllerin önündeki küçük kapıdır. Her istek için tek soruyu cevaplar: "Bu istemci şu an içeri girebilir mi?"
 
-İki iş yapar:
+Üç iş yapar:
 - İstemcinin IP adresini izin listesi (allow) ve engel listesi (block) ile kontrol eder.
 - İstekleri sayar ve istemci çok hızlıysa "çok fazla" der (rate limiter).
+- Hesapların yanlış şifrelerini ve kodlarını sayar (`Guesses`): panel, bir oyunun oyuncuları ve adminin ikinci adımı için.
 
 Her şey bellekte durur. Veritabanına ya da diske hiçbir şey yazılmaz; sunucu yeniden başlayınca sayaçlar sıfırlanır. Birçok thread aynı anda çağırabilir.
 
@@ -26,21 +27,22 @@ oyun sahibi limitleri kaydeder (games/routes.cpp -> games/modules.cpp: set_modul
         |
  players/routes.cpp  (players/players.cpp / games/modules.cpp ile okur)
         |  parse_policy, sonra Limiter::check
- auth/routes.cpp     (too_many_logins, sabit policy)
+ auth/routes.cpp     (kayıtlar: sabit policy; yanlış şifreler: Guesses)
+ auth/second_factor.cpp, players/routes.cpp  (yanlış kodlar ve şifreler: Guesses)
  site/site.cpp       (tüm site limiti, sabit policy)
         v
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `site/site.cpp`, `games/routes.cpp`. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
+Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `games/routes.cpp`. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
 
 ## Dosyalar
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public fonksiyonlar, `Limiter` | [part-1](part-1.md) (başlık dosyası bölümü) |
-| `backend/src/limits/limits.cpp` | sabitler, IP ve ağ ayrıştırma, `parse_policy`, `address_allowed`, sayaçlar (`check_rule`, `make_room`), `Limiter::check` | [part-1](part-1.md) (uygulama bölümü) |
-| `backend/tests/limits_test.cpp` | 8 test fonksiyonu | [ARCHITECTURE.tr](../../../backend/src/limits/ARCHITECTURE.tr.md#nasıl-test-edilir) |
+| `backend/include/ansekai/limits/limits.hpp` | `Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, public fonksiyonlar, `Limiter`, `Guesses`, `line_of` | [part-1](part-1.md) (başlık dosyası bölümü) |
+| `backend/src/limits/limits.cpp` | sabitler, IP ve ağ ayrıştırma, `parse_policy`, `address_allowed`, sayaçlar (`check_rule`, `make_room`), `Limiter::check`, `Limiter::give_back`, `Guesses`, `line_of` | [part-1](part-1.md) (uygulama bölümü) |
+| `backend/tests/limits_test.cpp` | 10 test fonksiyonu | [ARCHITECTURE.tr](../../../backend/src/limits/ARCHITECTURE.tr.md#nasıl-test-edilir) |
 
 ## Temel kavramlar
 
@@ -49,6 +51,8 @@ Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `site/site.cpp`, `
 - **Kayan pencere**: iki zaman kovası; eski kova zaman geçtikçe daha az sayılır.
 - **Block**: limite çarpınca anahtar `block_seconds` boyunca reddedilir.
 - **IPv6 /64**: `SameIp` kuralı aynı /64 içindeki tüm adresleri birlikte sayar.
+- **Guesses**: bir hesabın yanlış denemeleri. Deneme kontrolden önce alınır, doğru olan geri verilir. Bir adres kendi yanlış denemelerinden sonra bekler; hesap her yerden çok sayıda yanlış aldığında her adresin yalnızca birkaç denemesi olur.
+- **Hat (line)**: sağlayıcının bir müşterisinin alabileceği en geniş alan, IPv6'nın bir /48'i (`line_of`).
 - **Shard**: her birinin kendi kilidi olan 16 ayrı tablo.
 - **İzin/engel listeleri**: engel kazanır; boş izin listesi herkese izin verir.
 

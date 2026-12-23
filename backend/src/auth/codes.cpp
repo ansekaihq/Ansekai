@@ -3,10 +3,12 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/mail/mail.hpp"
 
+#include <cctype>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 /**
  * Usings
@@ -22,48 +24,60 @@ using Database = ansekai::db::Database;
 constexpr std::size_t kTicketSize = 32;
 constexpr int kLifeMinutes = 10;
 constexpr int kMaxTries = 5;         // Wrong codes a ticket takes before it is gone
-constexpr int kMaxCodes = 5;         // Codes of one purpose an email gets in a window, more would fill an inbox and give more guesses
-constexpr int kWindowMinutes = 15;
+constexpr int kMaxCodes = 5;         // Mails of one purpose an email gets while a code lives, more would fill an inbox
+constexpr int kMaxTickets = 1000;    // Tickets of one purpose an email has at once, the oldest without a mail go first
+constexpr std::string_view kLetters = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32, without the ones that look alike
+constexpr int kCodeLetters = 8;
 
 namespace
 {
-    // Six digits, the remainder of 32 random bits leans on no number enough to matter
+    // Eight letters of 40 random bits: however many tickets someone asks for, guessing gets nowhere
     std::string new_code()
     {
-        std::uint32_t value = static_cast<std::uint32_t>(std::stoul(ansekai::auth::random_token(4), nullptr, 16));
+        std::uint64_t value = std::stoull(ansekai::auth::random_token(kCodeLetters * 5 / 8), nullptr, 16);
+        std::string code;
 
-        return std::format("{:06}", value % 1000000);
+        for (int index = 0; index < kCodeLetters; index++, value >>= 5)
+        {
+            code += kLetters[value & 31];
+        }
+
+        return code;
     }
 
-    // The code is bound to its ticket, the same six digits of another ticket are another hash
-    std::string code_hash(const std::string &ticket, const std::string &code)
+    // The code is bound to its email and its purpose, the same letters for another one are another hash
+    std::string code_hash(const std::string &purpose, const std::string &email, const std::string &code)
     {
-        return ansekai::auth::sha256_hex(ticket + ":" + code);
+        return ansekai::auth::sha256_hex(purpose + ":" + email + ":" + code);
     }
 
-    // People paste "123 456" or put a space after the code
-    std::string digits_of(const std::string &code)
+    // People paste "K7QM 4TXP", write small letters or put a space after the code
+    std::string letters_of(const std::string &code)
     {
-        std::string digits;
+        std::string letters;
 
         for (char letter : code)
         {
-            if (letter >= '0' && letter <= '9')
+            char large = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+
+            if (kLetters.contains(large))
             {
-                digits += letter;
+                letters += large;
             }
         }
 
-        return digits;
+        return letters;
     }
 
-    // Each purpose counts its own: anyone can ask for a reset of any address, its codes must not use up the sign in of the owner
-    bool room_for_code(Database &database, const char *purpose, const std::string &email)
+    // Each purpose counts its own, and only for as long as a code lives: an email that got enough mails still has a code that works in the newest one
+    bool room_for_mail(Database &database, const char *purpose, const std::string &email)
     {
-        database.query("DELETE FROM email_codes WHERE created_at < now() - interval '1 day'");
+        database.query("DELETE FROM email_codes WHERE expires_at < now()");
+        database.query("DELETE FROM email_codes WHERE ticket_hash IN (SELECT ticket_hash FROM email_codes WHERE email = $1 AND purpose = $2 AND NOT mailed "
+                       "ORDER BY created_at DESC OFFSET $3)",
+                       {email, purpose, std::to_string(kMaxTickets)});
 
-        auto lately = database.query(std::format("SELECT count(*) FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at > now() - interval '{} minutes'", kWindowMinutes),
-                                     {email, purpose});
+        auto lately = database.query("SELECT count(*) FROM email_codes WHERE email = $1 AND purpose = $2 AND mailed", {email, purpose});
 
         return std::stoi(*lately.front()[0]) < kMaxCodes;
     }
@@ -87,20 +101,24 @@ namespace
 /**
  * Mail a new code
  */
-std::optional<std::string> ansekai::auth::send_code(Database &database, const char *purpose, const CodeTicket &ticket)
+std::string ansekai::auth::send_code(Database &database, const char *purpose, const CodeTicket &ticket)
 {
-    if (!room_for_code(database, purpose, ticket.email))
-    {
-        return std::nullopt;
-    }
-
+    // Asking again and again, or a stranger who does, never closes the way of the owner: without room for another mail the ticket opens with the code
+    // of the newest one in the inbox
+    bool mailed = room_for_mail(database, purpose, ticket.email);
     std::string token = random_token(kTicketSize);
     std::string code = new_code();
 
-    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, expires_at) "
-                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, now() + interval '{} minutes')",
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, mailed, expires_at) "
+                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, $8, now() + interval '{} minutes')",
                                kLifeMinutes),
-                   {sha256_hex(token), purpose, ticket.email, ticket.user_id, ticket.display_name, ticket.password_hash, code_hash(token, code)});
+                   {sha256_hex(token), purpose, ticket.email, ticket.user_id, ticket.display_name, ticket.password_hash, mailed ? code_hash(purpose, ticket.email, code) : "",
+                    mailed ? "true" : "false"});
+
+    if (!mailed)
+    {
+        return token;
+    }
 
     // Without a mail server the one who runs it reads the code in the log, nobody else can sign in then
     if (!ansekai::mail::enabled())
@@ -109,7 +127,7 @@ std::optional<std::string> ansekai::auth::send_code(Database &database, const ch
     }
 
     ansekai::mail::send(database, ticket.email, template_of(purpose),
-                        {{"name", ticket.display_name}, {"code", code.substr(0, 3) + " " + code.substr(3)}, {"minutes", kLifeMinutes}});
+                        {{"name", ticket.display_name}, {"code", code.substr(0, kCodeLetters / 2) + " " + code.substr(kCodeLetters / 2)}, {"minutes", kLifeMinutes}});
 
     return token;
 }
@@ -117,20 +135,21 @@ std::optional<std::string> ansekai::auth::send_code(Database &database, const ch
 /**
  * Tell an email that it has an account, where a code would have gone
  */
-std::optional<std::string> ansekai::auth::send_taken(Database &database, const char *purpose, const std::string &email)
+std::string ansekai::auth::send_taken(Database &database, const char *purpose, const std::string &email)
 {
-    if (!room_for_code(database, purpose, email))
-    {
-        return std::nullopt;
-    }
+    bool mailed = room_for_mail(database, purpose, email);
 
-    // The row counts toward the codes of the email, its hash is of no code
+    // The row counts toward the mails of the email, its hash is of no code
     std::string token = random_token(kTicketSize);
 
-    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, code_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '{} minutes')", kLifeMinutes),
-                   {sha256_hex(token), purpose, email, random_token(kTicketSize)});
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, code_hash, mailed, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '{} minutes')",
+                               kLifeMinutes),
+                   {sha256_hex(token), purpose, email, random_token(kTicketSize), mailed ? "true" : "false"});
 
-    ansekai::mail::send(database, email, ansekai::mail::templates::kAccountExists, {{"purpose", purpose}});
+    if (mailed)
+    {
+        ansekai::mail::send(database, email, ansekai::mail::templates::kAccountExists, {{"purpose", purpose}});
+    }
 
     return token;
 }
@@ -148,7 +167,7 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
     // A guess takes its try before it is compared, in one statement: guesses sent at once each take one, the sixth finds none left
     std::string ticket_hash = sha256_hex(ticket);
     auto rows = database.query("UPDATE email_codes SET attempts = attempts + 1 WHERE ticket_hash = $1 AND purpose = $2 AND expires_at > now() AND attempts < $3 "
-                               "RETURNING code_hash",
+                               "RETURNING email",
                                {ticket_hash, purpose, std::to_string(kMaxTries)});
 
     if (rows.empty())
@@ -156,15 +175,27 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
         return {};
     }
 
-    if (!same_text(*rows.front()[0], code_hash(ticket, digits_of(code))))
+    // Any code that waits in the inbox for this purpose is the right one, whichever of the mails the person opened
+    std::string email = *rows.front()[0];
+    std::string typed = code_hash(purpose, email, letters_of(code));
+    bool right = false;
+
+    for (const auto &waiting : database.query("SELECT code_hash FROM email_codes WHERE email = $1 AND purpose = $2 AND mailed AND expires_at > now()", {email, purpose}))
+    {
+        right = same_text(*waiting[0], typed) || right;
+    }
+
+    if (!right)
     {
         return {.check = CodeCheck::Wrong, .ticket = {}};
     }
 
-    // Taking the row is what uses the code, two requests with it can't both get it
+    // Taking the row is what uses the ticket, two requests with it can't both get it. The code itself opens nothing after that either
     auto taken = database.query("DELETE FROM email_codes WHERE ticket_hash = $1 "
                                 "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, '')",
                                 {ticket_hash});
+
+    database.query("UPDATE email_codes SET code_hash = '' WHERE email = $1 AND purpose = $2 AND code_hash = $3", {email, purpose, typed});
 
     if (taken.empty())
     {

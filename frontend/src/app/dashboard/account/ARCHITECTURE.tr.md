@@ -63,7 +63,7 @@ Yok. Tarayıcı tek thread'dir. Eşzamanlılığı `pending` sınırlar; istek s
 
 ## Güvenlik sınırları
 - Güvenir: kullanıcının kim olduğunu söyleyen backend oturumuna (çerez). `page.tsx` yalnızca kullanıcı yoksa yönlendirir.
-- Tarayıcıda kontrol eder: sadece kolaylık kontrolleri (girdi `maxLength`, yalnızca rakam kodlar, avatar küçültme ve kabul edilen türler). Sunucu yine doğrulamalıdır (`invalid_name`, `invalid_avatar`, `avatar_too_large`, OAuth izinlerinin sahipliği).
+- Tarayıcıda kontrol eder: sadece kolaylık kontrolleri (girdi `maxLength`, boş kod olmaması, avatar küçültme ve kabul edilen türler). Sunucu yine doğrulamalıdır (`invalid_name`, `invalid_avatar`, `avatar_too_large`, OAuth izinlerinin sahipliği).
 - E-posta değişimi yeni adresten kod ister (parolası olmayan hesaplarda mevcut adresten de), parola varsa parolayı da.
 - Telegram bağlantı adresi `noopener` ile açılır.
 - (unclear: POST rotalarının CSRF koruması backend/proxy tarafındadır, burada değil.)

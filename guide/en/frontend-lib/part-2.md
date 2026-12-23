@@ -346,7 +346,7 @@ Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript 
 Kept apart from the helpers of pages: the proxy (`proxy.ts`) runs it before any page and cannot read their headers. No `server-only` import, so it can run anywhere on the server side of Next.
 
 #### `export type Site`
-What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `docsUrl` (empty hides the docs link), `legal` (seller details).
+What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `docsUrl` (empty hides the docs link), `legal` (seller details).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` or `http://127.0.0.1:4000`.

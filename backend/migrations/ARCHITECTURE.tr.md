@@ -1,6 +1,6 @@
 # Migration modülünün mimarisi
 
-Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 164) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 003) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
+Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 166) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 003) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
@@ -82,7 +82,7 @@ scylla::start -> arka plan std::thread
 
 ## 7. Performans sınırları
 
-- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 164 dosyayla bu küçüktür.
+- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 166 dosyayla bu küçüktür.
 - Büyük tabloyu yeniden yazan migration (014, 020, 143'teki backfill'ler) çalışırken kilit tutar; diğerleri `kLock` üstünde bekler.
 - Scylla: loglar için bir partition bir oyun ve bir gündür (`game_logs`), 30 gün TTL ve 1 günlük compaction penceresiyle, partition'lar küçük kalır.
 

@@ -61,7 +61,7 @@ Kaldır düğmeleri yalnızca bir gizli bilgi saklıyken görünür (`alerts.tel
 
 ### `Ansekai/frontend/src/app/[admin]/admin-email.tsx` — adminin kendi e-postası, e-postayla gelen kodla değiştirilir
 
-İki export var. İlk kart, adminin e-postasını iki adımda değiştirir (yeni e-posta + parola yazılır, sonra e-postayla gelen 6 haneli kod yazılır). İkincisi, adminin hiç e-postası yokken diğer sekmelerde gösterilen küçük bir banner'dır (eski kurulumlar admini e-postasız oluşturuyordu; ödemeler ve site e-postaları buna ihtiyaç duyar).
+İki export var. İlk kart, adminin e-postasını iki adımda değiştirir (yeni e-posta + parola yazılır, sonra e-postayla gelen, harf ve rakamlardan oluşan 8 karakterlik kod yazılır). İkincisi, adminin hiç e-postası yokken diğer sekmelerde gösterilen küçük bir banner'dır (eski kurulumlar admini e-postasız oluşturuyordu; ödemeler ve site e-postaları buna ihtiyaç duyar).
 
 #### `type Words`
 İngilizce admin sözlüğü tipi.
@@ -71,8 +71,8 @@ Kaldır düğmeleri yalnızca bir gizli bilgi saklıyken görünür (`alerts.tel
 - Mount'ta: `GET /api/auth/me`, `user.email` alınır, varsayılan `""`.
 - `post(path, body)`: `pending` ayarlar, mesajı temizler, JSON POST eder. OK olmayan cevap `errors[answer.error]` ya da genel başarısız metnini gösterir ve `null` döndürür. Ağ hatası da aynısını yapar. Başarıda ayrıştırılmış cevabı döndürür.
 - `send(event)`: birinci adım. `{ email: typed, password }` ile POST `/api/account/email`. Parola zorunludur; böylece çalınmış tek başına bir oturum hesabı başka bir gelen kutusuna taşıyamaz. `answer.code` varsa `answer.code.ticket` saklanır, parola ve kod temizlenir ve "code sent to {email}" gösterilir.
-- `confirm(event)`: ikinci adım. `{ ticket, code }` ile POST `/api/account/email/code`; kodun rakam olmayan tüm karakterleri çıkarılır (yani "123 456" çalışır). `answer.email` varsa yeni e-posta saklanır, ticket bırakılır ve "saved" gösterilir.
-Kod girişi: `inputMode="numeric"`, `autoComplete="one-time-code"`, pattern `[0-9 ]{6,7}`, `maxLength` 7. E-posta girişinin `maxLength` değeri 254, parolanın 128'dir.
+- `confirm(event)`: ikinci adım. `{ ticket, code }` ile POST `/api/account/email/code`; kod yazıldığı gibi gider: sunucu küçük harfi, boşluğu ve tireyi de kabul eder. `answer.email` varsa yeni e-posta saklanır, ticket bırakılır ve "saved" gösterilir.
+Kod girişi: `autoComplete="one-time-code"`, `autoCapitalize="characters"`, yazım denetimi yok, pattern `[0-9A-Za-z \-]{8,10}`, `maxLength` 10. E-posta girişinin `maxLength` değeri 254, parolanın 128'dir.
 
 #### `AdminEmailMissing({ words, adminPath })`
 `/<adminPath>/setup` bağlantısı olan bir banner. `GET /api/auth/me` çağırır ve yalnızca çağrı başarılıysa ve kullanıcının e-postası yoksa görünür. `AdminPanel` bunu "setup" dışındaki her sekmede çizer. `/api/auth/me` başarısız olursa gizli kalır.
@@ -256,7 +256,7 @@ Setup'taki kart. Mount'ta `GET /api/admin/second-factor`. State: `state`, `setup
 - `post(route, body)`: POST `/api/admin/second-factor<route>`. Hata kodları metne eşlenir: `wrong_code`, `too_many_tries`, `wrong_password`, `too_many_logins`. Başarıda status ve code temizlenir ve cevap döndürülür; başarısızlıkta `null` döndürür.
 - `start(event)`: parolayla (önce yeniden kontrol edilir) POST `/start`. `secret` ve `uri` gelirse QR adımını gösterir ve parolayı temizler.
 - `submit(event, route)`: `{ code }` ile POST `/confirm`, `/disable` ya da `/recovery`. Başarıda `state` güncellenir, QR adımından çıkılır ve cevapta `recoveryCodes` varsa gösterilir. Cevap `enabled` diyorsa isteğe bağlı `onEnabled` prop'unu da çağırır (ikinci adım kapısı bunu kullanır).
-- `codeField` ve `statusLine` (iç çizim değerleri, fonksiyon değil): ortak tek kullanımlık kod girişi (`autoComplete="one-time-code"`, `maxLength` 12, zorunlu) ve durum span'ı (`problem` ise `role="alert"`, değilse `status`).
+- `codeField` ve `statusLine` (iç çizim değerleri, fonksiyon değil): ortak tek kullanımlık kod girişi (`autoComplete="one-time-code"`, `maxLength` 24, zorunlu; bir kurtarma kodu da sığar) ve durum span'ı (`problem` ise `role="alert"`, değilse `status`).
 - Çizim: kurtarma kodları kutusu (`navigator.clipboard?.writeText` ile kopyalama ve "I saved them" bunları bellekten temizler); kapalıyken: parola formu; kayıt sırasında: QR (`QrCode`, değer `otpauth` URI'si), açma bağlantısı, dörder karakterlik gruplar halinde secret, kod alanı; açıkken: iki gönder düğmeli kod alanı. Etkin form, `/disable` ile `/recovery` arasında gönderen düğmenin `value` özniteliğine göre karar verir.
 Dikkat: kurtarma kodları yalnızca React state'inde bulunur; admin "saved"e basmadan önce kopyalamazsa kaybolurlar.
 

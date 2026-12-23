@@ -40,13 +40,15 @@ This is the toolbox. Other test files do `from harness import *`. It holds the p
 
 #### Ports and constants
 
+- `SLOT` (env `E2E_SLOT`, default 0) and `SUFFIX` (empty, or `_1`, `_2` ...): runs side by side each take a slot of their own. `PORT` is `4100 + 100 * SLOT` and every other port of the suites is counted from it, the databases, the keyspace and the key file end with the suffix. The numbers in this guide are those of slot 0.
 - `PORT` 4100 main HTTP. `GOOGLE_PORT` 4101 fake Google. `TLS_PORT` 4102 HTTPS. `TCP_PORT` 4103 and `UDP_PORT` 4104 link ports. `GOSSIP_PORT` 4105 member gossip. `SMTP_PORT` 4106 fake mail server. `PEER_PORT` 4107 member-to-member calls (TCP and QUIC). `PADDLE_PORT` 4108 fake Paddle (payments never reach the real one). `DATABASE_PROXY_PORT` 4117 and `SCYLLA_PROXY_PORT` 4118: the server reaches PostgreSQL and ScyllaDB through proxies so fault tests can break them.
 - `proxies`: dict filled by the runner with `"database"` and `"scylla"` `FaultProxy` objects.
-- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, default 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, default `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test`, `WITH_SCYLLA` (false when env `E2E_NO_SCYLLA` is set).
+- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, default 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, default `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` plus `SUFFIX`, `WITH_SCYLLA` (false when env `E2E_NO_SCYLLA` is set).
 - `BASE` = `http://127.0.0.1:4100`, `SECURE_BASE` = `https://127.0.0.1:4102`, `PUBLIC` = `http://public.test`.
 - `FRONTEND_SECRET` and `PANEL`: headers `X-Ansekai-Frontend` and `X-Ansekai-Client: 127.0.0.1`. The server only trusts the visitor address when the frontend secret is right, so every call sends them by default (a test speaks "as the panel of this machine").
-- `MAIN_NAME` = `BASE`: members are known by the address they are reached at. `DATABASE` = `ansekai_test`. `ADMIN` = psql args for user postgres on localhost. `CLIENT_ID` = `test-client`. `google_claims`: dict a test fills with the claims the fake Google puts in an ID token.
-- `NODE_DATABASES`: three database names, `ansekai_test_node1..3`, one per test node.
+- `SETUP_TOKEN`: the setup code of the main, what `install.sh` would print. `SECRET_KEY`: the key file the secrets of `site_settings` are locked with (`ansekai-e2e-secret.key` in the temp folder, with `SUFFIX`).
+- `MAIN_NAME` = `BASE`: members are known by the address they are reached at. `DATABASE` = `ansekai_test` plus `SUFFIX`. `ADMIN` = psql args for user postgres on localhost. `CLIENT_ID` = `test-client`. `google_claims`: dict a test fills with the claims the fake Google puts in an ID token.
+- `NODE_DATABASES`: three database names, `ansekai_test_node1..3` (`SUFFIX` before `_node`), one per test node.
 - `server_environment`: dict of environment variables the main was started with (the runner fills it); reused to restart main or to start nodes.
 - `nodes`: list of node processes started by tests, so they can be stopped if a test fails.
 - `running`: `{"test": ""}`, the name of the test running now. `check` prints it.
@@ -105,7 +107,7 @@ Tries 100 times (0.05 s apart) to open a TCP connection; fails the run with "ser
 Returns all kept mails for an address and kind.
 
 #### `new_code(address, kind, before, seconds=10)`
-Waits until there are more than `before` mails of that kind, then pulls the six-digit code (`\d{3} \d{3}`) from the newest one. Old codes do not count. Fails if none arrives.
+Waits until there are more than `before` mails of that kind, then pulls the code (two groups of four letters like `K7QM 4TXP`) from the newest one, without the space. Old codes do not count. Fails if none arrives.
 
 #### `with_code(path, body, kind, extra, base)`
 Models the two-step flow of the panel: step one mails a code and returns 202 with a `code.ticket`; step two posts `{ticket, code}` to `path + "/code"`. If the first answer is not 202 with a code, it returns that answer as is.
@@ -132,7 +134,7 @@ Runs psql on the main database, returns stripped stdout. Despite the name it ret
 Terminates and waits every process in `nodes`, clears the list.
 
 #### `start_node(index, wait=True, **values)`
-Starts another server (the "node") on its own ports (`PORT + 10*(index+1)`, plus 3 for TCP, 4 UDP, 5 gossip, 6 peer), drops and recreates its database, uses a temp folder for storage, cache, update and members file, `ANSEKAI_TLS_CERT` empty, `ANSEKAI_UPDATE_EMPTY=2`, plus `values` as env overrides. Uses `sys.argv[1]` as the binary. Attaches `files` and `environment` to the process object. Returns `(process, url)`. With `wait=False` returns while it still starts.
+Starts another server (the "node") on its own ports (`PORT + 10*(index+1)`, plus 3 for TCP, 4 UDP, 5 gossip, 6 peer), drops and recreates its database, uses a temp folder for storage, cache, update and members file, `ANSEKAI_TLS_CERT` and `ANSEKAI_SETUP_TOKEN` empty, `ANSEKAI_UPDATE_EMPTY=2`, plus `values` as env overrides. Uses `sys.argv[1]` as the binary. Attaches `files` and `environment` to the process object. Returns `(process, url)`. With `wait=False` returns while it still starts.
 
 #### `forget_member(admin, path, name)`
 Makes a test node name reusable: marks games homed there as deleted and stopped in SQL, calls `/api/admin/network/remove` with `forget: True`, then reads `/api/admin/network` and returns the new network `key` (forgetting turns the key). Callers: `alerts.py`, `latency.py`.
@@ -147,7 +149,7 @@ Terminate and wait.
 psql `-tAc`; raises `RuntimeError` with stderr when psql fails. The answer goes through `unlocked`.
 
 #### `unlocked(value)`
-A value that starts with `enc1:` is a secret of `site_settings` the server locked: it is opened with AESGCM under the key file of the tests (`ansekai-e2e-secret.key` in the temp folder, `ANSEKAI_SECRET_KEY_FILE` of the servers). Tests that play a member or forge a ticket need the plain key. Any other value comes back as it is.
+A value that starts with `enc1:` is a secret of `site_settings` the server locked: it is opened with AESGCM under the key file of the tests (`SECRET_KEY`, `ANSEKAI_SECRET_KEY_FILE` of the servers). Tests that play a member or forge a ticket need the plain key. Any other value comes back as it is.
 
 #### `node_sql(text)` / `main_sql(text)`
 `sql` on the first node database / on the main database.
@@ -257,7 +259,7 @@ Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still r
 #### `test_main_crash(admin, path)`
 SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new room and counts on. Last test because main becomes another process.
 
-#### Constant `SILENT_PROXY_PORT` = 4129
+#### Constant `SILENT_PROXY_PORT` = `PORT + 29`
 The port through which one player reaches main.
 
 #### `test_silent_player(admin, path)`
@@ -269,7 +271,7 @@ A node in Europe, a room there, then `restart_main()`. Four seconds later (four 
 #### `cpu_seconds(pid)`
 Reads `/proc/<pid>/stat` user+system ticks and divides by `SC_CLK_TCK`.
 
-#### Constant `START_PROXY_PORT` = 4138
+#### Constant `START_PROXY_PORT` = `PORT + 38`
 Database port of a server that starts before PostgreSQL is back.
 
 #### `test_start_waits_for_database()`
@@ -372,6 +374,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 
 | Name | Value | Meaning |
 |---|---|---|
+| `E2E_SLOT` | 0 | `SLOT` of the harness: every port below moves up by 100 per slot, databases, keyspace and key file get its number |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, fake Google, HTTPS, TCP, UDP, gossip, fake SMTP, peer |
 | `PADDLE_PORT` | 4108 | fake Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | fault proxies for PostgreSQL and ScyllaDB |

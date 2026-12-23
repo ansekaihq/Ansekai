@@ -4,7 +4,7 @@
 
 Ansekai is a game backend you run on your own machines. Tsunagi is its io_uring network engine, but this part has nothing to do with it. This part is the first screen a person sees on a brand new server: the **setup wizard**, a page at `/setup` built with Next.js (React, App Router) in `Ansekai/frontend/src/app/setup`.
 
-A server can have one of two roles. A **main** is the server with the website, the admin panel and the database of accounts. A **node** is an extra server that only runs games and joins a main's network. The wizard asks one question at a time and, at the end, sends the answers to the backend route `POST /api/setup`. It sends nothing before the last step. A main asks for an admin account and how public the site is. A node asks only for the network key to join. A "region" (a free text like "Europe", the place where this server lives) is asked in both cases.
+A server can have one of two roles. A **main** is the server with the website, the admin panel and the database of accounts. A **node** is an extra server that only runs games and joins a main's network. The wizard asks one question at a time and, at the end, sends the answers to the backend route `POST /api/setup`. It sends nothing before the last step. A main asks for an admin account and how public the site is. A node asks only for the network key to join. A "region" (a free text like "Europe", the place where this server lives) is asked in both cases, and so is the **setup code** that `install.sh` printed, when the server has one.
 
 The folder has three files: `page.tsx` (the page shell), `setup-form.tsx` (all the logic and screens) and `setup.module.css` (styles). Texts come from `dictionaries[language].setup` in `@/lib/i18n`, so the wizard can change language while you use it.
 
@@ -18,11 +18,11 @@ proxy.ts: server not set up AND request from this machine?  -> let through
           not local -> 404 ; already set up -> redirect to /
    |
    v
-SetupPage (server component) -> Logo + <SetupForm/> (client component)
+SetupPage (server component) -> Logo + <Setup/> (reads the site) -> <SetupForm needsToken/> (client component)
    |
    v
-main : welcome > language > role(+region) > admin > access > [verify] > done
-node : welcome > language > role(+region) > node  > done
+main : welcome > language > role(+region, code) > admin > access > [verify] > done
+node : welcome > language > role(+region, code) > node > done
    |                                         |
    | finish(): POST /api/setup {admin...}    | join(): POST /api/setup {role:"node",...}
    | verify(): POST /api/account/email/code  |
@@ -42,13 +42,16 @@ The backend route is registered in `backend/src/site/site.cpp` (`router.add("POS
 
 ### `Ansekai/frontend/src/app/setup/page.tsx` — the page shell of `/setup`
 
-A tiny server component. It reuses the CSS module of the login page (`../login/login.module.css`, imported as `styles`) for the page, header and main areas, so setup looks like login. It has no state and no data fetching.
+A tiny server component. It reuses the CSS module of the login page (`../login/login.module.css`, imported as `styles`) for the page, header and main areas, so setup looks like login. It has no state; `Setup` asks the backend about the site.
 
 #### `metadata` (exported constant)
 Next.js metadata object. Sets the browser tab title to `Setup · Ansekai`. Used automatically by Next.js. `robots.ts` also lists `/setup` as disallowed for crawlers.
 
 #### `SetupPage()` (default export)
-Returns a `div.page` with a `header` holding `<Logo href="/setup" />` (the logo links back to the wizard itself, not to `/`, since `/` is not reachable before setup) and a `main` holding `<SetupForm />`. No parameters. Called by Next.js when `/setup` is requested. The comment says the proxy only lets this machine in while the server is not set up; this file does no check itself.
+Returns a `div.page` with a `header` holding `<Logo href="/setup" />` (the logo links back to the wizard itself, not to `/`, since `/` is not reachable before setup) and a `main` holding `<Setup />` inside `Suspense`, so the shell shows first. No parameters. Called by Next.js when `/setup` is requested. The comment says the proxy only lets this machine in while the server is not set up; this file does no check itself.
+
+#### `Setup()` (async, private)
+Reads `getSite()` and draws `<SetupForm needsToken={site.setupToken === true} />`: does this server ask for a setup code.
 
 ### `Ansekai/frontend/src/app/setup/setup-form.tsx` — the whole wizard (client component)
 
@@ -69,13 +72,13 @@ The union of all step names across `flows[Role]`. It is the type of the `step` s
 #### `welcome` (constant, string `"Welcome"`)
 The big greeting on the first screen. It is not translated on purpose (the language is not chosen yet). It is split into letters to animate them one by one.
 
-#### `SetupForm()` (exported component)
-The only component. No props. Used by `page.tsx`.
+#### `SetupForm({ needsToken })` (exported component)
+The only component. `needsToken`: the server has a setup code, the `role` step asks for it. Used by `page.tsx`.
 
 **State** (all `useState`):
 - `step` (starts `"welcome"`), `language` (`"en"`), `role` (`"main"`).
 - Node data: `networkKey` (the key to join the network, looks like `ansekai-net:...`), `seed` (the address of an existing member to contact, placeholder `example.com`), `name` (this node's name, placeholder `eu-1.example.com`), `members` (the list the backend returns after joining).
-- Shared: `region`.
+- Shared: `region`, `token` (the setup code, trimmed when it is sent).
 - Admin data: `username`, `password`, `again` (password repeat), `email`.
 - Verify data: `ticket` (the proof the backend gives so it knows which email code we mean), `code`.
 - Access data: `access` (`"local"`), `landing` (false: whether the public landing page is on), `landingTouched` (false: has the user changed the landing switch by hand), `unlimited` (false: the "unlimited" switch; sent as `unlimited` and saved by the backend in `site_settings.unlimited`; the backend comment says that when it is left out, plans work as usual, so the switch lifts the plan limits (unclear: exact effect is on the backend side)).
@@ -97,22 +100,22 @@ Submit handler of the admin form. Calls `preventDefault`. If `password !== again
 #### `finish(event)` (async)
 Submit handler of the access form; the real "create the main" call.
 1. Sets `pending`, clears the error.
-2. `POST /api/setup` with JSON `{ username, password, email, language, public, landing, unlimited, region }`.
+2. `POST /api/setup` with JSON `{ token, username, password, email, language, public, landing, unlimited, region }`.
 3. Reads the JSON body; a parse failure becomes `null` (`.catch(() => null)`).
 4. Success means `response.ok` and `body.user.adminPath` exists. Then it stores `adminPath`. If `body.code.ticket` exists, the backend sent an email code: save the ticket and go to `verify`. If not (the code could not be sent), go to `done`; the comment says the email is left for the admin side to handle.
-5. Failure: errors `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` send the user back to the `admin` step; `invalid_region` sends them to the `role` step (where the region field is). It uses `setStep` directly here so the error is not cleared. The message is `words.errors[body.error]` or the generic `words.failed`.
+5. Failure: errors `invalid_username`, `username_taken`, `invalid_password`, `invalid_email` send the user back to the `admin` step; `invalid_region` and `wrong_setup_token` send them to the `role` step (where the region and the setup code are). It uses `setStep` directly here so the error is not cleared. The message is `words.errors[body.error]` or the generic `words.failed`.
 6. A network exception shows `words.failed`. `pending` is reset at the end.
 
 Edge: a response that is ok but has no `adminPath` is treated as failure with `words.failed` (or the error text if one is present).
 
 #### `verify(event)` (async)
-Submit handler of the verify form. The admin is already created and signed in by this point; the code only proves the email belongs to them. Sends `POST /api/account/email/code` with `{ ticket, code }` where `code` has every non-digit removed (`replace(/\D/g, "")`, so "123 456" works). On `response.ok` goes to `done`; otherwise shows the mapped error or `words.failed`.
+Submit handler of the verify form. The admin is already created and signed in by this point; the code only proves the email belongs to them. Sends `POST /api/account/email/code` with `{ ticket, code }`, the code as it was typed (the server takes small letters, spaces and a dash too). On `response.ok` goes to `done`; otherwise shows the mapped error or `words.failed`.
 
 #### `resend()` (async)
 Called by the "resend" button. `POST /api/account/email` with `{ email, password }`. On success with a new ticket, replaces `ticket` and clears `code`. Otherwise shows an error. It sends the password again, so the backend can re-check the account (the reason is not stated in this file).
 
 #### `join(event)` (async)
-Submit handler of the node form. `POST /api/setup` with `{ role: "node", key: networkKey.trim(), seed, name, language, region }`. The key is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members` and goes to `done`. Otherwise it shows the mapped error or `words.failed`.
+Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", key: networkKey.trim(), seed, name, language, region }`. The key is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members` and goes to `done`. Otherwise it shows the mapped error or `words.failed`; `wrong_setup_token` also goes back to the `role` step.
 
 #### `address` (derived constant)
 If `adminPath` is set: `window.location.origin + "/" + adminPath` (empty origin during server render, guarded by `typeof window`). Otherwise an empty string. This is the hidden admin URL shown on the final screen.
@@ -122,11 +125,11 @@ Layout: a wrapper (classes `login.wrap` and `styles.wrap`) with a dragon picture
 
 - **welcome**: the word "Welcome" as letters in `span`s with an `animationDelay` of 70 ms times the index, a hardcoded line `Ansekai · Hoş geldin` (Turkish for "welcome"), and a round arrow button that goes to `language`.
 - **language**: a radiogroup of buttons from `languages` (flag text = upper-cased id, label). Click sets `language`, and the whole wizard re-renders in that language. Back goes to welcome, Next to role.
-- **role**: a form. Two radio buttons for main/node, each with a title and a small text. A required text input for `region` (max 40 chars, placeholder "Europe", with a hint). Submit goes to `admin` for a main and `node` for a node. Shows the error area. The error `p` has `key={error}` so it re-animates when the message changes.
+- **role**: a form. Two radio buttons for main/node, each with a title and a small text. A required text input for `region` (max 40 chars, placeholder "Europe", with a hint). With `needsToken` also a required input for the setup code (monospace, no autocomplete, with a hint that says where it is). Submit goes to `admin` for a main and `node` for a node. Shows the error area. The error `p` has `key={error}` so it re-animates when the message changes.
 - **node**: form for joining. Fields: network key (monospace, autofocus, required), seed (required), node name (required, with hint). Submit runs `join`. The buttons are disabled while `pending`; the label changes to `words.joining`.
 - **admin**: form for the first admin. Username: 3 to 32 chars, pattern `[A-Za-z0-9_.\-]+`, autofocus. Email: type email, max 254. Password and again: 8 to 128 chars each, `autoComplete="new-password"`. Submit runs `checkAdmin`.
 - **access**: form with two radio choices (local / public), a `SwitchRow` for the landing page (flipping it sets `landingTouched`), and a `SwitchRow` for unlimited. Submit runs `finish`. Back is disabled while pending.
-- **verify**: shows `words.verifyText` with `{email}` replaced by the typed email. Code input: numeric keyboard, `autoComplete="one-time-code"`, pattern `[0-9 ]{6,7}`, max length 7 (six digits and maybe a space). Three buttons: resend, later (skip to `done`), verify.
+- **verify**: shows `words.verifyText` with `{email}` replaced by the typed email. Code input for the eight letters and digits of the mail: `autoComplete="one-time-code"`, autofocus, required. Three buttons: resend, later (skip to `done`), verify.
 - **done, node**: title, text, a "members" label and a list of the members' names in `code` with the role text (main or node).
 - **done, main**: title, text, the address in `code` with a Copy button. It calls `navigator.clipboard.writeText(address)` and sets `copied` to switch the label. Two links: `/dashboard` (quiet) and `/{adminPath}` (the admin home).
 
@@ -151,14 +154,14 @@ Not part of this chunk's code listing, but it exists. In one line each, the clas
 | username | 3 to 32, `[A-Za-z0-9_.\-]` | Browser-side check; the server checks again. |
 | email max | 254 | Input limit. |
 | password | 8 to 128 | Input limit on both password fields. |
-| code | pattern `[0-9 ]{6,7}`, max 7 | Email code input. |
+| code | eight letters and digits | Email code input. |
 | endpoints | `POST /api/setup`, `POST /api/account/email/code`, `POST /api/account/email` | The backend calls made. |
-| error codes handled | `invalid_username`, `username_taken`, `invalid_password`, `invalid_email`, `invalid_region` | Move the user back to a step; others use `words.errors[code]` or `words.failed`. |
+| error codes handled | `invalid_username`, `username_taken`, `invalid_password`, `invalid_email`, `invalid_region`, `wrong_setup_token` | Move the user back to a step; others use `words.errors[code]` or `words.failed`. |
 
 ## Things that bite
 
 - **Nothing reaches the server until the end.** Going back and forth is free; the first request is `finish` or `join`.
-- **The region is typed on the `role` step but sent in the final call.** An `invalid_region` error is why `finish` sends the user back to `role`, not `admin`. If you move the region field, update that branch.
+- **The region and the setup code are typed on the `role` step but sent in the final call.** An `invalid_region` or `wrong_setup_token` error is why `finish` sends the user back to `role`, not `admin`. If you move the region field, update that branch.
 - **The main flow always contains `verify`.** If you add or remove a step, `questions` (length minus 2) and the progress bar change; `done` and `welcome` must stay first and last because of that formula.
 - **Error text lookup is by code.** `words.errors[body.error]` falls back to `words.failed`. A new backend error code needs a line in every language of `dictionaries` in `@/lib/i18n` (not read in this chunk) or users see the generic message.
 - **Landing follows access only until touched.** `landingTouched` is never reset.

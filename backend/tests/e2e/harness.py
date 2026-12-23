@@ -33,37 +33,44 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 
-PORT = 4100
+# Runs side by side each take a slot of their own: ports a hundred apart, and databases with the number at their end
+SLOT = int(os.environ.get("E2E_SLOT", "0"))
 
 
-GOOGLE_PORT = 4101
+SUFFIX = f"_{SLOT}" if SLOT else ""
 
 
-TLS_PORT = 4102
+PORT = 4100 + 100 * SLOT
 
 
-TCP_PORT = 4103
+GOOGLE_PORT = PORT + 1
 
 
-UDP_PORT = 4104
+TLS_PORT = PORT + 2
 
 
-GOSSIP_PORT = 4105
+TCP_PORT = PORT + 3
 
 
-SMTP_PORT = 4106  # A mail server of the tests, it keeps every mail it gets
+UDP_PORT = PORT + 4
 
 
-PEER_PORT = 4107  # Members call each other here over TCP and QUIC
+GOSSIP_PORT = PORT + 5
 
 
-PADDLE_PORT = 4108  # A Paddle of the tests, payments never reach the real one
+SMTP_PORT = PORT + 6  # A mail server of the tests, it keeps every mail it gets
 
 
-DATABASE_PROXY_PORT = 4117  # The server reaches PostgreSQL through a proxy that the fault tests break
+PEER_PORT = PORT + 7  # Members call each other here over TCP and QUIC
 
 
-SCYLLA_PROXY_PORT = 4118  # And ScyllaDB the same way
+PADDLE_PORT = PORT + 8  # A Paddle of the tests, payments never reach the real one
+
+
+DATABASE_PROXY_PORT = PORT + 17  # The server reaches PostgreSQL through a proxy that the fault tests break
+
+
+SCYLLA_PROXY_PORT = PORT + 18  # And ScyllaDB the same way
 
 
 proxies = {}  # The proxies of the run by name, database and scylla
@@ -75,7 +82,7 @@ SCYLLA_PORT = int(os.environ.get("E2E_SCYLLA_PORT", "9142"))
 SCYLLA_CONTAINER = os.environ.get("E2E_SCYLLA_CONTAINER", "ansekai-scylla-dev")  # Usage of the network lives in this ScyllaDB
 
 
-SCYLLA_KEYSPACE = "ansekai_test"
+SCYLLA_KEYSPACE = f"ansekai_test{SUFFIX}"
 
 
 WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
@@ -93,13 +100,17 @@ SECURE_BASE = f"https://127.0.0.1:{TLS_PORT}"
 PUBLIC = "http://public.test"
 # Caddy and the panel of a server send it with the visitor they name, a test speaks for the panel of this machine unless it names another visitor
 FRONTEND_SECRET = "test-frontend-secret"
+SETUP_TOKEN = "test-setup-token"  # install.sh prints one, the setup of the main asks for it
 PANEL = {"X-Ansekai-Frontend": FRONTEND_SECRET, "X-Ansekai-Client": "127.0.0.1"}
+
+
+SECRET_KEY = os.path.join(tempfile.gettempdir(), f"ansekai-e2e-secret{SUFFIX}.key")  # The secrets of site_settings are locked with it
 
 
 MAIN_NAME = BASE  # The others reach the main of the tests here, a member is known by the address it is reached at
 
 
-DATABASE = "ansekai_test"
+DATABASE = f"ansekai_test{SUFFIX}"
 
 
 ADMIN = ["-h", "localhost", "-U", "postgres"]
@@ -378,7 +389,7 @@ def new_code(address, kind, before, seconds=10):
         found = code_mails(address, kind)
 
         if len(found) > before:
-            return re.search(r"(\d{3} \d{3})", mail_text(found[-1])).group(1).replace(" ", "")
+            return re.search(r"\b([2-9A-HJ-NP-Z]{4} [2-9A-HJ-NP-Z]{4})\b", mail_text(found[-1])).group(1).replace(" ", "")
 
         time.sleep(0.1)
 
@@ -440,7 +451,7 @@ def sql_count(text):
     return subprocess.run(["psql", *ADMIN, DATABASE, "-Atc", text], check=True, capture_output=True, text=True).stdout.strip()
 
 
-NODE_DATABASES = ["ansekai_test_node1", "ansekai_test_node2", "ansekai_test_node3"]
+NODE_DATABASES = [f"ansekai_test{SUFFIX}_node{number}" for number in (1, 2, 3)]
 
 
 server_environment = {}
@@ -469,6 +480,7 @@ def start_node(index, wait=True, **values):
                    "DATABASE_URL": f"postgresql://postgres@localhost:5432/{NODE_DATABASES[index]}",
                    "ANSEKAI_PORT": str(port),
                    "ANSEKAI_TLS_CERT": "",
+                   "ANSEKAI_SETUP_TOKEN": "",
                    "ANSEKAI_TCP_PORT": str(port + 3),
                    "ANSEKAI_UDP_PORT": str(port + 4),
                    "ANSEKAI_GOSSIP_PORT": str(port + 5),
@@ -533,7 +545,7 @@ def unlocked(value):
     if not value.startswith("enc1:"):
         return value
 
-    with open(os.path.join(tempfile.gettempdir(), "ansekai-e2e-secret.key")) as file:
+    with open(SECRET_KEY) as file:
         key = bytes.fromhex(file.read().strip())
 
     raw = bytes.fromhex(value[5:])

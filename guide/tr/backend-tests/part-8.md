@@ -65,7 +65,7 @@ Yukarıdakilerin hepsini sırayla çalıştırır ve `ok` yazar.
 
 ### `Ansekai/backend/tests/limits_test.cpp` — rate limiter ve IP kuralları
 
-`ansekai/limits/limits.hpp` dosyasını test eder: `Limiter` (istekleri oyun başına ve IP başına, zaman pencerelerinde sayar), `Policy` (kurallar artı izin ve engel listeleri), `parse_policy` (bir politikayı JSON'dan okur), `network_contains` (bir IP'nin `10.0.0.0/8` gibi bir CIDR ağının içinde olup olmadığı). Zamanı çağıran taraf `Clock::time_point` olarak verir, bu yüzden testler zamanı taklit edebilir.
+`ansekai/limits/limits.hpp` dosyasını test eder: `Limiter` (istekleri oyun başına ve IP başına, zaman pencerelerinde sayar), `Guesses` (hesapların yanlış şifreleri), `line_of` (bir IPv6 adresinin /48'i), `Policy` (kurallar artı izin ve engel listeleri), `parse_policy` (bir politikayı JSON'dan okur), `network_contains` (bir IP'nin `10.0.0.0/8` gibi bir CIDR ağının içinde olup olmadığı). Zamanı çağıran taraf `Clock::time_point` olarak verir, bu yüzden testler zamanı taklit edebilir.
 
 #### Using declarations ve `ANSEKAI_CHECK`
 `Clock`, `Limiter`, `network_contains`, `parse_policy`, `Policy`, `Scope` ve `json` adlarını kapsama alır.
@@ -97,8 +97,14 @@ Politika: 10 sn pencere, en çok 4. 109.0'daki dört istek geçer. Zaman kovası
 #### `a_flood_keeps_blocks()`
 Büyük bellek güvenliği testi. Limiter IP tabloları tutar; milyonlarca yeni adres belleği doldurur, bu yüzden eski girişleri en uzun süredir görülmeyenden başlayarak atar. Test bir adresi (`9.9.9.9`) engelli yapar, bir diğerini (`8.8.8.8`) 352 istekli bir politikayla iki kez kullanır. Sonra 0.0005 sn arayla, üretilmiş farklı IPv4 adreslerinden 3.500.000 istek gönderir ve her 10000. adımda tahminci `8.8.8.8` bir istek yapar (bunların hepsi geçmelidir: tahminci meşguldür ve 352 sınırının altında kalır). Bundan sonra (1900. saniyede, 3600 sn'lik engel ve pencerenin içinde) hem `9.9.9.9` hem `8.8.8.8` 429 olmalıdır. Yeni adreslerden oluşan bir seli (flood) hâlâ kullanımda olan bir engeli veya sayacı dışarı itemeyeceğini kanıtlar. Bilerek yavaştır (3,5 milyon çağrı).
 
+#### `guesses_count_the_wrong_ones()`
+`Guesses(900, 10, 50, 3)`. Geri verilen yüz deneme sayacı sıfırda bırakır. Sonra tek bir adresten on deneme geçer, on birincisi 900 saniye bekler; başka bir adres ve başka bir hesap devam eder. Diğer adreslerden 39 deneme daha gelince hesap ellisini doldurmuştur: yeni bir adres üç deneme alır, sonra bekler. Sahibi kendi adresinden yirmi kez deneme alıp geri verir (`few` her seferinde true) ve yabancıların sayacı dolu kalır.
+
+#### `lines_are_wide()`
+Aynı /48'in iki adresinin `line_of` değeri aynıdır, farklı /48'lerdeki ikisininki değildir, bir IPv4 adresi de kendi hattıdır.
+
 #### `main()`
-Sekiz testi sırayla çalıştırır.
+On testi sırayla çalıştırır.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — gerçek zamanlı yollar, erişim kuralları, WebSocket çerçeveleri, Hub
 

@@ -333,5 +333,5 @@ std::optional<GoogleAccount> ansekai::players::verify_google_token(std::string_v
         return std::nullopt;
     }
 
-    return GoogleAccount{subject, email};
+    return GoogleAccount{subject, email, expires};
 }

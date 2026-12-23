@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 
+import { Suspense } from "react";
+
 import { Logo } from "@/components/logo";
+import { getSite } from "@/lib/site";
 
 import styles from "../login/login.module.css";
 import { SetupForm } from "./setup-form";
@@ -18,8 +21,16 @@ export default function SetupPage() {
       </header>
 
       <main className={styles.main}>
-        <SetupForm />
+        <Suspense>
+          <Setup />
+        </Suspense>
       </main>
     </div>
   );
+}
+
+async function Setup() {
+  const site = await getSite();
+
+  return <SetupForm needsToken={site.setupToken === true} />;
 }

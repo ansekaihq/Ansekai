@@ -39,6 +39,7 @@ Modülün mimarisi: [backend/src/players/ARCHITECTURE.tr.md](../../../backend/sr
 ## Temel kavramlar
 
 - **GameAccess**: bir API anahtarının, bir modül için oyunu hakkında söyledikleri. Tek SQL sorgusuyla yüklenir, her istekte taşınır.
+- **Yanlış parolalar**: kendi limiti olsun olmasın her oyun bunları oyuncu ve adres başına sayar (`login`). Doğru parola sayılmaz.
 - **Geçit (`refused`)**: bir istemcinin şimdi bir modülü kullanıp kullanamayacağına karar veren tek fonksiyon. Sıra: durdurulmuş, sdk kapalı, limit aşımı, yanlış bağlantı, hız sınırı.
 - **Oturum token'ı**: veritabanında yalnızca SHA-256 özeti durur. İmzalı bir token'ın ayrıca bir satırı da olmalıdır.
 - **Token tipleri**: `opaque`, `jwt_hs256`, `jwt_eddsa`, `paseto_v4_public`. Tip değişince eski token'lar geçerli kalır.

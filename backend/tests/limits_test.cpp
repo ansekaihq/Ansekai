@@ -178,6 +178,58 @@ namespace
         ANSEKAI_CHECK(limiter.check("login", policy, "9.9.9.9", at(1900.0)).status == 429);
         ANSEKAI_CHECK(limiter.check("login", guesses, "8.8.8.8", at(1900.0)).status == 429);
     }
+
+    void guesses_count_the_wrong_ones()
+    {
+        // Ten from one address and fifty from all in a quarter of an hour, then three from each
+        ansekai::limits::Guesses guesses(900, 10, 50, 3);
+
+        for (int index = 0; index < 100; index++)
+        {
+            auto taken = guesses.take("ada", "10.0.0.1", at(1000));
+
+            ANSEKAI_CHECK(taken.wait == 0);
+            guesses.give_back("ada", "10.0.0.1", taken, at(1000));
+        }
+
+        for (int index = 0; index < 10; index++)
+        {
+            ANSEKAI_CHECK(guesses.take("ada", "10.0.0.1", at(1001)).wait == 0);
+        }
+
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.0.1", at(1002)).wait == 900);
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.0.2", at(1002)).wait == 0);
+        ANSEKAI_CHECK(guesses.take("eve", "10.0.0.1", at(1002)).wait == 0);
+
+        for (int index = 0; index < 39; index++)
+        {
+            ANSEKAI_CHECK(guesses.take("ada", "10.0.1." + std::to_string(index), at(1003)).wait == 0);
+        }
+
+        // The account got its fifty: an address that never tried has three left, whatever the others did
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.2.1", at(1004)).wait == 0);
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.2.1", at(1004)).wait == 0);
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.2.1", at(1004)).wait == 0);
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.2.1", at(1004)).wait > 0);
+
+        // The owner signs in from an address of its own again and again, and the strangers still have only their three
+        for (int index = 0; index < 20; index++)
+        {
+            auto taken = guesses.take("ada", "10.0.3.1", at(1005));
+
+            ANSEKAI_CHECK(taken.wait == 0 && taken.few);
+            guesses.give_back("ada", "10.0.3.1", taken, at(1005));
+        }
+
+        ANSEKAI_CHECK(guesses.take("ada", "10.0.2.2", at(1006)).few);
+    }
+
+    void lines_are_wide()
+    {
+        ANSEKAI_CHECK(ansekai::limits::line_of("2001:db8:1:2::5") == ansekai::limits::line_of("2001:db8:1:ffff::9"));
+        ANSEKAI_CHECK(ansekai::limits::line_of("2001:db8:1::5") != ansekai::limits::line_of("2001:db8:2::5"));
+        ANSEKAI_CHECK(ansekai::limits::line_of("10.0.0.1") == "10.0.0.1");
+    }
 } // namespace
 
 int main()
@@ -190,4 +242,6 @@ int main()
     the_window_slides();
     lists_win_over_rules();
     a_flood_keeps_blocks();
+    guesses_count_the_wrong_ones();
+    lines_are_wide();
 }

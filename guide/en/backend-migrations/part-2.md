@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 164 (Content, member keys, billing fixes, worlds and sync)
+# backend-migrations — part 2: migrations 128 to 166 (Content, member keys, billing fixes, worlds, sync, codes and mails)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 164, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 166, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -189,6 +189,16 @@ Docs: a held ball still falls (new report kind `float`, suspicion 0.25), kinemat
 
 Docs: `email_taken` is rate limited to 100 per hour per address in a game; a held object that keeps pushing into its holder is taken back.
 
+### `165_oauth_redirects.sql` — redirect addresses
+
+Deletes waiting `oauth_requests` whose `redirect_uri` is no address (a scheme like `javascript:`, or a space, a control letter, a quote, a brace or a backslash in it) and every program in `oauth_clients` that has one in its `redirect_uris`, with all that belongs to it. Such a program registers again.
+
+### `166_codes_and_mail_order.sql` — codes of an email, order of mails, used Google tokens
+
+- `email_codes.mailed` BOOLEAN: which rows sent a mail and hold a code. A code belongs to its email now, so all waiting codes are deleted once.
+- `mail_outbox.priority` SMALLINT (0 codes of accounts, 1 sign ups, 2 the rest, the default) and `expires_at` (a code that ran out isn't sent). The partial index `mail_outbox_waiting` is made again on `(priority, id)`.
+- Table `google_tokens_used` (`token_hash` primary key, `used_at`, `expires_at`, index on `expires_at`): the ID tokens of Google players signed in with, until they run out.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -213,7 +223,7 @@ Docs: `email_taken` is rate limited to 100 per hour per address in a game; a hel
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `165_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `167_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

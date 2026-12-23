@@ -198,7 +198,7 @@ Docs only: the admin-side page tells about pre-registration. Uses `replace`, so 
 Docs only: sets pages for people who run servers (`admin-side`, `writing-docs`, `installing`, `configuration`, `cluster`) to unpublished; removes links to them from published pages.
 
 ### `047_mail_outbox.sql`
-Creates `mail_outbox` (to, template, language, values JSONB, attempts, `next_at`, `sent_at`, `last_error`). Mails wait until the mail server takes them; a restart loses none. Partial index on unsent.
+Creates `mail_outbox` (to, template, language, values JSONB, attempts, `next_at`, `sent_at`, `last_error`). Mails wait until the mail server takes them; a restart loses none. Partial index on unsent. `166` adds `priority` and `expires_at`.
 
 ### `048_mail_docs.sql`
 Docs only: Configuration page gets a Mail section (SMTP variables).
@@ -264,7 +264,7 @@ Data fix: storage modules on `tcp` become `websocket`, on `udp` become `webtrans
 Docs only: Kumi lag-compensation shots and variable in `if`; native SDK smooth drawing, room hand-off, cancel, resumable downloads.
 
 ### `072_email_codes.sql`
-Creates `email_codes` (hashed ticket, `purpose` sign_in/sign_up/reset, email, user_id, hashed code, attempts, expires_at, a sign-up keeps its password hash until its code arrives). Index to count codes an email got lately.
+Creates `email_codes` (hashed ticket, `purpose` sign_in/sign_up/reset, email, user_id, hashed code, attempts, expires_at, a sign-up keeps its password hash until its code arrives). Index to count codes an email got lately. `166` adds `mailed`.
 
 ### `073_sign_in_code_docs.sql`, `074_server_deploy_docs.sql`
 Docs only: sign-in codes in Configuration; deploy folder, proxy header, WebTransport ports.

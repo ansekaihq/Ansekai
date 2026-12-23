@@ -66,7 +66,7 @@ Durdurma listesi: bir oyun silindiğinde, kilitlendiğinde veya hesabı askıya 
 Küçük bir header. Yalnızca ihtiyacı olanı include eder. `google.cpp` içinde tanımlanan struct'ı ve iki fonksiyonu bildirir.
 
 #### `struct GoogleAccount`
-Geçerli bir Google token'ının bize söylediği şey: `id` ("subject"; e-posta değişse bile aynı kalır) ve `email`. `google_player`, `upgrade_guest_google` ve `google` route'u tarafından kullanılır.
+Geçerli bir Google token'ının bize söylediği şey: `id` ("subject"; e-posta değişse bile aynı kalır), `email` ve `expires` (token'ın süresinin dolduğu an, Unix saniyesi). `google_player`, `upgrade_guest_google` ve `google` route'u tarafından kullanılır.
 
 #### `set_google_keys_url(std::string url)`
 Google'ın açık anahtarlarının nereden okunacağını ayarlar. Testler bunu sahte bir sunucuya yönlendirir. `add_routes` tarafından `config.google_keys_url` ile bir kez çağrılır.
@@ -183,7 +183,7 @@ Herkese açık. Adımlar sırayla; başarısız olan her adım boş döndürür:
 4. Anahtarı `google_key` ile al ve `header.payload` üzerindeki imzayı doğrula.
 5. Claim'leri ayrıştır. `iss`, `https://accounts.google.com` veya `accounts.google.com` olmalıdır. `aud`, `client_ids` içinde bulunan bir string olmalıdır. `exp`, gelecekte bir tamsayı olmalıdır.
 6. `email_verified` boolean true, `sub` ve `email` boş olmayan string olmalıdır. (Google, e-postası doğrulanmamış olabilecek başka alan adları da sunar.)
-`GoogleAccount{sub, email}` döndürür. Çağıranlar: `routes.cpp` içindeki `google_account`. Not: `nbf` veya `iat` kontrolü yoktur.
+`GoogleAccount{sub, email, exp}` döndürür. Çağıranlar: `routes.cpp` içindeki `google_account`. Not: `nbf` veya `iat` kontrolü yoktur.
 
 ### `backend/src/players/stopped.cpp` — hangi oyunların kesildiği
 
@@ -337,7 +337,7 @@ Bu oyun için bu token hash'inin oturumunu siler. Çıkış (logout).
 
 ### `backend/src/players/routes.cpp` — istemci route'ları, geçit ve mesaj yönlendirici
 
-Sabitler: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kEmailChecks` (bir hız kuralı `limits::Rule`: kapsam aynı IP, pencere 3600 sn, 100 istek, `block_seconds` 0).
+Sabitler: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kGoogleAgainSeconds` 120 (yanıtı kaybeden bir istemci Google token'ını bu süre boyunca yeniden gönderebilir), `kGuessWindow` 15 dakika ile `kGuessesFromOne` 10, `kGuessesFromAll` 50 ve `kGuessesFew` 3 (bir oyuncunun yanlış parolaları: bir adresten, her yerden ve ondan sonra her adrese kalan), `kGuessesOfAddress` (bir `limits::Rule`: bir adresin bir oyunda `kGuessWindow` içinde, hangi oyuncunun olursa olsun, 50 yanlış parolası), `kEmailChecks` (bir hız kuralı `limits::Rule`: kapsam aynı IP, pencere 3600 sn, 100 istek, `block_seconds` 0).
 
 İsimsiz namespace içindeki her şey özeldir; dışa açık fonksiyonlar en alttadır.
 
@@ -374,11 +374,14 @@ Bir e-postanın var olup olmadığını söyleyen route'lar (register ve upgrade
 #### `register_player(access, body, ip)`
 `email_password` açık olmalıdır (değilse 403 `method_disabled`). E-postayı normalleştirir; boşsa 400 `invalid_email`; parola uzunluğu 8-128 değilse 400 `invalid_password`; sonra e-posta sınırı; `create_player`; boşsa 409 `email_taken`; `player.registered` plugin olayını tetikler; 201 yanıtlar.
 
-#### `login(access, body)`
-Kapalıysa 403. 128'den uzun bir parola hemen 401 `invalid_credentials` verir (uzun bir parola yalnızca hash'i yavaşlatırdı). `verify_player`; yanlışsa 401 `invalid_credentials` (yanlış e-posta ve yanlış parola için aynı metin). `player.signed_in` tetikler. 200.
+#### `wait_for(seconds)`
+`retryAfter` ve bir `Retry-After` header'ı olan 429 `rate_limited` yanıtı. Çağıran: `login`.
+
+#### `login(access, body, ip)`
+Kapalıysa 403. 128'den uzun bir parola hemen 401 `invalid_credentials` verir (uzun bir parola yalnızca hash'i yavaşlatırdı). Ardından, kendi limiti olsun olmasın her oyunda, yanlış parolaları sayan iki sayaç gelir: adresin bu oyundaki denemeleri için statik bir `Limiter` (`kGuessesOfAddress`) ve oyuncu için statik bir `limits::Guesses` (`game id|email`). Biri dolduysa parola hash'i çalışmadan `wait_for` ile yanıt verilir. `verify_player`; yanlışsa 401 `invalid_credentials` (yanlış e-posta ve yanlış parola için aynı metin). Doğru parola iki denemeyi de geri verir, yani tek adresin arkasındaki birçok oyuncu istediği gibi girer. `player.signed_in` tetikler. 200.
 
 #### `google_account(access, body)`
-`idToken` okur (boş veya 4096 karakterden uzunsa boş), oyunun istemci kimlikleriyle doğrular ve e-postayı normalleştirir.
+`idToken` okur (boş veya 4096 karakterden uzunsa boş), oyunun istemci kimlikleriyle doğrular ve e-postayı normalleştirir. Sonra token kullanılmış sayılır: hash'i (oyun kimliğiyle birlikte) token'ın süresi dolana kadar `google_tokens_used` tablosunda durur, süresi dolan satırlar silinir. Bir token bir kez giriş yapar; yanıtı kaybeden istemci için aynı token ilk kullanımdan sonra `kGoogleAgainSeconds` boyunca yeniden kabul edilir, sonrasında boş döner. Çağıranlar: `google`, `upgrade`.
 
 #### `google(access, body)`
 Google kapalıysa 403; 401 `invalid_google_token`; `google_player`; boşsa 409 `email_taken`; yeniyse `player.registered`, değilse `player.signed_in` tetikler; 201 veya 200.
@@ -465,6 +468,9 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 |---|---|---|
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 | Parola uzunluğu aralığı (en büyük değer girişte de kontrol edilir) |
 | `kMaxGoogleTokenSize` | 4096 | Kabul edilen en uzun Google ID token metni |
+| `kGoogleAgainSeconds` | 120 | Kullanılmış bir Google token'ının yeniden gönderilebileceği süre |
+| `kGuessWindow`, `kGuessesFromOne`, `kGuessesFromAll`, `kGuessesFew` | 15 dk, 10, 50, 3 | Bir oyuncunun bir adresten, her yerden ve ondan sonra her adresten yanlış parolaları |
+| `kGuessesOfAddress` | IP ve oyun başına, 15 dk, 50 | Bir adresin bir oyundaki yanlış parolaları |
 | `kEmailChecks` | IP başına, 3600 sn, 100 | Bir adresin saatte alabileceği, e-postalar hakkındaki register/upgrade yanıtı sayısı |
 | `kBearer` | `Bearer ` | Authorization öneki |
 | `kTokenSize` / `kSessionIdSize` | 32 / 16 | Rastgele opaque token ve JWT `jti` için boyutlar |
@@ -485,9 +491,10 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 ## Dikkat edilecekler
 
 - **Durdurma listesi yalnızca bellektedir.** Yeniden başlatmadan sonra boştur. Yalnızca bir hesap için `follow_hold` çalıştığında yeniden kurulur. (belirsiz: başlangıçta her sahip için `follow_hold` çağrılıp çağrılmadığı; taranan dosyalarda başlangıçta bir çağıran bulunamadı.) `games/routes.cpp` içinde silinmiş bir oyun için `stop_clients` asla geri alınmaz (`resume_clients` yalnızca `follow_hold` içinde çağrılır).
-- **`refused` sırası önemlidir.** Durdurma kontrolü ilk, hız sınırı sonuncudur; böylece durdurulmuş bir oyun hız bütçesi harcamaz. Parola hash'i geçidin arkasında kalmalıdır.
+- **`refused` sırası önemlidir.** Durdurma kontrolü ilk, hız sınırı sonuncudur; böylece durdurulmuş bir oyun hız bütçesi harcamaz. Parola hash'i geçidin arkasında kalmalıdır, `login` içinde yanlış parola sayaçlarının da arkasında.
 - **`overage_limit`, `auth` ve `data` modüllerini bilerek atlar.** Bu modüllere düşünmeden pahalı iş eklemeyin.
 - **Yanlış e-posta ve yanlış parola için aynı mesaj.** Böyle kalsın ve eksik e-postalar ile Google oyuncuları için `waste_password_check` korunsun; aksi halde zamanlama hangi e-postaların var olduğunu sızdırır.
+- **Bir Google token'ı bir kez giriş yapar.** İstemci her girişte Google'dan yenisini alır; iki kez giriş yapan testlere iki token gerekir.
 - **Google sahiplenme adımı.** Gerçek sahip Google ile girdiğinde bir parola kaydı iptal edilir (hash NULL olur, oturumlar silinir). Bu bilerek yapılmıştır.
 - **Token'lar tip değişikliğinden sonra geçerli kalır.** `check_token` her tipi kabul eder. `game_tokens` içindeki anahtarları asla silmeyin, yoksa eski token'lar başarısız olur.
 - **Token'lar hash'lenmiş saklanır.** `player_sessions` içinde yalnızca `sha256_hex(token)` bulunur. İmzalı bir token'ın ayrıca bir satırı da olmalıdır, böylece logout ve reset onu gerçekten kapatır.

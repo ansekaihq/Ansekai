@@ -52,6 +52,9 @@ A `Set` of scopes that can change a live game or its players: `games:write`, `co
 #### `splitName(name)`
 Private helper. Splits a client name like `Claude Code (ansekai-dev)` with a regex into `main` ("Claude Code") and `tag` ("ansekai-dev", the name the user gave it here). Without parentheses, returns the whole name as `main` and an empty `tag`. Called once in `ConsentForm`.
 
+#### `leavesThePage(address)`
+Private helper. True when the address is a valid URL whose scheme takes the browser somewhere else: `javascript:`, `data:`, `vbscript:`, `blob:`, `file:` and `about:` are refused, the browser would run or show those in this page. The server checked the address already. Called in `decide`.
+
 #### `ConsentForm({ request, detail, words })` (exported component)
 Parameters: `request` is the id string of the waiting OAuth request, `detail` is an `OAuthRequest` from `lib/auth` (client name/logo/redirect host, asked scopes, the user's games, the previous grant, the user), `words` the texts. Returns the card.
 
@@ -69,8 +72,8 @@ Inner `toggle(list, item)`: returns the list without the item if it is in, with 
 Inner `decide(allow)`: 
 - On allow with no scope picked, sets `words.pickScope` and stops. On allow with "some games" chosen but none picked, sets `words.pickGame` and stops.
 - Sets `pending`, clears the error, then POSTs JSON to `/api/oauth/approve` with `{ request, scopes, games: every ? "all" : games }`, or to `/api/oauth/deny` with `{ request }`.
-- If the response is ok and has `redirect`, it does `window.location.assign(redirect)`. The program gets its code (or its refusal) on its own address, which may be an app on the user's machine. The page never leaves `pending` in that case.
-- Any other result (bad status, no `redirect`, network error, caught by an empty `catch`) shows `words.failed` and sets `pending` false.
+- If the response is ok and has a `redirect` that `leavesThePage` accepts, it does `window.location.assign(redirect)`. The program gets its code (or its refusal) on its own address, which may be an app on the user's machine. The page never leaves `pending` in that case.
+- Any other result (bad status, no `redirect` or one that isn't accepted, network error, caught by an empty `catch`) shows `words.failed` and sets `pending` false.
 The two API endpoints are in the backend/Next API layer, not in this part (unclear: their code is outside this chunk).
 
 The render: a "bridge" picture (app mark, a lock on a wire, the Ansekai mark), a title where `{app}` in `words.title` is replaced by the bold app name, chips (the tag and "returns to host", `words.returns` with `{host}` replaced by `detail.client.redirectHost`), a lead text, the signed-in account (first letter of name or email), the scope groups with `role="switch"` checkboxes, the games section (if the user has no games it shows `words.noGames`; otherwise a two-button radio group and, for "some", a chip per game), the `words.unverified` warning (the app is not verified), the error line, and the two buttons. Edge case: the avatar uses `detail.user.name || detail.user.email`.

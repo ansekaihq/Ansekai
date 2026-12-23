@@ -44,7 +44,8 @@ POST /api/players/login  {email, password}
   -> http_call: JSON object + Content-Type? (else 400 invalid_request)
   -> access_of: header X-Ansekai-Key -> find_access (1 SQL)   (none -> 401 invalid_key)
   -> refused(): stopped / sdk_access / sdk_off / overage / wrong_connection / rate limit
-  -> login(): password > 128? 401 -> verify_player (hash check, waste_password_check if no row)
+  -> login(): password > 128? 401 -> wrong passwords of the address and of the player: full? 429 rate_limited
+             -> verify_player (hash check, waste_password_check if no row) -> right: the tries are given back
   -> signed_in -> create_session: token_settings, issue_token or random, INSERT sha256(token)
   -> plugin event player.signed_in
   -> with_protocol: X-Ansekai-Protocol headers
@@ -67,6 +68,7 @@ token
 idToken -> verify_google_token
    split 3 parts -> header must be alg RS256 + kid -> google_key(kid) -> RS256 verify
    -> iss, aud in client_ids, exp, email_verified, sub, email
+-> google_tokens_used: first use, or again within 2 minutes (else 401 invalid_google_token)
 -> google_player (max 2 rounds): by google_id | claim same-email player (clear password, delete sessions) | INSERT
 -> signed_in
 ```
@@ -92,11 +94,12 @@ follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume
 
 | State | Where | Notes |
 |---|---|---|
-| players, player_sessions, game_tokens, games, users, game_auth_methods, game_modules | database | session token stored only as SHA-256 hash; keys as hex text |
+| players, player_sessions, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | database | session token stored only as SHA-256 hash; keys as hex text |
 | stopped games map | memory (`stopped.cpp`) | lost on restart; rebuilt only by `follow_hold` (unclear: whether startup calls it for every owner) |
 | pointer to link `SessionTable` | memory, atomic | set once by `add_routes` |
 | Google key cache | memory (`google.cpp`) | per process, replaced on refetch |
 | email rate limiter | memory, function-static `Limiter` in `email_checks` | per game and IP |
+| wrong passwords | memory, function-static `Guesses` and `Limiter` in `login` | per player and per game and IP, lost on restart |
 | files | none | |
 
 ## 4. Threads and locks
@@ -123,8 +126,9 @@ Trusted: the database content, the config, the API key header (it is public, it 
 Checked:
 - Tokens: exact JWT header text (no `alg: none`), HMAC compared with `CRYPTO_memcmp`, Ed25519 verify, PASETO pre-auth encoding, `iss` = `ansekai`, `aud` = game id, `exp`. A signed token must also have a session row, and the row join includes the game id.
 - Passwords: length 8 to 128; hash via `hash_password(password, game_id)`; same error for wrong email and wrong password; `waste_password_check` keeps timing equal.
+- Wrong passwords, in every game: 10 for one player from one address in 15 minutes, after 50 from everywhere 3 from each address, and 50 for a game from one address. Only wrong ones count.
 - Emails: rate limit of 100 per hour per game and IP on register and upgrade.
-- Google: only RS256 with a `kid`; issuer, audience list, expiry, `email_verified`; token size at most 4096. A Google sign-in claims a password-registered player with the same email and kills its password and sessions.
+- Google: only RS256 with a `kid`; issuer, audience list, expiry, `email_verified`; token size at most 4096. A token signs in once per game (the same one again only for 2 minutes). A Google sign-in claims a password-registered player with the same email and kills its password and sessions.
 - Gate order: stopped, sdk off, engine SDK off, overage (not `auth`/`data`), wrong connection, rate limit. The expensive hash comes after the gate.
 - Link keys travel only over TLS unless `config.insecure_link`.
 - CORS is open to any origin on purpose (keys are public).
@@ -143,7 +147,7 @@ Checked:
 - `backend/tests/tokens_test.cpp`: `every_type_expires_on_time`, `zero_never_ends`, `other_games_and_changed_tokens_fail`, `a_forged_old_token_is_invalid`, `no_algorithm_tricks` (all four signed types).
 - `backend/tests/auth_test.cpp`: password side (`hash_password`, in the auth module).
 - `backend/tests/e2e/players.py`: `test_tokens`, `test_guests`, `test_google_players` (fake key server through `google_keys_url`), `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`.
-- `backend/tests/e2e/security.py`: flood of logins through one game key must not slow other games.
+- `backend/tests/e2e/security.py`: `test_player_guesses` (wrong passwords per player and per address), and a flood of logins through one game key must not slow other games.
 - Other e2e files use the routes (`games.py`, `clients.py`, `realtime.py`, `rooms.py`, `storage.py`, `connections.py`).
 
 ## 9. How to add / change

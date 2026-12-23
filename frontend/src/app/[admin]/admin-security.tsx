@@ -94,7 +94,7 @@ export function AdminSecurity({ words, adminPath, onEnabled }: { words: Words; a
   const codeField = (
     <label className={styles.field}>
       <span>{words.secondCode}</span>
-      <input value={code} autoComplete="one-time-code" maxLength={12} required placeholder="123 456" onChange={(event) => setCode(event.target.value)} />
+      <input value={code} autoComplete="one-time-code" maxLength={24} required placeholder="123 456" onChange={(event) => setCode(event.target.value)} />
     </label>
   );
 

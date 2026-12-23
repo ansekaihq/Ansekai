@@ -24,6 +24,9 @@ namespace ansekai::auth
     // or the account has none. Guesses count like sign ins
     std::optional<http::Response> check_password(const http::Request &request, const std::string &user_id, const std::string &typed);
 
+    // Has this browser signed in to the account before, by its email, the name of an admin or its id. Only paths under /api/auth get its cookie
+    bool known_device(const http::Request &request, const std::string &name);
+
     // Add the routes of /api/auth, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);
 } // namespace ansekai::auth

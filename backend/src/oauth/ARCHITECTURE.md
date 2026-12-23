@@ -16,7 +16,7 @@ An OAuth 2.1 authorization server built into **main** (the central Ansekai serve
      v                                        | apps, forget_app (cookie only)
  +-------------------------------------------------------------+
  | oauth.cpp                                                   |
- |  helpers (form, base64, PKCE, redirect rules, arrays)       |
+ |  helpers (form, base64, PKCE, redirect rules, lists)        |
  |  endpoints  <->  PostgreSQL (db::thread_connection)         |
  |  kRoutes allow-list + bearer_access / oauth_user            |
  +-------------------------------------------------------------+
@@ -31,7 +31,7 @@ It uses `auth::sha256_hex`, `random_token`, `same_text`, `find_user`, `request_u
 Authorization code flow:
 
 ```
-register_client -> oauth_clients(id, redirect_uris, secret_hash?)
+register_client -> good_redirect of each address -> oauth_clients(id, redirect_uris, secret_hash?)
 authorize       -> oauth_requests (10 min)  -> 302 /connect?request=ID
 approve (cookie)-> TX: upsert oauth_grants, insert oauth_codes(hash, 60 s),
                        delete request, delete old codes -> {redirect: ...?code&state&iss}
@@ -73,7 +73,8 @@ Handlers run in `RouteMode::Blocking`, so they may block on the database. Each t
 ## Security boundaries
 
 - Trusts: the signed-in cookie user for approving (`panel_user` refuses any `Authorization` header, so a token can never approve).
-- Checks: PKCE S256 only (challenge exactly 43 chars, verifier 43-128 chars from the allowed set), exact redirect match, `good_redirect` rules (https, loopback, app scheme; no `@` in host; no `javascript` and similar), resource must be `public_url` or `public_url/mcp`, scopes must be known and a subset of the offered ones, games must be owned and not deleted.
+- Checks: PKCE S256 only (challenge exactly 43 chars, verifier 43-128 chars from the allowed set), exact redirect match, `good_redirect` rules (https, loopback, app scheme; only letters an address may have; no `@` in host; no `javascript` and similar) at registration, when a sign in starts and each time the waiting request is loaded, resource must be `public_url` or `public_url/mcp`, scopes must be known and a subset of the offered ones, games must be owned and not deleted.
+- Lists (addresses, scopes, games) go to and from Postgres as JSON, an address with a comma stays one address.
 - Client secrets compared with `same_text` on hashes. Codes single use; reuse kills the family.
 - Tokens never admin (`is_admin = false`), banned users refused, nodes refuse tokens.
 - Allow-list: game delete, game secrets, account and admin routes are not in `kRoutes`.

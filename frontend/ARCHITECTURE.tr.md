@@ -49,7 +49,7 @@ Tek node süreci, tek olay döngüsü. Kilit yok, worker yok. En üstteki `await
 
 - Güvendiği: soket adresi; `X-Forwarded-For` yalnızca `ANSEKAI_TRUST_PROXY=true`, soket loopback ise ve o zaman yalnızca son eleman.
 - Denetlediği: gelen `x-ansekai-client` ve `x-ansekai-frontend` her zaman ezilir. Backend bunları yalnızca doğru sır ve yerel soketle kabul eder (`backend/src/http/server.cpp`).
-- Çerçeve: her yolda `X-Frame-Options: DENY` ve `frame-ancestors 'none'`.
+- Her yoldaki başlıklar: `X-Frame-Options: DENY` ve `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'` içeren bir Content-Security-Policy.
 - Admin tarafı: `proxy.ts` içinde `adminState` ile kapılı; `[admin]/plan-requests/page.tsx` gibi sayfalar da kendileri `adminState` çağırır.
 - Servis `ansekai-web` kullanıcısıyla, `ProtectSystem=strict` ile çalışır; `/etc/ansekai` gizlidir (env dosyası hariç).
 - API, OAuth ve MCP proxy ile kapılanmaz; backend kapılar.

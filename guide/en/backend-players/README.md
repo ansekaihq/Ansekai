@@ -39,6 +39,7 @@ Architecture of the module: [backend/src/players/ARCHITECTURE.md](../../../backe
 ## Key concepts
 
 - **GameAccess**: what an API key says about its game for one module. Loaded by one SQL query, passed through every request.
+- **Wrong passwords**: every game counts them per player and per address (`login`), with limits of its own or without. A right password is free.
 - **The gate (`refused`)**: one function that decides if a client may use a module now. Order: stopped, sdk off, overage, wrong connection, rate limit.
 - **Session token**: only its SHA-256 hash is stored. A signed token also needs a row.
 - **Token types**: `opaque`, `jwt_hs256`, `jwt_eddsa`, `paseto_v4_public`. Old tokens stay valid after a type change.

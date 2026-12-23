@@ -3,13 +3,16 @@
 import base64
 import hashlib
 import hmac
+import itertools
 import json
+import re
 import socket
 import struct
 import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from harness import *  # noqa: F401,F403
 
@@ -74,6 +77,8 @@ def test_second_factor(admin, path):
     status, headers, text = call("POST", "/api/auth/login/second", {"ticket": ticket, "code": codes[0].upper()})
     signed = session_cookie(headers)
     check(status == 200 and signed and call("GET", "/api/auth/me", cookie=signed)[0] == 200, f"a recovery code finishes the sign in, got {status} {text}")
+    check(re.fullmatch("([0-9a-f]{4}-){3}[0-9a-f]{4}", codes[0]) is not None, f"recovery codes have sixteen letters, got {codes[0]}")
+    device = next(value.split(";")[0] for value in headers.get_all("Set-Cookie") if value.startswith("ansekai_device="))
     check(call("POST", "/api/auth/login/second", {"ticket": ticket, "code": codes[1]})[0] == 410, "a used ticket is gone")
 
     ticket = json.loads(call("POST", "/api/auth/login", root)[2])["secondFactor"]["ticket"]
@@ -84,11 +89,26 @@ def test_second_factor(admin, path):
 
     check(call("POST", "/api/auth/login/second", {"ticket": ticket, "code": codes[1]})[0] == 410, "a ticket takes five tries")
     check(admin_call("")[1]["recoveryLeft"] == 9, "nine recovery codes are left")
+    main_sql("UPDATE users SET second_factor_fails = 0")
 
     status, renewed = admin_call("/recovery", {"code": codes[1]})
     check(status == 200 and len(renewed["recoveryCodes"]) == 10 and codes[2] not in renewed["recoveryCodes"], "new recovery codes take a code")
     ticket = json.loads(call("POST", "/api/auth/login", root)[2])["secondFactor"]["ticket"]
     check(call("POST", "/api/auth/login/second", {"ticket": ticket, "code": codes[2]})[0] == 401, "and the old ones stop working")
+
+    # Whoever has the password and types wrong codes waits after ten, also when they come at once; the browser of the admin has tries of its own
+    main_sql("UPDATE users SET second_factor_fails = 0")
+    tickets = [json.loads(call("POST", "/api/auth/login", root)[2])["secondFactor"]["ticket"] for _ in range(4)]
+
+    with ThreadPoolExecutor(20) as pool:
+        guesses = list(pool.map(lambda index: call("POST", "/api/auth/login/second", {"ticket": tickets[index % 4], "code": "123456"})[0], range(20)))
+
+    check(guesses.count(401) == 10 and guesses.count(429) == 10, f"twenty guesses at once get ten tries, got {sorted(guesses)}")
+    ticket = json.loads(call("POST", "/api/auth/login", root)[2])["secondFactor"]["ticket"]
+    check(call("POST", "/api/auth/login/second", {"ticket": ticket, "code": renewed["recoveryCodes"][1]})[0] == 429, "a stranger waits even with a right code")
+    status, headers, text = call("POST", "/api/auth/login/second", {"ticket": ticket, "code": renewed["recoveryCodes"][1]}, extra={"Cookie": device})
+    check(status == 200 and session_cookie(headers), f"the browser of the admin doesn't, got {status} {text}")
+    main_sql("UPDATE users SET second_factor_fails = 0")
 
     # Off again for the tests after this one, turning it off takes a code too
     check(admin_call("/disable", {"code": "999999" if totp(secret) != "999999" else "888888"})[0] == 401, "a wrong code turns nothing off")
@@ -343,9 +363,49 @@ def test_account_limits():
     check(json.loads(text)["error"] == "too_many_logins" and int(headers.get("Retry-After", "0")) > 600, "then a quarter of an hour")
     check(call("POST", "/api/auth/login", {**wrong, "email": "other-limited@ansekai.test"}, extra=first)[0] == 401, "another account goes on")
 
-    # Twelve of the fifty are spent, each address stays under its ten
+    # After fifty wrong ones from everywhere each address only has three, one that never tried still has those
     others = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": f"198.51.100.{2 + index // 10}"})[0] for index in range(40)]
-    check(429 not in others[:35] and others[-1] == 429, f"fifty from all addresses, got {others}")
+    check(429 not in others, f"fifty from all addresses, got {others}")
+    fresh = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": "198.51.100.77"})[0] for _ in range(4)]
+    check(fresh == [401, 401, 401, 429], f"then three from each, got {fresh}")
+
+    # This machine counts too, whoever has a shell on it isn't the admin
+    machine = [call("POST", "/api/auth/login", {**wrong, "email": "nobody-local@ansekai.test"})[0] for _ in range(11)]
+    check(machine[:10] == [401] * 10 and machine[10] == 429, f"ten tries from this machine, got {machine}")
+
+    # A right password doesn't count, the owner signs in as often as it likes
+    email = "often@ansekai.test"
+    new_account(email)
+    main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
+    home = {"X-Ansekai-Client": "198.51.100.88"}
+    often = [call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra=home)[0] for _ in range(15)]
+    check(often == [202] * 15, f"fifteen right ones, got {often}")
+
+
+def test_player_guesses():
+    # A game without limits of its own still counts wrong passwords of its players, over HTTP and over a socket alike; right ones never count
+    owner = new_account("guess.owner@example.com")
+    game_id = json.loads(create_game(owner, "Guess Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "players sign in with a password")
+    player = {"email": "hero@example.com", "password": "a good password"}
+    wrong = {**player, "password": "not the password"}
+
+    def login(body, address):
+        status, headers, text = call("POST", "/api/players/login", body, extra={**key, "X-Ansekai-Client": address})
+        return status, headers, json.loads(text)
+
+    check(call("POST", "/api/players/register", player, extra=key)[0] == 201, "a player")
+    check([login(player, "198.51.101.1")[0] for _ in range(15)] == [200] * 15, "right passwords are free")
+    tries = [login(wrong, "198.51.101.1") for _ in range(11)]
+    check([status for status, _, _ in tries] == [401] * 10 + [429] and tries[10][2]["error"] == "rate_limited" and int(tries[10][1]["Retry-After"]) > 600,
+          f"ten wrong ones from one address, got {[status for status, _, _ in tries]}")
+    check(login(player, "198.51.101.2")[0] == 200, "another address goes on")
+
+    # Many players tried from one address: a list of leaked passwords
+    spray = [login({**wrong, "email": f"player{index}@example.com"}, "198.51.101.3")[0] for index in range(51)]
+    check(spray[:50] == [401] * 50 and spray[50] == 429, f"fifty wrong ones of an address in a game, got {spray}")
+    check(login(player, "198.51.101.4")[0] == 200, "the others sign in")
 
 
 def test_foreign_origin():
@@ -455,7 +515,7 @@ def test_code_race():
     before = len(code_mails(email, "reset_code"))
     ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
     code = new_code(email, "reset_code", before)
-    guesses = [f"{(int(code) + 1 + index) % 1000000:06}" for index in range(40)]
+    guesses = [code[:6] + pair for pair in ("".join(pair) for pair in itertools.product("23456789", repeat=2)) if pair != code[6:]][:40]
     statuses = []
     start = threading.Barrier(len(guesses))
 
@@ -494,7 +554,7 @@ def test_reset_spam():
 
 
 def test_known_device():
-    # Fifty wrong passwords from anywhere stop the account for strangers, the browser its owner signed in with goes on
+    # Fifty wrong passwords from anywhere leave strangers a few tries each, the browser its owner signed in with has all of its own
     email = "known.device@ansekai.test"
     home = {"X-Ansekai-Client": "198.51.100.200"}
     new_account(email)
@@ -509,7 +569,9 @@ def test_known_device():
     attacker = {"X-Ansekai-Client": "203.0.113.200"}
     statuses = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": f"203.0.113.{200 + index // 10}"})[0] for index in range(50)]
     check(statuses[-1] in (401, 429), f"the stranger tries fifty times, got {statuses}")
-    check(call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra=home)[0] == 429, "a browser without the cookie waits")
+    check(call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra=home)[0] == 202, "the owner gets in from an address of its own")
+    few = [call("POST", "/api/auth/login", wrong, extra={"X-Ansekai-Client": "203.0.113.240"})[0] for _ in range(4)]
+    check(few[3] == 429, f"a new address of the stranger has three tries, got {few}")
 
     status, _, text = call("POST", "/api/auth/login", {"email": email, "password": "a good password"}, extra={**home, "Cookie": device})
     check(status == 202, f"the browser of the owner signs in, got {status} {text}")
@@ -522,10 +584,13 @@ def test_known_device():
     for index in range(50):
         call("POST", "/api/auth/login", {"email": other, "password": "not the password"}, extra={"X-Ansekai-Client": f"203.0.114.{index // 10}"})
 
-    check(call("POST", "/api/auth/login", {"email": other, "password": "a good password"}, extra={**home, "Cookie": device})[0] == 429, "the cookie of another account doesn't help")
+    tries = [call("POST", "/api/auth/login", {"email": other, "password": "not the password"}, extra={**home, "Cookie": device})[0] for _ in range(4)]
+    check(tries[3] == 429, f"the cookie of another account doesn't help, got {tries}")
 
     # A new password ends the devices too, like the sessions
     before = len(code_mails(email, "reset_code"))
     ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
     check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": new_code(email, "reset_code", before), "password": "a new good password"})[0] == 200, "the password is reset")
-    check(call("POST", "/api/auth/login", {"email": email, "password": "a new good password"}, extra={**home, "Cookie": device})[0] == 429, "and the old cookie waits like a stranger")
+    check(call("POST", "/api/auth/login", {"email": email, "password": "a new good password"}, extra={**home, "Cookie": device})[0] == 202, "the owner signs in")
+    tries = [call("POST", "/api/auth/login", {"email": email, "password": "not the password"}, extra={**attacker, "X-Ansekai-Client": "203.0.113.250", "Cookie": device})[0] for _ in range(4)]
+    check(tries[3] == 429, f"and the old cookie counts like a stranger, got {tries}")

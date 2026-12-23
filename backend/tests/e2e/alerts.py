@@ -12,7 +12,7 @@ import time
 
 from harness import *  # noqa: F401,F403
 
-ALERTS_PORT = 4109
+ALERTS_PORT = PORT + 9
 TOKEN = "123456789:AAtestTOKENtestTOKENtestTOKENtest123"
 OS_UPDATES = os.path.join(tempfile.mkdtemp(), "os-updates.json")  # What ansekai-os-check would count on the main
 received = []

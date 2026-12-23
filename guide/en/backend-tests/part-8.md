@@ -65,7 +65,7 @@ Runs all of the above in order and prints `ok`.
 
 ### `Ansekai/backend/tests/limits_test.cpp` — rate limiter and IP rules
 
-Tests `ansekai/limits/limits.hpp`: `Limiter` (counts requests per game and per IP, in time windows), `Policy` (rules plus allow and block lists), `parse_policy` (reads a policy from JSON), `network_contains` (is an IP inside a CIDR network such as `10.0.0.0/8`). Time is passed in by the caller as a `Clock::time_point`, so the tests can fake time.
+Tests `ansekai/limits/limits.hpp`: `Limiter` (counts requests per game and per IP, in time windows), `Guesses` (wrong passwords of accounts), `line_of` (the /48 of an IPv6 address), `Policy` (rules plus allow and block lists), `parse_policy` (reads a policy from JSON), `network_contains` (is an IP inside a CIDR network such as `10.0.0.0/8`). Time is passed in by the caller as a `Clock::time_point`, so the tests can fake time.
 
 #### Using declarations and `ANSEKAI_CHECK`
 Brings `Clock`, `Limiter`, `network_contains`, `parse_policy`, `Policy`, `Scope` and `json` into scope.
@@ -97,8 +97,14 @@ With an allow list `10.0.0.0/8`, an address inside passes and one outside gets 4
 #### `a_flood_keeps_blocks()`
 The big memory-safety test. The limiter keeps tables of IPs; millions of new addresses would fill memory, so it throws old entries away, oldest-unseen first. The test makes one address (`9.9.9.9`) blocked, and another (`8.8.8.8`) with a policy of 352 requests that is used twice. Then it sends 3,500,000 requests from different generated IPv4 addresses, 0.0005 s apart, and every 10000th step the guesser `8.8.8.8` makes a request (these must all pass: the guesser stays busy and under its 352). After that (at second 1900, still inside the 3600 s block and window) both `9.9.9.9` and `8.8.8.8` must be 429. It proves that a flood of fresh addresses cannot push out a block or a count that is still in use. It is slow on purpose (3.5 million calls).
 
+#### `guesses_count_the_wrong_ones()`
+`Guesses(900, 10, 50, 3)`. A hundred tries that are given back leave the count at zero. Then ten from one address pass and the eleventh waits 900 seconds, while another address and another account go on. After 39 more from other addresses the account has its fifty: a new address gets three tries and then waits. The owner takes and gives back a try twenty times from an address of its own (`few` is true each time), and the count of the strangers stays full.
+
+#### `lines_are_wide()`
+Two addresses of one /48 have the same `line_of`, two of different /48s don't, and an IPv4 address is its own line.
+
 #### `main()`
-Runs the eight tests in order.
+Runs the ten tests in order.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — realtime paths, access rules, WebSocket frames, Hub
 

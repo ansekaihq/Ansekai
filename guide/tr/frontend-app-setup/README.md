@@ -33,8 +33,8 @@ tarayıcı --> proxy.ts (frontend/src) --> SetupPage (page.tsx) --> SetupForm (s
 
 | Dosya | Ne içerir | Nereden okunur |
 |---|---|---|
-| `Ansekai/frontend/src/app/setup/page.tsx` | sayfa kabuğu: `metadata`, `SetupPage()` | [part-1.md, page.tsx](part-1.md#ansekaifrontendsrcappsetuppagetsx--setup-sayfasının-kabuğu) |
-| `Ansekai/frontend/src/app/setup/setup-form.tsx` | tüm sihirbaz: `Access`, `Role`, `Step` tipleri; `flows`, `welcome` sabitleri; `SetupForm()` bileşeni ve `go`, `chooseAccess`, `checkAdmin`, `finish`, `verify`, `resend`, `join`, `address` | [part-1.md, setup-form.tsx](part-1.md#ansekaifrontendsrcappsetupsetup-formtsx--tüm-sihirbaz-client-component) |
+| `Ansekai/frontend/src/app/setup/page.tsx` | sayfa kabuğu: `metadata`, `SetupPage()`, `Setup()` | [part-1.md, page.tsx](part-1.md#ansekaifrontendsrcappsetuppagetsx--setup-sayfasının-kabuğu) |
+| `Ansekai/frontend/src/app/setup/setup-form.tsx` | tüm sihirbaz: `Access`, `Role`, `Step` tipleri; `flows`, `welcome` sabitleri; `SetupForm({ needsToken })` bileşeni ve `go`, `chooseAccess`, `checkAdmin`, `finish`, `verify`, `resend`, `join`, `address` | [part-1.md, setup-form.tsx](part-1.md#ansekaifrontendsrcappsetupsetup-formtsx--tüm-sihirbaz-client-component) |
 | `Ansekai/frontend/src/app/setup/setup.module.css` | sihirbazın stilleri (kart, adımlar, ilerleme noktaları, hareketli "Welcome" harfleri, seçenekler, adres kutusu) | [part-1.md, setup.module.css](part-1.md#ansekaifrontendsrcappsetupsetupmodulecss--sihirbazın-stilleri) |
 | `Ansekai/frontend/src/app/setup/ARCHITECTURE.tr.md` | parçalar nasıl birleşir, akışlar, hatalar, güvenlik, tarifler | [ARCHITECTURE.tr.md](../../../frontend/src/app/setup/ARCHITECTURE.tr.md) |
 
@@ -49,6 +49,7 @@ part-1 içinde işe yarar başlıklar: [Baştan sona nasıl çalışır](part-1.
 - **Ticket**: backend bir e-posta kodu yolladığında verdiği jeton. `verify` adımı onu kodla birlikte geri yollar.
 - **adminPath**: backend'in döndürdüğü gizli admin paneli yolu. Son ekranda gösterilir.
 - **Region (bölge)**: "Europe" gibi serbest metin, bu sunucunun bulunduğu yer. `role` adımında yazılır, en sonda gönderilir.
+- **Kurulum kodu (setup code)**: `install.sh`'ın yeni bir sunucu için yazdığı kod (`ANSEKAI_SETUP_TOKEN`). `role` adımında sorulur, onsuz kurulum bitmez.
 - **Ağ anahtarı**: node'un main'in ağına katılmak için kullandığı anahtar.
 
 ## Yeni biri için okuma sırası

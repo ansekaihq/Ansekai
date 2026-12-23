@@ -63,7 +63,7 @@ None. Browser single thread. Concurrency is limited by `pending`, which disables
 
 ## Security boundaries
 - Trusts: the backend session (cookie) to say who the user is; `page.tsx` only redirects when there is no user.
-- Checks in the browser: only comfort checks (input `maxLength`, digits-only codes, avatar resize and accepted types). The server must validate again (`invalid_name`, `invalid_avatar`, `avatar_too_large`, ownership of OAuth grants).
+- Checks in the browser: only comfort checks (input `maxLength`, no empty codes, avatar resize and accepted types). The server must validate again (`invalid_name`, `invalid_avatar`, `avatar_too_large`, ownership of OAuth grants).
 - Email change needs codes from the new address (and the current one for accounts without a password) plus the password when there is one.
 - The Telegram link URL is opened with `noopener`.
 - (unclear: CSRF protection of the POST routes lives in the backend/proxy, not here.)

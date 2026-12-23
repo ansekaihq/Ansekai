@@ -16,7 +16,7 @@ Sembol bazında ayrıntılı notlar: [part-1.md](../../../guide/tr/backend-oauth
      v                                        | apps, forget_app (yalnızca cookie)
  +-------------------------------------------------------------+
  | oauth.cpp                                                   |
- |  yardımcılar (form, base64, PKCE, redirect kuralları, dizi) |
+ |  yardımcılar (form, base64, PKCE, redirect kuralları, liste)|
  |  endpoint'ler  <->  PostgreSQL (db::thread_connection)      |
  |  kRoutes izin listesi + bearer_access / oauth_user          |
  +-------------------------------------------------------------+
@@ -31,7 +31,7 @@ Kullandıkları: `auth::sha256_hex`, `random_token`, `same_text`, `find_user`, `
 Authorization code akışı:
 
 ```
-register_client -> oauth_clients(id, redirect_uris, secret_hash?)
+register_client -> her adres için good_redirect -> oauth_clients(id, redirect_uris, secret_hash?)
 authorize       -> oauth_requests (10 dk)  -> 302 /connect?request=ID
 approve (cookie)-> TX: oauth_grants upsert, oauth_codes ekle(hash, 60 sn),
                        request'i sil, eski code'ları sil -> {redirect: ...?code&state&iss}
@@ -73,7 +73,8 @@ Handler'lar `RouteMode::Blocking` ile çalışır, yani veritabanında bekleyebi
 ## Güvenlik sınırları
 
 - Güvenir: onay için giriş yapmış cookie kullanıcısına (`panel_user` her `Authorization` başlığını reddeder, yani token asla onay veremez).
-- Kontrol eder: yalnızca PKCE S256 (challenge tam 43 karakter, verifier izin verilen kümeden 43-128 karakter), tam redirect eşleşmesi, `good_redirect` kuralları (https, loopback, uygulama şeması; host'ta `@` yok; `javascript` vb. yok), resource `public_url` ya da `public_url/mcp` olmalı, scope'lar bilinen ve sunulanların alt kümesi olmalı, oyunlar kullanıcıya ait ve silinmemiş olmalı.
+- Kontrol eder: yalnızca PKCE S256 (challenge tam 43 karakter, verifier izin verilen kümeden 43-128 karakter), tam redirect eşleşmesi; kayıtta, giriş başlarken ve bekleyen istek her yüklendiğinde `good_redirect` kuralları (https, loopback, uygulama şeması; yalnızca bir adreste olabilecek karakterler; host'ta `@` yok; `javascript` vb. yok), resource `public_url` ya da `public_url/mcp` olmalı, scope'lar bilinen ve sunulanların alt kümesi olmalı, oyunlar kullanıcıya ait ve silinmemiş olmalı.
+- Listeler (adresler, scope'lar, oyunlar) Postgres'e JSON olarak gidip gelir; içinde virgül olan bir adres tek adres kalır.
 - Client secret'lar hash üzerinde `same_text` ile karşılaştırılır. Code tek kullanımlık; tekrar kullanım aileyi öldürür.
 - Token asla admin değil (`is_admin = false`), banlı kullanıcı reddedilir, node token kabul etmez.
 - İzin listesi: oyun silme, oyun secret'ları, hesap ve admin route'ları `kRoutes` içinde yok.

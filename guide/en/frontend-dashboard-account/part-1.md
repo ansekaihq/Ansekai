@@ -80,7 +80,7 @@ State: `current` (shown email), `editing`, `typed` (new email), `password`, `tic
 - `close()`: leaves edit mode and wipes ticket, old ticket, typed email, password and both codes.
 - View 1 (not editing): shows the current email and a "Change" button.
 - View 2 (editing, no ticket yet): form. Submit POSTs to `/api/account/email` with `{ email, password }` when `hasPassword`, else `{ email }`. If the answer has `code`, it stores it as `ticket`, stores `answer.current` as `oldTicket` (or null), and clears the password. Two button layouts: with a password the submit button is under the password field and is disabled until email and password are filled; without a password the button is next to the email field and a hint says a code goes to both the new and the current email. "Cancel" calls `close`.
-- View 3 (ticket present): form. Digits only are kept from the codes with `replace(/\D/g, "")`. Submit POSTs `/api/account/email/code` with `{ ticket, code }`, plus `{ currentTicket, currentCode }` when `oldTicket` exists. On an answer with `email` it sets `current`, calls `close()`, shows "Your email is changed." and `router.refresh()`. The Confirm button is disabled while pending, with an empty code, or when an old ticket exists and the current code is empty.
+- View 3 (ticket present): form. The codes go out as they were typed, the inputs have `autoCapitalize="characters"` and no spell check. Submit POSTs `/api/account/email/code` with `{ ticket, code }`, plus `{ currentTicket, currentCode }` when `oldTicket` exists. On an answer with `email` it sets `current`, calls `close()`, shows "Your email is changed." and `router.refresh()`. The Confirm button is disabled while pending, with an empty code, or when an old ticket exists and the current code is empty.
 - Messages use `role="alert"` for problems and `role="status"` otherwise.
 - Edge: the Confirm step's error (for example `wrong_code`) keeps the forms open so the user can retry; `code_expired` means start again via Cancel.
 
@@ -130,7 +130,7 @@ CSS module for all cards: page, lead, stack, card, facts list, profile/avatar, i
 ## Things that bite
 - Server error codes are matched by string in `problems` maps. A new backend code shows only the generic message until the map is extended.
 - `hasPassword` decides the whole email flow. Accounts without a password (for example signed in only with Google) need a code from the current email too; the server answers with `current`, and the form then requires it.
-- Codes are stripped to digits before sending; the ticket must be sent back unchanged.
+- Codes are sent as they were typed, the server reads small letters, spaces and dashes; the ticket must be sent back unchanged.
 - `router.refresh()` is what updates server-rendered data (header name, avatar). Do not remove it after saves.
 - TelegramCard hides itself when its first load fails, so a network hiccup looks the same as "no bot configured".
 - `page.tsx` redirects to `/login` when there is no user; the cards are never rendered unauthenticated.

@@ -21,7 +21,7 @@ Projenin her terimi, düz kelimelerle. Önce gruplar, sonda hızlı arama için 
 | **Docs** | Dokümantasyon web sitesi; sayfalar admin tarafındaki Docs sekmesinde yazılır |
 | **Panel** | Geliştiricinin oyunlarını yönettiği web sayfası. Dashboard da denir |
 | **Site** | Herkese açık web sitesi (açılış sayfası, yasal sayfalar). Panelle aynı Next.js uygulaması |
-| **Setup (kurulum)** | İlk açılışta makinenin kendisinde açılan, dili ve bu sunucunun Main mi Node mu olduğunu soran sihirbaz |
+| **Setup (kurulum)** | İlk açılışta makinenin kendisinde açılan, dili, bu sunucunun Main mi Node mu olduğunu ve `install.sh`'ın yazdığı kurulum kodunu soran sihirbaz |
 
 ## Grup B: insanlar ve anahtarlar
 

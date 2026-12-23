@@ -87,12 +87,15 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 | T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
 | R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
-| I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
-| D | Giriş kaba kuvveti | posta kodu başına 5 deneme; e-posta ve amaç başına 15 dakikada 5 kod; giriş sınırlayıcı adres başına 10, toplam 50 / 15 dk; ikinci adım bilet başına 5 deneme, 15 dakikada 10 hata (`auth/ARCHITECTURE.md`) |
+| I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir; anahtarı sitenin, bir node'un ya da bir adminin sırlarını açamayan bir sunucu açılmaz (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
+| D | Giriş kaba kuvveti | 8 karakterlik kodlar (40 rastgele bit), bilet başına 5 deneme; bir hesabın yanlış parolaları: adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, sunucunun kendi makinesi de sayılır (`limits::Guesses`); ikinci adım bilet başına 5 deneme, 15 dakikada 10 yanlış kod; her deneme karşılaştırılmadan önce alınır (`auth/ARCHITECTURE.md`) |
+| D | Yanlış denemelerle hesabın sahibini dışarıda bırakmak | doğru parolalar sayılmaz ve her adresin kendi denemeleri vardır; daha önce giriş yapmış bir tarayıcı hem parola hem ikinci adım için ayrı sayılır (`known_device`); bir kod yaşarken 5 posta almış bir e-posta en yeni kodla açılan biletler alır (`auth/codes.cpp`) |
+| D | Kayıt ve posta seli | adres başına saatte 30, IPv6 hattı başına 100 kayıt; hesapların kodları her şeyden önce gider, yan yana 4 posta (`mail/mail.cpp`) |
 | D | Site route'larına istek seli | IP başına `site_limit` 3000/dk ve `kAuthPaths` üzerinde daha sıkı `auth_limit` 30/dk (`site/site.cpp` `limited`); her sunucuda adres başına nft guard (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/bellek tüketimi | 64 MiB, 3 tur, slot havuzu `clamp(çekirdek/2,1,4)`, oyunlar arası adil pay, slot için 1 sn bekleme (`auth/crypto.cpp`) |
 | E | Yasaklı veya askıdaki kullanıcı erişimi korur | banlı için `session_user` boş döner; `refuse_held` askıdaki hesabın değişikliklerini engeller |
 | E | SQL enjeksiyonu | tüm SQL parametre kullanır; tek metin yapıştırma (`auth/second_factor.cpp` içinde `secret_column`) sabit kalmalı |
+| S | Sitenin postasında bir yabancının sözleri | selamlamadaki ad yalnızca bir alfabenin harfleri, rakam, boşluk, `-`, `'`, `_` ve 32 bayttan oluşur (`greeting_name`); plan başvurusu postası yalnızca hesabı söyler (`site/plan_requests.cpp`) |
 | E | Sahte Google girişi | panel girişi Google'dan TLS ile doğrudan alınan id token'ın iddialarını kullanır (`auth/ARCHITECTURE.md`) |
 
 ---
@@ -139,9 +142,9 @@ Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `P
 
 Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel kapılar.
 
-- **Kurulum sihirbazı** (`POST /api/setup`, `site/site.cpp`): yalnız `is_local` (loopback ve frontend sırrı) olan istekte ve yalnız `setup_done = false` iken. Yazma `UPDATE ... WHERE setup_done = false RETURNING id` olduğundan yalnız bir kurulum kazanır. Kurulum admin yolunu üretir (`random_token(kAdminPathBytes)`).
+- **Kurulum sihirbazı** (`POST /api/setup`, `site/site.cpp`): yalnız `is_local` (loopback ve frontend sırrı) olan istekte ve yalnız `setup_done = false` iken. `install.sh`'ın yeni bir sunucu için ürettiği `ANSEKAI_SETUP_TOKEN` ayarlıysa bu kod da gerekir (sabit zamanlı karşılaştırma): makinede bir hesabı olmak yetmez. Yazma `UPDATE ... WHERE setup_done = false RETURNING id` olduğundan yalnız bir kurulum kazanır. Kurulum admin yolunu üretir (`random_token(kAdminPathBytes)`).
 - **Gizli admin yolu**: panel `X-Ansekai-Admin: <yol>` gönderir; `admin_of` bunu saklanan yolla sabit zamanlı karşılaştırır, sonra `is_admin` olan giriş yapmış kullanıcı ister; aksi halde route 404 `not_found` döner (`site::admin_of`). Tüm `/api/admin/*` route'ları buradan geçer.
-- **TOTP**: her admin bir doğrulayıcı uygulaması ve kurtarma kodları kurmak zorundadır (ikinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz, yalnız kurulum route'ları `admin_before_second_step` kullanır; `auth/second_factor.cpp`, `/api/admin/second-factor/*`). Açıkken giriş ikinci adım bileti döndürür; bilet başına 5 deneme, 15 dakikada 10 hata; TOTP adımı tek kullanımlık (`UPDATE ... WHERE totp_last_step < $2`); kurtarma kodları tek kullanımlık (`used_at IS NULL`). Açma/kapama parolayı yeniden sorar (`check_password`).
+- **TOTP**: her admin bir doğrulayıcı uygulaması ve kurtarma kodları kurmak zorundadır (ikinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz, yalnız kurulum route'ları `admin_before_second_step` kullanır; `auth/second_factor.cpp`, `/api/admin/second-factor/*`). Açıkken giriş ikinci adım bileti döndürür; bilet başına 5 deneme, 15 dakikada 10 yanlış kod; deneme kod karşılaştırılmadan önce alınır, adminin kendi tarayıcılarınınki başkalarınınkinden ayrı sayılır; TOTP adımı tek kullanımlık (`UPDATE ... WHERE totp_last_step < $2`); kurtarma kodları 16 karakterdir (64 rastgele bit), tek kullanımlıktır (`used_at IS NULL`) ve birinin kullanılması adminlere haber verilir. Açmak parolayı yeniden sorar (`check_password`), kapatmak ve yeni kurtarma kodları doğru bir kod ister.
 - **Admin girişi posta kodu istemez**, bilerek: bozuk bir posta sunucusu, onu düzeltecek kişiyi dışarıda bırakmasın (`auth/routes.cpp`).
 - **Özel site ve node'lar**: izin verilmeyen her şeye 404 (`site::gate`).
 - **`/metrics`** `is_local` veya env dosyasındaki bearer token ister (`metrics/metrics.cpp` `may_scrape`).
@@ -149,13 +152,14 @@ Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Admin yolunu tahmin | 64 rastgele bit; sabit zamanlı karşılaştırma; uyumsuzlukta 404; ayrıca giriş ve `is_admin` |
-| S | Çalınmış admin parolası | Argon2id, giriş sınırlayıcı, her admin için zorunlu TOTP ikinci adımı |
+| S | Çalınmış admin parolası | Argon2id, yanlış parolalar sayılır, her admin için zorunlu TOTP ikinci adımı; on yanlış kod ya da kullanılmış bir kurtarma kodu adminlere haber verilir |
 | T | Admin'e siteler arası istek | JSON içerik tipi şart; `Origin` kontrolü; `SameSite` çerezler |
 | E | İkinci admin oluşturma | `create_admin` yalnız kurulumdan erişilir |
+| E | Makinenin başka bir kullanıcısının kurulum yapması | `install.sh`'ın kurulum kodu (onsuz `wrong_setup_token`), yalnız root'un ve sunucunun okuduğu bir dosyada |
 | E | Dışarıdan yerel kurulum | `is_local` loopback ve frontend sırrı ister; başlık ileten proxy bunu taklit edemez (`site::is_local` yorumu) |
 | I | Ayar sızıntısı | sırlar herkese açık ayar JSON'unda yok; `good_webhook` diğer host'lara sunucu taraflı istekleri keser; `web_address`, `github_repo`, `version_api` giden URL'leri sınırlar (https, bilinen host'lar) |
 | D | Çok sayıda admin çağrısı | site ile aynı IP başına sınır |
-| E | Admin kilitleme | yol + giriş dışında yok |
+| E | Admin tarafına ulaşma | gizli yol, giriş ve her admin'in kurduğu ikinci adım |
 
 ---
 
@@ -173,7 +177,7 @@ Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel
 
 Her istemci route'u `request_access` sonra `check_gate` çağırır (`players/routes.cpp` `refused`), şu sırayla: oyun durdurulmuş (403 `game_stopped`), SDK kapalı (403 `sdk_disabled`), motor SDK'sı kapalı (403 `sdk_off`), `auth` ve `data` dışında aşım limiti (403 `overage_limit`), yanlış bağlantı modu (403 `wrong_connection`), sonra `limits`'ten oyun-ve-modül başına IP politikası (`backend/src/limits`).
 
-`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). İş ayrıca havuzla sınırlıdır: link sunucusunda şerit (oyun) başına 64 kuyruklu iş, HTTP'de oyun başına şeritler (`http/ARCHITECTURE.md`).
+`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). Oyuncuların yanlış parolaları, sahibinin kuralları olsun olmasın her oyunda sayılır: oyuncu ve adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, oyun ve adres başına 50 (`login`). İş ayrıca havuzla sınırlıdır: link sunucusunda şerit (oyun) başına 64 kuyruklu iş, HTTP'de oyun başına şeritler (`http/ARCHITECTURE.md`).
 
 ### Route tablosu
 
@@ -184,9 +188,9 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | Route | Kim çağırabilir | Auth kontrolü | Limit |
 |---|---|---|---|
 | `POST /api/players/register` | oyun anahtarı olan herkes | Key, Gate; gövde JSON | Gate; game+IP başına saatte 100 e-posta cevabı; Argon2 slot havuzu |
-| `POST /api/players/login` | aynı | Key, Gate; parola 8-128; bilinmeyen e-postada sahte özet | Gate; Argon2 havuzu |
+| `POST /api/players/login` | aynı | Key, Gate; parola 8-128; bilinmeyen e-postada sahte özet | Gate; oyuncu ve adres başına yanlış parola; Argon2 havuzu |
 | `POST /api/players/guest` | aynı | Key, Gate | Gate; boşta misafirler sahip ayarıyla temizlenir |
-| `POST /api/players/google` | aynı | Key, Gate; `kid`'li RS256, issuer, audience, süre, `email_verified`, token en fazla 4096 | Gate |
+| `POST /api/players/google` | aynı | Key, Gate; `kid`'li RS256, issuer, audience, süre, `email_verified`, token en fazla 4096, bir token bir kez giriş yapar (2 dk boyunca yeniden) | Gate |
 | `POST /api/players/upgrade` | girişli misafir | Key, Gate, bearer token | Gate; saatte 100 e-posta cevabı |
 | `POST /api/players/logout`, `GET /api/players/me` | oyuncu | Key, Token | Gate (token çağrıları) |
 | `POST /api/link/session` | anahtarı olan herkes (TLS) | Key, Gate; insecure_link yoksa `tls_required` | 100000 oturum, oyun başına 25000 |
@@ -209,13 +213,13 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 
 | Route ailesi | Kim çağırabilir | Auth kontrolü | Limit |
 |---|---|---|---|
-| `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; kod ve giriş sınırlayıcıları |
+| `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | `kTopupsPerHour` 10 |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
-| `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404 | site sınırı |
+| `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
 | `/api/plan-requests` | sahip | giriş | site sınırı |
 | `/api/oauth/*`, `/oauth/*`, `/mcp` | bölüm 10'a bakın | | |
 | `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
@@ -243,11 +247,13 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 |---|---|---|
 | S | Sahte oyuncu token'ı | tam başlık metni, sabit zamanlı HMAC, imza kontrolleri, oyuna bağlı oturum satırı |
 | S | API anahtarı kötüye kullanımı | anahtar açık; gerçek güç token ister; kapı sırası ucuz kontrolleri öne alır |
+| S | Oyuncuların parolalarını tahmin etmek ya da sızmış bir listeyi tek adresten denemek | her oyunda oyuncu ve adres başına yanlış parola sayılır (`limits::Guesses`) |
+| S | Bir logdan ya da cihazdan kopyalanmış Google token'ı | bir token bir oyunda bir kez giriş yapar (`google_tokens_used`), yalnız 2 dakika boyunca yeniden |
 | T | Self paketlerinin tekrarı | yön baytlı sayaç nonce'u, etiketten sonra 64 bitlik tekrar penceresi |
 | R | Oyuncu eylemi inkâr eder | plugin ve oda logları (yalnız sahip) |
 | I | Başka oyuncuların verisinin varlığı | özel veri ve dosyalar 404 döner |
 | I | Yüklenen dosya tarayıcıda script çalıştırır | `shown_inline` yalnız güvenli tipler; `Content-Security-Policy: sandbox`, `nosniff` |
-| D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, guard nft |
+| D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, yanlış parolaların özetten önce reddi, guard nft |
 | D | Çok sayıda oturum | oyun başına 25000 üst sınır |
 | D | Link portlarına çöp | sessizce atılır; 16 KiB üstü TCP çerçevesi bağlantıyı kapatır; sessiz bağlantılar 30 sn sonra kapanır |
 | E | Oyuncu sahip route'u çağırır | sahip route'ları çerezli kullanıcı ister; anahtar ve tokenlar onlarla eşleşmez |
@@ -410,7 +416,7 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MCP ucu `/mcp` (`backend/src/mcp`).
 
 - **Onay**: yalnız giriş yapmış çerezli kullanıcı onaylayabilir (`panel_user` herhangi bir `Authorization` başlığını reddeder, yani bir token asla onaylayamaz). Onay sayfası `/connect`.
-- **Yetkilendirme kodu**: yalnız PKCE S256 (challenge 43 karakter, verifier 43-128), tam yönlendirme eşleşmesi, `good_redirect` kuralları (https, loopback, uygulama şeması; host'ta `@` yok; `javascript` ve benzeri yok), resource `public_url` veya `public_url/mcp` olmalı, kapsamlar bilinen ve sunulanların alt kümesi, oyunlar sahip olunan ve silinmemiş. Kodlar tek kullanımlık; yeniden kullanım token ailesini öldürür.
+- **Yetkilendirme kodu**: yalnız PKCE S256 (challenge 43 karakter, verifier 43-128), tam yönlendirme eşleşmesi, kayıtta, giriş başlarken ve bekleyen istek her yüklendiğinde `good_redirect` kuralları (https, loopback, uygulama şeması; yalnız bir adreste olabilecek karakterler; host'ta `@` yok; `javascript` ve benzeri yok), resource `public_url` veya `public_url/mcp` olmalı, kapsamlar bilinen ve sunulanların alt kümesi, oyunlar sahip olunan ve silinmemiş. Kodlar tek kullanımlık; yeniden kullanım token ailesini öldürür.
 - **Tokenlar**: erişim 1 saat (`kAccessSeconds`), yenileme 30 gün (`kRefreshDays`); SHA-256 olarak saklanır; asla admin değil (`is_admin = false`); banlı kullanıcılar reddedilir; node'lar token reddeder; parola değişiminde `end_all`. Kullanılmayan dinamik istemciler 30 gün sonra silinir.
 - **Route izin listesi**: `kRoutes` (70 route) her route'u bir kapsama eşler (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, `kScopes` içinde 12 kapsam). Oyun silme, oyun sırları, hesap ve adminin her şeyi listede yok. Sınırlı oyunlu bir yetki `/api/games` çağıramaz.
 - **MCP** (`mcp/mcp.cpp`): ayrıştırmadan önce token'ı kontrol eder; araç listelenmeden veya çağrılmadan önce kapsamı kontrol eder (kapsamı olmayan araç bilinmiyormuş gibi görünür); `call_api` yalnız `/api/games`, `/api/game` veya `/api/game/*` üzerinde GET veya POST kabul eder; doğrudan veritabanı araçları `reaches_game` / `owns` ile süzer; yalnız `Authorization` başlığını iletir, çerezleri asla; `search_docs` yalnız yayımlanmış belgeleri okur (sorgu en fazla 200 bayt ve 8 kelime).
@@ -419,6 +425,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Kötü niyetli istemci başka uygulama gibi görünür | onay ekranı istemciyi gösterir; tam yönlendirme eşleşmesi; PKCE |
+| T | Adres olmayan bir yönlendirme adresi | adresler JSON olarak bütün saklanır ve okunur; her adımda yeniden kontrol edilir (`good_redirect`); panel yalnız tarayıcıyı sayfadan çıkaran bir şema için ayrılır (`leavesThePage`), sayfaları `base-uri 'self'` ve `object-src 'none'` taşır |
 | S | Çalınmış yenileme token'ı | kod yeniden kullanımı aileyi öldürür; iptal uçları; parola değişiminde `end_all` |
 | T | MCP verisi (log, belge, oyun içeriği) üzerinden prompt enjeksiyonu ile asistanın canlı oyunu değiştirmesi | kapsamlar bir token'ın yapabileceğini sınırlar; `kInstructions` asistana kullanıcıya sormasını söyler |
 | I | Token başka oyunlara ulaşır | oyunlar her çağrıda kontrol edilir; sınırlı yetkiler |
@@ -463,7 +470,7 @@ Yedekler: `deploy/scripts/backup.sh` gece dökümü alır, 14 gün tutar.
 
 ---
 
-Bu belge 2026-12-21 tarihindeki kod durumundan yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
+Bu belge 2026-12-22 tarihindeki kod durumundan yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
 
 ## Bildirim
 

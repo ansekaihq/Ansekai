@@ -195,6 +195,17 @@ void ansekai::site::secrets::seal_stored(db::Database &database)
         }
     }
 
+    // The secrets of nodes and admins too: a server that can't open them would refuse its own nodes and its own admin
+    for (const char *query : {"SELECT secret FROM network_members WHERE secret LIKE 'enc1:%' LIMIT 1", "SELECT totp_secret FROM users WHERE totp_secret LIKE 'enc1:%' LIMIT 1"})
+    {
+        auto rows = database.query(query);
+
+        if (!rows.empty() && !ansekai::auth::decrypt_text(current_key(), rows.front()[0]->substr(kPrefix.size())))
+        {
+            throw std::runtime_error("the secrets of the nodes or the admins are locked with another key than the one in the secret key file, put the right file back");
+        }
+    }
+
     if (current_key().empty())
     {
         return;

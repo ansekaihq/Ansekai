@@ -198,7 +198,7 @@ Yalnızca docs: yönetici tarafı sayfası ön kayıttan söz eder. `replace` ku
 Yalnızca docs: sunucuları çalıştıran kişilere yönelik sayfaları (`admin-side`, `writing-docs`, `installing`, `configuration`, `cluster`) yayından kaldırır; yayındaki sayfalardan onlara giden bağlantıları siler.
 
 ### `047_mail_outbox.sql`
-`mail_outbox` tablosunu oluşturur (to, template, language, values JSONB, attempts, `next_at`, `sent_at`, `last_error`). Mailler, mail sunucusu alana kadar bekler; yeniden başlatma hiçbirini kaybettirmez. Gönderilmemişler üzerinde kısmi indeks.
+`mail_outbox` tablosunu oluşturur (to, template, language, values JSONB, attempts, `next_at`, `sent_at`, `last_error`). Mailler, mail sunucusu alana kadar bekler; yeniden başlatma hiçbirini kaybettirmez. Gönderilmemişler üzerinde kısmi indeks. `166`, `priority` ve `expires_at` ekler.
 
 ### `048_mail_docs.sql`
 Yalnızca docs: Configuration sayfasına bir Mail bölümü eklenir (SMTP değişkenleri).
@@ -264,7 +264,7 @@ Veri düzeltmesi: `tcp` üzerindeki storage modülleri `websocket` olur, `udp` �
 Yalnızca docs: Kumi lag compensation atışları (shots) ve `if` içinde değişken; native SDK'da düzgün çizim, oda devri (hand-off), iptal, devam ettirilebilir indirmeler.
 
 ### `072_email_codes.sql`
-`email_codes` tablosunu oluşturur (hash'lenmiş ticket, `purpose` sign_in/sign_up/reset, email, user_id, hash'lenmiş kod, attempts, expires_at; bir kayıt, kodu gelene kadar parola hash'ini tutar). Bir email'in yakın zamanda aldığı kodları saymak için indeks.
+`email_codes` tablosunu oluşturur (hash'lenmiş ticket, `purpose` sign_in/sign_up/reset, email, user_id, hash'lenmiş kod, attempts, expires_at; bir kayıt, kodu gelene kadar parola hash'ini tutar). Bir email'in yakın zamanda aldığı kodları saymak için indeks. `166`, `mailed` ekler.
 
 ### `073_sign_in_code_docs.sql`, `074_server_deploy_docs.sql`
 Yalnızca docs: Configuration'da giriş kodları; deploy klasörü, proxy header'ı, WebTransport portları.

@@ -27,7 +27,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
 
 - **Birim testleri** düz `main()` programlarıdır. `ansekai_core` ile bağlanırlar (`CMakeLists.txt` içindeki `ansekai_add_test`'e bakın) ve `ANSEKAI_CHECK` kullanırlar. Bu makro `file:line: check failed: <metin>` yazar ve `std::abort()` çağırır (aynı makro `billing_test.cpp` başında yeniden yazılmıştır; her dosyanın kendi kopyası vardır). Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestscmakeliststxt--birim-testlerini-ve-e2e-testini-cteste-kaydeder).
 - **e2e çalıştırıcı** bir çalışmanın tüm ömrünü yönetir: adımları seçer, veritabanlarını hazırlar, sahteleri ve sunucuyu başlatır, adımları koşar, temizler. Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2e__main__py--e2e-çalıştırıcı-plan-ad-seçimi-ortam-sunucu-başlatma-ve-durdurma).
-- **`harness.py`** alet çantasıdır. Her takım `from harness import *` yapar. Portları tanımlar (`PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), HTTP çağırıcı `call`'u, `check`'i, hesap yardımcılarını (`new_account`, `give_plan`, `create_game`, `game_detail`), SQL yardımcılarını (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) ve node başlatıcıları (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Okuma: [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--her-e2e-dosyasının-ortak-tabanı).
+- **`harness.py`** alet çantasıdır. Her takım `from harness import *` yapar. Portları tanımlar, slot başına yüz tane (`E2E_SLOT`, varsayılan 0; sayılar slot 0'ındır: `PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), HTTP çağırıcı `call`'u, `check`'i, hesap yardımcılarını (`new_account`, `give_plan`, `create_game`, `game_detail`), SQL yardımcılarını (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) ve node başlatıcıları (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Okuma: [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--her-e2e-dosyasının-ortak-tabanı).
 - **`clients.py`** test istemcilerini tutar. Bunlar araçtır, test değildir. Okuma: [part 1](../../guide/tr/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-istemcileri-mühürlü-tcp-ve-udp-linkleri-websocket-istemcisi-ml-kem-yardımcısı-limit-yardımcıları).
 - **Takımlar** `test_*` fonksiyonları olan dosyalardır. Sıraları ve bağımlılıkları `PLAN` içindedir.
 - **Node betikleri** (`*.mjs`) bir takım tarafından alt süreç olarak başlatılır (örneğin `sdk_room.mjs`'i `rooms.py`, `sdk_sync.mjs`'i `sync.py`, `sdk_files.mjs`'i `storage.py`, `load_room.mjs`'i `load.py`, `kumi.mjs`'i `kumi.py`). Python testi, bastıklarını ya da çıkış kodunu kontrol eder.
@@ -44,7 +44,7 @@ python3 tests/e2e <ansekai programı> [adlar...]
 pick(names)         adlar: bir takım ("rooms"), bir test ("test_webtransport" ya da "webtransport"); ad yoksa named=True olmayan tüm adımlar;
    |                istenen adımların "needs" dediği şeyi veren adımlar önce eklenir (needs "admin" -> website.test_setup)
    v
-main(): dropdb/createdb (PostgreSQL), ScyllaDB keyspace ansekai_test silinir
+main(): dropdb/createdb (PostgreSQL), ScyllaDB keyspace ansekai_test silinir (E2E_SLOT için adlar _1, _2 ... ile biter)
    |    thread'ler başlar: FakeGoogle, FakePaddle, alerts Receiver, operations sahtesi, FakeSmtp
    |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
    |    environment kurulur (DATABASE_URL proxy üzerinden, portlar, sırlar, geçici klasörler, kendi yapılmış TLS sertifikası)
@@ -100,7 +100,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus ve bulgular | `corpus/...` klasörleri ve `findings/` (CI) | corpus CI cache'inde gece gece büyür |
 | Python `__pycache__` | `e2e/__pycache__` | derleme artığı, kaynak değil |
 
-Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (bir sunucunun tutması gereken süre bununla çarpılır, sanitizer'larda 3), `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
+Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_SLOT` (yan yana çalışan birkaç koşunun her birine bir numara; portları, veritabanları, keyspace'i ve anahtar dosyası kendisinindir), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (bir sunucunun tutması gereken süre bununla çarpılır, sanitizer'larda 3), `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
 
 ## 4. Thread'ler ve kilitler
 
@@ -109,7 +109,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 - **`FaultProxy`**'nin bir accept thread'i ve her bağlantı çifti için bir `pump` thread'i vardır; hepsi `mode` ve `connections`'ı koruyan bir `lock` altındadır. `set("down")` her çiftin iki ucunu da bu kilit altında kapatır.
 - **Alt süreçler**: main sunucu, node'lar (`start_node`), Node.js betikleri, `psql`, `openssl`, `docker exec`. Node'lar `nodes` içinde izlenir, böylece `stop_nodes` `finally` içinde bitirebilir.
 - **Thread'li birim testleri**: `realtime_test::test_hub_threads` (dört thread, her biri 2000 tur, `Hub` üzerinde), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `std::promise`/`std::future` kapıları kullanır), `limits_test::a_flood_keeps_blocks` (`Limiter` üzerinde büyük bir sel). ThreadSanitizer ve AddressSanitizer'ın izlediği yerler bunlardır.
-- **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü ve libuv'yi yok sayar (`tsan.supp`). `backend-ci.sh` onlar için `E2E_SLOWER=3` verir.
+- **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü, libuv'yi ve OpenSSL 3'ün tablolarını kilitsiz okuduğu libcrypto'yu yok sayar (`tsan.supp`). `backend-ci.sh` onlar için `E2E_SLOWER=3` verir.
 
 ## 5. Nasıl bozulur, nasıl toparlanır
 
@@ -163,7 +163,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 **Bastırma ekleme.** Sadece üçüncü taraf kod için ve nedenini söyleyen bir yorumla: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` vb.). Tek istisna `ubsan-no-descriptors.supp`, yalnızca `test_file_limit`'in sunucusu için: her descriptor kullanımdayken UBSan bir tipi kontrol edemez ve her birini yanlış bildirir.
 
-**Port ya da sabit değiştirme.** Portlar `harness.py` içindedir; çalıştırıcı ve `start_node` oradan okur. Tek yerde değiştirin ve diğer takımlarda düz yazılmış sayıları arayın (bazı testler 4100 ile 4223 aralığındaki portları adıyla anar, örneğin `latency.py` node portlarında `tc netem` kullanır).
+**Port ya da sabit değiştirme.** Portlar `harness.py` içindedir; çalıştırıcı ve `start_node` oradan okur. Tek yerde değiştirin ve diğer takımlarda düz yazılmış sayıları arayın (örneğin `latency.py` node portlarında `tc netem` kullanır). Bir takımın portu `PORT + n` olarak yazılır, böylece `E2E_SLOT` onu da taşır.
 
 ## 10. Açık noktalar
 
@@ -419,13 +419,14 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_protocol_limits`: `aioquic` kullanır (ve içeride `asyncio`, `ssl` içe aktarır). Yerel `Client` sınıfı bir `ConnectionTerminated` kaydeder.
 - `test_site_limits`: Panel ziyaretçisini `X-Ansekai-Client` ile adlandırır. Tek bir adresten dakikada yaklaşık otuz oturum açma denemesine izin verilir (31. deneme 429'dur; ilk 25 değildir); sonra `Retry-After` 60'ın üstündedir.
 - `test_account_limits`: Tek bir adresten bir hesap için on yanlış parola 401'dir, on birincisi `too_many_logins` ile 429'dur ve `Retry-After` 600'ün üzerindedir.
+- `test_player_guesses`: Kendi limiti olmayan bir oyun da oyuncularının yanlış parolalarını sayar: tek bir adresten bir oyuncu için on, oyun için elli; doğrular sayılmaz.
 - `test_foreign_origin`: `/api/account/name` adresine `Origin: https://sg-1.public.test` ya da `Origin: null` taşıyan bir çerezli istek 403 verir.
 - `test_slow_clients`: `PORT`a açılmış sessiz bir soket ve yarım yazılmış bir istek sunucu tarafından kapatılır (50 sn zaman aşımıyla kontrol edilir); normal bir istek yine çalışır.
 - `test_slow_body`: `/mcp` üzerinde 20 KB'lık bir baş 431 alır. Sınırına yakın bir baş (15000 dolgu) ve ardından her seferinde 20 bayt gönderilen 600.000 baytlık bir gövde yine de bütün olarak ulaşır ve 431 olmayan bir 4xx cevabı alır (eklentileri kaydetme rotası).
 - `test_unread_answers`: Hiçbir cevap okunmadan 3000 boru hattıyla `GET /api/site` isteği gönderilir. Diğer istemciler yine de `/api/hello` için 200 almalıdır ve dolduran bağlantı sunucu tarafından 6 sn içinde kapatılmalıdır (okunmamış cevapları bağlantı başına sınırı geçtiğinde).
 - `test_code_race`: Tek bir biletin 40 yanlış sıfırlama kodu aynı anda gönderilir (bir `threading.Barrier`).
 - `test_reset_spam`: Tek bir adres için altı sıfırlama isteğinin her biri 202'dir; sahip yine de girişte bir `sign_in_code` alır (202) ve oturum açabilir.
-- `test_known_device`: Bir oturum açma, `HttpOnly` ile bir `ansekai_device` çerezi koyar. Beş adresten elli yanlış parola sonrası, çerezsiz bir tarayıcı 429 alır, çerezli olan 202 alır (kod adımı).
+- `test_known_device`: Bir oturum açma, `HttpOnly` ile bir `ansekai_device` çerezi koyar. Beş adresten elli yanlış parola sonrası yeni bir adresin üç denemesi olur, sahibi kendi adresinden yine girer ve çerezli tarayıcının denemelerinin hepsi durur.
 
 [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2esecuritypy--ikinci-faktör-hız-sınırları-ve-yavaş-istemci-savunmaları)
 
@@ -554,6 +555,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `the_window_slides`: Politika: 10 sn pencere, en çok 4. 109.0'daki dört istek geçer.
 - `lists_win_over_rules`: `10.0.0.0/8` izin listesiyle, içerideki adres geçer, dışarıdaki `ip_blocked` koduyla 403 alır.
 - `a_flood_keeps_blocks`: Büyük bellek güvenliği testi. Limiter IP tabloları tutar; milyonlarca yeni adres belleği doldurur, bu yüzden eski girişleri en uzun süredir görülmeyenden başlayarak atar.
+- `guesses_count_the_wrong_ones`: `Guesses` yalnızca yanlış denemeleri sayar: bir adresten on, hesap elli yanlış aldıktan sonra her adresten üç; sahibinin geri verdikleri yabancıların denemelerini boşaltmaz.
+- `lines_are_wide`: `line_of` bir /48'in adreslerini birleştirir.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları)
 

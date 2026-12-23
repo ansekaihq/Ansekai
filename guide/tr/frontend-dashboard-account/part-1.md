@@ -80,7 +80,7 @@ State: `current` (gösterilen e-posta), `editing`, `typed` (yeni e-posta), `pass
 - `close()`: düzenleme modundan çıkar ve ticket, eski ticket, yazılan e-posta, parola ve iki kodu siler.
 - Görünüm 1 (düzenlemiyor): mevcut e-postayı ve bir "Change" düğmesini gösterir.
 - Görünüm 2 (düzenleniyor, henüz ticket yok): form. Gönderim, `hasPassword` ise `{ email, password }`, değilse `{ email }` ile `/api/account/email` adresine POST eder. Cevapta `code` varsa onu `ticket` olarak saklar, `answer.current` değerini `oldTicket` olarak saklar (ya da null) ve parolayı temizler. İki düğme yerleşimi vardır: parola varsa gönder düğmesi parola alanının altındadır ve e-posta ile parola dolana kadar devre dışıdır; parola yoksa düğme e-posta alanının yanındadır ve bir ipucu, kodun hem yeni hem mevcut e-postaya gittiğini söyler. "Cancel" `close` çağırır.
-- Görünüm 3 (ticket var): form. Kodlardan yalnızca rakamlar `replace(/\D/g, "")` ile tutulur. Gönderim `/api/account/email/code` adresine `{ ticket, code }` POST eder; `oldTicket` varsa ayrıca `{ currentTicket, currentCode }` ekler. Cevapta `email` varsa `current` değerini ayarlar, `close()` çağırır, "Your email is changed." gösterir ve `router.refresh()` yapar. Confirm düğmesi pending iken, kod boşken ya da eski ticket varken mevcut kod boşken devre dışıdır.
+- Görünüm 3 (ticket var): form. Kodlar yazıldıkları gibi gider; girdilerde `autoCapitalize="characters"` vardır, yazım denetimi yoktur. Gönderim `/api/account/email/code` adresine `{ ticket, code }` POST eder; `oldTicket` varsa ayrıca `{ currentTicket, currentCode }` ekler. Cevapta `email` varsa `current` değerini ayarlar, `close()` çağırır, "Your email is changed." gösterir ve `router.refresh()` yapar. Confirm düğmesi pending iken, kod boşken ya da eski ticket varken mevcut kod boşken devre dışıdır.
 - Mesajlar sorunlar için `role="alert"`, diğerleri için `role="status"` kullanır.
 - Uç durum: Confirm adımının hatası (örneğin `wrong_code`) formları açık tutar, böylece kullanıcı yeniden deneyebilir; `code_expired` Cancel ile baştan başlamak demektir.
 
@@ -130,7 +130,7 @@ Tüm kartlar için CSS modülü: sayfa, giriş cümlesi, yığın (stack), kart,
 ## Isıran şeyler
 - Sunucu hata kodları `problems` eşlemelerinde string olarak eşleştirilir. Yeni bir backend kodu, eşleme genişletilene kadar yalnızca genel mesajı gösterir.
 - `hasPassword` tüm e-posta akışını belirler. Parolası olmayan hesaplar (örneğin yalnızca Google ile giriş yapanlar) mevcut e-postadan da bir kod ister; sunucu `current` ile cevap verir ve form bunu zorunlu kılar.
-- Kodlar gönderilmeden önce yalnızca rakamlara indirgenir; ticket değiştirilmeden geri gönderilmelidir.
+- Kodlar yazıldıkları gibi gönderilir, sunucu küçük harfi, boşluğu ve tireyi okur; ticket değiştirilmeden geri gönderilmelidir.
 - Sunucuda çizilen verileri (üstteki ad, avatar) güncelleyen şey `router.refresh()` çağrısıdır. Kaydetmelerden sonra bunu kaldırmayın.
 - TelegramCard ilk yüklemesi başarısız olursa kendini gizler; bu yüzden bir ağ aksaklığı, "bot yapılandırılmamış" ile aynı görünür.
 - `page.tsx`, kullanıcı yoksa `/login` adresine yönlendirir; kartlar kimlik doğrulaması olmadan asla çizilmez.

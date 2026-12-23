@@ -11,11 +11,15 @@ Ansekai is a game backend. Game owners turn on "modules" (features) for a game. 
      |-- address_allowed --> network_contains --> parse_network, parse_address, same_prefix
      |-- counted_source  --> parse_address
      '-- per rule: check_rule(key, rule, now) --> make_room (only when a shard is full)
+ Limiter::give_back(owner, policy, ip, now)   (takes a counted request back)
+
+ Guesses::take(account, ip) --> Limiter::check with one_, then all_, then few_
+ Guesses::give_back(account, ip, try) --> Limiter::give_back
 ```
 
-- Public header: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`).
+- Public header: `backend/include/ansekai/limits/limits.hpp` (`Clock`, `Scope`, `Rule`, `Policy`, `Verdict`, `parse_policy`, `valid_network`, `network_contains`, `address_allowed`, `Limiter`, `Guesses`, `line_of`).
 - Implementation: `limits.cpp` (private helpers in anonymous namespaces).
-- Callers: `players/routes.cpp` (module gate and email check), `auth/routes.cpp` (`too_many_logins`), `site/site.cpp` (site limit), `games/routes.cpp` (validates with `parse_policy` on save). `games/modules.cpp` (`set_module_limits`) stores the JSON text in `game_modules.limits`; `players/players.cpp` reads it.
+- Callers: `players/routes.cpp` (module gate, email check, wrong passwords of players), `auth/routes.cpp` (`too_many_sign_ups`, wrong passwords in `guesses`), `auth/second_factor.cpp` (wrong codes of the admin in `admin_guesses`), `site/site.cpp` (site limit), `games/routes.cpp` (validates with `parse_policy` on save). `games/modules.cpp` (`set_module_limits`) stores the JSON text in `game_modules.limits`; `players/players.cpp` reads it.
 
 ## Main data flows
 
@@ -38,10 +42,19 @@ request(ip) -> parse_policy(stored text) -> Limiter::check
   result = refused verdict with largest retry_after, or status 0
 ```
 
+One password try of an account (`Guesses`):
+```
+take(account, ip)   before the password is checked
+  one_ (tries of this address) full?      -> wait
+  all_ (tries of every address) has room? -> go on
+  few_ (each address, once all_ is full)  -> go on, or wait
+password right -> give_back(account, ip, try)   only wrong ones stay counted
+```
+
 ## State and where it lives
 
 - Memory only: `Limiter::shards_` (16 shards, each a mutex plus `unordered_map<string, Counter>`) and `seed_` (random salt).
-- Each caller owns its own `static Limiter`, so counters of callers never mix.
+- Each caller owns its own `static Limiter` or `static Guesses` (which holds one `Limiter`), so counters of callers never mix.
 - Database: only the policy text (`game_modules.limits`), owned by `games`, not by this module.
 - Files: none. Everything is lost on restart.
 
@@ -65,7 +78,7 @@ request(ip) -> parse_policy(stored text) -> Limiter::check
 
 - Trusts: the `ip` string from the caller (the caller must pass the real peer address) and the `owner` string.
 - Checks: every number in a policy is range-checked (`kMaxRules`, `kMaxNetworks`, `kMaxWindow`, `kMaxBlock`, `kMaxRequests`); networks must parse.
-- IPv6 grouped by /64 so a bot cannot dodge counting by changing address; `seed_` stops an attacker from aiming keys at one shard.
+- IPv6 grouped by /64 so a bot cannot dodge counting by changing address; `line_of` gives the /48 of a whole line for limits that need it wider; `seed_` stops an attacker from aiming keys at one shard.
 
 ## Performance limits
 
@@ -75,13 +88,14 @@ request(ip) -> parse_policy(stored text) -> Limiter::check
 
 ## How it is tested
 
-`backend/tests/limits_test.cpp` (registered in `backend/tests/CMakeLists.txt` as `limits_test`). Functions, run from `main`: `networks_match`, `bad_policies_are_refused`, `block_time_is_kept`, `scopes_count_differently`, `games_do_not_share_counts`, `the_window_slides`, `lists_win_over_rules`, `a_flood_keeps_blocks`. Tests pass a fake `now` to control time.
+`backend/tests/limits_test.cpp` (registered in `backend/tests/CMakeLists.txt` as `limits_test`). Functions, run from `main`: `networks_match`, `bad_policies_are_refused`, `block_time_is_kept`, `scopes_count_differently`, `games_do_not_share_counts`, `the_window_slides`, `lists_win_over_rules`, `a_flood_keeps_blocks`, `guesses_count_the_wrong_ones`, `lines_are_wide`. Tests pass a fake `now` to control time.
 
 ## How to add or change
 
-1. New rule field: add it at the end of `Rule` with a default, read it in `parse_policy` with `read_number`, use it in `check_rule`, add it to the key in `Limiter::check`. Callers build `Rule` by brace order.
+1. New rule field: add it at the end of `Rule` with a default, read it in `parse_policy` with `read_number`, use it in `check_rule`, add it to the key in `counter_key`. Callers build `Rule` by brace order.
 2. Change a limit: edit the `k...` constant in `limits.cpp`; update panel text and docs that quote it.
 3. New scope: add to `Scope`, accept the string in `parse_policy`, handle in the key building.
 4. Limit a new route: keep a `static ansekai::limits::Limiter`, build a `Policy`, call `check(owner, policy, ip)`, answer with `status`, `code`, `retry_after` when status is not 0.
 5. IPv6 grouping: edit `counted_source`.
-6. Add a test function in `limits_test.cpp` and call it from `main`.
+6. Count wrong tries: keep a `static ansekai::limits::Guesses`, `take` before the check, `give_back` when it was right.
+7. Add a test function in `limits_test.cpp` and call it from `main`.

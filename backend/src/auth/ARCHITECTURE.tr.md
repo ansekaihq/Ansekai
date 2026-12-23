@@ -35,7 +35,7 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
 | `accounts.cpp` | `User`, kullanıcı oluşturma ve bulma, oturumlar, Google kimlik bağı | `Database`, `crypto` |
 | `codes.cpp` | ticket'lı tek kullanımlık e-posta kodları | `Database`, `crypto`, `mail` |
 | `google.cpp` | onay adresi, koddan profile | libcurl, OpenSSL |
-| `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `site` (admin, uyarılar, sırlar) |
+| `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `limits` (adminin denemeleri), `site` (admin, uyarılar, sırlar) |
 | `deploy_keys.cpp` | anahtar işlemleri, izin listesi, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limitleri, genel unlimited bayrağı | hiçbir şey |
 | `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `oauth`, `limits`, `network::homes` |
@@ -51,6 +51,7 @@ tarayıcı                routes.cpp                     codes.cpp / accounts.cp
 POST /api/auth/register
    |--------------> register_user
    |                 kontroller: anahtarlar, JSON, e-posta, şifre 8..128, isim, şartlar
+   |                 too_many_sign_ups: adres başına saatte 30 --> 429 too_many_codes
    |                 hash_password (HER ZAMAN, e-posta alınmış olsa bile)
    |                 e-posta alınmış mı? --evet--> send_taken --> rastgele kod özetli satır + "hesap var" maili
    |                                     --hayır-> send_code(kSignUp, {email,name,hash}) --> email_codes satırı + kod maili
@@ -68,7 +69,7 @@ POST /api/auth/register/code
 ### 2.2 Giriş
 
 ```
-POST /api/auth/login --> too_many_logins (limiter) --> verify_login (Argon2id; hesap yoksa sahte kontrol)
+POST /api/auth/login --> too_many_logins (deneme alır) --> verify_login (Argon2id; hesap yoksa sahte kontrol) --> right_login (geri verir)
    banned           -> 403 account_banned
    admin / e-postasız -> second_factor::required ?  evet: 200 {secondFactor:{ticket}}   hayır: signed_in
    normal kullanıcı -> send_code(kSignIn) -> 202 {code:{ticket,email}}
@@ -117,11 +118,11 @@ change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> ch
 | Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
 | Google bağı | Postgres `identities` (provider `google`) | Kullanıcı satırıyla aynı transaction'da yapılır. |
 | Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür) | Ham token yalnızca cookie'de. |
-| Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Hız sınırını yumuşatır. |
-| E-posta kodları | Postgres `email_codes` (migration `072_email_codes.sql`, `079_account_email.sql`) | Bir günden eski satırlar her gönderimde silinir. |
+| Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Yanlış şifreleri ve ikinci adım kodları yabancılarınkinden ayrı sayılır. |
+| E-posta kodları | Postgres `email_codes` (migration `072_email_codes.sql`, `079_account_email.sql`, `166_codes_and_mail_order.sql`) | Süresi dolan satırlar her gönderimde silinir. `mailed`, hangi satırların posta gönderdiğini ve kod tuttuğunu söyler. |
 | İkinci adım ticket'ları, kurtarma kodları | Postgres `second_factor_tickets`, `recovery_codes` | Yalnız özet. |
 | Deploy anahtarları | Postgres `deploy_keys` | Yalnız özet; sır bir kez gösterilir. |
-| Giriş hız sınırı | Bellek: `routes.cpp` içinde `static limits::Limiter` | Yeniden başlatınca kaybolur. |
+| Yanlış şifreler ve kayıtlar | Bellek: `routes.cpp` içinde `static limits::Guesses` (`guesses`) ve `static limits::Limiter` (`too_many_sign_ups`); adminin ikinci adım denemeleri `second_factor.cpp` içindeki `admin_guesses`'ta | Yeniden başlatınca kaybolur. Yabancıların ikinci adım denemeleri `users` içindedir. |
 | Hash slotları | Bellek: `crypto.cpp` içinde fonksiyon-yerel static'ler (`panel()` semaphore, `players()` `PlayerSlots`) | Süreç başına. |
 | Yer tutucu özet | Bellek: `waste_password_check` içinde fonksiyon-yerel static | İlk kullanımda yapılır. |
 | "Herkes unlimited" bayrağı | Bellek: `plans.cpp` içinde `std::atomic<bool>` | `site` ayarlardan kurar. |
@@ -135,7 +136,7 @@ Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi m
 - Rota işleyicileri `RouteMode::Blocking` olarak kaydedilir. HTTP katmanının bloklayan işçi thread'lerinde çalışırlar, Tsunagi I/O thread'lerinde değil; her thread'in kendi veritabanı bağlantısı vardır (`db::thread_connection()`). `google_start` veritabanı kullanmadığı için Blocking değildir.
 - `PlayerSlots` (`crypto.cpp`) bir `std::mutex` ve bir condition variable içerir. Mutex yalnızca sayaçları korur. Argon2 işi kilidin dışında çalışır.
 - Panel havuzu bir `std::counting_semaphore`'dur. Bir `HashSlot` nesnesi, tek bir özetin ömrü boyunca slotu tutar (RAII).
-- Giriş limiter'ı (`limits::Limiter`) tüm thread'lerce paylaşılır; thread güvenliği `limits` modülünün içindedir (unclear: burada okunmadı).
+- Sayaçlar (`limits::Guesses`, `limits::Limiter`) tüm thread'lerce paylaşılır; bir `Limiter`'ın her shard'ının kendi mutex'i vardır.
 - `unlimited_for_everyone` atomik bir bayraktır; kilit yok.
 - Veritabanı yarışları C++ kilitleriyle değil SQL ile çözülür: `check_code`, satırı seçen aynı UPDATE içinde denemeyi sayar ve kod bir kez çalışsın diye `DELETE ... RETURNING` kullanır; TOTP adımı `UPDATE ... WHERE totp_last_step < $2` kullanır; kurtarma kodu `used_at IS NULL` kullanır.
 - İşleyici içindeki bloklayan çağrılar: Argon2id (CPU, 64 MiB), Postgres sorguları, mail gönderme, Google token isteği (libcurl, 10 sn zaman aşımı).
@@ -148,8 +149,9 @@ Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi m
 - **Mail sunucusu bozuk**: normal kullanıcılar girişi bitiremez (koda ihtiyaçları var). Admin, bilerek, isim ve şifreyle (artı TOTP) girer.
 - **Google hata verirse**: her hata `/login?error=<code>` adresine yönlenir ve state cookie'si silinir.
 - **Yanlış kod veya süresi dolmuş ticket**: 401 `wrong_code` (tekrar denenebilir) veya 410 `code_expired`.
-- **Çok fazla deneme**: `Retry-After` ile 429 `too_many_logins`; 429 `too_many_codes`; ikinci adım için 429 `too_many_tries`. 15 dakikada on yanlış ikinci adım kodu admin uyarısı üretir.
-- **Yeniden başlatma**: oturumlar, ticket'lar ve kodlar kalır (veritabanı). Giriş limiter'ı ve hash slotları sıfırlanır.
+- **Çok fazla deneme**: `Retry-After` ile 429 `too_many_logins`; çok sık kayıt olan bir adres için 429 `too_many_codes`; ikinci adım için 429 `too_many_tries`. Bir yabancının 15 dakikada on yanlış ikinci adım kodu admin uyarısı üretir, kullanılan her kurtarma kodu da.
+- **E-posta yeterince posta aldı**: hata yok. Ticket normal bir ticket'tır ve gelen kutusundaki en yeni postanın koduyla açılır.
+- **Yeniden başlatma**: oturumlar, ticket'lar ve kodlar kalır (veritabanı). Yanlış şifre sayaçları ve hash slotları sıfırlanır.
 - **Eski veri**: süresi dolmuş `email_codes` ve ikinci adım ticket'ları sonraki gönderim ve girişlerde silinir (bu modülde arka plan işi yok).
 
 ## 6. Güvenlik sınırları
@@ -164,7 +166,9 @@ Neyi kontrol eder:
 - Cookie'ler: yalnızca SHA-256 aranır. Kodlar, TOTP ve şifreler için sabit zamanlı karşılaştırma (`same_text`, `CRYPTO_memcmp`).
 - CSRF: her POST `is_json` ister (başka siteden form bu tipi ön kontrolsüz gönderemez); `change_avatar` aynı nedenle `image/` ister. Cookie'ler `SameSite`. Google akışı `state` sorgusunu state cookie'siyle karşılaştırır.
 - Hesap sızdırma: kayıt, şifre unuttum, e-posta değiştirme, alınmış ve boş adres için aynı cevabı verir. Şifre her zaman özetlenir. Olmayan hesaplar sahte bir Argon2 kontrolü yakar (`waste_password_check`).
-- Kaba kuvvet: kod başına limit (5 deneme), e-posta ve amaç başına limit (15 dakikada 5 kod), hesap başına giriş limiter'ı (adres başına 10, toplam 50, 15 dakika), ikinci adım (ticket başına 5 deneme, 15 dakikada 10 hata).
+- Kaba kuvvet: kodlar 32 karakterden seçilen 8 karakterdir (40 rastgele bit), bir ticket 5 deneme alır ve bir kod yaşarken bir e-postaya amaç başına 5 posta gider. Hesap başına yanlış şifre: bir adresten 15 dakikada 10, her yerden toplam 50 olduktan sonra her adresten 3; doğru şifreler sayılmaz, makinenin kendisi de sayılır. İkinci adım: ticket başına 5 deneme, 15 dakikada 10 yanlış kod; deneme kod karşılaştırılmadan önce alınır ve adminin kendi tarayıcılarınınki yabancılarınkinden ayrı sayılır.
+- Kayıtlar: adres başına saatte 30, IPv6 hattı başına 100.
+- Kurtarma kodları 16 karakterdir (64 rastgele bit), birinin kullanılması adminlere haber verilir.
 - Hassas adımlar şifreyi tekrar ister (`check_password`); çalınmış oturum yetmez.
 - Şifre ve e-posta değişimi diğer oturumları, bilinen tarayıcıları ve OAuth token'larını bitirir.
 - Avatar: sihirli baytlar kontrol edilir (`picture_type`), iddia edilen tip güvenilmez; indirme `nosniff` ve `Content-Security-Policy: default-src 'none'` taşır.
@@ -179,7 +183,7 @@ Neyi kontrol eder:
 
 - Argon2id: özet başına 64 MiB bellek, 3 iterasyon, 1 lane; yani her biri yaklaşık 64 MiB ve bir çekirdek. Paralel özet: `clamp(cores / 2, 1, 4)`. Panel havuzu: `max(1, slots / 2)`. Oyuncular adil paylaşır: başka bir oyun beklerken bir oyun en çok `max(1, slots / 2)` tutar. Slot bekleme: 1 saniye.
 - Her giriş bir Argon2 özeti ve birkaç sorgu tutar; kod adımı bir UPDATE ve bir DELETE tutar.
-- `room_for_code` her gönderimde temizlik DELETE'i çalıştırır (tablo küçükse ucuz).
+- `room_for_mail` her gönderimde iki temizlik DELETE'i çalıştırır (ucuz; tabloda yalnızca canlı satırlar kalır ve bir e-postanın amaç başına en çok 1000 postasız ticket'ı olur).
 - `user_json` birkaç sorgu çalıştırır (kilitli oyunlar, abonelik durumu, avatar sürümü). Girişte ve `me` içinde çalışır.
 - Avatar en çok 256 KiB; Postgres'e hex metin olarak girer (yani veritabanına giden veri yaklaşık iki kat büyür).
 - `deploy_user`, anahtar isteği başına bir SELECT (artı bir sahip yükleme) ve dakikada en çok bir UPDATE çalıştırır.
@@ -202,8 +206,8 @@ Neyi kontrol eder:
 4. **Yeni veya değişen plan**: `plans.cpp` içinde `kPlans` ve `std::array<Plan, N>` düzenle; yeni alanlar `struct Plan`'a ve tüm satırlara ile `kUnlimitedPlan`'a girer. `choosable_plan` kendiliğinden izler. Billing'in fiyata ihtiyacı olabilir (billing modülüne bak).
 5. **Yeni hesap rotası** (örneğin dil): `change_name`'i kopyala (`is_json` kontrolü, `request_user`, `text_field` ile doğrulama, `UPDATE users`), panel isterse alanı `user_json`'a ekle, `add_routes` içinde kaydet. Kolon için YENİ bir migration ekle; eskisini asla düzenleme.
 6. **Daha güçlü şifre özeti**: `crypto.cpp` içinde `kMemoryKib` / `kIterations` değiştir. Eski özetler yine doğrulanır, çünkü parametreler her özetin içinde saklıdır.
-7. **Giriş limitini değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll` veya `too_many_logins` içindeki iki `Policy` nesnesi.
+7. **Giriş limitini değiştir**: `kLoginWindow`, `kLoginsFromOne`, `kLoginsFromAll`, `kLoginsFew`; birlikte nasıl çalıştıkları `limits::Guesses` içindedir.
 8. **Normal kullanıcılar için ikinci adım**: `login` içindeki `user->is_admin || user->email.empty()` dalı `second_factor::required` sorar; `second_factor.cpp` içindeki açma rotaları `site::admin_before_second_step` kullanır, yani admin olmayanlar için açma rotaları da gerekir.
 9. **Başka resim tipi**: `picture_type` içine imza kontrolü ekle.
 
-Her zaman: var olan ve olmayan hesaplar için cevapları eşit tut; `check_code`'un karşılaştırmadan önce saymasını koru; tek kullanımlık `DELETE ... RETURNING`'i koru; ve `CHANGELOG.md` içinde Unreleased altına bir satır ekle.
+Her zaman: var olan ve olmayan hesaplar için cevapları eşit tut; karşılaştırmadan önce deneme almayı koru (kodlar, şifreler, ikinci adım); tek kullanımlık `DELETE ... RETURNING`'i koru; ve `CHANGELOG.md` içinde Unreleased altına bir satır ekle.

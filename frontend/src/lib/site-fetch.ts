@@ -6,6 +6,7 @@ import type { Legal } from "@/lib/legal";
 export type Site = {
   setup: boolean;
   local: boolean; // The request came from the machine the server runs on
+  setupToken?: boolean; // The setup asks for the code install.sh printed
   language: Language;
   public: boolean;
   landing: boolean;

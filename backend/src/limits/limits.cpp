@@ -16,6 +16,7 @@
  * Usings
  */
 using ansekai::limits::Clock;
+using ansekai::limits::Guesses;
 using ansekai::limits::Limiter;
 using ansekai::limits::Policy;
 using ansekai::limits::Rule;
@@ -286,6 +287,11 @@ bool ansekai::limits::address_allowed(const Policy &policy, std::string_view ip)
 
 namespace
 {
+    std::string counter_key(std::string_view owner, const Rule &rule, std::string_view source)
+    {
+        return std::format("{}|{}|{}|{}|{}", owner, rule.scope == Scope::SameIp ? source : "*", rule.window_seconds, rule.max_requests, rule.block_seconds);
+    }
+
     // A full shard of fresh counters lets go of those seen longest ago, a block goes last: a flood of new addresses can't wipe the count of a guesser
     template <typename Counters> void make_room(Counters &counters, Clock::time_point now)
     {
@@ -323,12 +329,17 @@ Limiter::Limiter()
     }
 }
 
+Limiter::Shard &Limiter::shard_of(const std::string &key)
+{
+    return shards_[std::hash<std::string>{}(seed_ + key) % shards_.size()];
+}
+
 /**
  * Count a request against one rule
  */
 Verdict Limiter::check_rule(const std::string &key, const Rule &rule, Clock::time_point now)
 {
-    Shard &shard = shards_[std::hash<std::string>{}(seed_ + key) % shards_.size()];
+    Shard &shard = shard_of(key);
 
     std::scoped_lock lock(shard.mutex);
 
@@ -397,10 +408,7 @@ Verdict Limiter::check(std::string_view owner, const Policy &policy, std::string
 
     for (const Rule &rule : policy.rules)
     {
-        std::string key = std::format("{}|{}|{}|{}|{}", owner, rule.scope == Scope::SameIp ? std::string_view(source) : "*", rule.window_seconds,
-                                      rule.max_requests, rule.block_seconds);
-
-        Verdict verdict = check_rule(key, rule, now);
+        Verdict verdict = check_rule(counter_key(owner, rule, source), rule, now);
 
         if (verdict.status != 0 && verdict.retry_after > worst.retry_after)
         {
@@ -409,4 +417,80 @@ Verdict Limiter::check(std::string_view owner, const Policy &policy, std::string
     }
 
     return worst;
+}
+
+/**
+ * Take a request back
+ */
+void Limiter::give_back(std::string_view owner, const Policy &policy, std::string_view ip, Clock::time_point now)
+{
+    std::string source = counted_source(ip);
+
+    for (const Rule &rule : policy.rules)
+    {
+        std::string key = counter_key(owner, rule, source);
+        Shard &shard = shard_of(key);
+        std::scoped_lock lock(shard.mutex);
+        auto counter = shard.counters.find(key);
+        auto bucket = static_cast<int64_t>(std::floor(std::chrono::duration<double>(now.time_since_epoch()).count() / rule.window_seconds));
+
+        // Counted in the bucket before this one it runs out by itself
+        if (counter != shard.counters.end() && counter->second.bucket == bucket && counter->second.current > 0)
+        {
+            counter->second.current -= 1;
+        }
+    }
+}
+
+/**
+ * Wrong passwords of accounts
+ */
+Guesses::Guesses(int window_seconds, int from_one, int from_all, int few)
+    : one_{.rules = {{Scope::SameIp, window_seconds, from_one, window_seconds}}, .allow = {}, .block = {}},
+      all_{.rules = {{Scope::AnyIp, window_seconds, from_all, 0}}, .allow = {}, .block = {}},
+      few_{.rules = {{Scope::SameIp, window_seconds, few, window_seconds}}, .allow = {}, .block = {}}
+{
+}
+
+Guesses::Try Guesses::take(std::string_view account, std::string_view ip, Clock::time_point now)
+{
+    if (auto verdict = limiter_.check(std::format("one|{}", account), one_, ip, now); verdict.status != 0)
+    {
+        return {.wait = verdict.retry_after, .few = false};
+    }
+
+    if (limiter_.check(std::format("all|{}", account), all_, ip, now).status == 0)
+    {
+        return {};
+    }
+
+    return {.wait = limiter_.check(std::format("few|{}", account), few_, ip, now).retry_after, .few = true};
+}
+
+void Guesses::give_back(std::string_view account, std::string_view ip, const Try &taken, Clock::time_point now)
+{
+    limiter_.give_back(std::format("one|{}", account), one_, ip, now);
+
+    // Only what was taken comes back: the wrong ones of strangers stay counted when the owner signs in
+    taken.few ? limiter_.give_back(std::format("few|{}", account), few_, ip, now) : limiter_.give_back(std::format("all|{}", account), all_, ip, now);
+}
+
+/**
+ * The line an address belongs to
+ */
+std::string ansekai::limits::line_of(std::string_view ip)
+{
+    auto address = parse_address(ip);
+
+    if (!address || address->family == AF_INET)
+    {
+        return std::string(ip);
+    }
+
+    char text[INET6_ADDRSTRLEN] = {};
+
+    std::fill(address->bytes.begin() + 6, address->bytes.end(), 0);
+    inet_ntop(AF_INET6, address->bytes.data(), text, sizeof(text));
+
+    return text;
 }

@@ -33,8 +33,8 @@ browser --> proxy.ts (frontend/src) --> SetupPage (page.tsx) --> SetupForm (setu
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `Ansekai/frontend/src/app/setup/page.tsx` | page shell: `metadata`, `SetupPage()` | [part-1.md, page.tsx](part-1.md#ansekaifrontendsrcappsetuppagetsx--the-page-shell-of-setup) |
-| `Ansekai/frontend/src/app/setup/setup-form.tsx` | the whole wizard: types `Access`, `Role`, `Step`; constants `flows`, `welcome`; component `SetupForm()` and its handlers `go`, `chooseAccess`, `checkAdmin`, `finish`, `verify`, `resend`, `join`, value `address` | [part-1.md, setup-form.tsx](part-1.md#ansekaifrontendsrcappsetupsetup-formtsx--the-whole-wizard-client-component) |
+| `Ansekai/frontend/src/app/setup/page.tsx` | page shell: `metadata`, `SetupPage()`, `Setup()` | [part-1.md, page.tsx](part-1.md#ansekaifrontendsrcappsetuppagetsx--the-page-shell-of-setup) |
+| `Ansekai/frontend/src/app/setup/setup-form.tsx` | the whole wizard: types `Access`, `Role`, `Step`; constants `flows`, `welcome`; component `SetupForm({ needsToken })` and its handlers `go`, `chooseAccess`, `checkAdmin`, `finish`, `verify`, `resend`, `join`, value `address` | [part-1.md, setup-form.tsx](part-1.md#ansekaifrontendsrcappsetupsetup-formtsx--the-whole-wizard-client-component) |
 | `Ansekai/frontend/src/app/setup/setup.module.css` | styles of the wizard (card, steps, progress dots, animated welcome letters, choices, address box) | [part-1.md, setup.module.css](part-1.md#ansekaifrontendsrcappsetupsetupmodulecss--styles-of-the-wizard) |
 | `Ansekai/frontend/src/app/setup/ARCHITECTURE.md` | how the parts fit, data flows, failures, security, recipes | [ARCHITECTURE.md](../../../frontend/src/app/setup/ARCHITECTURE.md) |
 
@@ -49,6 +49,7 @@ Useful anchors inside part 1: [How it works from start to finish](part-1.md#how-
 - **Ticket**: a token the backend returns when it sent an email code. The `verify` step sends it back with the code.
 - **adminPath**: the secret URL path of the admin panel, returned by the backend. Shown on the final screen.
 - **Region**: free text like "Europe", where this server lives. Typed on the `role` step, sent at the end.
+- **Setup code**: the code `install.sh` printed for a new server (`ANSEKAI_SETUP_TOKEN`). The `role` step asks for it, without it the setup doesn't finish.
 - **Network key**: what a node uses to join a main's network.
 
 ## Reading order for a newcomer

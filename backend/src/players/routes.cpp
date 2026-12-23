@@ -1,6 +1,7 @@
 #include "ansekai/players/routes.hpp"
 
 #include "ansekai/auth/accounts.hpp"
+#include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/data/routes.hpp"
@@ -55,6 +56,12 @@ constexpr std::string_view kBearer = "Bearer ";
 constexpr std::size_t kMinPasswordSize = 8;
 constexpr std::size_t kMaxPasswordSize = 128;
 constexpr std::size_t kMaxGoogleTokenSize = 4096; // ID tokens of Google are about 1 KB
+constexpr int kGoogleAgainSeconds = 120; // A client that lost the answer may send its Google token again this long
+constexpr int kGuessWindow = 15 * 60;    // Wrong passwords of one player from one address, from everywhere, and what an address has after that
+constexpr int kGuessesFromOne = 10;
+constexpr int kGuessesFromAll = 50;
+constexpr int kGuessesFew = 3;
+constexpr ansekai::limits::Rule kGuessesOfAddress{ansekai::limits::Scope::SameIp, kGuessWindow, 50, 0}; // Wrong passwords of one address in a game, whoever they are of
 constexpr ansekai::limits::Rule kEmailChecks{ansekai::limits::Scope::SameIp, 3600, 100, 0}; // Answers about an email an address gets in an hour
 
 namespace
@@ -224,8 +231,19 @@ namespace
         return signed_in(*player, 201);
     }
 
-    Response login(const GameAccess &access, const json &body)
+    Response wait_for(int seconds)
     {
+        return {.status = 429, .body = json{{"error", "rate_limited"}, {"retryAfter", seconds}}.dump(), .headers = {{"Retry-After", std::to_string(seconds)}}};
+    }
+
+    // Every game counts wrong passwords, with limits of its own developer or without: guessing gets slow, and a flood of guesses leaves the password hash
+    // free for those who sign in. Only wrong ones count, many players behind one address sign in at once
+    Response login(const GameAccess &access, const json &body, std::string_view ip)
+    {
+        static ansekai::limits::Guesses guesses(kGuessWindow, kGuessesFromOne, kGuessesFromAll, kGuessesFew);
+        static ansekai::limits::Limiter addresses;
+        static const ansekai::limits::Policy of_address{.rules = {kGuessesOfAddress}, .allow = {}, .block = {}};
+
         if (!access.email_password)
         {
             return error_response(403, "method_disabled");
@@ -240,6 +258,20 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
+        std::string account = access.game_id + "|" + email;
+
+        if (auto verdict = addresses.check(access.game_id, of_address, ip); verdict.status != 0)
+        {
+            return wait_for(verdict.retry_after);
+        }
+
+        auto taken = guesses.take(account, ip);
+
+        if (taken.wait > 0)
+        {
+            return wait_for(taken.wait);
+        }
+
         auto player = ansekai::players::verify_player(ansekai::db::thread_connection(), access.game_id, email, password);
 
         if (!player)
@@ -247,6 +279,8 @@ namespace
             return error_response(401, "invalid_credentials");
         }
 
+        guesses.give_back(account, ip, taken);
+        addresses.give_back(access.game_id, of_address, ip);
         ansekai::plugins::fire(access.game_id, "player.signed_in", player->id);
 
         return signed_in(*player, 200);
@@ -264,12 +298,23 @@ namespace
 
         auto account = ansekai::players::verify_google_token(token, access.google_clients);
 
-        if (account)
+        if (!account)
         {
-            account->email = ansekai::auth::normalize_email(account->email);
+            return std::nullopt;
         }
 
-        return account;
+        account->email = ansekai::auth::normalize_email(account->email);
+
+        // A token signs in once: Google gives a new one at every sign in, and one that leaked from a log or a device stays good for an hour
+        auto &database = ansekai::db::thread_connection();
+
+        database.query("DELETE FROM google_tokens_used WHERE expires_at < now()");
+
+        auto used = database.query("INSERT INTO google_tokens_used AS t (token_hash, expires_at) VALUES ($1, to_timestamp($2)) ON CONFLICT (token_hash) DO UPDATE SET expires_at = t.expires_at "
+                                   "RETURNING t.used_at > now() - $3 * interval '1 second'",
+                                   {ansekai::auth::sha256_hex(access.game_id + ":" + token), std::to_string(account->expires), std::to_string(kGoogleAgainSeconds)});
+
+        return *used.front()[0] == "t" ? account : std::nullopt;
     }
 
     // The client signs in to Google with the SDK of its platform and sends the ID token it got
@@ -758,7 +803,10 @@ void ansekai::players::add_routes(Router &router, const Config &config, SessionT
     {
         return http_call(request, [&request](const GameAccess &access, const json &body) { return register_player(access, body, request.peer); });
     });
-    add("POST", "/api/players/login", [](const Request &request) { return http_call(request, login); });
+    add("POST", "/api/players/login", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return login(access, body, request.peer); });
+    });
     add("POST", "/api/players/guest", [](const Request &request) { return http_call(request, guest); });
     add("POST", "/api/players/google", [](const Request &request) { return http_call(request, google); });
     add("POST", "/api/players/upgrade", [](const Request &request)
@@ -917,7 +965,7 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
 
         if (method == "auth.login")
         {
-            return reply(login(*access, values));
+            return reply(login(*access, values, ip));
         }
 
         if (method == "auth.guest")

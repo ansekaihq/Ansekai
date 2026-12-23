@@ -26,10 +26,12 @@ type Step = (typeof flows)[Role][number];
 
 const welcome = "Welcome";
 
-export function SetupForm() {
+// needsToken: install.sh gave this server a setup code, whoever installed it shows it once
+export function SetupForm({ needsToken }: { needsToken: boolean }) {
   const [step, setStep] = useState<Step>("welcome");
   const [language, setLanguage] = useState<Language>("en");
   const [role, setRole] = useState<Role>("main");
+  const [token, setToken] = useState("");
   const [networkKey, setNetworkKey] = useState("");
   const [seed, setSeed] = useState("");
   const [name, setName] = useState("");
@@ -88,7 +90,7 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, email, language, public: access === "public", landing, unlimited, region }),
+        body: JSON.stringify({ token: token.trim(), username, password, email, language, public: access === "public", landing, unlimited, region }),
       });
       const body = (await response.json().catch(() => null)) as { user?: { adminPath?: string }; code?: { ticket: string }; error?: string } | null;
 
@@ -108,7 +110,7 @@ export function SetupForm() {
           setStep("admin");
         }
 
-        if (body?.error === "invalid_region") {
+        if (body?.error === "invalid_region" || body?.error === "wrong_setup_token") {
           setStep("role");
         }
 
@@ -131,7 +133,7 @@ export function SetupForm() {
       const response = await fetch("/api/account/email/code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticket, code: code.replace(/\D/g, "") }),
+        body: JSON.stringify({ ticket, code }),
       });
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
 
@@ -177,7 +179,7 @@ export function SetupForm() {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "node", key: networkKey.trim(), seed, name, language, region }),
+        body: JSON.stringify({ token: token.trim(), role: "node", key: networkKey.trim(), seed, name, language, region }),
       });
       const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; error?: string } | null;
 
@@ -185,6 +187,10 @@ export function SetupForm() {
         setMembers(body.members);
         go("done");
       } else {
+        if (body?.error === "wrong_setup_token") {
+          setStep("role");
+        }
+
         setError((body?.error && words.errors[body.error]) || words.failed);
       }
     } catch {
@@ -274,6 +280,14 @@ export function SetupForm() {
                 <input type="text" name="region" autoComplete="off" required maxLength={40} placeholder="Europe" value={region} onChange={(event) => setRegion(event.target.value)} />
                 <small className={styles.hint}>{words.regionHint}</small>
               </label>
+
+              {needsToken && (
+                <label className={login.field}>
+                  <span>{words.setupToken}</span>
+                  <input className={styles.mono} type="text" name="token" autoComplete="off" spellCheck={false} required value={token} onChange={(event) => setToken(event.target.value)} />
+                  <small className={styles.hint}>{words.setupTokenHint}</small>
+                </label>
+              )}
 
               <p key={error} className={login.error} role="alert">
                 {error}
@@ -439,12 +453,13 @@ export function SetupForm() {
                 <input
                   type="text"
                   name="code"
-                  inputMode="numeric"
                   autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   autoFocus
                   required
-                  pattern="[0-9 ]{6,7}"
-                  maxLength={7}
+                  pattern="[0-9A-Za-z \-]{8,10}"
+                  maxLength={10}
                   value={code}
                   onChange={(event) => setCode(event.target.value)}
                 />

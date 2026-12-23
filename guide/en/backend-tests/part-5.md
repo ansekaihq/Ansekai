@@ -159,7 +159,7 @@ Imports only `harness`. Called from `__main__.py` in the order shown there. Test
 Local helper, not a test. Makes a 6-digit authenticator code: base32-decode the secret, HMAC-SHA1 of the 30-second time step, dynamic truncation, modulo 1,000,000. Used by the second factor tests so the test can act as the authenticator app.
 
 #### `test_second_factor(admin, path)`
-Proves the admin's second step (TOTP plus recovery codes). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header. Checks: off at first (`enabled False, recoveryLeft 0`); the route is 404 without the admin header; `/start` needs the password (`password_required`), a wrong one gives `wrong_password`; a right one returns a 32-char secret and an `otpauth://totp/` link; a wrong first code at `/confirm` gives 401 and changes nothing; a right code turns it on, returns 10 recovery codes, leaves `users.totp_secret` of `root` locked in the database (starts with `enc1:`), keeps this session and closes every other admin session (`/api/auth/me` 401); a second `/start` gives 409. After that, password login returns a `secondFactor.ticket` and no session cookie. The same TOTP code cannot be used twice (401), a recovery code (any case) finishes the sign in, a used ticket is gone (410), a recovery code works once, a ticket allows five tries then 410, recovery count drops to 9, `/recovery` makes a fresh set (old ones stop working), `/disable` needs a code (wrong gives 401; a recovery code works) and then password-only login works again so later tests are not affected.
+Proves the admin's second step (TOTP plus recovery codes). Inner `admin_call(route, body)` calls `/api/admin/second-factor<route>` with the `X-Ansekai-Admin: <path>` header. Checks: off at first (`enabled False, recoveryLeft 0`); the route is 404 without the admin header; `/start` needs the password (`password_required`), a wrong one gives `wrong_password`; a right one returns a 32-char secret and an `otpauth://totp/` link; a wrong first code at `/confirm` gives 401 and changes nothing; a right code turns it on, returns 10 recovery codes, leaves `users.totp_secret` of `root` locked in the database (starts with `enc1:`), keeps this session and closes every other admin session (`/api/auth/me` 401); a second `/start` gives 409. After that, password login returns a `secondFactor.ticket` and no session cookie. The same TOTP code cannot be used twice (401), a recovery code (16 letters in four groups, any case) finishes the sign in, a used ticket is gone (410), a recovery code works once, a ticket allows five tries then 410, recovery count drops to 9, `/recovery` makes a fresh set (old ones stop working). Twenty wrong codes at once on four tickets get ten 401 and ten 429; after that even a right code of a browser without the device cookie is 429, while the browser that signed in before gets in with it. `/disable` needs a code (wrong gives 401; a recovery code works) and then password-only login works again so later tests are not affected.
 
 #### `test_secrets_locked()`
 Proves that the database holds the secrets of the network only locked. For each of the columns `network_secret`, `gossip_key`, `ticket_private` and `member_private` of `site_settings` it reads the value with `sql_count` and checks that it starts with `enc1:` and is longer than 40 letters. Then every non-empty `secret` of `network_members` (the secrets the main keeps for its nodes) must start with `enc1:`. The rest is proved by the other suites: the server still reads the locked values (a node can join with the key, a ticket still checks). Listed in `__main__.py` as `Step(security, security.test_secrets_locked)`. The runner gives the server `ANSEKAI_SECRET_KEY_FILE` (a file in the temp folder) so there is a key.
@@ -183,7 +183,10 @@ Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class recor
 The panel names its visitor with `X-Ansekai-Client`. From one address, about thirty sign-in tries a minute are allowed (the 31st is 429; the first 25 are not); then `Retry-After` is above 60. Another address, and the panel without a client header, are not limited. `/api/site` has its own limit and 3500 requests from one visitor must all be 200 (the frontend asks it before every page).
 
 #### `test_account_limits()`
-Ten wrong passwords from one address for one account are 401, the eleventh is 429 with `too_many_logins` and `Retry-After` over 600. Another account from the same address goes on. Fifty tries from many addresses on one account also lead to 429 (a non-existing account counts the same, so nothing leaks).
+Ten wrong passwords from one address for one account are 401, the eleventh is 429 with `too_many_logins` and `Retry-After` over 600. Another account from the same address goes on. After fifty wrong ones from everywhere on one account, an address that never tried has three (a non-existing account counts the same, so nothing leaks). This machine counts too: the eleventh wrong one of the panel itself is 429. Fifteen right passwords in a row from one address are all 202, they don't count.
+
+#### `test_player_guesses()`
+A game without limits of its own counts the wrong passwords of its players. Fifteen right ones from one address are all 200. Ten wrong ones of one player from one address are 401, the eleventh is 429 `rate_limited` with `Retry-After` over 600, and the player signs in from another address. From one address, fifty wrong passwords of fifty players are 401 and the next is 429, others go on. Inner `login(body, address)` signs a player in from an address.
 
 #### `test_foreign_origin()`
 A cookie request carrying `Origin: https://sg-1.public.test` or `Origin: null` to `/api/account/name` gives 403. The panel's own `PUBLIC` origin and a request without Origin give 200. Without a session another origin does not matter (login still 401). Why: SameSite cookies are sent from other pages on the same domain.
@@ -204,7 +207,7 @@ A head of 20 KB on `/mcp` gets 431. A head near its limit (15000 filler) followe
 Six reset requests for one address are 202 each; the owner still gets a `sign_in_code` on login (202) and can sign in. Reset codes have their own count.
 
 #### `test_known_device()`
-A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses, a browser without the cookie gets 429, the one with the cookie gets 202 (code step). The cookie does not open the password (a wrong password is still 401/429). The cookie belongs to one account: another account locked the same way is still 429 with this cookie. A password reset ends the devices, so the old cookie waits like a stranger.
+A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses, the owner still gets in from an address of its own (202, code step), a new address of the stranger has three tries, and the browser with the cookie has all of its own (202). The cookie does not open the password (a wrong password is still 401/429). The cookie belongs to one account: on another account that got fifty wrong ones it has three tries like any stranger. A password reset ends the devices, so the old cookie counts like a stranger.
 
 ## Settings, constants and limits
 
@@ -230,7 +233,9 @@ All of these are checked by the tests, not defined here. If the server changes t
 | Second factor tries per ticket | 5 | then 410 |
 | Sign-ins per minute per address | about 30 | then 429, `Retry-After` over 60 |
 | Wrong logins per account per address | 10 | 11th is 429, `Retry-After` over 600 |
-| Wrong logins per account in total | 50 | stranger lock |
+| Wrong logins per account in total | 50 | then 3 from each address |
+| Wrong logins of players | 10 per player and address, 50 per game and address | then 429 `rate_limited` |
+| Wrong second-step codes | 10 per 15 minutes | strangers and the browsers of the admin apart |
 | Header size | under 20 KB | 20 KB gives 431 |
 | `/api/site` | 3500 requests must pass | never counted as a limit |
 | Reset code tries | 5 | at most five 401 |

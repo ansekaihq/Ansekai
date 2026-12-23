@@ -107,6 +107,7 @@ The **e2e** test creates and drops a database named `ansekai_test`, starts the r
 python3 backend/tests/e2e backend/build/ansekai            # everything
 python3 backend/tests/e2e backend/build/ansekai rooms      # one suite by name
 E2E_ONLY=test_x python3 backend/tests/e2e backend/build/ansekai   # one test
+E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # a second run beside another one, with ports and databases of its own
 ```
 
 `fuzz` and `soak` run only when you name them. WebTransport tests need the Python library `aioquic` and are skipped without it. The native SDK is played when `SDKs/native/build/ansekai_smoke` is built.
@@ -194,6 +195,7 @@ It copies the code over SSH and runs `install.sh`. It needs Debian 13 or Ubuntu 
 | Symptom | Likely reason (from the docs) |
 | --- | --- |
 | The setup page does not open | `ANSEKAI_FRONTEND_SECRET` is empty or different in the two places, or you started `next dev` directly |
+| The setup refuses with "That setup code isn't the one of this server" | `ANSEKAI_SETUP_TOKEN` is set: `install.sh` printed the code, it is in `/etc/ansekai/ansekai.env` |
 | The admin side only says "Set up your second step first" | The admin has no authenticator app yet: set it up on that page, or for a local server set `ANSEKAI_ADMIN_SECOND_STEP=false` in `backend/.env` |
 | `no secret key in ...` in the server log | The key file is missing and the folder does not allow making it: set `ANSEKAI_SECRET_KEY_FILE` to a file you own. Locked secrets of a database copied from another server stay empty until you use the key file of that server |
 | Everything answers 404 on a node | By design: a node has no pages, only the game API |

@@ -27,7 +27,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
 
 - **Unit tests** are plain `main()` programs. They link with `ansekai_core` (see `ansekai_add_test` in `CMakeLists.txt`) and use `ANSEKAI_CHECK`, a macro that prints `file:line: check failed: <text>` and calls `std::abort()` (the same macro is written again at the top of `billing_test.cpp`; each file has its own copy). Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestscmakeliststxt--registers-the-unit-tests-and-the-e2e-test-with-ctest).
 - **The e2e runner** owns the whole life of a run: it picks steps, prepares databases, starts fakes and the server, runs the steps, and cleans up. Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2e__main__py--the-e2e-runner-plan-name-picking-environment-server-start-and-stop).
-- **`harness.py`** is the toolbox. Every suite does `from harness import *`. It defines the ports (`PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), the HTTP caller `call`, `check`, the account helpers (`new_account`, `give_plan`, `create_game`, `game_detail`), the SQL helpers (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) and the node starters (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Reading: [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--shared-base-for-every-e2e-file).
+- **`harness.py`** is the toolbox. Every suite does `from harness import *`. It defines the ports, a hundred per slot (`E2E_SLOT`, 0 by default; the numbers are those of slot 0: `PORT` 4100 main HTTP, `GOOGLE_PORT` 4101, `TLS_PORT` 4102, `TCP_PORT` 4103, `UDP_PORT` 4104, `GOSSIP_PORT` 4105, `SMTP_PORT` 4106, `PEER_PORT` 4107, `PADDLE_PORT` 4108, `DATABASE_PROXY_PORT` 4117, `SCYLLA_PROXY_PORT` 4118), the HTTP caller `call`, `check`, the account helpers (`new_account`, `give_plan`, `create_game`, `game_detail`), the SQL helpers (`sql`, `main_sql`, `node_sql`, `cql`, `scylla_rows`) and the node starters (`start_node`, `stop_node`, `start_node_again`, `forget_member`). Reading: [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2eharnesspy--shared-base-for-every-e2e-file).
 - **`clients.py`** holds the test clients. They are tools, not tests. Reading: [part 1](../../guide/en/backend-tests/part-1.md#ansekaibackendtestse2eclientspy--test-clients-sealed-tcp-and-udp-links-websocket-client-ml-kem-helper-limit-helpers).
 - **Suites** are the files with `test_*` functions. Their order and dependencies are in `PLAN`.
 - **Node scripts** (`*.mjs`) are started by a suite as child processes (for example `sdk_room.mjs` by `rooms.py`, `sdk_sync.mjs` by `sync.py`, `sdk_files.mjs` by `storage.py`, `load_room.mjs` by `load.py`, `kumi.mjs` by `kumi.py`). The Python test checks what they print or their exit code.
@@ -44,7 +44,7 @@ python3 tests/e2e <ansekai binary> [names...]
 pick(names)         names: a suite ("rooms"), a test ("test_webtransport" or "webtransport"); no names = all steps that are not named=True;
    |                the steps that provide what the wanted steps "need" are added first (needs "admin" -> website.test_setup)
    v
-main(): dropdb/createdb (PostgreSQL), drop ScyllaDB keyspace ansekai_test
+main(): dropdb/createdb (PostgreSQL), drop ScyllaDB keyspace ansekai_test (names end in _1, _2 ... for E2E_SLOT)
    |    start threads: FakeGoogle, FakePaddle, alerts Receiver, operations fake, FakeSmtp
    |    FaultProxy 4117 -> PostgreSQL 5432, FaultProxy 4118 -> ScyllaDB
    |    build environment (DATABASE_URL through the proxy, ports, secrets, temp dirs, self-made TLS certificate)
@@ -100,7 +100,7 @@ libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus and findings | `corpus/...` folders and `findings/` (CI) | corpus grows night by night in CI cache |
 | Python `__pycache__` | `e2e/__pycache__` | build artefact, not source |
 
-Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (a time a server must keep grows by it, 3 under the sanitizers), `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
+Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a number for each of several runs side by side, with ports, databases, keyspace and key file of its own), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (a time a server must keep grows by it, 3 under the sanitizers), `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
 
 ## 4. Threads and locks
 
@@ -109,7 +109,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E
 - **`FaultProxy`** has one accept thread and one `pump` thread per connection pair, all under a `lock` that guards `mode` and `connections`. `set("down")` closes both sides of every pair under that lock.
 - **Child processes**: the main server, nodes (`start_node`), Node.js scripts, `psql`, `openssl`, `docker exec`. Nodes are tracked in `nodes` so `stop_nodes` can end them in `finally`.
 - **Unit tests with threads**: `realtime_test::test_hub_threads` (four threads, 2000 rounds each, on the `Hub`), `thread_pool_test` (`lanes_take_turns`, `lane_limit` use `std::promise`/`std::future` gates), `limits_test::a_flood_keeps_blocks` (a large flood on the `Limiter`). These are what ThreadSanitizer and AddressSanitizer watch.
-- **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver and libuv (`tsan.supp`). `backend-ci.sh` sets `E2E_SLOWER=3` for them.
+- **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver, libuv and libcrypto, whose tables OpenSSL 3 reads without a lock (`tsan.supp`). `backend-ci.sh` sets `E2E_SLOWER=3` for them.
 
 ## 5. How it fails and recovers
 
@@ -163,7 +163,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 **Add a suppression.** Only for third-party code, with a comment saying why: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` etc.). The one exception is `ubsan-no-descriptors.supp`, only for the server of `test_file_limit`: with every descriptor in use UBSan can't check a type and reports every one as wrong.
 
-**Change a port or a constant.** Ports live in `harness.py`; the runner and `start_node` read them. Change them in one place and grep the other suites for literal numbers (some tests name ports in the 4100 to 4223 range, for example `latency.py` uses `tc netem` on the ports of nodes).
+**Change a port or a constant.** Ports live in `harness.py`; the runner and `start_node` read them. Change them in one place and grep the other suites for literal numbers (for example `latency.py` uses `tc netem` on the ports of nodes). A port of a suite is written as `PORT + n`, so that `E2E_SLOT` moves it too.
 
 ## 10. Open points
 
@@ -419,13 +419,14 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_protocol_limits`: Uses `aioquic` (and imports `asyncio`, `ssl` inside). Local `Client` class records a `ConnectionTerminated`.
 - `test_site_limits`: The panel names its visitor with `X-Ansekai-Client`. From one address, about thirty sign-in tries a minute are allowed (the 31st is 429; the first 25 are not); then `Retry-After` is above 60.
 - `test_account_limits`: Ten wrong passwords from one address for one account are 401, the eleventh is 429 with `too_many_logins` and `Retry-After` over 600.
+- `test_player_guesses`: A game without limits of its own counts the wrong passwords of its players: ten for one player and fifty for the game from one address, right ones are free.
 - `test_foreign_origin`: A cookie request carrying `Origin: https://sg-1.public.test` or `Origin: null` to `/api/account/name` gives 403.
 - `test_slow_clients`: A silent socket and a half-written request to `PORT` are closed by the server (checked with a 50 s timeout); a normal request still works.
 - `test_slow_body`: A head of 20 KB on `/mcp` gets 431. A head near its limit (15000 filler) followed by a 600,000 byte body sent 20 bytes at a time still arrives whole and gets a 4xx answer that is not 431 (the plugins save route).
 - `test_unread_answers`: 3000 pipelined `GET /api/site` requests are sent with no answer read. Other clients must still get `/api/hello` 200, and the flooding connection must be closed by the server within 6 s (when its unread answers pass the per-connection limit).
 - `test_code_race`: 40 wrong reset codes of one ticket are sent at the same moment (a `threading.Barrier`).
 - `test_reset_spam`: Six reset requests for one address are 202 each; the owner still gets a `sign_in_code` on login (202) and can sign in.
-- `test_known_device`: A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses, a browser without the cookie gets 429, the one with the cookie gets 202 (code step).
+- `test_known_device`: A sign in sets an `ansekai_device` cookie with `HttpOnly`. After fifty wrong passwords from five addresses a new address has three tries, the owner still gets in from its own, and the browser with the cookie has all of its tries.
 
 [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2esecuritypy--second-factor-rate-limits-and-slow-client-defences)
 
@@ -554,6 +555,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `the_window_slides`: Policy: 10 s window, max 4. Four requests at 109.0 pass.
 - `lists_win_over_rules`: With an allow list `10.0.0.0/8`, an address inside passes and one outside gets 403 with code `ip_blocked`.
 - `a_flood_keeps_blocks`: The big memory-safety test. The limiter keeps tables of IPs; millions of new addresses would fill memory, so it throws old entries away, oldest-unseen first.
+- `guesses_count_the_wrong_ones`: `Guesses` counts only wrong tries: ten from one address, then three from each once the account got fifty, and what the owner gives back doesn't free the tries of strangers.
+- `lines_are_wide`: `line_of` joins the addresses of one /48.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules)
 

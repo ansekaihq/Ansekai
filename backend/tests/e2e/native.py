@@ -14,6 +14,8 @@ from harness import *  # noqa: F401,F403
 # Built with: cmake -S SDKs/native -B SDKs/native/build -G Ninja && ninja -C SDKs/native/build
 BUILT = os.environ.get("ANSEKAI_E2E_NATIVE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SDKs/native/build"))
 
+PICKED_PORT = str(PORT + 60)  # An openssl s_server that shows which groups a client asks for
+
 
 def program(name):
     path = os.path.join(BUILT, f"ansekai_{name}")
@@ -281,12 +283,12 @@ def test_native_tls():
 
     # Servers of openssl that take only some groups or only an old version, the second connection is the one TLS 1.2 opens again
     for options, expected in ((["-tls1_3", "-groups", "X25519MLKEM768"], "X25519MLKEM768"), (["-tls1_3", "-groups", "X25519"], "x25519"), (["-tls1_2"], "TLS 1.2")):
-        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", PICKED_PORT, "-cert", certificate, "-key", key, *options],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         try:
             time.sleep(0.6)
-            got = group("tls", "localhost", "4611", certificate)
+            got = group("tls", "localhost", PICKED_PORT, certificate)
             check(got == expected, f"a server with {' '.join(options)} agrees on {expected}, got {got}")
         finally:
             server.kill()
@@ -306,16 +308,16 @@ def test_native_tls():
     outside = None if not outside or outside.startswith("127.") else outside
 
     for options, expected in ((["-tls1_3"], "X25519MLKEM768"), (["-tls1_2"], "TLS 1.2")):
-        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "6", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "6", "-accept", PICKED_PORT, "-cert", certificate, "-key", key, *options],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         try:
             time.sleep(0.6)
-            got = group("tls", "127.0.0.1", "4611", "insecure")
+            got = group("tls", "127.0.0.1", PICKED_PORT, "insecure")
             check(got == expected, f"insecure takes a server on this machine with {' '.join(options)}, got {got}")
 
             if outside:
-                got = group("tls", outside, "4611", "insecure")
+                got = group("tls", outside, PICKED_PORT, "insecure")
                 check(got.startswith("FAILED certificate_error"), f"insecure doesn't reach {outside} with {' '.join(options)}, got {got}")
         finally:
             server.kill()
@@ -323,12 +325,12 @@ def test_native_tls():
 
     # A second connection comes back with the ticket of the first, without the certificate and still with the hybrid, a server without tickets gets a whole handshake
     for options, expected in ((["-tls1_3", "-groups", "X25519MLKEM768"], "X25519MLKEM768 resumed"), (["-tls1_3", "-groups", "X25519MLKEM768", "-num_tickets", "0"], "X25519MLKEM768 full")):
-        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", "4611", "-cert", certificate, "-key", key, *options],
+        server = subprocess.Popen(["openssl", "s_server", "-quiet", "-naccept", "2", "-accept", PICKED_PORT, "-cert", certificate, "-key", key, *options],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         try:
             time.sleep(0.6)
-            got = group("tls", "localhost", "4611", certificate, "twice")
+            got = group("tls", "localhost", PICKED_PORT, certificate, "twice")
             check(got == expected, f"a server with {' '.join(options)} gives {expected}, got {got}")
         finally:
             server.kill()

@@ -27,8 +27,8 @@ Tests: `backend/tests/rooms_test.cpp` (round trips and broken input) and `backen
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `backend/include/ansekai/wire/wire.hpp` | `Tag`, `kMaxDepth`, `Writer`, `Reader`, `to_json` declaration | [part-1.md](part-1.md#backendincludeansekaiwirewirehpp--the-public-interface) |
-| `backend/src/wire/wire.cpp` | limits `kMaxWhole`, `kMaxCount`; helpers `zigzag`, `unzigzag`, `utf8`; all `Writer` and `Reader` methods; `to_json` | [part-1.md](part-1.md#backendsrcwirewirecpp--the-implementation) |
+| `backend/include/ansekai/wire/wire.hpp` | `Tag`, `kMaxDepth`, `Writer`, `Reader`, `to_json` and `utf8` declarations | [part-1.md](part-1.md#backendincludeansekaiwirewirehpp--the-public-interface) |
+| `backend/src/wire/wire.cpp` | limits `kMaxWhole`, `kMaxCount`; helpers `zigzag`, `unzigzag`; all `Writer` and `Reader` methods; `to_json`, `utf8` | [part-1.md](part-1.md#backendsrcwirewirecpp--the-implementation) |
 
 Useful anchors inside [part-1.md](part-1.md): [what this part is](part-1.md#what-this-part-is), [how it works](part-1.md#how-it-works-from-start-to-finish), [limits table](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it).
 

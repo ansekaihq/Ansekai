@@ -60,7 +60,7 @@ SIGTERM -> signal thread
 
 ## Thread'ler ve kilitler
 
-`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail, alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
+`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (kendi dört göndericisini başlatır), alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
 
 ## Hata ve toparlanma
 
@@ -75,6 +75,7 @@ SIGTERM -> signal thread
 ## Güvenlik sınırları
 
 - `ANSEKAI_FRONTEND_SECRET` boşsa: uyarı yazılır; hiçbir istek "bu makine" sayılmaz, bu yüzden kurulum açılamaz.
+- `ANSEKAI_SETUP_TOKEN` ayarlıysa: kurulum onu sorar, makinenin üstünde olmak yetmez.
 - `router().set_gate(site::gate)` route'lardan önce çalışır: kurulumdan önce yalnız bu makineye cevap verilir.
 - `set_forward` önce `auth::refuse_held` çağırır, böylece askıya alınmış hesap bir oyunun home'una iletilmez.
 - Bağımlılık indirmeleri SHA256 ile doğrulanır. Gerçek bir game id asla `"room:"` ile başlamamalı, çünkü bu ön ek room'lara yönlendirir.

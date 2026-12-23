@@ -60,7 +60,7 @@ SIGTERM -> signal thread
 
 ## Threads and locks
 
-`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail, alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
+`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (it starts four senders of its own), alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
 
 ## Failure and recovery
 
@@ -75,6 +75,7 @@ SIGTERM -> signal thread
 ## Security boundaries
 
 - `ANSEKAI_FRONTEND_SECRET` empty: warning printed; no request counts as "this machine", so setup cannot open.
+- `ANSEKAI_SETUP_TOKEN` set: the setup asks for it, being on the machine isn't enough.
 - `router().set_gate(site::gate)` runs before routes: before setup only this machine is answered.
 - `set_forward` calls `auth::refuse_held` first, so a held account is not forwarded to a game's home.
 - Dependency downloads are verified by SHA256. A real game id must never start with `"room:"`, since that prefix routes to rooms.

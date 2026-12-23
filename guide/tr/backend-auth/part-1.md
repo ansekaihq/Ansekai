@@ -69,7 +69,7 @@ Kod bekleyen şey: `email`, `user_id` (kayıt için boştur, çünkü hesap hen�
 `check` (varsayılan `Gone`) ve `ticket` (yalnızca `Done` iken doldurulur).
 
 #### Bildirimler
-`send_code`, `send_taken`, `check_code`, `fake_ticket`: bkz. `codes.cpp`.
+`send_code`, `send_taken`, `check_code`, `fake_ticket`: bkz. `codes.cpp`. `send_code` ve `send_taken` her zaman bir ticket döndürür, posta gitmediğinde de.
 
 ### `include/ansekai/auth/crypto.hpp` — kriptografi API'si
 
@@ -100,7 +100,7 @@ Ayrıca `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone_unlim
 
 ### `include/ansekai/auth/routes.hpp` — oturum route'ları API'si (gerçekleme 2. bölümde)
 
-Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir sitenin formu tarayıcı ön kontrolü olmadan bu türü gönderemez, bu bir CSRF savunmasıdır); `request_user(request)` (oturum cookie'sinin kullanıcısı; sorgu çalıştırır, bu yüzden Blocking route gerekir); `refuse_held(request)` (askıya alınmış (suspended) bir hesap bakabilir ama değiştiremez; boş sonuç devam et demektir); `signed_in(config, user, status)` (kullanıcıyla yanıt verir ve cookie'de oturum başlatır); `check_password(request, user_id, typed)` (bir hesabın giriş şeklini değiştiren adım parolayı yeniden ister; boş sonuç doğru ya da hesabın parolası yok demektir; tahminler girişler gibi sayılır); `add_routes(router, config)` (`/api/auth` route'larını ekler; config router'dan uzun yaşamalıdır). `deploy_keys.cpp` (`request_user`, `is_json`) ve diğerleri tarafından kullanılır. (belirsiz: tam davranışlar, kod `routes.cpp` içinde, bölüm 2.)
+Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir sitenin formu tarayıcı ön kontrolü olmadan bu türü gönderemez, bu bir CSRF savunmasıdır); `request_user(request)` (oturum cookie'sinin kullanıcısı; sorgu çalıştırır, bu yüzden Blocking route gerekir); `refuse_held(request)` (askıya alınmış (suspended) bir hesap bakabilir ama değiştiremez; boş sonuç devam et demektir); `signed_in(config, user, status)` (kullanıcıyla yanıt verir ve cookie'de oturum başlatır); `check_password(request, user_id, typed)` (bir hesabın giriş şeklini değiştiren adım parolayı yeniden ister; boş sonuç doğru ya da hesabın parolası yok demektir; tahminler girişler gibi sayılır); `known_device(request, name)` (bu tarayıcı hesaba daha önce giriş yapmış mı; hesap e-postasıyla, adminin adıyla ya da kimliğiyle sorulur; cookie'yi yalnızca `/api/auth` altındaki yollar alır); `add_routes(router, config)` (`/api/auth` route'larını ekler; config router'dan uzun yaşamalıdır). `deploy_keys.cpp` (`request_user`, `is_json`) ve diğerleri tarafından kullanılır. (belirsiz: tam davranışlar, kod `routes.cpp` içinde, bölüm 2.)
 
 ### `include/ansekai/auth/second_factor.hpp` — yönetici ikinci adım API'si (gerçekleme 2. bölümde)
 
@@ -151,34 +151,34 @@ Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 
 
 ### `src/auth/codes.cpp` — tek kullanımlık e-posta kodları
 
-Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `expires_at`, `attempts`, `created_at`.
+Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (bu satır posta gönderdi mi), `expires_at`, `attempts`, `created_at`.
 
 #### Sabitler
-`kTicketSize = 32` bayt; `kLifeMinutes = 10`; `kMaxTries = 5` (ticket ölmeden önce yanlış kod sayısı); `kMaxCodes = 5` (bir pencerede bir e-posta için bir amacın kod sayısı); `kWindowMinutes = 15`.
+`kTicketSize = 32` bayt; `kLifeMinutes = 10`; `kMaxTries = 5` (ticket ölmeden önce yanlış kod sayısı); `kMaxCodes = 5` (bir kod yaşarken bir e-postaya aynı amaçtan giden posta sayısı); `kMaxTickets = 1000` (bir e-postanın bir amaç için aynı anda sahip olabileceği postasız ticket sayısı); `kLetters` (birbirine benzeyenler olmadan 32 büyük harf ve rakam: `0`, `1`, `I`, `O` yok); `kCodeLetters = 8`.
 
 #### `new_code()` (özel)
-Altı hane: 4 rastgele baytı 32 bitlik sayı olarak alır ve `% 1000000` yapar, başı sıfırla doldurulur. Sapma (bias) çok küçüktür.
+Sekiz karakter: 5 rastgele bayt (40 bit) alır ve her 5 bit için `kLetters` içinden bir karakter seçer; yani her kodun gelme ihtimali aynıdır.
 
-#### `code_hash(ticket, code)` (özel)
-`sha256(ticket + ":" + code)`. Kodu ticket'ına bağlar; aynı altı hane başka bir ticket'ta farklı özetlenir.
+#### `code_hash(purpose, email, code)` (özel)
+`sha256(purpose + ":" + email + ":" + code)`. Kodu e-postasına ve amacına bağlar; aynı harfler başka bir e-posta ya da başka bir adım için farklı özetlenir.
 
-#### `digits_of(code)` (özel)
-Yalnızca `0-9` karakterlerini tutar, böylece `"123 456"` çalışır.
+#### `letters_of(code)` (özel)
+Harfleri büyütür ve yalnızca `kLetters` içindekileri tutar; böylece `"K7QM 4TXP"`, küçük harf ve araya konan boşluk ya da tire çalışır.
 
-#### `room_for_code(database, purpose, email)` (özel)
-Önce bir günden eski satırları siler (her çağrıda temizlik), sonra bu e-posta ve amaç için son 15 dakikadaki satırları sayar. 5'ten azsa true. Her amaç ayrı sayılır; böylece adresiniz için sıfırlama isteyen bir saldırgan giriş kodlarınızı tüketemez.
+#### `room_for_mail(database, purpose, email)` (özel)
+Önce süresi dolan satırları siler (her çağrıda temizlik), sonra bu e-posta ve amacın postasız satırlarından en yeni `kMaxTickets` tanesinin dışında kalan eskileri. Ardından posta göndermiş canlı satırları (`mailed`) sayar. 5'ten azsa true. Her amaç ayrı sayılır; bir adres için sıfırlama istemek onun giriş postalarını tüketmez.
 
 #### `template_of(purpose)` (özel)
 Bir amacı posta şablonuna eşler: `kSignUp` için `kSignUpCode`, `kEmail` için `kEmailCode`, `kReset` için `kResetCode`, diğer her şey için `kSignInCode`.
 
 #### `send_code(database, purpose, ticket)`
-Ticket token'ını (tarayıcının tuttuğu hex) döndürür; son zamanlarda çok fazla kod varsa `nullopt`. Bir satır ekler (yalnızca özetler: ticket özeti ve kod özeti; `user_id` `NULLIF(...,'')::uuid` ile), 10 dakikada sona erer. `mail::enabled()` false ise kodu `std::cerr`'e yazar (sunucu sahibi bunu logda okur). Sonra şablon ile `name`, `code` (`"123 456"` olarak) ve `minutes` değerleriyle `mail::send` çağrılır. Çağıranlar: `routes.cpp` (5 yer), `site/site.cpp`. Yan etkiler: veritabanı yazmaları, e-posta.
+Her zaman bir ticket token'ı (tarayıcının tuttuğu hex) döndürür. `room_for_mail`'e sorar ve 10 dakikada sona eren bir satır ekler (yalnızca özetler: ticket özeti ve kod özeti; `user_id` `NULLIF(...,'')::uuid` ile). Yer varsa `mailed` true olur: `mail::enabled()` false ise kodu `std::cerr`'e yazar (sunucu sahibi bunu logda okur), sonra şablon ile `name`, `code` (`"K7QM 4TXP"` olarak) ve `minutes` değerleriyle `mail::send` çağrılır. Yer yoksa `mailed` false olur, satır kod tutmaz ve hiçbir şey gitmez: ticket, gelen kutusundaki en yeni postanın koduyla açılır (bkz. `check_code`). Böylece tekrar tekrar isteyen biri hesabın sahibinin yolunu kapatmaz, gelen kutusu da dolmaz. Çağıranlar: `routes.cpp` (5 yer), `site/site.cpp`. Yan etkiler: veritabanı yazmaları, e-posta.
 
 #### `send_taken(database, purpose, email)`
-Biri zaten hesabı olan bir e-postayla kayıt olduğunda. Bunu belli etmemek için çağıran, sanki kod gönderilmiş gibi aynı şekilde yanıt verir. Bu fonksiyon limite sayılan ama kod özeti rastgele olan (hiçbir kod açamaz) bir satır ekler ve sahibine haber veren `kAccountExists` şablonunu postalar. Bir ticket token'ı döndürür; limit aşıldıysa `nullopt`.
+Biri zaten hesabı olan bir e-postayla kayıt olduğunda. Bunu belli etmemek için çağıran, sanki kod gönderilmiş gibi aynı şekilde yanıt verir. Bu fonksiyon e-postanın posta sayısına giren ama kod özeti rastgele olan (hiçbir kod açamaz) bir satır ekler ve `room_for_mail` izin verirse sahibine haber veren `kAccountExists` şablonunu postalar. Her zaman bir ticket token'ı döndürür.
 
 #### `check_code(database, purpose, ticket, code)`
-Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve kod özetini döndürür. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. `code_hash(ticket, digits_of(code))` ile sabit zamanda (`same_text`) karşılaştırılır; uyuşmazlık `Wrong` verir. Eşleşme, satırı ticket verisini `RETURNING` ile döndürerek DELETE eder; silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
+Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve e-postayı döndürür. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. Ardından `letters_of(code)` amaç ve bu e-postayla özetlenir ve o e-posta ile amacın posta göndermiş her canlı satırının koduyla, ilk eşleşmede durmadan, sabit zamanda (`same_text`) karşılaştırılır: bu adım için gelen kutusunda bekleyen her kod doğrudur, kişi hangi postayı açmış olursa olsun. Eşleşme yoksa `Wrong`. Eşleşme, ticket'ın satırını verisini `RETURNING` ile döndürerek DELETE eder ve kodu tutan satırın `code_hash` değerini boşaltır; böylece kod başka bir ticket'ı da açmaz. Silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
 
 #### `fake_ticket()`
 Hex olarak 32 rastgele bayt döndürür. Route'lar, bir saldırgan hesabın var olup olmadığını anlayamasın diye bilinmeyen e-postalar için bunu verir. Hiçbir şey açmaz.
@@ -378,8 +378,10 @@ Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde
 | `kTicketSize` (codes) | 32 bayt | ticket token'ı |
 | `kLifeMinutes` | 10 | kod ömrü |
 | `kMaxTries` | 5 | ticket başına yanlış kod |
-| `kMaxCodes` / `kWindowMinutes` | 5 / 15 | pencerede e-posta ve amaç başına kod |
-| eski satırlar | 1 gün | bundan eski `email_codes` satırları her gönderimde silinir |
+| `kCodeLetters` | 8 | bir kodun karakter sayısı, `kLetters` içindeki 32 karakterden |
+| `kMaxCodes` | 5 | bir kod yaşarken e-posta ve amaç başına posta |
+| `kMaxTickets` | 1000 | e-posta ve amaç başına postasız ticket |
+| süresi dolan satırlar | hemen | süresi dolan `email_codes` satırları her gönderimde silinir |
 | `kMemoryKib`, `kIterations`, `kLanes` | 65536, 3, 1 | Argon2id parametreleri |
 | `kSaltSize`, `kHashSize` | 16, 32 | bayt |
 | `kHashWait` | 1 s | `Busy` öncesi özet slotu bekleme süresi |
@@ -397,7 +399,8 @@ Bayrağı ayarlar ve okur. Ayarlayıcı, ayarlar yüklendiğinde/değiştiğinde
 - Ham sırları asla saklamayın. Oturumlar, ticket'lar, kodlar ve deploy anahtarları yalnızca SHA-256 olarak saklanır.
 - Her `User` sorgusu, `user_from`'un beklediği sırayla 8 sütunu seçmelidir.
 - `check_code` denemeyi karşılaştırmadan önce sayar. Sayımı karşılaştırmanın sonrasına taşımayın.
-- Bir kod DELETE...RETURNING ile kullanılır. Böyle kalsın ki iki istek birden başarılı olamasın.
+- Bir kod DELETE...RETURNING ile kullanılır. Böyle kalsın ki iki istek birden başarılı olamasın. Kodu tutan satır aynı çağrıda özetini kaybeder.
+- Bir kod tek bir ticket'a değil, e-postasına ve amacına aittir. Posta göndermemiş bir ticket da geçerli bir ticket'tır.
 - Bilinmeyen bir e-posta için "hesap yok" diyen her şey, yanıtları ve süreleri eşit tutmak için `fake_ticket`, `send_taken` ve `waste_password_check` üzerinden geçmelidir.
 - `hash_password` ve `verify_password` `http::Busy` fırlatabilir. Bunları blocking route'larda çağırın ve yanıtı HTTP katmanına bırakın.
 - Oyuncu parolaları için oyun kimliğini verin, panel/yönetici için hiçbir şey vermeyin; yoksa yanlış havuzu kullanırsınız.

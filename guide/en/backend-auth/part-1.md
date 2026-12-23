@@ -69,7 +69,7 @@ What waits for a code: `email`, `user_id` (empty for a sign up, because the acco
 `check` (default `Gone`) and `ticket` (filled only when `Done`).
 
 #### Declarations
-`send_code`, `send_taken`, `check_code`, `fake_ticket`: see `codes.cpp`.
+`send_code`, `send_taken`, `check_code`, `fake_ticket`: see `codes.cpp`. `send_code` and `send_taken` always return a ticket, also when no mail goes out.
 
 ### `include/ansekai/auth/crypto.hpp` — crypto API
 
@@ -100,7 +100,7 @@ Also declares `find_plan`, `choosable_plan`, `set_everyone_unlimited`, `everyone
 
 ### `include/ansekai/auth/routes.hpp` — session routes API (implementation in part 2)
 
-Declares: `is_json(request)` (true when the content type is JSON; a form of another site cannot send that type without a browser pre-check, which is a CSRF defence); `request_user(request)` (user of the session cookie; runs a query so it needs a Blocking route); `refuse_held(request)` (a suspended account may look but not change; empty result means go on); `signed_in(config, user, status)` (answer with the user and start a session in the cookie); `check_password(request, user_id, typed)` (a step that changes how an account signs in asks for the password again; empty means right, or the account has no password; guesses count like sign-ins); `add_routes(router, config)` (adds `/api/auth` routes; config must outlive the router). Used by `deploy_keys.cpp` (`request_user`, `is_json`) and others. (unclear: exact behaviors, the code is in `routes.cpp`, part 2.)
+Declares: `is_json(request)` (true when the content type is JSON; a form of another site cannot send that type without a browser pre-check, which is a CSRF defence); `request_user(request)` (user of the session cookie; runs a query so it needs a Blocking route); `refuse_held(request)` (a suspended account may look but not change; empty result means go on); `signed_in(config, user, status)` (answer with the user and start a session in the cookie); `check_password(request, user_id, typed)` (a step that changes how an account signs in asks for the password again; empty means right, or the account has no password; guesses count like sign-ins); `known_device(request, name)` (has this browser signed in to the account before, asked by its email, the name of an admin or its id; only paths under `/api/auth` get the cookie); `add_routes(router, config)` (adds `/api/auth` routes; config must outlive the router). Used by `deploy_keys.cpp` (`request_user`, `is_json`) and others. (unclear: exact behaviors, the code is in `routes.cpp`, part 2.)
 
 ### `include/ansekai/auth/second_factor.hpp` — admin second step API (implementation in part 2)
 
@@ -151,34 +151,34 @@ DELETE by hash. Sign-out.
 
 ### `src/auth/codes.cpp` — one-time e-mail codes
 
-Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `expires_at`, `attempts`, `created_at`.
+Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (did this row send a mail), `expires_at`, `attempts`, `created_at`.
 
 #### Constants
-`kTicketSize = 32` bytes; `kLifeMinutes = 10`; `kMaxTries = 5` (wrong codes before the ticket dies); `kMaxCodes = 5` (codes of one purpose per e-mail in a window); `kWindowMinutes = 15`.
+`kTicketSize = 32` bytes; `kLifeMinutes = 10`; `kMaxTries = 5` (wrong codes before the ticket dies); `kMaxCodes = 5` (mails of one purpose an e-mail gets while a code lives); `kMaxTickets = 1000` (tickets without a mail one e-mail has at once for one purpose); `kLetters` (32 capital letters and digits, without the ones that look alike: no `0`, `1`, `I`, `O`); `kCodeLetters = 8`.
 
 #### `new_code()` (private)
-Six digits: takes 4 random bytes as a 32-bit number and does `% 1000000`, zero-padded. The bias is tiny.
+Eight letters: takes 5 random bytes (40 bits) and picks one letter of `kLetters` for every 5 bits, so every code is equally likely.
 
-#### `code_hash(ticket, code)` (private)
-`sha256(ticket + ":" + code)`. Binds the code to its ticket, so the same six digits on another ticket hash differently.
+#### `code_hash(purpose, email, code)` (private)
+`sha256(purpose + ":" + email + ":" + code)`. Binds the code to its e-mail and its purpose, so the same letters for another e-mail or another step hash differently.
 
-#### `digits_of(code)` (private)
-Keeps only `0-9` so `"123 456"` works.
+#### `letters_of(code)` (private)
+Turns letters into capitals and keeps only those of `kLetters`, so `"K7QM 4TXP"`, small letters and a space or a dash in between all work.
 
-#### `room_for_code(database, purpose, email)` (private)
-First deletes rows older than a day (cleanup on every call), then counts rows for this e-mail and purpose in the last 15 minutes. True if fewer than 5. Each purpose counts alone so an attacker asking resets for your address cannot use up your sign-in codes.
+#### `room_for_mail(database, purpose, email)` (private)
+First deletes the rows that ran out (cleanup on every call), then the oldest rows without a mail of this e-mail and purpose beyond the newest `kMaxTickets`. Then it counts the live rows that sent a mail (`mailed`). True if fewer than 5. Each purpose counts alone, so asking for resets of an address doesn't use up its sign-in mails.
 
 #### `template_of(purpose)` (private)
 Maps a purpose to a mail template: `kSignUp` to `kSignUpCode`, `kEmail` to `kEmailCode`, `kReset` to `kResetCode`, anything else to `kSignInCode`.
 
 #### `send_code(database, purpose, ticket)`
-Returns the ticket token (the hex the browser holds) or `nullopt` if too many codes lately. Inserts a row (only hashes: ticket hash and code hash; `user_id` through `NULLIF(...,'')::uuid`), expires in 10 minutes. If `mail::enabled()` is false, it prints the code to `std::cerr` (the server owner reads it in the log). Then `mail::send` with the template and `name`, `code` (as `"123 456"`) and `minutes`. Callers: `routes.cpp` (5 places), `site/site.cpp`. Side effects: database writes, e-mail.
+Always returns a ticket token (the hex the browser holds). Asks `room_for_mail` and inserts a row (only hashes: ticket hash and code hash; `user_id` through `NULLIF(...,'')::uuid`) that expires in 10 minutes. With room, `mailed` is true: if `mail::enabled()` is false it prints the code to `std::cerr` (the server owner reads it in the log), then calls `mail::send` with the template and `name`, `code` (as `"K7QM 4TXP"`) and `minutes`. Without room, `mailed` is false, the row holds no code and nothing goes out: the ticket opens with the code of the newest mail in the inbox (see `check_code`). So nobody who asks again and again closes the way of the owner, and the inbox doesn't fill up. Callers: `routes.cpp` (5 places), `site/site.cpp`. Side effects: database writes, e-mail.
 
 #### `send_taken(database, purpose, email)`
-For when someone signs up with an e-mail that already has an account. To not reveal that, the caller answers exactly as if a code was sent. This inserts a row that counts toward the limit but whose code hash is random (no code opens it) and mails the `kAccountExists` template telling the owner. Returns a ticket token or `nullopt` when over the limit.
+For when someone signs up with an e-mail that already has an account. To not reveal that, the caller answers exactly as if a code was sent. This inserts a row that counts toward the mails of the e-mail but whose code hash is random (no code opens it) and, when `room_for_mail` allows it, mails the `kAccountExists` template telling the owner. Always returns a ticket token.
 
 #### `check_code(database, purpose, ticket, code)`
-Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash, purpose match, not expired and `attempts < 5`, returning the code hash. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Compare in constant time (`same_text`) with `code_hash(ticket, digits_of(code))`; mismatch gives `Wrong`. A match DELETEs the row with `RETURNING` the ticket data; if the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
+Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash and purpose match, not expired and `attempts < 5`, returning the e-mail. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Then it hashes `letters_of(code)` with the purpose and that e-mail and compares it in constant time (`same_text`) with the code of every live row of the e-mail and purpose that sent a mail, without stopping at the first match: any code that waits in the inbox for this step is right, whichever of the mails the person opened. No match gives `Wrong`. A match DELETEs the row of the ticket with `RETURNING` its data, and empties the `code_hash` of the row that held the code, so it opens no other ticket either. If the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
 
 #### `fake_ticket()`
 Returns 32 random bytes as hex. The routes hand this out for unknown e-mails so an attacker cannot tell if an account exists. It opens nothing.
@@ -378,8 +378,10 @@ Set and read the flag. The setter is called from `site/site.cpp` when settings l
 | `kTicketSize` (codes) | 32 bytes | ticket token |
 | `kLifeMinutes` | 10 | code lifetime |
 | `kMaxTries` | 5 | wrong codes per ticket |
-| `kMaxCodes` / `kWindowMinutes` | 5 / 15 | codes per e-mail and purpose in the window |
-| old rows | 1 day | `email_codes` older than this are deleted on each send |
+| `kCodeLetters` | 8 | letters of a code, from the 32 of `kLetters` |
+| `kMaxCodes` | 5 | mails per e-mail and purpose while a code lives |
+| `kMaxTickets` | 1000 | tickets without a mail per e-mail and purpose |
+| expired rows | at once | `email_codes` that ran out are deleted on each send |
 | `kMemoryKib`, `kIterations`, `kLanes` | 65536, 3, 1 | Argon2id parameters |
 | `kSaltSize`, `kHashSize` | 16, 32 | bytes |
 | `kHashWait` | 1 s | wait for a hash slot before `Busy` |
@@ -397,7 +399,8 @@ Set and read the flag. The setter is called from `site/site.cpp` when settings l
 - Never store raw secrets. Sessions, tickets, codes and deploy keys are stored only as SHA-256.
 - Every `User` query must select the 8 columns in the order `user_from` expects.
 - `check_code` takes the try before comparing. Do not move the count after the compare.
-- A code is used by DELETE...RETURNING. Keep it that way so two requests cannot both succeed.
+- A code is used by DELETE...RETURNING. Keep it that way so two requests cannot both succeed. The row that held the code loses its hash in the same call.
+- A code belongs to its e-mail and purpose, not to one ticket. A ticket that sent no mail is still a valid ticket.
 - Anything that says "no account" for an unknown e-mail must go through `fake_ticket`, `send_taken` and `waste_password_check` to keep answers and timing equal.
 - `hash_password` and `verify_password` can throw `http::Busy`. Call them on blocking routes and let the HTTP layer answer.
 - Pass the game id for player passwords, and nothing for panel/admin, or you use the wrong pool.

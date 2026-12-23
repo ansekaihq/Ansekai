@@ -270,7 +270,7 @@ Cases:
 
 #### `test_native_tls()`
 Proves: the SDK's TLS offers X25519MLKEM768 first (a post-quantum hybrid key exchange), uses X25519 where the server lacks it and TLS 1.2 on an old server; a non-trusted certificate is refused; `insecure` mode works only for a server on this machine; session tickets resume; the Ansekai server itself speaks the hybrid on HTTPS and on QUIC.
-Needs the tool `ansekai_tls_group` and the `openssl` command. Uses port 4611 for `openssl s_server`.
+Needs the tool `ansekai_tls_group` and the `openssl` command. Uses `PICKED_PORT` (`PORT + 60`) for `openssl s_server`, which shows which groups a client asks for.
 Steps:
 - Inner `group(*args)` runs the tool (timeout 30 s) and returns its trimmed output.
 - Three `s_server` runs (`-tls1_3 -groups X25519MLKEM768`, `-groups X25519`, `-tls1_2`) expecting `X25519MLKEM768`, `x25519`, `TLS 1.2`. A failed server is killed in `finally`.
@@ -333,7 +333,7 @@ Proves: a client's realtime subscription survives the server cutting every socke
 | `ANSEKAI_TEST_UDP_LOSS` | 0.25 in the sync test | fraction of UDP receives dropped by the fault library |
 | `ANSEKAI_TEST_BLOCKED_PORTS` | TCP and UDP port | ports the fault library refuses |
 | `ANSEKAI_TEST_UDP_FROM` | 127.0.0.2 | source address faked for UDP |
-| openssl test port | 4611 | `s_server` in `test_native_tls` |
+| `PICKED_PORT` | 4160 | `s_server` in `test_native_tls` |
 | `tc` ports | 4096 to 4223 | ports slowed (mask `0xff80`) |
 
 ## Things that bite
