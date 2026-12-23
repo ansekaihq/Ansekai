@@ -28,7 +28,7 @@ The `docs/` pages are only read by people. Some code comments point to them (for
 
 | File | What it holds | Detail |
 |---|---|---|
-| `.github/dependabot.yml` | Update schedule for npm (`/frontend`, `/SDKs/cli`) and GitHub Actions | [part-1](part-1.md#githubdependabotyml--tells-dependabot-which-package-lists-to-watch) |
+| `.github/dependabot.yml` | Update schedule for npm (`/frontend`, `/SDKs/cli`), GitHub Actions and the Python of the tests | [part-1](part-1.md#githubdependabotyml--tells-dependabot-which-package-lists-to-watch) |
 | `.github/workflows/sdks.yml` | Job `cli`: runs CLI tests on Node 22 | [part-1](part-1.md#githubworkflowssdksyml--tests-the-cli) |
 | `.github/workflows/backend.yml` | Jobs `panel`, `e2e`, `fuzz`, `sanitizers` | [part-1](part-1.md#githubworkflowsbackendyml--server-panel-fuzzers-sanitizers) |
 | `.github/scripts/backend-ci.sh` | Container script: builds libraries and server, fuzz or e2e, sanitizer reports | [part-1](part-1.md#githubscriptsbackend-cish--the-script-that-runs-inside-the-debian-13-container) |

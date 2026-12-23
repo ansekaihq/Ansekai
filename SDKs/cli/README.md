@@ -67,4 +67,10 @@ A plugin, room or loop drawn in Kumi on the panel isn't pushed over: the panel w
 
 In CI the site comes from `ANSEKAI_URL`, the url of `ansekai.json` alone isn't enough there: a pull request could change it and take the key. When both are set they must name the same site. The key goes only over HTTPS, plain HTTP only to `localhost`.
 
+## Where the key goes
+
+On your computer you name a site once, with `--url` or `ANSEKAI_URL` as `init` does. The CLI keeps it in `~/.config/ansekai/sites.json`, and from then on `url` in `ansekai.json` is enough for it. When `ansekai.json` names a site you never named, like in a repository you just cloned or on the branch of somebody else, it asks you before the key goes there; a script without a terminal stops and needs `ANSEKAI_URL`.
+
+What it reads and writes stays inside the repository: a path or a link in it that leads out, or nowhere, is refused.
+
 A key with read and write for branches, and one that can also publish for the main branch, keeps a branch from changing what players run.

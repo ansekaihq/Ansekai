@@ -42,11 +42,12 @@ excludes=(
 
 ssh "$server" mkdir -p /opt/ansekai/src
 
+# The files are root's there: the number of the user of this machine may be somebody on the server, install.sh runs what is copied
 for repository in "${repositories[@]}"; do
     from=${repository%%:*}
     to=${repository##*:}
     echo "== $from"
-    rsync -az --delete "${excludes[@]}" "$root/$from/" "$server:/opt/ansekai/src/$to/"
+    rsync -az --no-owner --no-group --delete "${excludes[@]}" "$root/$from/" "$server:/opt/ansekai/src/$to/"
 done
 
 # The options go through the shell of the server, a region like "North America" stays one word

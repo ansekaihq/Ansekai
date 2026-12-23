@@ -4,29 +4,24 @@
 
 set -euo pipefail
 
-folder=/var/lib/ansekai/backups
+# Root's own folder: a backup is put back with the rights of whoever does it, so nobody but root may change one, the server neither
+folder=/var/backups/ansekai
+before=/var/lib/ansekai/backups # Where the backups were, a folder of the server
 file="$folder/ansekai-$(date +%Y-%m-%d).dump"
 
-# A new file renamed over the name: the folder is the server's, it can swap any name in it for a link.
-# The dump goes into the file this opened, never through a name, and only root reads it
-python3 - "$folder" "$(basename "$file")" <<'EOF'
-import os, subprocess, sys
+mkdir -p "$folder"
+chown root:root "$folder"
+chmod 700 "$folder"
 
-folder = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-part = ".part." + os.urandom(8).hex()
-descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+# Renamed over the name once it is whole, a dump that failed leaves the last one. A table the server holds locked fails it, tomorrow tries again
+part=$(mktemp "$folder/.part.XXXXXXXXXX")
+trap 'rm -f "$part"' EXIT
+runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai >"$part"
+sync "$part"
+mv "$part" "$file"
 
-try:
-    subprocess.run(["runuser", "-u", "postgres", "--", "pg_dump", "--format=custom", "ansekai"], stdout=descriptor, check=True)
-    os.fsync(descriptor)
-except BaseException:
-    os.unlink(part, dir_fd=folder)
-    raise
-finally:
-    os.close(descriptor)
-
-os.rename(part, sys.argv[2], src_dir_fd=folder, dst_dir_fd=folder)
-EOF
-
-# Only the dumps of this folder itself, the server can put folders and links in it
-find "$folder" -maxdepth 1 -type f -name 'ansekai-*.dump' -mtime +14 -delete
+# The ones in the folder of before go after 14 days too, and the folder with the last of them; only the dumps of the folder itself
+for place in "$folder" "$before"; do
+    [[ ! -d "$place" ]] || find "$place" -maxdepth 1 -type f -name 'ansekai-*.dump' -mtime +14 -delete
+done
+[[ ! -d "$before" ]] || rmdir --ignore-fail-on-non-empty "$before" 2>/dev/null || true

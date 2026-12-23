@@ -49,9 +49,10 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 | `scripts/sync-certs.sh` | Caddy'nin sertifikasını oyun portlarına kopyalar | [part-1](part-1.md#ansekaideployscriptssync-certssh--caddynin-sertifikasını-oyun-portlarına-kopyalar) |
 | `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
 | `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
-| `test/run.sh` | İki Debian konteynerinde uçtan uca test (17 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
+| `test/run.sh` | İki Debian konteynerinde uçtan uca test (18 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
 | `test/stub/main.py` | `/api/network/release` sunan sahte main | [part-1](part-1.md#ansekaideployteststubmainpy--dağıtım-testi-için-sahte-main) |
 | `test/stub/server.mjs` | Sahte panel ("panel" cevabı verir) | [part-1](part-1.md#ansekaideployteststubservermjs--sahte-panel) |
+| `test/stub/docs.mjs` | Sahte docs (sayfalarını sunucudan ister) | [part-1](part-1.md#ansekaideployteststubdocsmjs--sahte-docs) |
 | `watch/worker.js` | Sunucuları dışarıdan izleyen Cloudflare Worker | [part-1](part-1.md#ansekaideploywatchworkerjs--her-sunucuyu-dışarıdan-izleyen-cloudflare-worker) |
 | `watch/worker.test.mjs` | Worker testleri (`node --test`) | [part-1](part-1.md#ansekaideploywatchworkertestmjs--izleyicinin-testleri-node---test) |
 | Sabitler, portlar, sınırlar | Bütün sayıların tek tablosu | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
@@ -67,7 +68,8 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 - **Güven zinciri**: `root.pub` anahtar listesini doğrular, listedeki bir anahtar manifest'i doğrular, manifest'teki sha256 paketi doğrular.
 - **Sequence sadece artar**: geri alma, daha yüksek sequence'lı yeni bir manifest'tir (`release.sh announce`).
 - **Drain**: kurulumdan önce sunucu yeni room almaz ve bekler (varsayılan en çok 24 saat, `--now` beklemeyi atlar).
-- **Root, sunucunun klasörlerine güvenmez**: `/var/lib/ansekai/*` `ansekai` kullanıcısınındır; bu yüzden root kodu dosyayı `O_NOFOLLOW` ile açar, `.part` dosyası yazar ve yeniden adlandırır.
+- **Root, sunucunun yazdığına güvenmez**: `/var/lib/ansekai/*` ve veritabanı `ansekai` kullanıcısınındır; bu yüzden root kodu dosyayı `O_NOFOLLOW` ve `O_NONBLOCK` ile açar, `.part` dosyası yazıp yeniden adlandırır ve veritabanından gelen bir değeri bir programa vermeden önce denetler.
+- **Kurulum kodu**: yeni bir sunucu `ANSEKAI_SETUP_TOKEN` üretir, `install.sh` onu sonunda gösterir ve kurulum sayfası onu ister.
 - **Sağlık**: herhangi bir HTTP cevabı "yaşıyor" sayılır, sadece "bağlantı yok" ölüdür.
 
 ## Yeni biri için okuma sırası

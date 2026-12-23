@@ -1,9 +1,10 @@
 // ansekai.json: the site, and which file of the repository is which plugin, room template and loop
 // An entry is a path, or an object with "file" and the settings of its kind
 
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, win32 } from "node:path";
 
+import { writeInside } from "./files.mjs";
 import { kinds, kindNames } from "./kinds.mjs";
 
 export const configName = "ansekai.json";
@@ -88,5 +89,5 @@ export function entriesOf(config) {
 }
 
 export async function writeConfig(cwd, config) {
-  await writeFile(join(cwd, configName), `${JSON.stringify(config, null, 2)}\n`);
+  await writeInside(cwd, configName, `${JSON.stringify(config, null, 2)}\n`);
 }

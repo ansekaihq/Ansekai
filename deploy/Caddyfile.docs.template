@@ -9,3 +9,23 @@
 		header_up X-Forwarded-For {client_ip}
 	}
 }
+
+# The docs read their pages here, on this machine only: the secret of this machine is added to that and to nothing else, so the docs
+# name their visitors to the server without holding it
+http://127.0.0.1:@DOCS_API_PORT@ {
+	bind 127.0.0.1
+
+	@pages {
+		method GET
+		path /api/docs /api/docs/page
+	}
+	handle @pages {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@ {
+			header_up X-Ansekai-Frontend @FRONTEND_SECRET@
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

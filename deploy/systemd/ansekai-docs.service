@@ -4,9 +4,9 @@ After=network-online.target ansekai-backend.service
 Wants=network-online.target
 
 [Service]
-# A user of its own: a hole in the pages reaches neither the settings nor the data, and the server isn't one of its processes
-User=ansekai-web
-Group=ansekai-web
+# A user of its own: a hole in the pages reaches neither the settings nor the data, and neither the server nor the panel is one of its processes
+User=ansekai-docs
+Group=ansekai-docs
 WorkingDirectory=/opt/ansekai/src/Docs
 EnvironmentFile=/etc/ansekai/docs.env
 Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1

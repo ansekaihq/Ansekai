@@ -44,7 +44,9 @@ The login is a **deploy key**, a secret made on the Settings page of the game on
 | `src/api.mjs` | `ApiError` and `Api`: HTTP client with the key, JSON in and out | [part-1](part-1.md#srcapimjs--http-client-with-the-deploy-key) |
 | `src/kinds.mjs` | `kinds` and `kindNames`: the table of routes and settings for plugins, rooms, loops | [part-1](part-1.md#srckindsmjs--the-three-kinds-of-server-code-and-their-routes) |
 | `src/config.mjs` | `readConfig`, `entriesOf`, `writeConfig`, `insideRepository`: reading and checking `ansekai.json` | [part-1](part-1.md#srcconfigmjs--reading-and-checking-ansekaijson) |
-| `src/cli.mjs` | `parse`, safety checks (`siteFor`, `within`), the commands and `main` | [part-1](part-1.md#srcclimjs--parsing-safety-checks-and-the-five-commands) |
+| `src/files.mjs` | `readInside`, `writeInside`: files of the repository, links looked at first | [part-1](part-1.md#srcfilesmjs--reading-and-writing-inside-the-repository) |
+| `src/sites.mjs` | `knowsSite`, `rememberSite`: the sites a person named | [part-1](part-1.md#srcsitesmjs--the-sites-a-person-named) |
+| `src/cli.mjs` | `parse`, the check of the site (`siteFor`), the commands and `main` | [part-1](part-1.md#srcclimjs--parsing-safety-checks-and-the-five-commands) |
 | `test/cli.test.mjs` | End-to-end tests against a fake panel server | [part-1](part-1.md#testclitestmjs--end-to-end-tests-with-a-fake-panel) |
 | `package.json` | Name, version, `bin`, `files` (only `bin` and `src` are published), `npm test` | [part-1](part-1.md#settings-constants-and-limits) |
 
@@ -57,8 +59,8 @@ The whole module is in one part file: [part-1.md](part-1.md). Its sections "Sett
 - **entry**: one name in `ansekai.json`, turned into `{kind, name, file, settings}` by `entriesOf`.
 - **plan then work**: `push` first reads and checks everything, and only then sends changes.
 - **Kumi graph guard**: if an item is drawn in Kumi, `push` refuses unless `--replace-graph` is given, because pushing code deletes the graph.
-- **key and site safety**: the key goes only to the site you name; the repository file cannot redirect it (matters in CI, where `CI` is set).
-- **inside the repository**: file paths in `ansekai.json` must stay inside the repository, also through symlinks.
+- **key and site safety**: the key goes only to a site you named, now or once before; the repository file cannot redirect it. In CI, where `CI` is set, it must be named every time.
+- **inside the repository**: file paths in `ansekai.json` must stay inside the repository, also through symlinks; a link that leads nowhere is refused too.
 - **exit codes**: 0 ok, 1 problem, 2 no command.
 
 ## Reading order for a newcomer

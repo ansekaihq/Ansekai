@@ -6,13 +6,13 @@ Ansekai, bu projenin oyun arka ucu (backend) platformudur. Ansekai üzerindeki b
 
 `ansekai` CLI'ı (klasör `Ansekai/SDKs/cli`, npm paketi `ansekai`, sürüm 1.0.0, MIT, Node 20 veya üstü, bağımlılık yok), bir git deposundaki Luau dosyalarıyla oyunda saklanan kodu birbirine eşit tutar. Deponuzda `.luau` dosyaları yazılır, `ansekai push` çalıştırılır ve oyun kodu alır. `ansekai pull` bunun tersini yapar. `status` farkları gösterir. Aracın giriş bilgisi bir **deploy key**'dir (panelde oyunun Settings sayfasında üretilen, `read`, `write`, `publish` kapsamlarına (scope) sahip bir gizli anahtar). **Scope**, bir anahtarın tek bir iznidir.
 
-Dört küçük kaynak dosyası ve bir test vardır: `bin/ansekai.mjs` aracı başlatır, `src/cli.mjs` tüm komutları barındırır, `src/api.mjs` HTTP istemcisidir, `src/config.mjs` `ansekai.json` dosyasını okur ve denetler, `src/kinds.mjs` üç türü ve URL'lerini tanımlar. `test/cli.test.mjs` tüm CLI'ı bellekteki sahte bir panel sunucusuna karşı çalıştırır.
+Altı küçük kaynak dosyası ve bir test vardır: `bin/ansekai.mjs` aracı başlatır, `src/cli.mjs` tüm komutları barındırır, `src/api.mjs` HTTP istemcisidir, `src/config.mjs` `ansekai.json` dosyasını okur ve denetler, `src/files.mjs` deponun içinde okur ve yazar, `src/sites.mjs` bir kişinin adını verdiği siteleri hatırlar, `src/kinds.mjs` üç türü ve URL'lerini tanımlar. `test/cli.test.mjs` tüm CLI'ı bellekteki sahte bir panel sunucusuna karşı çalıştırır.
 
 ## Baştan sona nasıl çalışır
 
 ```
 bin/ansekai.mjs
-   main(argv, {env, cwd, out, err})          (src/cli.mjs)
+   main(argv, {env, cwd, out, err, confirm}) (src/cli.mjs)
       parse(argv) -> {command, flags, names}
       command -> init | status | push | pull | whoami
           readConfig(cwd) + entriesOf(config)     (src/config.mjs)  what the repo says
@@ -32,7 +32,10 @@ Anahtar yalnızca `ANSEKAI_DEPLOY_KEY` ortam değişkeninden gelir, hiçbir zama
 
 ### `bin/ansekai.mjs` — çalıştırılabilir giriş noktası
 
-`node` shebang'li kısa bir betiktir (`package.json`'daki `bin` budur). `main`'i `../src/cli.mjs` içinden içe aktarır ve `process.exitCode` değerini `main`'in döndürdüğü değere ayarlar; ona `process.argv.slice(2)` ve bir `io` nesnesi verir: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr). `process.exit` yerine `exitCode` kullanmak bekleyen çıktının boşaltılmasını (flush) sağlar. Üst düzey (top-level) `await` kullanır. Not: `io.fetch` burada geçirilmez, bu yüzden `Api` `globalThis.fetch`'e geri döner.
+`node` shebang'li kısa bir betiktir (`package.json`'daki `bin` budur). `main`'i `../src/cli.mjs` içinden içe aktarır ve `process.exitCode` değerini `main`'in döndürdüğü değere ayarlar; ona `process.argv.slice(2)` ve bir `io` nesnesi verir: `env` (process.env), `cwd`, `out` (stdout), `err` (stderr), `confirm`. `process.exit` yerine `exitCode` kullanmak bekleyen çıktının boşaltılmasını (flush) sağlar. Üst düzey (top-level) `await` kullanır. Not: `io.fetch` burada geçirilmez, bu yüzden `Api` `globalThis.fetch`'e geri döner.
+
+#### `confirm(question)`
+stderr'e bir evet/hayır sorusu yazar ve cevabı stdin'den okur; `y` ya da `yes` için true. İkisinde de terminal yoksa hemen false'tur: bir betiğe soru sorulmaz ve evet sayılmaz.
 
 ### `src/api.mjs` — deploy key'li HTTP istemcisi
 
@@ -94,7 +97,7 @@ Bir girdi ya bir yol metnidir ya da `file` artı türünün ayarlarını taşıy
 Yapılandırma dosyasıyla ilgili, bir cümle olarak anlatılan bir sorun. `main` mesajını yazdırır ve 1 döndürür.
 
 #### `insideRepository(file)`
-Yalnızca `file` depo içinde kalan göreli bir yolsa true döndürür. Şu durumlarda false: POSIX veya Windows'ta mutlak yol (`win32.isAbsolute`, yani `C:\...` Linux'ta da yakalanır), NUL karakteri içeriyor, veya `normalize` sonrası `..`'e eşit ya da `../` veya `..\` ile başlıyor. Neden: herkes `ansekai.json` dosyasını düzenleyen bir pull request açabilir; `../../.ssh/id_ed25519` gibi bir yol, push'un oyuna bir sır göndermesine ve pull'un onun üzerine yazmasına yol açardı. `entriesOf` tarafından çağrılır. Sınır: yalnızca metin denetimidir; bağlantılar (symlink) daha sonra `cli.mjs` içindeki `within` ile ele alınır.
+Yalnızca `file` depo içinde kalan göreli bir yolsa true döndürür. Şu durumlarda false: POSIX veya Windows'ta mutlak yol (`win32.isAbsolute`, yani `C:\...` Linux'ta da yakalanır), NUL karakteri içeriyor, veya `normalize` sonrası `..`'e eşit ya da `../` veya `..\` ile başlıyor. Neden: herkes `ansekai.json` dosyasını düzenleyen bir pull request açabilir; `../../.ssh/id_ed25519` gibi bir yol, push'un oyuna bir sır göndermesine ve pull'un onun üzerine yazmasına yol açardı. `entriesOf` tarafından çağrılır. Sınır: yalnızca metin denetimidir; bağlantılar (symlink) daha sonra `src/files.mjs` ile ele alınır.
 
 #### `readConfig(cwd)`
 `cwd/ansekai.json` dosyasını okur ve ayrıştırır. Dosya okunamazsa ("No ansekai.json here. Run "ansekai init"..."), JSON değilse veya düz bir nesne değilse (diziler ve null reddedilir) `ConfigError` fırlatır. Nesneyi döndürür. `status`, `push`, `pull`, `init`, `whoami` tarafından çağrılır (`whoami`'de bir hata `.catch` ile `null`'a çevrilir).
@@ -105,7 +108,33 @@ Yapılandırmayı, `kindNames` sırasında `{kind, name, file, settings}` öğel
 Sınır durumlar: metin veya sayı olan bir grup `ConfigError` fırlatır. `null` olan bir grup boş okunur, çünkü `config[kind] ?? {}` `null`'ı da değiştirir. Değeri `null` olan veya dosyası olmayan bir girdi "needs a file" hatası fırlatır.
 
 #### `writeConfig(cwd, config)`
-Nesneyi 2 boşluklu ve sonda yeni satırlı JSON olarak `cwd/ansekai.json` dosyasına yazar. `init` ve `pull --all` tarafından çağrılır. Sormadan üzerine yazar.
+Nesneyi 2 boşluklu ve sonda yeni satırlı JSON olarak, `writeInside` ile `cwd/ansekai.json` dosyasına yazar. `init` ve `pull --all` tarafından çağrılır. Sormadan üzerine yazar.
+
+### `src/files.mjs` — deponun içinde okuma ve yazma
+
+Bir pull request herhangi bir yol ve herhangi bir bağlantı getirebilir, bu yüzden CLI okuyacağı ve yazacağı yere önce bakar.
+
+#### `class FileError extends Error`
+Gitmemesi gereken bir yere giden bir yol, bir cümleyle anlatılır. `main` mesajını yazdırır ve 1 döndürür.
+
+#### `placeOf(cwd, file)`
+Özel. Deponun bir yolunun gerçekte nerede olduğunu, orada henüz bir şey yoksa `null` döndürür. Yolu parça parça `lstat` ile yürür: bir bağlantı `realpath` ile izlenir, hiçbir yere gitmeyen bir bağlantı `FileError("<file> goes through a link that leads nowhere")` fırlatır ve yoldaki her yer `cwd` içinde olmalıdır, değilse `FileError("<file> leads outside of the repository")`. Hiçbir yere gitmeyen bağlantı neden reddedilir: eksik bir dosya gibi görünür, ama içinden yazmak ucunda bir dosya oluştururdu.
+
+#### `readInside(cwd, file)`
+Dosyanın metni, dosya yoksa `null`. `readLocal` kullanır.
+
+#### `writeInside(cwd, file, text)`
+`placeOf`'un bulduğu yere yazar. Orada bir şey yoksa eksik klasörleri, sonra hiçbir bağlantıyı izlemeyen `wx` bayrağıyla yeni bir dosya oluşturur. `pull` ve `writeConfig` kullanır.
+
+### `src/sites.mjs` — bir kişinin adını verdiği siteler
+
+`ansekai.json` depoyla birlikte gelir, bu yüzden anahtarın nereye gideceğine tek başına onun `url` alanı karar vermez. Birinin `--url` ya da `ANSEKAI_URL` ile adını verdiği ya da evet dediği siteler o kişinin bir dosyasında durur: `$XDG_CONFIG_HOME/ansekai/sites.json`, Windows'ta `%APPDATA%` içinde, yoksa `~/.config/ansekai/sites.json`. İçinde `{"sites": ["https://ansekai.dev"]}` vardır, anahtar yoktur.
+
+#### `knowsSite(env, origin)`
+Origin dosyada var mı. Eksik ya da bozuk bir dosyada site yoktur.
+
+#### `rememberSite(env, origin)`
+Origin'i dosyaya ekler. Yazılamayan bir ev klasörü hata değildir, o zaman sitenin adı yeniden verilmelidir.
 
 ### `src/cli.mjs` — ayrıştırma, güvenlik denetimleri ve beş komut
 
@@ -121,14 +150,12 @@ Argüman listesini alır. İlk öğe her zaman komuttur (bayrağa benziyor olsa 
 #### `same(first, second)`
 İki metni `\r\n`'yi `\n`'ye çevirdikten sonra karşılaştırır. Neden: Windows satır sonları bir dosyayı değişmiş gibi göstermemelidir.
 
-#### `within(cwd, path)`
-Bağlantılara (link) karşı asenkron koruma. İkisini de `realpath` ile çözer ve `relative` kullanarak `path`'in `cwd` içinde olup olmadığını denetler; değilse `Stop("<file> leads outside of the repository")` fırlatır. `path` yoksa (realpath başarısız olur) normal bir hata fırlatır. Neden: depodaki bir symlink dışarıyı gösterebilir.
 
 #### `readLocal(cwd, file)`
-Dosya metnini `\r\n`'leri `\n`'ye çevrilmiş olarak döndürür; dosya yoksa (realpath başarısız olur) `null` döndürür. Okumadan önce `within` çalıştırır, yani dışarı çıkan bir bağlantı `Stop` fırlatır. `status`, `push`, `pull` tarafından kullanılır.
+Dosya metnini `\r\n`'leri `\n`'ye çevrilmiş olarak döndürür; dosya yoksa `null` döndürür (`readInside`). `status`, `push`, `pull` tarafından kullanılır.
 
-#### `writeLocal(cwd, file, text)`
-Klasörleri oluşturur (`mkdir` recursive), klasörün depo içinde olduğunu `within` ile denetler (not: klasör denetimden önce oluşturulur, yani dışarıdaki bir dizin o mkdir ile zaten oluşturulmuş olabilir; `insideRepository` normalde bu tür yolları daha önce reddetmiştir), sonra dosyanın kendisini `within` ile denetler ama `Stop` dışındaki her hatayı yutar (yeni bir dosya henüz yoktur, bu yüzden realpath başarısız olur; bu sorun değildir) ve metni yazar. Dosya zaten dışarıyı gösteren bir bağlantı olarak varsa `Stop` fırlatılır ve hiçbir şey yazılmaz. Yalnızca `pull` tarafından kullanılır.
+#### `isLocal(url)`
+Bir url'nin sunucusu bu makine mi: `localhost`, `127.0.0.1` ya da `[::1]`.
 
 #### `siteFor(io, flags, config)`
 Anahtarın hangi siteye gideceğine karar verir. Kurallar, sırayla:
@@ -137,10 +164,11 @@ Anahtarın hangi siteye gideceğine karar verir. Kurallar, sırayla:
 3. Adlandırılmamış, dosyada yazılı bir url var ve env `CI` ayarlı: dur ("In CI set ANSEKAI_URL next to the key"). Neden: bir pull request dosyadaki url'yi değiştirip CI'da anahtarı çalabilir.
 4. Hiçbir yerde url yok: dur.
 5. Url HTTPS olmalı; HTTP yalnızca `localhost`, `127.0.0.1`, `[::1]` için olabilir.
-Url metnini verildiği gibi döndürür. İç yardımcı `origin(address)`, `new URL(address).origin` döndürür veya "isn't the address of a site" ile durur. `connect` tarafından çağrılır.
+6. Onu yalnızca dosya adlandırıyorsa, bu makine değilse ve kişi onu daha önce hiç adlandırmadıysa (`knowsSite`): `io.confirm` ile sorar, evet yoksa durur ("The key didn't go to ..."). Neden: bir pull request dosyadaki url'yi değiştirebilir ve CLI'ı o dalda çalıştıran kişi anahtarı oraya gönderirdi.
+Url metnini verildiği gibi döndürür. 6. kural yüzünden asenkrondur. İç yardımcı `origin(address)`, `new URL(address).origin` döndürür veya "isn't the address of a site" ile durur. `connect` tarafından çağrılır.
 
 #### `connect(io, flags, config)`
-Her komutun kullandığı bağlamı (context) kurar. `ANSEKAI_DEPLOY_KEY` gerekir (yoksa Stop). `siteFor`'u çağırır, `Api(url, key, io.fetch)` oluşturur, sonra `/api/deploy/whoami` adresine GET yapar. 401, "The key isn't one of <url>, or it was deleted" olur; diğer hatalar yukarı geçer. `config.game` ayarlıysa ve anahtarın ait olduğu `gameId`'den farklıysa durur (başka bir oyunun anahtarına karşı koruma). `{api, who, game, url}` döndürür. `who`, `game` (ad), `gameId`, `key` (anahtarın adı) ve `scopes` içerir. Bu, her komutun ilk ağ çağrısıdır, yani kötü bir anahtar başka hiçbir şeyden önce durdurulur.
+Her komutun kullandığı bağlamı (context) kurar. `ANSEKAI_DEPLOY_KEY` gerekir (yoksa Stop). `siteFor`'u çağırır, `Api(url, key, io.fetch)` oluşturur, sonra `/api/deploy/whoami` adresine GET yapar. 401, "The key isn't one of <url>, or it was deleted" olur; diğer hatalar yukarı geçer. Anahtarı tanıyan bir site, bu makine ve CI dışında, `rememberSite` ile saklanır: buraya gelmek için adı verilmiş ya da onaylanmıştır, bundan sonra dosya onu tek başına adlandırabilir. `config.game` ayarlıysa ve anahtarın ait olduğu `gameId`'den farklıysa durur (başka bir oyunun anahtarına karşı koruma). `{api, who, game, url}` döndürür. `who`, `game` (ad), `gameId`, `key` (anahtarın adı) ve `scopes` içerir. Bu, her komutun ilk ağ çağrısıdır, yani kötü bir anahtar başka hiçbir şeyden önce durdurulur.
 
 #### `needs(context, scope, what)`
 Scope, `who.scopes` içinde değilse "The key "<name>" can't <what>. Give it <scope> on the Settings page of the game." ile durur.
@@ -191,7 +219,7 @@ Yapılandırma ve `read` gerekir. `--all` ile yapılandırmada olmayan her oyun 
 Bir `ApiError`'u tek cümleye çevirir: `unreachable` "can't reach <url>: <message>" olur; `code_error` (oyun Luau'yu reddetti, örneğin publish sırasında sözdizimi hatası) sunucunun `message`'ını gösterir; 404 durumu "the game said <code>, the key may lack the scope for it" olur (panel, anahtarın scope'u olmadığı rotaları 404 ile cevaplayarak gizler); diğer her şey "the game answered <status> <code>" olur. `push` ve `main` tarafından çağrılır.
 
 #### `main(argv, io)` (dışa aktarılan)
-Tek dışa aktarım. Ayrıştırır, komut yoksa usage yazdırır ve 2 döndürür; `--help` veya `-h` komuttan sonra gelirse (`ansekai push --help`) ya da komut `help` kelimesiyse 0 döndürür. Not: ilk argüman her zaman komut sayılır, yani tek başına `ansekai --help` ve `ansekai -h` "Unknown command" olur (1 döndürür). `init`, `status`, `push`, `pull`, `whoami` komutlarına yönlendirir; bilinmeyen komut usage'lı bir Stop'tur. `Stop` ve `ConfigError`'u yakalar (mesajı yazdırır, 1 döndürür) ve `ApiError`'u yakalar (`explain` yazdırır, 1 döndürür; gösterilen url `--url` veya "the site" kelimeleridir). Diğer hatalar (hatalar, EACCES gibi dosya sistemi hataları) yeniden fırlatılır. `bin/ansekai.mjs` ve her test tarafından çağrılır. `io` nesnesi gerçek fetch'i değiştirmek için bir `fetch` taşıyabilir (depoda bunu ayarlayan bir şey yok).
+Tek dışa aktarım. Ayrıştırır, komut yoksa usage yazdırır ve 2 döndürür; `--help` veya `-h` komuttan sonra gelirse (`ansekai push --help`) ya da komut `help` kelimesiyse 0 döndürür. Not: ilk argüman her zaman komut sayılır, yani tek başına `ansekai --help` ve `ansekai -h` "Unknown command" olur (1 döndürür). `init`, `status`, `push`, `pull`, `whoami` komutlarına yönlendirir; bilinmeyen komut usage'lı bir Stop'tur. `Stop`, `ConfigError` ve `FileError`'u yakalar (mesajı yazdırır, 1 döndürür) ve `ApiError`'u yakalar (`explain` yazdırır, 1 döndürür; gösterilen url `--url` veya "the site" kelimeleridir). Diğer hatalar (hatalar, EACCES gibi dosya sistemi hataları) yeniden fırlatılır. `bin/ansekai.mjs` ve her test tarafından çağrılır. `io` nesnesi gerçek fetch'i değiştirmek için bir `fetch` (yalnızca bir test ayarlar) ve kişiye soran bir `confirm` taşıyabilir; o yoksa cevap hayırdır.
 
 ### `test/cli.test.mjs` — sahte bir panelle uçtan uca testler
 
@@ -202,9 +230,10 @@ Tek dışa aktarım. Ayrıştırır, komut yoksa usage yazdırır ve 2 döndür�
 - `item(kind, name, source, extra)`: bir öğe ekler (`id` = `<kind>-<name>`, `live: null`, `versions: 0`, `graph: null`).
 - `view(thing)`: liste şekli: `id`, `name`, `liveVersion` (veya null), varsa `tickRate`.
 - `before`: sahte sunucuyu başlatır. Yalnızca `ansekai_dk_good` anahtarını kabul eder (aksi halde whoami için 401, başka yerlerde 404; gerçek panelin rotaları gizlemesi gibi), `METHOD path` bilgisini `state.calls` içine kaydeder, `/api/deploy/whoami`, liste, detay (`savedIsLive` = live, source'a eşit) ve create / save / publish çağrılarına cevap verir. `syntax error` içeren bir kaynak, publish'in 400 `code_error` cevabı vermesine yol açar.
-- `after`: sunucuyu kapatır.
+- `home`: `XDG_CONFIG_HOME` olarak verilen geçici bir klasör, böylece testler onları çalıştıranın sitelerine hiç dokunmaz.
+- `after`: sunucuyu kapatır ve `home`'u siler.
 - `folder()`: geçici bir dizin oluşturur ve testlerden sonra kaldırır.
-- `run(cwd, args, key, env)`: `main`'i yakalanmış çıktıyla çağırır; `{code, out, err}` döndürür. Boş anahtar, anahtar ayarlanmamış demektir.
+- `run(cwd, args, key, env, rest)`: `main`'i yakalanmış çıktıyla çağırır, `rest` `io` içine girer (`fetch`, `confirm`); `{code, out, err}` döndürür. Boş anahtar, anahtar ayarlanmamış demektir.
 
 #### Testler
 - "init writes ansekai.json and the code the game has": init tam yapılandırmayı ve dosyaları yapar; ikinci bir init "already here" der.
@@ -213,6 +242,8 @@ Tek dışa aktarım. Ayrıştırır, komut yoksa usage yazdırır ve 2 döndür�
 - "errors are sentences": anahtar yok, yanlış anahtar ("isn't one of"), bilinmeyen ad, eksik dosya, publish'te kötü Luau (`plugin broken: [string "broken"]:1: syntax error`), eksik `write` scope'u, yapılandırmada yanlış oyun id'si, bir plugin'in kabul etmediği bir ayar.
 - "pull keeps changes here unless forced and adds what the game has with --all": `--force` olmadan çıkış 1 ve dosyaya dokunulmaz; `--force --all` ile dosyanın üzerine yazılır, yapılandırmaya `weather` loop'u eklenir ve dosyası yazılır.
 - "a file stays inside the repository, by a path or by a link": `../secret`, `/etc/passwd`, `server/../../secret`, `C:\Windows\win.ini` reddedilir; dışarıdaki bir dosyaya symlink reddedilir ve dışarıdaki dosya değiştirilmez.
+- "pull and init write through no link that leaves the repository or leads nowhere": hedefi olmayan bir bağlantı, yolda böyle bir klasör, dışarıdaki bir klasör ve bağlantı olan `ansekai.json` reddedilir ve dışarıda hiçbir şey oluşturulmaz; içeride kalan bir bağlantı ve eksik klasörler çalışır.
+- "ansekai.json alone sends the key only to a site the person named before": evet denmeden hiçbir istek yapılmaz; bir kez `--url` verdikten ya da evet dedikten sonra dosya yeterlidir; dosyadaki başka bir url için yeniden sorulur.
 - "the key goes only to the site the person named, over HTTPS": çakışan url'ler ve `ANSEKAI_URL` olmadan CI, herhangi bir istekten önce durur (`state.calls` boş kalır); yerel olmayan bir sunucuya düz `http://` reddedilir; CI'da aynı url'yi adlandırmak çalışır.
 
 Not: testler tek bir `state`'i paylaşır ve sırayla çalışır; sonraki testler önceki testlerin yaptığı öğelere dayanır (örneğin init testinde yapılan `profile` plugin'i ve `weather` loop'u), yani sırayı değiştirmek veya birini tek başına çalıştırmak başarısız olabilir (belirsiz: sırayla yazılmışlar ve yalıtılmış değiller).
@@ -222,7 +253,8 @@ Not: testler tek bir `state`'i paylaşır ve sırayla çalışır; sonraki testl
 | Ad | Değer | Anlam |
 | --- | --- | --- |
 | `ANSEKAI_DEPLOY_KEY` | ortam değişkeni | Deploy key; her komut için gerekli. |
-| `ANSEKAI_URL` | ortam değişkeni | Site; CI'da gerekli. |
+| `ANSEKAI_URL` | ortam değişkeni | Site; CI'da, başka yerde de bir kez gerekli (ya da `--url`). |
+| `sites.json` | `$XDG_CONFIG_HOME/ansekai`, `%APPDATA%\ansekai` ya da `~/.config/ansekai` içinde | Kişinin adını verdiği siteler. |
 | `CI` | ortam değişkeni | Ayarlıysa yalnızca `ansekai.json` içindeki url reddedilir. |
 | `--url` | bayrak | Site; ikisi de varsa `ansekai.json` url'sinin origin'iyle eşleşmeli. |
 | `configName` | `ansekai.json` | Çalışma dizinindeki yapılandırma dosyası. |
@@ -237,7 +269,7 @@ Not: testler tek bir `state`'i paylaşır ve sırayla çalışır; sonraki testl
 
 ## Isıran şeyler (Things that bite)
 
-- Anahtarın nereye gideceğine asla depo karar vermesin: `CI` ayarlıyken `ANSEKAI_URL` ayarlamak zorundasınız. `ANSEKAI_URL` ile dosyadaki url'nin origin'leri farklıysa araç reddeder.
+- Anahtarın nereye gideceğine asla depo karar vermesin: `CI` ayarlıyken `ANSEKAI_URL` ayarlamak zorundasınız, başka yerde sitenin adı bir kez verilmiş olmalı. CI dışında terminalsiz çalışan bir betik ilk seferinde `ANSEKAI_URL` ya da `--url` ister. `ANSEKAI_URL` ile dosyadaki url'nin origin'leri farklıysa araç reddeder.
 - Düz HTTP yalnızca `localhost`, `127.0.0.1`, `[::1]` için çalışır.
 - Önce anahtar denetlenir (`/api/deploy/whoami`), sonra anahtarın oyun id'si yapılandırmadaki `game` ile karşılaştırılır.
 - Kumi ile çizilmiş bir öğe, `--replace-graph` olmadıkça tüm push'u engeller; ardından graf silinir (save içinde `graph: null`) ve bu araçla geri getirilemez. `pull` yalnızca üretilmiş Luau kaynağını yazar, grafı asla yazmaz.
@@ -247,7 +279,7 @@ Not: testler tek bir `state`'i paylaşır ve sırayla çalışır; sonraki testl
 - Oyundan gelen 404 çoğu zaman eksik bir scope anlamına gelir (rotalar gizlenir), `explain`'in dediği gibi.
 - Ayar adları değil, girdi adları tür bazında eşleşir: `names` içindeki bir ad, o adı taşıyan tüm türlerin girdilerini seçer.
 - Satır sonları: dosyalar `\n` ile karşılaştırılır ve gönderilir; push edilen bir Windows dosyası `\n` ile ulaşır.
-- `writeLocal` klasörleri denetlemeden önce oluşturur; `insideRepository` onun önünde kalmalıdır.
+- Deponun dosyalarını yalnızca `src/files.mjs` ile okuyun ve yazın: eksik bir dosya ile hiçbir yere gitmeyen bir bağlantı `readFile` için aynı görünür.
 - `createOnly` ayarlar (loop `tickRate`) loop bir kez var olduktan sonra push ile asla değiştirilmez; hızı değiştirmek panelde yapılır.
 - `package.json` yalnızca `bin` ve `src` yayımlar; testler gönderilmez.
 - Testler durumu paylaşır ve sıraya bağlıdır.
@@ -258,4 +290,4 @@ Not: testler tek bir `state`'i paylaşır ve sırayla çalışır; sonraki testl
 2. **Yeni bir bayrak ekleme**: `flags`'e bir alan ve `parse` içine bir `case` ekleyin (`src/cli.mjs`), `usage`'a ekleyin, sonra komutta `flags.<name>` kullanın.
 3. **Bir room template'e veya loop'a yeni ayar ekleme**: o türün `settings` listesine anahtarı ekleyin (`src/kinds.mjs`; bir save'in değiştirmemesi gerekiyorsa `createOnly`'ye de). Panelin create/save rotalarının onu kabul ettiğini ve doğru `status`/`push` karşılaştırması için liste cevabının alanı içerdiğini denetleyin (`changedSettings`'e bakın). Bir test durumu ekleyin.
 4. **Yeni bir kod türü ekleme** (dördüncü): `src/kinds.mjs` içindeki `kinds`'a tüm alanlarla (`label`, `list`, `listed`, `detail`, `detailed`, `idField`, `create`, `save`, `publish`, `settings`, `createOnly`) bir girdi ekleyin; `kindNames` onu alır ve `entriesOf`, `status`, `push`, `pull`, `init` değişmeden çalışır; tek istisna `init`'in `{ plugins: {}, rooms: {}, loops: {} }` nesnesini elle kurmasıdır (yeni grubu oraya ekleyin) ve `test/cli.test.mjs` içindeki test sunucusunun onun için rotalara ihtiyacı vardır.
-5. **Sitenin ne olması gerektiğini değiştirme**: yalnızca `src/cli.mjs` içindeki `siteFor`'u düzenleyin ve "the key goes only to the site the person named" testlerini yeşil tutun.
+5. **Sitenin ne olması gerektiğini değiştirme**: yalnızca `src/cli.mjs` içindeki `siteFor`'u düzenleyin ve "the key goes only to the site the person named" ve "ansekai.json alone sends the key only to a site the person named before" testlerini yeşil tutun.

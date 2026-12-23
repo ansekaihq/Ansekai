@@ -63,7 +63,7 @@ No threads here. Concurrency is at workflow level: group `backend-${{ github.ref
 
 - `permissions: contents: read` on both workflows; `persist-credentials: false` on every checkout.
 - `SIBLINGS_TOKEN` (fine-grained, Contents read) reads private sibling repos; fallback `github.token`.
-- Downloads are verified: sha256 for libraries and Node, sha512 for Godot.
+- Downloads are verified against sums kept in the repository: sha256 for libraries and Node (`deploy/install.sh`), sha512 for Godot (`backend-ci.sh`), hashes for the Python packages (`e2e-requirements.txt`). Actions are named by commit, images by digest.
 - `backend-ci.sh` uses `eval` on lines grepped from `deploy/install.sh`; that file is trusted input.
 - The e2e container runs with `seccomp=unconfined` (io_uring) and the docker socket mounted (to `docker exec` into Scylla). It runs only on push, schedule and manual runs, not on pull requests, so PR code does not get that access.
 - Dependabot cannot see the C/C++ libraries; they are watched by hand.
@@ -92,7 +92,7 @@ These pages are design and feature text; they were skimmed by heading only (uncl
 
 1. New fuzzer: write it in `backend/tests/fuzz/`, add the target in `backend/tests/fuzz/CMakeLists.txt`, then add the name to the `--target` list and the `for fuzzer` loop in `backend-ci.sh`; add a dict/seed line if needed.
 2. Bump a library or Node line: edit versions and `_SHA` lines in `deploy/install.sh` only.
-3. New sibling repo in e2e: add an `actions/checkout@v7` step with `path`, `persist-credentials: false` and the token fallback, then its build in `backend-ci.sh`.
+3. New sibling repo in e2e: add an `actions/checkout` step, by the commit the others name, with `path`, `persist-credentials: false` and the token fallback, then its build in `backend-ci.sh`.
 4. Change a schedule: edit `on.schedule` and the matching `if:` strings (both places). Fuzz time: `FUZZ_SECONDS` in the `fuzz` job.
 5. New Dependabot folder: add an `updates` entry. New CLI-like test: add a job to `sdks.yml` and extend both `paths` lists.
 6. New docs page: add `docs/<name>.md`; keep links relative.

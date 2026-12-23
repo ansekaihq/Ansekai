@@ -1,12 +1,11 @@
 // ansekai init, status, pull, push and whoami: the Luau of a repository and the code of a game kept the same
 // The deploy key comes from ANSEKAI_DEPLOY_KEY, never from a file of the repository
 
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, relative, isAbsolute } from "node:path";
-
 import { Api, ApiError } from "./api.mjs";
 import { ConfigError, configName, entriesOf, readConfig, writeConfig } from "./config.mjs";
+import { FileError, readInside, writeInside } from "./files.mjs";
 import { kinds, kindNames } from "./kinds.mjs";
+import { knowsSite, rememberSite } from "./sites.mjs";
 
 const usage = `Usage: ansekai <command> [options]
 
@@ -21,7 +20,7 @@ const usage = `Usage: ansekai <command> [options]
     --force          Write over files that have changes here
   whoami             The game and the scopes of the key
 
-  --url <site>       The site, when ansekai.json has none
+  --url <site>       The site the key goes to. Named once, here or in ANSEKAI_URL, ansekai.json is enough after
 
 The key comes from ANSEKAI_DEPLOY_KEY. The Settings page of the game on the panel makes one.`;
 
@@ -74,45 +73,18 @@ function parse(argv) {
 // Line endings of Windows don't make a file differ from the code of the game
 const same = (first, second) => first.replace(/\r\n/g, "\n") === second.replace(/\r\n/g, "\n");
 
-// A link inside the repository can point out of it like ../ can, where it ends is what must be inside
-async function within(cwd, path) {
-  const where = relative(await realpath(cwd), await realpath(path));
-
-  if (where.startsWith("..") || isAbsolute(where)) {
-    throw new Stop(`${relative(cwd, path)} leads outside of the repository`);
-  }
-}
-
 async function readLocal(cwd, file) {
-  try {
-    await realpath(join(cwd, file));
-  } catch {
-    return null;
-  }
+  const text = await readInside(cwd, file);
 
-  await within(cwd, join(cwd, file));
-
-  return (await readFile(join(cwd, file), "utf8")).replace(/\r\n/g, "\n");
+  return text === null ? null : text.replace(/\r\n/g, "\n");
 }
 
-async function writeLocal(cwd, file, text) {
-  await mkdir(dirname(join(cwd, file)), { recursive: true });
-  await within(cwd, dirname(join(cwd, file)));
-
-  try {
-    await within(cwd, join(cwd, file));
-  } catch (error) {
-    if (error instanceof Stop) {
-      throw error;
-    }
-  }
-
-  await writeFile(join(cwd, file), text);
-}
+const isLocal = (url) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
 
 // The site the key goes to. A repository can be changed by anyone who opens a pull request, so the url of its file never wins over the one
-// the person named, and in CI it isn't enough alone: a pull request that changes it would get the key. Plain HTTP only to this machine
-function siteFor(io, flags, config) {
+// the person named, and alone it is only enough for a site the person named before: a pull request that changes it would get the key.
+// In CI nobody named one before. Plain HTTP only to this machine
+async function siteFor(io, flags, config) {
   const named = flags.url ?? io.env.ANSEKAI_URL;
   const written = config?.url;
   const origin = (address) => {
@@ -138,10 +110,17 @@ function siteFor(io, flags, config) {
   }
 
   const parsed = new URL(origin(url));
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  const local = isLocal(url);
 
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) {
     throw new Stop(`${url} isn't HTTPS. The key goes only over HTTPS, plain HTTP only to this machine.`);
+  }
+
+  // What stays on this machine needs no name
+  if (!named && !local && !(await knowsSite(io.env, parsed.origin))) {
+    if (!(await io.confirm?.(`${configName} sends your key to ${parsed.origin}, a site you haven't named before. Is it yours?`))) {
+      throw new Stop(`The key didn't go to ${parsed.origin}: only ${configName} names it. Name the site once with --url ${parsed.origin} if it is the right one.`);
+    }
   }
 
   return url;
@@ -155,8 +134,7 @@ async function connect(io, flags, config) {
     throw new Stop("Set ANSEKAI_DEPLOY_KEY to a deploy key. The Settings page of the game on the panel makes one.");
   }
 
-  const url = siteFor(io, flags, config);
-
+  const url = await siteFor(io, flags, config);
   const api = new Api(url, key, io.fetch);
   let who;
 
@@ -168,6 +146,11 @@ async function connect(io, flags, config) {
     }
 
     throw error;
+  }
+
+  // The person named this site or said yes to it and it knows the key, from now on ansekai.json may name it alone
+  if (!isLocal(url) && !io.env.CI) {
+    await rememberSite(io.env, new URL(url).origin);
   }
 
   if (config?.game && config.game !== who.gameId) {
@@ -421,7 +404,7 @@ async function pull(io, flags, names) {
         continue;
       }
 
-      await writeLocal(io.cwd, entry.file, detail.source);
+      await writeInside(io.cwd, entry.file, detail.source);
       io.out.write(`wrote ${entry.file}${detail.graph ? ", it is drawn in Kumi on the panel" : ""}\n`);
     }
   }
@@ -495,7 +478,7 @@ export async function main(argv, io) {
         throw new Stop(`Unknown command ${parsed.command}\n\n${usage}`);
     }
   } catch (error) {
-    if (error instanceof Stop || error instanceof ConfigError) {
+    if (error instanceof Stop || error instanceof ConfigError || error instanceof FileError) {
       io.err.write(`${error.message}\n`);
       return 1;
     }

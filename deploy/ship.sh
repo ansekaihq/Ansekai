@@ -5,7 +5,8 @@
 #
 #   ship.sh [--wave 5] [--now] root@203.0.113.20 root@203.0.113.21 ...  update servers that already run Ansekai
 #   ship.sh --new root@203.0.113.30 -- --domain node.example.com --email you@example.com [other options of install.sh]
-#                                                                       set up a new server from the release, in minutes
+#                                                                       set up a new server from the release, in minutes; it ends with
+#                                                                       the code its setup page asks for
 #
 # A server lets its rooms end before it installs: no new rooms, empty ones close after ten minutes, the rest by a deadline of
 # 24 hours that the admin can bring closer on the network page. --now installs at once, for a fix that can't wait.
@@ -48,7 +49,7 @@ $new || [[ ${#options[@]} -eq 0 ]] || fail "options of install.sh only go with -
 
 manifest=$(readlink -f "$RELEASES/latest.json" 2>/dev/null || true)
 [[ -n $manifest && -f $manifest ]] || fail "no release here yet, make one with install.sh --release"
-package=$RELEASES/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$manifest")
+package=$RELEASES/$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$manifest")
 [[ -f $package && -f $manifest.sig && -f $ETC/release-keys.json && -f $ETC/root.pub ]] || fail "the release or its keys are incomplete in $RELEASES and $ETC"
 [[ -f $CHECKER ]] || fail "$CHECKER is missing, ship.sh runs from the deploy folder next to it"
 
@@ -56,9 +57,9 @@ echo "release $(basename "$package" .tar.gz), $(du -h "$package" | cut -f1), to 
 logs=$(mktemp -d)
 
 # One server: copy the release and its keys, then the release.sh of the release itself installs it, so the tools match what they install
-# A user other than root, like admin on AWS, copies into /tmp and installs with sudo; every step needs the one before it
+# A user other than root, like admin on AWS, copies into a folder of its own and installs with sudo; every step needs the one before it
 ship() {
-    local server=$1 log=$logs/${1//[^a-zA-Z0-9.]/_}.log sudo="" given="" stage=/tmp/ansekai-ship
+    local server=$1 log=$logs/${1//[^a-zA-Z0-9.]/_}.log sudo="" given="" stage
     [[ $server == root@* || $server != *@* ]] || sudo=sudo
     [[ ${#options[@]} -eq 0 ]] || given=$(printf '%q ' "${options[@]}")
 
@@ -69,13 +70,15 @@ ship() {
     # A server seen for the first time is trusted like root.pub is: once, over SSH
     local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
+    # A new folder that only this user reaches, with a name nobody knows before: root runs what is copied there
+    stage=$(ssh "${ssh_options[@]}" "$server" "mktemp -d /tmp/ansekai-ship.XXXXXXXXXX" 2>"$log") || return 1
+    [[ $stage =~ ^/tmp/ansekai-ship\.[A-Za-z0-9]{10}$ ]] || { echo "$server gave no folder to copy into" >>"$log"; return 1; }
+
     # The names in the heredoc are of this server and filled in here on purpose
     # The install runs as a unit of systemd: it waits for the rooms for hours, a lost SSH must not stop it halfway
     # shellcheck disable=SC2087
     {
-        # A run before this one unpacked there as root, the user only makes the folder again so that scp can write into it
-        ssh "${ssh_options[@]}" "$server" "$sudo rm -rf $stage && mkdir -p $stage" &&
-            scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$CHECKER" "$server:$stage/" &&
+        scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$CHECKER" "$server:$stage/" &&
             ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
 set -euo pipefail
 trap 'rm -rf $stage' EXIT
@@ -83,7 +86,8 @@ trap 'rm -rf $stage' EXIT
 mkdir -p $RELEASES $ETC $SHIP
 chown root:root $SHIP
 chmod 755 $SHIP
-mv $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
+# Copied, not moved: the files in the releases are root's and not of the user who brought them
+install -m 644 $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
 install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
 # root.pub is given once; after that only the root key can change what a server trusts
 test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
@@ -91,13 +95,15 @@ rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
 # The release.sh of this main checks the signature first, the one inside the package only runs once its package is signed: a package that
 # isn't would run its own script as root otherwise
 bash $stage/$(basename "$CHECKER") verify $RELEASES/$manifest_name
-tar -xzf $RELEASES/$name -C $RELEASES/.ship ./src/Ansekai/deploy
+tar -xzf $RELEASES/$name -C $RELEASES/.ship --no-same-owner ./src/Ansekai/deploy
 echo "bash $RELEASES/.ship/src/Ansekai/deploy/release.sh install $RELEASES/$manifest_name $now -- $given" >$SHIP/ship.run
 rm -f $SHIP/ship.exit $SHIP/ship.log
+# The log of a new server ends with the code of its setup page, only root reads it
+install -m 600 /dev/null $SHIP/ship.log
 systemctl reset-failed ansekai-ship 2>/dev/null || true
 systemd-run --unit=ansekai-ship --collect --quiet bash -c "bash $SHIP/ship.run >$SHIP/ship.log 2>&1; echo \\\$? >$SHIP/ship.exit"
 EOF
-    } >"$log" 2>&1 || return 1
+    } >>"$log" 2>&1 || { ssh "${ssh_options[@]}" "$server" "$sudo rm -rf $stage" >>"$log" 2>&1 || true; return 1; }
 
     # Watch it: the rooms left now and then, the end with the exit of the install
     local answer code rooms lost=0 told=0 started=$SECONDS
@@ -105,7 +111,9 @@ EOF
     while true; do
         sleep 15
 
-        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.exit 2>/dev/null || echo running; $sudo cat $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
+        # The status is a file of the server: read as its user, so a link there leads to nothing more than the server itself could read, and only for
+        # a moment, a FIFO would hold this for good
+        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.exit 2>/dev/null || echo running; $sudo runuser -u ansekai -- timeout 5 head -c 4096 $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
             lost=$((lost + 1))
             ((lost < 20)) || { echo "  $server: no answer over SSH for five minutes, the install goes on there: ship again to watch it" >&2; return 1; }
             continue
@@ -122,7 +130,7 @@ EOF
 
         if ((SECONDS - told >= 300)); then
             told=$SECONDS
-            rooms=$(sed -n '2p' <<<"$answer" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read() or "{}").get("rooms", "?"))' 2>/dev/null || echo "?")
+            rooms=$(sed -n '2p' <<<"$answer" | python3 -I -c 'import json, sys; print(int(json.loads(sys.stdin.read())["rooms"]))' 2>/dev/null || echo "?")
             echo "  $server: waiting for its rooms, $rooms left after $(((SECONDS - started) / 60)) minutes"
         fi
     done
@@ -145,6 +153,8 @@ run_wave() {
         if wait "${pids[$index]}"; then
             done_servers+=("${names[$index]}")
             echo "  ${names[$index]}: done"
+            # What a new server needs next, with the code its setup page asks for
+            ! $new || sed '1,/== Done/d' "$logs/${names[$index]//[^a-zA-Z0-9.]/_}.log"
         else
             failed+=("${names[$index]}")
             echo "  ${names[$index]}: failed, the last lines:"

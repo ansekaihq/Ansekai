@@ -28,7 +28,7 @@ GitHub olayı (push, PR, cron, elle)
 
 | Dosya | Ne tutar | Ayrıntı |
 |---|---|---|
-| `.github/dependabot.yml` | npm (`/frontend`, `/SDKs/cli`) ve GitHub Actions güncelleme takvimi | [part-1](part-1.md) |
+| `.github/dependabot.yml` | npm (`/frontend`, `/SDKs/cli`), GitHub Actions ve testlerin Python paketleri için güncelleme takvimi | [part-1](part-1.md) |
 | `.github/workflows/sdks.yml` | `cli` işi: Node 22 ile CLI testleri | [part-1](part-1.md) |
 | `.github/workflows/backend.yml` | `panel`, `e2e`, `fuzz`, `sanitizers` işleri | [part-1](part-1.md) |
 | `.github/scripts/backend-ci.sh` | Konteyner betiği: kütüphaneleri ve sunucuyu derler, fuzz veya e2e çalıştırır, sanitizer raporlarını toplar | [part-1](part-1.md) |

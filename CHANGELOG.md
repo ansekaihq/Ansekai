@@ -13,6 +13,15 @@
 - Loops: all loops of a game wait for the database at most ten times the code time of the plan in a second, and hold 2 of the 4 threads of loops.
 - Rooms: all rooms of a game share a time on the threads of a server, 500 ms a second with Solo, 2,000 with Studio and 4,000 with Live. Rooms that take more tick late and the log says so. A step that waits too long for the database is lost and logged, it no longer counts toward the failures that end a room or stop a loop. A key of the state has to be UTF-8, another one is an error of the code and no longer ends the room.
 - Rooms: a plugin or a loop that opens a room in another region waits for it only as long as the run may take.
+- Deploy: a new server shows a setup code at the end of `install.sh` and `ship.sh --new`, the setup page asks for it.
+- Deploy: the backups are in `/var/backups/ansekai`, which only root reads. The ones in `/var/lib/ansekai/backups` go after their 14 days, a job that copies them needs the new folder. The README tells how a backup goes back.
+- Deploy: `release.sh` takes a member only by an address, leaves out an answer whose signatures don't hold and asks the next member when a package isn't the right one.
+- Deploy: what root runs belongs to root, also what came from a clone, a package or the archive of Node.js. Root waits for no file of the server, and a server can't put off its own update.
+- Deploy: the docs run as a user of their own without the secret of the frontend, Caddy gives them their pages on `127.0.0.1:3002`, `--docs-api-port` moves it.
+- Deploy: with `--cloudflare` its addresses are free of the limits on 80 and 443 only. The Caddyfile is replaced once Caddy takes the new one. `uninstall.sh --purge` takes every user, script and folder along.
+- Deploy: `ansekai.env` has `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`.
+- CLI: `url` in `ansekai.json` is enough only for a site you named once with `--url` or `ANSEKAI_URL`, for another one it asks. A link in the repository that leads out or nowhere is refused.
+- CI and builds: Node.js, Godot, the actions, the images, the Python of the tests and the keys of the apt repositories are named by their hashes.
 - Network: a new server joins with a code the admin makes under **Add a server** on the Network page. It works once and for an hour, may be for one address only, and carries the address and the key of the main, so a server that joins trusts nobody else. The key of the network no longer lets anyone join, it only opens the releases, and the page doesn't show it anymore. `ANSEKAI_NETWORK_KEY` takes a join code now and `ANSEKAI_NETWORK_SEEDS` is gone; servers that joined already notice nothing. The admin hears of every server that joins.
 - Network: the Network page says for every server whether it reaches PostgreSQL and ScyllaDB.
 - ScyllaDB: a cluster with a login works. Its user and password go into **ScyllaDB login** on the Network page, the main keeps the password locked and hands it to every node; `ANSEKAI_SCYLLA_USER` and `ANSEKAI_SCYLLA_PASSWORD` do it for one server. `ANSEKAI_SCYLLA_CA` turns on TLS.

@@ -37,7 +37,7 @@ push.sh root@ip --domain .. --email ..
                                           builds nghttp3, ngtcp2, cassandra driver -> /opt/ansekai/deps
                                           Node.js -> /opt/ansekai/node
                                           users, folders, PostgreSQL role + database
-                                          writes /etc/ansekai/ansekai.env, panel.env, docs.env
+                                          writes /etc/ansekai/ansekai.env (with the setup code), panel.env, docs.env
                                           builds server + panel (+docs)
                                           installs scripts + systemd units + guard (nftables)
                                           writes /etc/caddy/Caddyfile, reloads Caddy
@@ -75,7 +75,7 @@ Trust chain on a server: `/etc/ansekai/root.pub` (given once by hand) verifies `
 One long script, run as root. Every step can be repeated. It remembers its options in `/etc/ansekai/install.conf` and loads that file at start, so a run with no options is an update. Modes (the variable `mode`): `source` (default, builds here), `release` (`--release`, main builds a package and installs it), `package` (`--package <manifest>`, install a signed release), `build` (`--build-only`, used inside the container: only builds). The script is a straight line of steps, with a few helper functions defined along the way.
 
 #### Header variables and constants
-Set at the top: `SRC=/opt/ansekai/src`, `DEPS=/opt/ansekai/deps`, `NODE=/opt/ansekai/node`, `DATA=/var/lib/ansekai`, `ETC=/etc/ansekai`, `CONF=$ETC/install.conf`, `DEPLOY=$SRC/Ansekai/deploy`. Versions with sha256 checks: `CLANG=21`, `NGHTTP3=1.18.0`, `NGTCP2=1.25.0`, `CASSANDRA=2.17.1` (each with `_SHA`), `NODE_LINE=latest-v24.x`. Option variables with defaults: `domain`, `email`, `docs`, `region=Europe`, `firewall=true`, `cloudflare=false`, `game_domain`, `panel_port=3000`, `docs_port=3001`, `server_port=4000`, `tls_port=4443`, `tcp_port=4001`, `udp_port=4002`, `members`, `local_certs=false`. After `. "$CONF"` they take last run's values. Never remembered (reset every run): `take_ports`, `now`, `update_caddy`, `mode`, `manifest`. `old_tls_port/old_tcp_port/old_udp_port` keep last run's game ports so the firewall can close them if they moved. `set -euo pipefail` and `shopt -u patsub_replacement` (so a `&` in a replacement text stays a `&` on bash 5.2).
+Set at the top: `SRC=/opt/ansekai/src`, `DEPS=/opt/ansekai/deps`, `NODE=/opt/ansekai/node`, `DATA=/var/lib/ansekai`, `ETC=/etc/ansekai`, `CONF=$ETC/install.conf`, `DEPLOY=$SRC/Ansekai/deploy`. Versions with sha256 checks: `CLANG=21`, `NGHTTP3=1.18.0`, `NGTCP2=1.25.0`, `CASSANDRA=2.17.1` (each with `_SHA`), `NODE_VERSION=24.24.0` (`NODE_X64_SHA`, `NODE_ARM64_SHA`). `LLVM_KEY` and `CADDY_KEY` are the fingerprints of the keys of two apt repositories. Option variables with defaults: `domain`, `email`, `docs`, `region=Europe`, `firewall=true`, `cloudflare=false`, `game_domain`, `panel_port=3000`, `docs_port=3001`, `docs_api_port=3002`, `server_port=4000`, `tls_port=4443`, `tcp_port=4001`, `udp_port=4002`, `members`, `local_certs=false`. After `. "$CONF"` they take last run's values. Never remembered (reset every run): `take_ports`, `now`, `update_caddy`, `mode`, `manifest`. `old_tls_port/old_tcp_port/old_udp_port` keep last run's game ports so the firewall can close them if they moved. `set -euo pipefail` and `shopt -u patsub_replacement` (so a `&` in a replacement text stays a `&` on bash 5.2).
 
 #### `say`
 Prints a bold `== title` line. Used between steps.
@@ -87,13 +87,13 @@ Prints a red `error:` message to stderr and exits 1. Used everywhere for checks.
 `port_owner <port> [udp]` prints `"name pid"` of the program that listens on the port, empty if none. Uses `ss`. A free port must not stop the script, so it ends with `|| true`. Called by `check_ports` and `check_own_ports`.
 
 #### `check_own_ports`
-Checks the ports of Ansekai: seven checks in all (panel, docs only if `--docs`, server, game HTTPS on TCP, WebTransport on UDP of the TLS port, game TCP, game UDP). If another program holds one, it lists it with the option that moves it (for example `--panel-port`) and exits 1. A port held by a unit whose name starts with `ansekai-` is skipped (the old run's service will restart on the new build). Why: a taken port would only show after the long builds.
+Checks the ports of Ansekai: eight checks in all (panel, docs and the docs API only if `--docs`, server, game HTTPS on TCP, WebTransport on UDP of the TLS port, game TCP, game UDP). If another program holds one, it lists it with the option that moves it (for example `--panel-port`) and exits 1. A port held by a unit whose name starts with `ansekai-` is skipped (the old run's service will restart on the new build), and so is Caddy on the port of the docs API. Why: a taken port would only show after the long builds.
 
 #### `check_ports`
 Caddy needs 80 and 443. Finds who holds them. If it is `caddy`, fine. If it is nginx, apache2/httpd or lighttpd, the script knows the service name. With `--take-ports` (variable `take_ports`) and only known web servers, it runs `systemctl disable --now` on them. Otherwise it prints what holds the ports, how to stop it, and exits 1. An unknown program is never touched. It is called twice: before the builds, and again right before Caddy is started (after the Caddyfile is validated).
 
 #### Option parsing loop
-A `while/case` over arguments: `--domain --email --docs --no-docs --region --panel-port --docs-port --server-port --tls-port --tcp-port --udp-port --no-firewall --cloudflare --no-cloudflare --game-domain --take-ports --now --update-caddy --members --local-certs --release --package --build-only`. Unknown option: `fail`. `--package` runs `readlink -f` on the manifest path. `--no-cloudflare` also clears `game_domain`.
+A `while/case` over arguments: `--domain --email --docs --no-docs --region --panel-port --docs-port --docs-api-port --server-port --tls-port --tcp-port --udp-port --no-firewall --cloudflare --no-cloudflare --game-domain --take-ports --now --update-caddy --members --local-certs --release --package --build-only`. Unknown option: `fail`. `--package` runs `readlink -f` on the manifest path. `--no-cloudflare` also clears `game_domain`.
 
 #### Validation block
 - Must be root.
@@ -101,7 +101,7 @@ A `while/case` over arguments: `--domain --email --docs --no-docs --region --pan
 - `--cloudflare` needs a `--game-domain` different from the domain (Cloudflare only carries HTTPS on 443, game ports need a name that is not proxied).
 - Each port is a number 1..65535 and not 80/443.
 - Each `--members` entry must be an IP (v4 or v6, optional `/prefix`); names are refused because the firewall would need DNS.
-- The panel, docs, server, TLS and TCP ports must be five different numbers; `udp_port` must differ from `tls_port` (WebTransport uses UDP of the TLS port).
+- The panel, docs, server, TLS and TCP ports, and with `--docs` the docs API port, must be different numbers; `udp_port` must differ from `tls_port` (WebTransport uses UDP of the TLS port).
 - `RELEASE` is set to the `release.sh` next to this script.
 - In `source` mode, refuse if `/opt/ansekai/src` is a symlink (the server installs releases; building in place would write into a release).
 
@@ -109,7 +109,7 @@ A `while/case` over arguments: `--domain --email --docs --no-docs --region --pan
 Unless `mode=build`, writes all remembered options to `$CONF`. The region is written with `printf %q` so "North America" survives.
 
 #### Copying code into `SRC`
-`here` is the repo folder two levels above this script. In `source` mode, if the script runs from somewhere other than `SRC`, it installs rsync if missing and rsyncs `Ansekai`, `Tsunagi`, `Kura`, `Docs` (also `Ansekai-Docs` renamed to `Docs`) into `SRC`, excluding `.git`, `build`, `node_modules`, `.next`, `.env*`, `automation`, `build.sh`, `/SDKs/`, `/backend/storage/`, `/backend/cache/`, `tsconfig.tsbuildinfo`. `--delete` is used, so the target mirrors the source. In `source`/`build` mode `Ansekai`, `Tsunagi`, `Kura` must exist under `SRC`; `--docs` needs `Docs`.
+`here` is the repo folder two levels above this script. In `source` mode, if the script runs from somewhere other than `SRC`, it installs rsync if missing and rsyncs `Ansekai`, `Tsunagi`, `Kura`, `Docs` (also `Ansekai-Docs` renamed to `Docs`) into `SRC`, excluding `.git`, `build`, `node_modules`, `.next`, `.env*`, `automation`, `build.sh`, `/SDKs/`, `/backend/storage/`, `/backend/cache/`, `tsconfig.tsbuildinfo`. `--delete` is used, so the target mirrors the source, and `--chown=root:root` makes the copies root's. After it, also when `push.sh` brought the code, `chown -R root:root` runs over `SRC`: root builds and runs what is there, so the user who owns the clone doesn't own it on the server. In `source`/`build` mode `Ansekai`, `Tsunagi`, `Kura` must exist under `SRC`; `--docs` needs `Docs`.
 
 #### OS and kernel checks
 `/etc/os-release` must say Debian or Ubuntu. Kernel must be 6.0 or newer (io_uring multishot receive). Ports are checked before this (not in build mode).
@@ -117,8 +117,11 @@ Unless `mode=build`, writes all remembered options to `$CONF`. The region is wri
 #### Packages
 `apt-get install` with a list per mode: build (compilers, cmake, ninja, dev libs), package/release (runtime packages incl. `postgresql`, `caddy`), source (both). Then OpenSSL must be 3.5+ (QUIC, Argon2 need it), else `fail`.
 
+#### `apt_key`
+`apt_key <url> <fingerprint> <file>`: downloads the key of an apt repository, checks that the file holds exactly one key and that it has the fingerprint named in this script (`LLVM_KEY`, `CADDY_KEY`), and writes it to `<file>` as a keyring. Else `fail` with the key it got. The key comes from the same place as the packages, so the script has to know it already.
+
 #### Caddy from its own repository
-If `mode=package` and the verified manifest has `"caddy": "upstream"`, `update_caddy` becomes true. With `--update-caddy` and no source list yet: adds the Caddy apt key and list, downloads the package first, removes the distro Caddy, installs the new one (`--force-confold` keeps config). With the list already there: just installs. Then if the list exists, Caddy must be 2.10 or newer (X25519MLKEM768 post-quantum key exchange), else `fail`.
+If `mode=package` and the verified manifest has `"caddy": "upstream"`, `update_caddy` becomes true. With `--update-caddy` and no source list yet: adds the Caddy apt key (`apt_key`) and writes the list, downloads the package first, removes the distro Caddy, installs the new one (`--force-confold` keeps config). With the list already there: just installs. Then if the list exists, Caddy must be 2.10 or newer (X25519MLKEM768 post-quantum key exchange), else `fail`.
 
 #### clang
 In `source`/`build` mode, if `clang++-21` is missing: use apt.llvm.org if it has a branch for the distro codename, otherwise the distro `clang` which must be 19+ (C++23).
@@ -129,16 +132,16 @@ The libraries step (these three calls and the `ngtcp2` check) runs only in `sour
 `build_library <name> <version> <url> <sha> <pkg-config module> [cmake args]`. If `pkg-config` already reports that exact version, prints "is there" and returns. Otherwise downloads the tar to `/opt/ansekai/downloads`, checks sha256, extracts to a temp dir, builds with CMake+Ninja into `DEPS` with RPATH `$DEPS/lib`, installs, removes the temp dir. Called for nghttp3, ngtcp2 (with OpenSSL backend) and the Cassandra driver (`-Wno-error`, policy minimum 3.5). After, `libngtcp2_crypto_ossl` must exist. The libraries stay out of system paths (`/etc/ld.so.conf.d/ansekai.conf` is removed) so the distro curl does not load them.
 
 #### Node.js block
-Picks `x64` or `arm64` from `uname -m`, reads `SHASUMS256.txt` of the `latest-v24.x` line, finds the tarball name and version. If `$NODE/bin/node --version` differs, downloads, checks sha256, empties (not removes) `$NODE`, extracts. Puts `$NODE/bin` first in `PATH`.
+Picks `x64` or `arm64` from `uname -m`. The version (`NODE_VERSION`) and the sha256 of both archives (`NODE_X64_SHA`, `NODE_ARM64_SHA`) are in the script, how they get there is in [ARCHITECTURE.md](../../../deploy/ARCHITECTURE.md) section 10. If `$NODE/bin/node --version` differs or the file isn't root's, downloads, checks sha256, empties (not removes) `$NODE`, extracts with `--no-same-owner` (the archive names an owner of its own). Puts `$NODE/bin` first in `PATH`.
 
 #### `build_code`
 Builds the server with CMake/Ninja (target `ansekai`, clang 21, release, `CMAKE_BUILD_RPATH=$DEPS/lib`), then the panel (`frontend`) with `build_site`, then Docs if `--docs` or (build mode and `Docs` exists).
 
 #### `build_site`
-`build_site <folder> <settings file>`: in a subshell, loads the env file (if present) with `set -a`, then `npm ci` and `npm run build`. Next.js reads settings at build time. In build mode (`--build-only`), `build_code` runs and the script exits 0.
+`build_site <folder> <settings file>`: in a subshell, loads the env file (if present) with `set -a`, then `npm ci` and `npm run build`. Next.js reads settings at build time. Except in build mode it removes `.next` first: the pages wrote into it as their own user, and root builds on nothing they left. In build mode (`--build-only`), `build_code` runs and the script exits 0.
 
 #### Account and folders
-Creates system user `ansekai` (home `$DATA`) and `ansekai-web` (no home; runs panel and docs so a hole in a page reaches neither settings nor data). Creates `$DATA/{storage,cache,backups,update}` and `$ETC/tls`. `$DATA` is `ansekai:ansekai` 750; `$ETC` and `$ETC/tls` are `root:ansekai` 750.
+Creates system user `ansekai` (home `$DATA`), and `ansekai-web` and `ansekai-docs` (no home; they run the panel and the docs, so a hole in a page reaches neither settings nor data, and one in the docs not the panel). Creates `$DATA/{storage,cache,update}` and `$ETC/tls`. `$DATA` is `ansekai:ansekai` 750; `$ETC` and `$ETC/tls` are `root:ansekai` 750.
 
 #### Secret key
 Right after the folders: if `$ETC/secret.key` is missing or empty, `openssl rand -hex 32` writes a new key into it (`umask 077`, then back to 022) and the script prints `wrote $ETC/secret.key, back it up apart from the backups of the database`. An existing key is never replaced, because what it locked cannot be opened without it. Then the file is `root:ansekai` 640. The server reads it at the start (`ANSEKAI_SECRET_KEY_FILE`, default `/etc/ansekai/secret.key`) and uses it to lock the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets in `users`). The nightly dump does not hold the key: back the file up apart from the database backups, because a backup that leaks with its key gives both, and give a server that gets a copy of the database the same file. The packages of every mode except `build` include `python3-cryptography`, so `release.sh` can open the locked network secret.
@@ -152,24 +155,33 @@ If `mode=release`: `release.sh build "$here"`, manifest is `/opt/ansekai/release
 #### `set_env`
 `set_env NAME VALUE`: if `NAME=` is in `ansekai.env`, replaces the line (through awk's environment so secrets are not arguments); otherwise appends. Used to set `ANSEKAI_PUBLIC_URL`, `ANSEKAI_NODE_NAME` (`game_domain` or `domain`), `ANSEKAI_PORT`, `ANSEKAI_TLS_PORT`, `ANSEKAI_TCP_PORT`, `ANSEKAI_UDP_PORT`, and once `ANSEKAI_FRONTEND_SECRET` (random 32 bytes hex). Everything else the owner wrote stays.
 
+#### `answer_of`
+`answer_of "<SQL>"`: asks the database a yes or no as the role `ansekai` of `DATABASE_URL`, never as postgres, for 30 seconds at most. Prints the first letter of the answer, `t` or `f`, nothing when the database doesn't answer. The password goes in the environment.
+
+#### `waits_for_setup`
+True while the setup page of this server wasn't done: the database has no `site_settings` yet (a new server), or its `setup_done` is false. A database that doesn't answer counts as set up, so an update never shows a code by mistake.
+
+#### Setup code
+`ANSEKAI_SETUP_TOKEN` in `ansekai.env` is what the setup page asks for, so an account on the machine isn't enough to set the server up. If it is empty and `waits_for_setup`, 24 random bytes in hex are written with `set_env`. It is made once and kept; a server that was set up before gets none.
+
 #### `panel.env` and `docs.env`
-Rewritten every run, `umask 077`, `root:root` 600. They hold `PORT`, `HOSTNAME=127.0.0.1`, `ANSEKAI_BACKEND_URL`, `ANSEKAI_TRUST_PROXY=true`, `ANSEKAI_FRONTEND_SECRET` (and `ANSEKAI_SITE_URL` for docs). systemd reads them as root before starting the pages. The secret proves to the server that a request really came from Caddy / the panel.
+Rewritten every run, `umask 077`, `root:root` 600. They hold `PORT`, `HOSTNAME=127.0.0.1`, `ANSEKAI_BACKEND_URL` and `ANSEKAI_TRUST_PROXY=true`; the panel also `ANSEKAI_FRONTEND_SECRET`, the docs `ANSEKAI_SITE_URL`. systemd reads them as root before starting the pages. The secret proves to the server that a request really came from Caddy / the panel. The docs don't get it: their `ANSEKAI_BACKEND_URL` is `http://127.0.0.1:$docs_api_port`, where Caddy lets only `GET /api/docs` and `/api/docs/page` through and adds the secret itself.
 
 #### Source mode build
-After the env files, if `mode=source`: `build_code`, then chown `.next` of the panel (and docs) to `ansekai-web` since Next.js writes its cache while running.
+After the env files, if `mode=source`: `build_code`, then chown `.next` of the panel to `ansekai-web` and of the docs to `ansekai-docs` since Next.js writes its cache while running.
 
 #### Services section
-Installs `sync-certs.sh` -> `/usr/local/sbin/ansekai-sync-certs`, `backup.sh` -> `ansekai-backup`, `release.sh` -> `ansekai-release`. Writes `$ETC/domain`, and `$ETC/game-domain` (or deletes it). With `--cloudflare`, downloads Cloudflare IP lists (`ips-v4`, `ips-v6`) with 20 s timeout; a failed download keeps the last list; no list at all is `fail`. Defines `cloudflare_ranges` (prints both lists on one line).
+Installs `sync-certs.sh` -> `/usr/local/sbin/ansekai-sync-certs`, `backup.sh` -> `ansekai-backup`, `release.sh` -> `ansekai-release`. Writes `$ETC/domain`, and `$ETC/game-domain` (or deletes it). With `--cloudflare`, downloads Cloudflare IP lists (`ips-v4`, `ips-v6`) with 20 s timeout; a failed download, or one with a line that isn't an address range, keeps the last list; no list at all is `fail`. Defines `cloudflare_ranges` (prints both lists on one line).
 Installs `guard/sysctl.conf` as `/etc/sysctl.d/90-ansekai.conf` and builds `$ETC/guard.nft` from `guard/guard.nft.template` (replacing `@TLS_PORT@`, `@TCP_PORT@`, `@UDP_PORT@`, plus Cloudflare sets `cloudflare4/cloudflare6` in table `inet ansekai_guard` when enabled). Installs every file in `systemd/` into `/etc/systemd/system`, `daemon-reload`, enables `ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check`, and `enable --now ansekai-release-take.path`. Disables `apt-daily-upgrade.timer` (system updates now go in with a release after rooms end), installs `os-check.sh` and `firewall.sh` as `ansekai-os-check` and `ansekai-firewall`, enables their timers, installs `nftables` if needed, restarts `ansekai-guard`. Docs service: enabled if `--docs`, else disabled and stopped.
 
 #### Caddy section
-Writes `/opt/ansekai/errors/502.html` from the template (`@DOCS_URL@`). Builds `/etc/caddy/Caddyfile` from `Caddyfile.template` with `@DOMAIN@ @EMAIL@ @SERVER_PORT@ @PANEL_PORT@ @TRUSTED@ @LOCAL_CERTS@ @FRONTEND_SECRET@`. With Cloudflare, `@TRUSTED@` becomes `trusted_proxies static <ranges>` and `client_ip_headers CF-Connecting-IP`. With `game_domain`, adds a site block redirecting that name to the main domain (only to get its certificate). With `--docs`, appends `Caddyfile.docs.template`. File is `root:caddy` 640 because it holds the frontend secret. `caddy validate`, `check_ports`, `systemctl enable caddy`, then `timeout 120 systemctl reload-or-restart caddy`; if that fails or Caddy is not active, a real restart (a reload once hung forever on a refused ACME certificate). If still not active it prints the last 15 journal lines and `fail`s.
+Writes `/opt/ansekai/errors/502.html` from the template (`@DOCS_URL@`). Builds `/etc/caddy/Caddyfile` from `Caddyfile.template` with `@DOMAIN@ @EMAIL@ @SERVER_PORT@ @PANEL_PORT@ @TRUSTED@ @LOCAL_CERTS@ @FRONTEND_SECRET@`. With Cloudflare, `@TRUSTED@` becomes `trusted_proxies static <ranges>` and `client_ip_headers CF-Connecting-IP`. With `game_domain`, adds a site block redirecting that name to the main domain (only to get its certificate). With `--docs`, appends `Caddyfile.docs.template` (`@DOCS@ @DOCS_PORT@ @DOCS_API_PORT@ @SERVER_PORT@ @FRONTEND_SECRET@`): the site of the docs and the door their pages come through. All of it goes into a new file of `mktemp` beside the old one, `root:caddy` 640 from the start because it holds the frontend secret; `caddy validate` checks it there, and only a good one is renamed over `/etc/caddy/Caddyfile`. Then `check_ports`, `systemctl enable caddy`, then `timeout 120 systemctl reload-or-restart caddy`; if that fails or Caddy is not active, a real restart (a reload once hung forever on a refused ACME certificate). If still not active it prints the last 15 journal lines and `fail`s.
 
 #### Firewall section (only if `firewall=true`)
 Installs `ufw`. Allows every SSH port found by `sshd -T` first (default 22) so you are not locked out. Deletes rules of game ports that moved. Allows 80/tcp. Deletes old `ansekai-cloudflare` rules (by number, highest first). With Cloudflare: removes the open 443 rules and allows 443/tcp only from each Cloudflare range (comment `ansekai-cloudflare`); otherwise allows 443 tcp and udp. Allows the TLS port (tcp+udp), TCP port, UDP port. `ufw --force enable`, then runs `ansekai-firewall` once to open member ports.
 
 #### Certificate, restarts, health, "Done"
-Tries `ansekai-sync-certs` up to 36 times with 5 s sleep (3 minutes). If `tls.env` still does not exist, prints a hint (the hourly timer tries again). Restarts `ansekai-backend`, `ansekai-panel`, `ansekai-docs` (if used), starts the cert and backup timers. In `release`/`package` mode runs `release.sh health`; if it fails, runs `release.sh rollback` and `fail`s ("the new release didn't answer"). Finally prints the site URLs, an SSH tunnel hint for the first setup (until setup is done the site only answers the local machine), the game ports, how to update, and a note that login mails need a mail server in `ansekai.env`.
+Tries `ansekai-sync-certs` up to 36 times with 5 s sleep (3 minutes). If `tls.env` still does not exist, prints a hint (the hourly timer tries again). Restarts `ansekai-backend`, `ansekai-panel`, `ansekai-docs` (if used), starts the cert and backup timers. In `release`/`package` mode runs `release.sh health`; if it fails, runs `release.sh rollback` and `fail`s ("the new release didn't answer"). Finally prints the site URLs, while `waits_for_setup` an SSH tunnel hint with the address of the setup page and the setup code (until setup is done the site only answers the local machine), the game ports, how to update, and a note that login mails need a mail server in `ansekai.env`.
 
 Callers: run by hand on a server, by `push.sh` over SSH, by `release.sh build` inside the container (`--build-only`), by `release.sh install` (`--package`), by `test/run.sh` (through `ship.sh --new`).
 
@@ -182,7 +194,7 @@ Used for the first install and for updates in source mode. Needs only SSH as roo
 - `server=$1`, the rest are options for `install.sh`.
 - `root` = two levels above the script. `Ansekai`, `Tsunagi`, `Kura` must exist there. `Docs` goes along if present, else `Ansekai-Docs` is sent as `Docs` (the `Ansekai-Docs:Docs` pair syntax: `from:to`). If neither exists and `--docs` is among the options, it stops.
 - `excludes` array: `.git/ build/ node_modules/ .next/ .env .env.local automation/ build.sh /SDKs/ /backend/storage/ /backend/cache/ tsconfig.tsbuildinfo`. So builds, secrets, player files and the SDKs never leave the computer.
-- `ssh $server mkdir -p /opt/ansekai/src`, then `rsync -az --delete` each repository into `/opt/ansekai/src/<to>/`.
+- `ssh $server mkdir -p /opt/ansekai/src`, then `rsync -az --no-owner --no-group --delete` each repository into `/opt/ansekai/src/<to>/`: the files belong to root there, not to whoever has the number of your user.
 - Finally `ssh -t` runs `bash /opt/ansekai/src/Ansekai/deploy/install.sh` with the options passed through `printf '%q '` so a value like "North America" stays one word.
 
 Side effects: writes to the server's `/opt/ansekai/src` (with `--delete`, extra files there are removed). Edge: if the server installs releases (`/opt/ansekai/src` is a symlink), `install.sh` refuses.
@@ -217,7 +229,7 @@ No args: prints usage lines 2-10, exit 2. `init`, `sign`, `show`, else `fail`.
 The biggest script. One file with many commands (see `case "$command"` at the bottom). It runs on the main and on every node. As root it first calls `own_state`.
 
 #### Constants
-`ROOT=/opt/ansekai`, `RELEASES=$ROOT/releases`, `WORK=$ROOT/build` (the container's build tree and caches), `ETC=/etc/ansekai`, `STATE=/var/lib/ansekai-release` (root's own state folder: the server user cannot write here), `OLD_STATE=/var/lib/ansekai/release` (where older versions kept state, which belongs to the server user so it is distrusted), `UPDATE=/var/lib/ansekai/update` (the server user's folder where `request.json`, `status.json`, `take.json`, `take-state.json` live), `CONF=$ETC/install.conf`, `IMAGE=docker.io/library/debian:13`.
+`ROOT=/opt/ansekai`, `RELEASES=$ROOT/releases`, `WORK=$ROOT/build` (the container's build tree and caches), `ETC=/etc/ansekai`, `STATE=/var/lib/ansekai-release` (root's own state folder: the server user cannot write here), `OLD_STATE=/var/lib/ansekai/release` (where older versions kept state, which belongs to the server user so it is distrusted), `UPDATE=/var/lib/ansekai/update` (the server user's folder where `request.json`, `status.json`, `take.json`, `take-state.json` live), `CONF=$ETC/install.conf`, `IMAGE=docker.io/library/debian:13@sha256:...` (the digest, so a moved tag changes nothing), `MAX_PACKAGE` = 1 GiB (the most `curl` takes for a package). Every `python3` runs with `-I`: no module is loaded from the folder root stands in.
 
 #### `say` / `fail`
 Same as in install.sh.
@@ -226,7 +238,10 @@ Same as in install.sh.
 `field <json> <key>` prints a field of a JSON file (empty if missing). Via python3.
 
 #### `count`
-`count <json> <key>` prints a whole non-negative integer, else exits 1. Why: the value goes into `(( ))`, where text like `a[$(cmd)]` would run as root. Only real ints pass.
+`count <json> <key>` prints a whole number from 0 to 2^53, else exits 1. Why: the value goes into `(( ))`, where text like `a[$(cmd)]` would run as root and a huge number would wrap around. Only real ints pass. `/dev/stdin` works as the file.
+
+#### `server_file`
+`server_file <path> [maxbytes=4096]` prints the start of a file in a folder the server writes. Python opens the folder and the file with `O_NOFOLLOW`, the file also with `O_NONBLOCK`, and reads only when what it opened is a plain file. So a link gives nothing and a FIFO holds nobody, whatever the server swaps in and whenever. Prints nothing when it can't read. Used for `take.json`, `request.json`, `status.json` and the old state folder.
 
 #### `key_id`
 Same idea as in release-keys.sh with `sha256sum`.
@@ -234,29 +249,29 @@ Same idea as in release-keys.sh with `sha256sum`.
 #### `seen`
 `seen <name>` reads `$STATE/<name>` (`release` or `keys`) = the highest sequence this server saw; default 0. Must match `^[0-9]{1,18}$` or `fail`.
 
-#### `old_value`
-`old_value <name> <maxbytes>` reads a value from the old folder only if it is a plain file and not a symlink, with `timeout 5 head -c`. A FIFO swapped in would otherwise hold root forever.
-
 #### `release_name`
 Regex check for a release name: `^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$` and no `..`. The name goes into paths, so it must be safe.
 
 #### `own_state`
-Makes `$STATE` root-owned (755). Once (marker file `moved`), if the old folder exists and is a real directory, copies over only checked values: `release` and `keys` (digits) and `previous` (a valid name), and only if not already present. Then touches `moved` and deletes the old folder. Called at the start of every root run and in `apply`, `take`.
+Makes `$STATE` root-owned (755). Once (marker file `moved`), if the old folder exists and is a real directory, copies over only checked values (read with `server_file`): `release` and `keys` (digits) and `previous` (a valid name), and only if not already present. Then touches `moved` and deletes the old folder. Called at the start of every root run and in `apply`, `take`.
 
 #### `put`
-`put <path> [owner]` writes stdin to a file safely: Python opens the folder with `O_NOFOLLOW`, creates a `.part.<random>` file with `O_EXCL|O_NOFOLLOW`, sets owner and mode 644 on the open descriptor, then renames. No call follows a name the server user could have swapped for a link. Used for `request.json` and `take-state.json`.
+`put <path> [owner]` writes stdin to a file safely: Python opens the folder with `O_NOFOLLOW`, creates a `.part.<random>` file with `O_EXCL|O_NOFOLLOW`, sets owner and mode 644 on the open descriptor, then renames. A folder under that name is removed first, a file can't be renamed over one. No call follows a name the server user could have swapped for a link. Used for `request.json` and `take-state.json`.
 
 #### `valid_keys`
-Checks `$ETC/release-keys.json` against `$ETC/root.pub` (signature in `.sig`), requires its sequence to be at least `seen keys`, prints the ids that are not revoked, one per line. Fails if `root.pub` or the list is missing.
+`valid_keys [list]`: checks a list, `$ETC/release-keys.json` when none is named, against `$ETC/root.pub` (signature in `.sig`), requires its sequence to be at least `seen keys`, prints the ids that are not revoked, one per line. Fails if `root.pub` or the list is missing.
 
 #### `key_file`
-`key_file <id> <outfile>` writes the PEM of a key of the list for `openssl`.
+`key_file <list> <id> <outfile>` writes the PEM of a key of the list for `openssl`.
 
 #### `glibc`
 Prints the glibc version of this machine (`ldd --version`).
 
 #### `signed`
-`signed <manifest>`: the manifest and `.sig` exist; its `key` must be in `valid_keys`; the signature must verify with that key's public part. Nothing of the manifest is used before this holds.
+`signed <manifest> [list]`: the manifest and `.sig` exist; its `key` must be in `valid_keys` of the list; the signature must verify with that key's public part. Nothing of the manifest is used before this holds.
+
+#### `is_package`
+`is_package <file> <manifest>`: whether the sha256 of the file is the one the manifest names.
 
 #### `verify`
 `verify <manifest>`: `signed`, then sequence not lower than `seen release`, the package file exists and its sha256 equals the manifest's, `arch` equals `uname -m`, the manifest's `glibc` is not newer than this machine's glibc (a binary built on older glibc runs on newer, not the reverse). Prints "release X, sequence N, signed by K: good".
@@ -273,11 +288,14 @@ Prints the glibc version of this machine (`ldd --version`).
 #### `adopt`
 For a server that was built in place: if `current` is not a symlink and `/opt/ansekai/src` is a real directory, moves `src` and `deps` into `releases/built-<utc time>/`, links `current` to it, writes a `version` file. So the first package has a "release before" to roll back to. A new server (no `src`) does nothing.
 
+#### `own_pages`
+`own_pages <release folder>`: gives `.next` of the panel to `ansekai-web` and of the docs to `ansekai-docs`, and makes those users if they are missing. Everything else in a release stays root's. Called by `switch`, so a release that an older `release.sh` unpacked gets the right owners too.
+
 #### `switch`
-`switch <version>`: points `current` at `releases/<version>` through `current.next` and an atomic `mv -T` (one rename, never half of two releases); makes `src` and `deps` symlinks to `current/src` and `current/deps` if they are not.
+`switch <version>`: runs `own_pages`, then points `current` at `releases/<version>` through `current.next` and an atomic `mv -T` (one rename, never half of two releases); makes `src` and `deps` symlinks to `current/src` and `current/deps` if they are not.
 
 #### `apply`
-`apply <manifest> [yes|no]`. Verifies; if `$ETC/hold-release` exists, prints and returns (the owner froze this server). If the target folder is missing: unpacks the package into `<version>.part`, chmod 755, writes `version`, makes user `ansekai-web` if missing, chowns the `.next` caches, renames into place. Then `own_state`, `adopt`, reads the previous release name; if the new release has no `Docs` but the previous did, copies the previous docs in. Writes `previous`, runs `switch`, writes `release` and `keys` sequences, copies the manifest and its signature into `$STATE`. With `yes`: `restart` + `health`; on failure goes back to the previous release (`switch`, `restart`) and `fail`s. Finally keeps only three release folders (new, previous, one more) and three packages. Prints "release X is installed". Callers: `install.sh` (with `no`: the restart happens later), `update --boot` (no), CLI.
+`apply <manifest> [yes|no]`. Verifies; if `$ETC/hold-release` exists, prints and returns (the owner froze this server). If the target folder is missing: unpacks the package into `<version>.part` with `--no-same-owner` (its files are root's here, whoever packed them), chmod 755, writes `version`, renames into place. Then `own_state`, `adopt`, reads the previous release name; if the new release has no `Docs` but the previous did, copies the previous docs in. Writes `previous`, runs `switch`, writes `release` and `keys` sequences, copies the manifest and its signature into `$STATE`. With `yes`: `restart` + `health`; on failure goes back to the previous release (`switch`, `restart`) and `fail`s. Finally keeps only three release folders (new, previous, one more) and three packages. Prints "release X is installed". Callers: `install.sh` (with `no`: the restart happens later), `update --boot` (no), CLI.
 
 #### `rollback`
 Reads `$STATE/previous`, checks it is a valid name and exists, `switch`, `restart`, `health`. Fails with a hint if the previous one does not answer either.
@@ -286,9 +304,9 @@ Reads `$STATE/previous`, checks it is a valid name and exists, `switch`, `restar
 On the main: if `$ETC/release.key` is missing, makes an Ed25519 key (umask 077) and `release.pub`, prints its id and the steps to sign it with the root key (`release-keys.sh sign`, scp, `release.sh keys`).
 
 #### `drain`
-`drain [hours=24]`: asks the server to take no new rooms and waits until its rooms end. Returns at once if `ansekai-backend` is not active. Replaces a symlinked `$UPDATE`, creates it owned by `ansekai`, and writes `request.json` `{"deadline": <ms>}` (through `put`) unless one exists (an earlier request keeps its deadline: the admin may have brought it closer). Then loops every 10 s:
+`drain [hours=24]`: asks the server to take no new rooms and waits until its rooms end. Returns at once if `ansekai-backend` is not active. Replaces `$UPDATE` when it isn't a real folder, creates it owned by `ansekai`, and writes `request.json` `{"deadline": <ms>}` (through `put`) unless one exists (an earlier request keeps its deadline: the admin may have brought it closer). A deadline the server tells counts only when it is earlier than the one of this drain, the server can't put it off. Then loops every 10 s:
 - No `status.json` after 30 s: "a build from before updates", installs now.
-- `rooms`, `at`, `deadline` of `status.json` are read through `count`; unreadable values: "installs now" (this is what the test checks).
+- `status.json` is read once through `server_file`, its `rooms`, `at` and `deadline` through `count`; unreadable values: "installs now" (this is what the test checks).
 - `at` older than 60 s: the server stopped reporting, install now.
 - no rooms and waited at least 30 s (homes need a few seconds to learn the server takes no rooms): "no room is left".
 - now past deadline plus 2 minutes: install now (the server closes remaining rooms itself at the deadline).
@@ -299,34 +317,37 @@ Side effects: files in the server's folder, `chown -h`.
 Deletes `request.json`: the server takes rooms again.
 
 #### `install_release`
-`install_release <manifest> <now yes|no> [install.sh options]`. Verifies, extracts only `./src/Ansekai/deploy` of the package to a temp dir, sets `trap undrain EXIT` (the server takes rooms again whatever happens), unless `now=yes` runs `drain`, then runs the packaged `install.sh --package <manifest> <options>`. It runs the install.sh of the release itself because a release may change the system too. Callers: CLI `install` (what `ship.sh` runs), and `update`.
+`install_release <manifest> <now yes|no> [install.sh options]`. Verifies, extracts only `./src/Ansekai/deploy` of the package to a temp dir (`--no-same-owner`), sets `trap undrain EXIT` (the server takes rooms again whatever happens), unless `now=yes` runs `drain`, then runs the packaged `install.sh --package <manifest> <options>`. It runs the install.sh of the release itself because a release may change the system too. Callers: CLI `install` (what `ship.sh` runs), and `update`.
 
 #### `sign_manifest`
 `sign_manifest <version> <package>`: sequence = `$ETC/release.sequence` + 1; writes `$RELEASES/release-<seq>.json` with `version, sequence, package, sha256, arch, glibc (from <package>.glibc), key (id of release.pub), made (UTC time)` and `"caddy": "upstream"` when `/etc/apt/sources.list.d/caddy-stable.list` exists (then every server that installs it also switches to Caddy's repository). Signs with `release.key`, saves the new sequence, relinks `latest.json` and `latest.json.sig`, prints the manifest path.
 
 #### `build`
-`build <folder with Ansekai Tsunagi Kura [Docs]>`: checks the folders, runs `release_key`, requires a signed key list that allows this server's release key, installs `podman` if missing. Rsyncs the repositories into `$WORK/src` (same excludes as install.sh). Docs are built only if `docs=` is in `install.conf` (their pages name the site address), else `Docs` is removed from the tree. Runs `podman run --rm --network host` with `debian:13` and mounts of src/deps/node/cache at the same paths as on servers (the RPATH and read paths are written into the binary); passes `ANSEKAI_SITE_URL` (from `docs.env`) and `ANSEKAI_BACKEND_URL`; inside it runs `install.sh --build-only` and stores the glibc version in `src/.glibc`. Then packs: copies the `ansekai` binary, `migrations`, `cql`, `mail` folders (if present), the whole `deploy` folder, and `deps/lib`. Inner function `site <from> <to>` copies a Next.js standalone build, its `.next/static`, `public` and `server.mjs` (and `fail`s with a hint if the site was not built with `output: "standalone"`). Tars to `ansekai-<UTC date-time>.tar.gz` (version = that timestamp), moves `.glibc` next to it, calls `sign_manifest`.
+`build <folder with Ansekai Tsunagi Kura [Docs]>`: checks the folders, runs `release_key`, requires a signed key list that allows this server's release key, installs `podman` if missing. Rsyncs the repositories into `$WORK/src` as root's (same excludes as install.sh). Docs are built only if `docs=` is in `install.conf` (their pages name the site address), else `Docs` is removed from the tree. Runs `podman run --rm --network host` with `$IMAGE` and mounts of src/deps/node/cache at the same paths as on servers (the RPATH and read paths are written into the binary); passes `ANSEKAI_SITE_URL` (from `docs.env`) and `ANSEKAI_BACKEND_URL`; inside it runs `install.sh --build-only` and stores the glibc version in `src/.glibc`. Then packs: copies the `ansekai` binary, `migrations`, `cql`, `mail` folders (if present), the whole `deploy` folder, and `deps/lib`. Inner function `site <from> <to>` copies a Next.js standalone build, its `.next/static`, `public` and `server.mjs` (and `fail`s with a hint if the site was not built with `output: "standalone"`). Tars to `ansekai-<UTC date-time>.tar.gz` (version = that timestamp) with the owner 0, moves `.glibc` next to it, calls `sign_manifest`.
 
 #### `keys`
-`keys <list> <signature>`: needs `root.pub`; verifies the list's signature; the list's sequence must be greater than the current file's; installs both files (644) and prints the allowed ids.
+`keys <list> <signature>`: needs `root.pub`; copies both files into a folder of its own, so what is checked is what is installed; verifies the list's signature; the list's sequence must be greater than the current file's; installs both files (644) and prints the allowed ids.
 
 #### `announce`
 `announce [version]`: signs a new manifest (higher sequence) for a package already on the main. Default version = `$STATE/previous`. This is how a rollback reaches other servers: sequences never go down, so a rollback is a new manifest.
 
 #### `network`
-`network "<SQL>"`: runs a query with `psql` using the `DATABASE_URL` from `ansekai.env` as the server's own role (never postgres, because a view or function planted in the tables would run as superuser). Parses the URL with a strict regex, passes the password in `PGPASSWORD` of the process environment, 10 s connect timeout, separator `|`. Returns 1 if the URL does not parse.
+`network "<SQL>"`: runs a query with `psql` using the `DATABASE_URL` from `ansekai.env` as the server's own role (never postgres, because a view or function planted in the tables would run as superuser). Parses the URL with a strict regex, passes the password in `PGPASSWORD` of the process environment, 10 s connect timeout, separator `|`. Returns 1 if the URL does not parse. The answer comes from tables the server writes, so it is input like its files: it ends after 30 s, has 64 KB at most, and every value is checked before a program gets it.
 
 #### `url_of`
-Adds `https://` if the value has no scheme.
+`url_of <member name>` prints `https://<host>[:port]`, or returns 1. Only a domain, an IPv4 address or an IPv6 address in brackets with a port passes, nothing with a path, a space or a `-` at the start. `http://` passes only with `ANSEKAI_INSECURE_NETWORK=true` in `ansekai.env`, the switch that lets the server itself talk to members over plain HTTP on a developer's machine.
 
 #### `ask`
-`ask <url> <key> <dir>`: GET `<url>/api/network/release` with header `X-Ansekai-Network-Key` (given as a file of headers through process substitution, not an argument). The answer JSON holds `manifest`, `signature`, `keys`, `keysSignature`. A Python check (its comment says the signature is only checked later) requires: manifest and keys are objects, sequences are whole numbers, version matches the safe regex with no `..`, package equals `ansekai-<version>.tar.gz`. It then writes `manifest.json`, `manifest.json.sig`, `release-keys.json`, `release-keys.json.sig` into the folder. A lying member can therefore give no code, no path.
+`ask <url> <key> <dir>`: GET `<url>/api/network/release` with header `X-Ansekai-Network-Key` (given as a file of headers through process substitution, not an argument; the URL comes after `--`; 1 MB at most). The answer JSON holds `manifest`, `signature`, `keys`, `keysSignature`. A Python check (its comment says the signature is only checked later) requires: manifest and keys are objects, sequences are whole numbers, version matches the safe regex with no `..`, package equals `ansekai-<version>.tar.gz`. It then writes `manifest.json`, `manifest.json.sig`, `release-keys.json`, `release-keys.json.sig` into the folder. A lying member can therefore give no code, no path.
+
+#### `holds`
+`holds <dir>`: whether the answer `ask` wrote is a release its signatures hold for, checked with `signed` against the newer of two lists: the one of the answer and the one of this server. An answer that isn't doesn't count, so a member can't hide the release of the others behind a high sequence.
 
 #### `unlock`
 `unlock <value>`: a value that does not start with `enc1:` is printed as it is (a secret from before the lock). Otherwise Python with `cryptography` opens it with AES-256-GCM under the key in `$ETC/secret.key` (hex: 12-byte nonce, then the text and the 16-byte tag, the layout of `auth::encrypt_text`). A wrong key or a changed value fails.
 
 #### `find_release`
-A subshell function (so its temp dir always goes away). Reads `network_id, network_secret, role, node_name` from `site_settings`; only a node of a network goes on (`role == node`). The secret goes through `unlock`; when it can't be opened the take stops with an error. Key is `ansekai-net:<id>:<secret>`. Sources: the main's name first, then up to 8 other nodes ordered by `last_seen` (not itself). Asks each with `ask`; keeps the highest sequence; stops after the main answers (the main names the release, members stand in). If none answers: keeps the current release. If the best version equals the installed one, or its sequence is not higher than `seen release`, there is nothing new. A newer key list is taken first via `keys`. `signed` must pass before the package name or sequence is used. Copies the manifest into `$RELEASES/release-<seq>.json`; if the package file is missing, downloads from each source (`/api/network/release/package?name=...`, 600 s limit, `.part` then rename). `verify`, then prints the manifest path (nothing when there is nothing newer).
+A subshell function (so its temp dir always goes away). Reads `network_id, network_secret, role, node_name` from `site_settings`; only a node of a network goes on (`role == node`). The secret goes through `unlock`; when it can't be opened the take stops with an error. Key is `ansekai-net:<id>:<secret>`, letters, digits, `-` and `_` only. This is the network key, with it a member asks for releases; a new server joins with a one-time code instead. Sources: the main's name first, then up to 8 other nodes ordered by `last_seen` (not itself). A name `url_of` refuses is left out. Asks each with `ask`, leaves out answers that fail `holds`, keeps the highest sequence; stops after a good answer of the main (the main names the release, members stand in). If none is left: keeps the current release. If the best version equals the installed one, or its sequence is not higher than `seen release`, there is nothing new. A newer key list is taken first via `keys`. `signed` must pass before the package name or sequence is used. Copies the manifest into `$RELEASES/release-<seq>.json`; if the package file is missing or isn't the one of the manifest, downloads from each source (`/api/network/release/package?name=...`, 600 s and `MAX_PACKAGE` at most, `.part`, then `is_package`, then rename) until one gives the right one. `verify`, then prints the manifest path (nothing when there is nothing newer).
 
 #### `report`
 `report <state> [message] [sequence]`: when `TAKE_ID` is set, writes `take-state.json` `{id, state, message, sequence, at}` (through `put`) so the main's rollout can show progress. States used: `checking`, `held`, `nothing`, `draining`, `installing`, `done`, `failed`.
@@ -335,27 +356,27 @@ A subshell function (so its temp dir always goes away). Reads `network_id, netwo
 `update <boot yes|no> <now yes|no>`: at boot, first `undrain` (a start has no rooms; an old request is over). `hold-release` stops it. Calls `find_release`; nothing found reports `nothing`. In boot mode only `apply <manifest> no` (files, services start on them). Otherwise (not `--now`) reports `draining`, `drain`s, then looks again in case a newer release came out in the meantime; reports `installing`, runs `install_release`, reports `done`. Before `drain` it sets `trap undrain EXIT`, so the server takes rooms again if anything fails.
 
 #### `take`
-`take`: run as root by `ansekai-release-take.service`. Reads the id from `take.json`, deletes it, copies this script to a temp file and runs the copy (`update`), because the install replaces `/usr/local/sbin/ansekai-release` and bash must not read a changed script. Output goes to `$STATE/take.log`. On failure reports `failed` with the last non-blank log line (colors stripped).
+`take`: run as root by `ansekai-release-take.service`. Reads the id from `take.json` (`server_file` and `count`, 0 when it isn't a number), deletes it whatever it is, copies this script to a temp file and runs the copy (`update`), because the install replaces `/usr/local/sbin/ansekai-release` and bash must not read a changed script. Output goes to `$STATE/take.log`. On failure reports `failed` with the last non-blank log line (colors stripped).
 
 #### Dispatcher
 Without arguments prints usage and exits 2. Most commands need root. `apply` takes `--no-restart`. `update` takes `--boot` or `--now`. `install <manifest> [--now] [-- install.sh options]`. `drain [hours]` prints that no new rooms come until `undrain` or the next start.
 
 ### `Ansekai/deploy/scripts/backup.sh` — nightly PostgreSQL dump, keeps 14 days
 
-Run by `ansekai-backup.service` (timer `ansekai-backup.timer`, every day at 04:00) as root. Writes `/var/lib/ansekai/backups/ansekai-<date>.dump` in custom format. The backup folder belongs to the server user, so the script uses an embedded Python that opens the folder with `O_NOFOLLOW`, creates a `.part.<random>` file (0600, `O_EXCL`), runs `runuser -u postgres -- pg_dump --format=custom ansekai` with stdout set to that descriptor, `fsync`s, renames over the final name. If the dump fails the part file is unlinked. After it, `find` deletes regular files `ansekai-*.dump` older than 14 days in that folder only (`-maxdepth 1 -type f`). The files of the Storage module are not in this dump (`/var/lib/ansekai/storage` must be copied by hand).
+Run by `ansekai-backup.service` (timer `ansekai-backup.timer`, every day at 04:00) as root. Writes `/var/backups/ansekai/ansekai-<date>.dump` in custom format. The folder is `root:root` 700, made on every run: a backup is put back with the rights of whoever does it, so nobody but root may change one. `runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai` writes into a `.part.<random>` file (0600), which is synced and renamed over the final name. If the dump fails the part file is removed. After it, `find` deletes regular files `ansekai-*.dump` older than 14 days in that folder and in `/var/lib/ansekai/backups`, where the backups were before; that folder goes with its last file. The files of the Storage module are not in this dump (`/var/lib/ansekai/storage` must be copied by hand). How a backup goes back is in the module's [README](../../../deploy/README.md#backups).
 
 ### `Ansekai/deploy/scripts/firewall.sh` — open gossip and member-call ports to the other servers
 
 Run by `ansekai-firewall.timer` (1 minute after boot, then every minute) and once by `install.sh`. It exits quietly when `ufw` is absent or inactive. Ports: `ANSEKAI_GOSSIP_PORT` (default 4004, UDP) and `ANSEKAI_PEER_PORT` (default 4006, TCP and UDP) read from `ansekai.env`.
-Flow: the wanted addresses are `members=` of `install.conf` plus lines of `/var/lib/ansekai/members` (written by the server; read only if a real file, not a link; comments skipped; more than `limit=256` lines means the file is ignored). Each address must match an IP regex; with a prefix, IPv4 needs /16..32 and IPv6 /48..128 (0.0.0.0/0 or two halves of it would open everything). The have-list is read from `ufw status` rules commented `ansekai-member`. New addresses get three rules (gossip udp, peer tcp, peer udp), with the log line "opened the ports of members to X". Addresses no longer wanted are deleted ("closed the ports ... it left the network"). A second run with no change prints nothing.
+Flow: the wanted addresses are `members=` of `install.conf` plus lines of `/var/lib/ansekai/members` (written by the server; opened once with `O_NOFOLLOW` and `O_NONBLOCK` and read only if it is a plain file, 64 KB at most; comments skipped; more than `limit=256` lines means the file is ignored). Each address must match an IP regex; with a prefix, IPv4 needs /16..32 and IPv6 /48..128 (0.0.0.0/0 or two halves of it would open everything). The have-list is read from `ufw status` rules commented `ansekai-member`. New addresses get three rules (gossip udp, peer tcp, peer udp), with the log line "opened the ports of members to X"; a line ufw doesn't take is told and skipped. Addresses no longer wanted are deleted ("closed the ports ... it left the network"). A second run with no change prints nothing.
 
 ### `Ansekai/deploy/scripts/os-check.sh` — counts waiting security updates
 
-Run by `ansekai-os-check.timer` (10 minutes after boot, then every 6 hours) and by `install.sh` once. Nothing is installed: `apt-get -s upgrade` (simulate) lists `Inst` lines containing `-security`. An embedded Python writes `/var/lib/ansekai/os-updates.json` as `{security: <count>, since: <oldest first-seen unix time or 0>, packages: {name: first-seen time}}`. The first-seen time is kept from the previous file (read through the folder descriptor, `O_NOFOLLOW`, max 1 MiB; a bad file means start fresh). The write uses the same `.part` + `fchmod 0644` + `rename` pattern. The server reads the file and alerts admins when an update has waited a week.
+Run by `ansekai-os-check.timer` (10 minutes after boot, then every 6 hours) and by `install.sh` once. Nothing is installed: `apt-get -s upgrade` (simulate) lists `Inst` lines containing `-security`. An embedded Python writes `/var/lib/ansekai/os-updates.json` as `{security: <count>, since: <oldest first-seen unix time or 0>, packages: {name: first-seen time}}`. The first-seen time is kept from the previous file (read through the folder descriptor, `O_NOFOLLOW` and `O_NONBLOCK`, only a plain file, max 1 MiB; a bad file means start fresh, a time that isn't one counts as now). The write uses the same `.part` + `fchmod 0644` + `rename` pattern. The server reads the file and alerts admins when an update has waited a week.
 
 ### `Ansekai/deploy/scripts/sync-certs.sh` — copy Caddy's certificate to the game ports
 
-Run by `ansekai-certs.timer` (5 minutes after boot, then every hour) and by `install.sh` (up to 36 tries). Domain is `/etc/ansekai/game-domain` if it exists else `/etc/ansekai/domain`. It finds the newest `<domain>.crt` under `/var/lib/caddy/.local/share/caddy/certificates` (Let's Encrypt or ZeroSSL). None: message, exit 1. If the cert and key equal the copies in `/etc/ansekai/tls` and `tls.env` exists: exit 0, nothing to do. Otherwise installs them as `cert.pem`/`key.pem` (640, `root:ansekai`), writes `tls.env` with `ANSEKAI_TLS_CERT` and `ANSEKAI_TLS_KEY`, and `systemctl try-restart ansekai-backend` (rooms running now end; a renewal comes about every two months).
+Run by `ansekai-certs.timer` (5 minutes after boot, then every hour) and by `install.sh` (up to 36 tries). Domain is `/etc/ansekai/game-domain` if it exists else `/etc/ansekai/domain`. It finds the newest `<domain>.crt` under `/var/lib/caddy/.local/share/caddy/certificates` (Let's Encrypt or ZeroSSL). None: message, exit 1. The function `as_caddy` runs `find` and the reads as the user `caddy` with a `timeout` of 10 s: the folder is that user's, so a link in it leads to nothing Caddy couldn't read itself. The copies must be a certificate and a key for `openssl`, else exit 1. If the cert and key equal the copies in `/etc/ansekai/tls` and `tls.env` exists: exit 0, nothing to do. Otherwise installs them as `cert.pem`/`key.pem` (640, `root:ansekai`), writes `tls.env` with `ANSEKAI_TLS_CERT` and `ANSEKAI_TLS_KEY`, and `systemctl try-restart ansekai-backend` (rooms running now end; a renewal comes about every two months).
 
 ### `Ansekai/deploy/ship.sh` — send the main's latest release to other servers
 
@@ -365,50 +386,55 @@ Run on the main as root. Options: `--wave N` (default 5), `--now`, `--new <serve
 `RELEASES`, `ETC`, `UPDATE`, `SHIP=/var/lib/ansekai-release`, `CHECKER` = the `release.sh` next to this script. Parses options; unknown `-*` fails. Checks: servers not empty (else usage lines 2-15), wave is a positive number, `--new` needs exactly one server and options, options without `--new` are refused. `latest.json` must exist, its package and `.sig`, `release-keys.json`, `root.pub` and `CHECKER` must exist.
 
 #### `ship`
-`ship <server>` does one server. Uses `sudo` when the user is not root. SSH options: `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15`. Steps (chained with `&&`): remove/create `/tmp/ansekai-ship` on the server; `scp` the package, manifest, signature, key list and signature, `root.pub`, `release.sh` there; then a remote script (a heredoc fed to `sudo bash -s`) that: refuses if a unit `ansekai-ship` is already active; makes `$RELEASES`, `$ETC`, `$SHIP`; moves the files into `$RELEASES`; installs the key list; installs `root.pub` only if absent (after that only the root key can change trust); runs the main's own `release.sh verify` before anything from the package runs; extracts only `./src/Ansekai/deploy` of the package to `$RELEASES/.ship`; writes `$SHIP/ship.run` containing the command `release.sh install <manifest> [--now] -- <options>`; starts it with `systemd-run --unit=ansekai-ship` writing `ship.log` and `ship.exit`. Why systemd-run: the install may wait hours for rooms, a dropped SSH must not kill it. Then it watches: every 15 s reads `ship.exit` (or "running") and `status.json`; 20 failed SSH reads in a row (5 minutes) ends the watch with a message (install keeps going); every 5 minutes prints rooms left; when the exit code appears, appends the remote `ship.log` to the local log and returns success only for code 0. The log goes to a temp folder `logs`.
+`ship <server>` does one server. Uses `sudo` when the user is not root. SSH options: `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15`. Steps: `mktemp -d` on the server makes a new folder that only its user reaches; `scp` the package, manifest, signature, key list and signature, `root.pub`, `release.sh` there (the folder is removed when that fails); then a remote script (a heredoc fed to `sudo bash -s`) that: refuses if a unit `ansekai-ship` is already active; makes `$RELEASES`, `$ETC`, `$SHIP`; copies the files into `$RELEASES` as root's; installs the key list; installs `root.pub` only if absent (after that only the root key can change trust); runs the main's own `release.sh verify` before anything from the package runs; extracts only `./src/Ansekai/deploy` of the package to `$RELEASES/.ship`; writes `$SHIP/ship.run` containing the command `release.sh install <manifest> [--now] -- <options>`; starts it with `systemd-run --unit=ansekai-ship` writing `ship.log` (`root` 600, a new server's ends with its setup code) and `ship.exit`. Why systemd-run: the install may wait hours for rooms, a dropped SSH must not kill it. Then it watches: every 15 s reads `ship.exit` (or "running") and, as the user `ansekai` and for 5 s at most, `status.json`; 20 failed SSH reads in a row (5 minutes) ends the watch with a message (install keeps going); every 5 minutes prints rooms left; when the exit code appears, appends the remote `ship.log` to the local log and returns success only for code 0. The log goes to a temp folder `logs`.
 
 #### `run_wave`
-Starts `ship` for each server in background, waits for each, prints done/failed (with the last 8 log lines), returns failure if any server failed in total.
+Starts `ship` for each server in background, waits for each, prints done/failed (with the last 8 log lines; after `--new` with the "Done" part of `install.sh`, which has the setup code), returns failure if any server failed in total.
 
 #### Main flow
 First server is the canary: if it fails nothing else is touched. The rest go in waves of `--wave` servers; a failing wave stops the next ones. On success prints the list and removes the logs. Note: `failed` is a global array that is never cleared, so a failed server stops everything after it.
 
 ### `Ansekai/deploy/test/run.sh` — the deploy end to end in two Debian containers
 
-Needs docker and the internet. Builds image `ansekai-deploy-test` (Debian 13 with systemd, sshd, sudo, python3, curl, openssl, rsync, etc., user `admin` with passwordless sudo). Starts containers `main` and `node` on a docker network, privileged, with systemd. The real `release.sh`, `ship.sh`, `install.sh` run; the server binary and panel are stand-ins (`test/stub/`). Containers are kept at the end (`keep=no` removes them). Steps are numbered with `say`.
+Needs docker and the internet. Builds image `ansekai-deploy-test` (the Debian 13 `release.sh` names in `IMAGE`, with systemd, sshd, sudo, python3, curl, openssl, rsync, etc., user `admin` with passwordless sudo). Starts containers `main` and `node` on a docker network, privileged, with systemd. The real `release.sh`, `ship.sh`, `install.sh` run; the server binary, the panel and the docs are stand-ins (`test/stub/`). Containers are kept at the end (`keep=no` removes them). Steps are numbered with `say`.
 
-Helpers: `say` (also counts the steps, so the printed numbers start with Image, Machines and Keys and are three higher than the list below), `fail`, `on <box> <command>` (docker exec bash -c), `release <version> <rooms> [broken]` (builds a fake package in the main: stub binary, `rooms` file, optional `broken` marker, stub `server.mjs`, copy of deploy without `test`, tar, `.glibc`, then `release.sh announce`), `current` (node's `current` link), `rules` (the `ansekai-member` lines of `ufw status` on the node, step 9) and `lie <manifest> <keys>` (writes `/tmp/lie.json` on the main for the stub, then runs `ansekai-release update` on the node, step 12). The release helper copies `test/stub/ansekai` (a Python stand-in for the server binary: it answers health, feeds the systemd watchdog, counts `rooms` down when `request.json` exists and writes `status.json`; it reads `rooms`, `broken` and, for step 13, `lie-status` next to itself).
+Helpers: `say` (also counts the steps, so the printed numbers start with Image, Machines and Keys and are three higher than the list below), `fail`, `on <box> <command>` (docker exec bash -c), `release <version> <rooms> [broken]` (builds a fake package in the main: stub binary, `rooms` file, optional `broken` marker, stub `server.mjs` and `docs.mjs`, copy of deploy without `test`, all of it owned by the user 1234 like a clone in a home folder, tar, `.glibc`, then `release.sh announce`), `current` (node's `current` link), `rules` (the `ansekai-member` lines of `ufw status` on the node, step 9), `lie <manifest> <keys>` (writes `/tmp/lie.json` on the main for the stub, then runs `ansekai-release update` on the node, step 12), `members <values>` (fills `network_members` of the node, step 12), `main_pid <unit>` and `inside <unit> <command>` (a command as the user of a unit inside its namespaces, step 18). The release helper copies `test/stub/ansekai` (a Python stand-in for the server binary: it answers health, tells at `/api/docs` which client and secret it got, feeds the systemd watchdog, counts `rooms` down when `request.json` exists and writes `status.json`; it reads `rooms`, `broken` and, for step 13, `lie-status` next to itself).
 
 Test steps in order:
 1. Keys: makes a root key, a release key, a signed list (sequence 1).
-2. A new server from nothing as `admin` (sudo): `ship.sh --new ... --no-firewall --local-certs`; checks `current`, services active, no `request.json` left, one frontend secret in all files, file owners and modes (`root:caddy 640`, `root:root 600`).
-3. An update waits for the rooms (the stub reports 2 rooms): takes at least 30 s, log has "no room is left".
+2. A new server from nothing as `admin` (sudo): `ship.sh --new ... --docs ... --no-firewall --local-certs`, while another user of the server holds `/tmp/ansekai-ship`; checks `current`, services active, no `request.json` left, the setup code at the end of the output and in `ansekai.env` only, no file of root that is somebody else's, one frontend secret in all files but `docs.env`, the docs reaching the server through their door and nothing else going through it, file owners and modes (`root:caddy 640`, `root:root 600`).
+3. An update waits for the rooms (the stub reports 2 rooms): takes at least 30 s, log has "no room is left". The Caddyfile is a new file, the setup code is the same.
 4. `--now` does not wait.
 5. A broken release is refused and the old one runs again.
 6. A restart removes an old `request.json`.
 7. A second run of the same release works.
 8. A package that is not the signed one runs nothing (a `touch /root/pwned` in its release.sh must not run).
-9. The firewall follows members: v4/v6 added, junk and wide ranges ignored (`0.0.0.0/0`, `/1` halves, `::/0`, `10.0.0.0/8`), no duplicate opening, member that left is closed, a symlinked file is not read.
-10. A rollout: `take.json` triggers `ansekai-release-take`; a newer release that appears while draining is the one installed; state ends `done`, sequence 8.
+9. The firewall follows members: v4/v6 added, junk and wide ranges ignored (`0.0.0.0/0`, `/1` halves, `::/0`, `10.0.0.0/8`), no duplicate opening, member that left is closed, a symlinked file is not read, a FIFO holds nobody, a line that only looks like an address keeps no member out.
+10. A rollout: `take.json` triggers `ansekai-release-take`; a newer release that appears while draining is the one installed; state ends `done`, sequence 8. Before it, a member over plain HTTP is refused without `ANSEKAI_INSECURE_NETWORK`; after it, a FIFO as `take.json` is over in seconds.
 11. A main on the Caddy of its repository carries the node there (needs 2.10+).
-12. A lying member (via `/tmp/lie.json`): code injection in sequence and keys sequence, path traversal in package and version, a real key id with a bad signature; nothing runs, nothing is written, signature error is logged.
-13. A lying `status.json` (rooms as code): drain says "can't read".
+12. A lying member (via `/tmp/lie.json`): code injection in sequence and keys sequence, path traversal in package and version, a real key id with a bad signature; nothing runs, nothing is written, signature error is logged. Member names that are options of `curl` are left out. With the main away, a member that lies with a high sequence and a wrong package doesn't keep the release of an honest one away. A release signed by a new release key brings the list that lets it sign.
+13. A lying `status.json` (rooms as code): drain says "can't read". One that puts the deadline off for good: the drain ends at its own.
 14. Old state folder tricks: bad counts, bad `previous`, symlink, a FIFO (timeout 124 would fail the test).
-15. A background swapper as user `ansekai` replaces `.part*`/`.tmp*` files in the server's folders with links to `/root/canary` while drain, os-check and backup run; the canary must stay untouched.
-16. Caddy admin API is on a unix socket, not port 2019.
-17. The panel runs as `ansekai-web` and cannot read `ansekai.env`, `/var/lib/ansekai`, or the server's environment.
+15. A background swapper as user `ansekai` replaces `.part*`/`.tmp*` files in the server's folders with links to `/root/canary` while drain and os-check run; the canary must stay untouched. A FIFO as `os-updates.json` holds nobody, and a link in Caddy's folder doesn't bring a file of root into `tls`.
+16. Backups: root's folder and files only, the old folder goes with its last dump, and a dump goes back as the user of the server.
+17. Caddy admin API is on a unix socket, not port 2019.
+18. The panel, the docs and the server run as three users; from inside the panel and the docs neither `ansekai.env`, `/var/lib/ansekai` nor the server's environment can be read, and from the docs not the panel's. Each reads its own environment first, so a command that can't run doesn't pass as one that was refused.
 
 ### `Ansekai/deploy/test/stub/main.py` — fake main for the rollout test
 
-A Python `ThreadingHTTPServer` on port 8080 inside the `main` container. Requires header `X-Ansekai-Network-Key` equal to `ansekai-net:test:secret` (else 403). `GET /api/network/release` returns the newest manifest, its signature in hex, the key list, and its signature (the same shape the real server gives); if `/tmp/lie.json` exists, it returns that instead (this is how the test makes a member lie). `GET /api/network/release/package?name=...` returns the package file (uses `os.path.basename` of the name). Else 404. Logging is silenced.
+A Python `ThreadingHTTPServer` on port 8080, or the one in `PORT`, inside the `main` container. Requires header `X-Ansekai-Network-Key` equal to `ansekai-net:test:secret` (else 403). `GET /api/network/release` returns the newest manifest, its signature in hex, the key list, and its signature (the same shape the real server gives); if `/tmp/lie.json`, or the file `LIE` names, exists, it returns that instead and a package that isn't one (this is how the test makes a member lie). `GET /api/network/release/package?name=...` returns the package file (uses `os.path.basename` of the name). Else 404. Logging is silenced.
 
 ### `Ansekai/deploy/test/stub/server.mjs` — fake panel
 
 Four lines: an HTTP server on `127.0.0.1:$PORT` (default 3000) that answers "panel" to everything. Any answer counts as running for `health`.
 
+### `Ansekai/deploy/test/stub/docs.mjs` — fake docs
+
+An HTTP server on `127.0.0.1:$PORT` (default 3001) that asks `$ANSEKAI_BACKEND_URL/api/docs` with the headers the docs send and answers with what came back, so the test sees whom the server takes the docs for.
+
 ### `Ansekai/deploy/uninstall.sh` — take Ansekai off a server
 
-Options `--purge` and `--yes`. Needs root. Reads `domain`, `tls_port`, `tcp_port`, `udp_port` from `install.conf`. With `--purge` and no `--yes` the user must type the domain (or "delete" if unknown). Steps: disable and remove all units (`ansekai-backend/panel/docs/guard`, cert, backup, release-check, release-take path and service, os-check, firewall timers/services), remove the scripts in `/usr/local/sbin` (`ansekai-sync-certs`, `ansekai-backup`, `ansekai-firewall`) and sysctl file. Caddy: only if the Caddyfile contains "Written by install.sh" it is replaced with a comment and Caddy is stopped; otherwise left. Firewall: closes game port rules, `ansekai-member` rules, and if Cloudflare rules existed re-opens 443 to everyone; 80, 443 and SSH stay. Removes `/opt/ansekai` and the LLVM apt list/key. With `--purge`: drops database and role `ansekai`, deletes `$DATA` and `$ETC`, removes user `ansekai`. Without it, database, player files, backups and settings stay and `install.sh` can set it up again. Notes: `ansekai-web` user and `/usr/local/sbin/ansekai-release` and `ansekai-os-check` are not removed (unclear: whether that is intended). The marker "Written by install.sh" is the first line of `Caddyfile.template`, so a Caddyfile made by `install.sh` matches.
+Options `--purge` and `--yes`. Needs root. Reads `domain`, `tls_port`, `tcp_port`, `udp_port` from `install.conf`. With `--purge` and no `--yes` the user must type the domain (or "delete" if unknown). Steps: disable and remove all units (`ansekai-backend/panel/docs/guard`, cert, backup, release-check, release-take path and service, os-check, firewall timers/services), remove the scripts in `/usr/local/sbin` (`ansekai-sync-certs`, `ansekai-backup`, `ansekai-firewall`, `ansekai-os-check`, `ansekai-release`) and sysctl file. Caddy: only if the Caddyfile contains "Written by install.sh" it is replaced with a comment and Caddy is stopped; otherwise left. Firewall: closes game port rules, `ansekai-member` rules, and if Cloudflare rules existed re-opens 443 to everyone; 80, 443 and SSH stay. Removes `/opt/ansekai` and the LLVM apt list/key. With `--purge`: drops database and role `ansekai`, deletes `$DATA`, `/var/backups/ansekai`, `$ETC` and `/var/lib/ansekai-release`, removes the users `ansekai`, `ansekai-web` and `ansekai-docs`. Without it, database, player files, backups and settings stay and `install.sh` can set it up again. The marker "Written by install.sh" is the first line of `Caddyfile.template`, so a Caddyfile made by `install.sh` matches.
 
 ### `Ansekai/deploy/watch/worker.js` — Cloudflare Worker that watches every server from outside
 
@@ -458,8 +484,9 @@ main.test fails twice then answers on the third (3 asks, no alert); node.test an
 | `UPDATE` | `/var/lib/ansekai/update` | request/status/take files shared with the server |
 | `CLANG` | 21 (fallback 19+) | Compiler, C++23 |
 | `NGHTTP3` / `NGTCP2` / `CASSANDRA` | 1.18.0 / 1.25.0 / 2.17.1 | Libraries built with sha256 check |
-| `NODE_LINE` | `latest-v24.x` | Node.js LTS line (panel needs 20.9+) |
-| default ports | panel 3000, docs 3001, server 4000, TLS 4443, TCP 4001, UDP 4002 | 80 and 443 are refused (Caddy) |
+| `NODE_VERSION` | 24.24.0 | Node.js of the LTS line (panel needs 20.9+), with the sha256 of both archives |
+| `LLVM_KEY` / `CADDY_KEY` | fingerprints | The keys of the apt repositories, checked by `apt_key` |
+| default ports | panel 3000, docs 3001, docs API 3002, server 4000, TLS 4443, TCP 4001, UDP 4002 | 80 and 443 are refused (Caddy) |
 | gossip / peer port | 4004 udp / 4006 tcp+udp | Between servers of a network, from `ansekai.env` |
 | min kernel / OpenSSL / Caddy | 6.0 / 3.5 / 2.10 (when its repo is used) | Hard checks |
 | members file limit | 256 lines | More: file ignored |
@@ -468,20 +495,27 @@ main.test fails twice then answers on the third (3 asks, no alert); node.test an
 | drain timings | poll 10 s, no status after 30 s, status stale 60 s, deadline grace 120 s, progress every 300 s | See `drain` |
 | `health` | 45 tries, 2 s apart | Any HTTP status 1xx-5xx is alive |
 | kept releases | 3 folders, 3 packages | `apply` cleans the rest |
-| backup keep | 14 days | `backup.sh` |
+| backup keep | 14 days | `backup.sh`, in `/var/backups/ansekai` |
+| time of a timer's run | firewall 1 min, certs 2 min, os-check 10 min | `TimeoutStartSec` of the units |
+| answer / package of a member | 1 MB / 1 GiB at most | `ask`, `MAX_PACKAGE` |
+| answer of the database | 30 s, 64 KB at most | `network` |
 | sync-certs tries in install | 36 x 5 s | 3 minutes |
 | Caddy reload/restart timeout | 120 s | `install.sh` |
 | `ship.sh` `--wave` | 5 | Servers in parallel after the canary |
 | ship watch | poll 15 s, 20 lost reads, note every 300 s | |
 | watch worker | 3 tries, 20 s apart, 10 s timeout, remind every 30 min | cron every minute |
 | `put`/`backup`/`os-check` files | 0600 while writing | Then renamed |
-| `IMAGE` | `docker.io/library/debian:13` | Build container |
+| `IMAGE` | `docker.io/library/debian:13` with its digest | Build container |
 | frontend secret | 32 random bytes hex | `ANSEKAI_FRONTEND_SECRET` |
+| setup code | 24 random bytes hex | `ANSEKAI_SETUP_TOKEN` |
 | DB password | 24 random bytes hex | In `DATABASE_URL` |
 
 ## Things that bite
 
-- **The server's folders are not trusted.** `/var/lib/ansekai/*` belongs to user `ansekai`, which could swap a name for a symlink or FIFO while root works. That is why root code uses `put`, the Python `O_NOFOLLOW` pattern, `count`/`seen` for numbers, `old_value` with a timeout. Never write to those folders with plain `>` or read a value from them into `(( ))`.
+- **The server's folders are not trusted.** `/var/lib/ansekai/*` belongs to user `ansekai`, which could swap a name for a symlink or FIFO while root works. That is why root code uses `put` and `server_file`, the Python `O_NOFOLLOW` + `O_NONBLOCK` pattern, and `count`/`seen` for numbers. Never write to those folders with plain `>`, read them with `cat` or `[[ -f ]]` and a read after it, or put a value from them into `(( ))`.
+- **The database isn't trusted either.** The server writes it, so a name, a role or a key from it is input: check its shape (`url_of`, `count`, a regex) before a program gets it, and put `--` before it.
+- **What root runs must be root's.** Unpack with `--no-same-owner`, copy with `--chown=root:root`: an archive and a clone carry the numbers of other people's users.
+- **`python3` always with `-I`** in these scripts, else it loads modules from the folder root stands in.
 - **Never pass a secret as an argument** (ps shows it). The scripts use environment variables, stdin, or bash substitution. Keep that.
 - **Sequences only go up.** A rollback is a new manifest with a higher sequence (`announce`), not an older one. A server refuses older lists and releases.
 - **`--now` skips the wait for rooms.** Rooms still run their stop. Without it an install can wait up to 24 hours.
@@ -498,12 +532,11 @@ main.test fails twice then answers on the third (3 asks, no alert); node.test an
 - **`health` counts a 503 as alive.** That is on purpose so a database outage does not roll back a good release.
 - **Test needs time:** install.sh waits up to 3 minutes for a certificate on every run, so the tests assert on log lines, not time.
 - **The watch worker writes KV only on change.** Writing every minute would pass the free quota.
-- (unclear: `uninstall.sh` does not remove the `ansekai-web` user, `ansekai-ship` unit leftovers, `/var/lib/ansekai-release`, or `ansekai-release`/`ansekai-os-check` in `/usr/local/sbin`.)
 
 ## How to change it
 
 1. **Add a new option to install.sh** (for example `--foo-port`): add the variable with its default near `panel_port`; add it to the `case` loop; validate it in the port loop if it is a port; write it into the `cat >"$CONF"` block so it is remembered; use it where needed (`set_env`, templates, `ufw`, `check_own_ports`). If it goes into a template, add the `@FOO@` placeholder in the template and a `sed -e` for it.
 2. **Add a new systemd unit or timer:** put the file in `Ansekai/deploy/systemd/`; `install.sh` copies the whole folder. Add its name to the `systemctl enable` line (or `enable --now`), and to the unit list of `uninstall.sh`. If it runs a script, add an `install -m 755 ... /usr/local/sbin/ansekai-<name>` line next to the other scripts in the "Services" section and remove it in `uninstall.sh`.
 3. **Add a new field to the release manifest:** add it to the Python in `sign_manifest`; read it with `field` where it matters (`verify` for a check; `install.sh` for an action, as `caddy` is read). If it is a number, read it with `count`. Add a step in `test/run.sh`. Remember: old servers ignore unknown fields.
-4. **Add a script that root runs on the server's folders:** copy the `.part` + `O_NOFOLLOW` + `rename` pattern from `backup.sh` or `os-check.sh`, or call `put`. Add a case to the swapper test in `test/run.sh` (add the folder to `folders`).
+4. **Add a script that root runs on the server's folders:** copy the pattern of `os-check.sh` (read with `O_NOFOLLOW`, `O_NONBLOCK` and `S_ISREG`, write a `.part` and `rename`), or call `server_file` and `put` in `release.sh`. Add a case to the swapper test in `test/run.sh` (add the folder to `folders`), and try a FIFO.
 5. **Watch another channel (for example Slack):** in `watch/worker.js`, add an `if (env.SLACK_WEBHOOK)` branch in `send` that pushes a `post(...)`, add a test in `worker.test.mjs` with `pretend` recording it, and document the variable in `watch/README.md` and `wrangler.toml`.

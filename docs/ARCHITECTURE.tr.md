@@ -63,7 +63,7 @@ Burada thread yok. Eşzamanlılık iş akışı seviyesindedir: `backend-${{ git
 
 - İki iş akışında da `permissions: contents: read`; her checkout'ta `persist-credentials: false`.
 - `SIBLINGS_TOKEN` (ince ayarlı, Contents read) özel kardeş repoları okur; yedek `github.token`.
-- İndirmeler doğrulanır: kütüphaneler ve Node için sha256, Godot için sha512.
+- İndirmeler depoda duran toplamlara göre doğrulanır: kütüphaneler ve Node için sha256 (`deploy/install.sh`), Godot için sha512 (`backend-ci.sh`), Python paketleri için hash (`e2e-requirements.txt`). Action'lar commit ile, imajlar digest ile adlandırılır.
 - `backend-ci.sh`, `deploy/install.sh` içinden grep ile aldığı satırlara `eval` uygular; o dosya güvenilir girdidir.
 - e2e konteyneri `seccomp=unconfined` (io_uring) ve bağlı docker soketiyle (Scylla'ya `docker exec` için) çalışır. Yalnızca push, zamanlama ve elle çalıştırmada çalışır, pull request'te çalışmaz; yani PR kodu bu erişimi almaz.
 - Dependabot C/C++ kütüphanelerini göremez; elle izlenir.
@@ -92,7 +92,7 @@ Bu sayfalar tasarım ve özellik metnidir; yalnızca başlıklarına bakıldı (
 
 1. Yeni fuzzer: `backend/tests/fuzz/` içine yaz, `backend/tests/fuzz/CMakeLists.txt` içine hedefi ekle, sonra adı `backend-ci.sh` içindeki `--target` listesine ve `for fuzzer` döngüsüne ekle; gerekirse sözlük/seed satırı ekle.
 2. Kütüphane veya Node hattı yükseltme: yalnızca `deploy/install.sh` içindeki sürüm ve `_SHA` satırlarını değiştir.
-3. e2e'ye yeni kardeş repo: `path`, `persist-credentials: false` ve yedek token ile bir `actions/checkout@v7` adımı ekle, sonra derlemesini `backend-ci.sh` içine ekle.
+3. e2e'ye yeni kardeş repo: `path`, `persist-credentials: false` ve yedek token ile, diğerlerinin adlandırdığı commit'le bir `actions/checkout` adımı ekle, sonra derlemesini `backend-ci.sh` içine ekle.
 4. Takvim değiştirme: `on.schedule` ve eşleşen `if:` metinlerini (iki yerde) düzenle. Fuzz süresi: `fuzz` işindeki `FUZZ_SECONDS`.
 5. Yeni Dependabot klasörü: bir `updates` girdisi ekle. Yeni CLI benzeri test: `sdks.yml` içine iş ekle ve iki `paths` listesini genişlet.
 6. Yeni docs sayfası: `docs/<name>.md` ekle; bağlantıları göreli tut.

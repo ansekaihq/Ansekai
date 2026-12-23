@@ -4,3 +4,5 @@ Description=Give the certificate of Caddy to the game ports of Ansekai
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ansekai-sync-certs
+# It runs again anyway, a run that hangs would keep every later one away
+TimeoutStartSec=2min

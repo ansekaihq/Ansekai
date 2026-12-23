@@ -44,7 +44,9 @@ Giriş bilgisi bir **deploy key**'dir; panelde oyunun Settings sayfasında üret
 | `src/api.mjs` | `ApiError` ve `Api`: anahtarlı HTTP istemcisi, JSON girer çıkar | [part-1](part-1.md#srcapimjs--deploy-keyli-http-istemcisi) |
 | `src/kinds.mjs` | `kinds` ve `kindNames`: plugin, rooms, loops için rota ve ayar tablosu | [part-1](part-1.md#srckindsmjs--üç-sunucu-kodu-türü-ve-rotaları) |
 | `src/config.mjs` | `readConfig`, `entriesOf`, `writeConfig`, `insideRepository`: `ansekai.json` okuma ve denetleme | [part-1](part-1.md#srcconfigmjs--ansekaijson-dosyasını-okuma-ve-denetleme) |
-| `src/cli.mjs` | `parse`, güvenlik denetimleri (`siteFor`, `within`), komutlar ve `main` | [part-1](part-1.md#srcclimjs--ayrıştırma-güvenlik-denetimleri-ve-beş-komut) |
+| `src/files.mjs` | `readInside`, `writeInside`: deponun dosyaları, önce bağlantılara bakılır | [part-1](part-1.md#srcfilesmjs--deponun-içinde-okuma-ve-yazma) |
+| `src/sites.mjs` | `knowsSite`, `rememberSite`: bir kişinin adını verdiği siteler | [part-1](part-1.md#srcsitesmjs--bir-kişinin-adını-verdiği-siteler) |
+| `src/cli.mjs` | `parse`, sitenin denetimi (`siteFor`), komutlar ve `main` | [part-1](part-1.md#srcclimjs--ayrıştırma-güvenlik-denetimleri-ve-beş-komut) |
 | `test/cli.test.mjs` | Sahte bir panel sunucusuna karşı uçtan uca testler | [part-1](part-1.md#testclitestmjs--sahte-bir-panelle-uçtan-uca-testler) |
 | `package.json` | Ad, sürüm, `bin`, `files` (yalnızca `bin` ve `src` yayımlanır), `npm test` | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
 
@@ -57,8 +59,8 @@ Modülün tamamı tek bir bölüm dosyasındadır: [part-1.md](part-1.md). "Ayar
 - **entry (girdi)**: `ansekai.json` içindeki bir ad; `entriesOf` onu `{kind, name, file, settings}` yapar.
 - **önce plan, sonra iş**: `push` önce her şeyi okur ve denetler, ancak sonra değişiklik gönderir.
 - **Kumi graf koruması**: bir öğe Kumi ile çizilmişse `push`, `--replace-graph` verilmedikçe reddeder; çünkü kod göndermek grafı siler.
-- **anahtar ve site güvenliği**: anahtar yalnızca sizin adını verdiğiniz siteye gider; depodaki dosya onu başka yere yönlendiremez (`CI` ayarlı olan CI'da önemlidir).
-- **depo içinde kalma**: `ansekai.json` içindeki dosya yolları, symlink'ler üzerinden de olsa, depo içinde kalmalıdır.
+- **anahtar ve site güvenliği**: anahtar yalnızca sizin şimdi ya da daha önce bir kez adını verdiğiniz bir siteye gider; depodaki dosya onu başka yere yönlendiremez. `CI` ayarlı olan CI'da ad her seferinde verilmelidir.
+- **depo içinde kalma**: `ansekai.json` içindeki dosya yolları, symlink'ler üzerinden de olsa, depo içinde kalmalıdır; hiçbir yere gitmeyen bir bağlantı da reddedilir.
 - **çıkış kodları**: 0 tamam, 1 sorun, 2 komut yok.
 
 ## Yeni gelen için okuma sırası

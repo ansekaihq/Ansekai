@@ -5,3 +5,5 @@ After=apt-daily.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ansekai-os-check
+# It runs again anyway, a run that hangs would keep every later one away
+TimeoutStartSec=10min

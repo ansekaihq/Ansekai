@@ -5,6 +5,8 @@ import http.server, json, os, urllib.parse
 RELEASES = "/opt/ansekai/releases"
 KEYS = "/etc/ansekai/release-keys.json"
 KEY = "ansekai-net:test:secret"
+PORT = int(os.environ.get("PORT", "8080"))
+LIE = os.environ.get("LIE", "/tmp/lie.json")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -14,9 +16,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("X-Ansekai-Network-Key") != KEY:
             return self.answer(403, b"{}")
 
-        # The test makes this member lie: it gives what the file holds instead of its release
-        if url.path == "/api/network/release" and os.path.exists("/tmp/lie.json"):
-            return self.answer(200, open("/tmp/lie.json", "rb").read())
+        # The test makes this member lie: it gives what the file holds instead of its release, and a package that isn't one
+        if os.path.exists(LIE):
+            return self.answer(200, open(LIE, "rb").read() if url.path == "/api/network/release" else b"not a package")
 
         if url.path == "/api/network/release":
             manifest = os.path.realpath(f"{RELEASES}/latest.json")
@@ -41,4 +43,4 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

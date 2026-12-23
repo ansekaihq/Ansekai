@@ -9,6 +9,7 @@ set -euo pipefail
 
 ETC=/etc/ansekai
 DATA=/var/lib/ansekai
+BACKUPS=/var/backups/ansekai
 purge=false
 yes=false
 
@@ -36,7 +37,8 @@ udp_port=4002
 if $purge && ! $yes; then
     printf '\n\033[31mThis deletes for good:\033[0m\n'
     echo "  the database ansekai: every account, game, player and save"
-    echo "  $DATA: files of players and the backups of the database"
+    echo "  $DATA: files of players"
+    echo "  $BACKUPS: the backups of the database"
     echo "  $ETC: the settings, with the mail server and the password of the database"
     echo
     read -r -p "Type the domain${domain:+ ($domain)} to go on: " answer
@@ -52,7 +54,8 @@ for unit in ansekai-backend.service ansekai-panel.service ansekai-docs.service a
 done
 
 systemctl daemon-reload
-rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /usr/local/sbin/ansekai-firewall /etc/sysctl.d/90-ansekai.conf
+rm -f /usr/local/sbin/ansekai-sync-certs /usr/local/sbin/ansekai-backup /usr/local/sbin/ansekai-firewall /usr/local/sbin/ansekai-os-check \
+    /usr/local/sbin/ansekai-release /etc/sysctl.d/90-ansekai.conf
 
 say "Caddy"
 # Only the file install.sh wrote, Caddy of other sites stays as it is
@@ -96,16 +99,19 @@ if $purge; then
     say "Data"
     if command -v psql >/dev/null; then
         runuser -u postgres -- dropdb --if-exists ansekai
-        runuser -u postgres -- dropuser --if-exists ansekai
+        runuser -u postgres -- dropuser --if-exists ansekai || echo "the role ansekai stays, another database here is its own"
     fi
 
-    rm -rf "$DATA" "$ETC"
-    userdel ansekai 2>/dev/null || true
-    echo "the database, $DATA and $ETC are gone"
+    rm -rf "$DATA" "$BACKUPS" "$ETC" /var/lib/ansekai-release
+    for user in ansekai ansekai-web ansekai-docs; do
+        userdel "$user" 2>/dev/null || true
+    done
+    echo "the database, $DATA, $BACKUPS and $ETC are gone"
 else
     say "Kept"
     echo "  the database ansekai"
-    echo "  $DATA: files of players and backups"
+    echo "  $DATA: files of players"
+    echo "  $BACKUPS: backups"
     echo "  $ETC: settings"
     echo "install.sh sets Ansekai up again on them, $0 --purge deletes them"
 fi

@@ -41,7 +41,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 ### Güven sınırları
 
 ```
- internet ---> Caddy / panel (Next.js, kullanıcı ansekai-web) ---> ansekai sunucusu (kullanıcı ansekai)
+ internet ---> Caddy / panel (kullanıcı ansekai-web), docs (kullanıcı ansekai-docs) ---> ansekai sunucusu (kullanıcı ansekai)
    oyuncular: HTTPS, WebSocket, WebTransport, Self paketleri (TCP/UDP)
    üyeler:    gossip (UDP), peer TCP, QUIC (ansekai-peer/2), biletli HTTPS
    root:      release.sh / ansekai-release (root) <-- /var/lib/ansekai dosyaları --> sunucu
@@ -480,20 +480,22 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 ### Kurulum ve güncelleme
 
 - `install.sh` (ayrıca `push.sh`, `ship.sh`) sahibi tarafından root olarak çalıştırılır; her adım tekrarlanabilir. İlk kontroller: root, portlar, işletim sistemi, çekirdek 6.0+, OpenSSL 3.5+.
-- Node'lar çeker: `find_release` önce main'e, sonra en fazla 8 üyeye sorar, en yüksek sırayı tutar, **herhangi bir alanı kullanmadan önce imzayı doğrular**, indirir, doğrular, odaları boşaltır, kurar, sağlığı kontrol eder, hatada geri alır. Sunucu hiçbir şeyi kendisi kurmaz: `take.json` yazar; bir path unit'i `ansekai-release take`'i root olarak çalıştırır.
-- Root kodu sunucunun klasörlerine düşman gözüyle bakar: `put`, `O_NOFOLLOW` ve `O_EXCL` ile Python, yeniden adlandırmalı `.part` dosyaları, `timeout 5` ile `old_value`, sembolik bağlı `members` dosyası yok sayılır; test adımı 15 bunu bir değiştirici (swapper) ile saldırır.
-- Adlar ve sayılar: `release_name` regex'i, `..` yok; `count` yalnız negatif olmayan tamsayı kabul eder; `seen` 1 ile 18 hane kabul eder; bir üyenin cevabının JSON şekli bir şey yazılmadan önce kontrol edilir.
+- Node'lar çeker: `find_release` önce main'e, sonra en fazla 8 üyeye sorar ve en yüksek sırayı tutar. Bir üye adı adres olmalıdır (`url_of`), bir cevap yalnız imzaları tutarsa (`holds`), **herhangi bir alanı kullanılmadan önce**, bir paket de yalnız manifestteki hash ile sayılır, yoksa sıradaki üyeye sorulur. Sonra doğrular, odaları boşaltır, kurar, sağlığı kontrol eder ve hatada geri alır. Sunucu hiçbir şeyi kendisi kurmaz: `take.json` yazar; bir path unit'i `ansekai-release take`'i root olarak çalıştırır.
+- Root kodu sunucunun yazdığı her şeyi, klasörlerini ve veritabanını, girdi sayar: `put` ve `server_file` (`O_NOFOLLOW`, `O_NONBLOCK`, yalnız düz dosya), yeniden adlandırmalı `.part` dosyaları, sunucunun rolüyle süre ve boyut sınırlı sorgular, `--` sonrasında URL. `deploy/test/run.sh` buna linkler, FIFO'lar ve üye adlarıyla saldırır.
+- Root'un çalıştırdığı şey root'undur: paketler 0 numaralı sahiple paketlenir ve açılır, `ship.sh` özel bir `mktemp` klasörüne kopyalar, sunucudaki derleme sayfaların `.next` klasörü olmadan başlar.
+- İndirilenler depoda duran hash'lere ve anahtar parmak izlerine göre doğrulanır.
+- Adlar ve sayılar: `release_name` regex'i, `..` yok; `count` yalnız 0'dan 2^53'e kadar tamsayı kabul eder; `seen` 1 ile 18 hane kabul eder; bir üyenin cevabının JSON şekli bir şey yazılmadan önce kontrol edilir.
 - Sırlar komut satırı argümanlarında asla geçmez; üyelere ağ anahtarı süreç ikamesiyle başlık dosyası olarak gider.
-- Servisler: `ansekai-backend` `ansekai` olarak `ProtectSystem=strict` ile çalışır, yalnız `/var/lib/ansekai` yazar; panel ve docs `ansekai-web` olarak `/etc/ansekai` ve `/var/lib/*` için `InaccessiblePaths` ile çalışır; Caddy admin API'si unix soketinde; adres başına nft guard sınırları ve SYN cookie'leri (`deploy/guard/`); önce SSH olan ufw; Cloudflare ile 443 yalnız onun aralıklarından; `firewall.sh` yalnız üye listesindeki IP'leri kabul eder (256'dan fazla satır yok sayılır).
+- Servisler: `ansekai-backend` `ansekai` olarak `ProtectSystem=strict` ile çalışır, yalnız `/var/lib/ansekai` yazar; panel `ansekai-web`, docs `ansekai-docs` olarak, ikisi de `/etc/ansekai` ve `/var/lib/*` için `InaccessiblePaths` ile çalışır; docs'ta frontend sırrı yoktur, Caddy onu `127.0.0.1:3002` üzerinde `GET /api/docs` ve `/api/docs/page` isteklerine ekler; Caddy admin API'si unix soketinde; adres başına nft guard sınırları ve SYN cookie'leri (`deploy/guard/`); önce SSH olan ufw; Cloudflare ile 443 yalnız onun aralıklarından; `firewall.sh` yalnız üye listesindeki IP'leri kabul eder (256'dan fazla satır yok sayılır).
 - `hold-release` bayrağı bir sunucuda güncellemeleri elle durdurur.
 - Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
-- `deploy/test/run.sh`, iki Debian 13 konteynerinde 17 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri ve symlink değiştirici dahil.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 18 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri ve symlink değiştirici dahil.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Bir üyeden sahte sürüm | yukarıdaki zincir; imza kullanmadan önce kontrol edilir; "yalancı üye" testi |
 | T | Yolda değişen paket | manifest imzası, sha256, arch/glibc kontrolü |
-| T | Sunucu kullanıcısı root için dosya değiştirir | `O_NOFOLLOW`, `.part` artı yeniden adlandırma, `timeout`, katı adlar |
+| T | Sunucu kullanıcısı root için dosya değiştirir | `O_NOFOLLOW`, `O_NONBLOCK`, yalnız düz dosyalar, `.part` artı yeniden adlandırma, süre ve boyut sınırları, katı adlar |
 | R | Sürümü kim gönderdi | imzalı manifestler, sıralar |
 | I | Kök anahtar sızıntısı | anahtar sunucu dışında, parola |
 | D | Kötü sürüm filoyu düşürür | önce canary sonra dalgalar; sağlık kontrolü; `rollback`; düşürme yalnız yeni daha yüksek sıra ile; `ship.sh` hatada sonraki dalgaları durdurur |
@@ -501,7 +503,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 | E | Ele geçirilmiş sürüm anahtarı | anahtar listesi iptal edebilir (`--revoke`) |
 | E | Ele geçirilmiş main kötü sürüm imzalar | main sürüm anahtarını tutar, kök anahtarı değil |
 
-Yedekler: `deploy/scripts/backup.sh` gece dökümü alır, 14 gün tutar.
+Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backups/ansekai` klasörüne gece dökümü alır, 14 gün tutar. `ansekai` rolüyle geri yüklenir.
 
 ---
 

@@ -4,7 +4,8 @@
 # A run without options takes the ones of the run before, an update is install.sh alone
 #
 #   install.sh --domain play.example.com --email admin@example.com [--docs docs.example.com | --no-docs] [--region Europe]
-#              [--panel-port 3000] [--docs-port 3001] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001] [--udp-port 4002]
+#              [--panel-port 3000] [--docs-port 3001] [--docs-api-port 3002] [--server-port 4000] [--tls-port 4443] [--tcp-port 4001]
+#              [--udp-port 4002]
 #              [--no-firewall] [--take-ports] [--cloudflare --game-domain play.example.com | --no-cloudflare]
 #              [--members 203.0.113.20,198.51.100.7] [--local-certs]
 #
@@ -37,7 +38,13 @@ NGTCP2=1.25.0
 NGTCP2_SHA=2a34d2484ba17847a5d11965704e9dd0fac4c6d8efc75ffe1ec7de66d8c6b6fb
 CASSANDRA=2.17.1
 CASSANDRA_SHA=e6ab5f5c60a916dd6c0dd9a19a883a4a1ab3d6b4e95cab925a186fecff08344e
-NODE_LINE=latest-v24.x         # The LTS line of Node.js, the panel needs 20.9 or newer
+NODE_VERSION=24.24.0           # The LTS line of Node.js, the panel needs 20.9 or newer; the sums are of its SHASUMS256.txt, whose signature
+NODE_X64_SHA=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17   # was checked before they came here, see deploy/ARCHITECTURE.md
+NODE_ARM64_SHA=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+
+# The keys of the repositories apt takes packages from, each comes from its repository and counts only when it is this one
+LLVM_KEY=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+CADDY_KEY=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
 
 domain=""
 email=""
@@ -48,6 +55,7 @@ cloudflare=false               # The site behind the proxy of Cloudflare, game c
 game_domain=""
 panel_port=3000                # The site and the panel, behind Caddy
 docs_port=3001                 # Ansekai Docs, behind Caddy
+docs_api_port=3002             # Caddy gives the docs their pages here, on this machine only
 server_port=4000               # The server, Caddy sends /api to it
 tls_port=4443                  # Game clients: HTTPS on TCP, WebTransport on UDP, open to everyone
 tcp_port=4001
@@ -85,15 +93,18 @@ check_own_ports() {
     local entry label port proto option owner name pid unit
     local -a lines=()
 
-    for entry in "panel:$panel_port:tcp:--panel-port" "docs:$docs_port:tcp:--docs-port" "server:$server_port:tcp:--server-port" \
-        "game HTTPS:$tls_port:tcp:--tls-port" "WebTransport:$tls_port:udp:--tls-port" "game TCP:$tcp_port:tcp:--tcp-port" "game UDP:$udp_port:udp:--udp-port"; do
+    for entry in "panel:$panel_port:tcp:--panel-port" "docs:$docs_port:tcp:--docs-port" "docs API:$docs_api_port:tcp:--docs-api-port" \
+        "server:$server_port:tcp:--server-port" "game HTTPS:$tls_port:tcp:--tls-port" "WebTransport:$tls_port:udp:--tls-port" "game TCP:$tcp_port:tcp:--tcp-port" "game UDP:$udp_port:udp:--udp-port"; do
         IFS=: read -r label port proto option <<<"$entry"
-        [[ "$label" != docs || -n "$docs" ]] || continue
+        [[ "$label" != docs* || -n "$docs" ]] || continue
 
         owner=$(port_owner "$port" "$proto")
         [[ -n "$owner" ]] || continue
         name=${owner% *}
         pid=${owner#* }
+
+        # Caddy itself holds the one it gives the docs their pages on
+        [[ "$label" != "docs API" || "$name" != caddy ]] || continue
 
         # A run before this one left its services there, they restart on the new build
         unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ' || true)
@@ -187,6 +198,7 @@ while [[ $# -gt 0 ]]; do
         --region) region="$2"; shift 2 ;;
         --panel-port) panel_port="$2"; shift 2 ;;
         --docs-port) docs_port="$2"; shift 2 ;;
+        --docs-api-port) docs_api_port="$2"; shift 2 ;;
         --server-port) server_port="$2"; shift 2 ;;
         --tls-port) tls_port="$2"; shift 2 ;;
         --tcp-port) tcp_port="$2"; shift 2 ;;
@@ -212,7 +224,7 @@ done
 # Cloudflare carries only HTTPS on 443: game ports, WebTransport and the calls of members need a name that isn't proxied
 ! $cloudflare || [[ -n "$game_domain" && "$game_domain" != "$domain" ]] || fail "--cloudflare needs --game-domain, a name of this server that Cloudflare doesn't proxy"
 
-for port in "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" "$udp_port"; do
+for port in "$panel_port" "$docs_port" "$docs_api_port" "$server_port" "$tls_port" "$tcp_port" "$udp_port"; do
     [[ "$port" =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)) || fail "$port isn't a port"
     [[ "$port" != 80 && "$port" != 443 ]] || fail "80 and 443 are for Caddy, pick another port"
 done
@@ -222,8 +234,11 @@ for address in ${members//,/ }; do
     [[ "$address" =~ ^[0-9a-fA-F.:]+(/[0-9]+)?$ ]] || fail "--members takes IP addresses split by commas, $address isn't one"
 done
 
-# TCP ports of their own, UDP may share the number of a TCP port
-[[ $(printf '%s\n' "$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port" | sort -u | wc -l) -eq 5 ]] || fail "the panel, the docs, the server, --tls-port and --tcp-port need a TCP port each"
+# TCP ports of their own, UDP may share the number of a TCP port. The one of --docs-api-port counts only where the docs run
+tcp_ports=("$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port")
+[[ -z "$docs" ]] || tcp_ports+=("$docs_api_port")
+[[ $(printf '%s\n' "${tcp_ports[@]}" | sort -u | wc -l) -eq ${#tcp_ports[@]} ]] ||
+    fail "the panel, the docs, the server, --tls-port, --tcp-port and with docs --docs-api-port need a TCP port each"
 [[ "$udp_port" != "$tls_port" ]] || fail "--udp-port and --tls-port can't share a number, WebTransport is on UDP of the TLS port"
 
 # The release tools next to this script, the copy of the release about to be installed when ship.sh runs it
@@ -245,6 +260,7 @@ cloudflare=$cloudflare
 game_domain=$game_domain
 panel_port=$panel_port
 docs_port=$docs_port
+docs_api_port=$docs_api_port
 server_port=$server_port
 tls_port=$tls_port
 tcp_port=$tcp_port
@@ -267,11 +283,15 @@ if [[ $mode == source && "$here" != "$SRC" ]]; then
         to=${repository##*:}
         [[ -d "$here/$from" ]] || continue
         echo "copying $here/$from to $SRC/$to"
-        rsync -a --delete --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/ --exclude=.env --exclude=.env.local \
+        rsync -a --chown=root:root --delete --exclude=.git/ --exclude=build/ --exclude=node_modules/ --exclude=.next/ --exclude=.env --exclude=.env.local \
             --exclude=automation/ --exclude=build.sh --exclude=/SDKs/ --exclude=/backend/storage/ --exclude=/backend/cache/ \
             --exclude=tsconfig.tsbuildinfo "$here/$from/" "$SRC/$to/"
     done
 fi
+
+# Root builds and runs this code, nobody else may change it: the files of a clone have the owner of the clone, who is someone else here
+[[ $mode != source ]] || chown -R root:root "$SRC"
+
 if [[ $mode == source || $mode == build ]]; then
     [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
 fi
@@ -312,20 +332,30 @@ esac
 openssl_version=$(pkg-config --modversion openssl)
 [[ $(printf '%s\n3.5\n' "$openssl_version" | sort -V | head -1) == "3.5" ]] || fail "OpenSSL 3.5 or newer is needed, this is $openssl_version: use Debian 13 or Ubuntu 26.04"
 
+# The key of a repository for apt, only when the file holds that one key and no other
+apt_key() {
+    local url=$1 fingerprint=$2 file=$3 key found
+    key=$(mktemp)
+    curl -fsSL "$url" -o "$key"
+    found=$(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '$1 == "pub" { key = 1 } $1 == "fpr" && key { print $10; key = 0 }')
+    [[ "$found" == "$fingerprint" ]] || fail "$url gives the key ${found:-of nobody}, this script knows $fingerprint"
+    gpg --dearmor --yes -o "$file" "$key"
+    rm -f "$key"
+}
+
 # Caddy from its own repository once it was asked for here or in the release, removed and installed again only on the first switch
 CADDY_LIST=/etc/apt/sources.list.d/caddy-stable.list
-CADDY_KEY=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+CADDY_KEYRING=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
 
 if [[ $mode == package ]] && "$RELEASE" verify "$manifest" >/dev/null &&
-    [[ $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("caddy", ""))' "$manifest") == upstream ]]; then
+    [[ $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("caddy", ""))' "$manifest") == upstream ]]; then
     update_caddy=true
 fi
 
 if [[ $mode != build ]] && $update_caddy && [[ ! -f $CADDY_LIST ]]; then
     say "Caddy"
-    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o "$CADDY_KEY"
-    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt >"$CADDY_LIST.part"
-    mv "$CADDY_LIST.part" "$CADDY_LIST"
+    apt_key https://dl.cloudsmith.io/public/caddy/stable/gpg.key "$CADDY_KEY" "$CADDY_KEYRING"
+    echo "deb [signed-by=$CADDY_KEYRING] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" >"$CADDY_LIST"
     apt-get update -q
     # Downloaded first, a server without the network after the removal would stay without its site
     apt-get install -y -q --download-only caddy
@@ -343,7 +373,7 @@ fi
 # apt.llvm.org has a new release of the distribution some months after it came out, until then its own clang builds
 if [[ $mode == source || $mode == build ]] && ! command -v "clang++-$CLANG" >/dev/null; then
     if curl -fsI "https://apt.llvm.org/$codename/dists/llvm-toolchain-$codename-$CLANG/Release" >/dev/null; then
-        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/llvm.gpg
+        apt_key https://apt.llvm.org/llvm-snapshot.gpg.key "$LLVM_KEY" /usr/share/keyrings/llvm.gpg
         echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$CLANG main" >/etc/apt/sources.list.d/llvm.list
         apt-get update -q
         apt-get install -y -q "clang-$CLANG"
@@ -379,7 +409,7 @@ build_library() {
 
     local work
     work=$(mktemp -d)
-    tar -xf "$archive" -C "$work" --strip-components=1
+    tar -xf "$archive" -C "$work" --strip-components=1 --no-same-owner
     cmake -S "$work" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_INSTALL_RPATH="$DEPS/lib" "$@"
     cmake --build "$work/build"
@@ -399,25 +429,22 @@ fi
 
 say "Node.js"
 case "$(uname -m)" in
-    x86_64) node_arch=x64 ;;
-    aarch64) node_arch=arm64 ;;
+    x86_64) node_arch=x64 node_sha=$NODE_X64_SHA ;;
+    aarch64) node_arch=arm64 node_sha=$NODE_ARM64_SHA ;;
     *) fail "no Node.js for $(uname -m)" ;;
 esac
 
-sums=$(curl -fsSL "https://nodejs.org/dist/$NODE_LINE/SHASUMS256.txt")
-node_file=$(awk -v arch="$node_arch" '$2 ~ "^node-v[0-9.]+-linux-" arch ".tar.xz$" { print $2 }' <<<"$sums")
-node_version=${node_file#node-}
-node_version=${node_version%%-linux*}
-
-if [[ "$("$NODE/bin/node" --version 2>/dev/null)" != "$node_version" ]]; then
+# Root builds with it, so its files are root's: the archive names an owner of its own, who may be somebody on this server
+if [[ ! -O "$NODE/bin/node" || "$("$NODE/bin/node" --version 2>/dev/null)" != "v$NODE_VERSION" ]]; then
     # A new server installed from a package has no folder of downloads, only a build makes it before this
     mkdir -p /opt/ansekai/downloads
-    curl -fsSL "https://nodejs.org/dist/$NODE_LINE/$node_file" -o "/opt/ansekai/downloads/$node_file"
-    (cd /opt/ansekai/downloads && grep " $node_file\$" <<<"$sums" | sha256sum -c -)
+    node_archive=/opt/ansekai/downloads/node-v$NODE_VERSION-linux-$node_arch.tar.xz
+    curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/${node_archive##*/}" -o "$node_archive"
+    echo "$node_sha  $node_archive" | sha256sum -c -
     # The folder is emptied, not removed: in the container of release.sh it is a mount of the main and can't go
     mkdir -p "$NODE"
     find "$NODE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-    tar -xJf "/opt/ansekai/downloads/$node_file" -C "$NODE" --strip-components=1
+    tar -xJf "$node_archive" -C "$NODE" --strip-components=1 --no-same-owner
 fi
 
 export PATH="$NODE/bin:$PATH"
@@ -441,8 +468,11 @@ build_code() {
 }
 
 # Next.js reads its settings while it builds, a file that isn't there leaves the ones the container was given
+# The pages wrote into the last build as a user of their own, root starts a new one instead of building on what they left there.
+# In the container nobody else writes there, its cache makes the next release faster
 build_site() {
     local folder=$1 settings=$2
+    [[ $mode == build ]] || rm -rf "$folder/.next"
 
     (
         cd "$folder"
@@ -462,9 +492,12 @@ fi
 
 say "Account and folders"
 id ansekai >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ansekai
-# The panel and the docs run as a user of their own: a hole in a page would reach neither the settings nor the data nor the server
-id ansekai-web >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin ansekai-web
-mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/backups" "$DATA/update" "$ETC/tls"
+# The panel and the docs each run as a user of their own: a hole in a page would reach neither the settings nor the data nor the server,
+# and one in the docs not the panel
+for user in ansekai-web ansekai-docs; do
+    id "$user" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$user"
+done
+mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/update" "$ETC/tls"
 chown -R ansekai:ansekai "$DATA"
 chmod 750 "$DATA"
 chown root:ansekai "$ETC" "$ETC/tls"
@@ -543,6 +576,8 @@ set_env() {
         text=$(NAME="$1" VALUE="$2" awk 'index($0, ENVIRON["NAME"] "=") == 1 { print ENVIRON["NAME"] "=" ENVIRON["VALUE"]; next } { print }' "$ETC/ansekai.env")
         printf '%s\n' "$text" >"$ETC/ansekai.env"
     else
+        # A file edited by hand may end without the end of its last line
+        [[ -z "$(tail -c 1 "$ETC/ansekai.env")" ]] || echo >>"$ETC/ansekai.env"
         printf '%s=%s\n' "$1" "$2" >>"$ETC/ansekai.env"
     fi
 }
@@ -554,7 +589,7 @@ set_env ANSEKAI_TLS_PORT "$tls_port"
 set_env ANSEKAI_TCP_PORT "$tcp_port"
 set_env ANSEKAI_UDP_PORT "$udp_port"
 
-# Caddy, the panel and the docs send it: only with it the server believes the visitor they name, or that a request is of this machine.
+# Caddy and the panel send it: only with it the server believes the visitor they name, or that a request is of this machine.
 # A proxy of its own that passes the headers of its visitors on can't make the internet look local. Made once and kept
 frontend_secret=$(sed -n 's|^ANSEKAI_FRONTEND_SECRET=\(.*\)|\1|p' "$ETC/ansekai.env")
 
@@ -563,8 +598,29 @@ if [[ -z "$frontend_secret" ]]; then
     set_env ANSEKAI_FRONTEND_SECRET "$frontend_secret"
 fi
 
+# A yes or no of the database, t or f, empty when it doesn't answer. Asked as the role of the server, never as postgres, like release.sh does
+answer_of() {
+    local url
+    url=$(sed -n 's|^DATABASE_URL=||p' "$ETC/ansekai.env")
+    PGPASSWORD="$password" PGCONNECT_TIMEOUT=10 timeout 30 psql -X -tAc "$1" "${url/":$password@"/@}" 2>/dev/null | head -c 1 || true
+}
+
+# Whether this server still waits for its setup page, one that has no tables yet does
+waits_for_setup() {
+    [[ "$(answer_of "SELECT to_regclass('site_settings') IS NULL")" == t || "$(answer_of "SELECT setup_done FROM site_settings LIMIT 1")" == f ]]
+}
+
+# The setup page asks for this code: only who reads the settings of this server has it, not everyone with an account on it. Made once and kept
+setup_token=$(sed -n 's|^ANSEKAI_SETUP_TOKEN=\(.*\)|\1|p' "$ETC/ansekai.env")
+
+if [[ -z "$setup_token" ]] && waits_for_setup; then
+    setup_token=$(openssl rand -hex 24)
+    set_env ANSEKAI_SETUP_TOKEN "$setup_token"
+fi
+
 # The panel and the docs only know addresses, they are written again every time.
-# They hold the secret of the frontend: systemd reads them as root before it starts the pages, nothing else needs them
+# The panel holds the secret of the frontend: systemd reads the file as root before it starts the pages, nothing else needs it.
+# The docs don't: they read their pages through Caddy, which adds the secret to that and nothing else, see Caddyfile.docs.template
 umask 077
 cat >"$ETC/panel.env" <<EOF
 PORT=$panel_port
@@ -576,10 +632,9 @@ EOF
 cat >"$ETC/docs.env" <<EOF
 PORT=$docs_port
 HOSTNAME=127.0.0.1
-ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
+ANSEKAI_BACKEND_URL=http://127.0.0.1:$docs_api_port
 ANSEKAI_TRUST_PROXY=true
 ANSEKAI_SITE_URL=https://$domain
-ANSEKAI_FRONTEND_SECRET=$frontend_secret
 EOF
 umask 022
 chown root:root "$ETC/panel.env" "$ETC/docs.env"
@@ -590,7 +645,7 @@ if [[ $mode == source ]]; then
 
     # The pages write their own cache while they run
     chown -R ansekai-web:ansekai-web "$SRC/Ansekai/frontend/.next"
-    [[ -z "$docs" ]] || chown -R ansekai-web:ansekai-web "$SRC/Docs/.next"
+    [[ -z "$docs" ]] || chown -R ansekai-docs:ansekai-docs "$SRC/Docs/.next"
 fi
 
 say "Services"
@@ -606,10 +661,11 @@ else
     rm -f "$ETC/game-domain"
 fi
 
-# The addresses of Cloudflare, read again on every run; the last list stays when they can't be read
+# The addresses of Cloudflare, read again on every run; the last list stays when they can't be read or aren't addresses
 if $cloudflare; then
     for family in v4 v6; do
-        if curl -fsS --max-time 20 "https://www.cloudflare.com/ips-$family" -o "$ETC/cloudflare-ips-$family.new" && [[ -s "$ETC/cloudflare-ips-$family.new" ]]; then
+        if curl -fsS --max-time 20 "https://www.cloudflare.com/ips-$family" -o "$ETC/cloudflare-ips-$family.new" && [[ -s "$ETC/cloudflare-ips-$family.new" ]] &&
+            ! grep -qvE '^([0-9a-fA-F.:]+/[0-9]{1,3})?$' "$ETC/cloudflare-ips-$family.new"; then
             mv "$ETC/cloudflare-ips-$family.new" "$ETC/cloudflare-ips-$family"
         fi
 
@@ -665,8 +721,11 @@ say "Caddy"
 mkdir -p /opt/ansekai/errors
 sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/ansekai/errors/502.html
 
-# It holds the secret of the frontend: nobody else reads it even while it is written
-umask 027
+# It holds the secret of the frontend, only Caddy reads it. A new file beside the old one: that one came with the package of Caddy and is
+# open to everyone, and it stays in use until Caddy says the new one is good
+caddyfile=$(mktemp /etc/caddy/.Caddyfile.XXXXXXXXXX)
+chown root:caddy "$caddyfile"
+chmod 640 "$caddyfile"
 {
     # Behind Cloudflare the visitor is in CF-Connecting-IP, only an address of Cloudflare may say so
     trusted=""
@@ -682,14 +741,12 @@ umask 027
     fi
 
     if [[ -n "$docs" ]]; then
-        sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" "$DEPLOY/Caddyfile.docs.template"
+        caddy_text=$(sed -e "s|@DOCS@|$docs|g" -e "s|@DOCS_PORT@|$docs_port|g" -e "s|@DOCS_API_PORT@|$docs_api_port|g" -e "s|@SERVER_PORT@|$server_port|g" "$DEPLOY/Caddyfile.docs.template")
+        printf '%s\n' "${caddy_text//@FRONTEND_SECRET@/$frontend_secret}"
     fi
-} >/etc/caddy/Caddyfile
-umask 022
-# It holds the secret of the frontend, only Caddy reads it
-chown root:caddy /etc/caddy/Caddyfile
-chmod 640 /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+} >"$caddyfile"
+caddy validate --config "$caddyfile" --adapter caddyfile || { rm -f "$caddyfile"; fail "Caddy doesn't take the settings made for it, the lines above say why"; }
+mv "$caddyfile" /etc/caddy/Caddyfile
 check_ports
 systemctl enable caddy
 
@@ -784,10 +841,21 @@ cat <<EOF
 The site: https://$domain${docs:+
 The docs: https://$docs}
 
+EOF
+
+if [[ -n "$setup_token" ]] && waits_for_setup; then
+    cat <<EOF
 Until the setup is done the site only answers this machine. From your computer:
   ssh -L $panel_port:127.0.0.1:$panel_port root@<this server>
-then open http://localhost:$panel_port, pick Main and keep the address of the admin side it shows.
+then open http://localhost:$panel_port/setup. The page asks for the setup code of this server:
+  $setup_token
+It is ANSEKAI_SETUP_TOKEN in $ETC/ansekai.env. Pick Main and keep the address of the admin side it shows, or Node with a one-time code
+from the Network page of the main for a server that joins its network.
 
+EOF
+fi
+
+cat <<EOF
 Game clients reach HTTPS and WebTransport on ${game_domain:-$domain}:$tls_port, TCP on $tcp_port and UDP on $udp_port.
 An update is: $(case $mode in
     release) echo "git pull here, then $0 --release; the other servers: ship.sh" ;;

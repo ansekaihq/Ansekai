@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ const state = { scopes: ["read", "write", "publish"], items: { plugins: [], room
 const keyOf = { plugins: "pluginId", rooms: "templateId", loops: "loopId" };
 let server;
 let url;
+let home; // Where the CLI keeps the sites a person named, never the one of who runs the tests
 
 function item(kind, name, source, extra = {}) {
   const made = { id: `${kind}-${name}`, name, source, live: null, versions: 0, graph: null, ...extra };
@@ -25,6 +26,7 @@ function item(kind, name, source, extra = {}) {
 const view = (thing) => ({ id: thing.id, name: thing.name, liveVersion: thing.versions || null, ...(thing.tickRate ? { tickRate: thing.tickRate } : {}) });
 
 before(async () => {
+  home = mkdtempSync(join(tmpdir(), "ansekai-home-"));
   server = createServer(async (request, response) => {
     let body = "";
 
@@ -105,7 +107,10 @@ before(async () => {
   url = `http://127.0.0.1:${server.address().port}`;
 });
 
-after(() => server.close());
+after(() => {
+  server.close();
+  rmSync(home, { recursive: true, force: true });
+});
 
 function folder() {
   const path = mkdtempSync(join(tmpdir(), "ansekai-cli-"));
@@ -115,11 +120,12 @@ function folder() {
   return path;
 }
 
-async function run(cwd, args, key = "ansekai_dk_good", env = {}) {
+async function run(cwd, args, key = "ansekai_dk_good", env = {}, rest = {}) {
   let out = "";
   let err = "";
   const code = await main(args, {
-    env: { ...(key ? { ANSEKAI_DEPLOY_KEY: key } : {}), ...env },
+    env: { XDG_CONFIG_HOME: home, ...(key ? { ANSEKAI_DEPLOY_KEY: key } : {}), ...env },
+    ...rest,
     cwd,
     out: { write: (text) => (out += text) },
     err: { write: (text) => (err += text) },
@@ -254,6 +260,73 @@ test("a file stays inside the repository, by a path or by a link", async () => {
   writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { stolen: "linked.luau" } }));
   assert.match((await run(cwd, ["push"])).err, /linked.luau leads outside of the repository/);
   assert.equal(readFileSync(join(outside, "secret"), "utf8"), "a secret");
+});
+
+test("pull and init write through no link that leaves the repository or leads nowhere", async () => {
+  const cwd = folder();
+  const outside = folder();
+  const pull = async (file) => {
+    writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url, plugins: { profile: file } }));
+    return run(cwd, ["pull", "--force"]);
+  };
+
+  // A link to a file that isn't there looks like a missing file, writing to it would make it
+  symlinkSync(join(outside, "made"), join(cwd, "dangling.luau"));
+  assert.match((await pull("dangling.luau")).err, /dangling.luau goes through a link that leads nowhere/);
+
+  // The same with a folder on the way
+  symlinkSync(join(outside, "folder"), join(cwd, "nowhere"));
+  assert.match((await pull("nowhere/profile.luau")).err, /goes through a link that leads nowhere/);
+  symlinkSync(outside, join(cwd, "away"));
+  assert.match((await pull("away/new/profile.luau")).err, /leads outside of the repository/);
+  assert.deepEqual(readdirSync(outside), [], "nothing was made outside");
+
+  // A link that stays inside works, and so do folders that aren't there yet
+  mkdirSync(join(cwd, "real"));
+  symlinkSync("real", join(cwd, "inside"));
+  assert.equal((await pull("inside/deep/profile.luau")).code, 0);
+  assert.ok(existsSync(join(cwd, "real/deep/profile.luau")));
+
+  const fresh = folder();
+
+  symlinkSync(join(outside, "config"), join(fresh, "ansekai.json"));
+  assert.match((await run(fresh, ["init", "--url", url])).err, /ansekai.json goes through a link that leads nowhere/);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+test("ansekai.json alone sends the key only to a site the person named before", async () => {
+  const cwd = folder();
+  const site = "https://game.example.com";
+  const asked = [];
+  const sent = [];
+  const fetchImpl = (address, options) => {
+    sent.push(new URL(address).origin);
+    return fetch(address.replace(/^https:\/\/[^/]+/, url), options);
+  };
+  const status = (rest = {}, args = []) => run(cwd, ["status", ...args], "ansekai_dk_good", {}, { fetch: fetchImpl, ...rest });
+  const answer = (yes) => ({ confirm: async (question) => (asked.push(question), yes) });
+
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url: site, plugins: {} }));
+
+  // Without a person to ask, and with one who says no
+  assert.match((await status()).err, /The key didn't go to https:\/\/game.example.com.*--url https:\/\/game.example.com/);
+  assert.equal((await status(answer(false))).code, 1);
+  assert.match(asked[0], /https:\/\/game.example.com, a site you haven't named before/);
+  assert.deepEqual(sent, [], "the key went nowhere");
+
+  // Named once it is enough, a pull request that names another one is asked about again
+  assert.equal((await status({}, ["--url", site])).code, 0);
+  assert.equal((await status()).code, 0);
+  sent.length = 0;
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url: "https://evil.example.com", plugins: {} }));
+  assert.equal((await status()).code, 1);
+  assert.deepEqual(sent, []);
+
+  // A yes counts like a name
+  writeFileSync(join(cwd, "ansekai.json"), JSON.stringify({ url: "https://second.example.com", plugins: {} }));
+  assert.equal((await status(answer(true))).code, 0);
+  assert.equal((await status()).code, 0);
+  assert.equal(asked.length, 2);
 });
 
 test("the key goes only to the site the person named, over HTTPS", async () => {

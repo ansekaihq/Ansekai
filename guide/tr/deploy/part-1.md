@@ -37,7 +37,7 @@ push.sh root@ip --domain .. --email ..
                                           builds nghttp3, ngtcp2, cassandra driver -> /opt/ansekai/deps
                                           Node.js -> /opt/ansekai/node
                                           users, folders, PostgreSQL role + database
-                                          writes /etc/ansekai/ansekai.env, panel.env, docs.env
+                                          writes /etc/ansekai/ansekai.env (with the setup code), panel.env, docs.env
                                           builds server + panel (+docs)
                                           installs scripts + systemd units + guard (nftables)
                                           writes /etc/caddy/Caddyfile, reloads Caddy
@@ -75,7 +75,7 @@ Bir sunucudaki güven zinciri: `/etc/ansekai/root.pub` (elle bir kez verilir) `r
 Root olarak çalıştırılan tek bir uzun betik. Her adım tekrarlanabilir. Seçeneklerini `/etc/ansekai/install.conf` içinde hatırlar ve başlangıçta bu dosyayı yükler; bu yüzden seçeneksiz bir çalıştırma güncellemedir. Modlar (`mode` değişkeni): `source` (varsayılan, burada derler), `release` (`--release`, main bir paket derler ve onu kurar), `package` (`--package <manifest>`, imzalı bir sürümü kurar), `build` (`--build-only`, konteyner içinde kullanılır: yalnızca derler). Betik düz bir adım dizisidir; yol boyunca birkaç yardımcı fonksiyon tanımlanır.
 
 #### Başlık değişkenleri ve sabitler
-En üstte ayarlanır: `SRC=/opt/ansekai/src`, `DEPS=/opt/ansekai/deps`, `NODE=/opt/ansekai/node`, `DATA=/var/lib/ansekai`, `ETC=/etc/ansekai`, `CONF=$ETC/install.conf`, `DEPLOY=$SRC/Ansekai/deploy`. sha256 denetimli sürümler: `CLANG=21`, `NGHTTP3=1.18.0`, `NGTCP2=1.25.0`, `CASSANDRA=2.17.1` (her birinin `_SHA` değeri var), `NODE_LINE=latest-v24.x`. Varsayılanlı seçenek değişkenleri: `domain`, `email`, `docs`, `region=Europe`, `firewall=true`, `cloudflare=false`, `game_domain`, `panel_port=3000`, `docs_port=3001`, `server_port=4000`, `tls_port=4443`, `tcp_port=4001`, `udp_port=4002`, `members`, `local_certs=false`. `. "$CONF"` satırından sonra bunlar son çalıştırmanın değerlerini alır. Hiç hatırlanmayanlar (her çalıştırmada sıfırlanır): `take_ports`, `now`, `update_caddy`, `mode`, `manifest`. `old_tls_port/old_tcp_port/old_udp_port` son çalıştırmanın oyun portlarını tutar; böylece port taşındıysa güvenlik duvarı eskisini kapatabilir. `set -euo pipefail` ve `shopt -u patsub_replacement` (bash 5.2'de bir değiştirme metnindeki `&` işareti `&` olarak kalsın diye).
+En üstte ayarlanır: `SRC=/opt/ansekai/src`, `DEPS=/opt/ansekai/deps`, `NODE=/opt/ansekai/node`, `DATA=/var/lib/ansekai`, `ETC=/etc/ansekai`, `CONF=$ETC/install.conf`, `DEPLOY=$SRC/Ansekai/deploy`. sha256 denetimli sürümler: `CLANG=21`, `NGHTTP3=1.18.0`, `NGTCP2=1.25.0`, `CASSANDRA=2.17.1` (her birinin `_SHA` değeri var), `NODE_VERSION=24.24.0` (`NODE_X64_SHA`, `NODE_ARM64_SHA`). `LLVM_KEY` ve `CADDY_KEY` iki apt deposunun anahtarlarının parmak izleridir. Varsayılanlı seçenek değişkenleri: `domain`, `email`, `docs`, `region=Europe`, `firewall=true`, `cloudflare=false`, `game_domain`, `panel_port=3000`, `docs_port=3001`, `docs_api_port=3002`, `server_port=4000`, `tls_port=4443`, `tcp_port=4001`, `udp_port=4002`, `members`, `local_certs=false`. `. "$CONF"` satırından sonra bunlar son çalıştırmanın değerlerini alır. Hiç hatırlanmayanlar (her çalıştırmada sıfırlanır): `take_ports`, `now`, `update_caddy`, `mode`, `manifest`. `old_tls_port/old_tcp_port/old_udp_port` son çalıştırmanın oyun portlarını tutar; böylece port taşındıysa güvenlik duvarı eskisini kapatabilir. `set -euo pipefail` ve `shopt -u patsub_replacement` (bash 5.2'de bir değiştirme metnindeki `&` işareti `&` olarak kalsın diye).
 
 #### `say`
 Kalın bir `== title` satırı yazdırır. Adımlar arasında kullanılır.
@@ -87,13 +87,13 @@ stderr'e kırmızı bir `error:` mesajı yazar ve 1 koduyla çıkar. Kontrolleri
 `port_owner <port> [udp]`, portu dinleyen programın `"name pid"` bilgisini yazdırır; yoksa boş döner. `ss` kullanır. Boş bir port betiği durdurmamalıdır, bu yüzden `|| true` ile biter. `check_ports` ve `check_own_ports` tarafından çağrılır.
 
 #### `check_own_ports`
-Ansekai'nin portlarını kontrol eder: toplam yedi kontrol (panel, yalnızca `--docs` varsa docs, sunucu, TCP üzerinde oyun HTTPS'i, TLS portunun UDP'si üzerinde WebTransport, oyun TCP, oyun UDP). Başka bir program birini tutuyorsa onu, portu taşıyan seçenekle birlikte (örneğin `--panel-port`) listeler ve 1 koduyla çıkar. Adı `ansekai-` ile başlayan bir unit'in tuttuğu port atlanır (eski çalıştırmanın servisi yeni derlemeyle yeniden başlayacaktır). Neden: dolu bir port ancak uzun derlemelerden sonra ortaya çıkardı.
+Ansekai'nin portlarını kontrol eder: toplam sekiz kontrol (panel, yalnızca `--docs` varsa docs ve docs API, sunucu, TCP üzerinde oyun HTTPS'i, TLS portunun UDP'si üzerinde WebTransport, oyun TCP, oyun UDP). Başka bir program birini tutuyorsa onu, portu taşıyan seçenekle birlikte (örneğin `--panel-port`) listeler ve 1 koduyla çıkar. Adı `ansekai-` ile başlayan bir unit'in tuttuğu port atlanır (eski çalıştırmanın servisi yeni derlemeyle yeniden başlayacaktır), docs API portunu tutan Caddy de öyle. Neden: dolu bir port ancak uzun derlemelerden sonra ortaya çıkardı.
 
 #### `check_ports`
 Caddy'nin 80 ve 443'e ihtiyacı var. Onları kimin tuttuğunu bulur. `caddy` ise sorun yok. nginx, apache2/httpd ya da lighttpd ise betik servis adını bilir. `--take-ports` (değişken `take_ports`) ile ve yalnızca bilinen web sunucuları için bunlara `systemctl disable --now` uygular. Aksi halde portları neyin tuttuğunu ve nasıl durdurulacağını yazdırır ve 1 koduyla çıkar. Bilinmeyen bir programa asla dokunulmaz. İki kez çağrılır: derlemelerden önce ve Caddy başlatılmadan hemen önce (Caddyfile doğrulandıktan sonra).
 
 #### Seçenek ayrıştırma döngüsü (Option parsing loop)
-Argümanlar üzerinde bir `while/case`: `--domain --email --docs --no-docs --region --panel-port --docs-port --server-port --tls-port --tcp-port --udp-port --no-firewall --cloudflare --no-cloudflare --game-domain --take-ports --now --update-caddy --members --local-certs --release --package --build-only`. Bilinmeyen seçenek: `fail`. `--package`, manifest yoluna `readlink -f` uygular. `--no-cloudflare` ayrıca `game_domain` değerini temizler.
+Argümanlar üzerinde bir `while/case`: `--domain --email --docs --no-docs --region --panel-port --docs-port --docs-api-port --server-port --tls-port --tcp-port --udp-port --no-firewall --cloudflare --no-cloudflare --game-domain --take-ports --now --update-caddy --members --local-certs --release --package --build-only`. Bilinmeyen seçenek: `fail`. `--package`, manifest yoluna `readlink -f` uygular. `--no-cloudflare` ayrıca `game_domain` değerini temizler.
 
 #### Doğrulama bloğu (Validation block)
 - Root olmalı.
@@ -101,7 +101,7 @@ Argümanlar üzerinde bir `while/case`: `--domain --email --docs --no-docs --reg
 - `--cloudflare`, domain'den farklı bir `--game-domain` ister (Cloudflare yalnızca 443'te HTTPS taşır; oyun portları vekil üzerinden geçmeyen bir isim ister).
 - Her port 1..65535 arasında bir sayı olmalı ve 80/443 olmamalı.
 - Her `--members` girdisi bir IP olmalı (v4 ya da v6, isteğe bağlı `/prefix`); isimler reddedilir çünkü güvenlik duvarının DNS'e ihtiyacı olurdu.
-- Panel, docs, sunucu, TLS ve TCP portları beş farklı sayı olmalı; `udp_port`, `tls_port`'tan farklı olmalı (WebTransport, TLS portunun UDP'sini kullanır).
+- Panel, docs, sunucu, TLS ve TCP portları, `--docs` ile docs API portu da, farklı sayılar olmalı; `udp_port`, `tls_port`'tan farklı olmalı (WebTransport, TLS portunun UDP'sini kullanır).
 - `RELEASE`, bu betiğin yanındaki `release.sh` olarak ayarlanır.
 - `source` modunda, `/opt/ansekai/src` bir symlink ise reddeder (sunucu sürümleri kurar; yerinde derlemek bir sürümün içine yazmak olurdu).
 
@@ -109,7 +109,7 @@ Argümanlar üzerinde bir `while/case`: `--domain --email --docs --no-docs --reg
 `mode=build` değilse, hatırlanan tüm seçenekleri `$CONF` dosyasına yazar. Region, "North America" gibi değerler bozulmasın diye `printf %q` ile yazılır.
 
 #### Kodu `SRC` içine kopyalama
-`here`, bu betiğin iki seviye üstündeki repo klasörüdür. `source` modunda, betik `SRC` dışında bir yerden çalışıyorsa, eksikse rsync kurar ve `Ansekai`, `Tsunagi`, `Kura`, `Docs` klasörlerini (ayrıca `Docs` olarak yeniden adlandırılan `Ansekai-Docs`) `SRC` içine rsync ile kopyalar; `.git`, `build`, `node_modules`, `.next`, `.env*`, `automation`, `build.sh`, `/SDKs/`, `/backend/storage/`, `/backend/cache/`, `tsconfig.tsbuildinfo` hariç tutulur. `--delete` kullanılır, yani hedef kaynağın aynası olur. `source`/`build` modunda `Ansekai`, `Tsunagi`, `Kura` klasörleri `SRC` altında bulunmalıdır; `--docs` için `Docs` gerekir.
+`here`, bu betiğin iki seviye üstündeki repo klasörüdür. `source` modunda, betik `SRC` dışında bir yerden çalışıyorsa, eksikse rsync kurar ve `Ansekai`, `Tsunagi`, `Kura`, `Docs` klasörlerini (ayrıca `Docs` olarak yeniden adlandırılan `Ansekai-Docs`) `SRC` içine rsync ile kopyalar; `.git`, `build`, `node_modules`, `.next`, `.env*`, `automation`, `build.sh`, `/SDKs/`, `/backend/storage/`, `/backend/cache/`, `tsconfig.tsbuildinfo` hariç tutulur. `--delete` kullanılır, yani hedef kaynağın aynası olur; `--chown=root:root` kopyaları root'un yapar. Ardından, kodu `push.sh` getirdiyse de, `SRC` üzerinde `chown -R root:root` çalışır: root oradakini derler ve çalıştırır, bu yüzden klonun sahibi sunucuda onun sahibi olmaz. `source`/`build` modunda `Ansekai`, `Tsunagi`, `Kura` klasörleri `SRC` altında bulunmalıdır; `--docs` için `Docs` gerekir.
 
 #### İşletim sistemi ve çekirdek kontrolleri
 `/etc/os-release` Debian ya da Ubuntu demelidir. Çekirdek 6.0 ya da daha yeni olmalıdır (io_uring multishot receive). Portlar bundan önce kontrol edilir (build modunda değil).
@@ -117,8 +117,11 @@ Argümanlar üzerinde bir `while/case`: `--domain --email --docs --no-docs --reg
 #### Paketler
 Moda göre bir liste ile `apt-get install`: build (derleyiciler, cmake, ninja, dev kütüphaneleri), package/release (`postgresql`, `caddy` dahil çalışma zamanı paketleri), source (ikisi birden). Ardından OpenSSL 3.5+ olmalıdır (QUIC ve Argon2 buna ihtiyaç duyar), değilse `fail`.
 
+#### `apt_key`
+`apt_key <url> <parmak izi> <dosya>`: bir apt deposunun anahtarını indirir, dosyada tam olarak bir anahtar olduğunu ve parmak izinin bu betikte yazan (`LLVM_KEY`, `CADDY_KEY`) olduğunu kontrol eder ve `<dosya>` içine anahtarlık olarak yazar. Değilse, gelen anahtarı söyleyerek `fail`. Anahtar paketlerle aynı yerden gelir, bu yüzden betik onu önceden bilmek zorundadır.
+
 #### Kendi deposundan Caddy
-`mode=package` ise ve doğrulanmış manifestte `"caddy": "upstream"` varsa, `update_caddy` true olur. `--update-caddy` ile ve henüz kaynak listesi yoksa: Caddy apt anahtarını ve listesini ekler, önce paketi indirir, dağıtımın Caddy'sini kaldırır, yenisini kurar (`--force-confold` yapılandırmayı korur). Liste zaten varsa: yalnızca kurar. Sonra liste varsa Caddy 2.10 ya da daha yeni olmalıdır (X25519MLKEM768 kuantum sonrası anahtar değişimi), değilse `fail`.
+`mode=package` ise ve doğrulanmış manifestte `"caddy": "upstream"` varsa, `update_caddy` true olur. `--update-caddy` ile ve henüz kaynak listesi yoksa: Caddy apt anahtarını ekler (`apt_key`) ve listeyi yazar, önce paketi indirir, dağıtımın Caddy'sini kaldırır, yenisini kurar (`--force-confold` yapılandırmayı korur). Liste zaten varsa: yalnızca kurar. Sonra liste varsa Caddy 2.10 ya da daha yeni olmalıdır (X25519MLKEM768 kuantum sonrası anahtar değişimi), değilse `fail`.
 
 #### clang
 `source`/`build` modunda `clang++-21` yoksa: dağıtımın kod adı için apt.llvm.org'da bir dal varsa o kullanılır, yoksa dağıtımın `clang` paketi kullanılır ve bu 19+ olmalıdır (C++23).
@@ -129,16 +132,16 @@ Kütüphane adımı (bu üç çağrı ve `ngtcp2` kontrolü) yalnızca `source` 
 `build_library <name> <version> <url> <sha> <pkg-config module> [cmake args]`. `pkg-config` zaten tam o sürümü bildiriyorsa "is there" yazar ve döner. Aksi halde tar dosyasını `/opt/ansekai/downloads` içine indirir, sha256'yı kontrol eder, geçici bir klasöre açar, CMake+Ninja ile `DEPS` içine RPATH `$DEPS/lib` olacak şekilde derler, kurar, geçici klasörü siler. nghttp3, ngtcp2 (OpenSSL arka ucuyla) ve Cassandra sürücüsü (`-Wno-error`, politika alt sınırı 3.5) için çağrılır. Sonrasında `libngtcp2_crypto_ossl` mevcut olmalıdır. Kütüphaneler sistem yollarının dışında kalır (`/etc/ld.so.conf.d/ansekai.conf` silinir), böylece dağıtımın curl'ü onları yüklemez.
 
 #### Node.js bloğu
-`uname -m` çıktısından `x64` ya da `arm64` seçer, `latest-v24.x` hattının `SHASUMS256.txt` dosyasını okur, tarball adını ve sürümü bulur. `$NODE/bin/node --version` farklıysa indirir, sha256'yı kontrol eder, `$NODE` klasörünü boşaltır (silmez), açar. `$NODE/bin` yolunu `PATH`'in başına koyar.
+`uname -m` çıktısından `x64` ya da `arm64` seçer. Sürüm (`NODE_VERSION`) ve iki arşivin sha256'sı (`NODE_X64_SHA`, `NODE_ARM64_SHA`) betiğin içindedir; oraya nasıl geldikleri [ARCHITECTURE.tr.md](../../../deploy/ARCHITECTURE.tr.md) 10. bölümdedir. `$NODE/bin/node --version` farklıysa ya da dosya root'un değilse indirir, sha256'yı kontrol eder, `$NODE` klasörünü boşaltır (silmez), `--no-same-owner` ile açar (arşiv kendi sahibini adlandırır). `$NODE/bin` yolunu `PATH`'in başına koyar.
 
 #### `build_code`
 Sunucuyu CMake/Ninja ile derler (hedef `ansekai`, clang 21, release, `CMAKE_BUILD_RPATH=$DEPS/lib`), sonra paneli (`frontend`) `build_site` ile, sonra `--docs` varsa ya da (build modunda ve `Docs` varsa) Docs'u derler.
 
 #### `build_site`
-`build_site <folder> <settings file>`: bir alt kabukta (subshell), env dosyasını (varsa) `set -a` ile yükler, sonra `npm ci` ve `npm run build` çalıştırır. Next.js ayarları derleme zamanında okur. Build modunda (`--build-only`), `build_code` çalışır ve betik 0 koduyla çıkar.
+`build_site <folder> <settings file>`: bir alt kabukta (subshell), env dosyasını (varsa) `set -a` ile yükler, sonra `npm ci` ve `npm run build` çalıştırır. Next.js ayarları derleme zamanında okur. Build modu dışında önce `.next` klasörünü siler: sayfalar oraya kendi kullanıcılarıyla yazmıştır, root onların bıraktığı hiçbir şeyin üstüne derlemez. Build modunda (`--build-only`), `build_code` çalışır ve betik 0 koduyla çıkar.
 
 #### Hesap ve klasörler
-`ansekai` (ev klasörü `$DATA`) ve `ansekai-web` (ev klasörü yok; panel ve docs'u çalıştırır, böylece bir sayfadaki açık ne ayarlara ne verilere ulaşır) sistem kullanıcılarını oluşturur. `$DATA/{storage,cache,backups,update}` ve `$ETC/tls` klasörlerini oluşturur. `$DATA` için `ansekai:ansekai` 750; `$ETC` ve `$ETC/tls` için `root:ansekai` 750.
+`ansekai` (ev klasörü `$DATA`), `ansekai-web` ve `ansekai-docs` (ev klasörleri yok; paneli ve docs'u çalıştırırlar, böylece bir sayfadaki açık ne ayarlara ne verilere, docs'taki bir açık da panele ulaşır) sistem kullanıcılarını oluşturur. `$DATA/{storage,cache,update}` ve `$ETC/tls` klasörlerini oluşturur. `$DATA` için `ansekai:ansekai` 750; `$ETC` ve `$ETC/tls` için `root:ansekai` 750.
 
 #### Sır anahtarı
 Klasörlerden hemen sonra: `$ETC/secret.key` yoksa veya boşsa `openssl rand -hex 32` içine yeni bir anahtar yazar (`umask 077`, sonra yine 022) ve betik `wrote $ETC/secret.key, back it up apart from the backups of the database` yazar. Var olan anahtar asla değiştirilmez, çünkü kilitlediği şey onsuz açılamaz. Sonra dosya `root:ansekai` 640 olur. Sunucu bunu başlangıçta okur (`ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`) ve veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, `users` içindeki admin doğrulayıcı sırları) kilitlemek için kullanır. Gece dökümü anahtarı içermez: dosyayı veritabanı yedeklerinden ayrı yedekle, çünkü anahtarıyla birlikte sızan bir yedek ikisini de verir; veritabanı kopyası alan sunucuya aynı dosyayı ver. `build` dışındaki her kipin paketleri `python3-cryptography` içerir, böylece `release.sh` kilitli ağ sırrını açabilir.
@@ -152,24 +155,33 @@ Klasörlerden hemen sonra: `$ETC/secret.key` yoksa veya boşsa `openssl rand -he
 #### `set_env`
 `set_env NAME VALUE`: `ansekai.env` içinde `NAME=` varsa satırı değiştirir (sırlar argüman olmasın diye awk'ın ortamı üzerinden); yoksa sona ekler. `ANSEKAI_PUBLIC_URL`, `ANSEKAI_NODE_NAME` (`game_domain` ya da `domain`), `ANSEKAI_PORT`, `ANSEKAI_TLS_PORT`, `ANSEKAI_TCP_PORT`, `ANSEKAI_UDP_PORT` ve bir kez `ANSEKAI_FRONTEND_SECRET` (hex olarak rastgele 32 bayt) için kullanılır. Sahibinin yazdığı diğer her şey olduğu gibi kalır.
 
+#### `answer_of`
+`answer_of "<SQL>"`: veritabanına bir evet ya da hayır sorar; asla postgres olarak değil, `DATABASE_URL` içindeki `ansekai` rolüyle ve en çok 30 saniye. Cevabın ilk harfini yazdırır (`t` ya da `f`), veritabanı cevap vermezse hiçbir şey yazdırmaz. Parola ortamdan geçer.
+
+#### `waits_for_setup`
+Bu sunucunun kurulum sayfası henüz yapılmadıysa doğrudur: veritabanında daha `site_settings` yoktur (yeni bir sunucu) ya da `setup_done` değeri false'tur. Cevap vermeyen bir veritabanı kurulmuş sayılır, böylece bir güncelleme yanlışlıkla kod göstermez.
+
+#### Kurulum kodu
+Kurulum sayfası `ansekai.env` içindeki `ANSEKAI_SETUP_TOKEN` değerini ister; böylece makinede bir hesap, sunucuyu kurmaya yetmez. Boşsa ve `waits_for_setup` doğruysa `set_env` ile 24 rastgele bayt hex olarak yazılır. Bir kez üretilir ve kalır; daha önce kurulmuş bir sunucuya verilmez.
+
 #### `panel.env` ve `docs.env`
-Her çalıştırmada yeniden yazılır, `umask 077`, `root:root` 600. İçlerinde `PORT`, `HOSTNAME=127.0.0.1`, `ANSEKAI_BACKEND_URL`, `ANSEKAI_TRUST_PROXY=true`, `ANSEKAI_FRONTEND_SECRET` (docs için ayrıca `ANSEKAI_SITE_URL`) bulunur. systemd, sayfaları başlatmadan önce bunları root olarak okur. Sır, sunucuya bir isteğin gerçekten Caddy'den / panelden geldiğini kanıtlar.
+Her çalıştırmada yeniden yazılır, `umask 077`, `root:root` 600. İçlerinde `PORT`, `HOSTNAME=127.0.0.1`, `ANSEKAI_BACKEND_URL` ve `ANSEKAI_TRUST_PROXY=true` bulunur; panelde ayrıca `ANSEKAI_FRONTEND_SECRET`, docs'ta `ANSEKAI_SITE_URL`. systemd, sayfaları başlatmadan önce bunları root olarak okur. Sır, sunucuya bir isteğin gerçekten Caddy'den / panelden geldiğini kanıtlar. Docs onu almaz: `ANSEKAI_BACKEND_URL` değeri `http://127.0.0.1:$docs_api_port` olur, orada Caddy yalnızca `GET /api/docs` ve `/api/docs/page` isteklerini geçirir ve sırrı kendisi ekler.
 
 #### Kaynak modu derlemesi
-env dosyalarından sonra, `mode=source` ise: `build_code`, sonra panelin (ve docs'un) `.next` klasörü `ansekai-web` kullanıcısına chown edilir çünkü Next.js çalışırken önbelleğini yazar.
+env dosyalarından sonra, `mode=source` ise: `build_code`, sonra panelin `.next` klasörü `ansekai-web`, docs'unki `ansekai-docs` kullanıcısına chown edilir çünkü Next.js çalışırken önbelleğini yazar.
 
 #### Servisler bölümü (Services section)
-`sync-certs.sh` -> `/usr/local/sbin/ansekai-sync-certs`, `backup.sh` -> `ansekai-backup`, `release.sh` -> `ansekai-release` olarak kurulur. `$ETC/domain` yazılır, ve `$ETC/game-domain` yazılır (ya da silinir). `--cloudflare` ile Cloudflare IP listeleri (`ips-v4`, `ips-v6`) 20 sn zaman aşımıyla indirilir; başarısız indirme son listeyi korur; hiç liste yoksa `fail`. `cloudflare_ranges` tanımlanır (iki listeyi tek satırda yazdırır).
+`sync-certs.sh` -> `/usr/local/sbin/ansekai-sync-certs`, `backup.sh` -> `ansekai-backup`, `release.sh` -> `ansekai-release` olarak kurulur. `$ETC/domain` yazılır, ve `$ETC/game-domain` yazılır (ya da silinir). `--cloudflare` ile Cloudflare IP listeleri (`ips-v4`, `ips-v6`) 20 sn zaman aşımıyla indirilir; başarısız bir indirme ya da adres aralığı olmayan bir satır son listeyi korur; hiç liste yoksa `fail`. `cloudflare_ranges` tanımlanır (iki listeyi tek satırda yazdırır).
 `guard/sysctl.conf` dosyası `/etc/sysctl.d/90-ansekai.conf` olarak kurulur ve `$ETC/guard.nft` dosyası `guard/guard.nft.template` içinden üretilir (`@TLS_PORT@`, `@TCP_PORT@`, `@UDP_PORT@` değiştirilir; ayrıca etkinse `inet ansekai_guard` tablosunda Cloudflare kümeleri `cloudflare4/cloudflare6` eklenir). `systemd/` içindeki her dosya `/etc/systemd/system` içine kurulur, `daemon-reload` yapılır, `ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check` etkinleştirilir ve `ansekai-release-take.path` için `enable --now` uygulanır. `apt-daily-upgrade.timer` devre dışı bırakılır (sistem güncellemeleri artık odalar bittikten sonra bir sürümle girer), `os-check.sh` ve `firewall.sh` `ansekai-os-check` ve `ansekai-firewall` olarak kurulur, zamanlayıcıları etkinleştirilir, gerekirse `nftables` kurulur, `ansekai-guard` yeniden başlatılır. Docs servisi: `--docs` varsa etkinleştirilir, yoksa devre dışı bırakılır ve durdurulur.
 
 #### Caddy bölümü
-`/opt/ansekai/errors/502.html` dosyasını şablondan yazar (`@DOCS_URL@`). `/etc/caddy/Caddyfile` dosyasını `Caddyfile.template` içinden `@DOMAIN@ @EMAIL@ @SERVER_PORT@ @PANEL_PORT@ @TRUSTED@ @LOCAL_CERTS@ @FRONTEND_SECRET@` ile üretir. Cloudflare ile `@TRUSTED@`, `trusted_proxies static <ranges>` ve `client_ip_headers CF-Connecting-IP` olur. `game_domain` ile, o ismi ana domain'e yönlendiren bir site bloğu eklenir (yalnızca sertifikasını almak için). `--docs` ile `Caddyfile.docs.template` sona eklenir. Dosya frontend sırrını içerdiği için `root:caddy` 640 olur. `caddy validate`, `check_ports`, `systemctl enable caddy`, sonra `timeout 120 systemctl reload-or-restart caddy`; bu başarısız olursa ya da Caddy aktif değilse gerçek bir restart yapılır (bir yeniden yükleme bir keresinde reddedilen bir ACME sertifikası yüzünden sonsuza dek takılmıştı). Hâlâ aktif değilse günlüğün son 15 satırını yazdırır ve `fail` eder.
+`/opt/ansekai/errors/502.html` dosyasını şablondan yazar (`@DOCS_URL@`). `/etc/caddy/Caddyfile` dosyasını `Caddyfile.template` içinden `@DOMAIN@ @EMAIL@ @SERVER_PORT@ @PANEL_PORT@ @TRUSTED@ @LOCAL_CERTS@ @FRONTEND_SECRET@` ile üretir. Cloudflare ile `@TRUSTED@`, `trusted_proxies static <ranges>` ve `client_ip_headers CF-Connecting-IP` olur. `game_domain` ile, o ismi ana domain'e yönlendiren bir site bloğu eklenir (yalnızca sertifikasını almak için). `--docs` ile `Caddyfile.docs.template` sona eklenir (`@DOCS@ @DOCS_PORT@ @DOCS_API_PORT@ @SERVER_PORT@ @FRONTEND_SECRET@`): docs'un sitesi ve sayfalarının geldiği kapı. Hepsi eskisinin yanında `mktemp` ile açılan yeni bir dosyaya yazılır; frontend sırrını içerdiği için baştan `root:caddy` 640'tır. `caddy validate` onu orada kontrol eder ve ancak geçerliyse `/etc/caddy/Caddyfile` üzerine yeniden adlandırılır. Sonra `check_ports`, `systemctl enable caddy`, sonra `timeout 120 systemctl reload-or-restart caddy`; bu başarısız olursa ya da Caddy aktif değilse gerçek bir restart yapılır (bir yeniden yükleme bir keresinde reddedilen bir ACME sertifikası yüzünden sonsuza dek takılmıştı). Hâlâ aktif değilse günlüğün son 15 satırını yazdırır ve `fail` eder.
 
 #### Güvenlik duvarı bölümü (yalnızca `firewall=true` ise)
 `ufw` kurar. Kilitlenmemek için önce `sshd -T` ile bulunan her SSH portuna izin verir (varsayılan 22). Taşınmış oyun portlarının kurallarını siler. 80/tcp'ye izin verir. Eski `ansekai-cloudflare` kurallarını siler (numaraya göre, en yüksekten başlayarak). Cloudflare ile: açık 443 kurallarını kaldırır ve 443/tcp'ye yalnızca her Cloudflare aralığından izin verir (yorum `ansekai-cloudflare`); aksi halde 443 tcp ve udp'ye izin verir. TLS portuna (tcp+udp), TCP portuna, UDP portuna izin verir. `ufw --force enable`, sonra üye portlarını açmak için `ansekai-firewall` bir kez çalıştırılır.
 
 #### Sertifika, yeniden başlatmalar, sağlık kontrolü, "Done"
-`ansekai-sync-certs` en fazla 36 kez, 5 sn aralıkla denenir (3 dakika). `tls.env` hâlâ yoksa bir ipucu yazdırır (saatlik zamanlayıcı yeniden dener). `ansekai-backend`, `ansekai-panel`, `ansekai-docs` (kullanılıyorsa) yeniden başlatılır, sertifika ve yedek zamanlayıcıları başlatılır. `release`/`package` modunda `release.sh health` çalıştırılır; başarısız olursa `release.sh rollback` çalıştırılır ve `fail` edilir ("the new release didn't answer"). Son olarak site URL'lerini, ilk kurulum için bir SSH tüneli ipucunu (kurulum bitene kadar site yalnızca yerel makineye yanıt verir), oyun portlarını, nasıl güncelleneceğini ve giriş e-postalarının `ansekai.env` içinde bir posta sunucusu gerektirdiği notunu yazdırır.
+`ansekai-sync-certs` en fazla 36 kez, 5 sn aralıkla denenir (3 dakika). `tls.env` hâlâ yoksa bir ipucu yazdırır (saatlik zamanlayıcı yeniden dener). `ansekai-backend`, `ansekai-panel`, `ansekai-docs` (kullanılıyorsa) yeniden başlatılır, sertifika ve yedek zamanlayıcıları başlatılır. `release`/`package` modunda `release.sh health` çalıştırılır; başarısız olursa `release.sh rollback` çalıştırılır ve `fail` edilir ("the new release didn't answer"). Son olarak site URL'lerini, `waits_for_setup` doğruyken kurulum sayfasının adresi ve kurulum kodu ile bir SSH tüneli ipucunu (kurulum bitene kadar site yalnızca yerel makineye yanıt verir), oyun portlarını, nasıl güncelleneceğini ve giriş e-postalarının `ansekai.env` içinde bir posta sunucusu gerektirdiği notunu yazdırır.
 
 Çağıranlar: bir sunucuda elle, `push.sh` tarafından SSH üzerinden, `release.sh build` tarafından konteyner içinde (`--build-only`), `release.sh install` tarafından (`--package`), `test/run.sh` tarafından (`ship.sh --new` üzerinden).
 
@@ -182,7 +194,7 @@ env dosyalarından sonra, `mode=source` ise: `build_code`, sonra panelin (ve doc
 - `server=$1`, geri kalanlar `install.sh` seçenekleridir.
 - `root` = betiğin iki seviye üstü. `Ansekai`, `Tsunagi`, `Kura` orada bulunmalıdır. `Docs` varsa birlikte gider, yoksa `Ansekai-Docs`, `Docs` olarak gönderilir (`Ansekai-Docs:Docs` çift sözdizimi: `from:to`). İkisi de yoksa ve seçenekler arasında `--docs` varsa durur.
 - `excludes` dizisi: `.git/ build/ node_modules/ .next/ .env .env.local automation/ build.sh /SDKs/ /backend/storage/ /backend/cache/ tsconfig.tsbuildinfo`. Böylece derlemeler, sırlar, oyuncu dosyaları ve SDK'lar bilgisayardan asla çıkmaz.
-- `ssh $server mkdir -p /opt/ansekai/src`, sonra her repo için `rsync -az --delete` ile `/opt/ansekai/src/<to>/` içine.
+- `ssh $server mkdir -p /opt/ansekai/src`, sonra her repo için `rsync -az --no-owner --no-group --delete` ile `/opt/ansekai/src/<to>/` içine: dosyalar orada root'undur, senin kullanıcı numaranı taşıyan birinin değil.
 - Son olarak `ssh -t`, `bash /opt/ansekai/src/Ansekai/deploy/install.sh` komutunu seçeneklerle çalıştırır; seçenekler `printf '%q '` üzerinden geçirilir, böylece "North America" gibi bir değer tek kelime kalır.
 
 Yan etkiler: sunucunun `/opt/ansekai/src` klasörüne yazar (`--delete` ile oradaki fazla dosyalar silinir). Uç durum: sunucu sürüm kuruyorsa (`/opt/ansekai/src` bir symlink ise), `install.sh` reddeder.
@@ -217,7 +229,7 @@ Argümansız: kullanım satırları 2-10 yazdırılır, 2 koduyla çıkış. `in
 En büyük betik. Birçok komutu olan tek dosya (en alttaki `case "$command"` bölümüne bak). Main üzerinde ve her node üzerinde çalışır. Root olarak önce `own_state` çağırır.
 
 #### Sabitler
-`ROOT=/opt/ansekai`, `RELEASES=$ROOT/releases`, `WORK=$ROOT/build` (konteynerin derleme ağacı ve önbellekleri), `ETC=/etc/ansekai`, `STATE=/var/lib/ansekai-release` (root'un kendi durum klasörü: sunucu kullanıcısı buraya yazamaz), `OLD_STATE=/var/lib/ansekai/release` (eski sürümlerin durumu tuttuğu yer; sunucu kullanıcısına ait olduğu için güvenilmez), `UPDATE=/var/lib/ansekai/update` (`request.json`, `status.json`, `take.json`, `take-state.json` dosyalarının bulunduğu sunucu kullanıcısı klasörü), `CONF=$ETC/install.conf`, `IMAGE=docker.io/library/debian:13`.
+`ROOT=/opt/ansekai`, `RELEASES=$ROOT/releases`, `WORK=$ROOT/build` (konteynerin derleme ağacı ve önbellekleri), `ETC=/etc/ansekai`, `STATE=/var/lib/ansekai-release` (root'un kendi durum klasörü: sunucu kullanıcısı buraya yazamaz), `OLD_STATE=/var/lib/ansekai/release` (eski sürümlerin durumu tuttuğu yer; sunucu kullanıcısına ait olduğu için güvenilmez), `UPDATE=/var/lib/ansekai/update` (`request.json`, `status.json`, `take.json`, `take-state.json` dosyalarının bulunduğu sunucu kullanıcısı klasörü), `CONF=$ETC/install.conf`, `IMAGE=docker.io/library/debian:13@sha256:...` (digest ile, böylece yeri değişen bir etiket hiçbir şeyi değiştirmez), `MAX_PACKAGE` = 1 GiB (`curl`'ün bir paket için alacağı en fazla bayt). Her `python3`, `-I` ile çalışır: root'un o an bulunduğu klasörden hiçbir modül yüklenmez.
 
 #### `say` / `fail`
 install.sh'deki gibi.
@@ -226,7 +238,10 @@ install.sh'deki gibi.
 `field <json> <key>`, bir JSON dosyasının bir alanını yazdırır (yoksa boş). python3 ile.
 
 #### `count`
-`count <json> <key>`, negatif olmayan bir tam sayı yazdırır, yoksa 1 koduyla çıkar. Neden: değer `(( ))` içine girer ve orada `a[$(cmd)]` gibi bir metin root olarak çalışırdı. Yalnızca gerçek tam sayılar geçer.
+`count <json> <key>`, 0 ile 2^53 arasında bir tam sayı yazdırır, yoksa 1 koduyla çıkar. Neden: değer `(( ))` içine girer; orada `a[$(cmd)]` gibi bir metin root olarak çalışır, dev bir sayı da taşardı. Yalnızca gerçek tam sayılar geçer. Dosya olarak `/dev/stdin` de verilebilir.
+
+#### `server_file`
+`server_file <yol> [en fazla bayt=4096]`, sunucunun yazdığı bir klasördeki bir dosyanın başını yazdırır. Python klasörü ve dosyayı `O_NOFOLLOW` ile, dosyayı ayrıca `O_NONBLOCK` ile açar ve yalnızca açtığı şey düz bir dosyaysa okur. Böylece sunucu araya ne zaman ne koyarsa koysun, bir bağlantı hiçbir şey vermez ve bir FIFO kimseyi bekletmez. Okuyamazsa hiçbir şey yazdırmaz. `take.json`, `request.json`, `status.json` ve eski durum klasörü için kullanılır.
 
 #### `key_id`
 release-keys.sh'dekiyle aynı fikir, `sha256sum` ile.
@@ -234,29 +249,29 @@ release-keys.sh'dekiyle aynı fikir, `sha256sum` ile.
 #### `seen`
 `seen <name>`, `$STATE/<name>` (`release` ya da `keys`) dosyasını okur = bu sunucunun gördüğü en yüksek sıra; varsayılan 0. `^[0-9]{1,18}$` ile eşleşmelidir, yoksa `fail`.
 
-#### `old_value`
-`old_value <name> <maxbytes>`, eski klasörden bir değeri yalnızca düz bir dosya ve symlink değilse, `timeout 5 head -c` ile okur. Aksi halde araya sokulmuş bir FIFO root'u sonsuza dek bekletirdi.
-
 #### `release_name`
 Bir sürüm adı için regex kontrolü: `^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$` ve `..` yok. Ad yollara girer, bu yüzden güvenli olmalıdır.
 
 #### `own_state`
-`$STATE` klasörünü root'a ait yapar (755). Bir kez (işaret dosyası `moved`), eski klasör varsa ve gerçek bir dizinse, yalnızca kontrol edilmiş değerleri kopyalar: `release` ve `keys` (rakamlar) ve `previous` (geçerli bir ad), ve yalnızca zaten yoksa. Sonra `moved` dosyasına dokunur ve eski klasörü siler. Her root çalıştırmasının başında ve `apply`, `take` içinde çağrılır.
+`$STATE` klasörünü root'a ait yapar (755). Bir kez (işaret dosyası `moved`), eski klasör varsa ve gerçek bir dizinse, yalnızca kontrol edilmiş değerleri kopyalar (`server_file` ile okunur): `release` ve `keys` (rakamlar) ve `previous` (geçerli bir ad), ve yalnızca zaten yoksa. Sonra `moved` dosyasına dokunur ve eski klasörü siler. Her root çalıştırmasının başında ve `apply`, `take` içinde çağrılır.
 
 #### `put`
-`put <path> [owner]`, stdin'i bir dosyaya güvenli biçimde yazar: Python klasörü `O_NOFOLLOW` ile açar, `O_EXCL|O_NOFOLLOW` ile bir `.part.<random>` dosyası oluşturur, açık tanıtıcı (descriptor) üzerinde sahibi ve 644 modunu ayarlar, sonra yeniden adlandırır. Hiçbir çağrı, sunucu kullanıcısının bir bağlantıyla değiştirebileceği bir adı izlemez. `request.json` ve `take-state.json` için kullanılır.
+`put <path> [owner]`, stdin'i bir dosyaya güvenli biçimde yazar: Python klasörü `O_NOFOLLOW` ile açar, `O_EXCL|O_NOFOLLOW` ile bir `.part.<random>` dosyası oluşturur, açık tanıtıcı (descriptor) üzerinde sahibi ve 644 modunu ayarlar, sonra yeniden adlandırır. O adda bir klasör varsa önce silinir, bir dosya bir klasörün üzerine yeniden adlandırılamaz. Hiçbir çağrı, sunucu kullanıcısının bir bağlantıyla değiştirebileceği bir adı izlemez. `request.json` ve `take-state.json` için kullanılır.
 
 #### `valid_keys`
-`$ETC/release-keys.json` dosyasını `$ETC/root.pub` ile denetler (imza `.sig` içinde), sırasının en az `seen keys` kadar olmasını ister, iptal edilmemiş id'leri satır satır yazdırır. `root.pub` ya da liste yoksa başarısız olur.
+`valid_keys [liste]`: bir listeyi, ad verilmezse `$ETC/release-keys.json` dosyasını, `$ETC/root.pub` ile denetler (imza `.sig` içinde), sırasının en az `seen keys` kadar olmasını ister, iptal edilmemiş id'leri satır satır yazdırır. `root.pub` ya da liste yoksa başarısız olur.
 
 #### `key_file`
-`key_file <id> <outfile>`, listedeki bir anahtarın PEM'ini `openssl` için yazar.
+`key_file <liste> <id> <outfile>`, listedeki bir anahtarın PEM'ini `openssl` için yazar.
 
 #### `glibc`
 Bu makinenin glibc sürümünü yazdırır (`ldd --version`).
 
 #### `signed`
-`signed <manifest>`: manifest ve `.sig` var olmalı; manifestin `key` değeri `valid_keys` içinde olmalı; imza o anahtarın açık kısmıyla doğrulanmalı. Bu sağlanana kadar manifestin hiçbir kısmı kullanılmaz.
+`signed <manifest> [liste]`: manifest ve `.sig` var olmalı; manifestin `key` değeri listenin `valid_keys` çıktısında olmalı; imza o anahtarın açık kısmıyla doğrulanmalı. Bu sağlanana kadar manifestin hiçbir kısmı kullanılmaz.
+
+#### `is_package`
+`is_package <dosya> <manifest>`: dosyanın sha256'sı manifestin adını verdiği mi.
 
 #### `verify`
 `verify <manifest>`: `signed`, sonra sıra `seen release` değerinden düşük olmamalı, paket dosyası var olmalı ve sha256 değeri manifestinkine eşit olmalı, `arch` değeri `uname -m` ile eşit olmalı, manifestin `glibc` değeri bu makinenin glibc'sinden yeni olmamalı (eski glibc'de derlenmiş bir ikili yeni olanda çalışır, tersi olmaz). "release X, sequence N, signed by K: good" yazdırır.
@@ -273,11 +288,14 @@ Bu makinenin glibc sürümünü yazdırır (`ldd --version`).
 #### `adopt`
 Yerinde derlenmiş bir sunucu için: `current` bir symlink değilse ve `/opt/ansekai/src` gerçek bir dizinse, `src` ve `deps` klasörlerini `releases/built-<utc time>/` içine taşır, `current` bağlantısını ona verir, bir `version` dosyası yazar. Böylece ilk paketin geri dönebileceği bir "önceki sürüm" olur. Yeni bir sunucu (`src` yok) hiçbir şey yapmaz.
 
+#### `own_pages`
+`own_pages <sürüm klasörü>`: panelin `.next` klasörünü `ansekai-web`, docs'unkini `ansekai-docs` kullanıcısına verir ve yoksa bu kullanıcıları oluşturur. Bir sürümdeki başka her şey root'un kalır. `switch` çağırır, böylece daha eski bir `release.sh`'in açtığı bir sürüm de doğru sahipleri alır.
+
 #### `switch`
-`switch <version>`: `current` bağlantısını `current.next` ve atomik bir `mv -T` ile `releases/<version>` klasörüne çevirir (tek bir yeniden adlandırma, asla iki sürümün yarı yarıya karışımı değil); `src` ve `deps` symlink değilse onları `current/src` ve `current/deps` symlink'leri yapar.
+`switch <version>`: önce `own_pages` çalıştırır, sonra `current` bağlantısını `current.next` ve atomik bir `mv -T` ile `releases/<version>` klasörüne çevirir (tek bir yeniden adlandırma, asla iki sürümün yarı yarıya karışımı değil); `src` ve `deps` symlink değilse onları `current/src` ve `current/deps` symlink'leri yapar.
 
 #### `apply`
-`apply <manifest> [yes|no]`. Doğrular; `$ETC/hold-release` varsa yazdırır ve döner (sahibi bu sunucuyu dondurmuştur). Hedef klasör yoksa: paketi `<version>.part` içine açar, chmod 755, `version` dosyasını yazar, yoksa `ansekai-web` kullanıcısını oluşturur, `.next` önbelleklerini chown eder, yerine yeniden adlandırır. Sonra `own_state`, `adopt`, önceki sürüm adını okur; yeni sürümde `Docs` yoksa ama öncekinde varsa, önceki docs'u kopyalar. `previous` dosyasını yazar, `switch` çalıştırır, `release` ve `keys` sıralarını yazar, manifesti ve imzasını `$STATE` içine kopyalar. `yes` ile: `restart` + `health`; başarısız olursa önceki sürüme döner (`switch`, `restart`) ve `fail` eder. Son olarak yalnızca üç sürüm klasörünü (yeni, önceki, bir tane daha) ve üç paketi tutar. "release X is installed" yazdırır. Çağıranlar: `install.sh` (`no` ile: yeniden başlatma sonra olur), `update --boot` (no), CLI.
+`apply <manifest> [yes|no]`. Doğrular; `$ETC/hold-release` varsa yazdırır ve döner (sahibi bu sunucuyu dondurmuştur). Hedef klasör yoksa: paketi `<version>.part` içine `--no-same-owner` ile açar (kim paketlemiş olursa olsun dosyaları burada root'undur), chmod 755, `version` dosyasını yazar, yerine yeniden adlandırır. Sonra `own_state`, `adopt`, önceki sürüm adını okur; yeni sürümde `Docs` yoksa ama öncekinde varsa, önceki docs'u kopyalar. `previous` dosyasını yazar, `switch` çalıştırır, `release` ve `keys` sıralarını yazar, manifesti ve imzasını `$STATE` içine kopyalar. `yes` ile: `restart` + `health`; başarısız olursa önceki sürüme döner (`switch`, `restart`) ve `fail` eder. Son olarak yalnızca üç sürüm klasörünü (yeni, önceki, bir tane daha) ve üç paketi tutar. "release X is installed" yazdırır. Çağıranlar: `install.sh` (`no` ile: yeniden başlatma sonra olur), `update --boot` (no), CLI.
 
 #### `rollback`
 `$STATE/previous` dosyasını okur, geçerli bir ad olduğunu ve var olduğunu kontrol eder, `switch`, `restart`, `health`. Önceki sürüm de yanıt vermezse bir ipucuyla başarısız olur.
@@ -286,9 +304,9 @@ Yerinde derlenmiş bir sunucu için: `current` bir symlink değilse ve `/opt/ans
 Main üzerinde: `$ETC/release.key` yoksa bir Ed25519 anahtarı (umask 077) ve `release.pub` üretir, id'sini ve kök anahtarla imzalama adımlarını yazdırır (`release-keys.sh sign`, scp, `release.sh keys`).
 
 #### `drain`
-`drain [hours=24]`: sunucudan yeni oda almamasını ister ve odaları bitene kadar bekler. `ansekai-backend` aktif değilse hemen döner. Symlink olan bir `$UPDATE` klasörünü değiştirir, `ansekai` sahipliğinde oluşturur ve zaten yoksa `request.json` dosyasına `{"deadline": <ms>}` yazar (`put` ile) (daha önceki bir istek son tarihini korur: yönetici onu yakınlaştırmış olabilir). Sonra her 10 sn'de döngü:
+`drain [hours=24]`: sunucudan yeni oda almamasını ister ve odaları bitene kadar bekler. `ansekai-backend` aktif değilse hemen döner. Gerçek bir klasör olmayan bir `$UPDATE`'i değiştirir, `ansekai` sahipliğinde oluşturur ve zaten yoksa `request.json` dosyasına `{"deadline": <ms>}` yazar (`put` ile) (daha önceki bir istek son tarihini korur: yönetici onu yakınlaştırmış olabilir). Sunucunun söylediği bir son tarih yalnızca bu drain'inkinden önceyse sayılır, sunucu onu erteleyemez. Sonra her 10 sn'de döngü:
 - 30 sn sonra `status.json` yok: "a build from before updates", şimdi kurar.
-- `status.json` içindeki `rooms`, `at`, `deadline` değerleri `count` ile okunur; okunamayan değerler: "installs now" (test bunu denetler).
+- `status.json` bir kez `server_file` ile okunur, içindeki `rooms`, `at`, `deadline` değerleri `count` ile; okunamayan değerler: "installs now" (test bunu denetler).
 - `at` 60 sn'den eski: sunucu rapor vermeyi bırakmış, şimdi kur.
 - oda yok ve en az 30 sn beklendi: "no room is left" (ev sunucuların, sunucunun oda almadığını öğrenmesi birkaç saniye alır).
 - şimdi son tarih artı 2 dakikayı geçti: şimdi kur (sunucu kalan odaları son tarihte kendisi kapatır).
@@ -299,34 +317,37 @@ Yan etkiler: sunucunun klasöründeki dosyalar, `chown -h`.
 `request.json` dosyasını siler: sunucu yeniden oda almaya başlar.
 
 #### `install_release`
-`install_release <manifest> <now yes|no> [install.sh options]`. Doğrular, paketin yalnızca `./src/Ansekai/deploy` kısmını geçici bir klasöre açar, `trap undrain EXIT` ayarlar (ne olursa olsun sunucu yeniden oda alır), `now=yes` değilse `drain` çalıştırır, sonra paketlenmiş `install.sh --package <manifest> <options>` komutunu çalıştırır. Sürümün kendi install.sh dosyasını çalıştırır çünkü bir sürüm sistemi de değiştirebilir. Çağıranlar: CLI `install` (`ship.sh`'in çalıştırdığı), ve `update`.
+`install_release <manifest> <now yes|no> [install.sh options]`. Doğrular, paketin yalnızca `./src/Ansekai/deploy` kısmını geçici bir klasöre açar (`--no-same-owner`), `trap undrain EXIT` ayarlar (ne olursa olsun sunucu yeniden oda alır), `now=yes` değilse `drain` çalıştırır, sonra paketlenmiş `install.sh --package <manifest> <options>` komutunu çalıştırır. Sürümün kendi install.sh dosyasını çalıştırır çünkü bir sürüm sistemi de değiştirebilir. Çağıranlar: CLI `install` (`ship.sh`'in çalıştırdığı), ve `update`.
 
 #### `sign_manifest`
 `sign_manifest <version> <package>`: sıra = `$ETC/release.sequence` + 1; `$RELEASES/release-<seq>.json` dosyasını `version, sequence, package, sha256, arch, glibc (<package>.glibc içinden), key (release.pub'ın id'si), made (UTC zamanı)` ile yazar, ayrıca `/etc/apt/sources.list.d/caddy-stable.list` varsa `"caddy": "upstream"` ekler (o zaman bunu kuran her sunucu da Caddy'nin deposuna geçer). `release.key` ile imzalar, yeni sırayı kaydeder, `latest.json` ve `latest.json.sig` bağlantılarını yeniler, manifest yolunu yazdırır.
 
 #### `build`
-`build <Ansekai Tsunagi Kura [Docs] içeren klasör>`: klasörleri kontrol eder, `release_key` çalıştırır, bu sunucunun sürüm anahtarına izin veren imzalı bir anahtar listesi ister, yoksa `podman` kurar. Repoları `$WORK/src` içine rsync ile kopyalar (install.sh ile aynı hariç tutmalar). Docs yalnızca `install.conf` içinde `docs=` varsa derlenir (sayfaları site adresini içerir), yoksa `Docs` ağaçtan kaldırılır. `debian:13` ile `podman run --rm --network host` çalıştırır; src/deps/node/cache bağlamaları sunuculardakiyle aynı yollardadır (RPATH ve okuma yolları ikili dosyanın içine yazılır); `ANSEKAI_SITE_URL` (`docs.env` içinden) ve `ANSEKAI_BACKEND_URL` geçirilir; içeride `install.sh --build-only` çalışır ve glibc sürümü `src/.glibc` içine kaydedilir. Sonra paketler: `ansekai` ikilisini, (varsa) `migrations`, `cql`, `mail` klasörlerini, tüm `deploy` klasörünü ve `deps/lib` klasörünü kopyalar. İç fonksiyon `site <from> <to>`, bir Next.js standalone derlemesini, onun `.next/static`, `public` ve `server.mjs` dosyalarını kopyalar (site `output: "standalone"` ile derlenmemişse bir ipucuyla `fail` eder). `ansekai-<UTC date-time>.tar.gz` olarak tar'lar (sürüm = o zaman damgası), `.glibc` dosyasını yanına taşır, `sign_manifest` çağırır.
+`build <Ansekai Tsunagi Kura [Docs] içeren klasör>`: klasörleri kontrol eder, `release_key` çalıştırır, bu sunucunun sürüm anahtarına izin veren imzalı bir anahtar listesi ister, yoksa `podman` kurar. Repoları `$WORK/src` içine root'un olarak rsync ile kopyalar (install.sh ile aynı hariç tutmalar). Docs yalnızca `install.conf` içinde `docs=` varsa derlenir (sayfaları site adresini içerir), yoksa `Docs` ağaçtan kaldırılır. `$IMAGE` ile `podman run --rm --network host` çalıştırır; src/deps/node/cache bağlamaları sunuculardakiyle aynı yollardadır (RPATH ve okuma yolları ikili dosyanın içine yazılır); `ANSEKAI_SITE_URL` (`docs.env` içinden) ve `ANSEKAI_BACKEND_URL` geçirilir; içeride `install.sh --build-only` çalışır ve glibc sürümü `src/.glibc` içine kaydedilir. Sonra paketler: `ansekai` ikilisini, (varsa) `migrations`, `cql`, `mail` klasörlerini, tüm `deploy` klasörünü ve `deps/lib` klasörünü kopyalar. İç fonksiyon `site <from> <to>`, bir Next.js standalone derlemesini, onun `.next/static`, `public` ve `server.mjs` dosyalarını kopyalar (site `output: "standalone"` ile derlenmemişse bir ipucuyla `fail` eder). `ansekai-<UTC date-time>.tar.gz` olarak 0 numaralı sahiple tar'lar (sürüm = o zaman damgası), `.glibc` dosyasını yanına taşır, `sign_manifest` çağırır.
 
 #### `keys`
-`keys <list> <signature>`: `root.pub` ister; listenin imzasını doğrular; listenin sırası mevcut dosyanınkinden büyük olmalı; iki dosyayı da kurar (644) ve izin verilen id'leri yazdırır.
+`keys <list> <signature>`: `root.pub` ister; iki dosyayı kendi klasörüne kopyalar, böylece denetlenen ile kurulan aynıdır; listenin imzasını doğrular; listenin sırası mevcut dosyanınkinden büyük olmalı; iki dosyayı da kurar (644) ve izin verilen id'leri yazdırır.
 
 #### `announce`
 `announce [version]`: main üzerinde zaten bulunan bir paket için yeni bir manifest imzalar (daha yüksek sıra). Varsayılan sürüm = `$STATE/previous`. Bir geri almanın (rollback) diğer sunuculara ulaşma yolu budur: sıralar asla düşmez, bu yüzden geri alma yeni bir manifesttir.
 
 #### `network`
-`network "<SQL>"`: `ansekai.env` içindeki `DATABASE_URL` ile, sunucunun kendi rolü olarak `psql` ile bir sorgu çalıştırır (asla postgres olarak değil, çünkü tablolara yerleştirilmiş bir view ya da fonksiyon superuser olarak çalışırdı). URL'yi sıkı bir regex ile ayrıştırır, parolayı sürecin ortamındaki `PGPASSWORD` içinde geçirir, 10 sn bağlantı zaman aşımı, ayırıcı `|`. URL ayrıştırılamazsa 1 döner.
+`network "<SQL>"`: `ansekai.env` içindeki `DATABASE_URL` ile, sunucunun kendi rolü olarak `psql` ile bir sorgu çalıştırır (asla postgres olarak değil, çünkü tablolara yerleştirilmiş bir view ya da fonksiyon superuser olarak çalışırdı). URL'yi sıkı bir regex ile ayrıştırır, parolayı sürecin ortamındaki `PGPASSWORD` içinde geçirir, 10 sn bağlantı zaman aşımı, ayırıcı `|`. URL ayrıştırılamazsa 1 döner. Cevap sunucunun yazdığı tablolardan gelir, yani dosyaları gibi girdidir: 30 sn sonra biter, en çok 64 KB'tır ve her değer bir programa verilmeden önce kontrol edilir.
 
 #### `url_of`
-Değerde şema yoksa `https://` ekler.
+`url_of <üye adı>`, `https://<host>[:port]` yazdırır ya da 1 döner. Yalnızca bir alan adı, bir IPv4 adresi ya da köşeli parantez içinde bir IPv6 adresi, portuyla birlikte geçer; yolu, boşluğu ya da başında `-` olan hiçbir şey geçmez. `http://` yalnızca `ansekai.env` içinde `ANSEKAI_INSECURE_NETWORK=true` varsa geçer; bu, sunucunun kendisinin de geliştirici makinesinde üyelerle düz HTTP konuşmasına izin veren anahtardır.
 
 #### `ask`
-`ask <url> <key> <dir>`: `<url>/api/network/release` adresine `X-Ansekai-Network-Key` başlığıyla GET atar (başlık, argüman olarak değil, süreç ikamesi (process substitution) ile bir başlık dosyası olarak verilir). Yanıt JSON'u `manifest`, `signature`, `keys`, `keysSignature` içerir. Bir Python kontrolü (yorumuna göre imza yalnızca sonra denetlenir) şunları ister: manifest ve keys nesne olmalı, sıralar tam sayı olmalı, sürüm güvenli regex ile eşleşmeli ve `..` içermemeli, paket `ansekai-<version>.tar.gz` olmalı. Sonra klasöre `manifest.json`, `manifest.json.sig`, `release-keys.json`, `release-keys.json.sig` yazar. Yalan söyleyen bir üye böylece ne kod ne yol verebilir.
+`ask <url> <key> <dir>`: `<url>/api/network/release` adresine `X-Ansekai-Network-Key` başlığıyla GET atar (başlık, argüman olarak değil, süreç ikamesi (process substitution) ile bir başlık dosyası olarak verilir; URL `--` işaretinden sonra gelir; en çok 1 MB). Yanıt JSON'u `manifest`, `signature`, `keys`, `keysSignature` içerir. Bir Python kontrolü (yorumuna göre imza yalnızca sonra denetlenir) şunları ister: manifest ve keys nesne olmalı, sıralar tam sayı olmalı, sürüm güvenli regex ile eşleşmeli ve `..` içermemeli, paket `ansekai-<version>.tar.gz` olmalı. Sonra klasöre `manifest.json`, `manifest.json.sig`, `release-keys.json`, `release-keys.json.sig` yazar. Yalan söyleyen bir üye böylece ne kod ne yol verebilir.
+
+#### `holds`
+`holds <dir>`: `ask`'ın yazdığı cevap, imzaları tutan bir sürüm mü. İki listenin yenisine göre `signed` ile denetlenir: cevabın listesi ve bu sunucunun listesi. Tutmayan bir cevap sayılmaz, böylece bir üye yüksek bir sırayla diğerlerinin sürümünü gizleyemez.
 
 #### `unlock`
 `unlock <değer>`: `enc1:` ile başlamayan değer olduğu gibi yazdırılır (kilitten önceki bir sır). Aksi halde `cryptography` kütüphanesiyle Python, `$ETC/secret.key` içindeki anahtarla AES-256-GCM kullanarak açar (hex: 12 baytlık nonce, sonra metin ve 16 baytlık etiket; `auth::encrypt_text` düzeni). Yanlış anahtar veya değiştirilmiş değer başarısız olur.
 
 #### `find_release`
-Bir alt kabuk (subshell) fonksiyonu (geçici klasörü her zaman gitsin diye). `site_settings` içinden `network_id, network_secret, role, node_name` okur; yalnızca bir ağın node'u devam eder (`role == node`). Sır `unlock`'tan geçer; açılamazsa alım hatayla durur. Anahtar `ansekai-net:<id>:<secret>` biçimindedir. Kaynaklar: önce main'in adı, sonra `last_seen` sırasına göre en fazla 8 diğer node (kendisi hariç). Her birine `ask` ile sorar; en yüksek sırayı tutar; main yanıt verince durur (sürümü main belirler, üyeler yedek olarak durur). Hiçbiri yanıt vermezse: mevcut sürümü korur. En iyi sürüm kurulu olanla aynıysa ya da sırası `seen release` değerinden yüksek değilse, yeni bir şey yoktur. Daha yeni bir anahtar listesi önce `keys` ile alınır. Paket adı ya da sıra kullanılmadan önce `signed` geçmelidir. Manifesti `$RELEASES/release-<seq>.json` olarak kopyalar; paket dosyası yoksa her kaynaktan indirir (`/api/network/release/package?name=...`, 600 sn sınır, `.part` sonra yeniden adlandırma). `verify`, sonra manifest yolunu yazdırır (daha yeni bir şey yoksa hiçbir şey yazmaz).
+Bir alt kabuk (subshell) fonksiyonu (geçici klasörü her zaman gitsin diye). `site_settings` içinden `network_id, network_secret, role, node_name` okur; yalnızca bir ağın node'u devam eder (`role == node`). Sır `unlock`'tan geçer; açılamazsa alım hatayla durur. Anahtar `ansekai-net:<id>:<secret>` biçimindedir, yalnızca harf, rakam, `-` ve `_`. Bu ağ anahtarıdır, bir üye onunla sürüm ister; yeni bir sunucu ise tek kullanımlık bir kodla katılır. Kaynaklar: önce main'in adı, sonra `last_seen` sırasına göre en fazla 8 diğer node (kendisi hariç). `url_of`'un reddettiği bir ad atlanır. Her birine `ask` ile sorar, `holds`'tan geçmeyen cevapları saymaz, en yüksek sırayı tutar; main'den iyi bir cevap gelince durur (sürümü main belirler, üyeler yedek olarak durur). Hiçbiri kalmazsa: mevcut sürümü korur. En iyi sürüm kurulu olanla aynıysa ya da sırası `seen release` değerinden yüksek değilse, yeni bir şey yoktur. Daha yeni bir anahtar listesi önce `keys` ile alınır. Paket adı ya da sıra kullanılmadan önce `signed` geçmelidir. Manifesti `$RELEASES/release-<seq>.json` olarak kopyalar; paket dosyası yoksa ya da manifestinki değilse, biri doğrusunu verene kadar her kaynaktan indirir (`/api/network/release/package?name=...`, en çok 600 sn ve `MAX_PACKAGE`, `.part`, sonra `is_package`, sonra yeniden adlandırma). `verify`, sonra manifest yolunu yazdırır (daha yeni bir şey yoksa hiçbir şey yazmaz).
 
 #### `report`
 `report <state> [message] [sequence]`: `TAKE_ID` ayarlıysa, `take-state.json` dosyasına `{id, state, message, sequence, at}` yazar (`put` ile) ki main'in dağıtımı ilerlemeyi gösterebilsin. Kullanılan durumlar: `checking`, `held`, `nothing`, `draining`, `installing`, `done`, `failed`.
@@ -335,27 +356,27 @@ Bir alt kabuk (subshell) fonksiyonu (geçici klasörü her zaman gitsin diye). `
 `update <boot yes|no> <now yes|no>`: açılışta önce `undrain` (bir başlangıçta oda yoktur; eski bir istek bitmiştir). `hold-release` durdurur. `find_release` çağırır; hiçbir şey bulunmazsa `nothing` bildirir. Boot modunda yalnızca `apply <manifest> no` (dosyalar, servisler onlarla başlar). Aksi halde (`--now` değilse) `draining` bildirir, `drain` yapar, bu arada daha yeni bir sürüm çıktıysa diye tekrar bakar; `installing` bildirir, `install_release` çalıştırır, `done` bildirir. `drain` öncesinde `trap undrain EXIT` ayarlar, böylece bir şey başarısız olursa sunucu yeniden oda alır.
 
 #### `take`
-`take`: `ansekai-release-take.service` tarafından root olarak çalıştırılır. Kimliği `take.json` içinden okur, dosyayı siler, bu betiği geçici bir dosyaya kopyalar ve kopyayı çalıştırır (`update`), çünkü kurulum `/usr/local/sbin/ansekai-release` dosyasını değiştirir ve bash değişmiş bir betiği okumamalıdır. Çıktı `$STATE/take.log` dosyasına gider. Başarısızlıkta, günlüğün boş olmayan son satırıyla (renkler çıkarılmış) `failed` bildirir.
+`take`: `ansekai-release-take.service` tarafından root olarak çalıştırılır. Kimliği `take.json` içinden okur (`server_file` ve `count`, sayı değilse 0), ne olursa olsun onu siler, bu betiği geçici bir dosyaya kopyalar ve kopyayı çalıştırır (`update`), çünkü kurulum `/usr/local/sbin/ansekai-release` dosyasını değiştirir ve bash değişmiş bir betiği okumamalıdır. Çıktı `$STATE/take.log` dosyasına gider. Başarısızlıkta, günlüğün boş olmayan son satırıyla (renkler çıkarılmış) `failed` bildirir.
 
 #### Dağıtıcı (Dispatcher)
 Argümansız kullanımı yazdırır ve 2 koduyla çıkar. Çoğu komut root ister. `apply`, `--no-restart` alır. `update`, `--boot` ya da `--now` alır. `install <manifest> [--now] [-- install.sh options]`. `drain [hours]`, `undrain` ya da bir sonraki başlangıca kadar yeni oda gelmeyeceğini yazdırır.
 
 ### `Ansekai/deploy/scripts/backup.sh` — gece PostgreSQL dökümü, 14 gün saklar
 
-`ansekai-backup.service` tarafından (zamanlayıcı `ansekai-backup.timer`, her gün 04:00) root olarak çalıştırılır. `/var/lib/ansekai/backups/ansekai-<date>.dump` dosyasını özel (custom) biçimde yazar. Yedek klasörü sunucu kullanıcısına ait olduğu için betik gömülü bir Python kullanır: klasörü `O_NOFOLLOW` ile açar, bir `.part.<random>` dosyası oluşturur (0600, `O_EXCL`), stdout'u o tanıtıcıya ayarlı olarak `runuser -u postgres -- pg_dump --format=custom ansekai` çalıştırır, `fsync` yapar, son adın üzerine yeniden adlandırır. Döküm başarısız olursa part dosyası silinir. Sonra `find`, yalnızca o klasörde (`-maxdepth 1 -type f`) 14 günden eski `ansekai-*.dump` düzenli dosyalarını siler. Storage modülünün dosyaları bu dökümde yoktur (`/var/lib/ansekai/storage` elle kopyalanmalıdır).
+`ansekai-backup.service` tarafından (zamanlayıcı `ansekai-backup.timer`, her gün 04:00) root olarak çalıştırılır. `/var/backups/ansekai/ansekai-<date>.dump` dosyasını özel (custom) biçimde yazar. Klasör `root:root` 700'dür ve her çalıştırmada hazırlanır: bir yedek, onu geri yükleyenin yetkisiyle geri yüklenir, bu yüzden root'tan başka kimse değiştirememelidir. `runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai` bir `.part.<random>` dosyasına (0600) yazar; dosya diske işlenir ve son adın üzerine yeniden adlandırılır. Döküm başarısız olursa part dosyası silinir. Sonra `find`, o klasörde ve yedeklerin önceden durduğu `/var/lib/ansekai/backups` klasöründe 14 günden eski `ansekai-*.dump` düzenli dosyalarını siler; o klasör son dosyasıyla birlikte gider. Storage modülünün dosyaları bu dökümde yoktur (`/var/lib/ansekai/storage` elle kopyalanmalıdır). Bir yedeğin nasıl geri yüklendiği modülün [README](../../../deploy/README.md#backups) dosyasındadır.
 
 ### `Ansekai/deploy/scripts/firewall.sh` — gossip ve üye çağrısı portlarını diğer sunuculara açar
 
 `ansekai-firewall.timer` tarafından (açılıştan 1 dakika sonra, sonra her dakika) ve bir kez `install.sh` tarafından çalıştırılır. `ufw` yoksa ya da aktif değilse sessizce çıkar. Portlar: `ANSEKAI_GOSSIP_PORT` (varsayılan 4004, UDP) ve `ANSEKAI_PEER_PORT` (varsayılan 4006, TCP ve UDP), `ansekai.env` içinden okunur.
-Akış: istenen adresler `install.conf` içindeki `members=` değeri artı `/var/lib/ansekai/members` satırlarıdır (sunucu tarafından yazılır; yalnızca gerçek bir dosyaysa okunur, bağlantı değilse; yorumlar atlanır; `limit=256` satırdan fazlası dosyanın yok sayılması demektir). Her adres bir IP regex'iyle eşleşmelidir; önek varsa IPv4 için /16..32, IPv6 için /48..128 olmalıdır (0.0.0.0/0 ya da onun iki yarısı her şeyi açardı). Mevcut liste `ufw status` kurallarından, `ansekai-member` yorumlu olanlardan okunur. Yeni adresler üç kural alır (gossip udp, peer tcp, peer udp), "opened the ports of members to X" günlük satırıyla. Artık istenmeyen adresler silinir ("closed the ports ... it left the network"). Değişiklik olmayan ikinci bir çalıştırma hiçbir şey yazdırmaz.
+Akış: istenen adresler `install.conf` içindeki `members=` değeri artı `/var/lib/ansekai/members` satırlarıdır (sunucu tarafından yazılır; bir kez `O_NOFOLLOW` ve `O_NONBLOCK` ile açılır ve yalnızca düz bir dosyaysa okunur, en çok 64 KB; yorumlar atlanır; `limit=256` satırdan fazlası dosyanın yok sayılması demektir). Her adres bir IP regex'iyle eşleşmelidir; önek varsa IPv4 için /16..32, IPv6 için /48..128 olmalıdır (0.0.0.0/0 ya da onun iki yarısı her şeyi açardı). Mevcut liste `ufw status` kurallarından, `ansekai-member` yorumlu olanlardan okunur. Yeni adresler üç kural alır (gossip udp, peer tcp, peer udp), "opened the ports of members to X" günlük satırıyla; ufw'nin almadığı bir satır söylenir ve atlanır. Artık istenmeyen adresler silinir ("closed the ports ... it left the network"). Değişiklik olmayan ikinci bir çalıştırma hiçbir şey yazdırmaz.
 
 ### `Ansekai/deploy/scripts/os-check.sh` — bekleyen güvenlik güncellemelerini sayar
 
-`ansekai-os-check.timer` tarafından (açılıştan 10 dakika sonra, sonra her 6 saatte) ve bir kez `install.sh` tarafından çalıştırılır. Hiçbir şey kurulmaz: `apt-get -s upgrade` (simülasyon) içindeki `-security` içeren `Inst` satırlarını listeler. Gömülü bir Python `/var/lib/ansekai/os-updates.json` dosyasını `{security: <count>, since: <oldest first-seen unix time or 0>, packages: {name: first-seen time}}` olarak yazar. İlk görülme zamanı önceki dosyadan korunur (klasör tanıtıcısı üzerinden okunur, `O_NOFOLLOW`, en fazla 1 MiB; bozuk bir dosya sıfırdan başlamak demektir). Yazma aynı `.part` + `fchmod 0644` + `rename` desenini kullanır. Sunucu dosyayı okur ve bir güncelleme bir hafta beklediyse yöneticilere uyarı gönderir.
+`ansekai-os-check.timer` tarafından (açılıştan 10 dakika sonra, sonra her 6 saatte) ve bir kez `install.sh` tarafından çalıştırılır. Hiçbir şey kurulmaz: `apt-get -s upgrade` (simülasyon) içindeki `-security` içeren `Inst` satırlarını listeler. Gömülü bir Python `/var/lib/ansekai/os-updates.json` dosyasını `{security: <count>, since: <oldest first-seen unix time or 0>, packages: {name: first-seen time}}` olarak yazar. İlk görülme zamanı önceki dosyadan korunur (klasör tanıtıcısı üzerinden okunur, `O_NOFOLLOW` ve `O_NONBLOCK`, yalnızca düz bir dosya, en fazla 1 MiB; bozuk bir dosya sıfırdan başlamak demektir, zaman olmayan bir değer şimdi sayılır). Yazma aynı `.part` + `fchmod 0644` + `rename` desenini kullanır. Sunucu dosyayı okur ve bir güncelleme bir hafta beklediyse yöneticilere uyarı gönderir.
 
 ### `Ansekai/deploy/scripts/sync-certs.sh` — Caddy'nin sertifikasını oyun portlarına kopyalar
 
-`ansekai-certs.timer` tarafından (açılıştan 5 dakika sonra, sonra her saat) ve `install.sh` tarafından (en fazla 36 deneme) çalıştırılır. Domain, varsa `/etc/ansekai/game-domain`, yoksa `/etc/ansekai/domain` dosyasıdır. `/var/lib/caddy/.local/share/caddy/certificates` altındaki en yeni `<domain>.crt` dosyasını bulur (Let's Encrypt ya da ZeroSSL). Yoksa: mesaj, 1 koduyla çıkış. Sertifika ve anahtar `/etc/ansekai/tls` içindeki kopyalara eşitse ve `tls.env` varsa: 0 ile çıkış, yapacak bir şey yok. Aksi halde bunları `cert.pem`/`key.pem` olarak kurar (640, `root:ansekai`), `ANSEKAI_TLS_CERT` ve `ANSEKAI_TLS_KEY` ile `tls.env` yazar ve `systemctl try-restart ansekai-backend` uygular (o an çalışan odalar biter; yenileme yaklaşık iki ayda bir olur).
+`ansekai-certs.timer` tarafından (açılıştan 5 dakika sonra, sonra her saat) ve `install.sh` tarafından (en fazla 36 deneme) çalıştırılır. Domain, varsa `/etc/ansekai/game-domain`, yoksa `/etc/ansekai/domain` dosyasıdır. `/var/lib/caddy/.local/share/caddy/certificates` altındaki en yeni `<domain>.crt` dosyasını bulur (Let's Encrypt ya da ZeroSSL). Yoksa: mesaj, 1 koduyla çıkış. `as_caddy` fonksiyonu `find`'ı ve okumaları 10 sn `timeout` ile `caddy` kullanıcısı olarak çalıştırır: klasör o kullanıcınındır, bu yüzden içindeki bir bağlantı Caddy'nin kendisinin okuyamayacağı hiçbir şeye götürmez. Kopyalar `openssl` için bir sertifika ve bir anahtar olmalıdır, değilse 1 koduyla çıkış. Sertifika ve anahtar `/etc/ansekai/tls` içindeki kopyalara eşitse ve `tls.env` varsa: 0 ile çıkış, yapacak bir şey yok. Aksi halde bunları `cert.pem`/`key.pem` olarak kurar (640, `root:ansekai`), `ANSEKAI_TLS_CERT` ve `ANSEKAI_TLS_KEY` ile `tls.env` yazar ve `systemctl try-restart ansekai-backend` uygular (o an çalışan odalar biter; yenileme yaklaşık iki ayda bir olur).
 
 ### `Ansekai/deploy/ship.sh` — main'in son sürümünü diğer sunuculara gönderir
 
@@ -365,50 +386,55 @@ Main üzerinde root olarak çalıştırılır. Seçenekler: `--wave N` (varsayı
 `RELEASES`, `ETC`, `UPDATE`, `SHIP=/var/lib/ansekai-release`, `CHECKER` = bu betiğin yanındaki `release.sh`. Seçenekleri ayrıştırır; bilinmeyen `-*` başarısız olur. Kontroller: sunucular boş olmamalı (yoksa kullanım satırları 2-15), wave pozitif bir sayı olmalı, `--new` tam olarak bir sunucu ve seçenekler ister, `--new` olmadan seçenekler reddedilir. `latest.json` var olmalı, paketi ve `.sig`, `release-keys.json`, `root.pub` ve `CHECKER` var olmalı.
 
 #### `ship`
-`ship <server>` bir sunucuyu yapar. Kullanıcı root değilse `sudo` kullanır. SSH seçenekleri: `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15`. Adımlar (`&&` ile zincirli): sunucuda `/tmp/ansekai-ship` klasörünü sil/oluştur; paketi, manifesti, imzayı, anahtar listesini ve imzasını, `root.pub` ve `release.sh` dosyalarını oraya `scp` ile at; sonra bir uzak betik (`sudo bash -s` ile beslenen heredoc) şunları yapar: `ansekai-ship` unit'i zaten aktifse reddeder; `$RELEASES`, `$ETC`, `$SHIP` klasörlerini oluşturur; dosyaları `$RELEASES` içine taşır; anahtar listesini kurar; `root.pub` dosyasını yalnızca yoksa kurar (sonrasında güveni yalnızca kök anahtar değiştirebilir); paketten hiçbir şey çalışmadan önce main'in kendi `release.sh verify` komutunu çalıştırır; paketin yalnızca `./src/Ansekai/deploy` kısmını `$RELEASES/.ship` içine açar; `release.sh install <manifest> [--now] -- <options>` komutunu içeren `$SHIP/ship.run` dosyasını yazar; `ship.log` ve `ship.exit` yazan `systemd-run --unit=ansekai-ship` ile başlatır. Neden systemd-run: kurulum odaları saatlerce bekleyebilir, kopan bir SSH onu öldürmemelidir. Sonra izler: her 15 sn'de `ship.exit` (ya da "running") ve `status.json` okunur; art arda 20 başarısız SSH okuması (5 dakika) izlemeyi bir mesajla bitirir (kurulum devam eder); her 5 dakikada kalan odalar yazdırılır; çıkış kodu görününce uzaktaki `ship.log` yerel günlüğe eklenir ve yalnızca kod 0 ise başarı döner. Günlük `logs` adlı geçici bir klasöre gider.
+`ship <server>` bir sunucuyu yapar. Kullanıcı root değilse `sudo` kullanır. SSH seçenekleri: `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15`. Adımlar: sunucuda `mktemp -d`, yalnızca kendi kullanıcısının ulaştığı yeni bir klasör açar; paketi, manifesti, imzayı, anahtar listesini ve imzasını, `root.pub` ve `release.sh` dosyalarını oraya `scp` ile at (başarısız olursa klasör silinir); sonra bir uzak betik (`sudo bash -s` ile beslenen heredoc) şunları yapar: `ansekai-ship` unit'i zaten aktifse reddeder; `$RELEASES`, `$ETC`, `$SHIP` klasörlerini oluşturur; dosyaları `$RELEASES` içine root'un olarak kopyalar; anahtar listesini kurar; `root.pub` dosyasını yalnızca yoksa kurar (sonrasında güveni yalnızca kök anahtar değiştirebilir); paketten hiçbir şey çalışmadan önce main'in kendi `release.sh verify` komutunu çalıştırır; paketin yalnızca `./src/Ansekai/deploy` kısmını `$RELEASES/.ship` içine açar; `release.sh install <manifest> [--now] -- <options>` komutunu içeren `$SHIP/ship.run` dosyasını yazar; `ship.log` (`root` 600; yeni bir sunucununki kurulum koduyla biter) ve `ship.exit` yazan `systemd-run --unit=ansekai-ship` ile başlatır. Neden systemd-run: kurulum odaları saatlerce bekleyebilir, kopan bir SSH onu öldürmemelidir. Sonra izler: her 15 sn'de `ship.exit` (ya da "running") ve, `ansekai` kullanıcısı olarak en çok 5 sn, `status.json` okunur; art arda 20 başarısız SSH okuması (5 dakika) izlemeyi bir mesajla bitirir (kurulum devam eder); her 5 dakikada kalan odalar yazdırılır; çıkış kodu görününce uzaktaki `ship.log` yerel günlüğe eklenir ve yalnızca kod 0 ise başarı döner. Günlük `logs` adlı geçici bir klasöre gider.
 
 #### `run_wave`
-Her sunucu için `ship` komutunu arka planda başlatır, her birini bekler, bitti/başarısız yazdırır (başarısızlarda son 8 günlük satırıyla), toplamda herhangi bir sunucu başarısız olduysa başarısızlık döner.
+Her sunucu için `ship` komutunu arka planda başlatır, her birini bekler, bitti/başarısız yazdırır (başarısızlarda son 8 günlük satırıyla; `--new` sonrasında `install.sh`'in kurulum kodunu içeren "Done" kısmıyla), toplamda herhangi bir sunucu başarısız olduysa başarısızlık döner.
 
 #### Ana akış (Main flow)
 İlk sunucu kanaryadır (canary): başarısız olursa diğerlerine dokunulmaz. Kalanlar `--wave` sunuculuk dalgalar halinde gider; başarısız bir dalga sonrakileri durdurur. Başarıda listeyi yazdırır ve günlükleri siler. Not: `failed` hiç temizlenmeyen global bir dizidir, bu yüzden başarısız bir sunucu sonrasındaki her şeyi durdurur.
 
 ### `Ansekai/deploy/test/run.sh` — deploy'un iki Debian konteynerinde uçtan uca testi
 
-docker ve internet gerekir. `ansekai-deploy-test` imajını derler (systemd, sshd, sudo, python3, curl, openssl, rsync vb. ile Debian 13, şifresiz sudo'lu `admin` kullanıcısı). Bir docker ağında `main` ve `node` konteynerlerini, ayrıcalıklı (privileged) ve systemd ile başlatır. Gerçek `release.sh`, `ship.sh`, `install.sh` çalışır; sunucu ikilisi ve panel yerine taklitler kullanılır (`test/stub/`). Konteynerler sonda saklanır (`keep=no` onları kaldırır). Adımlar `say` ile numaralanır.
+docker ve internet gerekir. `ansekai-deploy-test` imajını derler (`release.sh`'in `IMAGE` içinde adlandırdığı Debian 13; systemd, sshd, sudo, python3, curl, openssl, rsync vb. ile, şifresiz sudo'lu `admin` kullanıcısı). Bir docker ağında `main` ve `node` konteynerlerini, ayrıcalıklı (privileged) ve systemd ile başlatır. Gerçek `release.sh`, `ship.sh`, `install.sh` çalışır; sunucu ikilisi, panel ve docs yerine taklitler kullanılır (`test/stub/`). Konteynerler sonda saklanır (`keep=no` onları kaldırır). Adımlar `say` ile numaralanır.
 
-Yardımcılar: `say` (adımları da sayar, bu yüzden yazdırılan numaralar Image, Machines ve Keys ile başlar ve aşağıdaki listeden üç fazladır), `fail`, `on <box> <command>` (docker exec bash -c), `release <version> <rooms> [broken]` (main içinde sahte bir paket derler: taklit ikili, `rooms` dosyası, isteğe bağlı `broken` işareti, taklit `server.mjs`, `test` olmadan deploy kopyası, tar, `.glibc`, sonra `release.sh announce`), `current` (node'un `current` bağlantısı), `rules` (node üzerindeki `ufw status` çıktısının `ansekai-member` satırları, adım 9) ve `lie <manifest> <keys>` (taklit için main üzerinde `/tmp/lie.json` yazar, sonra node üzerinde `ansekai-release update` çalıştırır, adım 12). release yardımcısı `test/stub/ansekai` dosyasını kopyalar (sunucu ikilisinin Python taklidi: health'e yanıt verir, systemd watchdog'unu besler, `request.json` varsa `rooms` sayısını azaltır ve `status.json` yazar; yanında `rooms`, `broken` ve adım 13 için `lie-status` dosyalarını okur).
+Yardımcılar: `say` (adımları da sayar, bu yüzden yazdırılan numaralar Image, Machines ve Keys ile başlar ve aşağıdaki listeden üç fazladır), `fail`, `on <box> <command>` (docker exec bash -c), `release <version> <rooms> [broken]` (main içinde sahte bir paket derler: taklit ikili, `rooms` dosyası, isteğe bağlı `broken` işareti, taklit `server.mjs` ve `docs.mjs`, `test` olmadan deploy kopyası, hepsi bir ev klasöründeki klon gibi 1234 numaralı kullanıcının, tar, `.glibc`, sonra `release.sh announce`), `current` (node'un `current` bağlantısı), `rules` (node üzerindeki `ufw status` çıktısının `ansekai-member` satırları, adım 9), `lie <manifest> <keys>` (taklit için main üzerinde `/tmp/lie.json` yazar, sonra node üzerinde `ansekai-release update` çalıştırır, adım 12), `members <değerler>` (node'un `network_members` tablosunu doldurur, adım 12), `main_pid <unit>` ve `inside <unit> <komut>` (bir unit'in kullanıcısı olarak onun namespace'leri içinde bir komut, adım 18). release yardımcısı `test/stub/ansekai` dosyasını kopyalar (sunucu ikilisinin Python taklidi: health'e yanıt verir, `/api/docs` adresinde hangi istemciyi ve sırrı aldığını söyler, systemd watchdog'unu besler, `request.json` varsa `rooms` sayısını azaltır ve `status.json` yazar; yanında `rooms`, `broken` ve adım 13 için `lie-status` dosyalarını okur).
 
 Test adımları sırayla:
 1. Anahtarlar: bir kök anahtar, bir sürüm anahtarı, imzalı bir liste (sıra 1) üretir.
-2. `admin` olarak (sudo) sıfırdan yeni bir sunucu: `ship.sh --new ... --no-firewall --local-certs`; `current`, aktif servisler, geride `request.json` kalmaması, tüm dosyalarda tek bir frontend sırrı, dosya sahipleri ve modları (`root:caddy 640`, `root:root 600`) kontrol edilir.
-3. Bir güncelleme odaları bekler (taklit 2 oda bildirir): en az 30 sn sürer, günlükte "no room is left" vardır.
+2. `admin` olarak (sudo) sıfırdan yeni bir sunucu: sunucunun başka bir kullanıcısı `/tmp/ansekai-ship` klasörünü tutarken `ship.sh --new ... --docs ... --no-firewall --local-certs`; `current`, aktif servisler, geride `request.json` kalmaması, kurulum kodunun çıktının sonunda ve yalnızca `ansekai.env` içinde olması, root'un hiçbir dosyasının başkasının olmaması, `docs.env` dışındaki tüm dosyalarda tek bir frontend sırrı, docs'un sunucuya kendi kapısından ulaşması ve o kapıdan başka hiçbir şeyin geçmemesi, dosya sahipleri ve modları (`root:caddy 640`, `root:root 600`) kontrol edilir.
+3. Bir güncelleme odaları bekler (taklit 2 oda bildirir): en az 30 sn sürer, günlükte "no room is left" vardır. Caddyfile yeni bir dosyadır, kurulum kodu aynıdır.
 4. `--now` beklemez.
 5. Bozuk bir sürüm reddedilir ve eskisi yeniden çalışır.
 6. Bir yeniden başlatma eski bir `request.json` dosyasını kaldırır.
 7. Aynı sürümün ikinci bir çalıştırması işe yarar.
 8. İmzalı olmayan bir paket hiçbir şey çalıştırmaz (release.sh içindeki bir `touch /root/pwned` çalışmamalıdır).
-9. Güvenlik duvarı üyeleri izler: v4/v6 eklenir, çöp ve geniş aralıklar yok sayılır (`0.0.0.0/0`, `/1` yarıları, `::/0`, `10.0.0.0/8`), yinelenen açma yok, ayrılan üye kapatılır, symlink bir dosya okunmaz.
-10. Bir dağıtım: `take.json`, `ansekai-release-take` işini tetikler; drain sırasında ortaya çıkan daha yeni bir sürüm kurulan olur; durum `done` ve sıra 8 ile biter.
+9. Güvenlik duvarı üyeleri izler: v4/v6 eklenir, çöp ve geniş aralıklar yok sayılır (`0.0.0.0/0`, `/1` yarıları, `::/0`, `10.0.0.0/8`), yinelenen açma yok, ayrılan üye kapatılır, symlink bir dosya okunmaz, bir FIFO kimseyi bekletmez, adrese yalnızca benzeyen bir satır hiçbir üyeyi dışarıda bırakmaz.
+10. Bir dağıtım: `take.json`, `ansekai-release-take` işini tetikler; drain sırasında ortaya çıkan daha yeni bir sürüm kurulan olur; durum `done` ve sıra 8 ile biter. Öncesinde düz HTTP üzerindeki bir üye `ANSEKAI_INSECURE_NETWORK` olmadan reddedilir; sonrasında `take.json` olarak konan bir FIFO saniyeler içinde biter.
 11. Kendi deposundaki Caddy'yi kullanan bir main, node'u da oraya taşır (2.10+ gerekir).
-12. Yalan söyleyen bir üye (`/tmp/lie.json` ile): sırada ve anahtar sırasında kod enjeksiyonu, pakette ve sürümde yol atlatma (path traversal), kötü imzalı gerçek bir anahtar id'si; hiçbir şey çalışmaz, hiçbir şey yazılmaz, imza hatası günlüğe yazılır.
-13. Yalan söyleyen bir `status.json` (oda sayısı yerine kod): drain "can't read" der.
+12. Yalan söyleyen bir üye (`/tmp/lie.json` ile): sırada ve anahtar sırasında kod enjeksiyonu, pakette ve sürümde yol atlatma (path traversal), kötü imzalı gerçek bir anahtar id'si; hiçbir şey çalışmaz, hiçbir şey yazılmaz, imza hatası günlüğe yazılır. `curl` seçeneği olan üye adları atlanır. Main yokken yüksek bir sıra ve yanlış bir paketle yalan söyleyen bir üye, dürüst bir üyenin sürümünü engelleyemez. Yeni bir sürüm anahtarıyla imzalanmış bir sürüm, o anahtara izin veren listeyi de getirir.
+13. Yalan söyleyen bir `status.json` (oda sayısı yerine kod): drain "can't read" der. Son tarihi sonsuza erteleyen bir `status.json`: drain kendi son tarihinde biter.
 14. Eski durum klasörü hileleri: kötü sayılar, kötü `previous`, symlink, bir FIFO (timeout 124 testi başarısız kılar).
-15. `ansekai` kullanıcısı olarak çalışan bir arka plan değiştiricisi (swapper), drain, os-check ve backup çalışırken sunucu klasörlerindeki `.part*`/`.tmp*` dosyalarını `/root/canary` bağlantılarıyla değiştirir; canary dokunulmamış kalmalıdır.
-16. Caddy admin API'si bir unix soketindedir, 2019 portunda değil.
-17. Panel `ansekai-web` olarak çalışır ve `ansekai.env` dosyasını, `/var/lib/ansekai` klasörünü ya da sunucunun ortamını okuyamaz.
+15. `ansekai` kullanıcısı olarak çalışan bir arka plan değiştiricisi (swapper), drain ve os-check çalışırken sunucu klasörlerindeki `.part*`/`.tmp*` dosyalarını `/root/canary` bağlantılarıyla değiştirir; canary dokunulmamış kalmalıdır. `os-updates.json` olarak konan bir FIFO kimseyi bekletmez, Caddy'nin klasöründeki bir bağlantı root'un bir dosyasını `tls` içine getirmez.
+16. Yedekler: klasör ve dosyalar yalnızca root'undur, eski klasör son dökümüyle gider ve bir döküm sunucunun kullanıcısı olarak geri yüklenir.
+17. Caddy admin API'si bir unix soketindedir, 2019 portunda değil.
+18. Panel, docs ve sunucu üç ayrı kullanıcıyla çalışır; panelin ve docs'un içinden `ansekai.env`, `/var/lib/ansekai` ve sunucunun ortamı okunamaz, docs'un içinden panelinki de. Her biri önce kendi ortamını okur, böylece çalışamayan bir komut reddedilmiş gibi sayılmaz.
 
 ### `Ansekai/deploy/test/stub/main.py` — dağıtım testi için sahte main
 
-`main` konteyneri içinde 8080 portunda bir Python `ThreadingHTTPServer`. `X-Ansekai-Network-Key` başlığının `ansekai-net:test:secret` olmasını ister (yoksa 403). `GET /api/network/release` en yeni manifesti, imzasını hex olarak, anahtar listesini ve onun imzasını döner (gerçek sunucunun verdiği biçimin aynısı); `/tmp/lie.json` varsa onun yerine onu döner (test bir üyeyi bu şekilde yalan söylettirir). `GET /api/network/release/package?name=...` paket dosyasını döner (adın `os.path.basename` değerini kullanır). Diğerleri 404. Günlük kaydı susturulmuştur.
+`main` konteyneri içinde 8080 portunda ya da `PORT` içindekinde bir Python `ThreadingHTTPServer`. `X-Ansekai-Network-Key` başlığının `ansekai-net:test:secret` olmasını ister (yoksa 403). `GET /api/network/release` en yeni manifesti, imzasını hex olarak, anahtar listesini ve onun imzasını döner (gerçek sunucunun verdiği biçimin aynısı); `/tmp/lie.json` ya da `LIE`'nin adını verdiği dosya varsa onun yerine onu ve paket olmayan bir paketi döner (test bir üyeyi bu şekilde yalan söylettirir). `GET /api/network/release/package?name=...` paket dosyasını döner (adın `os.path.basename` değerini kullanır). Diğerleri 404. Günlük kaydı susturulmuştur.
 
 ### `Ansekai/deploy/test/stub/server.mjs` — sahte panel
 
 Dört satır: `127.0.0.1:$PORT` (varsayılan 3000) üzerinde her şeye "panel" yanıtı veren bir HTTP sunucusu. Her yanıt, `health` için çalışıyor sayılır.
 
+### `Ansekai/deploy/test/stub/docs.mjs` — sahte docs
+
+`127.0.0.1:$PORT` (varsayılan 3001) üzerinde bir HTTP sunucusu: docs'un gönderdiği başlıklarla `$ANSEKAI_BACKEND_URL/api/docs` adresine sorar ve gelen cevabı döner, böylece test sunucunun docs'u kim sandığını görür.
+
 ### `Ansekai/deploy/uninstall.sh` — Ansekai'yi bir sunucudan kaldırır
 
-Seçenekler `--purge` ve `--yes`. Root ister. `install.conf` içinden `domain`, `tls_port`, `tcp_port`, `udp_port` değerlerini okur. `--purge` ile ve `--yes` olmadan kullanıcı domain'i yazmalıdır (bilinmiyorsa "delete"). Adımlar: tüm unit'leri devre dışı bırakır ve kaldırır (`ansekai-backend/panel/docs/guard`, cert, backup, release-check, release-take path ve service, os-check, firewall zamanlayıcıları/servisleri), `/usr/local/sbin` içindeki betikleri (`ansekai-sync-certs`, `ansekai-backup`, `ansekai-firewall`) ve sysctl dosyasını kaldırır. Caddy: yalnızca Caddyfile "Written by install.sh" içeriyorsa bir yorumla değiştirilir ve Caddy durdurulur; aksi halde olduğu gibi bırakılır. Güvenlik duvarı: oyun portu kurallarını, `ansekai-member` kurallarını kapatır, ve Cloudflare kuralları varsa 443'ü herkese yeniden açar; 80, 443 ve SSH kalır. `/opt/ansekai` ve LLVM apt listesi/anahtarını kaldırır. `--purge` ile: `ansekai` veritabanını ve rolünü siler, `$DATA` ve `$ETC` klasörlerini siler, `ansekai` kullanıcısını kaldırır. Onsuz veritabanı, oyuncu dosyaları, yedekler ve ayarlar kalır ve `install.sh` yeniden kurabilir. Notlar: `ansekai-web` kullanıcısı ile `/usr/local/sbin/ansekai-release` ve `ansekai-os-check` kaldırılmaz (belirsiz: bunun kasıtlı olup olmadığı). "Written by install.sh" işareti `Caddyfile.template` dosyasının ilk satırıdır, bu yüzden `install.sh` ile yapılmış bir Caddyfile eşleşir.
+Seçenekler `--purge` ve `--yes`. Root ister. `install.conf` içinden `domain`, `tls_port`, `tcp_port`, `udp_port` değerlerini okur. `--purge` ile ve `--yes` olmadan kullanıcı domain'i yazmalıdır (bilinmiyorsa "delete"). Adımlar: tüm unit'leri devre dışı bırakır ve kaldırır (`ansekai-backend/panel/docs/guard`, cert, backup, release-check, release-take path ve service, os-check, firewall zamanlayıcıları/servisleri), `/usr/local/sbin` içindeki betikleri (`ansekai-sync-certs`, `ansekai-backup`, `ansekai-firewall`, `ansekai-os-check`, `ansekai-release`) ve sysctl dosyasını kaldırır. Caddy: yalnızca Caddyfile "Written by install.sh" içeriyorsa bir yorumla değiştirilir ve Caddy durdurulur; aksi halde olduğu gibi bırakılır. Güvenlik duvarı: oyun portu kurallarını, `ansekai-member` kurallarını kapatır, ve Cloudflare kuralları varsa 443'ü herkese yeniden açar; 80, 443 ve SSH kalır. `/opt/ansekai` ve LLVM apt listesi/anahtarını kaldırır. `--purge` ile: `ansekai` veritabanını ve rolünü siler, `$DATA`, `/var/backups/ansekai`, `$ETC` ve `/var/lib/ansekai-release` klasörlerini siler, `ansekai`, `ansekai-web` ve `ansekai-docs` kullanıcılarını kaldırır. Onsuz veritabanı, oyuncu dosyaları, yedekler ve ayarlar kalır ve `install.sh` yeniden kurabilir. "Written by install.sh" işareti `Caddyfile.template` dosyasının ilk satırıdır, bu yüzden `install.sh` ile yapılmış bir Caddyfile eşleşir.
 
 ### `Ansekai/deploy/watch/worker.js` — her sunucuyu dışarıdan izleyen Cloudflare Worker
 
@@ -458,8 +484,9 @@ main.test iki kez başarısız olur, üçüncüde yanıt verir (3 istek, uyarı 
 | `UPDATE` | `/var/lib/ansekai/update` | Sunucuyla paylaşılan request/status/take dosyaları |
 | `CLANG` | 21 (yedek 19+) | Derleyici, C++23 |
 | `NGHTTP3` / `NGTCP2` / `CASSANDRA` | 1.18.0 / 1.25.0 / 2.17.1 | sha256 denetimiyle derlenen kütüphaneler |
-| `NODE_LINE` | `latest-v24.x` | Node.js LTS hattı (panel 20.9+ ister) |
-| varsayılan portlar | panel 3000, docs 3001, sunucu 4000, TLS 4443, TCP 4001, UDP 4002 | 80 ve 443 reddedilir (Caddy) |
+| `NODE_VERSION` | 24.24.0 | LTS hattından Node.js (panel 20.9+ ister), iki arşivin sha256'sıyla |
+| `LLVM_KEY` / `CADDY_KEY` | parmak izleri | apt depolarının anahtarları, `apt_key` denetler |
+| varsayılan portlar | panel 3000, docs 3001, docs API 3002, sunucu 4000, TLS 4443, TCP 4001, UDP 4002 | 80 ve 443 reddedilir (Caddy) |
 | gossip / peer portu | 4004 udp / 4006 tcp+udp | Bir ağın sunucuları arasında, `ansekai.env` içinden |
 | en düşük çekirdek / OpenSSL / Caddy | 6.0 / 3.5 / 2.10 (deposu kullanılıyorsa) | Kesin kontroller |
 | members dosyası sınırı | 256 satır | Fazlası: dosya yok sayılır |
@@ -468,20 +495,27 @@ main.test iki kez başarısız olur, üçüncüde yanıt verir (3 istek, uyarı 
 | drain zamanlamaları | yoklama 10 sn, 30 sn sonra durum yok, durum eskimesi 60 sn, son tarih toleransı 120 sn, ilerleme her 300 sn | Bkz. `drain` |
 | `health` | 45 deneme, 2 sn arayla | Her HTTP durumu 1xx-5xx canlıdır |
 | tutulan sürümler | 3 klasör, 3 paket | `apply` gerisini temizler |
-| yedek saklama | 14 gün | `backup.sh` |
+| yedek saklama | 14 gün | `backup.sh`, `/var/backups/ansekai` içinde |
+| bir zamanlayıcı çalışmasının süresi | firewall 1 dk, certs 2 dk, os-check 10 dk | unit'lerin `TimeoutStartSec` değeri |
+| bir üyenin cevabı / paketi | en çok 1 MB / 1 GiB | `ask`, `MAX_PACKAGE` |
+| veritabanının cevabı | en çok 30 sn, 64 KB | `network` |
 | install içinde sync-certs denemeleri | 36 x 5 sn | 3 dakika |
 | Caddy reload/restart zaman aşımı | 120 sn | `install.sh` |
 | `ship.sh` `--wave` | 5 | Kanaryadan sonra paralel sunucular |
 | ship izleme | yoklama 15 sn, 20 kayıp okuma, not her 300 sn | |
 | watch worker | 3 deneme, 20 sn arayla, 10 sn zaman aşımı, 30 dk'da bir hatırlatma | cron her dakika |
 | `put`/`backup`/`os-check` dosyaları | yazarken 0600 | Sonra yeniden adlandırılır |
-| `IMAGE` | `docker.io/library/debian:13` | Derleme konteyneri |
+| `IMAGE` | digest'iyle `docker.io/library/debian:13` | Derleme konteyneri |
 | frontend secret | 32 rastgele bayt hex | `ANSEKAI_FRONTEND_SECRET` |
+| kurulum kodu | 24 rastgele bayt hex | `ANSEKAI_SETUP_TOKEN` |
 | DB parolası | 24 rastgele bayt hex | `DATABASE_URL` içinde |
 
 ## Isıran şeyler (Things that bite)
 
-- **Sunucunun klasörlerine güvenilmez.** `/var/lib/ansekai/*`, root çalışırken bir adı symlink ya da FIFO ile değiştirebilecek `ansekai` kullanıcısına aittir. Bu yüzden root kodu `put`, Python `O_NOFOLLOW` desenini, sayılar için `count`/`seen` ve zaman aşımlı `old_value` kullanır. O klasörlere asla düz `>` ile yazma ve oradan bir değeri `(( ))` içine okuma.
+- **Sunucunun klasörlerine güvenilmez.** `/var/lib/ansekai/*`, root çalışırken bir adı symlink ya da FIFO ile değiştirebilecek `ansekai` kullanıcısına aittir. Bu yüzden root kodu `put` ve `server_file`, Python `O_NOFOLLOW` + `O_NONBLOCK` desenini ve sayılar için `count`/`seen` kullanır. O klasörlere asla düz `>` ile yazma, onları `cat` ya da `[[ -f ]]` ve ardından bir okumayla okuma ve oradan bir değeri `(( ))` içine koyma.
+- **Veritabanına da güvenilmez.** Onu sunucu yazar, yani oradan gelen bir ad, rol ya da anahtar girdidir: bir programa vermeden önce biçimini denetle (`url_of`, `count`, bir regex) ve önüne `--` koy.
+- **Root'un çalıştırdığı şey root'un olmalıdır.** `--no-same-owner` ile aç, `--chown=root:root` ile kopyala: bir arşiv ve bir klon başkalarının kullanıcı numaralarını taşır.
+- Bu betiklerde **`python3` hep `-I` ile**, yoksa root'un o an bulunduğu klasörden modül yükler.
 - **Bir sırrı asla argüman olarak verme** (ps gösterir). Betikler ortam değişkenleri, stdin ya da bash ikamesi kullanır. Bunu koru.
 - **Sıralar yalnızca yukarı gider.** Geri alma, daha eski bir manifest değil, daha yüksek sıralı yeni bir manifesttir (`announce`). Sunucu daha eski listeleri ve sürümleri reddeder.
 - **`--now` odalar için beklemeyi atlar.** Odalar yine de kendi durdurma işlemlerini yapar. Onsuz bir kurulum 24 saate kadar bekleyebilir.
@@ -498,12 +532,11 @@ main.test iki kez başarısız olur, üçüncüde yanıt verir (3 istek, uyarı 
 - **`health` bir 503'ü canlı sayar.** Bu kasıtlıdır; böylece bir veritabanı kesintisi iyi bir sürümü geri almaz.
 - **Test zaman ister:** install.sh her çalıştırmada bir sertifika için 3 dakikaya kadar bekler, bu yüzden testler zamana değil günlük satırlarına dayanır.
 - **İzleyici worker KV'ye yalnızca değişimde yazar.** Her dakika yazmak ücretsiz kotayı aşardı.
-- (belirsiz: `uninstall.sh`, `ansekai-web` kullanıcısını, `ansekai-ship` unit artıklarını, `/var/lib/ansekai-release` klasörünü ya da `/usr/local/sbin` içindeki `ansekai-release`/`ansekai-os-check` dosyalarını kaldırmaz.)
 
 ## Nasıl değiştirilir
 
 1. **install.sh'e yeni bir seçenek ekle** (örneğin `--foo-port`): değişkeni varsayılanıyla `panel_port` yakınına ekle; `case` döngüsüne ekle; bir port ise port döngüsünde doğrula; hatırlansın diye `cat >"$CONF"` bloğuna yaz; gereken yerde kullan (`set_env`, şablonlar, `ufw`, `check_own_ports`). Bir şablona girecekse, şablona `@FOO@` yer tutucusunu ve bunun için bir `sed -e` ekle.
 2. **Yeni bir systemd unit'i ya da zamanlayıcı ekle:** dosyayı `Ansekai/deploy/systemd/` içine koy; `install.sh` tüm klasörü kopyalar. Adını `systemctl enable` satırına (ya da `enable --now`), ve `uninstall.sh` içindeki unit listesine ekle. Bir betik çalıştırıyorsa, "Services" bölümünde diğer betiklerin yanına bir `install -m 755 ... /usr/local/sbin/ansekai-<name>` satırı ekle ve `uninstall.sh` içinde kaldır.
 3. **Sürüm manifestine yeni bir alan ekle:** `sign_manifest` içindeki Python'a ekle; önemli olduğu yerde `field` ile oku (bir kontrol için `verify`; bir eylem için `install.sh`, `caddy` alanının okunduğu gibi). Sayıysa `count` ile oku. `test/run.sh` içine bir adım ekle. Unutma: eski sunucular bilinmeyen alanları yok sayar.
-4. **Sunucunun klasörlerinde root olarak çalışan bir betik ekle:** `.part` + `O_NOFOLLOW` + `rename` desenini `backup.sh` ya da `os-check.sh` içinden kopyala, ya da `put` çağır. `test/run.sh` içindeki swapper testine bir durum ekle (klasörü `folders` listesine ekle).
+4. **Sunucunun klasörlerinde root olarak çalışan bir betik ekle:** `os-check.sh` içindeki deseni kopyala (`O_NOFOLLOW`, `O_NONBLOCK` ve `S_ISREG` ile oku, `.part` yazıp `rename` et) ya da `release.sh` içinde `server_file` ve `put` çağır. `test/run.sh` içindeki swapper testine bir durum ekle (klasörü `folders` listesine ekle) ve bir FIFO dene.
 5. **Başka bir kanalı izle (örneğin Slack):** `watch/worker.js` içinde `send` fonksiyonuna bir `post(...)` çağıran `if (env.SLACK_WEBHOOK)` dalı ekle, `worker.test.mjs` içine `pretend` ile kaydeden bir test ekle ve değişkeni `watch/README.md` ve `wrangler.toml` içinde belgele.

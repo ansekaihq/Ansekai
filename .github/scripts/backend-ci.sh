@@ -15,7 +15,9 @@ DEPS=$KEEP/deps
 ANSEKAI=$WORK/Ansekai
 BACKEND=$ANSEKAI/backend
 mode=${1:?e2e, tsan, asan or fuzz}
-GODOT_RELEASE=4.5-stable # The API the plugin is built on, see SDKs/godot/CMakeLists.txt
+GODOT_RELEASE=4.5-stable # The API the plugin is built on, see SDKs/godot/CMakeLists.txt; the sums of its archives, of its SHA512-SUMS.txt
+GODOT_X86_64_SHA=b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
+GODOT_ARM64_SHA=36a9f21358f3521832d83e692f0f5364e0486f7ddeb1008a99973774a3fc26953ebf80965e9140ae6a2595b6a568b8e0d5f8efb7cb37609b01ea8f8e16b8b3c4
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
@@ -30,7 +32,7 @@ apt-get install -y -q --no-install-recommends docker-cli || apt-get install -y -
 
 # The link time optimization of a release needs llvm-ar, the package llvm has it
 # The same libraries and versions install.sh builds on a server, it is the one place that names them
-eval "$(grep -E '^(NGHTTP3|NGTCP2|CASSANDRA|NODE_LINE)(_SHA)?=' "$ANSEKAI/deploy/install.sh" | sed 's/ *#.*//')"
+eval "$(grep -E '^(NGHTTP3|NGTCP2|CASSANDRA|NODE_VERSION|NODE_X64|NODE_ARM64)(_SHA)?=' "$ANSEKAI/deploy/install.sh" | sed 's/ *#.*//')"
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
 mkdir -p "$DEPS" "$KEEP/downloads"
 
@@ -110,20 +112,18 @@ fi
 
 say "Node.js"
 case "$(uname -m)" in
-    x86_64) node_arch=x64 ;;
-    aarch64) node_arch=arm64 ;;
+    x86_64) node_arch=x64 node_sha=$NODE_X64_SHA ;;
+    aarch64) node_arch=arm64 node_sha=$NODE_ARM64_SHA ;;
 esac
 
 # The tests run the TypeScript of the panel as it is, the Node.js of Debian is too old for that
-sums=$(curl -fsSL "https://nodejs.org/dist/$NODE_LINE/SHASUMS256.txt")
-node_file=$(awk -v arch="$node_arch" '$2 ~ "^node-v[0-9.]+-linux-" arch ".tar.xz$" { print $2 }' <<<"$sums")
-
-if [[ ! -x "$KEEP/node/bin/node" || "$("$KEEP/node/bin/node" --version)" != "$(sed 's/^node-\(v[0-9.]*\)-.*/\1/' <<<"$node_file")" ]]; then
-    curl -fsSL "https://nodejs.org/dist/$NODE_LINE/$node_file" -o "$KEEP/downloads/$node_file"
-    (cd "$KEEP/downloads" && grep " $node_file\$" <<<"$sums" | sha256sum -c -)
+if [[ ! -x "$KEEP/node/bin/node" || "$("$KEEP/node/bin/node" --version)" != "v$NODE_VERSION" ]]; then
+    node_archive="$KEEP/downloads/node-v$NODE_VERSION-linux-$node_arch.tar.xz"
+    curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/${node_archive##*/}" -o "$node_archive"
+    echo "$node_sha  $node_archive" | sha256sum -c -
     rm -rf "$KEEP/node"
     mkdir -p "$KEEP/node"
-    tar -xJf "$KEEP/downloads/$node_file" -C "$KEEP/node" --strip-components=1
+    tar -xJf "$node_archive" -C "$KEEP/node" --strip-components=1
 fi
 
 export PATH="$KEEP/node/bin:$PATH"
@@ -156,8 +156,8 @@ cmake --build "$build" --target ansekai
 if [[ "$mode" == "e2e" ]]; then
     say "Godot"
     case "$(uname -m)" in
-        x86_64) godot_arch=x86_64 ;;
-        aarch64) godot_arch=arm64 ;;
+        x86_64) godot_arch=x86_64 godot_sha=$GODOT_X86_64_SHA ;;
+        aarch64) godot_arch=arm64 godot_sha=$GODOT_ARM64_SHA ;;
     esac
 
     godot_zip="Godot_v${GODOT_RELEASE}_linux.${godot_arch}.zip"
@@ -165,9 +165,8 @@ if [[ "$mode" == "e2e" ]]; then
 
     if [[ ! -x "$godot" ]]; then
         mkdir -p "$KEEP/godot"
-        curl -fsSL "https://github.com/godotengine/godot/releases/download/$GODOT_RELEASE/SHA512-SUMS.txt" -o "$KEEP/godot/sums.txt"
         curl -fsSL "https://github.com/godotengine/godot/releases/download/$GODOT_RELEASE/$godot_zip" -o "$KEEP/godot/$godot_zip"
-        (cd "$KEEP/godot" && grep " $godot_zip\$" sums.txt | sha512sum -c -)
+        echo "$godot_sha  $KEEP/godot/$godot_zip" | sha512sum -c -
         unzip -o -q "$KEEP/godot/$godot_zip" -d "$KEEP/godot"
         chmod +x "$godot"
     fi
@@ -181,7 +180,7 @@ fi
 
 say "Tests"
 python3 -m venv "$KEEP/venv"
-"$KEEP/venv/bin/pip" install -q aioquic cryptography
+"$KEEP/venv/bin/pip" install -q --require-hashes -r "$ANSEKAI/.github/scripts/e2e-requirements.txt"
 
 for _ in $(seq 1 60); do
     pg_isready -h localhost -U postgres -q && break

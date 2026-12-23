@@ -26,8 +26,9 @@ table inet ansekai_guard {
         type filter hook input priority filter - 10; policy accept;
 
         iif lo accept
-        ip saddr @cloudflare4 accept
-        ip6 saddr @cloudflare6 accept
+        # Only the site is behind Cloudflare: a program of anybody can run there too, on the game ports its addresses are like any other
+        ip saddr @cloudflare4 tcp dport { 80, 443 } accept
+        ip6 saddr @cloudflare6 tcp dport { 80, 443 } accept
 
         tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new4 { ip saddr limit rate over 50/second burst 100 packets } counter drop
         tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new6 { ip6 saddr limit rate over 50/second burst 100 packets } counter drop

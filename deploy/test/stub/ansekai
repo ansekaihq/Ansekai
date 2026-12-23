@@ -52,7 +52,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200 if HEALTHY else 500)
         self.end_headers()
-        self.wfile.write(b'{"ok":true}')
+        # The docs learn whom the server takes them for, the test compares it with the secret
+        told = {name: self.headers.get(f"X-Ansekai-{name}") for name in ("Client", "Frontend")}
+        self.wfile.write(json.dumps(told if self.path == "/api/docs" else {"ok": True}).encode())
 
     def log_message(self, *args):
         pass

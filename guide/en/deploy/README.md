@@ -49,9 +49,10 @@ Cloudflare Worker  ---- GET /api/health ---> every server
 | `scripts/sync-certs.sh` | Copies Caddy's certificate to the game ports | [part-1](part-1.md#ansekaideployscriptssync-certssh--copy-caddys-certificate-to-the-game-ports) |
 | `ship.sh` | Sends the main's latest release to other servers (canary, then waves) | [part-1](part-1.md#ansekaideployshipsh--send-the-mains-latest-release-to-other-servers) |
 | `uninstall.sh` | Takes Ansekai off a server (`--purge` removes data too) | [part-1](part-1.md#ansekaideployuninstallsh--take-ansekai-off-a-server) |
-| `test/run.sh` | End-to-end test in two Debian containers (17 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
+| `test/run.sh` | End-to-end test in two Debian containers (18 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
 | `test/stub/main.py` | Fake main that serves `/api/network/release` | [part-1](part-1.md#ansekaideployteststubmainpy--fake-main-for-the-rollout-test) |
 | `test/stub/server.mjs` | Fake panel (answers "panel") | [part-1](part-1.md#ansekaideployteststubservermjs--fake-panel) |
+| `test/stub/docs.mjs` | Fake docs (ask the server for their pages) | [part-1](part-1.md#ansekaideployteststubdocsmjs--fake-docs) |
 | `watch/worker.js` | Cloudflare Worker that watches servers from outside | [part-1](part-1.md#ansekaideploywatchworkerjs--cloudflare-worker-that-watches-every-server-from-outside) |
 | `watch/worker.test.mjs` | Tests of the Worker (`node --test`) | [part-1](part-1.md#ansekaideploywatchworkertestmjs--tests-of-the-watcher-node---test) |
 | Constants, ports, limits | One table of every number | [part-1](part-1.md#settings-constants-and-limits) |
@@ -67,7 +68,8 @@ Not in `part-1.md` as separate entries, only mentioned where a script reads them
 - **Trust chain**: `root.pub` verifies the key list, a key in the list verifies the manifest, the manifest's sha256 verifies the package.
 - **Sequences only go up**: a rollback is a new manifest with a higher sequence (`release.sh announce`).
 - **Drain**: before an install the server takes no new rooms and waits (default up to 24 hours, `--now` skips it).
-- **Root does not trust the server's folders**: `/var/lib/ansekai/*` belongs to the `ansekai` user, so root code opens files with `O_NOFOLLOW`, writes `.part` files and renames.
+- **Root does not trust what the server writes**: `/var/lib/ansekai/*` belongs to the `ansekai` user and so does the database, so root code opens files with `O_NOFOLLOW` and `O_NONBLOCK`, writes `.part` files and renames, and checks a value of the database before a program gets it.
+- **Setup code**: a new server makes `ANSEKAI_SETUP_TOKEN`, `install.sh` shows it at the end and the setup page asks for it.
 - **Health**: any HTTP answer counts as alive, only "no connection" is down.
 
 ## Reading order for a newcomer

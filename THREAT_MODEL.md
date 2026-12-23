@@ -41,7 +41,7 @@ Contents:
 ### Trust boundaries
 
 ```
- internet ---> Caddy / panel (Next.js, user ansekai-web) ---> ansekai server (user ansekai)
+ internet ---> Caddy / panel (user ansekai-web), docs (user ansekai-docs) ---> ansekai server (user ansekai)
    players:  HTTPS, WebSocket, WebTransport, Self packets (TCP/UDP)
    members:  gossip (UDP), peer TCP, QUIC (ansekai-peer/2), HTTPS with tickets
    root:     release.sh / ansekai-release (root) <-- files in /var/lib/ansekai --> server
@@ -480,20 +480,22 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 ### Install and update
 
 - `install.sh` (also `push.sh`, `ship.sh`) is run as root by the owner; each step is repeatable. First checks: root, ports, OS, kernel 6.0+, OpenSSL 3.5+.
-- Nodes pull: `find_release` asks the main, then up to 8 members, keeps the highest sequence, **verifies the signature before using any field**, downloads, verifies, drains rooms, installs, checks health, rolls back on failure. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
-- Root code treats the server's folders as hostile: `put`, Python with `O_NOFOLLOW` and `O_EXCL`, `.part` files with rename, `old_value` with `timeout 5`, a symlinked `members` file is ignored; test step 15 attacks this with a swapper.
-- Names and numbers: `release_name` regex, no `..`; `count` accepts only non-negative integers; `seen` accepts 1 to 18 digits; JSON shape of a member's answer is checked before anything is written.
+- Nodes pull: `find_release` asks the main, then up to 8 members, and keeps the highest sequence. The name of a member must be an address (`url_of`), an answer counts only when its signatures hold (`holds`), **before any field of it is used**, and a package only with the hash of the manifest, else the next member is asked. Then it verifies, drains rooms, installs, checks health and rolls back on failure. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
+- Root code treats what the server writes as input, its folders and its database: `put` and `server_file` (`O_NOFOLLOW`, `O_NONBLOCK`, plain files only), `.part` files with rename, queries as the role of the server with a limit of time and size, URLs after `--`. `deploy/test/run.sh` attacks this with links, FIFOs and names of members.
+- What root runs is root's: packages are packed and unpacked with owner 0, `ship.sh` copies into a private `mktemp` folder, a build on a server starts without the `.next` of the pages.
+- Downloads are checked against hashes and key fingerprints kept in the repository.
+- Names and numbers: `release_name` regex, no `..`; `count` accepts only whole numbers from 0 up to 2^53; `seen` accepts 1 to 18 digits; JSON shape of a member's answer is checked before anything is written.
 - Secrets never go in command-line arguments; network key to members goes through a header file by process substitution.
-- Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; panel and docs run as `ansekai-web` with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; Caddy admin API on a unix socket; nft guard per-address limits and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
+- Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; the panel runs as `ansekai-web`, the docs as `ansekai-docs`, both with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; the docs have no secret of the frontend, Caddy adds it to `GET /api/docs` and `/api/docs/page` on `127.0.0.1:3002`; Caddy admin API on a unix socket; nft guard per-address limits and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
 - `hold-release` flag stops updates on a server by hand.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 17 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
+- `deploy/test/run.sh` runs 18 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Fake release from a member | chain above; signature checked before use; test "lying member" |
 | T | Package changed in transit | manifest signature, sha256, arch/glibc check |
-| T | Server user swaps files for root | `O_NOFOLLOW`, `.part` plus rename, `timeout`, strict names |
+| T | Server user swaps files for root | `O_NOFOLLOW`, `O_NONBLOCK`, plain files only, `.part` plus rename, limits of time and size, strict names |
 | R | Who shipped a release | signed manifests, sequences |
 | I | Root key leak | key off server, passphrase |
 | D | Bad release takes the fleet down | canary then waves; health check; `rollback`; downgrade only through a new higher sequence; `ship.sh` stops later waves on a failure |
@@ -501,7 +503,7 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 | E | Compromised release key | key list can revoke (`--revoke`) |
 | E | Compromised main signs a bad release | the main holds the release key, not the root key |
 
-Backups: `deploy/scripts/backup.sh` makes nightly dumps, kept 14 days.
+Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days. They are restored as the role `ansekai`.
 
 This document was written from the state of the code on 2026-12-22. Update it when a trust boundary, a route or a limit changes.
 

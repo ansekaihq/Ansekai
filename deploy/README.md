@@ -36,7 +36,7 @@ Until the setup is done the site only answers the server itself. Open a tunnel f
 ssh -L 3000:127.0.0.1:3000 root@203.0.113.10
 ```
 
-Open `http://localhost:3000`, pick **Main**, and keep the address of the admin side it shows at the end. For a closed demo turn on **Pre-registration** in **Site** afterwards, then every new account waits for you.
+Open `http://localhost:3000/setup`. The page asks for the setup code: `install.sh` makes one for a new server and shows it at its end, with every run until the setup is done. It is `ANSEKAI_SETUP_TOKEN` in `/etc/ansekai/ansekai.env`, which only root and the server read. Pick **Main**, and keep the address of the admin side it shows at the end. For a closed demo turn on **Pre-registration** in **Site** afterwards, then every new account waits for you.
 
 ## Ports
 
@@ -44,6 +44,7 @@ Open `http://localhost:3000`, pick **Main**, and keep the address of the admin s
 | --- | --- | --- |
 | `--panel-port` | 3000 | The site and the panel, only Caddy reaches it |
 | `--docs-port` | 3001 | Ansekai Docs, only Caddy reaches it |
+| `--docs-api-port` | 3002 | Caddy gives the docs their pages from the server here, on this machine only |
 | `--server-port` | 4000 | The server, Caddy sends `/api` to it |
 | `--tls-port` | 4443 | Game clients: HTTPS on TCP and WebTransport on UDP, open to everyone |
 | `--tcp-port` | 4001 | Game clients on TCP |
@@ -90,8 +91,8 @@ Sign that key on your computer and give the list to the main, then run the relea
 ```sh
 scp root@<main>:/etc/ansekai/release.pub .
 Ansekai/deploy/release-keys.sh sign release.pub
-scp release-keys.json release-keys.json.sig root@<main>:/tmp/
-ssh root@<main> ansekai-release keys /tmp/release-keys.json /tmp/release-keys.json.sig
+scp release-keys.json release-keys.json.sig root@<main>:
+ssh root@<main> ansekai-release keys release-keys.json release-keys.json.sig
 ```
 
 ### A new release
@@ -116,7 +117,7 @@ A server lets its rooms end before it installs, so no player is cut off. It take
 
 `install.sh --release` waits for the rooms of the main the same way, and `ship.sh` shows the servers that wait every five minutes. The install runs on the server as the unit `ansekai-ship`, a lost SSH doesn't stop it; its log is `/var/lib/ansekai-release/ship.log`. A fix that can't wait installs at once with `--now` on both; the rooms still run `stop` as the server stops, for a few seconds at most. Before a reboot of the machine, `ansekai-release drain` empties a server by hand and the next start takes rooms again.
 
-A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. The signatures decide what is installed, so it doesn't matter which member gave it. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
+A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
 
 Caddy of Debian and Ubuntu is too old for the keys of browsers that a quantum computer can't open later, X25519MLKEM768 came in Caddy 2.10. `install.sh --release --update-caddy` on the main removes it and installs the newest from the repository of Caddy, which keeps it up to date from then on through the updates of the system. Every release the main signs after that carries it, so each node switches the same way when it installs the next one, by a rollout or by `ship.sh`. `--update-caddy` without `--release` does it on one server alone.
 
@@ -126,9 +127,11 @@ A new server is set up from the release, nothing is built on it:
 sudo Ansekai/deploy/ship.sh --new root@203.0.113.30 -- --domain node.example.com --email you@example.com --region Asia --members ...
 ```
 
+It ends with the setup code of the new server. To let it join your network, make a one-time code for it on the Network page of the admin side of the main, open the setup page of the new server through a tunnel like above, pick **Node** and give it both, the setup code and the one of the main (`ansekai-join:...`). A code lets in one server, once.
+
 A server that installs releases can't build in place anymore, `push.sh` and a plain `install.sh` stop with a message.
 
-`deploy/test/run.sh` tries all of this on two Debian 13 containers with systemd and a user with sudo, with stand-ins for the server and the panel. Run it after a change to install.sh, release.sh or ship.sh.
+`deploy/test/run.sh` tries all of this on two Debian 13 containers with systemd and a user with sudo, with stand-ins for the server, the panel and the docs. Run it after a change to install.sh, release.sh or ship.sh.
 
 ### Going back
 
@@ -147,7 +150,7 @@ The main was broken into, or its release key was copied. The root key is enough 
 1. Clean the main or set up a new one, then make a new release key there: `mv /etc/ansekai/release.key /etc/ansekai/release.key.old` and run `install.sh --release`, which makes one and stops.
 2. On your computer stop the old key and let the new one sign: `release-keys.sh sign release.pub --revoke <id of the old key>`. `release-keys.sh show` lists the ids.
 3. Give the list to the main with `ansekai-release keys`, run `install.sh --release` and ship it to every server.
-4. Turn the network key in the admin side (Network, Rotate), the old one was on the main too.
+4. Make new shared keys on the Network page of the admin side (**Make new keys**), the old ones were on the main too, and change the password of ScyllaDB.
 5. Look at what ran on the servers while the key was out: `/var/lib/ansekai-release/manifest.json` names the release each one installed.
 
 From step 3 a server takes nothing the old key signed and no list older than the new one. If the root key leaks or is lost, every server needs a new `root.pub` by hand, keep it and its password safe.
@@ -251,11 +254,11 @@ scrape_configs:
       - targets: ["play.example.com:4443"]
 ```
 
-Without the token `/metrics` answers only the panel of the server itself. A request of this machine counts as one only with `ANSEKAI_FRONTEND_SECRET`, the secret install.sh made for Caddy, the panel and the docs: an address alone never does, so a proxy that passes the headers of its visitors on can't open the setup or a site that isn't public to the internet.
+Without the token `/metrics` answers only the panel of the server itself. A request of this machine counts as one only with `ANSEKAI_FRONTEND_SECRET`, the secret install.sh made for Caddy and the panel: an address alone never does, so a proxy that passes the headers of its visitors on can't open the setup or a site that isn't public to the internet.
 
 ## Floods and Cloudflare
 
-Every server gets limits for one address, so a single machine can't take it down:
+Every server gets limits for one address, so a single machine can't take it down. With `--cloudflare` the addresses of Cloudflare are free of them on 80 and 443, where they carry every visitor of the site; on the game ports they are addresses like any other:
 
 - The kernel answers a SYN flood with cookies and follows two million connections (`/etc/sysctl.d/90-ansekai.conf`).
 - `ansekai-guard` (nftables, `/etc/ansekai/guard.nft`) drops more than 50 new connections a second from one address, more than 1024 open at once, and more than 5000 UDP packets a second. A room at 128 ticks sends about 130 a second per player, a whole office behind one address stays far below it. `nft list table inet ansekai_guard` shows the counters of what was dropped.
@@ -286,7 +289,7 @@ Ten wrong codes after a right password in a quarter of an hour stop the sign in 
 /opt/ansekai/src/Ansekai/deploy/uninstall.sh
 ```
 
-It stops and removes the services, stops Caddy when its file is the one `install.sh` wrote, closes the game ports of the firewall and deletes `/opt/ansekai`. The database, `/var/lib/ansekai` and `/etc/ansekai` stay, `install.sh` sets everything up again on them. `--purge` deletes those too, after you type the domain. Packages of the distribution stay, and so do 80 and 443 in the firewall for another web server.
+It stops and removes the services, stops Caddy when its file is the one `install.sh` wrote, closes the game ports of the firewall and deletes `/opt/ansekai`. The database, `/var/lib/ansekai`, `/var/backups/ansekai` and `/etc/ansekai` stay, `install.sh` sets everything up again on them. `--purge` deletes those too, after you type the domain. Packages of the distribution stay, and so do 80 and 443 in the firewall for another web server.
 
 ## What is where
 
@@ -298,7 +301,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `/etc/ansekai/ansekai.env` | Settings of the server, written once |
 | `/etc/ansekai/panel.env`, `docs.env` | Addresses of the panel and the docs, written on every run |
 | `/var/lib/ansekai/storage` | Files of the Storage module |
-| `/var/lib/ansekai/backups` | The database every night at 4, the last 14 |
+| `/var/backups/ansekai` | The database every night at 4, the last 14. Only root reads and writes here |
 
 ## Services
 
@@ -307,7 +310,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-backend` | The server on `127.0.0.1:4000`, game clients on 4443 (HTTPS and WebTransport), 4001/tcp and 4002/udp |
 | `ansekai-panel` | The site and the panel on `127.0.0.1:3000` |
 | `ansekai-docs` | Ansekai Docs on `127.0.0.1:3001` |
-| `caddy` | 80 and 443. `/api`, `/oauth`, `/mcp` and the OAuth metadata go to the server, the rest to the panel |
+| `caddy` | 80 and 443. `/api`, `/oauth`, `/mcp` and the OAuth metadata go to the server, the rest to the panel. With docs also `127.0.0.1:3002`, where the docs read their pages |
 | `ansekai-certs.timer` | Gives the certificate of Caddy to the game ports, every hour. The server restarts only when it changed |
 | `ansekai-backup.timer` | The nightly copy of the database |
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
@@ -318,7 +321,27 @@ It stops and removes the services, stops Caddy when its file is the one `install
 
 Logs: `journalctl -u ansekai-backend -f`.
 
-The backups stay on the same machine. Copy `/var/lib/ansekai/backups` and `/var/lib/ansekai/storage` to another one, a disk that dies takes both with it.
+## Backups
+
+The backups stay on the same machine. Copy `/var/backups/ansekai` and `/var/lib/ansekai/storage` to another one, a disk that dies takes both with it. Older versions kept the backups in `/var/lib/ansekai/backups`: what is left there goes after its 14 days, and a copy job you set up needs the new folder.
+
+Put a backup back as the user of the server and not as `postgres`, so nothing in it runs with more rights than the server has:
+
+```sh
+systemctl stop ansekai-backend
+cd /
+runuser -u postgres -- dropdb ansekai
+runuser -u postgres -- createdb -O ansekai ansekai
+export PGPASSWORD=$(sed -n 's|^DATABASE_URL=postgresql://ansekai:\([^@]*\)@.*|\1|p' /etc/ansekai/ansekai.env)
+pg_restore -h 127.0.0.1 -U ansekai -d ansekai --no-owner --exit-on-error /var/backups/ansekai/ansekai-2026-12-20.dump
+systemctl start ansekai-backend
+```
+
+The secrets in it open only with the `/etc/ansekai/secret.key` they were locked with.
+
+## ScyllaDB with a password
+
+The servers of a network share a ScyllaDB, `ANSEKAI_SCYLLA_HOSTS` in `/etc/ansekai/ansekai.env` names it. When it asks for a user and a password, set them in the admin side, or as `ANSEKAI_SCYLLA_USER` and `ANSEKAI_SCYLLA_PASSWORD` next to the hosts; the ones of the admin side win. `ANSEKAI_SCYLLA_CA` is the path of a CA file and turns on TLS, the user `ansekai` must be able to read it. A server installed before has no such lines in its file, add them by hand and restart.
 
 ## Ports
 

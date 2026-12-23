@@ -1,5 +1,7 @@
 # The server, the panel, the fuzzers and the sanitizers. The server builds in Debian 13 for its OpenSSL 3.5 and runs the end to end tests
 # against PostgreSQL and ScyllaDB; Tsunagi and Kura sit next to Ansekai as on the machine of a developer.
+# The actions are named by their commit and the images by their digest, so what a tag points at tomorrow runs nothing here: Dependabot moves
+# the actions, the images are moved by hand
 # While the repositories are private, the secret SIBLINGS_TOKEN reads Tsunagi, Kura, Ansekai-Godot and Ansekai-Web: a fine-grained token with Contents read on them
 
 name: Backend
@@ -7,7 +9,7 @@ name: Backend
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "frontend/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh"]
+    paths: ["backend/**", "frontend/**", "deploy/install.sh", ".github/workflows/backend.yml", ".github/scripts/backend-ci.sh", ".github/scripts/e2e-requirements.txt"]
   pull_request:
     paths: ["frontend/**", ".github/workflows/backend.yml"]
   schedule:
@@ -23,17 +25,22 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  DEBIAN_IMAGE: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c # The one of deploy/release.sh
+  POSTGRES_IMAGE: postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+  SCYLLA_IMAGE: scylladb/scylla:2025.1@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+
 jobs:
   panel:
     name: Panel
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -54,19 +61,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: Ansekai
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
@@ -74,14 +81,14 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The native SDK is public, the plugin for Godot builds on it from SDKs/native
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Native
           path: Ansekai/SDKs/native
 
       # The plugin for Godot sits in SDKs/godot as on the machine of a developer, a Godot without a screen plays it against the server
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Godot
@@ -89,7 +96,7 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The Web SDK sits in SDKs/web the same way, the rooms, the files and the FPS example are played through it
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Web
@@ -97,7 +104,7 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The libraries, Node.js and ccache stay between runs, a run that changed little builds little
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci
           key: backend-e2e-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
@@ -105,14 +112,14 @@ jobs:
 
       - name: PostgreSQL and ScyllaDB
         run: |
-          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -c max_connections=300
-          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust "$POSTGRES_IMAGE" -c max_connections=300
+          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 "$SCYLLA_IMAGE" --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
       # io_uring is behind the default seccomp profile of Docker
       - name: Build and test
         run: |
           docker run --rm --network host --security-opt seccomp=unconfined -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
-            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh e2e
+            "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh e2e
 
       - name: Logs of ScyllaDB
         if: failure()
@@ -124,19 +131,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: Ansekai
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
@@ -144,7 +151,7 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The corpus of every night starts where the last one stopped
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci
           key: backend-fuzz-${{ github.run_id }}
@@ -153,11 +160,11 @@ jobs:
       - name: Fuzz
         run: |
           docker run --rm --security-opt seccomp=unconfined -e FUZZ_SECONDS=300 -v "$GITHUB_WORKSPACE:/work" \
-            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh fuzz
+            "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh fuzz
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-findings
           path: findings/
@@ -174,19 +181,19 @@ jobs:
           - { mode: tsan, name: ThreadSanitizer }
           - { mode: asan, name: AddressSanitizer and UndefinedBehaviorSanitizer }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: Ansekai
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Tsunagi
           path: Tsunagi
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Kura
@@ -194,14 +201,14 @@ jobs:
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
       # The tests play rooms and files through the Web SDK, the script builds it from SDKs/web like in the job of the end to end tests
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: ansekaihq/Ansekai-Web
           path: Ansekai/SDKs/web
           token: ${{ secrets.SIBLINGS_TOKEN || github.token }}
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci
           key: backend-${{ matrix.mode }}-${{ hashFiles('Ansekai/deploy/install.sh', 'Ansekai/backend/CMakeLists.txt') }}-${{ github.run_id }}
@@ -213,17 +220,17 @@ jobs:
 
       - name: PostgreSQL and ScyllaDB
         run: |
-          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -c max_connections=300
-          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 scylladb/scylla:2025.1 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+          docker run -d --name ansekai-postgres --network host -e POSTGRES_HOST_AUTH_METHOD=trust "$POSTGRES_IMAGE" -c max_connections=300
+          docker run -d --name ansekai-scylla-dev -p 127.0.0.1:9142:9042 "$SCYLLA_IMAGE" --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
 
       - name: Build and test
         run: |
           docker run --rm --network host --security-opt seccomp=unconfined -v "$GITHUB_WORKSPACE:/work" -v /var/run/docker.sock:/var/run/docker.sock \
-            debian:13 bash /work/Ansekai/.github/scripts/backend-ci.sh ${{ matrix.mode }}
+            "$DEBIAN_IMAGE" bash /work/Ansekai/.github/scripts/backend-ci.sh ${{ matrix.mode }}
 
       - name: Keep what was found
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.mode }}-findings
           path: findings/

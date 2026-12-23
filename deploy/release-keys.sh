@@ -73,7 +73,7 @@ sign() {
     id=$(key_id "$release")
     public=$(grep -v -- '-----' "$release" | tr -d '\n')
 
-    python3 - "$KEYS/release-keys.json" "$id" "$public" "${revoke[@]}" <<'EOF'
+    python3 -I - "$KEYS/release-keys.json" "$id" "$public" "${revoke[@]}" <<'EOF'
 import json, os, sys
 path, key, public, *revoke = sys.argv[1:]
 keys = json.load(open(path)) if os.path.exists(path) else {"sequence": 0, "keys": [], "revoked": []}
@@ -101,14 +101,14 @@ EOF
     cat <<EOF
 
 release-keys.json and release-keys.json.sig are in this folder. Give them to the main:
-  scp release-keys.json release-keys.json.sig root@<main>:/tmp/
-  ssh root@<main> /opt/ansekai/src/Ansekai/deploy/release.sh keys /tmp/release-keys.json /tmp/release-keys.json.sig
+  scp release-keys.json release-keys.json.sig root@<main>:
+  ssh root@<main> /opt/ansekai/src/Ansekai/deploy/release.sh keys release-keys.json release-keys.json.sig
 EOF
 }
 
 show() {
     [[ -f $KEYS/release-keys.json ]] || fail "no list yet"
-    python3 - "$KEYS/release-keys.json" <<'EOF'
+    python3 -I - "$KEYS/release-keys.json" <<'EOF'
 import json, sys
 keys = json.load(open(sys.argv[1]))
 print(f"list {keys['sequence']}")
