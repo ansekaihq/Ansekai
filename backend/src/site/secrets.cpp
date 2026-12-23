@@ -28,7 +28,7 @@ namespace
     std::mutex mutex;
     std::string key; // Empty while the server has none
 
-    constexpr std::array<const char *, 5> kColumns{"network_secret", "gossip_key", "ticket_private", "member_secret", "member_private"};
+    constexpr std::array<const char *, 6> kColumns{"network_secret", "gossip_key", "ticket_private", "member_secret", "member_private", "scylla_password"};
 
     bool locked(std::string_view value)
     {

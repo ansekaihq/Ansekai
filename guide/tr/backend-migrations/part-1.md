@@ -59,6 +59,10 @@ Partition key `(game, source, day)`, clustering `at` (bir timeuuid, en yeni önc
 #### `monthly_compute`
 Anahtar `((account, month), node)`. Sütunlar `ticks`, `loop_cpu_micros`, `plugin_cpu_micros`, `plugin_byte_seconds`, `updated_at`. Bir ayda bir sunucudaki loop'ların ve plugin'lerin CPU süresi ve zamana yayılmış bellek kullanımı. Ayrı bir tablodur, çünkü `monthly_usage`'a eklenen bir sütun `IF NOT EXISTS` diyemezdi.
 
+### `backend/cql/004_signed.cql` — bir sunucunun bir hesap hakkında söylediği, imzalı (Scylla)
+
+`signed_usage` (`account` uuid, `kind`, `node`, `body`, `signature`; hesap ve türe göre bölünür, node başına bir satır): bir hesabın tek bir sunucudaki kullanımı. `kind`, `2026-12` gibi bir ay ya da orada sakladıkları için `saves`'tir. `body`, sayıları ve `at` zamanını taşıyan JSON'dur; `signature`, sunucunun üye anahtarıyla ağ, hesap, tür, sunucu ve gövde üzerinde atılır. Fatura ve limitler bu satırları okur (`usage/shared.cpp`); 001 ve 003 tabloları onlardan önceki üyeler için kalır.
+
 ### `backend/migrations/001_accounts.sql` — panel hesapları
 `users` (id, benzersiz email, display_name, boş olabilen password_hash; böylece yalnızca Google ile girenler de çalışır), `identities` (dış sağlayıcı hesapları: sağlayıcı + sağlayıcı kimliğinden kullanıcıya, bir kullanıcının birden çok kimliği olabilir), `sessions` (yalnızca `token_hash` saklanır, böylece sızan bir tablo kimseyi oturum açtıramaz; kullanıcı ve `expires_at` üzerinde indeksler) tablolarını oluşturur.
 
@@ -129,7 +133,7 @@ Protocol check'ini kaldırır, `protocol` sütununu `delivery` olarak yeniden ad
 `site_settings` tablosunu oluşturur (her zaman tek satır, `id BOOLEAN` true'ya sabitlenmiş): `setup_done`, `language` (en/tr), `public`, `landing`, `sign_in`, `sign_up`, `admin_path` (gizli yönetici URL'si; tahmin 404 alır), `content` JSONB. Satırı ekler. `users.email` alanını boş olabilir yapar, `username` (benzersiz), `is_admin` ekler ve email ya da username'den birinin bulunmasını isteyen bir check ekler.
 
 ### `024_network.sql` — main/node ağı
-`site_settings`'e şunları ekler: `role` (`main`/`node`), `network_id`, `network_secret` (yeni üyeleri kabul eder), `node_name`. `network_members` (name, role, joined_at, last_seen) tablosunu oluşturur; yeniden başlatma, `.env` içindeki seed'lerden önce bunu dener.
+`site_settings`'e şunları ekler: `role` (`main`/`node`), `network_id`, `network_secret` (her üyede durur, release'ler onunla istenir; `173`'ten beri yeni üyeler bir kodla katılır), `node_name`. `network_members` (name, role, joined_at, last_seen) tablosunu oluşturur: bu sunucunun bildiği sunucular.
 
 ### `025_gossip.sql`
 `site_settings.gossip_key` (her gossip UDP paketini imzalar), `network_members.gossip_port` (bildirilene kadar 0), `network_members.status` (`alive`, `suspect`, `dead`) ekler.

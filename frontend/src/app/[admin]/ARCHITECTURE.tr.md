@@ -16,8 +16,8 @@ proxy.ts (ara katman) ---> [admin]/<tab>/page.tsx (sunucu bileşeni)
       +----------+-----------+--------+---------+----------+----------+
       |          |           |        |         |          |          |
    setup kartları Network    Users   Observe   AdminMetrics  bölüm 2 sekmeleri  StoresBehind
- (alerts,email, +AdminRollout                                (docs, incidents, operations
-  legal,payments                                              +Revenue, plan-requests,
+ (alerts,email, +AdminServers                                (docs, incidents, operations
+  legal,payments +AdminRollout                                +Revenue, plan-requests,
   +prices,security)                                           pre-registrations, GamePicker)
       \___________ her biri fetch("/api/admin/...", başlık X-Ansekai-Admin) ____________/
 ```
@@ -39,9 +39,9 @@ Bir şeyi değiştirme:
 düğme -> POST /api/admin/<x> (JSON) -> sunucu yeni durumu/listeyi döner
       -> bileşen kendi kopyasını değiştirir  (ya da `version` artırıp yeniden yükler)
 ```
-Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var.
+Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var.
 
-Sırlar: Telegram token'ı, Discord webhook'u, ödeme anahtarları sadece yukarı gider. Sunucu cevapta onları geri vermez.
+Sırlar: Telegram token'ı, Discord webhook'u, ödeme anahtarları ve ScyllaDB şifresi sadece yukarı gider. Sunucu cevapta onları geri vermez. Bir katılım kodu bir kez, onu yapan cevapta gelir.
 
 ## 4. Durum nerede yaşar
 

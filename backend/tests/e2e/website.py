@@ -60,7 +60,7 @@ def test_setup():
     good = {"token": SETUP_TOKEN, "username": "root", "password": "a good password", "email": "Root@Ansekai.test", "language": "en", "public": True, "landing": False}
     check(setup(good, remote)[0] == 404, "the setup only works from this machine")
     check(setup({**good, "token": ""})[2].get("error") == "wrong_setup_token" and setup({**good, "token": "a guess"})[0] == 403, "and only for who installed it")
-    check(setup({"role": "node", "key": "x", "seed": "x", "name": "x", "language": "en"})[0] == 403, "a node asks for the code too")
+    check(setup({"role": "node", "code": "x", "name": "x", "language": "en"})[0] == 403, "a node asks for the code too")
     check(setup({**good, "username": "a b"})[2].get("error") == "invalid_username", "a bad username")
     check(setup({**good, "password": "short"})[2].get("error") == "invalid_password", "a short password")
     check(setup({**good, "email": "nobody"})[2].get("error") == "invalid_email", "the admin needs an email")

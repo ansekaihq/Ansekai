@@ -146,6 +146,7 @@ PLAN = [
     Step(metrics, metrics.test_metrics, needs="admin"),  # Before the network tests leave members that new games could go to
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
+    Step(network, network.test_scylla_login, needs="admin"),
     Step(network, network.test_releases, needs="admin"),
     Step(network, network.test_rollouts, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),

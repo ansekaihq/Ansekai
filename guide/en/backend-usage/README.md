@@ -18,7 +18,7 @@ It also has one HTTP route, `GET /api/game/usage`, which gives the panel the usa
 Vocabulary: "main" is the central server (billing, mail). A "node" is an extra server. "Home" is the server a game lives on.
 
 - **Called by:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data` (to count use, ask `over_limit`, or ask `fits_plan`); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` and `site/observe.cpp`; `main.cpp` (starts the sharing thread, flushes the meter, adds the route).
-- **Calls:** `db` (PostgreSQL), `scylla` (the replicated database), `cache` (disk bytes), `loops` (`stop_game`, live loop state), `mail` (overage mail), `metrics`, `auth`, `games`.
+- **Calls:** `db` (PostgreSQL), `scylla` (the replicated database), `network` (member keys, gossip), `cache` (disk bytes), `loops` (`stop_game`, live loop state), `mail` (overage mail), `metrics`, `auth`, `games`.
 
 ## File map
 
@@ -30,6 +30,7 @@ Vocabulary: "main" is the central server (billing, mail). A "node" is an extra s
 | `src/usage/cpu.cpp` | one-second CPU windows per game | [cpu.cpp](part-1.md#ansekaibackendsrcusagecpucpp--implementation-of-the-cpu-time-counter) |
 | `src/usage/spend.cpp` | rules parser, `check_limits`, blocked/stopped sets, overage mail | [spend.cpp](part-1.md#ansekaibackendsrcusagespendcpp--rules-parser-standing-and-limit-checker) |
 | `src/usage/accounts.cpp` | ScyllaDB sharing of saves and monthly totals, the `share` thread | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--cloud-save-sharing-between-servers) |
+| `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | signed rows between servers in ScyllaDB: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-and-sharedhpp--signed-rows-between-servers) |
 | `src/usage/usage.cpp` | `Meter`, bill math, `month_spend`, `fits_plan`, the usage route | [usage.cpp](part-1.md#ansekaibackendsrcusageusagecpp--meter-bill-math-and-the-usage-route) |
 
 Other sections of the part: [how it works](part-1.md#how-it-works-from-start-to-finish), [settings and constants](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it). The design of the whole module is in [ARCHITECTURE.md](../../../backend/src/usage/ARCHITECTURE.md).
@@ -37,7 +38,7 @@ Other sections of the part: [how it works](part-1.md#how-it-works-from-start-to-
 ## Key concepts
 
 - **Meter:** in-memory per-game counters, flushed to PostgreSQL.
-- **Month spend:** local rows + unflushed counts + other nodes' totals (ScyllaDB), priced in dollars.
+- **Month spend:** local rows + unflushed counts + the signed totals of other nodes (ScyllaDB), priced in dollars.
 - **Credit / account limit / game limit / hard limit:** the plan pays the credit. Above it, overage is limited per account and per game. The hard limit also stops running loops and rooms.
 - **Blocked set / stopped set:** games over their limit, and games whose loops and rooms were stopped.
 - **Soft cloud-save limit:** servers see each other's numbers only every few seconds, so the limit can be passed a little.

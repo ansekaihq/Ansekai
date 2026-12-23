@@ -8,12 +8,13 @@ The module that counts how much each game uses, prices it in dollars, and enforc
 
 ## Parts
 
-Sources: `backend/src/usage/{cpu,spend,accounts,usage}.cpp`, headers in `backend/include/ansekai/usage/{cpu,spend,usage}.hpp`.
+Sources: `backend/src/usage/{cpu,spend,accounts,shared,usage}.cpp`, headers in `backend/include/ansekai/usage/{cpu,spend,shared,usage}.hpp`.
 
 - `cpu.cpp`: `cpu::Scope`, one-second windows per game.
 - `usage.cpp`: `Meter` (in-memory counters and flush), price math (`costs_of`), `month_spend`, `fits_plan`, route `GET /api/game/usage`.
 - `spend.cpp`: `parse_rules`, `check_limits`, blocked and stopped sets, `over_limit`, `standing_of`, `rules_of`, `region_multiplier`, overage mail (`tell_once`).
 - `accounts.cpp`: ScyllaDB sharing (`tell`, `learn`, `tell_months`), `account_limit`, `saves_fit`, `account_totals`, and the `share` thread loop.
+- `shared.cpp`: the rows servers write for each other, each signed with the member key of its server (`tell`, `heard`, `from_before`).
 
 How they talk: other modules call `meter().add_*` -> `Meter`. `share` calls `check_limits` -> `month_spend` (reads PostgreSQL, `Meter::pending`, `remote_month` from ScyllaDB). `fits_plan` -> `saves_fit` -> `account_limit` (uses `elsewhere` from `learn`).
 
@@ -32,9 +33,10 @@ PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (game, mo
 ```
 share() thread, every 2 s (kSharePeriod)
   ScyllaDB connected and node named?
-    tell()        -> account_usage   (whole bytes, rewrite all every 60 s)
+    tell()        -> signed_usage "saves"   (whole bytes, rewrite all every 60 s)
     learn()       -> elsewhere{others, here, servers, fetched}
-    tell_months() -> monthly_usage, monthly_compute (every 30 s)
+    tell_months() -> signed_usage of the month (every 30 s)
+    unsigned copies in account_usage, monthly_usage, monthly_compute for members from before format 3
   every spend_every s:
     check_limits(db)
        owners with enforced rules -> month_spend -> overage
@@ -52,7 +54,8 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 
 - Memory: `Meter::games_` (guarded by `mutex_`), `blocked` and `stopped` sets in `spend.cpp` (shared mutex), `elsewhere` and `shared_at` (atomic) in `accounts.cpp`, the CPU `windows` map and a `thread_local` `Running` in `cpu.cpp`.
 - PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
-- ScyllaDB: `account_usage`, `monthly_usage`, `monthly_compute`.
+- ScyllaDB: `signed_usage`; `account_usage`, `monthly_usage` and `monthly_compute` for members from before it.
+- Memory of `shared.cpp`: keys of the members (10 s), checked signatures and the latest row of each server (at most 200000 each).
 - Files: none.
 - Memory state is rebuilt after a restart: the blocked set at the next `check_limits`, `elsewhere` at the next `learn`.
 
@@ -79,7 +82,7 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 - `game_usage` needs a signed-in user (`auth::request_user`) and checks the id is a UUID and the game is that user's (`games::find_game`). Else 401 `not_signed_in` or 404 `game_not_found`.
 - Spend rules come from the main through `users.spend_rules`; they are parsed defensively (types checked, `multiplier` at least 1, `hard` at least `account`).
 - Overage mail is sent only by the main and once per account/game/month (`overage_notices`).
-- Data from ScyllaDB (other nodes) is trusted as numbers; it is only added up (unclear: no signature check is visible in this module).
+- Data from ScyllaDB counts only when a member of the network wrote it: each row is signed with the key of its server over the network, the account, the month, the server and the numbers. Nothing below zero counts, an older row in the place of a newer one says nothing, and neither does one more than 5 minutes from the future. The months of a server that is out stay on the bill, what it kept doesn't count anymore. Unsigned rows count only for members whose format is under 3.
 - Sign in and Player Data stay open when a game is over its limit (`players/routes.cpp` skips `auth` and `data`).
 
 ## Performance limits
@@ -94,6 +97,7 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 ## Tests
 
 - `backend/tests/e2e/billing.py` (sets `ANSEKAI_SPEND_CHECK_EVERY`, fills `plugin_usage`, checks the overage limit and the weekly charge).
+- `backend/tests/e2e/network.py` (`test_quotas`: rows of nobody and of a server that was taken out count for nothing, those of a member do).
 - `backend/tests/e2e/security.py` and `backend/tests/e2e/__main__.py` touch it.
 - No unit test file for this module was found (unclear: none outside `tests/e2e`).
 

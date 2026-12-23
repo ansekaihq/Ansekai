@@ -4,6 +4,7 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/shared.hpp"
 #include "ansekai/usage/spend.hpp"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ using ansekai::db::Database;
 using ansekai::scylla::Uuid;
 using ansekai::usage::AccountBytes;
 using Clock = std::chrono::steady_clock;
+namespace shared = ansekai::usage::shared;
 
 /**
  * Constants
@@ -73,7 +75,9 @@ namespace
                 continue;
             }
 
-            if (ansekai::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
+            // Members from before signed rows read the first table until the whole network is updated
+            if (shared::tell(*row[0], shared::kSaves, {{"storage", bytes.storage}, {"files", bytes.files}}) &&
+                ansekai::scylla::query("INSERT INTO account_usage (account, node, storage_bytes, file_bytes, updated_at) VALUES (?, ?, ?, ?, toTimestamp(now()))",
                                        {Uuid{*row[0]}, self, bytes.storage, bytes.files}))
             {
                 written[*row[0]] = bytes;
@@ -109,8 +113,9 @@ namespace
             }
 
             auto rows = ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes FROM account_usage WHERE account IN (" + marks + ")", values);
+            auto heard = shared::heard({accounts.begin() + static_cast<std::ptrdiff_t>(start), accounts.begin() + static_cast<std::ptrdiff_t>(end)}, shared::kSaves);
 
-            if (!rows)
+            if (!rows || !heard)
             {
                 answered = false;
                 continue;
@@ -126,16 +131,31 @@ namespace
                 found[accounts[index]] = {.here = local != here.end() ? local->second : AccountBytes{0, 0}, .servers = 0, .fetched = now};
             }
 
+            for (const auto &[id, nodes] : *heard)
+            {
+                Elsewhere &account = found[id];
+
+                for (const auto &[node, numbers] : nodes)
+                {
+                    account.servers++;
+                    account.others.storage += static_cast<int64_t>(shared::number(numbers, "storage"));
+                    account.others.files += static_cast<int64_t>(shared::number(numbers, "files"));
+                }
+            }
+
             for (const auto &row : *rows)
             {
                 Elsewhere &account = found[*row[0]];
 
-                account.servers++;
-
-                if (*row[1] != self)
+                if (*row[1] == self)
                 {
-                    account.others.storage += std::stoll(row[2].value_or("0"));
-                    account.others.files += std::stoll(row[3].value_or("0"));
+                    account.servers++;
+                }
+                else if (shared::from_before(*row[1]))
+                {
+                    account.servers++;
+                    account.others.storage += static_cast<int64_t>(shared::number(row[2]));
+                    account.others.files += static_cast<int64_t>(shared::number(row[3]));
                 }
             }
 
@@ -167,6 +187,8 @@ namespace
             "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
             "GROUP BY g.owner_id, p.month");
 
+        std::map<std::pair<std::string, std::string>, nlohmann::json> months;
+
         // Loops and plugins in a table of their own
         for (const auto &row : database.query(
                  "WITH parts AS ("
@@ -177,6 +199,7 @@ namespace
                  "WHERE p.month >= (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date "
                  "GROUP BY g.owner_id, p.month"))
         {
+            months[{*row[0], *row[1]}].update({{"ticks", std::stoll(*row[2])}, {"loopCpuMicros", std::stoll(*row[3])}, {"pluginCpuMicros", std::stoll(*row[4])}, {"pluginByteSeconds", std::stoll(*row[5])}});
             ansekai::scylla::query("INSERT INTO monthly_compute (account, month, node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5])});
@@ -184,10 +207,17 @@ namespace
 
         for (const auto &row : rows)
         {
+            months[{*row[0], *row[1]}].update({{"runs", std::stoll(*row[2])}, {"readBytes", std::stoll(*row[3])}, {"writeBytes", std::stoll(*row[4])}, {"downloadBytes", std::stoll(*row[5])},
+                                               {"loopByteSeconds", std::stoll(*row[7])}});
             ansekai::scylla::query("INSERT INTO monthly_usage (account, month, node, runs, read_bytes, write_bytes, download_bytes, upload_bytes, loop_byte_seconds, updated_at) "
                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, toTimestamp(now()))",
                                    {Uuid{*row[0]}, *row[1], self, std::stoll(*row[2]), std::stoll(*row[3]), std::stoll(*row[4]), std::stoll(*row[5]),
                                     std::stoll(*row[6]), std::stoll(*row[7])});
+        }
+
+        for (const auto &[key, numbers] : months)
+        {
+            shared::tell(key.first, key.second, numbers);
         }
     }
 } // namespace
@@ -254,15 +284,22 @@ AccountBytes ansekai::usage::account_totals(Database &database, const std::strin
     {
         std::string self = ansekai::site::settings()->node_name;
         auto rows = ansekai::scylla::query("SELECT node, storage_bytes, file_bytes FROM account_usage WHERE account = ?", {Uuid{user_id}});
+        auto heard = shared::heard({user_id}, shared::kSaves).value_or(std::map<std::string, shared::Heard>{});
 
         others = AccountBytes{0, 0};
 
+        for (const auto &[node, numbers] : heard[user_id])
+        {
+            others->storage += static_cast<int64_t>(shared::number(numbers, "storage"));
+            others->files += static_cast<int64_t>(shared::number(numbers, "files"));
+        }
+
         for (const auto &row : rows.value_or(ansekai::scylla::Rows{}))
         {
-            if (*row[0] != self)
+            if (*row[0] != self && shared::from_before(*row[0]))
             {
-                others->storage += std::stoll(row[1].value_or("0"));
-                others->files += std::stoll(row[2].value_or("0"));
+                others->storage += static_cast<int64_t>(shared::number(row[1]));
+                others->files += static_cast<int64_t>(shared::number(row[2]));
             }
         }
     }

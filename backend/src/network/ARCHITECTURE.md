@@ -27,7 +27,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 
 - **gossip** is the only owner of "who is alive". Everyone else reads `gossip::health()`, a copy. `network.cpp` pushes membership changes in with `admit`, `forget` and `drop`.
 - **homes** is the road for the main to a node: `call_member` signs nothing itself but sends a ticket made by `ticket` or `member_ticket`. It tries `peers::call` first and falls back to libcurl HTTPS. It has a circuit breaker per member.
-- **network** holds membership, certificates and keys in `site_settings`, `network_members` and `network_removed`. It also chooses the transport (`peers::set_transport` through `site::load`).
+- **network** holds membership, certificates and keys in `site_settings`, `network_members`, `network_removed`, `network_forgotten` and `network_invites`. It hands the login of ScyllaDB to the nodes and asks them which databases they reach. It also chooses the transport (`peers::set_transport` through `site::load`).
 - **peers** keeps links: a `TcpLink` client (one reader thread) or a `quic::Client` per member, and the TCP server (`serve_tcp`) and QUIC server (`serve_quic`, whose real server is in `webtransport/server.cpp`). A call is the same bytes as the HTTP request, so the same route code answers it (`run_request` through the router).
 - **protocol** gives `sending()`: the newest format every living member can read, computed from gossip health.
 - **releases / rollouts / updating** are the update chain: the main's `rollouts::run` asks a node (`/api/network/release/take`), the node's `releases::take` writes `take.json`, an outside root program installs, and `updating::refresh` shows the "about to update" state.
@@ -39,18 +39,17 @@ Reading: [gossip](../../../guide/en/backend-network/part-1.md#backendsrcnetworkg
 ### 2.1 A node joins the network
 
 ```
-node: setup_node / start
-  join_through --POST /api/network/join--> any member (seed)
-                                            node: forwards the raw body to the main
-                                            main: join()
-                                              key match (constant time), name, region,
-                                              format overlap, removed? taken? proof?
-                                              certify() -> certificate
-                                              upsert network_members, gossip::admit
-  <---- certificate, gossipKey, ticket public key, memberSecret, members ----
-  checks every field again (certified(), key lengths, own key)
+admin: "Add a server" --POST /api/admin/network/invite--> main admin_invite: hash kept, code shown once
+node: setup_node / start, parse_invite: network, secret, key of the main, address of the main
+  join_main --POST /api/network/join--> main: join()
+                                          code good? then name, region, format overlap, removed? taken?
+                                          certify() -> certificate
+                                          one transaction: use the code up + insert network_members
+                                          gossip::admit, notice to the admin
+  <---- certificate, gossipKey, ticket public key, memberSecret, networkSecret, scylla, members ----
+  checks every field again (the ticket key is the one of the code, certified(), own key)
   store_join: site_settings (setup_done...) + network_members, in one transaction
-  every minute: refresh_key --POST /api/network/key (HMAC proof)--> main key_for_member
+  every minute: refresh_key --POST /api/network/key (HMAC proof + signature)--> main key_for_member
 ```
 
 ### 2.2 Gossip round
@@ -117,9 +116,11 @@ rollouts::step every rollout_check_seconds
 
 | State | Where | Notes |
 |---|---|---|
-| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport` | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load`; the network secret, gossip key, ticket and member private keys and member secret are written locked with `site::secrets::seal` (AES-256-GCM, `site/ARCHITECTURE.md`) and `site::load` opens them |
-| Members, their certificates, member secrets and keys | table `network_members` | the main writes it in `join`, the secret locked with `seal`, and opens it with `secrets::open` before it checks a proof (join name check, `/api/network/key`); nodes copy the members in `store_join` without secrets |
-| Removed names | table `network_removed` | a removed name is never admitted again |
+| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport`, login of ScyllaDB | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load`; the network secret, gossip key, ticket and member private keys, member secret and the password of ScyllaDB are written locked with `site::secrets::seal` (AES-256-GCM, `site/ARCHITECTURE.md`) and `site::load` opens them |
+| Members, their certificates, member secrets and keys | table `network_members` | the main writes it in `join`, the secret locked with `seal`, and opens it with `secrets::open` before it checks a proof (`/api/network/key`); `signs_keys` says that a member signs that question; nodes copy the members in `store_join` without secrets |
+| Removed names | table `network_removed` | a removed name is never admitted again; the key it signed its use with is kept for the bill |
+| Forgotten keys | table `network_forgotten`, in memory for `certified` | the name is free again, a certificate with the old key isn't good anywhere |
+| Join codes | table `network_invites` | only the SHA-256 of the secret, the name it is for, its end, who used it |
 | Home of a game, pending/ready, `home_stopped`, `purged` | table `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
 | Account copy on a node, delivered revision | `users` (node) and `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |
 | Rollouts | tables `rollouts` and `rollout_members` (migration `113_rollouts.sql`) | main only |
@@ -132,7 +133,7 @@ rollouts::step every rollout_check_seconds
 | Releases | files in `releases_path` (`latest.json`, `.sig`, packages) and `release_state_path` | read only by this module |
 | Firewall list | file `members_path`, one IP per line | written by `write_members` for a root program |
 
-Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`.
+Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`.
 
 ## 4. Threads and locks
 
@@ -164,31 +165,32 @@ Locks and rules:
 - **A call fails**: `peers::call` returns empty and the caller uses HTTP; a failed member rests 10 s (`kRestAfterFailure`). `homes::call_member` opens its breaker after 3 failures for 10 s and allows 16 calls in flight; while open it answers 503 `node_down` without a call.
 - **A game could not be created**: it stays `pending`; the 10 s job retries it; after 2 minutes it is deleted and the home is told to drop it. `node_create` uses `ON CONFLICT DO NOTHING`, so a retry after a lost answer is safe.
 - **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again.
-- **A node was offline during key rotation**: it fetches the new keys through `refresh_key` within about a minute; the old gossip key still opens packets for 2 minutes (`kOldKeyFor`).
+- **A node was offline when the keys changed**: it fetches the new keys through `refresh_key` within about a minute; the old gossip key still opens packets for 2 minutes (`kOldKeyFor`).
 - **A rollout fails**: a node that answers 404 (old build) or reports `failed`, `held` or `nothing` fails the rollout; asking stops until the admin retries or skips that node, or the node reaches the release by itself (`unblock`). A newer release replaces the rollout.
 - **The server restarts while updating**: `request.json` is read again on every tick; `status.json` is deleted when the request is gone.
-- **Join with no seed answering**: `502 seed_unreachable`; the server still starts and the setup page can try again.
+- **Join while the main doesn't answer, or something else answers**: `502 main_unreachable`; the code stays good as long as the main made no member with it, the server still starts and the setup page can try again.
 - **Silent failures to know**: `updating::write_file` fails silently; `refresh_key` returns silently when the main is down.
 
 ## 6. Security boundaries
 
 What it trusts:
 
-- The network key (`ansekai-net:...`), compared in constant time, for join and for release download. The gossip key for gossip MACs and as input of TCP peer keys.
-- The **main's ticket public key** as the root of trust for certificates. Nothing a seed says is trusted until it is verified against it (`join_through`, `store_join`).
+- A join code (`ansekai-join:...`) for one join, looked up by its hash. The network key (`ansekai-net:...`), compared in constant time, only for release download. The gossip key for gossip MACs and as input of TCP peer keys.
+- The **main's ticket public key** as the root of trust for certificates. A new server has it from its join code, so from the admin: nothing an answer says is trusted until it is verified against it (`join_main`, `store_join`).
 - Names come only as real domain names (`allowed_address`), because an IP can change hands; `insecure_network` relaxes this for developer machines.
 
 What it checks:
 
 - Gossip: format readable, MAC (current or old key), replay memory, JSON shape, time skew of 60 s, signature with the member key (format 2), certificate for unknown members or changed role/region, a member's own build info only from itself, "down" claims need two accusers in 30 s, an "alive" relayed by someone else needs the member's own stamp.
-- Join and key requests: HMAC proof with the member secret over network, name and time (60 s); a new member key must be signed by the old key; removed names are refused.
+- Join: a code that is unused, less than an hour old and for this name, on the main only; a name that is taken or removed is refused, whatever the code.
+- Key requests: HMAC proof with the member secret over network, name and time (60 s) and a signature with the member key over the same; a new member key must be signed by the old key; removed names are refused. The key of a forgotten member opens nothing.
 - Tickets: signature, expiry, member hash, purpose; a `t2` never opens a `t3` route. Only `/api/storage/file` may take a ticket in its address. Game ids go through `is_uuid`. Member routes answer 404 (not 403) to hide themselves.
 - Peers TCP: signed hello with time window of 60 s, X25519 key exchange, per-direction keys, counters as nonces, frames up to 32 MiB, at most 256 connections without hello, hello within 5 s.
 - Peers QUIC: every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection, checked with the key gossip knows. Before that at most 64 KiB are kept, for 5 s; 32 MiB of calls per connection, 256 connections per address.
 - Release package: network key header, strict name regex `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, no `..`. The module never trusts the release: the installer verifies signatures with its own root key, and the server never installs anything itself.
 - Admin routes: `site::admin_of`, else 404.
 
-What it does not do: it does not protect against someone who holds both the network key and the gossip key for denial of service by noise; and a member with a stolen member secret can ask for keys until removed (`admin_remove` rotates the gossip key and network secret).
+When a server was broken into: `admin_remove` takes it out and `admin_renew` keeps every member; both make a new gossip key and a new network secret, which reach the other nodes at once. The admin hears of every server that joins.
 
 ## 7. Performance limits
 
@@ -209,7 +211,7 @@ What it does not do: it does not protect against someone who holds both the netw
 
 ## 8. How it is tested
 
-There is no unit test file for this module. It is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join, gossip, certificates, removal), `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
+There is no unit test file for this module. It is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join codes, join, gossip, certificates, removal), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
 
 ## 9. How to add or change
 

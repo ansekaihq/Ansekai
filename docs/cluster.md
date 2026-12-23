@@ -21,22 +21,21 @@ A single server is simply a main with no other members, which is how every insta
 
 ## Joining
 
-1. The first server is set up as a **main**. The setup creates the network: an id and a secret **network key**.
-2. The admin side shows the key. It can be rotated, servers that already joined keep working.
-3. A new server is set up as a **node**: in the setup page, or with `.env` for automation:
+1. The first server is set up as a **main**, the setup creates the network.
+2. For every new server the admin makes a **join code** on the Network page: **Add a server**. It lets one server in, once and within an hour, and can be made for one address only. It names the network, the main and the key the main signs with. A code that isn't needed is taken back there.
+3. The new server is set up as a **node**: paste the code into its setup page, or put it into `.env` for automation:
 
 ```
-ANSEKAI_NETWORK_KEY=ansekai-net:<id>:<secret>
-ANSEKAI_NETWORK_SEEDS=example.com,n1.example.com
+ANSEKAI_NETWORK_KEY=ansekai-join:<id>:<secret>:<key of the main>:<address of the main>
 ANSEKAI_NODE_NAME=n3.example.com
 ```
 
-4. The node calls one of the seeds and shows the key. A seed that is a node passes the join on to the main, **only the main admits**. The node makes a key pair of its own first. The main signs a **certificate** for it (its name, role, region, the time and the public half of that pair) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
+4. The node calls the main and shows the code, **only the main admits**. It takes no answer that isn't signed with the key in the code, whoever gives it. The node makes a key pair of its own first. The admin hears of every server that joins. The main signs a **certificate** for it (its name, role, region, the time and the public half of that pair) with the key only it has, gives it a secret to prove who it is later, and answers with the list of members. The node keeps only members whose certificate is right.
 
-Members talk over HTTPS: the join carries the keys of the network. A name or a seed with `http://` is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer.
+Members talk over HTTPS: the join carries the keys of the network. A name or a main with `http://` is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer.
 
 
-A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down. Seeds are only the first door, they don't have to stay alive. A node that was off for so long that every address it knows is gone falls back to the seeds of `.env`.
+A node joins **once in its life**. After a restart it tries the members it remembers, one that answers is enough, and it learns everything that changed while it was down.
 
 **A member is named by its own subdomain for good** (`eu-1.example.com`). A new IP or a new machine only changes where the name points in DNS, nothing of the network notices. An IP, plain HTTP or a name without a dot is refused unless `ANSEKAI_INSECURE_NETWORK=true`, which is only for a machine of a developer. One `*.example.com` certificate covers every node.
 
@@ -56,7 +55,7 @@ How it runs now:
 - Every 30 seconds a member trades the whole list with another one, news that a lost packet dropped comes back this way. A restarted member trades it with every member it remembers.
 - Every packet carries its time and two signatures: the **gossip key** of the network keeps out anyone outside it, and the **key of the member** that sent it tells which member that is, the others check it with the certificate of the sender. A packet from outside, one a member signed for another or an old copy is dropped.
 - Only a member itself signs that it is alive, the others pass its signed word on. No member can keep a dead one alive, and nobody can say a member is down at an incarnation it never had to push it out of reach.
-- The gossip key comes with the join, rotating the key that admits members doesn't touch it.
+- The gossip key comes with the join, it changes whenever the admin takes a member out.
 - The address of a member comes from its packets, DNS is only asked for a member nobody heard from yet.
 - The UDP port of gossip (`ANSEKAI_GOSSIP_PORT`, 4004) must be open between members.
 
@@ -151,6 +150,12 @@ Usage of the whole network lives in **ScyllaDB**, every server is a client of th
 - **Months for the bill** are rows of `(account, month), node` in the same way, written every 30 seconds for this month and the last one, so a server that was away tells its month when it is back.
 - **Logs of plugins and loops** live in ScyllaDB too, one partition for a day of a game, and go away by themselves after 30 days.
 
+Each server signs the rows it writes with its member key, and the others count only rows of members that are signed right: whoever reaches ScyllaDB can write there, but not in the name of a server.
+
+A cluster with a login takes its user and password from the **ScyllaDB login** on the Network page of the main: the main keeps the password locked and hands it to every node, nobody types it on each server. `ANSEKAI_SCYLLA_USER` and `ANSEKAI_SCYLLA_PASSWORD` in `.env` do the same for one server, the page wins. `ANSEKAI_SCYLLA_CA`, the certificate that signed the one of the cluster, turns on TLS; use a CA made for this cluster. Use both when the port of ScyllaDB is open to more than the servers. The user needs the right to make the keyspace and its tables. When a new login isn't taken the servers go on with the one before, and the page says why.
+
+The Network page says for every server whether it reaches **PostgreSQL** and **ScyllaDB** now.
+
 A server without `ANSEKAI_SCYLLA_HOSTS` keeps usage and logs for itself, which is all a single server needs.
 
 The first version had the main ask every node over HTTP and hand out shares of each plan. It is gone: it made the main special and needed care to never hand out too much.
@@ -191,13 +196,14 @@ Match rooms will run close to the players in any region and keep nothing:
 
 ## Security
 
-- Members talk over HTTPS, the network key admits new members and only the main admits them. The key can be rotated from the admin side, the nodes get the new one at once, they ask for releases with it.
+- Members talk over HTTPS. **A new member needs a code the admin made for it**, it works once and for an hour, and only the main admits. The key every member holds only opens the releases, it lets nobody join.
+- **A call between members is for one of them and good once.** Its signature covers the receiver and a number that is never used again, so the one that got it can't send it on to another member.
 - Tickets and certificates are signed with an **Ed25519 key that only the main has**, members get its public half when they join. A member that is taken over can't sign either.
 - **Gossip takes no member without a certificate of the main**, and no new role or region of a member without a new one. Knowing the key of gossip isn't enough to slip a server into the network and have games placed on it.
-- **Every member signs with a key of its own.** Gossip, the calls between members and the hello of their connections are signed with it, the key of gossip only keeps strangers out. A member that is broken into speaks only for itself: it can't sign for another member, open a room, let players into one or close it for a game it isn't the home of, or reach the data of a game unless it runs a room of it or did in the last ten minutes. A name that is taken joins again only with the secret of its member, the network key alone takes nobody's place.
+- **Every member signs with a key of its own.** Gossip, the calls between members and the hello of their connections are signed with it, the key of gossip only keeps strangers out. A member that is broken into speaks only for itself: it can't sign for another member, open a room, let players into one or close it for a game it isn't the home of, or reach the data of a game unless it runs a room of it or did in the last ten minutes. The name of a member is its own, a fresh server gets it only after the admin forgot the old one, whose key opens nothing from then on.
 - **One member can't take another down.** News that a member is suspect or dead counts only when two members said it within 30 seconds, or when this server saw it itself.
 - **Replays don't count.** Packets carry their time and are dropped after 60 seconds, a packet that comes twice is dropped at once.
-- **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip and a new network key at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached.
+- **The admin can take a member out.** Its name is never admitted again, everyone else gets a new key of gossip and a new key for releases at once, and a member that was away asks the main for it with the secret of its join. The member that is out never gets it. Its games stay on it and can't be reached. When somebody was in that server, change the password of ScyllaDB too: it had it.
 - **The admin can forget a member** whose disk is gone. It leaves like a member taken out and the others get new keys, but its name stays free, so a fresh install joins under it again. A name that is taken never joins without the secret of its member otherwise.
 
 ## Versions
@@ -207,6 +213,7 @@ Servers are never updated at the same moment, for a while a network runs two bui
 - Every build reads a range of formats (`kOldest` to `kNewest` in `network/protocol.hpp`) and tells it in gossip together with its version, the network page shows both.
 - A server **sends in the newest format that every member reads**. A gossip packet carries its format in its first byte, signed with the rest, a call between servers in `X-Ansekai-Protocol`.
 - Format 2 is the one of member keys. A member speaks it once its certificate carries its key, the main signs that in within a minute of the update. A member from before still speaks 1 and the others take what it signs with the key of gossip until it is updated, a member that has a key is never taken in format 1. The release after the whole network runs 2 stops reading 1.
+- Format 3 looks the same on the wire. A member that speaks it signs the receiver of its calls and its rows in ScyllaDB, and the others don't take them without that anymore.
 - A packet in a format a build doesn't read is left alone, a call gets `426 protocol_unsupported`. A node that shares no format with the main can't join, it learns why.
 
 A change of a format takes **two releases**:
@@ -223,7 +230,7 @@ ScyllaDB is shared, two builds read and write the same tables. A change there fo
 
 ## Order of work
 
-1. **Roles in the setup.** Main creates the network, a node joins with the key, nodes close the site. *(done)*
+1. **Roles in the setup.** Main creates the network, a node joins with a code, nodes close the site. *(done)*
 2. **Gossip over UDP, health of members, the network page of the admin side.** *(done)*
 3. **Games placed on nodes by region, the main forwards the panel to them, the SDK finds homes.** *(done)*
 4. **Usage and logs in ScyllaDB, every server writes its own row, soft limits.** *(done)*

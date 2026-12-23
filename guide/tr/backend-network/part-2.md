@@ -4,7 +4,7 @@
 
 Ansekai bir oyun arka ucudur (game backend). Bir Ansekai kurulumu bir **sunucudur** (server). Birçok sunucu tek bir **ağ** (network) olarak birlikte çalışabilir. Bir ağın içinde iki rol vardır. **Main**, ağın sahibi olan tek sunucudur: ağı o kurmuştur, imzalama anahtarı onda durur ve "üye kartlarını" imzalayan tek sunucu odur. **Node**, main'in ağına katılmış diğer her sunucudur. Her sunucuya **üye** (member) denir. Her üyenin bir **adı** (`eu-1.example.com` gibi bir alan adı) ve bir **bölgesi** (`Europe` gibi bir etiket) vardır. **Home**, bir oyunun yaşadığı üyedir; **room**, canlı bir oyun oturumudur; **Self packet**, **plugin**, **loop** ve **world** ise Ansekai'nin burada anlatılmayan diğer parçalarıdır. Tsunagi, Ansekai'nin üzerine kurulduğu io_uring ağ motorudur; Kura nesne deposudur (object store) (ikisi de burada konu değil, `peers.cpp` içinde yalnızca Tsunagi'nin olay döngüsü kullanılır).
 
-Bu bölümde üç dosya vardır. `network.cpp` "üyelik" kodudur: yeni bir sunucunun bir ağa nasıl katıldığı, main'in her üye için sertifikayı (imzalı üye kartı) nasıl imzaladığı, anahtarların nasıl döndürüldüğü (rotation), bir üyenin nasıl çıkarıldığı ve `/api/network` ile `/api/admin/network` altındaki yönetici rotaları. `protocol.cpp` çok küçüktür: sunucular farklı sürümlerle çalışırken birbirleriyle konuşmak için kullandıkları "biçim numarasını" (protokol sürümü) tutar. `peers.cpp` üyeler arasındaki hızlı yoldur: her çağrı için yeni bir HTTPS isteği yapmak yerine her üyeye bir TCP bağlantısı (şifreyle mühürlenmiş) ya da bir QUIC bağlantısı açık tutar ve çok sayıda çağrıyı bunun üzerinden gönderir. Bu yol çalışmazsa çağıran taraf düz HTTP'ye geri döner (fallback).
+Bu bölümde üç dosya vardır. `network.cpp` "üyelik" kodudur: yeni bir sunucunun bir ağa nasıl katıldığı, main'in her üye için sertifikayı (imzalı üye kartı) nasıl imzaladığı, anahtarların nasıl yenilendiği, bir üyenin nasıl çıkarıldığı, her sunucunun hangi veritabanlarına ulaştığı ve `/api/network` ile `/api/admin/network` altındaki yönetici rotaları. `protocol.cpp` çok küçüktür: sunucular farklı sürümlerle çalışırken birbirleriyle konuşmak için kullandıkları "biçim numarasını" (protokol sürümü) tutar. `peers.cpp` üyeler arasındaki hızlı yoldur: her çağrı için yeni bir HTTPS isteği yapmak yerine her üyeye bir TCP bağlantısı (şifreyle mühürlenmiş) ya da bir QUIC bağlantısı açık tutar ve çok sayıda çağrıyı bunun üzerinden gönderir. Bu yol çalışmazsa çağıran taraf düz HTTP'ye geri döner (fallback).
 
 İlgili başlık dosyaları `backend/include/ansekai/network/` içindeki `network.hpp`, `peers.hpp` ve `protocol.hpp` dosyalarıdır. Modülün diğer dosyaları (`gossip`, `homes`, `updating`, `releases`, `rollouts`, `quic_client`) başka bölümlerde anlatılır; burada yalnızca bu dosyalar onları kullandığında adları geçer.
 
@@ -13,27 +13,31 @@ Bu bölümde üç dosya vardır. `network.cpp` "üyelik" kodudur: yeni bir sunuc
 Bir ağa katılma, adım adım:
 
 ```
-new server (node)                     any member (seed)                 main
------------------                     -----------------                 ----
-setup_node / start
-  join_through ---POST /api/network/join---> join()
-                                       if I am a node: pass it on ----> join()
-                                                                         checks key, name, proof
-                                                                         certify() signs a card
-                       <---------------- certificate, gossipKey, ticketKey, memberSecret, members
+admin (Network page)                                     main
+--------------------                                     ----
+"Add a server" ---POST /api/admin/network/invite-------> admin_invite(): keeps the hash of a secret, answers the join code once
+
+new server (node)
+-----------------
+setup_node / start: parse_invite() reads the code (network, secret, key of the main, address of the main)
+  join_main ------POST /api/network/join---------------> join()
+                                                           checks code, name, region, format
+                                                           certify() signs a card, the code is used up
+            <--------------------------------------------- certificate, gossipKey, ticketKey, memberSecret, networkSecret, scylla, members
+  the answer has to be signed with the key in the code
   store_join: save everything, set setup_done
   gossip and peers now run
-every minute: refresh_key ---POST /api/network/key---> key_for_member() (proves with memberSecret)
+every minute: refresh_key ---POST /api/network/key-----> key_for_member() (memberSecret and a signature of the member key)
 ```
 
 1. Main, kurulum sayfasıyla oluşturulur. `create()` ağ kimliğini (id), ağ sırrını (secret), gossip anahtarını, main'in bilet imzalama çiftini ve main'in kendi üye çiftini üretir, sonra kendi sertifikasını imzalar.
-2. Yeni bir node **ağ anahtarını** (metin olarak `ansekai-net:<id>:<secret>`), kendi adını ve bir **seed**'i (herhangi bir üyenin adresi) bilir. `setup_node()` (kurulum sayfasından) ya da `start()` (`.env` değerlerinden) `join_through()` çağırır. O da seed'in `/api/network/join` adresine istek gönderir.
-3. Bir node üzerindeki `join()` isteği main'e iletir. Main üzerindeki `join()` anahtarı, adı, bölgeyi, protokol biçimini ve adın daha önce alınıp alınmadığını kontrol eder, bir sertifika imzalar, üye satırını kaydeder ve `gossip::admit` çağırır. Cevap, yeni node'un ihtiyaç duyduğu her şeyi taşır.
-4. Node cevabı çok dikkatli denetler (`join_through`, `store_join`) ve `site_settings` ile `network_members` içine kaydeder.
-5. Bundan sonra her dakika node'un bakım döngüsü (`homes.cpp` içinde) `refresh_key()` (main'den en yeni gossip anahtarını, çıkarılan adları, sertifikayı ve transport'u ister) ile `write_members()` (güvenlik duvarı için üye adreslerini bir dosyaya yazar) çağırır.
+2. Admin yeni bir node için bir **katılım kodu** yapar (metin olarak `ansekai-join:<id>:<secret>:<main'in anahtarı>:<main'in adresi>`); kod bir kez ve bir saat geçerlidir. Node'a bu kod ve kendi adı verilir. `setup_node()` (kurulum sayfasından) ya da `start()` (`.env` değerlerinden) `join_main()` çağırır; o da main'in `/api/network/join` adresine istek gönderir.
+3. Yalnızca main kabul eder. `join()` adı, bölgeyi, protokol biçimini ve adın alınıp alınmadığını kontrol eder, tek bir transaction içinde kodu kullanılmış yapıp üye satırını kaydeder, bir sertifika imzalar, `gossip::admit` çağırır ve admine haber verir. Cevap, yeni node'un ihtiyaç duyduğu her şeyi taşır.
+4. Node cevabı çok dikkatli denetler (`join_main`, `store_join`): yalnızca kodla gelen anahtara güvenir, `site_settings` ile `network_members` içine kaydeder.
+5. Bundan sonra her dakika node'un bakım döngüsü (`homes.cpp` içinde) `refresh_key()` (main'den en yeni gossip anahtarını, çıkarılan ve unutulan üyeleri, ScyllaDB girişini, sertifikayı ve transport'u ister) ile `write_members()` (güvenlik duvarı için üye adreslerini bir dosyaya yazar) çağırır.
 6. Üyeler birbiriyle konuşurken `homes::call_member` (`homes.cpp` içinde) ve `rooms/network.cpp`, `peers::call()` çağırır. O da ağın transport'unu (`http`, `tcp` ya da `quic`) kullanır. TCP'de iki üye imzalı bir hello yapar, ortak bir anahtar üretir ve sonra mühürlenmiş frame'ler gönderir. Bir şey ters giderse `call()` boş döner ve çağıran HTTP kullanır.
 
-Biçim numarası: her sunucu okuyabildiği biçim aralığını yayınlar (`kOldest` ile `kNewest` arası). `protocol::sending()`, yaşayan her üyenin okuyabildiği en yeni biçimdir. Şu anda iki sabit de 2'dir, yani tüm ağ biçim 2 ile konuşur.
+Biçim numarası: her sunucu okuyabildiği biçim aralığını yayınlar (`kOldest` ile `kNewest` arası). `protocol::sending()`, yaşayan her üyenin okuyabildiği en yeni biçimdir. Şu anda bu sürüm 2 ve 3'ü okur; her üye geçince ağ 3 ile konuşur.
 
 ## Dosyalar
 
@@ -47,8 +51,8 @@ Aşağıdaki her şey burada yaşar.
 #### `kOldest` (sabit, değeri 2)
 Bu sürümün hâlâ okuduğu en eski biçim. Biçim 2'de her üye gossip'i, çağrılarını ve bağlantılarının hello'sunu kendi anahtarıyla imzalar. Yalnızca gossip anahtarı artık hiçbir şeyi açmaz. `readable`, `overlaps`, `sending`, `network.cpp` içindeki `protocol_json`, gossip ve `site.cpp` tarafından kullanılır.
 
-#### `kNewest` (sabit, değeri 2)
-Bu sürümün okuduğu ve gönderebildiği en yeni biçim. `overlaps`, `sending` ve `admin_network` tarafından kullanılır.
+#### `kNewest` (sabit, değeri 3)
+Bu sürümün okuduğu ve gönderebildiği en yeni biçim. `overlaps`, `sending` ve `admin_network` tarafından kullanılır. Biçim 3 hatta aynı görünür: imzalı bir çağrı alıcısını söyler ve bir kez geçerlidir (`rooms/network.cpp`), bir üye de ScyllaDB'ye yazdığını imzalar (`usage/shared.cpp`).
 
 #### `kHeader` (sabit, `"X-Ansekai-Protocol"`)
 Bir çağrının biçim numarasını taşıyan HTTP başlığı (header) adı. `network.cpp` içindeki `post_json` ve `homes.cpp` ekler; `site.cpp` okur; `of()` ayrıştırır.
@@ -80,14 +84,19 @@ Aşağıda `network.cpp` altında listelenen fonksiyonları bildirir. Projenin i
 
 ### `backend/src/network/network.cpp` — üyelik, sertifikalar, anahtarlar ve yönetici rotaları
 
-Bu dosya dört iş yapar. (1) Katılma: yeni bir sunucu bir ağa girer. (2) Sertifikalar: main her üye için "bu ad, bu rol, bu bölge, bu açık anahtar" diyen bir kart imzalar. (3) Anahtarın ömrü: gossip anahtarı, ağ sırrı ve çıkarılan adların listesi itilir (push) ve çekilir (pull). (4) Katılma protokolü ve yönetici ağ sayfası için HTTP rotaları.
+Bu dosya beş iş yapar. (1) Katılma: admin bir kod yapar ve yeni bir sunucu ağa onunla girer. (2) Sertifikalar: main her üye için "bu ad, bu rol, bu bölge, bu açık anahtar" diyen bir kart imzalar. (3) Anahtarın ömrü: gossip anahtarı, ağ sırrı, çıkarılan ve unutulan üyeler itilir (push) ve çekilir (pull). (4) Veritabanları: her sunucunun hangilerine ulaştığı ve ScyllaDB girişi. (5) Katılma protokolü ve yönetici ağ sayfası için HTTP rotaları.
 
 Tüm rotalar `RouteMode::Blocking` kullanır; bu, router'ın onları bir worker thread üzerinde çalıştırdığı anlamına gelir, yani veritabanını ve ağı serbestçe kullanabilirler.
 
 Dosyanın başında özel sabitler ve yardımcılardan oluşan anonim bir namespace tanımlanır. Public fonksiyonlar bundan sonra tanımlanır ve ikinci bir anonim namespace (`members_file`, `addresses_of`) ortada yer alır.
 
 #### Sabitler (dosyanın başı)
-- `kKeyPrefix` = `"ansekai-net:"`: bir ağ anahtarının başlangıcı. Anahtar `ansekai-net:<id>:<secret>` biçimindedir.
+- `kKeyPrefix` = `"ansekai-net:"`: bir ağ anahtarının başlangıcı. Anahtar `ansekai-net:<id>:<secret>` biçimindedir. Üyeler bir sürüm isterken onu gösterir, kimseyi ağa almaz.
+- `kInvitePrefix` = `"ansekai-join:"`: bir katılım kodunun başlangıcı.
+- `kInviteBytes` = 32: bir kodun sırrı 32 rastgele bayttır, 64 hex harf.
+- `kInviteLife` = `"1 hour"`: bir kodun ne kadar geçerli olduğu.
+- `kMaxInvites` = 20: aynı anda sunucusunu bekleyebilen kodlar.
+- `kMaxLogin` = 200: ScyllaDB kullanıcısının ya da şifresinin harfleri.
 - `kIdBytes` = 6: id 6 rastgele bayttır, yani 12 hex harf.
 - `kSecretBytes` = 24: sır 24 bayttır, 48 hex harf.
 - `kGossipKeyBytes` = 32: gossip anahtarı 32 bayttır, 64 hex harf.
@@ -103,14 +112,20 @@ Dosyanın başında özel sabitler ve yardımcılardan oluşan anonim bir namesp
 #### `struct Key { id, secret }` (özel)
 Ayrıştırılmış bir ağ anahtarı. `parse_key` döndürür.
 
+#### `forgotten`, `is_forgotten(key)`, `load_forgotten(database)` (özel)
+Adminin unuttuğu üyelerin açık anahtarları, bellekte ve bir mutex altında. `load_forgotten` onları başlangıçta ve her değişiklikten sonra `network_forgotten` tablosundan okur. `certified` her sertifikaya burada bakar; böylece yeniden serbest kalmış bir adın eski kartı hiçbir şeyi açmaz. `usage/shared.cpp` aynı tabloyu böyle bir üyenin imzaladığı aylar için okur.
+
+#### `struct Invite { network, secret, ticket_key, main }` (özel)
+Ayrıştırılmış bir katılım kodu: ağ id'si, bir kez geçerli olan sır, main'in imzaladığı açık anahtar ve main'in adresi. Anahtar, cevap veren sunucudan değil adminden gelir; bu yüzden yeni üyenin bütün güveninin köküdür.
+
 #### `hex(text, size)` (özel)
 `text` tam olarak `size` karakter içeriyorsa ve hepsi `0-9a-f` ise (yalnızca küçük harf) true. Id'leri, sırları ve açık anahtarları denetlemek için kullanılır.
 
 #### `parse_key(text)` (özel)
-`ansekai-net:<12 hex>:<48 hex>` alır ve bir `Key` döndürür; önek, iki nokta ya da hex biçimleri yanlışsa boş döner. Çağıranlar: `join`, `is_network_key`, `start`, `setup_node`.
+`ansekai-net:<12 hex>:<48 hex>` alır ve bir `Key` döndürür; önek, iki nokta ya da hex biçimleri yanlışsa boş döner. Çağıran: `is_network_key`.
 
-#### `key_text(id, secret)` (özel)
-İki parçadan anahtar metnini yeniden kurar. `join_through`, `admin_network` ve `admin_rotate` içinde kullanılır.
+#### `invite_text(invite)` (özel)
+Dört parçadan bir katılım kodunun metnini kurar. `admin_invite` kullanır; kodun tamamı yalnızca orada bulunur.
 
 #### `same(left, right)` (özel)
 Eşit uzunluğu denetledikten sonra iki metni sabit zamanda (`CRYPTO_memcmp`) karşılaştırır. Her sır için `==` yerine bunu kullanın; böylece zamanlama sırrı sızdıramaz.
@@ -122,22 +137,22 @@ Bir JSON nesnesinden metin alanı okur; alan yoksa ya da metin değilse `""` dö
 Bu sürümün `{"software", "oldest", "newest"}` değerlerini döndürür. İki taraf biçimleri karşılaştırabilsin diye katılma isteklerine ve cevaplarına konur.
 
 #### `shares_format(body)` (özel)
-`body["protocol"]` değerini (`oldest`, `newest`) okur. Karşı taraf bir şey söylemezse `1..1` sayılır (numaralardan önceki zaman) ve sınama `readable(1)` olur. Aksi halde `protocol::overlaps` çağırır. `join` ve `join_through` içinde kullanılır.
+`body["protocol"]` değerini (`oldest`, `newest`) okur. Karşı taraf bir şey söylemezse `1..1` sayılır (numaralardan önceki zaman) ve sınama `readable(1)` olur. Aksi halde `protocol::overlaps` çağırır. `join` ve `join_main` içinde kullanılır.
 
 #### `no_shared_format()` (özel)
 HTTP 426 cevabını `{"error":"protocol_unsupported","protocol":{...}}` olarak kurar.
 
 #### `valid_name(name)` (özel)
-Bir ad; boş değilse, en fazla 253 karakterse ve yalnızca harf, rakam ve `.-:/_[]` karakterlerinden oluşuyorsa geçerlidir. Bu, bir alan adına ya da henüz alan adı yokken şema ve port içeren bir adrese (`http://127.0.0.1:8080`) izin verir. Adın güvenli olup olmadığını söylemez; o iş `allowed_address` içindedir.
+Bir sunucunun adresi ve fazlası değil: isteğe bağlı bir `http://` ya da `https://`, bir ana bilgisayar adı ve isteğe bağlı 1-5 haneli bir port. Ana bilgisayar adı bir harf ya da rakamla başlar ve yalnızca harf, rakam, `.` ve `-` içerir; bir IPv6 adresi köşeli parantez içinde durur. Şemadan sonra en fazla 253 karakter. Addan önceki bir kullanıcı ya da porttan sonraki bir yol onu geçersiz yapar, çünkü sunucuların betikleri ondan adres kurar. Adın güvenli olup olmadığını söylemez; o iş `allowed_address` içindedir.
+
+#### `parse_invite(text)` (özel)
+`ansekai-join:<12 hex>:<64 hex>:<64 hex>:<adres>` metnini bir `Invite` olarak okur; bir parçanın biçimi yanlışsa ya da adres `valid_name` değilse boş döner. Çağıranlar: `start`, `setup_node`.
 
 #### `trim_name(name)` (özel)
 Sondaki eğik çizgileri ve boşlukları, sonra baştaki boşlukları ve sekmeleri siler. Tamamen boş bir metin için `""` döner. `clean_region` tarafından da kullanılır.
 
 #### `own_name(config)` (özel)
 Bu sunucu bir ağ kurarken kullandığı ad: `config.node_name`, boşsa `config.public_url`; kırpılır; baştaki `https://` silinir. `create` tarafından kullanılır.
-
-#### `split_seeds(text)` (özel)
-Virgüllü bir listeyi kırpılmış, boş olmayan seed adlarına böler. `start` ve `setup_node` tarafından kullanılır.
 
 #### `members_json(database)` (özel)
 `network_members` tablosunu rol, katılma zamanı, ad sırasıyla okur ve ad, rol, `joinedAt` (UTC ISO metni), `gossipPort`, `region` ve ayrıştırılmış `certificate` içeren bir JSON dizisi döndürür. `join` (cevap) ve `admin_network` içinde kullanılır.
@@ -149,43 +164,68 @@ En fazla 65535 olan işaretsiz bir tamsayıyı `uint16_t` olarak okur, aksi hald
 libcurl'ün yazma geri çağrısı (write callback): alınan baytları bir `std::string` içine ekler.
 
 #### `post_json(url, body)` (özel)
-libcurl ile JSON gönderir ve `{status, body}` döndürür; status `0` hiçbir şeyin cevap vermediği anlamına gelir (curl hatası). `Content-Type`, protokol başlığı (`protocol::sending()`), 10 saniyelik zaman aşımı ve `CURLOPT_NOSIGNAL` (thread'lerde gerekli) ayarlar. Çağıran thread'i bloke eder. TLS ayarlarını kendisi DENETLEMEZ: curl'ün varsayılanlarını kullanır, yani HTTPS normal şekilde denetlenir. Çağıranlar: `join_through`, `join` (iletme), `refresh_key`.
+libcurl ile JSON gönderir ve `{status, body}` döndürür; status `0` hiçbir şeyin cevap vermediği anlamına gelir (curl hatası). `Content-Type`, protokol başlığı (`protocol::sending()`), 10 saniyelik zaman aşımı ve `CURLOPT_NOSIGNAL` (thread'lerde gerekli) ayarlar. Çağıran thread'i bloke eder. TLS ayarlarını kendisi DENETLEMEZ: curl'ün varsayılanlarını kullanır, yani HTTPS normal şekilde denetlenir. Çağıranlar: `join_main`, `refresh_key`.
 
-#### `join_through(seeds, key, name, region, gossip_port, own)` (özel)
-`std::expected<json, Response>` döndürür. Her seed için sırayla katılma isteğini gönderir: anahtar, ad, bölge, gossip portu, protokol aralığı ve bu sunucunun yeni üye açık anahtarı. Cevabı yalnızca bunların HEPSİ doğruysa kabul eder: status 200; cevaptaki `network` anahtar id'sine eşit; bir üye dizisi var; gossip anahtarı 64 hex harf; bilet anahtarı 64 harf; sertifika bu bilet anahtarı tarafından bu ad, `node` rolü ve bu bölge için `certified(...)` ile onaylı; sertifikadaki üye anahtarı kendi açık anahtarımıza eşit; ve üye sırrı 64 harf. Yorum nedenini açıklar: isteği yalnızca ileten bir seed anahtarı düşürüp sırrı sonrası için saklayabilirdi.
-Reddeden cevaplar aramayı hemen durdurur, çünkü her üye aynı şeyi söylerdi: 403 `wrong_key`, 409 `name_taken`, 426 (ya da protokolü örtüşmeyen bir 200) `protocol_unsupported` verir, 400 karşı tarafın `error` değerini aynen iletir. Başka her şey (ağ kapalı, 5xx) `std::cerr`'e bir satır yazar ve sıradaki seed'i dener. Tüm seed'ler başarısız olursa 502 `seed_unreachable` döner. Not: isteğin `time`, `proof` ya da `keySignature` alanı yoktur, bu yüzden bu fonksiyon yalnızca ilk kez katılmalar içindir (alınmış bir adla yeniden katılmak bunlara ihtiyaç duyar, bkz. `join`).
+#### `join_main(invite, name, region, gossip_port, own)` (özel)
+`std::expected<json, Response>` döndürür. Katılma isteğini kodun söylediği main'e gönderir: ağ id'si, kodun sırrı, ad, bölge, gossip portu, protokol aralığı ve bu sunucunun yeni üye açık anahtarı. Cevabı yalnızca bunların HEPSİ doğruysa kabul eder: status 200; cevaptaki `network` kodunkiyle aynı; bir üye dizisi var; gossip anahtarı 64 hex harf; bilet anahtarı koddaki anahtara eşit; sertifika bu anahtarla bu ad, `node` rolü ve bu bölge için `certified(...)`; sertifikadaki üye anahtarı kendi açık anahtarımıza eşit; ve üye sırrı 64 harf. Başka bir anahtarla imzalanmış bir cevap, hangi adresten gelirse gelsin başkasındandır. Biçimi örtüşmeyen iyi bir cevap 426 `protocol_unsupported` verir.
+Main'in bir reddi (400, 403, 409, 426) `error` değeriyle aynen iletilir, örneğin `wrong_join_code` ya da `name_taken`. Başka her şey (ağ kapalı, 5xx, main'den olmayan bir cevap) 502 `main_unreachable` verir. Her biri `std::cerr`'e bir satır yazar.
 
-#### `store_join(database, key, name, region, language, answer, own)` (özel)
-Başarılı bir katılmayı tek bir transaction içinde kaydeder. Tek `site_settings` satırını `WHERE setup_done = false` ile günceller: `setup_done`, rol `node`, dil, ağ id'si ve sırrı, node adı, gossip anahtarı, bölge, bilet açık anahtarı, sertifika, üye sırrı ve üye anahtar çiftini ayarlar. Hiçbir satır güncellenmediyse (kurulum zaten bitmiş) false döner ve transaction yıkıcı (destructor) tarafından geri alınır. Sonra cevaptaki her üyeyi `network_members` içine ekler, ama YALNIZCA ad geçerliyse, rol `main` ya da `node` ise ve üyenin sertifikası main'in bilet anahtarıyla imzalanmışsa. Üye listesi hakkında yalan söyleyen bir seed kimseyi ekleyemez. Commit eder, sonra `site::load` önbellekteki ayarları tazeler. Çağıranlar: `start`, `setup_node`.
+#### `take_scylla(database, answer)` (özel)
+Main'in bir cevabındaki ya da ittiği ScyllaDB girişini `site_settings` içine kaydeder; şifre `site::secrets::seal` ile kilitlenir. `scylla` nesnesi olmayan bir cevap hiçbir şeyi değiştirmez. Çağıranlar: `store_join`, `node_rekey`, `refresh_key`.
 
-#### ileri bildirimler (forward declarations) `proof_of`, `now_seconds` (özel)
-`join` bunları kullandığı için `join`'dan önce bildirilir; aynı namespace içinde daha sonra tanımlanırlar.
+#### `store_join(database, invite, name, region, language, answer, own)` (özel)
+Başarılı bir katılmayı tek bir transaction içinde kaydeder. Tek `site_settings` satırını `WHERE setup_done = false` ile günceller: `setup_done`, rol `node`, dil, ağ id'si ve sırrı, node adı, gossip anahtarı, bölge, bilet açık anahtarı, sertifika, üye sırrı ve üye anahtar çiftini ayarlar. Hiçbir satır güncellenmediyse (kurulum zaten bitmiş) false döner ve transaction yıkıcı (destructor) tarafından geri alınır. Sonra cevaptaki her üyeyi `network_members` içine ekler, ama YALNIZCA ad geçerliyse, rol `main` ya da `node` ise ve üyenin sertifikası main'in bilet anahtarıyla imzalanmışsa. Listenin imzalı olmayan bir satırı kimseyi eklemez. Ağ sırrını ve ScyllaDB girişini de saklar (`take_scylla`). Commit eder, sonra `site::load` önbellekteki ayarları tazeler ve `scylla::login_changed` bu girişle bağlanır. Çağıranlar: `start`, `setup_node`.
+
+#### ileri bildirimler (forward declarations) `push_keys`, `proof_of`, `now_seconds` (özel)
+Tanımlarından yukarıdaki fonksiyonlar kullandığı için önceden bildirilir; aynı namespace içinde daha sonra tanımlanırlar.
+
+#### `scylla_json(settings)` (özel)
+ScyllaDB girişi `{user, password}` olarak; onu alabilecek bir üye için: `join` ve `key_for_member` cevaplarında ve `push_keys` içinde.
 
 #### `member_key_text(text)` (özel)
 Metin 64 harflik hex ise true; bir Ed25519 açık anahtarının biçimi. `certified` tarafından da kullanılır.
 
 #### `join(request, config)` (özel rota işleyicisi, `POST /api/network/join`)
-Yeni bir node'u kabul eder. Adımlar:
+Katılım kodu gösteren yeni bir node'u kabul eder. Adımlar:
 1. Sunucunun bitmiş kurulumu ya da ağı yoksa: 404.
-2. Bu sunucu bir **node** ise `network_members` içinde main'in adını bulur ve ham gövdeyi `post_json` ile main'in `/api/network/join` adresine iletir. Main bilinmiyorsa: 503 `main_unreachable`; cevap yoksa: 503; aksi halde main'in status'u ve gövdesi değiştirilmeden döndürülür. Her üyenin seed olabilmesinin nedeni budur.
-3. Main üzerinde: gövde JSON (`auth::is_json`) ve bir nesne olmalıdır, yoksa 400 `invalid_request`.
-4. Anahtar ayrıştırılmalı ve ağ id'si ile sırrıyla sabit zamanda eşleşmelidir, yoksa 403 `wrong_key`.
+2. Bir **node** üzerinde: 404 `not_the_main`. Kod doğrudan main'e gider, yoldaki bir node onu kendine saklayabilirdi.
+3. Gövde JSON (`auth::is_json`) ve bir nesne olmalıdır, yoksa 400 `invalid_request`.
+4. `invite` bir kodun sırrının biçiminde ve `network` bu ağ olmalıdır, yoksa 403 `wrong_join_code`. Ağ anahtarı burada hiçbir şeyi açmaz. Sonra kod hash'iyle aranır: olmayan, kullanılmış, süresi geçmiş ya da başka bir ad için olan bir kod aynı 403'ü verir. Aşağıdaki cevapları, örneğin hangi adların alındığını, yalnızca iyi bir kodu olan duyar.
 5. Ad geçerli (400 `invalid_name`) ve izinli olmalıdır (`allowed_address`, yoksa 400 `insecure_name`).
 6. Biçim denetimi `shares_format`, yoksa 426.
 7. Bölge: boş ise `Default`, değilse `clean_region`; geçersizse 400 `invalid_region`.
 8. `network_removed` içindeki bir ad 409 `name_removed` verir.
-9. `memberKey` kuralları: anahtar yoksa yalnızca ağ hâlâ biçim 1'i okuyorsa kabul edilir (`readable(1)`, bugün false); anahtar varsa 64 hex harf olmalıdır. Aksi halde 400 `invalid_member_key`.
-10. Ad `network_members` içinde zaten varsa çağıran aynı node olduğunu kanıtlamalıdır: adı main'in kendi adı olmamalı, saklı sır boş olmamalı, `time` şimdiye göre 60 saniye içinde olmalı ve `proof`, `proof_of(stored secret, network id, name, time)` değerine eşit olmalıdır; saklı sır önce `site::secrets::open` ile açılır. Bir üye anahtarı zaten saklıysa yeni anahtar eskisi tarafından imzalanmış olmalıdır: `"member-key\n<network>\n<name>\n<time>\n<new key>"` üzerinde `keySignature`, yoksa 403 `key_signature`. Aksi halde 409 `name_taken`. Bu, yalnızca ağ anahtarına sahip olan birinin bir üyeyi ele geçirmesini engeller.
-11. Bir sertifika imzalar (`certify`, main'in `ticket_private` anahtarıyla), yeni rastgele bir üye sırrı üretir ve bir upsert yapar (`INSERT ... ON CONFLICT (name) DO UPDATE ... WHERE role = 'node'`): status `alive` olur, bölge, sertifika, sır ve anahtar değişir, yeni gossip portu 0 ise eskisi korunur. Satır dönmezse 409. Üye sırrı kilitli saklanır (`site::secrets::seal`).
-12. `gossip::admit(...)` üyeyi gossip'e hemen bildirir.
-13. Cevap: ağ id'si, gossip anahtarı, bilet açık anahtarı, sertifika, üye sırrı, protokol aralığı ve üye listesi.
-Cevap gizli materyaldir; yalnızca çağıran ağ anahtarına sahip olduğunu kanıtladığı için güvenlidir. HTTPS üzerinden gider (bkz. `allowed_address`).
+9. `memberKey` 64 hex harf olmalıdır, yoksa 400 `invalid_member_key`: her üye kendi anahtarıyla imzalar.
+10. `network_members` içinde zaten olan bir ad 409 `name_taken` verir. Bir üyenin adı kendisinindir; temiz olarak geri dönen bir sunucu, admin eskisini unuttuktan sonra alınır.
+11. Bir sertifika imzalar (`certify`, main'in `ticket_private` anahtarıyla) ve yeni rastgele bir üye sırrı üretir.
+12. Tek bir transaction içinde: kod kullanılmış olur (`network_invites` üzerinde, hash'iyle yalnızca kullanılmamış, süresi geçmemiş ve bu ad için olan kodu bulan bir UPDATE; yoksa 403 `wrong_join_code`) ve üye eklenir (başkası daha hızlıysa 409 `name_taken`). Tek kodla gelen iki sunucu burada birbirini bekler; başarısız olan bir katılma kodu geçerli bırakır. Üye sırrı kilitli saklanır (`site::secrets::seal`), `signs_keys` baştan true olur.
+13. `gossip::admit(...)` üyeyi gossip'e hemen bildirir ve admin, adı ve bölgesiyle "A server joined the network" bildirimini alır.
+14. Cevap: ağ id'si, gossip anahtarı, bilet açık anahtarı, sertifika, üye sırrı, ağ sırrı, ScyllaDB girişi, protokol aralığı ve üye listesi.
+Cevap gizli materyaldir; yalnızca bir kod gösteren sunucuya, HTTPS üzerinden gider (bkz. `allowed_address`).
 
 #### `transports_json()` (özel)
 http, tcp ve quic için `peers::counts` değerlerinden `{calls, fellBack, averageUs}` döndürür. `admin_network` tarafından kullanılır.
 
 #### `admin_network(request)` (özel rota işleyicisi, `GET /api/admin/network`)
-Yalnızca yönetici (`site::admin_of`, değilse sayfayı gizlemek için 404 `not_found`). Ağ sayfasının verisini kurar: her üye için status, lastSeen, software, protokol aralığı, peer portu, güncelleme bilgisi (son tarih ve room'lar) ve `signs` (sertifikasında üye anahtarı olup olmadığı). Status gossip sağlığından gelir; bu sunucu kendini `alive` işaretler ve kendi yazılımını, protokol aralığını ve güncelleme durumunu doldurur. Gossip'in duymadığı bir üye `"unknown"` olur. Göndermeden önce her girdiden `gossipPort` ve `certificate` alanlarını çıkarır. En üst seviyede ağ id'si, ağ anahtarı (yönetici kopyalayabilsin diye tam metin), bu sunucunun adı ve bölgesi, gönderilen `format`, `newestFormat`, mevcut `transport` ayarı ve `transports` sayaçları vardır.
+Yalnızca yönetici (`site::admin_of`, değilse sayfayı gizlemek için 404 `not_found`). Ağ sayfasının verisini kurar: her üye için status, lastSeen, software, protokol aralığı, peer portu, güncelleme bilgisi (son tarih ve room'lar) ve `signs` (sertifikasında üye anahtarı olup olmadığı). Status gossip sağlığından gelir; bu sunucu kendini `alive` işaretler ve kendi yazılımını, protokol aralığını ve güncelleme durumunu doldurur. Gossip'in duymadığı bir üye `"unknown"` olur. Göndermeden önce her girdiden `gossipPort` ve `certificate` alanlarını çıkarır. En üst seviyede ağ id'si, `invites` (hâlâ geçerli olan katılım kodları: `id` olarak hash'in ilk 16 harfi, kimin için oldukları ve ne zaman bittikleri; kodun kendisi yalnızca bir kez gösterilir), bu sunucunun adı ve bölgesi, gönderilen `format`, `newestFormat`, mevcut `transport` ayarı ve `transports` sayaçları vardır.
+
+#### `admin_invite(request)` (özel rota işleyicisi, `POST /api/admin/network/invite`)
+Yalnızca yönetici, main üzerinde (409 `not_the_main`). Gövde `{name}`; boşsa kod herhangi bir sunucu içindir. Bir ad geçerli olmalı (400 `invalid_name`), çıkarılmış olmamalı (409 `name_removed`) ve alınmış olmamalıdır (409 `name_taken`). 7 günden önce biten kodlar silinir; `kMaxInvites` kod açıkken 409 `too_many_codes` cevaplar. Rastgele bir sır üretir, `network_invites` içinde ad ve bir saat sonraki bitişle birlikte yalnızca SHA-256'sını saklar ve 201 `{code, name, expiresAt}` cevaplar. Kod bir daha okunamaz.
+
+#### `admin_uninvite(request)` (özel rota işleyicisi, `POST /api/admin/network/uninvite`)
+Yalnızca yönetici. Gövde `{id}`, `invites` içindeki id. Kullanılmamış kodu siler, artık hiçbir şeyi açmaz. Olmayan ya da kullanılmış bir kod için 404 `code_not_found`.
+
+#### `databases_here()` (özel)
+Bu sunucuya şu anda hangi veritabanlarının cevap verdiği: `{postgres, scylla, scyllaProblem}`. PostgreSQL'e `SELECT 1` ile, ScyllaDB'ye `scylla::probe()` ile sorulur; küme ayarlanmamışsa `scylla` null'dur. `scyllaProblem`, kümenin en son söylediğidir (`scylla::problem`).
+
+#### `node_databases(request)` (özel rota işleyicisi, `GET /api/network/databases`)
+Main bir node'a veritabanlarını sorar. `node_rekey` ile aynı bilet kuralı, yoksa 404. `databases_here()` cevaplar.
+
+#### `admin_databases(request)` (özel rota işleyicisi, `GET /api/admin/network/databases`)
+Yalnızca yönetici. Her node'a aynı anda sorar (`homes::call_member` ve 60 saniyelik bir biletle `std::async`) ve kendi veritabanlarına bakar. `{members, scylla}` cevaplar: `members` her adı durumuna eşler; cevap vermeyen ya da bu rotası olmayan bir sürüm çalıştıran node için null'dur ve bir node'dan yalnızca doğru türdeki alanlar alınır. `scylla`, burada bir küme ayarlı olup olmadığını, sayfada yazılan kullanıcıyı ve bir şifre saklanıp saklanmadığını söyler, şifreyi asla söylemez.
+
+#### `admin_scylla(request)` (özel rota işleyicisi, `POST /api/admin/network/scylla`)
+Yalnızca yönetici. Gövde `{user, password}`, her biri en fazla `kMaxLogin` harf; kullanıcısız bir şifre 400 `invalid_login` verir. Boş bir kullanıcı girişi kaldırır, şifresiz bir kullanıcı oradaki şifreyi korur. Girişi şifre kilitli olarak kaydeder, ayarları yeniden yükler, `scylla::login_changed` çağırır ve `push_keys` ile node'lara verir.
 
 #### `admin_transport(request)` (özel rota işleyicisi, `POST /api/admin/network/transport`)
 Yalnızca yönetici. Gövde `{"transport": "http|tcp|quic"}` JSON ve geçerli bir ad olmalıdır, yoksa 400 `invalid_transport`. `site_settings` içine `peer_transport` yazar ve ayarları yeniden yükler (bu da `peers::set_transport` çağırır). Node'lar bunu bir sonraki `refresh_key` çalıştırışlarında öğrenir. Not: bu sunucunun main olup olmadığını denetlemez (belirsiz: bir node'un yöneticisi bunu ayarlayabilir, ama bir sonraki `refresh_key` onu main'in değeriyle ezer).
@@ -193,38 +233,47 @@ Yalnızca yönetici. Gövde `{"transport": "http|tcp|quic"}` JSON ve geçerli bi
 #### `admin_setup(request)` (özel rota işleyicisi, `POST /api/admin/setup`)
 Yalnızca yönetici. Kurulum sayfasının sorduklarını, yönetici hesabı hariç, değiştirir: `language` (`en` ya da `tr`), `public` (bool), `landing` (bool), `region` ve `name`. Tüm denetimler herhangi bir yazmadan önce yapılır (400 `invalid_request`, `invalid_region`, `invalid_name`). Tek bir transaction içinde: ad değiştiyse ve `network_members` içinde başka herhangi bir üye varsa 409 `name_locked` döner (ad yalnızca tek başınayken değiştirilebilir); aksi halde satırı yeniden adlandırır ve bu home'a (ya da `''`) sahip oyunları yeni ada taşır. Sonra `site_settings`'i, üyenin bölgesini ve burada home'lanmış oyunların bölgesini günceller. Commit ve `site::load` sonrasında `certify_members` çağırır, çünkü yeni bir ad ya da bölge yeni bir sertifika ister. `{}` döndürür.
 
+#### `keys_text(network, name, time)` (özel)
+Bir üyenin main'den anahtarları isterken kendi anahtarıyla imzaladığı metin: `"network-keys\n<network>\n<name>\n<time>"`. `key_for_member` ve `refresh_key` tarafından kullanılır.
+
 #### `proof_of(secret, network, name, time)` (özel)
-`"<network>\n<name>\n<time>"` metninin, üye sırrı anahtar olarak kullanılan HMAC-SHA256 değeri, küçük harfli hex olarak. Bir üyenin "ben o üyeyim" demek için gönderdiği "kanıt" budur: sırrı yalnızca main ve üye bilir. `join`, `key_for_member` ve `refresh_key` tarafından kullanılır.
+`"<network>\n<name>\n<time>"` metninin, üye sırrı anahtar olarak kullanılan HMAC-SHA256 değeri, küçük harfli hex olarak. Bir üyenin "ben o üyeyim" demek için gönderdiği "kanıt" budur: sırrı yalnızca main ve üye bilir. `key_for_member` ve `refresh_key` tarafından kullanılır.
 
 #### `now_seconds()` (özel)
 Saniye cinsinden Unix zamanı. (`peers.cpp` içinde kendi kopyası vardır.)
 
+#### `forgotten_keys(database)` (özel)
+Adminin unuttuğu üyelerin `{name, key}` JSON dizisi, en eskisi başta. Anahtarlarla birlikte node'lara gider.
+
 #### `removed_names(database)` (özel)
 `network_removed` içindeki tüm adların JSON dizisi, en eski çıkarılan başta.
 
-#### `take_key(database, gossip_key, network_secret, removed)` (özel)
-Bir node main'den gelen yeni anahtarları tek bir transaction içinde kaydeder: gossip anahtarı (`site::secrets::seal` ile kilitli); ağ sırrı (yalnızca tam olarak 48 harfse, çünkü eski bir main hiç göndermezdi); ve çıkarılan her ad için: `network_removed` içine ekle, `network_members` içinden sil, `gossip::forget`. Sonra commit ve `site::load`. Çağıranlar: `node_rekey` ve `refresh_key`. Node, sürüm (release) istemek için kullandığından ağ sırrını saklar.
+#### `take_out(database, name)` (özel)
+Bir üyeyi `network_members`'tan `network_removed`'a taşır. Sertifikasının açık anahtarı orada saklanır: kullanımını onunla imzalamıştır ve burada olduğu ayların kullanımı faturada kalır (`usage/shared.cpp`). Çağıranlar: `take_key`, `admin_remove`.
+
+#### `take_key(database, gossip_key, network_secret, removed, forgotten)` (özel)
+Bir node main'den gelen yeni anahtarları tek bir transaction içinde kaydeder: gossip anahtarı (`site::secrets::seal` ile kilitli); ağ sırrı (yalnızca tam olarak 48 harfse, çünkü eski bir main hiç göndermezdi); çıkarılan her ad için `take_out` ve `gossip::forget`; ve unutulan her anahtar `network_forgotten` içine girer, o adın üye satırı yalnızca hâlâ bu anahtara sahipse silinir ve gossip'ten düşürülür: ad altındaki yeni bir sunucunun başka bir anahtarı vardır. Sonra commit, `load_forgotten` ve `site::load`. Çağıranlar: `node_rekey` ve `refresh_key`. Node, sürüm (release) istemek için kullandığından ağ sırrını saklar.
 
 #### `node_rekey(request)` (özel rota işleyicisi, `POST /api/network/rekey`)
-Main yeni anahtarları bir node'a iter. Yalnızca bu sunucu bir node ise ve istekte `user == "-"` ve `game == "-"` olan geçerli bir bilet (`homes::read_ticket`) varsa ("üyeden üyeye" bileti) kabul eder. Aksi halde 404. Gövdede 64 harflik bir `gossipKey` ve bir `removed` dizisi gerekir, yoksa 400; `networkSecret` isteğe bağlıdır (eski bir main göndermez; 48 harf değilse `take_key` yok sayar). `take_key` çağırır. `{}` döndürür.
+Main yeni anahtarları bir node'a iter. Yalnızca bu sunucu bir node ise ve istekte `user == "-"` ve `game == "-"` olan geçerli bir bilet (`homes::read_ticket`) varsa ("üyeden üyeye" bileti) kabul eder. Aksi halde 404. Gövdede 64 harflik bir `gossipKey` ve bir `removed` dizisi gerekir, yoksa 400; `networkSecret` isteğe bağlıdır (eski bir main göndermez; 48 harf değilse `take_key` yok sayar), `forgotten` ve `scylla` da öyle. `take_scylla`, `take_key` ve `scylla::login_changed` çağırır. `{}` döndürür.
 
 #### `node_update(request)` (özel rota işleyicisi, `POST /api/network/update`)
 Main bu node'un güncelleme son tarihini kaydırır. `node_rekey` ile aynı bilet kuralı. Gövdede tamsayı `deadline` gerekir. `updating::set_deadline` çağırır; aktif bir güncelleme yoksa 409 `not_updating` döner.
 
 #### `key_for_member(request)` (özel rota işleyicisi, `POST /api/network/key`)
-Bir node main'den anahtarları ister. Yalnızca main (aksi halde 404). Gövde: `name`, `time`, `proof`, isteğe bağlı `memberKey` ve `keySignature`. Adımlar: çıkarılmış bir ad 403 `removed` alır; üye satırı boş olmayan bir sırla var olmalı, zaman 60 saniye içinde olmalı ve kanıt eşleşmelidir (saklı sır `proof_of`'tan önce `site::secrets::open` ile açılır), yoksa 403 `wrong_proof`. Üye, saklı olandan farklı yeni bir `memberKey` gönderirse: zaten bir anahtar saklıysa onunla imzalanmış olmalıdır (aksi halde 403 `key_signature`); sonra main yeni bir sertifika imzalar ve anahtarı ile sertifikayı saklar. (Üye anahtarlarından önceki bir üye bu şekilde yükseltilir.) Cevap: `gossipKey`, `networkSecret`, `removed`, `peerTransport` ve `certificate`. Yeni bir `peerTransport`, node'lara bu cevap yoluyla ulaşır.
+Bir node main'den anahtarları ister. Yalnızca main (aksi halde 404). Gövde: `name`, `time`, `proof`, `signature` (üye anahtarının `keys_text` üzerindeki imzası), isteğe bağlı `memberKey` ve `keySignature`. Adımlar: çıkarılmış bir ad 403 `removed` alır; üye satırı boş olmayan bir sırla var olmalı, zaman 60 saniye içinde olmalı ve kanıt eşleşmelidir (saklı sır `proof_of`'tan önce `site::secrets::open` ile açılır), yoksa 403 `wrong_proof`. Sır tek başına yetmez: bu soruyu bir kez imzalamış bir üye (`network_members` içindeki `signs_keys`, her yeni üyede true) hep imzalamak zorundadır, yoksa 403 `wrong_proof`. Üye, saklı olandan farklı yeni bir `memberKey` gönderirse: zaten bir anahtar saklıysa onunla imzalanmış olmalıdır (aksi halde 403 `key_signature`); sonra main yeni bir sertifika imzalar ve anahtarı ile sertifikayı saklar. (Üye anahtarlarından önceki bir üye bu şekilde yükseltilir.) Cevap: `gossipKey`, `networkSecret`, `removed`, `forgotten`, `scylla`, `peerTransport` ve `certificate`. Yeni bir `peerTransport`, node'lara bu cevap yoluyla ulaşır.
 
 #### `push_keys(database)` (özel)
-Main, her node'u (`role = 'node'`) `/api/network/rekey` adresinden gossip anahtarı, ağ sırrı ve çıkarılan adlarla çağırır; `homes::call_member` ve 60 saniyelik bir üye bileti kullanır. Cevap vermeyen bir node için yalnızca bir log satırı yazılır; anahtarları bir dakika içinde `refresh_key` ile kendisi alır. Her node'u tek tek çağırırken bloke olur.
+Main, her node'u (`role = 'node'`) `/api/network/rekey` adresinden gossip anahtarı, ağ sırrı, çıkarılan ve unutulan üyeler ve ScyllaDB girişiyle çağırır; `homes::call_member` ve 60 saniyelik bir üye bileti kullanır. Cevap vermeyen bir node için yalnızca bir log satırı yazılır; anahtarları bir dakika içinde `refresh_key` ile kendisi alır. Her node'u tek tek çağırırken bloke olur.
 
 #### `admin_update(request)` (özel rota işleyicisi, `POST /api/admin/network/update`)
 Yalnızca yönetici. (Not: üzerindeki iki yorum satırı "The admin takes a member out" ile başlar; bu `admin_remove`'a aittir, yorum yanlış yerdedir.) Gövde: `name` ve tamsayı `deadline`. Ad bu sunucuysa `updating::set_deadline` doğrudan çağrılır (güncelleme yoksa 409 `not_updating`). Ad `network_members` içinde değilse: 404 `member_not_found`. Aksi halde o üyenin `/api/network/update` adresini çağırır: cevap yoksa 502 `member_unreachable`; status 200 ise `{}`; 409 `not_updating` olarak iletilir; başka her status 502 `member_failed` verir.
 
 #### `admin_remove(request)` (özel rota işleyicisi, `POST /api/admin/network/remove`)
-Yalnızca yönetici. Bir üyeyi çıkarır. `name` boş olmamalı ve bu sunucu olmamalıdır (400 `invalid_name`); üye var olmalıdır (404 `member_not_found`). `forget: true` seçeneği adı yeniden serbest bırakır (diski kaybolup temiz olarak dönen bir sunucu için). `forget` ile, üye hâlâ silinmemiş oyunlara sahipse çağrı 409 `member_has_games` ve bir `games` sayısıyla başarısız olur. Tek bir transaction içinde: `forget` olmadan adı `network_removed` içine ekler (böylece bir daha asla kabul edilmez); üyeyi siler; ve HEM `gossip_key` HEM DE `network_secret` değerlerini yeni rastgele olanlarla değiştirir (çıkarılan üye ikisini de biliyordu). Commit sonrası: ayarları yeniden yükler; `forget` için `gossip::drop(name)`, aksi halde `gossip::forget(name)`; `push_keys`. Çıkarılan adı ve kaç oyuna home olduğunu döndürür (`games` sayısı silinmiş oyunları da içerir, çünkü o sorguda `deleted_at` filtresi yoktur).
+Yalnızca yönetici. Bir üyeyi çıkarır. `name` boş olmamalı ve bu sunucu olmamalıdır (400 `invalid_name`); üye var olmalıdır (404 `member_not_found`). `forget: true` seçeneği adı yeniden serbest bırakır (diski kaybolup temiz olarak dönen bir sunucu için). `forget` ile, üye hâlâ silinmemiş oyunlara sahipse çağrı 409 `member_has_games` ve bir `games` sayısıyla başarısız olur. Tek bir transaction içinde: `forget` olmadan `take_out` (ad bir daha asla kabul edilmez); `forget` ile üyenin anahtarı `network_forgotten` içine girer ve satır silinir (ad serbesttir, eski anahtar hiçbir şeyi açmaz); ve HEM `gossip_key` HEM DE `network_secret` değerlerini yeni rastgele olanlarla değiştirir (çıkarılan üye ikisini de biliyordu). Commit sonrası: `load_forgotten` ve ayarları yeniden yükler; `forget` için `gossip::drop(name)`, aksi halde `gossip::forget(name)`; `push_keys`. Çıkarılan adı ve kaç oyuna home olduğunu döndürür (`games` sayısı silinmiş oyunları da içerir, çünkü o sorguda `deleted_at` filtresi yoktur).
 
-#### `admin_rotate(request)` (özel rota işleyicisi, `POST /api/admin/network/rotate`)
-Yalnızca yönetici. Yeni bir ağ sırrı üretir (böylece eski ağ anahtarı yeni üye kabul etmeyi bırakır) ve `push_keys` ile node'lara iter. Mevcut üyeler kalır. Yeni ağ anahtarı metnini döndürür.
+#### `admin_renew(request)` (özel rota işleyicisi, `POST /api/admin/network/renew`)
+Yalnızca yönetici, main üzerinde (409 `not_the_main`). Her üyenin paylaştığı anahtarları yeniler: gossip anahtarı ve sürümlerin istendiği ağ sırrı. Birinin bir sunucuya girmesinden sonrası içindir. `site::load`, sonra `push_keys`; uzakta olan bir node onları kendisi ister. Mevcut üyeler kalır. `{}` döndürür.
 
 #### `url_of(name)` — public
 Ad `://` içeriyorsa olduğu gibi kullanılır, yoksa önüne `https://` konur. Her yerde kullanılır: üyelere çağrılar, yönlendirmeler (redirect), QUIC istemcisi (sertifikanın denetlenip denetlenmeyeceğine karar vermek için).
@@ -248,7 +297,7 @@ Sertifika JSON metnini üretir. İmzalanan metin `ansekai-member\n<name>\n<role>
 Bir sertifika JSON nesnesinin `key` metni ya da `""`. Hiçbir şeyi doğrulamaz; yalnızca `certified` sonrasında kullanın.
 
 #### `certified(certificate, name, role, region, public_key)` — public
-Bir sertifikanın tam olarak bu ad, rol ve bölge için main'in gerçek kartı olduğunu denetler: tüm alanlar eşleşir, `issued` bir tamsayıdır, açık anahtar boş değildir, imza doğrulanır (`auth::verify_signature`). Bir `key` varsa 64 hex harf olmalı ve `keySignature` değeri de doğrulanmalıdır; kimsenin imzalamadığı bir anahtar tüm sertifikayı geçersiz kılar ("anahtarsız bir sertifika" sayılmaz). Çağıranlar: `join_through`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
+Bir sertifikanın tam olarak bu ad, rol ve bölge için main'in gerçek kartı olduğunu denetler: tüm alanlar eşleşir, `issued` bir tamsayıdır, açık anahtar boş değildir, imza doğrulanır (`auth::verify_signature`). Bir `key` varsa 64 hex harf olmalı ve `keySignature` değeri de doğrulanmalıdır; kimsenin imzalamadığı bir anahtar tüm sertifikayı geçersiz kılar ("anahtarsız bir sertifika" sayılmaz); adminin unuttuğu bir üyenin anahtarı da öyle (`is_forgotten`). Çağıranlar: `join_main`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
 
 #### `member_key(name)` — public
 Bu sunucunun bildiği şekliyle üye açık anahtarı. Önce gossip sağlığından (hızlı, veritabanı yok); gossip adı bilmiyorsa (başlamamış ya da bilinmiyor) `network_members` içindeki sertifikadan. Hiçbiri yoksa `""` döner; bu "bu üye hâlâ üye anahtarlarından önceki gibi konuşuyor" anlamına gelir.
@@ -263,26 +312,26 @@ Gossip sağlığı adı içeriyorsa ya da `network_members` içinde varsa true. 
 Main üzerinde: `network_members` içindeki tüm satırlar üzerinde döner; saklı sertifika satırın adı, rolü ve bölgesi için (main'in bilet açık anahtarıyla) geçerli değilse ya da anahtarı satırın `member_key` değerinden farklıysa yenisini imzalar ve kaydeder. Satır bu sunucuysa `site_settings.certificate` değerini de günceller. Sonra `site::load`. `admin_setup` sonrasında ve `start` içinden çağrılır (böylece sertifikalardan önceki bir ağ onları alır).
 
 #### `refresh_key(database)` — public
-Bir node üzerinde (node değilse, üye sırrı yoksa ya da `network_members` içinde main yoksa atlar): ad, zaman, kanıt ve üye açık anahtarını main'in `/api/network/key` adresine gönderir. 403 `removed`, "the main took this server out of the network" yazdırır ve durur. Başka her hata sessizce döner (main kapalı olabilir; sonraki dakika tekrar dene). Başarıda: çıkarılan adları zaten sahip olmadıklarına göre süzer; gossip anahtarı, ağ sırrı ya da çıkarılan liste değiştiyse `take_key` çağırır. Main bu node için `certified` olan ve node'un kendi anahtarını taşıyan yeni bir sertifika gönderdiyse (sertifikanın içindeki bölgeyi kullanarak, çünkü yeniden adlandırılmış bir bölge main tarafından henüz bilinmeyebilir) sertifikayı `site_settings` ve `network_members` içine kaydeder. Son olarak değişen bir `peerTransport` değerini kopyalar. Çağıran: `homes.cpp` içindeki bakım döngüsü.
+Bir node üzerinde (node değilse, üye sırrı yoksa ya da `network_members` içinde main yoksa atlar): ad, zaman, kanıt, üye açık anahtarı ve bu anahtarla `keys_text` üzerindeki imzasını main'in `/api/network/key` adresine gönderir. 403 `removed`, "the main took this server out of the network" yazdırır ve durur. Başka her hata sessizce döner (main kapalı olabilir; sonraki dakika tekrar dene). Başarıda: çıkarılan adları ve unutulan anahtarları zaten sahip olmadıklarına göre süzer; gossip anahtarı, ağ sırrı ya da listelerden biri değiştiyse `take_key` çağırır. ScyllaDB girişi değiştiyse onu kaydeder (`take_scylla`), ayarları yeniden yükler ve `scylla::login_changed` çağırır. Main bu node için `certified` olan ve node'un kendi anahtarını taşıyan yeni bir sertifika gönderdiyse (sertifikanın içindeki bölgeyi kullanarak, çünkü yeniden adlandırılmış bir bölge main tarafından henüz bilinmeyebilir) sertifikayı `site_settings` ve `network_members` içine kaydeder. Son olarak değişen bir `peerTransport` değerini kopyalar. Çağıran: `homes.cpp` içindeki bakım döngüsü.
 
 #### `start(database, config)` — public
-Ayarlar yüklendikten sonra başlangıçta çalışır.
+Ayarlar yüklendikten sonra başlangıçta çalışır. Önce unutulan anahtarları okur (`load_forgotten`).
 - Kurulumu yapılmış ama ağı olmayan bir main (ağlardan önceki zamandan): bir transaction içinde `create` ile bir tane kurar.
 - Bir ağ varsa (herhangi bir rol): eksik şeyleri onarır ve doldurur — boşsa gossip anahtarı; main üzerinde, boşsa bilet imzalama çifti; boşsa üye anahtar çifti; main üzerinde kendi `member_key` satırı; boşsa bölge (`.env`'den ya da `Default`); bu üyenin gossip portu, status `alive` ve bölge; home'u olmayan oyunlara bu sunucu home olur; ve main üzerinde `certify_members`. Döner.
-- Kurulum bitmemişse ve `.env` bir ağ anahtarı içeriyorsa (`config.network_key`): anahtarı ve adı doğrular (hata olursa bir ipucu yazdırır ve döner: "this server waits for its setup"), ad ve her seed için `allowed_address` denetler, `join_through` ile katılır ve başarıda `store_join` yapıp `joined network <id> as <name>` yazdırır. Katılamayan bir sunucu yine de başlar; kurulum sayfası yeniden deneyebilir.
+- Kurulum bitmemişse ve `.env` bir katılım kodu içeriyorsa (`config.network_key`): kodu okur ve adı doğrular (hata olursa bir ipucu yazdırır ve döner: "it waits for its setup"), ad ve main için `allowed_address` denetler, `join_main` ile katılır ve başarıda `store_join` yapıp `joined network <id> as <name>` yazdırır. Katılamayan bir sunucu yine de başlar; kurulum sayfası yeniden deneyebilir.
 Çağıran: `main.cpp`.
 
 #### `create(database, config, region)` — public
 Bir main'in ağını kurar. Kurulum transaction'ı içinde çalışmalıdır. Adı seçer (`own_name`), bölgeyi temizler (boşsa `config.region`, sonra `Default`), iki Ed25519 çifti üretir (bilet çifti, kendi üye çifti) ve `site_settings` tablosunu `WHERE network_id = ''` ile günceller: rastgele id, sır, gossip anahtarı, bölge ve anahtarlar. Kendi sertifikasını `main` rolüyle imzalar, saklar, `network_members` içindeki satırını ekler/günceller ve home'u boş olan oyunları bu sunucuya ve bölgeye taşır. Çağıranlar: `start` (eski main'ler) ve `site.cpp` (yeni bir main'in kurulumu).
 
 #### `setup_node(body, config)` — public
-Kurulum sayfasının "bir ağa katıl" yolu. Anahtarı (400 `invalid_key`), adı (`invalid_name`), seed'leri (`invalid_seed`), güvenli adları (`insecure_name`, `insecure_seed`) ve bölgeyi (`invalid_region`) doğrular; bir üye çifti üretir; `join_through` çağırır (hata cevabını olduğu gibi döndürür); isteğin `language` değeriyle `store_join` yapar; hiçbir şey güncellenmediyse (kurulum zaten bitmiş) 404 döner. Başarıda ağ id'si, ad ve üyelerle 201 döner. Çağıran: `site.cpp`.
+Kurulum sayfasının "bir ağa katıl" yolu. `code` değerini (400 `invalid_code`), adı (`invalid_name`), adın ve main'in güvenli olduğunu (`insecure_name`) ve bölgeyi (`invalid_region`) doğrular; bir üye çifti üretir; `join_main` çağırır (hata cevabını olduğu gibi döndürür); isteğin `language` değeriyle `store_join` yapar; hiçbir şey güncellenmediyse (kurulum zaten bitmiş) 404 döner. Başarıda ağ id'si, ad ve üyelerle 201 döner. Çağıran: `site.cpp`.
 
 #### `is_network_key(text)` — public
-Metin bir anahtar olarak ayrıştırılıyorsa, bu sunucunun bir ağ id'si varsa ve anahtar bu ağın id'si ve sırrıyla sabit zamanda eşleşiyorsa true. `releases.cpp` tarafından sürüm indirmelerini korumak için kullanılır.
+Metin bir anahtar olarak ayrıştırılıyorsa, bu sunucunun bir ağ id'si varsa ve anahtar bu ağın id'si ve sırrıyla sabit zamanda eşleşiyorsa true. `releases.cpp` tarafından sürüm indirmelerini korumak için kullanılır; ağ anahtarının açtığı tek şey budur.
 
 #### `add_routes(router, config)` — public
-On rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/rotate`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
+On beş rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
 
 ### `backend/include/ansekai/network/peers.hpp` — peers.cpp'nin dış yüzü
 
@@ -429,13 +478,16 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `protocol::kOldest` / `kNewest` | 2 / 2 | bu sürümün okuduğu sunucudan sunucuya biçim aralığı |
+| `protocol::kOldest` / `kNewest` | 2 / 3 | bu sürümün okuduğu sunucudan sunucuya biçim aralığı |
 | `protocol::kHeader` | `X-Ansekai-Protocol` | bir çağrının biçimini taşıyan başlık |
 | `kKeyPrefix` | `ansekai-net:` | bir ağ anahtarının başlangıcı |
+| `kInvitePrefix` / `kInviteBytes` | `ansekai-join:` / 32 | bir katılım kodunun başlangıcı / sırrının rastgele baytları |
+| `kInviteLife` / `kMaxInvites` | 1 saat / 20 | bir kodun geçerli olduğu süre / aynı anda açık kodlar |
+| `kMaxLogin` | 200 | ScyllaDB kullanıcısının ya da şifresinin harfleri |
 | `kIdBytes` / `kSecretBytes` / `kGossipKeyBytes` / `kMemberSecretBytes` | 6 / 24 / 32 / 32 | id, sır, gossip anahtarı, üye sırrının rastgele baytları (hex bunun iki katıdır) |
 | `kTicketKeySize` | 64 | bir Ed25519 açık anahtarının hex harfleri |
 | `kMaxRegion` / `kMaxName` | 40 / 253 | en uzun bölge / ad |
-| `kMaxProofAge` | 60 s | bir katılma ya da anahtar kanıtının ne kadar eski olabileceği |
+| `kMaxProofAge` | 60 s | anahtarları isteyen sorunun ne kadar eski olabileceği |
 | `kTimeoutSeconds` | 10 | `post_json` için curl zaman aşımı |
 | `kCertificatePrefix` | `ansekai-member` | imzalı sertifika metninin ilk satırı |
 | `kDefaultRegion` | `Default` | hiçbiri verilmediğinde bölge |
@@ -449,16 +501,17 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 | `kHelloLife` | 5 s | hello son tarihi |
 | `kMaxStrangers` | 256 | hello demeyen bağlantılar |
 | `peers::call` varsayılan çağrı zaman aşımı | 15 s | çağıran vermediğinde |
-| Kullanılan Config alanları | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `network_seeds`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | config modülüne bakın |
-| Kullanılan ayar sütunları | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `language`, `public`, `landing` | `site_settings` içinde | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret` ve `member_private` `network.cpp` içinde `site::secrets::seal` ile yazılır ve `site::load` ile açılır; `network_members` içindeki `secret` de main'de aynı şekilde kilitlenir; site rehberine bak.)
-| Kullanılan tablolar | `network_members`, `network_removed`, `games` | |
+| Kullanılan Config alanları | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | config modülüne bakın |
+| Kullanılan ayar sütunları | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `scylla_user`, `scylla_password`, `language`, `public`, `landing` | `site_settings` içinde | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` ve `scylla_password` `network.cpp` içinde `site::secrets::seal` ile yazılır ve `site::load` ile açılır; `network_members` içindeki `secret` de main'de aynı şekilde kilitlenir; site rehberine bak.)
+| Kullanılan tablolar | `network_members`, `network_removed`, `network_forgotten`, `network_invites`, `games` | |
 
 ## Isıran şeyler (dikkat edilecekler)
 
 - `admin_update` üzerindeki, bir üyenin çıkarılmasını anlatan yorum `admin_remove`'dan kalmadır; güvenmeyin.
 - Sırları karşılaştırmak için asla `==` kullanmayın; `same` (network.cpp) ya da `auth::same_text` (peers.cpp) kullanın.
-- Bir node üzerindeki `join` yalnızca iletir. `join`'a bir denetim eklerseniz, onu main'in çalıştıracağını unutmayın.
-- `join` içindeki `network_members` upsert'i `WHERE role = 'node'` içerir, bu yüzden bir node main'in satırının üzerine asla yazamaz.
+- `join` yalnızca main üzerinde cevap verir, bir node 404 `not_the_main` der.
+- `join` içinde kodu kullanmak ve üyeyi eklemek tek bir transaction'dır. İkisini birlikte tutun: başarısız bir katılma kodu geçerli bırakmalı, tek bir kod asla iki üye yapmamalıdır.
+- Koddaki anahtar, yeni bir üyenin güveninin köküdür. `join_main` bilet anahtarını onunla karşılaştırmadan cevabın hiçbir parçası sayılmaz.
 - `store_join` ve `take_key` bir `Transaction` nesnesi kullanır; `commit()` öncesi dönerseniz geri alınır. `site_settings` değiştikten sonra `site::load(database)` çağrılmalıdır, yoksa önbellekteki ayarlar eski kalır (ve `peers::set_transport` güncellenmez).
 - `read_release`, başka herhangi bir thread `software()` çağırmadan önce çalışmalıdır, çünkü metin kilitli değildir.
 - `sending()` her seferinde tüm gossip sağlık haritasını kopyalar; sıkı bir döngüde çağırmayın.
@@ -467,7 +520,8 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 - Hello'nun anahtar kuralları asimetriktir: anahtarı olan bir üye imzalı hello'yu KULLANMAK ZORUNDADIR; eski hello onun için reddedilir. Bugün `readable(1)` false olduğundan eski hello herkes için reddedilir.
 - `Transport::Http` ile `call()` her zaman boş döner; HTTP kısmı çağıranın içindedir.
 - TCP/QUIC üzerinden bir stream rotası 501 `peer_unsupported` döndürür; çağıranlar HTTP'ye geri dönmelidir.
-- `admin_remove` hem gossip anahtarını hem ağ sırrını döndürür; çevrimdışı bir node yeni anahtarları daha sonra `refresh_key` ile öğrenir ve eski ağ anahtarı hemen çalışmayı bırakır.
+- `admin_remove` ve `admin_renew` hem gossip anahtarını hem ağ sırrını yeniler; çevrimdışı bir node onları daha sonra `refresh_key` ile öğrenir ve sürümler o andan sonra yeni ağ anahtarıyla istenir.
+- `take_scylla` yalnızca satırı yazar. Ardından `site::load` ve `scylla::login_changed` çağırın, yoksa sunucu eski girişle devam eder.
 - `allowed_address`, `insecure_network` true olmadıkça IP adreslerini reddeder; `127.0.0.1` üzerindeki bir test kurulumu `ANSEKAI_INSECURE_NETWORK=true` gerektirir.
 - `write_members` her üye için DNS çözümler; DNS yavaşsa yavaş olabilir. Bir istek yolunda değil, bakım döngüsünde çalışır.
 - `members_json`, `gossip_port` üzerinde `std::stoi` kullanır; sütun tamsayıdır, bu yüzden güvenlidir.
@@ -477,5 +531,5 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 1. **Yeni bir üyeden üyeye rota ekleme** (örneğin `/api/network/ping`): `network.cpp` içindeki anonim namespace'e bir işleyici yazın. Yalnızca üyeler çağırabilsin diye bilet denetimini `node_rekey` içinden kopyalayın (`homes::read_ticket`, `user == "-"`, `game == "-"`). `add_routes` içinde `RouteMode::Blocking` ile kaydedin. Başka bir üyeden `homes::call_member(...)` ile çağırın; bu `peers::call` kullanır ve HTTP'ye kendiliğinden geri döner.
 2. **Yeni bir yönetici eylemi ekleme**: `network.cpp` içinde `if (!site::admin_of(request)) return error_response(404, "not_found");` ile başlayan bir işleyici, sonra `add_routes` içinde `POST /api/admin/network/<action>` kaydı. Anahtarları değiştiriyorsa `site::load(database)` ve `push_keys(database)` ile bitirin.
 3. **Yeni bir transport ekleme**: `peers.hpp` içindeki `Transport` enum'una bir değer ekleyin, `name_of`, `transport_from` ve `transports_json` içindeki döngüyü (network.cpp) genişletin, `peers.cpp` içindeki `counters` dizisini büyütün ve `peers::call` içine bir dal ekleyin. Yönetici sayfasının seçim listesini ve `admin_transport` içindeki doğrulamayı güncelleyin.
-4. **Protokol biçimini değiştirme** (iki sürüm kuralı): birinci sürümde yalnızca `kNewest` değerini yükseltin (bu sürüm yeni biçimi okur, herhangi bir üye daha düşük bir `newest` bildirdiği sürece `sending()` hâlâ eskisini verir). İkinci sürümde, eski biçimi okumayı bırakmak istediğinizde yalnızca `kOldest` değerini yükseltin. Eski kod yollarını `join` ve `take_hello` gibi `protocol::readable(old_number)` ile koruyun. Gossip (`gossip.cpp`) ve `site.cpp` de biçimleri denetler.
+4. **Protokol biçimini değiştirme** (iki sürüm kuralı): birinci sürümde yalnızca `kNewest` değerini yükseltin (bu sürüm yeni biçimi okur, herhangi bir üye daha düşük bir `newest` bildirdiği sürece `sending()` hâlâ eskisini verir). İkinci sürümde, eski biçimi okumayı bırakmak istediğinizde yalnızca `kOldest` değerini yükseltin. Eski kod yollarını `take_hello` gibi `protocol::readable(old_number)` ile koruyun. Gossip (`gossip.cpp`) ve `site.cpp` de biçimleri denetler.
 5. **Sertifikaya alan ekleme**: `certify` ve `certified` fonksiyonlarını birlikte değiştirin, eski imzalı metni değiştirmeden tutun (eski sürümler ilk imzayı doğrular) ve yeni alanı `keySignature` gibi yeni bir ikinci seviye imzayla imzalayın. Sonra eski kartlar yeniden imzalansın diye `certify_members` fonksiyonunu güncelleyin.

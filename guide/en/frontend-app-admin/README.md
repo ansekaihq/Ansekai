@@ -40,6 +40,7 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/admin-payments.tsx` | Paddle on/off, sandbox or production, trials | [part](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-onoff-sandbox-or-production-trials) |
 | `[admin]/admin-prices.tsx` | Paddle price of each plan (`readPrices`) | [part](part-1.md#ansekaifrontendsrcappadminadmin-pricestsx--pick-the-paddle-price-of-each-plan) |
 | `[admin]/admin-rollout.tsx` | Signed release rollout to nodes | [part](part-1.md#ansekaifrontendsrcappadminadmin-rollouttsx--roll-a-signed-release-out-to-the-nodes) |
+| `[admin]/admin-servers.tsx` | Join codes, databases of each server, login of ScyllaDB | [part](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--join-codes-the-databases-of-each-server-and-the-login-of-scylladb) |
 | `[admin]/admin-security.tsx` | Second factor (authenticator app) for admin login | [part](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--second-step-for-the-admin-login-authenticator-app) |
 | `[admin]/second-step-gate.tsx` | The page of an admin without a second step: `AdminSecurity` plus a continue button | [part](part-1.md#ansekaifrontendsrcappadminsecond-step-gatetsx--the-page-an-admin-without-a-second-step-sees) |
 | `[admin]/docs-editor.tsx` | Editor for the public docs pages | [part](part-2.md#ansekaifrontendsrcappadmindocs-editortsx--editor-for-the-pages-of-the-public-docs-site) |

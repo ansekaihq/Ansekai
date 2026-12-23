@@ -375,8 +375,11 @@ What gossip (the message exchange between servers) heard of a member: `name`, `r
 #### `export type TransportCounts`
 `{ calls, fellBack, averageUs }`: what the calls of this server to other members did on each transport since it started.
 
+#### `export type NetworkInvite`
+`{ id, name, expiresAt }`: a join code that is still good. A code itself is only shown once, when it is made.
+
 #### `export type NetworkState`
-`network`, `key`, `name`, `members`, `format` (what the network speaks now), `newestFormat` (what this build could speak if every member read it), `transport`, `transports` (a record of `TransportCounts` per transport).
+`network`, `invites` (a list of `NetworkInvite`), `name`, `members`, `format` (what the network speaks now), `newestFormat` (what this build could speak if every member read it), `transport`, `transports` (a record of `TransportCounts` per transport).
 
 #### `export async function adminNetwork(path, cookie, client)`
 Same as `adminState` but GET `/api/admin/network`, returns `NetworkState` or `null`. Caller: `[admin]/network/page.tsx`.

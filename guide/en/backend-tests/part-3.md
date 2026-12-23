@@ -86,7 +86,7 @@ Turns the fake delay on or off.
 #### `test_remote_latency(admin, path)`
 Proves: a room on a node with a slow link to its home keeps its tick rate, no tick waits for a round trip, a change on the home reaches the node copy by push within a second, and no player step is lost or counted twice.
 Steps:
-1. `start_node(0)`, `forget_member` (removes an older member of that name, returns a join key), `POST /api/setup` with role `node` and region `Europe`; expects 201.
+1. `start_node(0)`, `forget_member` (removes an older member of that name, returns a join code), `POST /api/setup` with role `node` and region `Europe`; expects 201.
 2. New account `latency@example.com`, plan `live`, game "Far Rooms", email/password auth on.
 3. Creates a template `far` (matchSize 2, matchWait 30, playersOpen, `TICK_RATE`) with a Luau script. The script counts per player in its own memory (`counted`), optionally does `WORK` per tick, increments `lat/seen`, reads `lat/outside` (a value the test writes on the home, with its time, to measure the lag), writes `lat/ticks` with ticks, rate, slowest gap, counts, issued, outside_lag; and calls `ansekai.cache.increment("lat:hits", 1)` (a shared counter that waits for the home's answer while the room ticks on). A `message` handler reacts to `stop` (stop counting) and `reset` (reset the measure).
 4. Publishes the template; sets room regions to `Default` and `Europe`.
@@ -342,7 +342,7 @@ Proves: a client's realtime subscription survives the server cutting every socke
 ## Things that bite
 
 - `delay()` needs passwordless `sudo -n tc` and a Linux `lo` interface. If it fails, it fails silently and the latency test measures nothing slow. Always turned off in `finally`; if a run is killed, run `sudo tc qdisc del dev lo root` by hand.
-- The slow network only covers ports 4096 to 4223. The test nodes must listen in that range (the helpers in `harness.py` decide; (unclear: not read here)). Turn the delay on only after the node and the room exist; the comment says turning it on under open connections makes TCP stop for seconds.
+- The slow network only covers ports 4096 to 4223. The proxies before PostgreSQL and ScyllaDB (`DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT`) are in that range and stay quick by filters of their own, and the test waits until the servers talk quickly over the slow way before it opens the room. The test nodes must listen in that range (the helpers in `harness.py` decide; (unclear: not read here)). Turn the delay on only after the node and the room exist; the comment says turning it on under open connections makes TCP stop for seconds.
 - Latency and load tests are `named=True`: they do not run in a default run. The other four latency tests run by default.
 - `Network` uses node indexes 0 and 2 on purpose: node 1 was removed for good in `test_network`.
 - Opening a room right after a node joined may answer `region_unavailable`; the tests retry for 15 s. Do not remove that loop.

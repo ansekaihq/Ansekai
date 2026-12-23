@@ -127,7 +127,7 @@ Important rules (from `docs/cluster.md`):
 1. **Nobody votes.** Every fact has one owner who announces it. A server says "I hold games X and Y". Nobody else speaks for it.
 2. **A game never moves.** Its region and home are for life.
 3. **The panel always opens on the main.** When it needs data of a game on a node, the main forwards the request with a short **service ticket** ("user U on game G of member M, until time T").
-4. **Only the main admits new members.** A new node proves it knows the secret **network key**; the main signs a **certificate** for it.
+4. **Only the main admits new members.** A new node shows a **join code** the admin made for it, good once and for an hour; the main signs a **certificate** for it. The code also carries the key of the main, so the node knows whom to trust.
 5. **If a node dies, nothing moves.** The panel shows "This node has a problem, we are working on it" for its games. They return when the node returns.
 6. **If the main dies**, a **standby main** can take over after the other members act as witnesses (more than half must be unable to reach the main for 30 seconds). It then points the domain's DNS record to itself. (This is the plan in `docs/cluster.md`; read that file for how much of it is built.)
 

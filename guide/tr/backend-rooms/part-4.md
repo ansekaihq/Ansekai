@@ -139,7 +139,7 @@ Sorgu `id` = oyun id'si. Tüm rooms sekmesini tek bir JSON olarak döndürür: `
 
 #### `panel_cheats(request)` — GET `/api/game/rooms/cheats`
 
-Oyunun hile raporlarını döndürür. "cheat" türündeki her log satırı bir JSON mesajı taşır (`Sync` bir kuralın bozulduğunu bildirdiğinde oda kodu tarafından yazılır). Metin türünde `player` alanı olan bir nesne olmayan satırlar atlanır. Her rapora `template` ve `at` eklenir. Oyuncu id'lerini toplar ve yalnızca istekte `Authorization` başlığı yoksa (panelde bir kişi; deploy anahtarı veya program token'ı değil) `players` tablosundan e-postaları arar ve id'den e-postaya (misafirler için null) bir `players` haritası döndürür. Kod yorumundaki sebep: e-posta, bir CI aracının ihtiyaç duymadığı kişisel veridir. Id'ler bir Postgres dizi değişmezine `{id,id}` konur; yalnızca `is_uuid` denetiminden geçen id'ler eklenir, dolayısıyla enjeksiyon olmaz.
+Oyunun hile raporlarını döndürür. "cheat" türündeki her log satırı bir JSON mesajı taşır (`Sync` bir kuralın bozulduğunu bildirdiğinde oda kodu tarafından yazılır). Metin türünde `player` alanı olan bir nesne olmayan satırlar atlanır. Her rapora `template` ve `at` eklenir. Oyuncu id'lerini toplar ve yalnızca paneldeki bir kişi için (`Authorization` başlığı yok ve bir node üzerinde main'in ticket'ında `person` true; deploy anahtarı veya program token'ı değil) `players` tablosundan e-postaları arar ve id'den e-postaya (misafirler için null) bir `players` haritası döndürür. Kod yorumundaki sebep: e-posta, bir CI aracının ihtiyaç duymadığı kişisel veridir. Id'ler bir Postgres dizi değişmezine `{id,id}` konur; yalnızca `is_uuid` denetiminden geçen id'ler eklenir, dolayısıyla enjeksiyon olmaz.
 
 #### `panel_detail(request)` — GET `/api/game/room-template`
 
@@ -586,7 +586,7 @@ Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 2
 - `put_live` deneme çalıştırmasını bir `Draft` içinde tutmalıdır: yüklemede çöken koda karşı korur. Yayın, dünyanın sürüme dondurulduğu yerdir (id, sürüm, hash); sürümü olmayan bir dünya 409 `world_empty` verir.
 - Dünya sürümü silinmiş bir sürüme geri alma 409 `world_gone` verir.
 - Panel rotaları, kullanıcının sahip olmadığı oyunlar için asla 403 değil, her zaman 404 `game_not_found` yanıtlamalıdır; böylece id'ler açığa çıkmaz.
-- `panel_cheats` içindeki e-postalar yalnızca bir kişiye gösterilir (`Authorization` başlığı yok). Bu kuralı koruyun.
+- `panel_cheats` içindeki e-postalar yalnızca bir kişiye gösterilir (`Authorization` başlığı yok, bir node üzerinde de bir kişinin ticket'ı). Bu kuralı koruyun.
 - `Sync::step` içinde bozuk bir hareket o nesne için döngüyü bitirir (`break`) ve kuyruğunu temizler; eski hareketleri zararsız yapan epoch değişimidir. Epoch yönetimini değiştirirseniz, istemcinin düzeltme mantığı da değişmelidir.
 - `Sync::take_back` ve `give` ikisi de epoch'u artırır ve seq'i sıfırlar; istemci authority mesajını izlemelidir.
 - `watch::data_changed` commit'ten sonraya ertelenir; `cache_changed` ve `changed` burada ertelenmez (`changed`, başlık yorumuna göre realtime kodu tarafından transaction'ından sonra çağrılır).

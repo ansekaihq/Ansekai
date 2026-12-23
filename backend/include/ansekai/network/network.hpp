@@ -19,7 +19,7 @@ namespace ansekai::network
     void write_members(db::Database &database);
 
     // Run at start, after the settings are loaded
-    // A main from before networks gets one, a new server with a key in .env joins without the setup page
+    // A main from before networks gets one, a new server with a join code in .env joins without the setup page
     void start(db::Database &database, const core::Config &config);
 
     // Make the network of a main that was just set up, inside the transaction of the setup
@@ -58,10 +58,10 @@ namespace ansekai::network
     // On a node: ask the main for the key of gossip and the names it took out, the secret of this node proves who asks
     void refresh_key(db::Database &database);
 
-    // The setup of a node: join through a seed and keep what it tells, the body is the one of the setup page
+    // The setup of a node: join with a code the admin of the main made and keep what the main tells, the body is the one of the setup page
     http::Response setup_node(const nlohmann::json &body, const core::Config &config);
 
-    // Is it the key of this network, every member knows it and the admin can turn it
+    // Is it the key of this network, every member knows it and shows it when it asks for a release. It lets nobody join
     bool is_network_key(std::string_view text);
 
     // Add the routes of /api/network and of the network page of the admin side, the config must live as long as the router

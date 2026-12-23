@@ -406,7 +406,7 @@ Flood sınırı. `kAuthPaths` içindeki yollar için auth sınırını, aksi hal
 
 `site_settings` tablosunun tek satırını (33 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir) ve `current` değerini mutex altında değiştirir. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
 
-Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
+Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
 
 #### `site::admin_of(request)`
 

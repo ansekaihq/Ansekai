@@ -25,12 +25,13 @@ request / loop tick / plugin run / room tick / file transfer
  PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month)
         |
         |  share() thread, every 2 s:
-        |     tell()        -> ScyllaDB account_usage (bytes per account per node)
-        |     learn()       -> reads account_usage of all nodes into `elsewhere`
-        |     tell_months() -> ScyllaDB monthly_usage, monthly_compute (every 30 s)
+        |     tell()        -> ScyllaDB signed_usage, kind "saves" (bytes per account per node), signed by this server
+        |     learn()       -> reads the signed rows of all nodes into `elsewhere`
+        |     tell_months() -> ScyllaDB signed_usage, kind "2026-12" (every 30 s)
+        |     (account_usage, monthly_usage, monthly_compute: the same unsigned, for members from before format 3)
         |     check_limits() every spend_every seconds
         v
- month_spend() = local rows + meter.pending + other nodes (ScyllaDB)
+ month_spend() = local rows + meter.pending + signed rows of other nodes (ScyllaDB)
         |
         +--> check_limits(): blocked set, stopped set, loops::stop_game, overage mail
         +--> over_limit(game): asked by player routes and plugin/loop routes
@@ -235,13 +236,13 @@ Anonim namespace durumu: `mutex`, `elsewhere` (hesaptan `Elsewhere`'e map), `sha
 `users.storage_bytes` ve `file_bytes` değerlerini okur; disk cache'i bulut kayıtlarının parçası olduğu için `cache::disk_bytes(user_id)` değerini storage'a ekler. Satır yoksa sıfır verir.
 
 #### `tell(Database &, self, written, everything)`
-Burada bir oyunu olan her hesap için (home boş veya bu sunucu) güncel baytları hesaplar. `everything` true değilse, baytları `written` içindekinden değişmeyen hesapları atlar. Aksi hâlde ScyllaDB `account_usage (account, node, storage_bytes, file_bytes, updated_at)` tablosuna bir satır ekler ve yalnızca ekleme başarılı olduysa `written` içine kaydeder (böylece başarısız bir ekleme yeniden denenir). Bu hesapların hepsinin güncel baytlarını (`here`) döndürür. Her seferinde fark değil, tüm sayı yazılır.
+Burada bir oyunu olan her hesap için (home boş veya bu sunucu) güncel baytları hesaplar. `everything` true değilse, baytları `written` içindekinden değişmeyen hesapları atlar. Aksi hâlde `shared::tell` ile imzalı `saves` satırını (`storage`, `files`) söyler ve aynısını, imzalı satırlardan önceki üyelerin okuduğu `account_usage (account, node, storage_bytes, file_bytes, updated_at)` tablosuna ekler; yalnızca ikisi de başarılı olduysa `written` içine kaydeder (böylece başarısız bir ekleme yeniden denenir). Bu hesapların hepsinin güncel baytlarını (`here`) döndürür. Her seferinde fark değil, tüm sayı yazılır.
 
 #### `bool learn(Database &, self, here)`
-Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve `account_usage` tablosunu bir `IN (...)` listesiyle sorgular. Bir sorgu başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve node'u `self` olmayan satırların baytları `others` içine toplanır. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
+Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve imzalı `saves` satırlarını `shared::heard` ile, `account_usage` tablosunu bir `IN (...)` listesiyle sorar. Biri başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve diğer üyelerin imzalı baytları `others` içine toplanır. İmzasız bir satır yalnızca imzalı satırlardan önceki bir üye için sayılır (`shared::from_before`), kendi satırı ise yalnızca bir sunucu olarak. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
 
 #### `void tell_months(Database &, self)`
-Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Bu tablolar diğer sunuculardaki `remote_month` fonksiyonunu besler.
+Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote_month` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Planı arar (sonucu kontrol etmeden dereference eder, bu yüzden plan id'si geçerli olmalıdır). Hesap hakkında hiçbir şey duyulmamışsa planın `storage_bytes` değerini döndürür (yumuşak). Sayılar tazeyse (15 s'den az) `max(plan - others.total(), 0)` döndürür. Eskiyse (diğerlerinden kopmuşsa) burada saklananı artı kalanın eşit bir payını döndürür: `here + left / servers`. `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp` tarafından kullanılır.
@@ -250,7 +251,7 @@ Planı arar (sonucu kontrol etmeden dereference eder, bu yüzden plan id'si geç
 `over = saves + cache disk bytes - limit`. `over <= 0` ise veya `saves <= limit` ve `cache::make_room(user_id, over)` yeterince yer açabiliyorsa sığar. Yani kayıtlar cache'i dışarı itebilir ama cache kayıtları itemez. `fits_plan` ve `storage/storage.cpp` tarafından kullanılır.
 
 #### `AccountBytes account_totals(Database &, user_id)`
-Yerel baytlar artı diğer sunucuların baytları. Bu sunucu hesabı takip etmiyorsa (cache girdisi yok) ve ScyllaDB bağlıysa, ScyllaDB'ye hemen sorar. `games/games.cpp`, `data/leases.cpp` ve usage route'u tarafından kullanılır.
+Yerel baytlar artı diğer sunucuların baytları. Bu sunucu hesabı takip etmiyorsa (cache girdisi yok) ve ScyllaDB bağlıysa, ScyllaDB'ye `learn` gibi hemen sorar. `games/games.cpp`, `data/leases.cpp` ve usage route'u tarafından kullanılır.
 
 #### `int64_t last_shared()`
 `shared_at` değerini döndürür. `site/observe.cpp` içinde kullanılır (`lastShared` olarak).
@@ -261,6 +262,34 @@ Döngü. Her tur (durdurmada uyanan bir condition variable beklemesiyle her 2 s)
 2. Herhangi bir exception yazdırılır ve döngü devam eder.
 3. Her `spend_every` saniyede `check_limits` çağır (bu, bir ağın dışındaki sunucuda da, yalnızca kendi saydığını kullanarak çalışır). Exception'lar yazdırılır.
 `main.cpp` içinde `config.spend_check_seconds` ile bir `std::jthread` olarak başlatılır. `db::thread_connection()` kullanır, yani bu iş parçacığı için bir veritabanı bağlantısı.
+
+### `Ansekai/backend/src/usage/shared.cpp` ve `shared.hpp` — sunucular arası imzalı satırlar
+
+Namespace `ansekai::usage::shared`. Her sunucu kendi satırlarını ScyllaDB'deki `signed_usage` tablosuna (`cql/004_signed.cql`) yazar ve üye anahtarıyla imzalar. Fatura ve limitler başka sunucuların yazdığına dayanır, bu yüzden her satır onu kimin yazdığını kanıtlar: bir üyenin olmayan ya da onun imzalamadığı bir satır hiçbir şey söylemez.
+
+#### Sabitler
+`kSaves` = `"saves"` (bir hesabın sakladığının türü; diğer her tür `2026-12` gibi bir aydır), `kKeysFor` 10 s, `kAccountsPerQuery` 100, `kMaxChecked` ve `kMaxNewest` 200000, `kSignedFormat` 3, `kClockAhead` 5 dakika.
+
+#### `struct Members` ve `members()`
+Kimin bir şey söyleyebileceği: her üyenin `network_members` içindeki sertifikasından gelen açık anahtarı `keys` içindedir. `gone`, adminin çıkardığı (`network_removed.member_key`) ya da unuttuğu (`network_forgotten`) üyelerin anahtarlarını ada göre tutar, bir adın birden fazlası olmuş olabilir: her biri, üyesinin çıktığı aya kadarki aylar için sayılır (`Gone::month`), böylece orada kullanılan faturada kalır ve sonrasına bir şey eklenmez; `saves` için asla, çünkü çıkmış bir sunucunun sakladığına kimse ulaşamaz. `before`, gossip'teki en yeni biçimi 3'ün altında olan üyeleri tutar. 10 saniye sonra yeniden okunur.
+
+#### `signed_text(network, account, kind, node, body)`
+Bir satırın imzalandığı metin: `usage`, ağ, hesap, tür, sunucu ve gövde. Böylece bir satır başka bir hesaba, aya ya da sunucuya taşınamaz.
+
+#### `read_row(...)`
+Bir satırın sayıları; sunucusu bilinmiyorsa, imza anahtarlarından hiçbirine uymuyorsa, gövde `at` içeren bir JSON nesnesi değilse ya da `at` 5 dakikadan fazla ilerideyse (`kClockAhead`) hiçbir şey: yanlış bir saatten gelen bir satır sonraki her satırı gizlerdi. Denetlenen imzalar hatırlanır (`checked`, bir SHA-256 ile), aynı satırlar birkaç saniyede bir gelir. `newest`, bir hesap ve tür için her sunucunun en son satırını tutar: yerine geri konan daha eski bir satır, yenisinin sayılarını verir.
+
+#### `bool tell(account, kind, numbers)`
+Zamanı ms olarak `at` adıyla ekler, gövdeyi üye anahtarıyla imzalar ve satırı yazar. Her seferinde bütün sayılar. Adı ya da üye anahtarı olmayan bir sunucuda yazmadan true; ScyllaDB cevap vermediyse false. Çağıranlar: `accounts.cpp` içindeki `tell` ve `tell_months`.
+
+#### `heard(accounts, kind)` -> `optional<map<account, map<server, numbers>>>`
+Diğer sunucuların bu hesaplar hakkında söyledikleri, sorgu başına yüz hesap. Bu sunucunun kendi satırları atlanır. ScyllaDB cevap vermediyse hiçbir şey. Çağıranlar: `learn`, `account_totals`, `remote_month`.
+
+#### `bool from_before(member)`
+Bu üye imzalı satırlardan önceki bir sürüm mü çalıştırıyor. İmzasız tablolardaki satırları yalnızca o zaman sayılır.
+
+#### `number(numbers, name)` ve `number(column)`
+İmzalı bir satırın ya da bir metin sütununun bir sayısı. Sıfırın altında hiçbir şey yoktur, sayı olmayan 0'dır.
 
 ### `Ansekai/backend/src/usage/usage.cpp` — meter, fatura hesabı ve usage route'u
 
@@ -292,7 +321,7 @@ SQL metin parçaları. `ANSEKAI_MONTH_COLUMNS` dokuz `COALESCE` sütununu sıral
 Hesabın bu sunucudaki her oyunu için (silinmiş olanlar da, çünkü kullanımları faturada kalır) pending ile birlikte `month_from` değerlerini toplar ve her oyunun `loops::live` belleğini, tick'lerini ve mikrosaniyelerini `running` içine ekler.
 
 #### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
-Diğer node'ların bildirdiğini ScyllaDB'ye sorar (`monthly_usage` ve `monthly_compute`). Node'un adı yoksa veya ScyllaDB bağlı değilse boş döner. Bu node'un satırları atlanır. `extra` verilmişse ve satırın node'u `paid` içindeyse, kullanımı onun yerine `extra`'ya gider.
+Diğer node'ların bildirdiğini ScyllaDB'ye sorar: ayın imzalı satırları (`shared::heard`), `monthly_usage` ve `monthly_compute` ise yalnızca imzalı satırlardan önceki üyeler için (`shared::from_before`). Node'un adı yoksa veya ScyllaDB bağlı değilse boş döner. Bu node'un satırları atlanır. `extra` verilmişse ve satırın node'u `paid` içindeyse, kullanımı onun yerine `extra`'ya gider.
 
 #### `bool is_uuid(std::string_view)`
 8, 13, 18, 23. konumlarda tire ve diğer yerlerde onaltılık basamak olan 36 karakter için true.
@@ -369,11 +398,15 @@ Yazma büyümüyorsa true döndürür. Aksi hâlde sahibin `storage_bytes + file
 | `kRewritePeriod` | 60 s | Her hesap satırını yeniden yaz |
 | `kMonthPeriod` | 30 s | Aylık toplamları ScyllaDB'ye bildir |
 | `kAccountsPerQuery` | 100 | ScyllaDB okuması başına hesap |
+| `kKeysFor` | 10 s | Üyelerin anahtarları bundan sonra yeniden okunur |
+| `kMaxChecked`, `kMaxNewest` | 200000 | Bellekteki denetlenmiş imzalar ve en son satırlar, dolunca temizlenir |
+| `kSignedFormat` | 3 | Bu biçimdeki üyeler satırlarını imzalar |
+| `kClockAhead` | 5 dk | İmzalı bir satırın saatten ne kadar ileride olabileceği |
 | `kWindow` (cpu) | 1 s | CPU yüzdesi penceresi |
 | `spend_every` | `config.spend_check_seconds` | `check_limits`'in ne sıklıkla çalıştığı. `core/config.cpp` içinde `ANSEKAI_SPEND_CHECK_EVERY` ortam değişkeninden ayarlanır, varsayılan 30, en az 1 |
 | `region_multiplier` | 2.0, 2'den sonra her bölge için +0.1, en fazla 3.0 | Ücretli bölgelerin maliyet çarpanı |
 
-Kullanılan ScyllaDB tabloları: `account_usage`, `monthly_usage`, `monthly_compute`. PostgreSQL tabloları: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`.
+Kullanılan ScyllaDB tabloları: `signed_usage` ve ondan önceki üyeler için `account_usage`, `monthly_usage`, `monthly_compute`. PostgreSQL tabloları: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
 
 ## Dikkat edilmesi gerekenler
 

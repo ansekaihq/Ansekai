@@ -30,7 +30,7 @@ welcome > language > role(+region, code) > admin > access > [verify] > done
 Node:
 ```
 welcome > language > role(+region, code) > node > done
-                                       | join(): POST /api/setup {token, role:"node", key, seed, name, language, region}
+                                       | join(): POST /api/setup {token, role:"node", code, name, language, region}
                                        v  -> members (shown on done)
 ```
 If `finish` gets no `code.ticket`, the wizard skips `verify` and goes to `done`.

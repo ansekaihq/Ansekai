@@ -18,7 +18,7 @@ Bir de HTTP route'u var: `GET /api/game/usage`. Panele bir oyunun kullanımını
 Sözlük: "main" merkez sunucudur (fatura, mail). "node" ek sunucudur. "home" oyunun yaşadığı sunucudur.
 
 - **Çağıranlar:** `players`, `plugins`, `loops`, `rooms`, `storage`, `realtime`, `cache`, `content`, `data` (kullanımı saymak, `over_limit` sormak veya `fits_plan` sormak için); `billing` (`month_spend`, `standing_of`, `rules_of`, `region_multiplier`); `games` ve `site/observe.cpp`; `main.cpp` (paylaşım thread'ini başlatır, meter'ı flush eder, route'u ekler).
-- **Çağırdıkları:** `db` (PostgreSQL), `scylla` (replike veritabanı), `cache` (disk baytları), `loops` (`stop_game`, canlı loop durumu), `mail` (aşım maili), `metrics`, `auth`, `games`.
+- **Çağırdıkları:** `db` (PostgreSQL), `scylla` (replike veritabanı), `network` (üye anahtarları, gossip), `cache` (disk baytları), `loops` (`stop_game`, canlı loop durumu), `mail` (aşım maili), `metrics`, `auth`, `games`.
 
 ## Dosya haritası
 
@@ -30,6 +30,7 @@ Sözlük: "main" merkez sunucudur (fatura, mail). "node" ek sunucudur. "home" oy
 | `src/usage/cpu.cpp` | oyun başına bir saniyelik CPU pencereleri | [cpu.cpp](part-1.md#ansekaibackendsrcusagecpucpp--cpu-süresi-sayacının-gerçeklemesi) |
 | `src/usage/spend.cpp` | kural parser'ı, `check_limits`, blocked/stopped kümeleri, aşım maili | [spend.cpp](part-1.md#ansekaibackendsrcusagespendcpp--kural-parserı-durum-ve-limit-denetleyicisi) |
 | `src/usage/accounts.cpp` | kayıt ve aylık toplamların ScyllaDB ile paylaşımı, `share` thread'i | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--sunucular-arası-bulut-kayıt-paylaşımı) |
+| `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | ScyllaDB'de sunucular arası imzalı satırlar: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-ve-sharedhpp--sunucular-arası-imzalı-satırlar) |
 | `src/usage/usage.cpp` | `Meter`, fatura hesabı, `month_spend`, `fits_plan`, usage route'u | [usage.cpp](part-1.md#ansekaibackendsrcusageusagecpp--meter-fatura-hesabı-ve-usage-routeu) |
 
 Bölümün diğer kısımları: [nasıl çalışır](part-1.md#baştan-sona-nasıl-çalışır), [ayarlar ve sabitler](part-1.md#ayarlar-sabitler-ve-limitler), [dikkat edilecekler](part-1.md#dikkat-edilmesi-gerekenler), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir). Modülün genel tasarımı [ARCHITECTURE.tr.md](../../../backend/src/usage/ARCHITECTURE.tr.md) dosyasında.
@@ -37,7 +38,7 @@ Bölümün diğer kısımları: [nasıl çalışır](part-1.md#baştan-sona-nas�
 ## Ana kavramlar
 
 - **Meter:** oyun başına bellekte sayaçlar, PostgreSQL'e flush edilir.
-- **Month spend:** yerel satırlar + henüz yazılmamış sayaçlar + diğer node'ların toplamları (ScyllaDB), dolarla fiyatlanmış.
+- **Month spend:** yerel satırlar + henüz yazılmamış sayaçlar + diğer node'ların imzalı toplamları (ScyllaDB), dolarla fiyatlanmış.
 - **Credit / hesap limiti / oyun limiti / hard limit:** plan credit'i öder. Üstü aşımdır, hesap ve oyun başına sınırlanır. Hard limit çalışan loop ve room'ları da durdurur.
 - **Blocked / stopped kümesi:** limiti aşan oyunlar ve loop/room'ları durdurulan oyunlar.
 - **Yumuşak bulut kayıt limiti:** sunucular birbirinin sayısını birkaç saniyede bir görür, bu yüzden limit biraz aşılabilir.

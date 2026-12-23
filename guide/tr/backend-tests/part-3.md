@@ -86,7 +86,7 @@ Sahte gecikmeyi açar veya kapatır.
 #### `test_remote_latency(admin, path)`
 Neyi kanıtlar: home'a yavaş bir bağlantısı olan bir node üzerindeki oda tick hızını korur, hiçbir tick bir gidiş-dönüşü beklemez, home'daki bir değişiklik node kopyasına bir saniye içinde push ile ulaşır ve hiçbir oyuncu adımı kaybolmaz ya da iki kez sayılmaz.
 Adımlar:
-1. `start_node(0)`, `forget_member` (o isimdeki eski bir üyeyi siler, bir katılma anahtarı (join key) döndürür), rolü `node` ve bölgesi `Europe` olan `POST /api/setup`; 201 bekler.
+1. `start_node(0)`, `forget_member` (o isimdeki eski bir üyeyi siler, bir katılım kodu (join code) döndürür), rolü `node` ve bölgesi `Europe` olan `POST /api/setup`; 201 bekler.
 2. Yeni hesap `latency@example.com`, plan `live`, oyun "Far Rooms", e-posta/parola doğrulaması açık.
 3. Bir Luau betiğiyle `far` şablonunu oluşturur (matchSize 2, matchWait 30, playersOpen, `TICK_RATE`). Betik her oyuncuyu kendi belleğinde sayar (`counted`), isteğe bağlı olarak tick başına `WORK` yapar, `lat/seen` değerini artırır, `lat/outside` değerini okur (gecikmeyi ölçmek için testin home'a zamanıyla birlikte yazdığı bir değer), `lat/ticks` alanına tick'leri, hızı, en yavaş boşluğu, sayıları, issued ve outside_lag değerlerini yazar; ve `ansekai.cache.increment("lat:hits", 1)` çağırır (oda tick atmaya devam ederken home'un cevabını bekleyen paylaşılan bir sayaç). Bir `message` işleyicisi `stop` (saymayı durdur) ve `reset` (ölçümü sıfırla) mesajlarına tepki verir.
 4. Şablonu yayımlar; oda bölgelerini `Default` ve `Europe` olarak ayarlar.
@@ -342,7 +342,7 @@ Neyi kanıtlar: bir istemcinin gerçek zamanlı aboneliği, sunucunun oyunun her
 ## Dikkat edilecek tuzaklar
 
 - `delay()` için parolasız `sudo -n tc` ve bir Linux `lo` arayüzü gerekir. Başarısız olursa sessizce başarısız olur ve gecikme testi hiç yavaşlık ölçmez. `finally` içinde her zaman kapatılır; bir çalıştırma öldürülürse `sudo tc qdisc del dev lo root` komutunu elle çalıştır.
-- Yavaş ağ yalnızca 4096 ile 4223 arası portları kapsar. Test node'ları bu aralıkta dinlemelidir (bunu `harness.py` içindeki yardımcılar belirler; (belirsiz: burada okunmadı)). Gecikmeyi yalnızca node ve oda var olduktan sonra aç; yorum, açık bağlantılar varken açmanın TCP'yi saniyelerce durdurduğunu söyler.
+- Yavaş ağ yalnızca 4096 ile 4223 arası portları kapsar. PostgreSQL ve ScyllaDB önündeki vekiller (`DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT`) bu aralıktadır ve kendi filtreleriyle hızlı kalır; test, odayı açmadan önce sunucuların yavaş yolda çabuk konuşmasını bekler. Test node'ları bu aralıkta dinlemelidir (bunu `harness.py` içindeki yardımcılar belirler; (belirsiz: burada okunmadı)). Gecikmeyi yalnızca node ve oda var olduktan sonra aç; yorum, açık bağlantılar varken açmanın TCP'yi saniyelerce durdurduğunu söyler.
 - Gecikme ve yük testleri `named=True`'dur: varsayılan bir çalıştırmada çalışmazlar. Diğer dört gecikme testi varsayılan olarak çalışır.
 - `Network` bilerek 0 ve 2 node indekslerini kullanır: node 1, `test_network` içinde kalıcı olarak silindi.
 - Bir node katıldıktan hemen sonra oda açmak `region_unavailable` cevabı verebilir; testler 15 sn yeniden dener. Bu döngüyü kaldırma.

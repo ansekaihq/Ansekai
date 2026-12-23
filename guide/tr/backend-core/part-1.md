@@ -90,14 +90,13 @@ Dosyalar ve önbellek
 - `cache_memory`: bu sunucudaki tüm oyunların önbelleklerinin paylaştığı bellek miktarı (bayt).
 
 Sunucu ağı
-- `network_key`: yeni bir sunucu, kurulum sayfasını beklemek yerine başlangıçta bu anahtarla bu ağa katılır.
-- `network_seeds`: katılma isteği için sorulacak üyeler, virgülle ayrılmış.
+- `network_key`: bir katılım kodu. Yeni bir sunucu, kurulum sayfasını beklemek yerine ilk başlangıcında onunla katılır.
 - `node_name`: diğerlerinin bu sunucuya nasıl ulaştığı. Boşsa genel URL'nin host'u.
 - `gossip_address`, `gossip_port`: üyeler birbirini burada UDP ile izler (gossip = üyelerin birbirine kimin hayatta olduğunu söylemesi). Adres boşsa link adresi kullanılır.
 - `peer_port`: üyeler bu sunucuyu burada TCP ve QUIC ile çağırır. 0 onları yalnızca HTTP'de bırakır.
 - `region`: bu sunucunun bulunduğu yer. Yeni bir oyun bir bölge seçer ve o bölgedeki bir sunucuda kalır.
 - `insecure_network`: üyelerin düz HTTP üzerinden konuşmasına izin verir. Yalnızca geliştiricinin makinesi için.
-- `frontend_secret`: bu makinedeki Caddy'nin (reverse proxy), panelin ve dokümanların gönderdiği bir sır. Yalnızca bunu taşıyan bir istek ziyaretçisini adlandırabilir ya da "bu makine" sayılabilir.
+- `frontend_secret`: bu makinedeki Caddy'nin (reverse proxy) ve panelin gönderdiği bir sır. Yalnızca bunu taşıyan bir istek ziyaretçisini adlandırabilir ya da "bu makine" sayılabilir.
 - `setup_token`: ayarlıysa kurulum bunu sorar. `install.sh` üretir ve sunucuyu kurana gösterir; makinenin her kullanıcısı panelin portuna ulaşır, bunu yalnızca o kişi bilir.
 - `metrics_token`: `/metrics` (Prometheus) için bir bearer token. Boşsa yalnızca bu makine girebilir.
 
@@ -119,6 +118,8 @@ Sürümler ve güncellemeler (diskteki yollar)
 ScyllaDB (kullanım ve loglar için çoğaltılmış veritabanı)
 - `scylla_hosts`: boşsa kullanım ve loglar bu sunucuda kalır.
 - `scylla_port`, `scylla_keyspace`, `scylla_replication` (her datacenter'da her satırın kopya sayısı, gerçek bir cluster için 3), `scylla_datacenter` (boşsa sürücü seçer).
+- `scylla_user`, `scylla_password`: kümenin girişi; Ağ sayfasında yazılan ondan önce geçerlidir. Kullanıcının keyspace'i ve tablolarını yapma hakkı olmalıdır.
+- `scylla_ca`: kümenin sertifikasını imzalayan sertifikanın PEM dosyası, TLS'yi açar. Bu küme için yapılmış bir CA kullanın.
 
 Mail
 - `smtp_host` (boşsa mail gönderilmez), `smtp_port`, `smtp_security` (`starttls`, `tls` ya da `none`), `smtp_username`, `smtp_password`, `mail_from`, `mail_reply_to` (boşsa cevaplar gönderene gider).
@@ -292,10 +293,10 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_CACHE_MEMORY`: varsayılan `256`, megabayt cinsinden, `cache_memory` baytı için 1.000.000 ile çarpılır (ondalık megabayt, 1.048.576 değil). `stoll` ile okunur, alt sınır yok.
 - `ANSEKAI_LOGIN`: `login_enabled`, metin tam olarak `false` olmadıkça true.
 - `ANSEKAI_SITE_LIMIT` 3000 ve `ANSEKAI_AUTH_LIMIT` 30: ikisi de en az 1.
-- `ANSEKAI_NETWORK_KEY`, `ANSEKAI_NETWORK_SEEDS`, `ANSEKAI_NODE_NAME`: boş.
+- `ANSEKAI_NETWORK_KEY`, `ANSEKAI_NODE_NAME`: boş.
 - `ANSEKAI_GOSSIP_ADDRESS`: varsayılan `link_address`'tir, bu yüzden ondan sonra okunur. `ANSEKAI_GOSSIP_PORT` 4004.
 - `ANSEKAI_REGION`: boş. `ANSEKAI_INSECURE_NETWORK`: yalnızca `true` ise true.
-- `ANSEKAI_SCYLLA_HOSTS` boş, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (sınır yok), `ANSEKAI_SCYLLA_DATACENTER` boş.
+- `ANSEKAI_SCYLLA_HOSTS` boş, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (sınır yok), `ANSEKAI_SCYLLA_DATACENTER`, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD`, `ANSEKAI_SCYLLA_CA` boş.
 - `ANSEKAI_SMTP_HOST` boş, `ANSEKAI_SMTP_PORT` 587, `ANSEKAI_SMTP_SECURITY` `starttls`, `ANSEKAI_SMTP_USERNAME`, `ANSEKAI_SMTP_PASSWORD`, `ANSEKAI_MAIL_FROM` (`Ansekai <no-reply@ansekai.app>`), `ANSEKAI_MAIL_REPLY_TO`.
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` boş.
 - Paddle hesapları (aşağıda).

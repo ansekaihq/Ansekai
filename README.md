@@ -61,8 +61,8 @@ The browser only talks to Next.js, `/api/*` is forwarded to the backend. `ANSEKA
 
 Until the setup is done the site and the API only answer this machine, everyone else gets a 404. Open `http://localhost:3000` on the server itself and the setup asks for the language and what this server is:
 
-- **Main** starts a new network. The setup asks for the admin account and who may open the site, at the end it shows the address of the admin side. Keep it: anyone who isn't the signed in admin gets a 404 there too. The key of the network is on its Network page.
-- **Game node** joins a network with that key, the address of any member and a name of its own (`n1.example.com`). A node runs games only, every page of it answers 404.
+- **Main** starts a new network. The setup asks for the admin account and who may open the site, at the end it shows the address of the admin side. Keep it: anyone who isn't the signed in admin gets a 404 there too. Its Network page makes the codes new servers join with.
+- **Game node** joins a network with such a code and a name of its own (`n1.example.com`). A code works once and for an hour. A node runs games only, every page of it answers 404.
 
 Both ask for the **region** of the server. Creating a game in the panel offers every region, the game opens on a server of that region and stays there for good. The panel stays on the main and reaches the game through its server, the SDK finds that server by itself.
 

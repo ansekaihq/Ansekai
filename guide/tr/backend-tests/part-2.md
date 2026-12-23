@@ -43,7 +43,7 @@ Bu alet çantasıdır. Diğer test dosyaları `from harness import *` yapar. Por
 - `SLOT` (env `E2E_SLOT`, varsayılan 0) ve `SUFFIX` (boş ya da `_1`, `_2` ...): yan yana çalışan koşuların her biri kendi slotunu alır. `PORT`, `4100 + 100 * SLOT`'tur ve takımların diğer bütün portları ondan sayılır; veritabanları, keyspace ve anahtar dosyası bu ekle biter. Bu rehberdeki sayılar slot 0'ındır.
 - `PORT` 4100 main HTTP. `GOOGLE_PORT` 4101 sahte Google. `TLS_PORT` 4102 HTTPS. `TCP_PORT` 4103 ve `UDP_PORT` 4104 link portları. `GOSSIP_PORT` 4105 üyeler arası gossip. `SMTP_PORT` 4106 sahte posta sunucusu. `PEER_PORT` 4107 üyeden üyeye çağrılar (TCP ve QUIC). `PADDLE_PORT` 4108 sahte Paddle (ödemeler gerçek Paddle'a asla ulaşmaz). `DATABASE_PROXY_PORT` 4117 ve `SCYLLA_PROXY_PORT` 4118: sunucu PostgreSQL ve ScyllaDB'ye proxy'ler üzerinden bağlanır, böylece arıza testleri onları bozabilir.
 - `proxies`: çalıştırıcının `"database"` ve `"scylla"` `FaultProxy` nesneleriyle doldurduğu sözlük.
-- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, varsayılan 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, varsayılan `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` artı `SUFFIX`, `WITH_SCYLLA` (env `E2E_NO_SCYLLA` ayarlıysa false).
+- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, varsayılan 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, varsayılan `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` artı `SUFFIX`, `WITH_SCYLLA` (env `E2E_NO_SCYLLA` ayarlıysa false). Env `E2E_SCYLLA_LOGIN` (`user:password`) giriş isteyen bir küme içindir: `cql` onu kullanır ve `test_scylla_login` çalışır.
 - `BASE` = `http://127.0.0.1:4100`, `SECURE_BASE` = `https://127.0.0.1:4102`, `PUBLIC` = `http://public.test`.
 - `FRONTEND_SECRET` ve `PANEL`: `X-Ansekai-Frontend` ve `X-Ansekai-Client: 127.0.0.1` başlıkları. Sunucu ziyaretçi adresine yalnızca frontend sırrı doğruysa güvenir, bu yüzden her çağrı bunları varsayılan olarak gönderir (test, bu makinenin paneli "gibi" konuşur).
 - `SETUP_TOKEN`: main'in kurulum kodu, `install.sh`'ın yazacağı şey. `SECRET_KEY`: `site_settings` sırlarının kilitlendiği anahtar dosyası (geçici klasörde `ansekai-e2e-secret.key`, `SUFFIX` ile).
@@ -136,8 +136,11 @@ Ana veritabanında psql çalıştırır, kırpılmış stdout'u döndürür. Ad�
 #### `start_node(index, wait=True, **values)`
 Başka bir sunucuyu ("node") kendi portlarında başlatır (`PORT + 10*(index+1)`, ayrıca TCP için 3, UDP için 4, gossip için 5, peer için 6), veritabanını silip yeniden oluşturur, depolama, önbellek, güncelleme ve üyeler dosyası için geçici klasör kullanır, `ANSEKAI_TLS_CERT` ve `ANSEKAI_SETUP_TOKEN` boştur, `ANSEKAI_UPDATE_EMPTY=2`, ayrıca `values` env ezmeleri olarak eklenir. İkili dosya olarak `sys.argv[1]` kullanır. Süreç nesnesine `files` ve `environment` ekler. `(process, url)` döndürür. `wait=False` ile hâlâ başlarken döner.
 
+#### `join_code(admin, path, name="")`
+`POST /api/admin/network/invite` ile yeni bir sunucu için bir kod yapar (201 bekler) ve metnini döndürür. Kod bir kez geçerlidir. Bir `name` onu yalnızca o adres için geçerli yapar.
+
 #### `forget_member(admin, path, name)`
-Bir test node'unun adını yeniden kullanılabilir yapar: orada home olan oyunları SQL'de silinmiş ve durmuş olarak işaretler, `forget: True` ile `/api/admin/network/remove` çağırır, sonra `/api/admin/network` okur ve yeni ağ `key` değerini döndürür (unutmak anahtarı döndürür). Çağıranlar: `alerts.py`, `latency.py`.
+Bir test node'unun adını yeniden kullanılabilir yapar: orada home olan oyunları SQL'de silinmiş ve durmuş olarak işaretler, `forget: True` ile `/api/admin/network/remove` çağırır, ve o addaki yeni sunucu için bir `join_code` döndürür. Çağıranlar: `alerts.py`, `latency.py`.
 
 #### `wait_for_node(port)`
 200 gelene kadar `/api/site` yoklar (açık bir port yeterli değildir).
@@ -155,7 +158,7 @@ psql `-tAc`; psql başarısız olursa stderr ile `RuntimeError` fırlatır. Ceva
 Sırasıyla ilk node veritabanında / ana veritabanında `sql`.
 
 #### `cql(statement)`
-ScyllaDB docker konteyneri içinde `cqlsh -e` çalıştırır; stdout döndürür; başarısızlıkta hata fırlatır.
+ScyllaDB docker konteyneri içinde `cqlsh -e` çalıştırır, `E2E_SCYLLA_LOGIN` ayarlıysa `-u` ve `-p` ile; stdout döndürür; başarısızlıkta hata fırlatır.
 
 #### `scylla_rows(statement)`
 cqlsh tablosunu ayrıştırır: kesikli çizgi ile `(n rows)` satırı arasındaki satırlar, `|` ile bölünür.
@@ -384,7 +387,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 | `DISK_MEGABYTES` | 4 | disk testinde tmpfs boyutu |
 | `WORKERS` | 12 | fuzz thread'leri |
 | `FUZZ_SECONDS` / `FUZZ_OUT` / `FUZZ_SEED` | 300 / geçici klasör / zaman | fuzz env ayarları |
-| `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, ayarsız, geçici klasör | harness'ın env ayarları |
+| `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_SCYLLA_LOGIN`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, ayarsız, ayarsız, geçici klasör | harness'ın env ayarları |
 | `E2E_SLOWER` | 1 (`backend-ci.sh`'in sanitizer modlarında 3) | harness'ın `SLOWER`'ı: bir sunucunun tutması gereken süre bununla çarpılır, sanitizer sunucuyu birkaç kat yavaşlatır |
 | Rate kuralı | modül başına en fazla 10 kural | `test_limits` 11 kuralın 400 verdiğini kontrol eder |
 | `exclusiveIn` | en fazla 30 gün (2592000 sn) | daha uzunu 400 verir |

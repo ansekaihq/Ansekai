@@ -34,8 +34,7 @@ namespace ansekai::core
         std::string storage_path; // Folder of the files of the Storage module, empty means the storage folder of the backend
         std::string cache_path;   // Folder of the cache on disk, emptied at every start, empty means the cache folder of the backend
         int64_t cache_memory;     // Bytes of memory that the caches of every game on this server share
-        std::string network_key;   // A new server joins this network at start instead of waiting for the setup page
-        std::string network_seeds; // Members to ask for the join, split by commas
+        std::string network_key;   // A join code, a new server joins with it at its first start instead of waiting for the setup page
         std::string node_name;     // How the others reach this server, empty means the host of the public URL
         std::string gossip_address; // Members watch each other over UDP here, empty means the link address
         uint16_t gossip_port;
@@ -54,7 +53,7 @@ namespace ansekai::core
         std::string members_path;       // The addresses of the other members, ansekai-firewall opens gossip and the calls of members to them alone
         int rollout_check_seconds;      // How often the main looks at its rollout, the tests make it shorter
         std::string setup_token;     // The setup asks for it when it is set: every user of the machine reaches the port of the panel, only who installed it knows this
-        std::string frontend_secret; // Caddy, the panel and the docs of this machine send it, only then a request names its visitor or is this machine
+        std::string frontend_secret; // Caddy and the panel of this machine send it, only then a request names its visitor or is this machine
         std::string metrics_token;  // A Prometheus on another machine sends it as a bearer token to /metrics, empty lets only this machine in
         std::string region; // Where this server is, a new game picks a region and stays on a server of it
         bool insecure_network; // Lets members talk over plain HTTP, only for a machine of a developer
@@ -63,6 +62,9 @@ namespace ansekai::core
         std::string scylla_keyspace;
         int scylla_replication;      // Copies of every row in each datacenter, 3 for a real cluster
         std::string scylla_datacenter; // The datacenter near this server, empty lets the driver pick
+        std::string scylla_user;       // The login, the one the admin typed on the network page counts before it
+        std::string scylla_password;
+        std::string scylla_ca;         // The certificate of who signed the one of the cluster as PEM, it turns TLS on
         std::string smtp_host;       // Mail server of the mails to accounts, empty sends none
         uint16_t smtp_port;
         std::string smtp_security;   // starttls, tls or none

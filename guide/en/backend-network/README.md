@@ -12,7 +12,7 @@ One Ansekai install is a **server**. Several servers can be joined into a **netw
 
 1. **Gossip** (`gossip.cpp`): every member sends small UDP pings to the others and learns who is alive, what version they run and whether they are updating (SWIM style: ping, ask helpers, suspect, dead).
 2. **Homes** (`homes.cpp`): choose which member a new game lives on, sign short-lived **tickets** (signed strings that let the main's panel act on a node), forward panel requests to the home of a game, redirect game clients that came to the wrong server (HTTP 421), and run the background jobs of the main (retry pending games, push account changes to nodes, stop deleted games).
-3. **Membership** (`network.cpp`): how a new server joins a network, how the main signs a **certificate** (a signed member card) for each member, how keys are rotated, how a member is removed, and the admin routes of the network page.
+3. **Membership** (`network.cpp`): how a new server joins a network, how the main signs a **certificate** (a signed member card) for each member, how the shared keys are made new, how a member is removed, which databases every server reaches, the login of ScyllaDB, and the admin routes of the network page.
 4. **Peers** (`peers.cpp`, `quic_client.cpp`): the fast road between members. One long-lived TCP (sealed) or QUIC connection per member instead of a new HTTPS request per call. When it fails, the caller falls back to plain HTTP.
 5. **Format number** (`protocol.cpp`): the version of the server-to-server messages, so servers on different builds can talk during an update.
 6. **Releases** (`releases.cpp`): every member gives out its newest signed release (manifest, keys, package) and a node accepts an order "take this release" from the main.
@@ -55,7 +55,7 @@ Words you will meet: a **plugin** is a Luau script a developer uploads; a **link
 | `src/network/gossip.cpp` | the UDP failure detector, membership news, certificates in news, replay guard | [part 1](part-1.md#backendsrcnetworkgossipcpp--the-gossip-loop-swim-like-member-watcher-over-udp) |
 | `src/network/homes.cpp` | tickets, placement, forward, 421, circuit breaker, node routes, 10 s job loop | [part 1](part-1.md#backendsrcnetworkhomescpp--where-games-live-and-how-the-main-talks-to-members) |
 | `src/network/protocol.cpp` | `sending`, `of`, `software`, `read_release` | [part 2](part-2.md#backendincludeansekainetworkprotocolhpp-and-backendsrcnetworkprotocolcpp--the-format-number-of-server-to-server-messages) |
-| `src/network/network.cpp` | join, certificates, key rotation, member removal, transport choice, admin routes | [part 2](part-2.md#backendsrcnetworknetworkcpp--membership-certificates-keys-and-admin-routes) |
+| `src/network/network.cpp` | join codes, join, certificates, new keys, member removal, databases, ScyllaDB login, transport choice, admin routes | [part 2](part-2.md#backendsrcnetworknetworkcpp--membership-certificates-keys-and-admin-routes) |
 | `src/network/peers.cpp` | TCP link and server, QUIC link, frame sealing, `call` with fallback | [part 2](part-2.md#backendsrcnetworkpeerscpp--the-fast-road-between-members) |
 | `src/network/quic_client.cpp` | QUIC client on its own thread, one stream per call | [part 3](part-3.md#backendsrcnetworkquic_clientcpp--a-quic-client-on-its-own-thread-one-stream-per-call) |
 | `src/network/releases.cpp` | routes that give out the signed release; node-side `take` | [part 3](part-3.md#backendsrcnetworkreleasescpp--the-routes-that-give-out-the-signed-release-and-let-the-main-order-a-take) |
@@ -66,15 +66,16 @@ Each part also ends with "Settings, constants and limits", "Things that bite" an
 
 ## Key concepts
 
-- **Network key**: text `ansekai-net:<id>:<secret>`. Whoever has it can ask to join the network and can download releases. Rotating it stops old keys from admitting new members.
-- **Gossip key**: a shared secret that authenticates gossip packets (HMAC) and seeds the TCP peer keys. The main rotates it.
+- **Join code**: text `ansekai-join:<id>:<secret>:<key of the main>:<address of the main>`. The admin makes one for a new server on the Network page. It works once and for an hour, may be for one address only, and the main keeps only the hash of its secret. The key in it is what the new server trusts.
+- **Network key**: text `ansekai-net:<id>:<secret>`. Every member holds it and shows it when it asks for a release. It lets nobody join.
+- **Gossip key**: a shared secret that authenticates gossip packets (HMAC) and seeds the TCP peer keys. It changes with the network key when a member is taken out and when the admin makes new shared keys.
 - **Certificate**: a card the main signs for each member (name, role, region, and the member's public key). Gossip carries it so a member can verify strangers without the database.
-- **Member key**: each member's own Ed25519 key pair. It signs gossip packets and the TCP hello.
+- **Member key**: each member's own Ed25519 key pair. It signs gossip packets, the TCP hello, the calls to other members, the question for the keys and the use this server writes to ScyllaDB.
 - **Incarnation**: a counter only a member raises about itself; the higher number is the newer news. At start it is the current time in ms.
 - **Ticket**: a signed, short-lived string. `t2` is a panel ticket (a user acts on one game of one member). `t3` is a member ticket of the main for one purpose. The special pair user `-`, game `-` means "a system call from the main".
 - **Home**: the member where a game lives. It is chosen once by `homes::place`.
 - **Transport**: how members call each other: `http`, `tcp` or `quic`. The main chooses it for the network.
-- **Format number**: the version of server-to-server messages. Today both `kOldest` and `kNewest` are 2.
+- **Format number**: the version of server-to-server messages. Today this build reads 2 and 3. In 3 a call names its receiver and is good once, and a member signs its rows in ScyllaDB.
 - **Release, rollout, canary, wave**: a signed build; the main's plan to take it to every node; the first node taken alone; the groups that follow.
 - **Updating**: the state a server enters when `release.sh` writes `request.json`.
 

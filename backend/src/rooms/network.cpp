@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <deque>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -65,6 +66,11 @@ constexpr std::string_view kMemberHeader = "X-Ansekai-Member";
 constexpr std::string_view kTimeHeader = "X-Ansekai-Member-Time";
 constexpr std::string_view kSignHeader = "X-Ansekai-Member-Sign";            // HMAC with the key of gossip, every member knows it, for builds from before member keys
 constexpr std::string_view kSignatureHeader = "X-Ansekai-Member-Signature";  // Ed25519 with the key of the member, only it can make this one
+constexpr std::string_view kReceiverHeader = "X-Ansekai-Receiver"; // Which member a call is for,
+constexpr std::string_view kNonceHeader = "X-Ansekai-Nonce";       // a number it has once,
+constexpr std::string_view kAddressedHeader = "X-Ansekai-Addressed"; // and the signature over both and the call
+constexpr std::size_t kNonceBytes = 16;
+constexpr int kAddressedFormat = 3; // Members of this format sign every call like that
 constexpr int64_t kSignatureLife = 60; // Seconds a signed call stays good, clocks of servers are close enough for this
 constexpr long kConnectSeconds = 3;
 constexpr std::chrono::milliseconds kRound(250);
@@ -148,6 +154,54 @@ namespace
     std::string signed_text(std::string_view member, std::string_view time, std::string_view path, std::string_view body)
     {
         return std::string(member) + "\n" + std::string(time) + "\n" + std::string(path) + "\n" + std::string(body);
+    }
+
+    // A call for one member that is good once: the one it was sent to can't pass it on as if it was meant for another
+    std::string addressed_text(std::string_view member, std::string_view receiver, std::string_view time, std::string_view nonce, std::string_view path, std::string_view body)
+    {
+        return "call\n" + std::string(receiver) + "\n" + std::string(nonce) + "\n" + signed_text(member, time, path, body);
+    }
+
+    // Nonces of the calls that came while their signatures are still good, false for one that was here already
+    bool first_time(const std::string &nonce)
+    {
+        static std::mutex mutex;
+        static std::set<std::string> seen;
+        static std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> order;
+
+        std::scoped_lock lock(mutex);
+        auto now = std::chrono::steady_clock::now();
+
+        while (!order.empty() && now - order.front().first > std::chrono::seconds(2 * kSignatureLife))
+        {
+            seen.erase(order.front().second);
+            order.pop_front();
+        }
+
+        if (!seen.insert(nonce).second)
+        {
+            return false;
+        }
+
+        order.emplace_back(now, nonce);
+
+        return true;
+    }
+
+    // Members that signed for a receiver once, whatever comes in their name without that is an old signature somebody else took out of a call
+    bool addresses(const std::string &member, bool now)
+    {
+        static std::mutex mutex;
+        static std::set<std::string> members;
+
+        std::scoped_lock lock(mutex);
+
+        if (now)
+        {
+            members.insert(member);
+        }
+
+        return members.contains(member);
     }
 
     std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
@@ -557,6 +611,56 @@ namespace
         return answer.contains("answer") ? Response{.body = answer.dump()} : error_response(409, "not_held");
     }
 
+    // The time a room may bill with this word of it: what went by since the last one, and ten seconds for words that come late. Those are there once for
+    // the whole life of the room and not with every word: what a word uses of them is gone until time that wasn't used brings it back
+    double time_of_room(const std::string &room, double seconds, const json &usage, double rate, bool ended)
+    {
+        struct Left
+        {
+            double slack = kBeatSlack;
+            std::chrono::steady_clock::time_point at;
+        };
+
+        static std::mutex mutex;
+        static std::map<std::string, Left> rooms;
+
+        auto told = [&usage](const char *name)
+        {
+            auto field = usage.find(name);
+
+            return field != usage.end() && field->is_number() ? std::max(field->get<double>(), 0.0) : 0.0;
+        };
+
+        // The seconds a room needs for what it says it did
+        double needed = std::max({told("ticks") / std::max(rate, 1.0), told("micros") / 1e6, told("cpuMicros") / 1e6, told("byteSeconds") / kMaxRoomBytes, told("sent") / kMaxRoomBytesInSecond,
+                                  told("received") / kMaxRoomBytesInSecond});
+        std::scoped_lock lock(mutex);
+        auto now = std::chrono::steady_clock::now();
+
+        // Rooms nobody heard of anymore, looked for now and then and not for each room of a beat
+        static std::chrono::steady_clock::time_point cleaned = now;
+
+        if (now - cleaned > std::chrono::minutes(1))
+        {
+            cleaned = now;
+            std::erase_if(rooms, [now](const auto &entry) { return now - entry.second.at > std::chrono::hours(1); });
+        }
+
+        Left &left = rooms[room];
+        double passed = std::max(seconds, 0.0);
+        double time = std::min(passed + left.slack, std::max(needed, passed));
+
+        left.slack = std::clamp(left.slack + passed - std::min(needed, time), 0.0, static_cast<double>(kBeatSlack));
+        left.at = now;
+
+        if (ended)
+        {
+            rooms.erase(room);
+        }
+
+        return time;
+    }
+
     // What a server that runs rooms of games here tells about them
     Response home_beat(const Request &request)
     {
@@ -575,10 +679,10 @@ namespace
 
         // A member says what a room used, the bill of a game of another account rides on it: nothing below zero, and no more than the time
         // since the last word of that room allows. A room runs on one thread at a time and holds a few dozen megabytes
-        auto take = [&](const json &entry, const std::string &game, const std::string &template_name, double seconds, int64_t rate)
+        auto take = [&](const json &entry, const std::string &game, const std::string &template_name, double seconds, int64_t rate, bool ended)
         {
             const json &usage = entry.contains("usage") && entry["usage"].is_object() ? entry["usage"] : json::object();
-            double time = std::max(seconds, 0.0) + kBeatSlack;
+            double time = time_of_room(text_field(entry, "id"), seconds, usage, static_cast<double>(rate), ended);
             auto bounded = [&usage](const char *name, double most)
             {
                 auto field = usage.find(name);
@@ -615,9 +719,18 @@ namespace
             }
         };
 
+        std::set<std::string> told;
+
         for (const json &entry : body.value("rooms", json::array()))
         {
             std::string id = text_field(entry, "id");
+
+            // A room is in a beat once
+            if (!told.insert(id).second)
+            {
+                continue;
+            }
+
             int64_t players = entry.contains("players") && entry["players"].is_number_integer() ? std::max<int64_t>(entry["players"].get<int64_t>(), 0) : 0;
             auto rows = database.query("WITH before AS (SELECT id, COALESCE(beat_at, created_at) AS since FROM rooms WHERE id = $1 AND node = $2 AND open FOR UPDATE) "
                                        "UPDATE rooms SET players = $3, beat_at = now() FROM before WHERE rooms.id = before.id "
@@ -631,7 +744,7 @@ namespace
                 continue;
             }
 
-            take(entry, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[3]), std::stoll(*rows.front()[4]));
+            take(entry, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[3]), std::stoll(*rows.front()[4]), false);
 
             if (rows.front()[2])
             {
@@ -653,7 +766,7 @@ namespace
 
             if (!rows.empty())
             {
-                take(end, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[2]), std::stoll(*rows.front()[3]));
+                take(end, *rows.front()[0], *rows.front()[1], std::stod(*rows.front()[2]), std::stoll(*rows.front()[3]), true);
             }
         }
 
@@ -956,8 +1069,23 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
         headers.emplace_back(kSignatureHeader, signature);
     }
 
+    // Each way the call goes has a nonce of its own: one that failed half way may have arrived
+    auto address_to = [&](ansekai::network::peers::Headers list)
+    {
+        if (!settings->member_private.empty())
+        {
+            std::string nonce = ansekai::auth::random_token(kNonceBytes);
+
+            list.emplace_back(kReceiverHeader, member);
+            list.emplace_back(kNonceHeader, nonce);
+            list.emplace_back(kAddressedHeader, ansekai::auth::sign(settings->member_private, addressed_text(settings->node_name, member, time, nonce, path, text)));
+        }
+
+        return list;
+    };
+
     // The transport of the network first, HTTP when it can't take the call
-    if (auto peer = ansekai::network::peers::call(member, "POST", path, headers, text, "application/json", timeout))
+    if (auto peer = ansekai::network::peers::call(member, "POST", path, address_to(headers), text, "application/json", timeout))
     {
         return finish(peer->status, peer->body);
     }
@@ -973,7 +1101,7 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     CURL *curl = handle();
     curl_slist *list = curl_slist_append(nullptr, "Content-Type: application/json");
 
-    for (const auto &[name, value] : headers)
+    for (const auto &[name, value] : address_to(headers))
     {
         list = curl_slist_append(list, (name + ": " + value).c_str());
     }
@@ -1033,6 +1161,27 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
 
     if (!key.empty())
     {
+        std::string receiver(request.header(kReceiverHeader));
+        std::string nonce(request.header(kNonceHeader));
+
+        if (!receiver.empty() || !nonce.empty())
+        {
+            bool good = receiver == settings->node_name && nonce.size() == kNonceBytes * 2 &&
+                        ansekai::auth::verify_signature(key, addressed_text(member, receiver, time, nonce, request.path, request.body), request.header(kAddressedHeader)) &&
+                        first_time(member + " " + nonce);
+
+            return good && addresses(member, true) ? std::optional(member) : std::nullopt;
+        }
+
+        // A build from before calls named their receiver, gossip knows which format a member speaks
+        auto health = ansekai::network::gossip::health();
+        auto found = health.find(member);
+
+        if (addresses(member, false) || (found != health.end() && found->second.newest >= kAddressedFormat))
+        {
+            return std::nullopt;
+        }
+
         return ansekai::auth::verify_signature(key, signed_text(member, time, request.path, request.body), request.header(kSignatureHeader)) ? std::optional(member)
                                                                                                                                              : std::nullopt;
     }

@@ -251,7 +251,7 @@ Asks one node to take the release: calls `homes::call_member(name, "POST", "/api
 
 #### `follow(database, sequence, member)`
 
-For an `asked` node: calls `GET /api/network/release/take` on it. If there is no usable answer, or the answer's `id` is not the member's `ask_id`, it returns and waits (a node restarting to install does not answer, gossip will tell). If the state is `failed`, `held` or `nothing`, the member becomes `failed` (message: the node's message for `failed`, otherwise the state word) and the rollout becomes `failed`. Otherwise, if the state text changed, it stores it as `progress`.
+For an `asked` node: calls `GET /api/network/release/take` on it. If there is no usable answer, or the answer's `id` is not the member's `ask_id`, it returns and waits (a node restarting to install does not answer, gossip will tell). If the state is `failed`, `held` or `nothing`, the member becomes `failed` (message: the node's message for `failed`, otherwise the state word) and the rollout becomes `failed`. Otherwise, if the state text changed, it stores it as `progress`. The node writes these fields: one of another kind counts as missing, the state is cut to 40 letters and the message to 500.
 
 #### `unblock(database, sequence)`
 
@@ -267,7 +267,7 @@ One check, called by `run`. In order:
 
 1. If `latest.json` has a `sequence` higher than the max in `rollouts`, call `open_rollout`.
 2. Take the newest rollout in state `running`, `paused` or `failed`. None: return.
-3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip shows its software on this release or newer (`release_of >= sequence`) mark it `done`; else if it is `asked` and not `dead` in gossip, call `follow`.
+3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip shows its software on this release or newer (`release_of >= sequence`) mark it `done`; else if it is `asked` and not `dead` in gossip, call `follow`. An exception there is logged and the next member goes on.
 4. Call `unblock`.
 5. Re-read the rollout state; if not `running` (paused or failed) it only watches and returns.
 6. If every member is `done` or `skipped`, mark the rollout `done` and print a line.

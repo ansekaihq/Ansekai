@@ -48,6 +48,8 @@ using Clock = std::chrono::steady_clock;
 constexpr std::string_view kTicketHeader = "X-Ansekai-Ticket";
 constexpr std::string_view kFileRoute = "/api/storage/file"; // The only route that takes a ticket in its address
 constexpr std::string_view kTicketPrefix = "t2";        // A ticket of the panel, the developer holds it
+constexpr const char *kProgram = "p";                   // One for a deploy key or the token of a program says so behind its time
+constexpr int kProgramFormat = 3;                           // Members of this format know that
 constexpr std::string_view kMemberTicketPrefix = "t3";  // A ticket of the main for one call on a member, with its purpose
 constexpr std::string_view kMainTicket = "-";        // In place of a user or a game, the main itself asks
 constexpr std::size_t kNodeHashSize = 16;             // A ticket names its member by the start of a hash, a name can be long
@@ -591,7 +593,7 @@ std::expected<Answer, Response> ansekai::network::homes::call_member(const std::
 /**
  * Sign a ticket for a member
  */
-std::string ansekai::network::homes::ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life)
+std::string ansekai::network::homes::ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life, bool person)
 {
     auto settings = ansekai::site::settings();
 
@@ -601,6 +603,14 @@ std::string ansekai::network::homes::ticket(const std::string &user_id, const st
     }
 
     std::string text = std::string(kTicketPrefix) + "." + user_id + "." + game_id + "." + node_hash(home) + "." + std::to_string(now_seconds() + life.count());
+
+    // The node can't see what the main was asked with: a program gets less than its owner. A node from before this knows no such ticket, it gets the one
+    // it does until it is updated
+    auto health = person ? std::map<std::string, ansekai::network::gossip::Health>{} : ansekai::network::gossip::health();
+    auto known = health.find(home);
+    bool before = known != health.end() && known->second.newest != 0 && known->second.newest < kProgramFormat;
+
+    text += person || before ? "" : std::string(".") + kProgram;
 
     return text + "." + ansekai::auth::sign(settings->ticket_private, text);
 }
@@ -669,7 +679,9 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
 
     auto parts = split(ticket, '.');
 
-    if (parts.size() != 6 || parts[0] != kTicketPrefix || settings->ticket_public.empty())
+    bool person = parts.size() == 6;
+
+    if ((!person && (parts.size() != 7 || parts[5] != kProgram)) || parts[0] != kTicketPrefix || settings->ticket_public.empty())
     {
         return std::nullopt;
     }
@@ -680,12 +692,12 @@ std::optional<Ticket> ansekai::network::homes::read_ticket(const Request &reques
 
     if (!who(parts[1]) || !who(parts[2]) || parts[3] != node_hash(settings->node_name) ||
         std::from_chars(parts[4].data(), parts[4].data() + parts[4].size(), until).ec != std::errc{} || until < now_seconds() ||
-        !ansekai::auth::verify_signature(settings->ticket_public, signed_part, parts[5]))
+        !ansekai::auth::verify_signature(settings->ticket_public, signed_part, parts.back()))
     {
         return std::nullopt;
     }
 
-    return Ticket{std::string(parts[1]), std::string(parts[2])};
+    return Ticket{std::string(parts[1]), std::string(parts[2]), person};
 }
 
 /**
@@ -782,7 +794,7 @@ std::optional<Response> ansekai::network::homes::forward(const Request &request)
     }
 
     std::string path = std::string(request.path) + (request.query.empty() ? "" : "?" + std::string(request.query));
-    auto answer = call_member(home, request.method, path, request.body, request.header("Content-Type"), ticket(user->id, game, home, kForwardTicket));
+    auto answer = call_member(home, request.method, path, request.body, request.header("Content-Type"), ticket(user->id, game, home, kForwardTicket, request.header("Authorization").empty()));
 
     if (!answer)
     {

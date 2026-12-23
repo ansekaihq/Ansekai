@@ -27,6 +27,7 @@ import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
 import { Revenue } from "./revenue";
 import { AdminRollout } from "./admin-rollout";
+import { AddServer, DatabasePills, ScyllaLogin, useDatabases } from "./admin-servers";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
@@ -277,11 +278,11 @@ function Field({ name, value, words, onChange }: { name: string; value: Json; wo
   );
 }
 
-// The key, which a new node shows once, and every member this server heard of
+// Codes for new servers, and every member this server heard of with its databases
 function Network({ network: first, adminPath, words, language }: { network: NetworkState; adminPath: string; words: Words; language: Language }) {
   const [network, setNetwork] = useState(first);
-  const [key, setKey] = useState(first.key);
   const [now, setNow] = useState(() => Date.now());
+  const { databases, again } = useDatabases(adminPath);
 
   // Gossip changes every second, the page asks again every few
   useEffect(() => {
@@ -307,10 +308,8 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
 
     return seconds < 60 ? format.format(-seconds, "second") : seconds < 3600 ? format.format(-Math.round(seconds / 60), "minute") : format.format(-Math.round(seconds / 3600), "hour");
   }
-  const [copied, setCopied] = useState(false);
-  const [status, setStatus] = useState<"saving" | "failed" | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ kind: "remove" | "forget"; name: string } | { kind: "rotate" } | { kind: "end"; name: string } | null>(null);
+  const [asking, setAsking] = useState<{ kind: "remove" | "forget" | "end" | "renew"; name: string } | null>(null);
 
   // The rooms of a server that updates end sooner, the deadline only moves closer
   async function endUpdate(name: string, deadline: number) {
@@ -326,6 +325,19 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
       if (!response.ok) {
         setNote(words.failed);
       }
+    } catch {
+      setNote(words.failed);
+    }
+  }
+
+  // The keys every server shares are made new, each node gets them at once
+  async function renew() {
+    setAsking(null);
+
+    try {
+      const response = await fetch("/api/admin/network/renew", { method: "POST", headers: { "X-Ansekai-Admin": adminPath } });
+
+      setNote(response.ok ? words.renewed : words.failed);
     } catch {
       setNote(words.failed);
     }
@@ -383,46 +395,9 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
     return micros >= 1000 ? `${(micros / 1000).toFixed(1)} ms` : `${micros} µs`;
   }
 
-  async function rotate() {
-    setAsking(null);
-    setStatus("saving");
-
-    try {
-      const response = await fetch("/api/admin/network/rotate", { method: "POST", headers: { "X-Ansekai-Admin": adminPath } });
-      const body = (await response.json().catch(() => null)) as { key?: string } | null;
-
-      if (response.ok && body?.key) {
-        setKey(body.key);
-        setCopied(false);
-        setStatus(null);
-      } else {
-        setStatus("failed");
-      }
-    } catch {
-      setStatus("failed");
-    }
-  }
-
   return (
     <>
-      <section className={styles.card}>
-        <h2>{words.key}</h2>
-        <p className={styles.hint}>{words.keyText}</p>
-
-        <div className={styles.key}>
-          <code>{key}</code>
-          <button className={styles.add} type="button" onClick={() => void navigator.clipboard.writeText(key).then(() => setCopied(true))}>
-            {copied ? words.copied : words.copy}
-          </button>
-        </div>
-
-        <div className={styles.saveRow}>
-          <button className={styles.reset} type="button" disabled={status === "saving"} onClick={() => setAsking({ kind: "rotate" })}>
-            {status === "saving" ? words.saving : words.rotate}
-          </button>
-          <span role="status">{status === "failed" ? words.failed : ""}</span>
-        </div>
-      </section>
+      <AddServer invites={network.invites} adminPath={adminPath} words={words} language={language} />
 
       <section className={styles.card}>
         <h2>{words.transport}</h2>
@@ -484,6 +459,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   {member.software ? ` · v${member.software}` : ""}
                   {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
                 </small>
+                <DatabasePills state={databases ? (databases.members[member.name] ?? null) : undefined} words={words} />
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
                 {!member.signs && <small className={styles.updating}>{words.unsigned}</small>}
                 {member.update && (
@@ -525,25 +501,31 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
         </ul>
       </section>
 
+      {network.members.length > 1 && (
+        <section className={styles.card}>
+          <h2>{words.renewHead}</h2>
+          <p className={styles.hint}>{words.renewHint}</p>
+          <div className={styles.saveRow}>
+            <button className={styles.reset} type="button" onClick={() => setAsking({ kind: "renew", name: "" })}>
+              {words.renew}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <ScyllaLogin databases={databases} adminPath={adminPath} words={words} onSaved={again} />
+
       <AdminRollout words={words} adminPath={adminPath} language={language} />
 
       {asking && (
         <ConfirmDialog
-          title={
-            asking.kind === "remove" ? words.removeTitle : asking.kind === "forget" ? words.forgetTitle : asking.kind === "end" ? words.endNowTitle : words.rotateTitle
-          }
-          subject={asking.kind === "rotate" ? undefined : asking.name}
-          text={asking.kind === "remove" ? words.removeText : asking.kind === "forget" ? words.forgetText : asking.kind === "end" ? words.endNowText : words.rotateText}
-          action={asking.kind === "remove" ? words.remove : asking.kind === "forget" ? words.forget : asking.kind === "end" ? words.endNow : words.rotate}
+          title={{ remove: words.removeTitle, forget: words.forgetTitle, end: words.endNowTitle, renew: words.renewTitle }[asking.kind]}
+          subject={asking.name || undefined}
+          text={{ remove: words.removeText, forget: words.forgetText, end: words.endNowText, renew: words.renewText }[asking.kind]}
+          action={{ remove: words.remove, forget: words.forget, end: words.endNow, renew: words.renew }[asking.kind]}
           cancel={words.cancel}
           onClose={() => setAsking(null)}
-          onConfirm={() =>
-            void (asking.kind === "remove" || asking.kind === "forget"
-              ? remove(asking.name, asking.kind === "forget")
-              : asking.kind === "end"
-                ? endUpdate(asking.name, Date.now())
-                : rotate())
-          }
+          onConfirm={() => void (asking.kind === "renew" ? renew() : asking.kind === "end" ? endUpdate(asking.name, Date.now()) : remove(asking.name, asking.kind === "forget"))}
         />
       )}
     </>

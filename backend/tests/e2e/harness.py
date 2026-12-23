@@ -503,13 +503,19 @@ def start_node(index, wait=True, **values):
     return process, f"http://127.0.0.1:{port}"
 
 
+def join_code(admin, path, name=""):
+    """A code for one new server from the network page of the main, it is good once."""
+    status, _, text = call("POST", "/api/admin/network/invite", {"name": name}, cookie=admin, extra={"X-Ansekai-Admin": path})
+    check(status == 201, f"a code for a new server, got {status} {text}")
+    return json.loads(text)["code"]
+
+
 def forget_member(admin, path, name):
-    """A test node starts empty under the name of a node of the tests before: a taken name only joins with the secret of its member,
-    so the admin forgets the old member first, the games it held go before, a fresh node would hold them empty. Forgetting turns the
-    network key, the key is read after it."""
+    """A test node starts empty under the name of a node of the tests before: the name of a member is its own, so the admin forgets the old member first,
+    the games it held go before, a fresh node would hold them empty. Gives a code for the new one."""
     main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{name}' AND deleted_at IS NULL")
     call("POST", "/api/admin/network/remove", {"name": name, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
-    return json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["key"]
+    return join_code(admin, path, name)
 
 
 def wait_for_node(port):
@@ -563,7 +569,8 @@ def main_sql(text):
 
 
 def cql(statement):
-    command = ["docker", "exec", SCYLLA_CONTAINER, "cqlsh", "-e", statement]
+    user, _, password = os.environ.get("E2E_SCYLLA_LOGIN", "").partition(":")
+    command = ["docker", "exec", SCYLLA_CONTAINER, "cqlsh", *(["-u", user, "-p", password] if user else []), "-e", statement]
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 

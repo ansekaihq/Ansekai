@@ -7,7 +7,7 @@ Ansekai is a game backend you run on your own machines. This module is the **fir
 A server has one of two roles:
 
 - **main**: the server with the website, the admin panel and the account database. The wizard creates the first admin account here.
-- **node**: an extra server that only runs games and joins a main's network. The wizard asks only for the network key.
+- **node**: an extra server that only runs games and joins a main's network. The wizard asks only for a join code and the name of the server.
 
 The wizard asks one question per screen. It sends **nothing** to the backend until the last step. Then it calls `POST /api/setup`.
 
@@ -50,7 +50,7 @@ Useful anchors inside part 1: [How it works from start to finish](part-1.md#how-
 - **adminPath**: the secret URL path of the admin panel, returned by the backend. Shown on the final screen.
 - **Region**: free text like "Europe", where this server lives. Typed on the `role` step, sent at the end.
 - **Setup code**: the code `install.sh` printed for a new server (`ANSEKAI_SETUP_TOKEN`). The `role` step asks for it, without it the setup doesn't finish.
-- **Network key**: what a node uses to join a main's network.
+- **Join code**: what lets a node into a main's network, once and within an hour. The admin makes it on the Network page of the main.
 
 ## Reading order for a newcomer
 

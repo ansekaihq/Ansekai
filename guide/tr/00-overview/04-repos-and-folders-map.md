@@ -53,8 +53,8 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` Luau'yu indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 172 dosya, sonuncusu `172_billing_floors.sql`). [rehber](../backend-migrations/README.md) |
-| `cql/` | ScyllaDB için üç CQL dosyası: `001_usage`, `002_logs`, `003_compute` |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 174 dosya, sonuncusu `174_join_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |
 | `build/`, `build-asan/`, `build-tsan/`, `build-fuzz/` | Bir geliştirici makinesindeki derleme çıktıları (kaynak değil). `asan`, `tsan` denetim araçlı derlemelerdir, bkz. 6. dosya |

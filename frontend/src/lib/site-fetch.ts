@@ -93,9 +93,11 @@ export type PeerTransport = "http" | "tcp" | "quic";
 export type TransportCounts = { calls: number; fellBack: number; averageUs: number };
 
 // Format is what the network speaks now, newestFormat what this build could speak if every member read it
+export type NetworkInvite = { id: string; name: string; expiresAt: string };
+
 export type NetworkState = {
   network: string;
-  key: string;
+  invites: NetworkInvite[]; // Codes for new servers that are still good, a code itself is only shown once
   name: string;
   members: NetworkMember[];
   format: number;

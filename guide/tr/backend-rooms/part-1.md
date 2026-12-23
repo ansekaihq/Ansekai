@@ -36,7 +36,7 @@ rooms thread: network::run  (every 250 ms)
 
 Bir uzak oda çalışırken, sunucusu veri için home'u da arar: `/api/network/rooms/batch` (home_batch) yazmaları, çağrıları, okumaları ve veri kiralarını (lease) taşır; home da geri `/api/network/rooms/changed`, `/api/network/data/take` ve `/api/network/data/apply` adreslerini çağırır. Bir world dosyası 8 MB'lık parçalar halinde `/api/network/worlds/piece` ile alınır.
 
-Bir çağrı nasıl güvenceye alınır: her çağrıda `X-Ansekai-Member` (kim), `X-Ansekai-Member-Time` (ne zaman) başlıkları ve `member\ntime\npath\nbody` üzerinden bir imza bulunur. Alıcı zamanı (60 sn pencere) ve imzayı (`caller`) denetler. Herhangi bir şey yanlışsa 404 `not_found` döner, böylece yabancı biri hiçbir şey öğrenmez.
+Bir çağrı nasıl güvenceye alınır: her çağrıda `X-Ansekai-Member` (kim), `X-Ansekai-Member-Time` (ne zaman), `X-Ansekai-Receiver` (kimin için), `X-Ansekai-Nonce` (bir kez kullanılan sayı) başlıkları ve hepsinin, yolun ve gövdenin üzerinden bir imza bulunur. Alıcı zamanı (60 sn pencere), çağrının kendisi için olduğunu, imzayı ve sayının yeni olduğunu denetler (`caller`). Herhangi bir şey yanlışsa 404 `not_found` döner, böylece yabancı biri hiçbir şey öğrenmez.
 
 ## Dosyalar
 
@@ -67,7 +67,7 @@ Hayır diyen bir üyenin cevabı. Alanlar: `status` (HTTP durumu; 0 hiç cevap o
 Bir çağrıyı imzalar ve gönderir. 2xx durumunda JSON gövdesini döndürür, aksi halde `Failure`. Zaman aşımı tüm çağrı içindir: ağ taşıması (transport) ve ardından gelen HTTP bunu paylaşır. Çağıranlar: `rooms.cpp` (uzak odaların start, join, add, close işlemleri), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp` ve `network.cpp` içinde (`is_home_of`, `send_beats`, `fetch_world`).
 
 #### `network::caller(request)`
-Bir isteği imzalayan üyenin adını döndürür; imza yanlışsa ya da çok eskiyse hiçbir şey döndürmez. Bu dosyadaki her handler onunla başlar. `site/alerts.cpp` tarafından da kullanılır.
+Bir isteği imzalayan üyenin adını döndürür; imza yanlışsa ya da çok eskiyse, çağrı başka bir üye içinse ya da daha önce geldiyse hiçbir şey döndürmez. Bu dosyadaki her handler onunla başlar. `site/alerts.cpp` tarafından da kullanılır.
 
 #### `network::pick(database, region)`
 Bir bölgede, bu sunucu olmayan sağlıklı bir üye seçer. Hiç yoksa boştur. Oda açılırken `rooms.cpp` tarafından kullanılır.
@@ -407,6 +407,15 @@ Saniye cinsinden Unix zamanı. İmzalama ve yaş denetimi için kullanılır.
 #### `signed_text(member, time, path, body)`
 İmzalanan metin: dört değerin satır sonlarıyla birleştirilmesi. Aynı metin iki tarafta da kurulur.
 
+#### `addressed_text(member, receiver, time, nonce, path, body)`
+Tek bir üye için olan ve bir kez geçerli bir çağrının metni: `call`, alıcı, nonce, sonra `signed_text`. Çağrının gittiği üye onu başka biri içinmiş gibi iletemez.
+
+#### `first_time(nonce)`
+Son 120 sn'de (`kSignatureLife`'ın iki katı) gelen çağrıların nonce'larını bellekte, bir mutex altında hatırlar. Daha önce gelmiş biri için false.
+
+#### `addresses(member, now)`
+Bir kez alıcı için imzalı çağrı yapmış üyeleri hatırlar. O andan sonra onların adına alıcısız hiçbir şey kabul edilmez.
+
 #### `collect(data, size, count, output)`
 libcurl write callback'i; bir `std::string`'e ekler.
 
@@ -449,10 +458,13 @@ Home, burada tutulan bir oyuncunun verisini geri alır. `remote_data::take` ça�
 #### `apply_data(request)` — route `/api/network/data/apply`
 Home, burada tutulan veriyi yazar. `arguments` dizisi gerekir. `remote_data::apply` çağırır; `answer` alanı yoksa 409 `not_held` verir.
 
+#### `time_of_room(room, seconds, usage, rate, ended)`
+Bir odanın bu sözüyle kaç saniyelik kullanımı faturalandırabileceği. Son sözünden beri geçen süre ile, geç gelen sözler için ayrılan on saniyeden (`kBeatSlack`) kalandır. Bu on saniye odanın bütün ömrü için bir kezdir: bir sözün ondan harcadığı, kullanılmayan süre geri getirene kadar gider. `usage`, sayıların kaç saniye gerektirdiğini söyler (hıza göre tick'ler, mikrosaniyeler, sınırlarına göre baytlar). Oda başına bellekte, bir mutex altında, son sözünden bir saat sonrasına ya da oda bitene kadar tutulur; harita dakikada bir temizlenir.
+
 #### `home_beat(request)` — route `/api/network/rooms/beat`
 Bu home'un oyunlarının odalarını çalıştıran bir sunucunun her saniye söylediği. Gövde: `rooms` (her biri: `id`, `players`, `usage`, `logs`, `cheats`) ve `ended` (her biri: `id`, `reason`, `result`, ayrıca usage, logs).
-- Her oda girdisi için: bir SQL `UPDATE rooms ... FROM before` (satırı FOR UPDATE ile kilitler), yalnızca oda açıksa ve o üyedeyse `players` ve `beat_at = now()` ayarlar. Satır yoksa: home odanın kapanması gerektiğini söyler (`"the home closed it"`). Satırda bir `close_request` varsa, üyeye o sebeple kapatması söylenir.
-- İç lambda `take`, kullanımı sayaçlara ekler: tick'ler, hatalar, mikrosaniyeler, cpu mikrosaniyeleri, döngü belleği, uzak tick'ler, oda baytları. Her sayı 0 ile, son beat'ten beri geçen süre (+ `kBeatSlack` 10 sn) çarpı bir sınırdan hesaplanan bir maksimum arasında kıstırılır (clamp), böylece yalan söyleyen bir üye bir hesabı saatin izin verdiğinden fazlası için faturalandıramaz. Loglar (en fazla `kMaxBeatLogs` satır, her biri `kMaxBeatLogSize` karakter) ve hile raporları (yalnızca mesaj geçerli bir JSON nesne metniyse) toplanır.
+- Her oda girdisi için (bir oda bir beat'te bir kez sayılır, ikinci girdisi atlanır): bir SQL `UPDATE rooms ... FROM before` (satırı FOR UPDATE ile kilitler), yalnızca oda açıksa ve o üyedeyse `players` ve `beat_at = now()` ayarlar. Satır yoksa: home odanın kapanması gerektiğini söyler (`"the home closed it"`). Satırda bir `close_request` varsa, üyeye o sebeple kapatması söylenir.
+- İç lambda `take`, kullanımı sayaçlara ekler: tick'ler, hatalar, mikrosaniyeler, cpu mikrosaniyeleri, döngü belleği, uzak tick'ler, oda baytları. Her sayı 0 ile bir maksimum arasında kıstırılır (clamp): `time_of_room` saniyeleri çarpı bir sınır; böylece bir üye bir hesabı saatin izin verdiğinden fazlası için faturalandıramaz. Loglar (en fazla `kMaxBeatLogs` satır, her biri `kMaxBeatLogSize` karakter) ve hile raporları (yalnızca mesaj geçerli bir JSON nesne metniyse) toplanır.
 - Biten her oda için: bir `UPDATE` onu bir kez kapatır (`NOT ended_heard`), home onu önce kapattıysa home'un kendi sonucunu ve kapanış zamanını korur ve `ended_heard` ayarlar. Son kullanımı da onunla gelir.
 - Loglar `logs::write(database, "room", ...)` ile, hileler `"cheat"` ile yazılır.
 - Cevap: `{"close": [{id, reason}, ...]}`.
@@ -500,13 +512,13 @@ Bir katılma ticket'ı verir: `rooms::join` çağırır; hataları eşler: `room
 Bir durumu ve gövde metnini ya ayrıştırılmış JSON'a (2xx; boş ya da geçersiz gövde `{}` verir) ya da `Failure{status, parsed or null}` değerine çevirir. HTTP ve ağ taşıması için aynıdır.
 
 #### `network::call`
-1. Gövde metnini (`json::dump`, kötü UTF-8 fırlatmasın diye `replace` hata işleyicisiyle), zamanı ve iki imzayı kurar: gossip anahtarıyla eski HMAC (yalnızca `protocol::readable(1)` ise, yani eski üyelere hâlâ izin veriliyorsa) ve bu node'un özel anahtarıyla Ed25519 imzası (varsa).
+1. Gövde metnini (`json::dump`, kötü UTF-8 fırlatmasın diye `replace` hata işleyicisiyle), zamanı ve iki imzayı kurar: gossip anahtarıyla eski HMAC (yalnızca `protocol::readable(1)` ise, yani eski üyelere hâlâ izin veriliyorsa) ve bu node'un özel anahtarıyla Ed25519 imzası (varsa). Çağrının gittiği her yol için `address_to` alıcıyı, 16 baytlık yeni bir nonce'u ve `addressed_text` üzerindeki imzayı ekler: yarı yolda başarısız olan bir çağrı ulaşmış olabilir, bu yüzden taşımadan sonraki HTTP'nin kendi sayısı vardır.
 2. Önce ağın kendi taşımasını dener (`peers::call`). Cevap verirse `finish`.
 3. Aksi halde kalan süre için libcurl ile HTTP (100 ms'den az kaldıysa `Failure{0}` ile başarısız olur). Bağlanma zaman aşımını (3 sn ile kalan sürenin küçüğü), toplam zaman aşımını, sinyalsiz çalışmayı ve gövdeyi ayarlar. Bir curl hatası `Failure{0, null}` verir.
 Yan etkiler: ağ trafiği. Thread-local curl handle'ı yeniden kullanılır.
 
 #### `network::caller`
-Sırayla denetler: üye başlığı boş değil, bir gossip anahtarı var, zaman ayrıştırılıyor; zaman 60 sn içinde (`kSignatureLife`); ad bu sunucunun kendi adı değil (bizi adlandıran bir çağrı başkasından geldi); üyenin kayıtlı bir genel anahtarı (`member_key`) varsa Ed25519 imzası doğrulanmalı (HMAC'e geri dönüş yok, böylece anahtarlı bir üye paylaşılan gossip anahtarıyla taklit edilemez); yoksa üye `known_member` olmalı, eski protokol okunabilir olmalı ve HMAC eşleşmeli (sabit zamanlı `same_text`). Üye adını ya da hiçbir şeyi döndürür.
+Sırayla denetler: üye başlığı boş değil, bir gossip anahtarı var, zaman ayrıştırılıyor; zaman 60 sn içinde (`kSignatureLife`); ad bu sunucunun kendi adı değil (bizi adlandıran bir çağrı başkasından geldi); üyenin kayıtlı bir genel anahtarı (`member_key`) varsa onunla imzalar (HMAC'e geri dönüş yok, böylece anahtarlı bir üye paylaşılan gossip anahtarıyla taklit edilemez): alıcı bu sunucu olmalı, nonce 32 harf ve yeni olmalı (`first_time`), `X-Ansekai-Addressed` de `addressed_text` üzerinde geçerli bir imza olmalıdır. Alıcısı ve nonce'u olmayan bir çağrı yalnızca hiç göndermemiş ve en yeni biçimi 3'ün altında olan bir üyeden, `signed_text` üzerinde geçerli bir imzayla kabul edilir. Yoksa üye `known_member` olmalı, eski protokol okunabilir olmalı ve HMAC eşleşmeli (sabit zamanlı `same_text`). Üye adını ya da hiçbir şeyi döndürür.
 
 #### `network::pick`
 Bölgenin üyelerini (bu sunucu hariç) her birinin açık oda sayısıyla, `joined_at`'e göre sıralı okur. Güncellenen (`update != 0`) bir üye atlanır. `alive` olanlardan en az açık odası olan kazanır (sayı, o node'un bu veritabanındaki tüm açık odalarıdır; kod yorumu bunu "bu home'un odaları" olarak adlandırır). Hiçbiri alive değilse ilk `suspect` üye kullanılır. Bilinmeyen durum asla seçilmez.
@@ -543,7 +555,7 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 | `kMaxInLine` / `kMaxOfGame` | 5000 / 10000 | bir sıradaki, bir oyunun bütün sıralarındaki oyuncular |
 | `kOpensOfLine` / `kRest` | 4 / 2 sn | bir sıranın aynı anda açılan odaları, biri yer bulamayınca dinlenmesi |
 | `kOpeners` / `kOpenersOfGame` | 16 / 2 | oda açan thread'ler, bir oyununkiler, her bölge için bir tane |
-| `kBeatSlack` | 10 sn | son beat'ten beri geçen sürenin üstüne izin verilen ekstra süre |
+| `kBeatSlack` | 10 sn | bir odanın geç gelen sözleri için süre, bütün ömrü için bir kez |
 | `kMaxStepsInSecond` | 128*257 | bir beat'in iddia edebileceği saniyedeki en fazla tick hatası |
 | `kMaxRoomBytes` | 32 MiB | bir beat'te bir odanın belleği (kod, geçmiş, replika) |
 | `kMaxRoomBytesInSecond` | 125e6 | bir gigabit, bir beat'in iddia edebileceği saniyedeki en fazla bayt |
@@ -559,7 +571,9 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 | `kWritesInRun` | 64 | run/transaction başına yazma |
 | `kWorldPiece` | 8 MiB | çağrı başına world baytı |
 | varsayılan `call` zaman aşımı | 10 sn | tüm çağrı; `fetch_world` parça başına 20 sn kullanır |
-| başlık adları | `X-Ansekai-Member`, `-Time`, `-Sign` (HMAC), `-Signature` (Ed25519) | bir çağrının kimliği |
+| başlık adları | `X-Ansekai-Member`, `-Time`, `-Sign` (HMAC), `-Signature` (Ed25519), `X-Ansekai-Receiver`, `X-Ansekai-Nonce`, `X-Ansekai-Addressed` (alıcı ve nonce üzerinde de Ed25519) | bir çağrının kimliği |
+| `kNonceBytes` | 16 | bir nonce'un rastgele baytları |
+| `kAddressedFormat` | 3 | bu biçimdeki üyeler her çağrıyı alıcısı için imzalar |
 | `Sync` sabitleri | `sync.hpp` bölümüne bakın | hile önleme sınırları |
 
 ## Isıran şeyler

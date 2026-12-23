@@ -109,10 +109,10 @@ def test_alerts(admin, path):
 
     # A node that stops is down until it comes back, the admins hear both
     node, node_url = start_node(0)
-    key = forget_member(admin, path, node_url)
+    code = forget_member(admin, path, node_url)
 
     try:
-        check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
+        check(call("POST", "/api/setup", {"role": "node", "code": code, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
               "a node joins")
 
         # A node of the tests before had this name and is down, gossip pings a dead member only every few rounds: the stop below must come

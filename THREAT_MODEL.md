@@ -61,10 +61,12 @@ Contents:
 |---|---|---|
 | Root key (`root.key`, passphrase) | owner's computer only | signs the list of release keys; whoever holds it can get code onto every server |
 | Release key | main, `/etc/ansekai/release.key` | signs manifests |
-| Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, join, read releases |
+| Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, sign members, read releases |
+| Password of ScyllaDB | database `site_settings.scylla_password`, locked with AES-256-GCM, on every server; or the env file | read and write the shared usage and logs |
 | Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
 | Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database; back it up apart from the database backups, a backup that leaks with its key gives both |
-| Network key (`ansekai-net:...`) | `site_settings`, env | join the network, download releases |
+| Network key (`ansekai-net:...`) | `site_settings` of every member | download releases; it lets nobody join |
+| Join code (`ansekai-join:...`) | shown to the admin once, the database has its SHA-256 (`network_invites`) | lets one server in, once and within an hour |
 | Master database (PostgreSQL) | main | accounts, games, players, billing state |
 | Game API key | public by design | picks a game; proves nothing |
 | Game token secret | per game, database | signs player tokens, storage links, realtime cursors |
@@ -78,7 +80,7 @@ Contents:
 
 ## 2. The main server
 
-The main is the most valuable target: it holds the account database, signs tickets and gives out the network key.
+The main is the most valuable target: it holds the account database, signs tickets and members and gives out the shared keys.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -87,7 +89,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 | T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
 | R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
-| I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start, and a server whose key can't open the secrets of the site, of a node or of an admin doesn't start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
+| I | Secrets in the database | the network secret, gossip key, ticket and member private keys, member secret, the password of ScyllaDB and the alert tokens in `site_settings`, the node secrets the main keeps in `network_members.secret` and the admin authenticator secrets (`users.totp_secret`, `users.totp_pending`) are locked with AES-256-GCM under a key in a file (`site/secrets.cpp`, `secret_key_path`), so a copy of the database alone shows none; a plain value from before the lock is locked at the next start, and a server whose key can't open the secrets of the site, of a node or of an admin doesn't start (`seal_stored`); responses show booleans for secrets; settings for the public never carry them (`site/ARCHITECTURE.md`) |
 | D | Login brute force | codes of 8 letters (40 random bits), 5 tries per ticket; wrong passwords of an account: 10 per address in 15 min, after 50 from everywhere 3 per address, the server's own machine counts too (`limits::Guesses`); second step 5 tries per ticket, 10 wrong codes per 15 min; every try is taken before it is compared (`auth/ARCHITECTURE.md`) |
 | D | Lock an owner out with wrong tries | right passwords don't count and every address has tries of its own; a browser that signed in before counts apart (`known_device`), for the password and for the second step; an e-mail that got 5 mails while a code lives gets tickets that open with the newest code (`auth/codes.cpp`) |
 | D | Flood of sign ups and mails | 30 sign ups an hour per address, 100 per line of IPv6; codes of accounts go out before everything else, 4 mails side by side (`mail/mail.cpp`) |
@@ -112,11 +114,13 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 ### Signed node calls
 
-- Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
+- Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
-- Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC); only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
+- Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
 - Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
-- Join: network key compared in constant time; HMAC proof with the member secret over network, name and time (60 s); certificate signed by the main; a new member key must be signed by the old one; removed names are refused forever (`network_removed`).
+- Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
+- Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
+- ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`).
 - Names must be real domain names (`allowed_address`); `insecure_network` relaxes this for developer machines only.
 
 ### Gossip
@@ -125,17 +129,22 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
-| S | Fake node joins | network key, HMAC proof, certificate chain to the main's ticket public key; joiner re-checks every field (`network/network.cpp`) |
+| S | Fake node joins | join code good once and for an hour, only the main admits, notice to the admin (`network/network.cpp`) |
+| S | A server that plays the main to a new one | the code carries the main's public key, certificate and ticket key have to match it (`join_main`) |
+| S | Made up use in ScyllaDB | rows signed by their server (`usage/shared.cpp`) |
+| T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`) |
 | S | Fake gossip | MAC + replay + signature + certificate |
 | S | Fake member call | signed tickets, Ed25519 caller signature; over TCP a signed hello, over QUIC a signature at the start of the call that works on one connection only (`network/peers.cpp`, `take_hello` in `webtransport/server.cpp`) |
 | D | A stranger on the port of members | TCP: hello within 5 s, 256 connections without one; QUIC: the signature within 5 s and 64 KiB, 256 connections per address, Retry; both: calls of one member have a part of the queue and of the threads; over QUIC a member that sends faster than its calls run waits |
 | T | Altered node call | signature covers the ticket text; peer frames are AEAD |
 | R | A member denies an action | signatures name the member |
-| I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, member list |
+| I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, network key for releases, login of ScyllaDB, member list |
 | D | Dead or lying member | circuit breaker per member, max 16 calls in flight, "rest" 10 s after no answer (`homes.cpp`); `down` needs 2 accusers |
 | D | Slow or stuck join | pending game creations are retried every 10 s and dropped after 2 minutes (`sweep_pending`) |
-| E | Stolen member secret | the thief can ask for keys until removed; `admin_remove` rotates the gossip key and network secret |
-| E | A room server lies to its home | beats clamped by time since last beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls` |
+| E | Stolen member secret | the secret alone gets no keys, the question is signed with the member key too; `admin_remove` and `admin_renew` make the shared keys new |
+| D | Alerts of one node bury the others | 20 open problems, 20 new ones and 20 notices in an hour per node, the title says which node speaks (`site/alerts.cpp`) |
+| D | A node answers nonsense during a rollout | fields of the wrong kind count as missing, one node stops nothing for the others (`network/rollouts.cpp`) |
+| E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls` |
 
 Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /api/network/release/take` is guarded by `from_main(request)`.
 
@@ -233,18 +242,18 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 
 | Route | Who may call | Auth check |
 |---|---|---|
-| `POST /api/network/join` | a new member via any seed (a node forwards to main) | network key (constant time), name, region, format, HMAC proof (60 s), not removed |
-| `POST /api/network/key`, `/rekey` | a member | HMAC proof with member secret; new key signed by the old; `/rekey` needs a ticket |
+| `POST /api/network/join` | a new member, on the main only (a node answers 404) | join code (its hash, unused, under an hour, for this name), name, region, format, member key, not taken, not removed |
+| `POST /api/network/key`, `/rekey` | a member | HMAC proof with member secret and a signature of the member key; new key signed by the old; `/rekey` needs a ticket |
 | `POST /api/network/update` | main to node | ticket |
 | `GET /api/network/release`, `/release/package` | members | `X-Ansekai-Network-Key`; strict package name regex |
 | `POST /api/network/release/take`, `GET .../take` | the main only | `from_main`, ticket ("-","-") |
 | `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main to node | member ticket `t3` of purpose `create`/`drop`/`stop`/`user`; role must be `node` |
-| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | members | `rooms::network::caller` (signature or HMAC), room ownership checks |
+| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | members | `rooms::network::caller` (signature for this receiver, once), room ownership checks |
 | `POST /api/network/data/take,apply` | members | `caller`; token for the game, change order, expiry |
 | `POST /api/network/worlds/piece` | members | `caller`; the member must have a room of that world |
-| `GET /api/network/numbers` | main | ticket (user and game `-`), role must be `node` |
+| `GET /api/network/numbers`, `/databases` | main | ticket (user and game `-`), role must be `node` |
 | `GET /api/network/metrics` | main | (`metrics/metrics.cpp` `member_metrics`) |
-| `POST /api/network/alert` | nodes | `rooms::network::caller` |
+| `POST /api/network/alert` | nodes | `rooms::network::caller`; 20 open problems, 20 new ones and 20 notices in an hour |
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -324,7 +333,7 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 
 ### What rooms trust
 
-- **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat (plus 10 s) times a limit; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
+- **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat times a limit, with ten seconds for late beats once for the life of a room; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
 - **Tickets** are one use, 60 s, one for a player and a room; the place of a player counts again at hello (`room_full`). **A kicked player** is out with its objects at once and may join again after 3 s (`kKickedFor`), its old sockets are closed by then.
 - **Template code** is compiled and dry-run in a `Draft` room before it goes live; Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
 - **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 messages and 8 MB waiting, of which one player has its share (1024 / players, 16 at least), 512 moves and inputs of a player before a step, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes, 5,000 players wait in a line and 10,000 in a game.

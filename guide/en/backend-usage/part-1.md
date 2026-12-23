@@ -25,12 +25,13 @@ request / loop tick / plugin run / room tick / file transfer
  PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month)
         |
         |  share() thread, every 2 s:
-        |     tell()        -> ScyllaDB account_usage (bytes per account per node)
-        |     learn()       -> reads account_usage of all nodes into `elsewhere`
-        |     tell_months() -> ScyllaDB monthly_usage, monthly_compute (every 30 s)
+        |     tell()        -> ScyllaDB signed_usage, kind "saves" (bytes per account per node), signed by this server
+        |     learn()       -> reads the signed rows of all nodes into `elsewhere`
+        |     tell_months() -> ScyllaDB signed_usage, kind "2026-12" (every 30 s)
+        |     (account_usage, monthly_usage, monthly_compute: the same unsigned, for members from before format 3)
         |     check_limits() every spend_every seconds
         v
- month_spend() = local rows + meter.pending + other nodes (ScyllaDB)
+ month_spend() = local rows + meter.pending + signed rows of other nodes (ScyllaDB)
         |
         +--> check_limits(): blocked set, stopped set, loops::stop_game, overage mail
         +--> over_limit(game): asked by player routes and plugin/loop routes
@@ -235,13 +236,13 @@ Anonymous namespace state: `mutex`, `elsewhere` (map account to `Elsewhere`), `s
 Reads `users.storage_bytes` and `file_bytes`; adds `cache::disk_bytes(user_id)` to storage because the disk cache is part of cloud saves. No row gives zeros.
 
 #### `tell(Database &, self, written, everything)`
-For every account that owns a game here (home empty or this server), computes current bytes. Unless `everything` is true, it skips accounts whose bytes did not change from `written`. Otherwise it inserts a row into ScyllaDB `account_usage (account, node, storage_bytes, file_bytes, updated_at)` and records it in `written` only if the insert succeeded (so a failed insert is retried). Returns the current bytes of all those accounts (`here`). The whole number is written every time, never a difference.
+For every account that owns a game here (home empty or this server), computes current bytes. Unless `everything` is true, it skips accounts whose bytes did not change from `written`. Otherwise it tells the signed row `saves` with `shared::tell` (`storage`, `files`) and inserts the same into `account_usage (account, node, storage_bytes, file_bytes, updated_at)`, which members from before signed rows read, and records it in `written` only if both succeeded (so a failed insert is retried). Returns the current bytes of all those accounts (`here`). The whole number is written every time, never a difference.
 
 #### `bool learn(Database &, self, here)`
-Reads all distinct `games.owner_id`, a hundred at a time, and queries `account_usage` with an `IN (...)` list. If a query fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the bytes of rows whose node is not `self` into `others`. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
+Reads all distinct `games.owner_id`, a hundred at a time, and asks `shared::heard` for the signed `saves` rows and `account_usage` with an `IN (...)` list. If one of them fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the signed bytes of the other members into `others`. An unsigned row counts only for a member from before signed rows (`shared::from_before`), its own row only as a server. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
 
 #### `void tell_months(Database &, self)`
-Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). These tables feed `remote_month` on other servers.
+Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote_month` on other servers, the two tables only the members from before it.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Looks up the plan (it dereferences the result without a check, so the plan id must be valid). If nothing is heard about the account, returns the plan's `storage_bytes` (soft). If the numbers are fresh (under 15 s), returns `max(plan - others.total(), 0)`. If stale (cut off from the others), returns what is kept here plus an even share of what is left: `here + left / servers`. Used by `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp`.
@@ -250,7 +251,7 @@ Looks up the plan (it dereferences the result without a check, so the plan id mu
 `over = saves + cache disk bytes - limit`. It fits if `over <= 0`, or if `saves <= limit` and `cache::make_room(user_id, over)` can free enough. So saves can push cache out, but the cache cannot push saves out. Used by `fits_plan` and `storage/storage.cpp`.
 
 #### `AccountBytes account_totals(Database &, user_id)`
-Local bytes plus other servers' bytes. If this server does not follow the account (no cache entry) and ScyllaDB is connected, asks ScyllaDB right now. Used by `games/games.cpp`, `data/leases.cpp`, and the usage route.
+Local bytes plus other servers' bytes. If this server does not follow the account (no cache entry) and ScyllaDB is connected, asks ScyllaDB right now, like `learn` does. Used by `games/games.cpp`, `data/leases.cpp`, and the usage route.
 
 #### `int64_t last_shared()`
 Returns `shared_at`. Used in `site/observe.cpp` (as `lastShared`).
@@ -261,6 +262,34 @@ The loop. Each round (every 2 s via a condition variable wait that wakes on stop
 2. Any exception is printed and the loop continues.
 3. Every `spend_every` seconds, call `check_limits` (this also runs on a server outside a network, using what it counts alone). Exceptions are printed.
 Started in `main.cpp` as a `std::jthread` with `config.spend_check_seconds`. It uses `db::thread_connection()`, a database connection for this thread.
+
+### `Ansekai/backend/src/usage/shared.cpp` and `shared.hpp` — signed rows between servers
+
+Namespace `ansekai::usage::shared`. Each server writes its own rows into the ScyllaDB table `signed_usage` (`cql/004_signed.cql`) and signs them with its member key. The bill and the limits count on what other servers wrote, so each row proves who wrote it: a row that isn't of a member and signed by it says nothing.
+
+#### Constants
+`kSaves` = `"saves"` (the kind of what an account keeps; every other kind is a month like `2026-12`), `kKeysFor` 10 s, `kAccountsPerQuery` 100, `kMaxChecked` and `kMaxNewest` 200000, `kSignedFormat` 3, `kClockAhead` 5 minutes.
+
+#### `struct Members` and `members()`
+Who may tell something: `keys` has the public key of every member, from its certificate in `network_members`. `gone` has the keys of the members the admin took out (`network_removed.member_key`) or forgot (`network_forgotten`), by name, a name may have had more than one: each counts for the months up to the one its member left in (`Gone::month`), so what was used there stays on the bill and nothing comes after it, and never for `saves`, because nobody reaches what a server keeps that is out. `before` holds the members whose newest format in gossip is under 3. Read again after 10 seconds.
+
+#### `signed_text(network, account, kind, node, body)`
+The text a row is signed over: `usage`, the network, the account, the kind, the server and the body. So a row can't be moved to another account, month or server.
+
+#### `read_row(...)`
+The numbers of a row, or nothing when its server is unknown, the signature fits none of its keys, the body is no JSON object with `at`, or `at` is more than 5 minutes ahead (`kClockAhead`): a row from a wrong clock would hide every later one. Checked signatures are remembered (`checked`, by a SHA-256), the same rows come every few seconds. `newest` keeps the latest row of each server for an account and kind: an older one put back in its place gives the numbers of the newer one.
+
+#### `bool tell(account, kind, numbers)`
+Adds the time in ms as `at`, signs the body with the member key and writes the row. The whole numbers every time. True without a write on a server that has no name or no member key; false when ScyllaDB didn't answer. Callers: `tell` and `tell_months` in `accounts.cpp`.
+
+#### `heard(accounts, kind)` -> `optional<map<account, map<server, numbers>>>`
+What the other servers told of these accounts, a hundred accounts a query. This server's own rows are skipped. Nothing when ScyllaDB didn't answer. Callers: `learn`, `account_totals`, `remote_month`.
+
+#### `bool from_before(member)`
+Does this member run a build from before signed rows. Only then its rows in the unsigned tables count.
+
+#### `number(numbers, name)` and `number(column)`
+A number of a signed row or of a text column. Nothing below zero, and 0 for what isn't a number.
 
 ### `Ansekai/backend/src/usage/usage.cpp` — meter, bill math and the usage route
 
@@ -292,7 +321,7 @@ Reads nine numbers starting at column `first` and adds the meter's pending count
 For every game of the account on this server (deleted ones too, since their use stays on the bill) sums `month_from` with pending, and adds each game's `loops::live` memory, ticks and micros into `running`.
 
 #### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
-Asks ScyllaDB (`monthly_usage` and `monthly_compute`) for what other nodes reported. Returns empty if the node has no name or ScyllaDB is not connected. Rows of this node are skipped. If `extra` is given and the row's node is in `paid`, its use goes to `extra` instead.
+Asks ScyllaDB for what other nodes reported: the signed rows of the month (`shared::heard`), and `monthly_usage` and `monthly_compute` only for members from before signed rows (`shared::from_before`). Returns empty if the node has no name or ScyllaDB is not connected. Rows of this node are skipped. If `extra` is given and the row's node is in `paid`, its use goes to `extra` instead.
 
 #### `bool is_uuid(std::string_view)`
 True for 36 characters with dashes at 8, 13, 18, 23 and hex digits elsewhere.
@@ -369,11 +398,15 @@ Registers `GET /api/game/usage` with `RouteMode::Blocking` (it runs where blocki
 | `kRewritePeriod` | 60 s | Rewrite every account row |
 | `kMonthPeriod` | 30 s | Tell monthly totals to ScyllaDB |
 | `kAccountsPerQuery` | 100 | Accounts per ScyllaDB read |
+| `kKeysFor` | 10 s | The keys of the members are read again after this |
+| `kMaxChecked`, `kMaxNewest` | 200000 | Checked signatures and latest rows in memory, cleared when full |
+| `kSignedFormat` | 3 | Members of this format sign their rows |
+| `kClockAhead` | 5 min | How far ahead of the clock a signed row may be |
 | `kWindow` (cpu) | 1 s | CPU percent window |
 | `spend_every` | `config.spend_check_seconds` | How often `check_limits` runs. Set in `core/config.cpp` from the env var `ANSEKAI_SPEND_CHECK_EVERY`, default 30, at least 1 |
 | `region_multiplier` | 2.0 +0.1 per region after 2, max 3.0 | Cost multiplier of paid regions |
 
-ScyllaDB tables used: `account_usage`, `monthly_usage`, `monthly_compute`. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`.
+ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `monthly_compute` for members from before it. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
 
 ## Things that bite
 

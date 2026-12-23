@@ -27,6 +27,12 @@ namespace ansekai::scylla
     // It keeps trying in the background, a server whose ScyllaDB is down still starts
     void start(const core::Config &config, const std::string &cql_folder);
 
+    // The login of the cluster may have changed, on the network page or on the main of this node: the connection is made again with it when it did
+    void login_changed();
+
+    // What the cluster said last while it takes nothing, empty while it works
+    std::string problem();
+
     // Does .env name a cluster at all
     bool enabled();
 

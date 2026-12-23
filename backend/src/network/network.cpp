@@ -7,6 +7,8 @@
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/updating.hpp"
+#include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
 
@@ -17,15 +19,19 @@
 #include <openssl/hmac.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <set>
+#include <functional>
+#include <future>
 #include <iostream>
+#include <set>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <string_view>
@@ -47,7 +53,12 @@ using json = nlohmann::json;
 /**
  * Constants
  */
-constexpr std::string_view kKeyPrefix = "ansekai-net:"; // ansekai-net:<id>:<secret>
+constexpr std::string_view kKeyPrefix = "ansekai-net:"; // ansekai-net:<id>:<secret>, what members show when they ask for a release
+constexpr std::string_view kInvitePrefix = "ansekai-join:"; // ansekai-join:<id>:<secret>:<public key of the main>:<address of the main>
+constexpr std::size_t kInviteBytes = 32;
+constexpr std::string_view kInviteLife = "1 hour";
+constexpr int kMaxInvites = 20; // Codes that wait for their server
+constexpr std::size_t kMaxLogin = 200; // Letters of a name or a password of ScyllaDB
 constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
 constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
@@ -66,6 +77,41 @@ namespace
     {
         std::string id;
         std::string secret;
+    };
+
+    // Keys of members the admin forgot, every certificate that comes is looked up here
+    std::mutex forgotten_mutex;
+    std::set<std::string, std::less<>> forgotten;
+
+    bool is_forgotten(std::string_view key)
+    {
+        std::scoped_lock lock(forgotten_mutex);
+
+        return forgotten.contains(key);
+    }
+
+    void load_forgotten(Database &database)
+    {
+        std::set<std::string, std::less<>> keys;
+
+        for (const auto &row : database.query("SELECT member_key FROM network_forgotten"))
+        {
+            keys.insert(*row[0]);
+        }
+
+        std::scoped_lock lock(forgotten_mutex);
+
+        forgotten = std::move(keys);
+    }
+
+    // What a new server is given to join: the network, a secret that is good once, the key the main signs with and where the main is.
+    // The key is the root of all trust of a member, it comes from the admin and not from the server that answers
+    struct Invite
+    {
+        std::string network;
+        std::string secret;
+        std::string ticket_key;
+        std::string main;
     };
 
     bool hex(std::string_view text, std::size_t size)
@@ -92,9 +138,9 @@ namespace
         return Key{std::string(text.substr(0, colon)), std::string(text.substr(colon + 1))};
     }
 
-    std::string key_text(const std::string &id, const std::string &secret)
+    std::string invite_text(const Invite &invite)
     {
-        return std::string(kKeyPrefix) + id + ":" + secret;
+        return std::string(kInvitePrefix) + invite.network + ":" + invite.secret + ":" + invite.ticket_key + ":" + invite.main;
     }
 
     bool same(std::string_view left, std::string_view right)
@@ -108,6 +154,8 @@ namespace
 
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
+
+    void push_keys(Database &database);
 
     // The build of this server and the formats it reads, both sides of a join check that they share one
     json protocol_json()
@@ -136,11 +184,72 @@ namespace
                 .body = json{{"error", "protocol_unsupported"}, {"protocol", protocol_json()}}.dump()};
     }
 
-    // A domain, or an address with its scheme and port when there is no domain yet
+    // A domain, or an address with its scheme and port when there is no domain yet: nothing before the host and nothing behind the port, scripts of the
+    // servers build addresses from it
     bool valid_name(std::string_view name)
     {
-        return !name.empty() && name.size() <= kMaxName &&
-               std::ranges::all_of(name, [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || std::string_view(".-:/_[]").contains(letter); });
+        for (std::string_view scheme : {"https://", "http://"})
+        {
+            if (name.starts_with(scheme))
+            {
+                name.remove_prefix(scheme.size());
+                break;
+            }
+        }
+
+        // An IPv6 address stands in brackets, the port is what follows the last colon after them
+        bool brackets = name.starts_with('[');
+        std::size_t end = brackets ? name.find(']') : name.find(':');
+
+        if (brackets && end == std::string_view::npos)
+        {
+            return false;
+        }
+
+        std::string_view host = brackets ? name.substr(1, end - 1) : name.substr(0, end);
+        std::string_view port = end == std::string_view::npos ? "" : name.substr(brackets ? end + 1 : end);
+
+        if (host.empty() || name.size() > kMaxName || (!port.empty() && (port.size() < 2 || port.size() > 6 || port.front() != ':')) ||
+            !std::ranges::all_of(port.substr(std::min<std::size_t>(port.size(), 1)), [](char letter) { return letter >= '0' && letter <= '9'; }))
+        {
+            return false;
+        }
+
+        return brackets ? std::ranges::all_of(host, [](char letter) { return std::isxdigit(static_cast<unsigned char>(letter)) || letter == ':'; })
+                        : std::isalnum(static_cast<unsigned char>(host.front())) &&
+                              std::ranges::all_of(host, [](char letter) { return std::isalnum(static_cast<unsigned char>(letter)) || letter == '.' || letter == '-'; });
+    }
+
+    std::optional<Invite> parse_invite(std::string_view text)
+    {
+        if (!text.starts_with(kInvitePrefix))
+        {
+            return std::nullopt;
+        }
+
+        text.remove_prefix(kInvitePrefix.size());
+
+        std::array<std::string_view, 3> parts;
+
+        for (std::string_view &part : parts)
+        {
+            std::size_t colon = text.find(':');
+
+            if (colon == std::string_view::npos)
+            {
+                return std::nullopt;
+            }
+
+            part = text.substr(0, colon);
+            text.remove_prefix(colon + 1);
+        }
+
+        if (!hex(parts[0], kIdBytes * 2) || !hex(parts[1], kInviteBytes * 2) || !hex(parts[2], kTicketKeySize) || !valid_name(text))
+        {
+            return std::nullopt;
+        }
+
+        return Invite{std::string(parts[0]), std::string(parts[1]), std::string(parts[2]), std::string(text)};
     }
 
     std::string trim_name(std::string name)
@@ -161,23 +270,6 @@ namespace
         std::string name = trim_name(config.node_name.empty() ? config.public_url : config.node_name);
 
         return name.starts_with("https://") ? name.substr(8) : name;
-    }
-
-    std::vector<std::string> split_seeds(std::string_view text)
-    {
-        std::vector<std::string> seeds;
-
-        for (auto part : text | std::views::split(','))
-        {
-            std::string seed = trim_name(std::string(part.begin(), part.end()));
-
-            if (!seed.empty())
-            {
-                seeds.push_back(std::move(seed));
-            }
-        }
-
-        return seeds;
     }
 
     json members_json(Database &database)
@@ -241,58 +333,49 @@ namespace
         return {status, std::move(answer)};
     }
 
-    // Ask the seeds in order until one admits this server, an answer that refuses stops the search because every member would say the same
-    std::expected<json, Response> join_through(const std::vector<std::string> &seeds, const Key &key, const std::string &name, const std::string &region,
-                                               uint16_t gossip_port, const ansekai::auth::SigningKeys &own)
+    // Ask the main to admit this server. The code names the main and the key it signs with: an answer signed with another one is from somebody else
+    std::expected<json, Response> join_main(const Invite &invite, const std::string &name, const std::string &region, uint16_t gossip_port, const ansekai::auth::SigningKeys &own)
     {
-        std::string request = json{{"key", key_text(key.id, key.secret)}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()},
+        std::string request = json{{"network", invite.network}, {"invite", invite.secret}, {"name", name}, {"region", region}, {"gossipPort", gossip_port}, {"protocol", protocol_json()},
                                    {"memberKey", own.public_key}}
                                   .dump();
+        auto [status, text] = post_json(ansekai::network::url_of(invite.main) + "/api/network/join", request);
+        json answer = json::parse(text, nullptr, false);
 
-        for (const auto &seed : seeds)
+        if (status == 200 && answer.is_object() && text_field(answer, "network") == invite.network && answer.contains("members") && answer["members"].is_array() &&
+            text_field(answer, "gossipKey").size() == kGossipKeyBytes * 2 && text_field(answer, "ticketKey") == invite.ticket_key && answer.contains("certificate") &&
+            ansekai::network::certified(answer["certificate"], name, "node", region, invite.ticket_key) && ansekai::network::certificate_key(answer["certificate"]) == own.public_key &&
+            text_field(answer, "memberSecret").size() == kMemberSecretBytes * 2)
         {
-            auto [status, text] = post_json(ansekai::network::url_of(seed) + "/api/network/join", request);
-            json answer = json::parse(text, nullptr, false);
-
-            // The certificate names the key this server made: a seed that passes the request on could leave the key out and keep the secret for later
-
-            if (status == 200 && answer.is_object() && answer.value("network", "") == key.id && answer.contains("members") && answer["members"].is_array() &&
-                answer.value("gossipKey", "").size() == kGossipKeyBytes * 2 && answer.value("ticketKey", "").size() == kTicketKeySize &&
-                answer.contains("certificate") && ansekai::network::certified(answer["certificate"], name, "node", region, answer.value("ticketKey", "")) &&
-                ansekai::network::certificate_key(answer["certificate"]) == own.public_key &&
-                answer.value("memberSecret", "").size() == kMemberSecretBytes * 2)
-            {
-                return answer;
-            }
-
-            if (status == 403)
-            {
-                return std::unexpected(error_response(403, "wrong_key"));
-            }
-
-            if (status == 409)
-            {
-                return std::unexpected(error_response(409, "name_taken"));
-            }
-
-            if (status == 426 || (status == 200 && answer.is_object() && !shares_format(answer)))
-            {
-                return std::unexpected(error_response(426, "protocol_unsupported"));
-            }
-
-            if (status == 400)
-            {
-                return std::unexpected(error_response(400, answer.is_object() ? answer.value("error", "invalid_request") : "invalid_request"));
-            }
-
-            std::cerr << "network seed " << seed << " didn't admit this server, status " << status << std::endl;
+            return shares_format(answer) ? std::expected<json, Response>(answer) : std::unexpected(error_response(426, "protocol_unsupported"));
         }
 
-        return std::unexpected(error_response(502, "seed_unreachable"));
+        std::string error = answer.is_object() ? text_field(answer, "error") : "";
+
+        std::cerr << "the main " << invite.main << " didn't admit this server, status " << status << (error.empty() ? "" : ": " + error) << std::endl;
+
+        if (status == 403 || status == 409 || status == 426 || status == 400)
+        {
+            return std::unexpected(error_response(static_cast<int>(status), error.empty() ? "invalid_request" : error));
+        }
+
+        return std::unexpected(error_response(502, "main_unreachable"));
+    }
+
+    // The login of ScyllaDB the main hands out, an answer without one is from a main that has none or from before it did
+    void take_scylla(Database &database, const json &answer)
+    {
+        if (!answer.contains("scylla") || !answer["scylla"].is_object())
+        {
+            return;
+        }
+
+        database.query("UPDATE site_settings SET scylla_user = $1, scylla_password = $2",
+                       {text_field(answer["scylla"], "user"), ansekai::site::secrets::seal(text_field(answer["scylla"], "password"))});
     }
 
     // Keep the network and its members, the setup is done after this
-    bool store_join(Database &database, const Key &key, const std::string &name, const std::string &region, const std::string &language, const json &answer,
+    bool store_join(Database &database, const Invite &invite, const std::string &name, const std::string &region, const std::string &language, const json &answer,
                     const ansekai::auth::SigningKeys &own)
     {
         Transaction transaction(database);
@@ -300,7 +383,7 @@ namespace
         auto rows = database.query("UPDATE site_settings SET setup_done = true, role = 'node', language = $1, network_id = $2, network_secret = $3, node_name = $4, "
                                    "gossip_key = $5, region = $6, ticket_public = $7, certificate = $8, member_secret = $9, member_private = $10, member_public = $11 "
                                    "WHERE setup_done = false RETURNING id",
-                                   {language, key.id, ansekai::site::secrets::seal(key.secret), name, ansekai::site::secrets::seal(answer["gossipKey"].get<std::string>()), region, answer["ticketKey"].get<std::string>(),
+                                   {language, invite.network, ansekai::site::secrets::seal(text_field(answer, "networkSecret")), name, ansekai::site::secrets::seal(answer["gossipKey"].get<std::string>()), region, answer["ticketKey"].get<std::string>(),
                                     answer["certificate"].dump(), ansekai::site::secrets::seal(answer["memberSecret"].get<std::string>()), ansekai::site::secrets::seal(own.private_key), own.public_key});
 
         if (rows.empty())
@@ -326,8 +409,10 @@ namespace
             }
         }
 
+        take_scylla(database, answer);
         transaction.commit();
         ansekai::site::load(database);
+        ansekai::scylla::login_changed();
 
         return true;
     }
@@ -335,13 +420,18 @@ namespace
     std::string proof_of(const std::string &secret, const std::string &network, const std::string &name, int64_t time);
     int64_t now_seconds();
 
+    json scylla_json(const ansekai::site::Settings &settings)
+    {
+        return {{"user", settings.scylla_user}, {"password", settings.scylla_password}};
+    }
+
     // A public key of Ed25519 as hex, what a member proves it holds
     bool member_key_text(std::string_view text)
     {
         return hex(text, kTicketKeySize);
     }
 
-    // A member admits a new one that shows the key, any member can do it so a seed doesn't have to be the main
+    // The main admits a server that shows a code the admin made. The code is used up with the member it makes, a server that fails here can try again
     Response join(const Request &request, const Config &config)
     {
         auto settings = ansekai::site::settings();
@@ -351,19 +441,10 @@ namespace
             return error_response(404, "not_found");
         }
 
-        // Only the main signs members, a node passes the join on, so any member still works as a seed
+        // Only the main signs members, and a code goes straight to it: a node on the way could keep it for itself
         if (settings->role == "node")
         {
-            auto main = ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
-
-            if (main.empty())
-            {
-                return error_response(503, "main_unreachable");
-            }
-
-            auto [status, text] = post_json(ansekai::network::url_of(*main.front()[0]) + "/api/network/join", std::string(request.body));
-
-            return status == 0 ? error_response(503, "main_unreachable") : Response{.status = static_cast<int>(status), .body = text};
+            return error_response(404, "not_the_main");
         }
 
         json body = json::parse(request.body, nullptr, false);
@@ -373,12 +454,22 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        auto key = parse_key(text_field(body, "key"));
         std::string name = trim_name(text_field(body, "name"));
+        std::string invite = text_field(body, "invite");
 
-        if (!key || !same(key->id, settings->network_id) || !same(key->secret, settings->network_secret))
+        // A server from before the codes shows the key of the network, it opens nothing here anymore
+        if (!hex(invite, kInviteBytes * 2) || text_field(body, "network") != settings->network_id)
         {
-            return error_response(403, "wrong_key");
+            return error_response(403, "wrong_join_code");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        // Only who has a code that is still good hears more, like which names are taken. It is used up at the end, with the member it makes
+        if (database.query("SELECT 1 FROM network_invites WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now() AND (name = '' OR name = $2)", {ansekai::auth::sha256_hex(invite), name})
+                .empty())
+        {
+            return error_response(403, "wrong_join_code");
         }
 
         if (!valid_name(name))
@@ -404,72 +495,63 @@ namespace
             return error_response(400, "invalid_region");
         }
 
-        auto &database = ansekai::db::thread_connection();
-
         if (!database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
         {
             return error_response(409, "name_removed");
         }
 
-        // A build from before member keys sends none, its certificate has none and the others take its word as before:
-        // only while the network still reads their first format, past it every member signs with a key of its own
+        // Every member signs with a key of its own
         std::string member_key = text_field(body, "memberKey");
 
-        if (member_key.empty() ? !ansekai::network::protocol::readable(1) : !member_key_text(member_key))
+        if (!member_key_text(member_key))
         {
             return error_response(400, "invalid_member_key");
         }
 
-        // A name that is taken is the same node only when it proves it with the secret of that node, the key of the network alone would let
-        // anyone who has it take the place of a member: its certificate, its key and the calls the others make to it
-        auto taken = database.query("SELECT secret, COALESCE(member_key, '') FROM network_members WHERE name = $1", {name});
-
-        if (!taken.empty())
+        // The name of a member is its own, a server that comes back fresh under it is let in after the admin forgot the old one
+        if (!database.query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
         {
-            int64_t time = body.contains("time") && body["time"].is_number_integer() ? body["time"].get<int64_t>() : 0;
-
-            if (name == settings->node_name || taken.front()[0]->empty() || std::abs(time - now_seconds()) > kMaxProofAge ||
-                !same(text_field(body, "proof"), proof_of(ansekai::site::secrets::open(*taken.front()[0]), settings->network_id, name, time)))
-            {
-                return error_response(409, "name_taken");
-            }
-
-            // The secret went through the seed the member joined with, its private key never left it: a join under a name with a key is signed by it,
-            // like a new key on /api/network/key. With the same key and the secret alone the seed got a new secret and kept the member out
-            const std::string &kept_key = *taken.front()[1];
-
-            if (!kept_key.empty() &&
-                !ansekai::auth::verify_signature(kept_key, "member-key\n" + settings->network_id + "\n" + name + "\n" + std::to_string(time) + "\n" + member_key,
-                                                 text_field(body, "keySignature")))
-            {
-                return error_response(403, "key_signature");
-            }
+            return error_response(409, "name_taken");
         }
 
         // The member proves who it is to the main with this secret later, like when the key of gossip changes
         std::string certificate = ansekai::network::certify(settings->ticket_private, name, "node", region, member_key);
         std::string secret = ansekai::auth::random_token(kMemberSecretBytes);
         uint16_t gossip_port = port_field(body, "gossipPort");
-        auto rows = database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key) "
-                                   "VALUES ($1, 'node', $2::int, $3, $4, $5, $6) "
-                                   "ON CONFLICT (name) DO UPDATE SET last_seen = now(), status = 'alive', region = $3, certificate = $4, secret = $5, member_key = $6, "
-                                   "gossip_port = CASE WHEN $2::int = 0 THEN network_members.gossip_port ELSE $2::int END "
-                                   "WHERE network_members.role = 'node' RETURNING name",
-                                   {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key});
 
-        if (rows.empty())
         {
-            return error_response(409, "name_taken");
+            Transaction transaction(database);
+
+            // One server for each code, two that come at once wait for each other here
+            if (database.query("UPDATE network_invites SET used_at = now(), used_by = $2 WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now() AND (name = '' OR name = $2) RETURNING 1",
+                               {ansekai::auth::sha256_hex(invite), name})
+                    .empty())
+            {
+                return error_response(403, "wrong_join_code");
+            }
+
+            if (database.query("INSERT INTO network_members (name, role, gossip_port, region, certificate, secret, member_key, signs_keys) "
+                               "VALUES ($1, 'node', $2::int, $3, $4, $5, $6, true) ON CONFLICT (name) DO NOTHING RETURNING name",
+                               {name, std::to_string(gossip_port), region, certificate, ansekai::site::secrets::seal(secret), member_key})
+                    .empty())
+            {
+                return error_response(409, "name_taken");
+            }
+
+            transaction.commit();
         }
 
         ansekai::network::gossip::admit(name, "node", region, gossip_port, certificate);
+        ansekai::site::alerts::tell("A server joined the network", name + " in " + region + ". If you made no code for it, take it out on the network page.");
 
-        // The answer goes only to a server that showed the key, the key of gossip lets it talk to the others
+        // The answer goes only to a server that showed a code, the key of gossip lets it talk to the others
         return {.body = json{{"network", settings->network_id},
                              {"gossipKey", settings->gossip_key},
                              {"ticketKey", settings->ticket_public},
                              {"certificate", json::parse(certificate)},
                              {"memberSecret", secret},
+                             {"networkSecret", settings->network_secret},
+                             {"scylla", scylla_json(*settings)},
                              {"protocol", protocol_json()},
                              {"members", members_json(database)}}
                             .dump()};
@@ -526,9 +608,18 @@ namespace
             member.erase("certificate");
         }
 
+        json invites = json::array();
+
+        for (const auto &row : ansekai::db::thread_connection().query("SELECT code_hash, name, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM network_invites "
+                                                                      "WHERE used_at IS NULL AND expires_at > now() ORDER BY created_at"))
+        {
+            // The hash tells the codes apart, a code itself is only shown once
+            invites.push_back({{"id", row[0]->substr(0, 16)}, {"name", *row[1]}, {"expiresAt", *row[2]}});
+        }
+
         // The network speaks the newest format every member reads, an old member holds everyone back until it is updated
         return {.body = json{{"network", settings->network_id},
-                             {"key", key_text(settings->network_id, settings->network_secret)},
+                             {"invites", invites},
                              {"name", settings->node_name},
                              {"region", settings->region},
                              {"format", ansekai::network::protocol::sending()},
@@ -537,6 +628,185 @@ namespace
                              {"transports", transports_json()},
                              {"members", members}}
                             .dump()};
+    }
+
+    // A code for one new server, shown once: only its hash stays here
+    Response admin_invite(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string name = body.is_object() ? trim_name(text_field(body, "name")) : "";
+        auto settings = ansekai::site::settings();
+
+        if (!ansekai::auth::is_json(request) || !body.is_object())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (settings->role != "main" || settings->network_id.empty())
+        {
+            return error_response(409, "not_the_main");
+        }
+
+        if (!name.empty() && !valid_name(name))
+        {
+            return error_response(400, "invalid_name");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        if (!name.empty() && !database.query("SELECT 1 FROM network_removed WHERE name = $1", {name}).empty())
+        {
+            return error_response(409, "name_removed");
+        }
+
+        if (!name.empty() && !database.query("SELECT 1 FROM network_members WHERE name = $1", {name}).empty())
+        {
+            return error_response(409, "name_taken");
+        }
+
+        database.query("DELETE FROM network_invites WHERE expires_at < now() - interval '7 days'");
+
+        if (std::stoi(*database.query("SELECT count(*) FROM network_invites WHERE used_at IS NULL AND expires_at > now()").front()[0]) >= kMaxInvites)
+        {
+            return error_response(409, "too_many_codes");
+        }
+
+        Invite invite{settings->network_id, ansekai::auth::random_token(kInviteBytes), settings->ticket_public, settings->node_name};
+        auto rows = database.query("INSERT INTO network_invites (code_hash, name, expires_at) VALUES ($1, $2, now() + $3::interval) "
+                                   "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+                                   {ansekai::auth::sha256_hex(invite.secret), name, std::string(kInviteLife)});
+
+        return {.status = 201, .body = json{{"code", invite_text(invite)}, {"name", name}, {"expiresAt", *rows.front()[0]}}.dump()};
+    }
+
+    // A code that was given to the wrong hands opens nothing anymore
+    Response admin_uninvite(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string id = body.is_object() ? text_field(body, "id") : "";
+
+        if (!hex(id, 16) || ansekai::db::thread_connection().query("DELETE FROM network_invites WHERE left(code_hash, 16) = $1 AND used_at IS NULL RETURNING 1", {id}).empty())
+        {
+            return error_response(404, "code_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
+    // The databases of one server: whether PostgreSQL and ScyllaDB answer it now
+    json databases_here()
+    {
+        bool postgres = true;
+
+        try
+        {
+            ansekai::db::thread_connection().query("SELECT 1");
+        }
+        catch (const ansekai::db::DatabaseError &)
+        {
+            postgres = false;
+        }
+
+        return {{"postgres", postgres}, {"scylla", ansekai::scylla::enabled() ? json(ansekai::scylla::probe()) : json(nullptr)}, {"scyllaProblem", ansekai::scylla::problem()}};
+    }
+
+    // The main asks a node for its databases, the network page shows them
+    Response node_databases(const Request &request)
+    {
+        auto ticket = ansekai::network::homes::read_ticket(request);
+
+        if (ansekai::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
+        {
+            return error_response(404, "not_found");
+        }
+
+        return {.body = databases_here().dump()};
+    }
+
+    // Which databases every server reaches. The nodes are asked at the same time, one that doesn't answer is null
+    Response admin_databases(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        auto settings = ansekai::site::settings();
+        json members = json::object();
+        std::vector<std::pair<std::string, std::future<json>>> asked;
+
+        for (const auto &row : ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'node'"))
+        {
+            asked.emplace_back(*row[0], std::async(std::launch::async, [name = *row[0], ticket = ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60))]() -> json
+            {
+                auto answer = ansekai::network::homes::call_member(name, "GET", "/api/network/databases", "", "", ticket);
+                json state = answer && answer->status == 200 ? json::parse(answer->body, nullptr, false) : json(nullptr);
+
+                if (!state.is_object())
+                {
+                    return nullptr;
+                }
+
+                auto flag = [&state](const char *field) { return state.contains(field) && state[field].is_boolean() ? state[field] : json(nullptr); };
+
+                return {{"postgres", flag("postgres")}, {"scylla", flag("scylla")}, {"scyllaProblem", text_field(state, "scyllaProblem").substr(0, 200)}};
+            }));
+        }
+
+        members[settings->node_name] = databases_here();
+
+        for (auto &[name, answer] : asked)
+        {
+            members[name] = answer.get();
+        }
+
+        return {.body = json{{"members", members}, {"scylla", {{"configured", ansekai::scylla::enabled()}, {"user", settings->scylla_user}, {"passwordSet", !settings->scylla_password.empty()}}}}.dump()};
+    }
+
+    // The login of ScyllaDB: kept locked here, used at once and handed to every node
+    Response admin_scylla(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = json::parse(request.body, nullptr, false);
+        std::string user = body.is_object() ? text_field(body, "user") : "";
+        std::string password = body.is_object() ? text_field(body, "password") : "";
+
+        if (!ansekai::auth::is_json(request) || !body.is_object() || user.size() > kMaxLogin || password.size() > kMaxLogin || (user.empty() && !password.empty()))
+        {
+            return error_response(400, "invalid_login");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+
+        // Without a password the one there stays, only the name changes; an empty name takes both away
+        if (user.empty() || !password.empty())
+        {
+            database.query("UPDATE site_settings SET scylla_user = $1, scylla_password = $2", {user, ansekai::site::secrets::seal(password)});
+        }
+        else
+        {
+            database.query("UPDATE site_settings SET scylla_user = $1", {user});
+        }
+
+        ansekai::site::load(database);
+        ansekai::scylla::login_changed();
+        push_keys(database);
+
+        return {.body = "{}"};
     }
 
     // The main picks how members call each other, the nodes learn it the next time they ask for the key of gossip
@@ -627,6 +897,12 @@ namespace
         return {.body = "{}"};
     }
 
+    // What a member signs when it asks the main for the keys
+    std::string keys_text(const std::string &network, const std::string &name, int64_t time)
+    {
+        return "network-keys\n" + network + "\n" + name + "\n" + std::to_string(time);
+    }
+
     std::string proof_of(const std::string &secret, const std::string &network, const std::string &name, int64_t time)
     {
         std::string text = network + "\n" + name + "\n" + std::to_string(time);
@@ -651,6 +927,19 @@ namespace
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
+    // What members that were forgotten signed with, by their name
+    json forgotten_keys(Database &database)
+    {
+        json keys = json::array();
+
+        for (const auto &row : database.query("SELECT name, member_key FROM network_forgotten ORDER BY forgotten_at"))
+        {
+            keys.push_back({{"name", *row[0]}, {"key", *row[1]}});
+        }
+
+        return keys;
+    }
+
     json removed_names(Database &database)
     {
         json names = json::array();
@@ -663,9 +952,23 @@ namespace
         return names;
     }
 
+    // A member is out for good, what it signed its use with stays: its months are still on the bill
+    void take_out(Database &database, const std::string &name)
+    {
+        std::string key;
+
+        for (const auto &row : database.query("SELECT certificate FROM network_members WHERE name = $1", {name}))
+        {
+            key = ansekai::network::certificate_key(json::parse(*row[0], nullptr, false));
+        }
+
+        database.query("INSERT INTO network_removed (name, member_key) VALUES ($1, $2) ON CONFLICT DO NOTHING", {name, key});
+        database.query("DELETE FROM network_members WHERE name = $1", {name});
+    }
+
     // A new key of gossip, the key of the network and the names that are out, from the main, on a node
     // A node keeps the key of the network for its releases, it asks for them with it; empty is a main from before it told it
-    void take_key(Database &database, const std::string &gossip_key, const std::string &network_secret, const json &removed)
+    void take_key(Database &database, const std::string &gossip_key, const std::string &network_secret, const json &removed, const json &forgotten)
     {
         Transaction transaction(database);
 
@@ -680,13 +983,32 @@ namespace
         {
             if (name.is_string())
             {
-                database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name.get<std::string>()});
-                database.query("DELETE FROM network_members WHERE name = $1", {name.get<std::string>()});
+                take_out(database, name.get<std::string>());
                 ansekai::network::gossip::forget(name.get<std::string>());
             }
         }
 
+        // The old key of a name that is free again opens nothing here either, a new server under the name has another one
+        for (const auto &member : forgotten)
+        {
+            std::string name = member.is_object() ? text_field(member, "name") : "";
+            std::string key = member.is_object() ? text_field(member, "key") : "";
+
+            if (member_key_text(key) && !database.query("INSERT INTO network_forgotten (member_key, name) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1", {key, name}).empty())
+            {
+                for (const auto &row : database.query("SELECT certificate FROM network_members WHERE name = $1", {name}))
+                {
+                    if (ansekai::network::certificate_key(json::parse(*row[0], nullptr, false)) == key)
+                    {
+                        database.query("DELETE FROM network_members WHERE name = $1", {name});
+                        ansekai::network::gossip::drop(name);
+                    }
+                }
+            }
+        }
+
         transaction.commit();
+        load_forgotten(database);
         ansekai::site::load(database);
     }
 
@@ -706,7 +1028,11 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        take_key(ansekai::db::thread_connection(), text_field(body, "gossipKey"), text_field(body, "networkSecret"), body["removed"]);
+        auto &database = ansekai::db::thread_connection();
+
+        take_scylla(database, body);
+        take_key(database, text_field(body, "gossipKey"), text_field(body, "networkSecret"), body["removed"], body.contains("forgotten") ? body["forgotten"] : json::array());
+        ansekai::scylla::login_changed();
 
         return {.body = "{}"};
     }
@@ -760,11 +1086,25 @@ namespace
             return error_response(403, "removed");
         }
 
-        auto rows = database.query("SELECT secret, role, region, member_key, certificate FROM network_members WHERE name = $1 AND secret <> ''", {name});
+        auto rows = database.query("SELECT secret, role, region, member_key, certificate, signs_keys FROM network_members WHERE name = $1 AND secret <> ''", {name});
 
         if (rows.empty() || std::abs(time - now_seconds()) > kMaxProofAge || !same(text_field(body, "proof"), proof_of(ansekai::site::secrets::open(*rows.front()[0]), settings->network_id, name, time)))
         {
             return error_response(403, "wrong_proof");
+        }
+
+        // The secret went through other hands when a member joined through a seed, the key it signs with never left it: a member that signed this question
+        // once always has to. One on a build from before that doesn't sign it yet
+        bool signs = !rows.front()[3]->empty() && ansekai::auth::verify_signature(*rows.front()[3], keys_text(settings->network_id, name, time), text_field(body, "signature"));
+
+        if (!signs && *rows.front()[5] == "t")
+        {
+            return error_response(403, "wrong_proof");
+        }
+
+        if (signs && *rows.front()[5] != "t")
+        {
+            database.query("UPDATE network_members SET signs_keys = true WHERE name = $1", {name});
         }
 
         // A member from before member keys makes its pair after the update and tells it here, the secret proves it is that member.
@@ -791,6 +1131,8 @@ namespace
         return {.body = json{{"gossipKey", settings->gossip_key},
                              {"networkSecret", settings->network_secret},
                              {"removed", removed_names(database)},
+                             {"forgotten", forgotten_keys(database)},
+                             {"scylla", scylla_json(*settings)},
                              {"peerTransport", settings->peer_transport},
                              {"certificate", json::parse(certificate, nullptr, false)}}
                             .dump()};
@@ -800,7 +1142,8 @@ namespace
     void push_keys(Database &database)
     {
         auto settings = ansekai::site::settings();
-        json push = {{"gossipKey", settings->gossip_key}, {"networkSecret", settings->network_secret}, {"removed", removed_names(database)}};
+        json push = {{"gossipKey", settings->gossip_key}, {"networkSecret", settings->network_secret}, {"removed", removed_names(database)}, {"forgotten", forgotten_keys(database)},
+                     {"scylla", scylla_json(*settings)}};
 
         for (const auto &row : database.query("SELECT name FROM network_members WHERE role = 'node'"))
         {
@@ -894,16 +1237,21 @@ namespace
         {
             Transaction transaction(database);
 
-            if (!forget)
+            if (forget)
             {
-                database.query("INSERT INTO network_removed (name) VALUES ($1) ON CONFLICT DO NOTHING", {name});
+                database.query("INSERT INTO network_forgotten (member_key, name) SELECT member_key, name FROM network_members WHERE name = $1 AND member_key <> '' ON CONFLICT DO NOTHING", {name});
+                database.query("DELETE FROM network_members WHERE name = $1", {name});
+            }
+            else
+            {
+                take_out(database, name);
             }
 
-            database.query("DELETE FROM network_members WHERE name = $1", {name});
             database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
             transaction.commit();
         }
 
+        load_forgotten(database);
         ansekai::site::load(database);
 
         if (forget)
@@ -922,8 +1270,8 @@ namespace
         return {.body = json{{"removed", name}, {"games", std::stoll(*games.front()[0])}}.dump()};
     }
 
-    // Members that joined stay, only a new member needs the new key; the nodes get it too, they ask for releases with it
-    Response admin_rotate(const Request &request)
+    // The keys every member shares are made new, like after the main or a node was broken into: the one of gossip and the one releases are asked with
+    Response admin_renew(const Request &request)
     {
         if (!ansekai::site::admin_of(request))
         {
@@ -931,13 +1279,17 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        std::string secret = ansekai::auth::random_token(kSecretBytes);
 
-        database.query("UPDATE site_settings SET network_secret = $1", {ansekai::site::secrets::seal(secret)});
+        if (ansekai::site::settings()->role != "main")
+        {
+            return error_response(409, "not_the_main");
+        }
+
+        database.query("UPDATE site_settings SET gossip_key = $1, network_secret = $2", {ansekai::site::secrets::seal(ansekai::auth::random_token(kGossipKeyBytes)), ansekai::site::secrets::seal(ansekai::auth::random_token(kSecretBytes))});
         ansekai::site::load(database);
         push_keys(database);
 
-        return {.body = json{{"key", key_text(ansekai::site::settings()->network_id, secret)}}.dump()};
+        return {.body = "{}"};
     }
 } // namespace
 
@@ -1121,6 +1473,12 @@ bool ansekai::network::certified(const json &certificate, const std::string &nam
     {
         std::string key = certificate_key(certificate);
 
+        // The admin forgot the member that had this key, its name is of a new server or of nobody
+        if (is_forgotten(key))
+        {
+            return false;
+        }
+
         return member_key_text(key) && certificate.contains("keySignature") && certificate["keySignature"].is_string() &&
                ansekai::auth::verify_signature(public_key, text + "\n" + key, certificate["keySignature"].get<std::string>());
     }
@@ -1258,7 +1616,8 @@ void ansekai::network::refresh_key(Database &database)
     json body = {{"name", settings->node_name},
                  {"time", time},
                  {"proof", proof_of(settings->member_secret, settings->network_id, settings->node_name, time)},
-                 {"memberKey", settings->member_public}};
+                 {"memberKey", settings->member_public},
+                 {"signature", settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, keys_text(settings->network_id, settings->node_name, time))}};
     auto [status, text] = post_json(url_of(*main.front()[0]) + "/api/network/key", body.dump());
     json answer = json::parse(text, nullptr, false);
 
@@ -1284,11 +1643,29 @@ void ansekai::network::refresh_key(Database &database)
         }
     }
 
+    json forgotten = json::array();
+
+    for (const auto &member : answer.contains("forgotten") && answer["forgotten"].is_array() ? answer["forgotten"] : json::array())
+    {
+        if (member.is_object() && !is_forgotten(text_field(member, "key")))
+        {
+            forgotten.push_back(member);
+        }
+    }
+
     std::string network_secret = text_field(answer, "networkSecret");
 
-    if (text_field(answer, "gossipKey") != settings->gossip_key || (!network_secret.empty() && network_secret != settings->network_secret) || !removed.empty())
+    if (text_field(answer, "gossipKey") != settings->gossip_key || (!network_secret.empty() && network_secret != settings->network_secret) || !removed.empty() || !forgotten.empty())
     {
-        take_key(database, text_field(answer, "gossipKey"), network_secret, removed);
+        take_key(database, text_field(answer, "gossipKey"), network_secret, removed, forgotten);
+    }
+
+    if (answer.contains("scylla") && answer["scylla"].is_object() &&
+        (text_field(answer["scylla"], "user") != settings->scylla_user || text_field(answer["scylla"], "password") != settings->scylla_password))
+    {
+        take_scylla(database, answer);
+        ansekai::site::load(database);
+        ansekai::scylla::login_changed();
     }
 
     // The certificate with the key of this server, gossip carries it to the others from the next round on
@@ -1317,6 +1694,8 @@ void ansekai::network::refresh_key(Database &database)
  */
 void ansekai::network::start(Database &database, const Config &config)
 {
+    load_forgotten(database);
+
     auto settings = ansekai::site::settings();
 
     if (settings->setup_done && settings->role == "main" && settings->network_id.empty())
@@ -1380,18 +1759,16 @@ void ansekai::network::start(Database &database, const Config &config)
     }
 
     // A server that can't join still starts, the setup page of this machine can try again
-    auto key = parse_key(config.network_key);
+    auto invite = parse_invite(config.network_key);
     std::string name = trim_name(config.node_name);
 
-    if (!key || !valid_name(name))
+    if (!invite || !valid_name(name))
     {
-        std::cerr << "ANSEKAI_NETWORK_KEY needs a valid key and ANSEKAI_NODE_NAME, this server waits for its setup" << std::endl;
+        std::cerr << "ANSEKAI_NETWORK_KEY takes a join code from the network page of the main and ANSEKAI_NODE_NAME the address of this server, it waits for its setup" << std::endl;
         return;
     }
 
-    auto seeds = split_seeds(config.network_seeds);
-
-    if (!allowed_address(name, config) || !std::ranges::all_of(seeds, [&config](const std::string &seed) { return allowed_address(seed, config); }))
+    if (!allowed_address(name, config) || !allowed_address(invite->main, config))
     {
         std::cerr << "members talk over HTTPS, ANSEKAI_INSECURE_NETWORK=true allows plain HTTP on a machine of a developer" << std::endl;
         return;
@@ -1399,7 +1776,7 @@ void ansekai::network::start(Database &database, const Config &config)
 
     std::string region = ansekai::network::clean_region(config.region.empty() ? kDefaultRegion : config.region);
     auto own = ansekai::auth::signing_keys();
-    auto answer = join_through(seeds, *key, name, region, config.gossip_port, own);
+    auto answer = join_main(*invite, name, region, config.gossip_port, own);
 
     if (!answer)
     {
@@ -1407,8 +1784,8 @@ void ansekai::network::start(Database &database, const Config &config)
         return;
     }
 
-    store_join(database, *key, name, region, settings->language, *answer, own);
-    std::cout << "joined network " << key->id << " as " << name << std::endl;
+    store_join(database, *invite, name, region, settings->language, *answer, own);
+    std::cout << "joined network " << invite->network << " as " << name << std::endl;
 }
 
 /**
@@ -1447,13 +1824,12 @@ void ansekai::network::create(Database &database, const Config &config, const st
  */
 Response ansekai::network::setup_node(const json &body, const Config &config)
 {
-    auto key = parse_key(text_field(body, "key"));
+    auto invite = parse_invite(trim_name(text_field(body, "code")));
     std::string name = trim_name(text_field(body, "name"));
-    std::vector<std::string> seeds = split_seeds(text_field(body, "seed"));
 
-    if (!key)
+    if (!invite)
     {
-        return error_response(400, "invalid_key");
+        return error_response(400, "invalid_code");
     }
 
     if (!valid_name(name))
@@ -1461,20 +1837,10 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
         return error_response(400, "invalid_name");
     }
 
-    if (seeds.empty() || !std::ranges::all_of(seeds, valid_name))
-    {
-        return error_response(400, "invalid_seed");
-    }
-
     // The join carries the keys of the network, they never travel in plain text
-    if (!allowed_address(name, config))
+    if (!allowed_address(name, config) || !allowed_address(invite->main, config))
     {
         return error_response(400, "insecure_name");
-    }
-
-    if (!std::ranges::all_of(seeds, [&config](const std::string &seed) { return allowed_address(seed, config); }))
-    {
-        return error_response(400, "insecure_seed");
     }
 
     std::string region = clean_region(text_field(body, "region"));
@@ -1485,19 +1851,19 @@ Response ansekai::network::setup_node(const json &body, const Config &config)
     }
 
     auto own = ansekai::auth::signing_keys();
-    auto answer = join_through(seeds, *key, name, region, config.gossip_port, own);
+    auto answer = join_main(*invite, name, region, config.gossip_port, own);
 
     if (!answer)
     {
         return answer.error();
     }
 
-    if (!store_join(ansekai::db::thread_connection(), *key, name, region, text_field(body, "language"), *answer, own))
+    if (!store_join(ansekai::db::thread_connection(), *invite, name, region, text_field(body, "language"), *answer, own))
     {
         return error_response(404, "not_found");
     }
 
-    return {.status = 201, .body = json{{"network", key->id}, {"name", name}, {"members", (*answer)["members"]}}.dump()};
+    return {.status = 201, .body = json{{"network", invite->network}, {"name", name}, {"members", (*answer)["members"]}}.dump()};
 }
 
 /**
@@ -1523,7 +1889,12 @@ void ansekai::network::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/admin/network/update", [](const Request &request) { return admin_update(request); }, RouteMode::Blocking);
     router.add("POST", "/api/network/update", [](const Request &request) { return node_update(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network", [](const Request &request) { return admin_network(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/admin/network/rotate", [](const Request &request) { return admin_rotate(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/invite", [](const Request &request) { return admin_invite(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/renew", [](const Request &request) { return admin_renew(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/uninvite", [](const Request &request) { return admin_uninvite(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/admin/network/databases", [](const Request &request) { return admin_databases(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/network/databases", [](const Request &request) { return node_databases(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/scylla", [](const Request &request) { return admin_scylla(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/transport", [](const Request &request) { return admin_transport(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);
 }

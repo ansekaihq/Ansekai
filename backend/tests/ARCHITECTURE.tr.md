@@ -101,7 +101,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus ve bulgular | `corpus/...` klasörleri ve `findings/` (CI) | corpus CI cache'inde gece gece büyür |
 | Python `__pycache__` | `e2e/__pycache__` | derleme artığı, kaynak değil |
 
-Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_SLOT` (yan yana çalışan birkaç koşunun her birine bir numara; portları, veritabanları, keyspace'i ve anahtar dosyası kendisinindir), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (bir sunucunun tutması gereken süre bununla çarpılır, sanitizer'larda 3), `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
+Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_SLOT` (yan yana çalışan birkaç koşunun her birine bir numara; portları, veritabanları, keyspace'i ve anahtar dosyası kendisinindir), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_SCYLLA_LOGIN`, `E2E_STACKS`, `E2E_SLOWER` (bir sunucunun tutması gereken süre bununla çarpılır, sanitizer'larda 3), `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
 
 ## 4. Thread'ler ve kilitler
 
@@ -340,7 +340,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_peer_strangers`: Peer portunun yabancılara karşı güvenli olduğunu kanıtlar. Hello göndermeden 300 düz TCP bağlantısı açar; 256'dan fazlası açık kalamaz (`held <= 256`); HTTP çöpü gönderen bir bağlantı hemen kapatılır; üyeler birbirine hâlâ ulaşır; tüm sessiz bağlantılar birkaç saniye sonra kapatılır.
 - `test_room_network`: En uzun test: main'in bir oyunu, başka bir bölgedeki bir node üzerinde oda çalıştırır.
 - `test_homes`: `{"local": id, "remote": id}` döndürür. Yöneticiye `live` planı verir.
-- `test_quotas`: Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `account_usage` tablosuna (account, node, storage_bytes) kendi satırını yazar.
+- `test_quotas`: Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `signed_usage` tablosuna kendi imzalı satırını yazar; kimsenin imzalamadığı satırlar sayılmaz.
+- `test_scylla_login`: ScyllaDB girişi, giriş isteyen bir kümeye karşı, yalnızca `E2E_SCYLLA_LOGIN` ile: yanlış bir şifre söylenir, doğrusu yeniden başlatmadan bağlanır, sonradan yazılan yanlış bir şifre bağlantıyı olduğu gibi bırakır.
+- `test_databases`: Ağ sayfası her sunucunun hangi veritabanlarına ulaştığını söyler ve orada yazılan ScyllaDB girişi her node'a ulaşır.
 - `test_member_keys`: Her üyenin kendi imza anahtarı olduğunu ve ele geçirilmiş bir üyenin başkası adına konuşamayacağını kanıtlar.
 - `test_gossip_attacks`: Gossip'in paylaşılan anahtarla bile taklit edilemeyeceğini kanıtlar. Uydurma üyeler (`http://evil.test`, sahte imzalı sahte bir sertifika) yok sayılır; bir üye başka birini ölü ilan edemez (`alive` kalır); iki uydurma ad iki suçlayan değildir (node 2 saniyelik sorgulama boyunca `alive` kalır); ...
 - `test_delete_games`: Oyun silmeyi kanıtlar. Yardımcılar `create` (bir oyun yapar ve e-posta/şifreyi açar), `wait_until`, `delete`.

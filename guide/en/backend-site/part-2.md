@@ -406,7 +406,7 @@ The flood limit. Picks the auth limit for paths in `kAuthPaths`, else the site l
 
 Reads the single row of `site_settings` (33 columns) into a new `Settings`, sets the peer transport (`network::peers::set_transport`, default Http if unknown), sets `auth::set_everyone_unlimited(unlimited && role == "main")` (only the main decides; nodes learn plans from the main), and swaps `current` under the mutex. If the table has no row it returns and keeps the old copy. Called at start and after almost every settings change by many modules (network, billing, setup).
 
-The secret columns (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`) and `alerts` are opened here with `secrets::open` and `secrets::open_alerts`, so the `Settings` copy in memory holds plain values.
+The secret columns (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) and `alerts` are opened here with `secrets::open` and `secrets::open_alerts`, so the `Settings` copy in memory holds plain values.
 
 #### `site::admin_of(request)`
 

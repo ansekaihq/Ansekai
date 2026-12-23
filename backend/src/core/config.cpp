@@ -115,7 +115,6 @@ ansekai::core::Config ansekai::core::load_config()
     config.site_limit = std::max(1, std::stoi(env_or("ANSEKAI_SITE_LIMIT", "3000")));
     config.auth_limit = std::max(1, std::stoi(env_or("ANSEKAI_AUTH_LIMIT", "30")));
     config.network_key = env_or("ANSEKAI_NETWORK_KEY", "");
-    config.network_seeds = env_or("ANSEKAI_NETWORK_SEEDS", "");
     config.node_name = env_or("ANSEKAI_NODE_NAME", "");
     config.gossip_address = env_or("ANSEKAI_GOSSIP_ADDRESS", config.link_address.c_str());
     config.gossip_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_GOSSIP_PORT", "4004")));
@@ -126,6 +125,9 @@ ansekai::core::Config ansekai::core::load_config()
     config.scylla_keyspace = env_or("ANSEKAI_SCYLLA_KEYSPACE", "ansekai");
     config.scylla_replication = std::stoi(env_or("ANSEKAI_SCYLLA_REPLICATION", "1"));
     config.scylla_datacenter = env_or("ANSEKAI_SCYLLA_DATACENTER", "");
+    config.scylla_user = env_or("ANSEKAI_SCYLLA_USER", "");
+    config.scylla_password = env_or("ANSEKAI_SCYLLA_PASSWORD", "");
+    config.scylla_ca = env_or("ANSEKAI_SCYLLA_CA", "");
     config.smtp_host = env_or("ANSEKAI_SMTP_HOST", "");
     config.smtp_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_SMTP_PORT", "587")));
     config.smtp_security = env_or("ANSEKAI_SMTP_SECURITY", "starttls");

@@ -4,7 +4,7 @@
 
 Ansekai, oyunlar için bir backend'dir (arka uç). Gizli bir yönetim alanı olan bir web sitesi vardır. Bu modül, web sitesinin yönetim alanıdır. React ile yazılmıştır (Next.js, "use client" bileşenleri). Klasör `Ansekai/frontend/src/app/[admin]` yoludur. `[admin]` adı dinamik bir rota parçasıdır (dynamic route segment): gerçek URL öneki, kurulumda seçilen gizli bir "admin path"tir (kodda `adminPath` olarak geçer). Yönetim ekranlarının yaptığı her istek bu yolu `X-Ansekai-Admin` başlığında (header) taşır; böylece sunucu, çağıranın gizli yolu bildiğini kontrol edebilir.
 
-Bu bölümde (chunk 0) on dosya var: yan menüyü ve tüm sekmeleri çizen büyük kabuk `admin-panel.tsx` ve kabuğun gösterdiği dokuz küçük "kart": uyarılar (alerts), yönetici e-postası, yasal bilgiler, metrik grafikleri, ödemeler, fiyatlar, rollout (sürümün node'lara kademeli dağıtımı) ve ikinci adım güvenliği (second-factor) ve ikinci adım kapısı. Klasörün geri kalan dosyaları (docs editörü, incidents, operations, revenue, ön kayıtlar, plan istekleri, oyun seçici, CSS, `page.tsx` dosyaları) 2. bölümdedir.
+Bu bölümde (chunk 0) on bir dosya var: yan menüyü ve tüm sekmeleri çizen büyük kabuk `admin-panel.tsx` ve kabuğun gösterdiği on küçük "kart": uyarılar (alerts), yönetici e-postası, yasal bilgiler, metrik grafikleri, ödemeler, fiyatlar, rollout (sürümün node'lara kademeli dağıtımı), sunucular (katılım kodları, veritabanları, ScyllaDB girişi) ve ikinci adım güvenliği (second-factor) ve ikinci adım kapısı. Klasörün geri kalan dosyaları (docs editörü, incidents, operations, revenue, ön kayıtlar, plan istekleri, oyun seçici, CSS, `page.tsx` dosyaları) 2. bölümdedir.
 
 Burada kullanılan proje terimleri. **main** = hesapları ve ayarları tutan tek sunucu. **node** = main'in ağına katılan ve oyun odalarını çalıştıran ek sunucu. **network** / **member** (ağ / üye) = main artı node'lar; her sunucu bir "member"dır. **room** (oda) = bir oyunun çalışan tek bir maçı. **Paddle** = sitenin planları üzerinden sattığı ödeme şirketi. **landing** = sitenin herkese açık ön sayfası. **plan** = abonelik seviyesi (solo ücretsizdir; diğerleri ücretlidir, örneğin studio). **Tsunagi** = sunucuların altındaki io_uring ağ motoru. Bu bölüm yalnızca `/api/admin/...` altındaki HTTP rotalarıyla konuşur; Tsunagi'ye doğrudan hiç dokunmaz.
 
@@ -23,7 +23,7 @@ browser opens /<adminPath>/<tab>
    |-- tab "setup"   : AdminEmail, AdminSecurity, AdminAlerts, AdminPayments(+AdminPrices), AdminLegal,
    |                   then language/access/region/name card -> POST /api/admin/setup
    |-- tab "landing" : section editor (Field tree)            -> POST /api/admin/content
-   |-- tab "network" : Network (key, transport, members) + AdminRollout
+   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
    |-- tab "stats"   : AdminMetrics (graphs, polled every 60 s)
@@ -155,16 +155,16 @@ Bir değerin aynı şekle sahip boş bir kopyasını yapar: string'ler `""` olur
 Özyinelemeli editör. Boolean hiçbir şey çizmez (görünürlük bölüm anahtarıyla yönetilir). String bir `<input>` çizer; 70 karakterden uzunsa ya da satır sonu içeriyorsa `wide` stiliyle `<textarea rows=3>` çizer. `games` adlı dizi `GamePicker` (2. bölüm) çizer: landing'in oyun listesi serbest metinden değil, bu sunucunun gerçek oyunlarından gelmelidir. Diğer her dizi, her öğesinin kendi `Field`'ı ve "×" kaldırma düğmesi olan, artı "+ add" içeren bir fieldset çizer. Nesne bir grup çizer, her anahtar için bir `Field`. Tüm değişiklikler değişmezdir (immutable): yeni bir dizi/nesne oluşturulur ve `onChange`'e geçirilir. Uç durum: ilk öğesi olmayan liste örnek olarak `""` kullanır, yani yeni satır bir string olur.
 
 #### `Network({ network, adminPath, words, language })`
-"network" sekmesi. State: `network` (sunucu durumunun yenilenen kopyası), `key` (yeni node'lar için bir kez gösterilen katılma anahtarı), `now`, `copied`, `status`, `note`, `asking` (hangi onay diyaloğunun açık olduğu: remove, forget, rotate, end).
+"network" sekmesi. State: `network` (sunucu durumunun yenilenen kopyası), `now`, `note`, `asking` (hangi onay diyaloğunun açık olduğu: remove, forget, end, renew) ve `useDatabases`'ten gelen `databases` ile `again`.
 - Effect: her 3000 ms'de `GET /api/admin/network` (gossip her saniye değişir, bu yüzden birkaç saniyede bir sorar). Başarıda `network` ve `now` değiştirilir; hatada son cevap korunur.
 - `ago(time)`: `Intl.RelativeTimeFormat` ile göreli zaman ("3 minutes ago"); 60'ın altında saniye, 3600'ün altında dakika, aksi halde saat.
 - `endUpdate(name, deadline)`: POST `/api/admin/network/update` `{ name, deadline }`. Güncellenen bir node odalarına bir son tarihe kadar bitmelerini söyler; admin son tarihi yalnızca yaklaştırabilir (koddaki yorum). İki düğme bunu kullanır: "end in an hour" (deadline = now + 3 600 000 ms, yalnızca mevcut son tarih bir saatten uzaksa gösterilir) ve "end now" (onaylı, deadline = now). Başarısızlık bir not ayarlar.
 - `remove(name, forget)`: POST `/api/admin/network/remove` `{ name, forget }`. "Remove" bir node'u kalıcı olarak çıkarır: adıyla asla geri dönmez ve diğerleri onun asla görmediği yeni anahtarlar alır. "Forget" aynısını yapar ama adı yeni bir kurulum için boş bırakır. Başarıda üye yerel listeden düşürülür ve bir not forgotten / removed / removed with N games der. Sunucu `member_has_games` cevabı verirse, bir not forget'i kaç oyunun engellediğini söyler. Diğer başarısızlıklar: genel failed notu.
 - `pickTransport(transport)`: iyimser güncelleme (optimistic update). Yeni değeri ayarlar, POST `/api/admin/network/transport` `{ transport }` gönderir ve herhangi bir hatada eski değeri failed notuyla geri koyar. Transport'lar: `tcp`, `quic`, `http`; üyelerin birbirini nasıl çağırdığını belirtirler (main seçer, node'lar uyar). Her radyo düğmesi ayrıca, `network.transports` sayı içeriyorsa çağrı sayılarını, ortalama süreyi (`average(micros)` µs ya da ms biçimlendirir) ve geri dönüşleri (fallback, `fellBack`) gösterir.
 - `average(micros)`: 1000 µs ya da daha fazlası için `"1.5 ms"`, aksi halde `"N µs"`.
-- `rotate()`: POST `/api/admin/network/rotate`; başarıda yeni anahtarı gösterir ve `copied`'ı sıfırlar. Önce bir diyalogla onaylanır. Anahtarı döndürmek, yeni node'ların kullanması gerekeni değiştirir (belirsiz: zaten katılmış node'lara ne olduğu burada belirtilmemiş).
-- Çizim: anahtar kartı (kopyala düğmesi `navigator.clipboard` kullanır), transport kartı, `network.format < network.newestFormat` olduğunda `protocol[1]` değeri daha eski olan üyeleri listeleyen bir "behind" banner'ı, üye listesi (bölge, "this server", katılma tarihi, yazılım sürümü, son duyulma, ölü sorun etiketi, imzasız uyarısı, güncelleme bilgisi, durum rozeti, rol rozeti, end hour / end now / forget / remove düğmeleri; forget ve remove sunucunun kendisi için gizlidir), sonra `<AdminRollout>`, sonra bekleyen `asking` için `ConfirmDialog`.
-Dikkat: anahtar yalnızca ilk sunucu çiziminde ve rotasyonlarda bulunur; 3 saniyelik yenileme `key`'i güncellemez.
+- `renew()`: bir onay diyaloğundan sonra POST `/api/admin/network/renew`: her sunucu yeni bir gossip anahtarı ve sürümler için yeni bir anahtar alır. Bir not gösterir, `words.renewed` ya da genel failed notu.
+- Çizim: `<AddServer>`, transport kartı, `network.format < network.newestFormat` olduğunda `protocol[1]` değeri daha eski olan üyeleri listeleyen bir "behind" banner'ı, üye listesi (bölge, "this server", katılma tarihi, yazılım sürümü, son duyulma, `<DatabasePills>`, ölü sorun etiketi, imzasız uyarısı, güncelleme bilgisi, durum rozeti, rol rozeti, end hour / end now / forget / remove düğmeleri; forget ve remove sunucunun kendisi için gizlidir), ortak anahtarlar kartı (yalnızca birden fazla üye varken), `<ScyllaLogin>`, sonra `<AdminRollout>`, sonra bekleyen `asking` için `ConfirmDialog`.
+Dikkat: bir katılım kodu yalnızca onu yapan cevapta bulunur (`AddServer`); 3 saniyelik yenileme açık kodların listesini getirir, bir kodu asla.
 
 #### `Users({ adminPath, words, language })`
 "users" sekmesi: dört istatistik kutusu, bir arama kutusu, sayfalanmış bir liste ve iki diyalog (hold ve gift).
@@ -246,6 +246,29 @@ Main bir sürümü imzaladığında bu sürüm node'lara kendiliğinden gider. B
 `othersAt` = biten üyelerin en erken `finishedAt` değeri artı canary dakikaları. Uç durum: biten üye yoksa boş listenin `Math.min` değeri Infinity'dir ve `Number.isFinite` bunu 0'a çevirir.
 `admin-panel.tsx` içindeki `Network` tarafından kullanılır.
 
+### `Ansekai/frontend/src/app/[admin]/admin-servers.tsx` — katılım kodları, her sunucunun veritabanları ve ScyllaDB girişi
+
+Ağ sekmesinin sunucularla ilgili parçaları. Onları `admin-panel.tsx` içindeki `Network` çizer.
+
+#### `DatabaseState` ve `Databases` tipleri
+`DatabaseState`: `postgres` ve `scylla` (true, false, ya da kullanılmıyor veya bilinmiyor için null) ve `scyllaProblem`; sunucu cevap vermediği ya da bundan önceki bir sürümü çalıştırdığı için kimse bilmiyorken tamamı null'dur. `Databases`: `members` (ada göre bir durum) ve `scylla` (`configured`, `user`, `passwordSet`).
+
+#### `useDatabases(adminPath)`
+Bir hook. Hemen ve her 15 s'de `GET /api/admin/network/databases`; biri başarısız olunca son cevap kalır. `databases` (başta null) ve hemen soran `again()` döndürür.
+
+#### `DatabasePills({ state, words })`
+Bir üyenin yanında PostgreSQL ve ScyllaDB için iki etiket: bağlı, bağlı değil ya da kullanılmıyor (renk için `data-state` `good`, `bad`, `off`). Null bir durumda bilinmediklerini söyleyen bir metin, ilk cevaptan önce hiçbir şey. ScyllaDB'nin sorunu altta durur: uzaktayken kümenin en son söylediği ya da "bağlı" yazısının yanında son yazılan girişin kabul edilmediği.
+
+#### `AddServer({ invites, adminPath, words, language })`
+"Sunucu ekle" kartı. İsteğe bağlı bir adres (en çok 253 harf) alan bir form.
+- `make(event)`: POST `/api/admin/network/invite` `{ name }`. Kodu bir kopyala düğmesiyle ve ne zamana kadar çalıştığıyla gösterir; kod yalnızca bu cevaptadır. Bir hata `words.codeErrors` üzerinden, yoksa genel failed metniyle gösterilir.
+- `takeBack(id)`: POST `/api/admin/network/uninvite` `{ id }`. Satır listeden hemen çıkar (`gone`) ve ekrandaki kod kapanır.
+- Liste, `invites` içindeki açık kodları gösterir: kimin için ve ne zamana kadar.
+
+#### `ScyllaLogin({ databases, adminPath, words, onSaved })`
+Girişin kartı. `useDatabases`'in ilk cevabından önce hiçbir şey çizmez. Kullanıcı ve şifre, her biri en çok 200 harf; şifre alanı boştur, bir şifre saklanırken içinde noktalar durur ve boş bir alan onu korur. Boş bir kullanıcı girişi kaldırır. Bu sunucunun env dosyasında küme yoksa metin bunu söyler.
+- `save(event)`: POST `/api/admin/network/scylla` `{ user, password }`. Başarıda şifre alanı boşalır ve 2.5 s sonra `onSaved` çalışır: sunucular yeniden giriş yapar, bir an sonra nasıl gittiğini söyleyebilirler.
+
 ### `Ansekai/frontend/src/app/[admin]/admin-security.tsx` — admin girişi için ikinci adım (authenticator uygulaması)
 
 #### `type State`
@@ -277,6 +300,7 @@ Dikkat: düğme adım açılır açılmaz görünür ve yenileme henüz kopyalan
 | `kRanges` | 1h, 24h, 7d, 30d, 90d | metrik aralıkları |
 | Metrics refresh | 60 s | `AdminMetrics` yoklaması (polling) |
 | Network refresh | 3 s | `Network` ve `AdminRollout` yoklaması |
+| Databases refresh | 15 s | `useDatabases` yoklaması ve yeni bir ScyllaDB girişinden 2.5 s sonra |
 | Observe refresh | 5 s | `Observe` yoklaması |
 | Users search debounce | 200 ms | `GET /api/admin/users`'tan önce |
 | End-in-an-hour | 3 600 000 ms | "end in an hour" için son tarih; düğme yalnızca son tarih daha uzaksa gösterilir |
@@ -300,7 +324,7 @@ Dikkat: düğme adım açılır açılmaz görünür ve yenileme henüz kopyalan
 - `AdminPanel`, `settings.language`'i admin arayüzünün dili, `editing`'i ise landing metninin dili olarak tutar. Bunlar farklı şeylerdir.
 - Landing kaydı yalnızca `defaultContent`'ten farkı saklar (`changedFrom`). Sıfırla düğmesi `visible`'ı korur ama her metni varsayılana döndürür.
 - `Field` boolean'lar için hiçbir şey çizmez: görünürlük yalnızca bölüm başlığındaki anahtarla değişir.
-- `Network.key`, ilk props'tan bir kez başlatılan bir state'tir; yalnızca `rotate()` onu değiştirir.
+- `useDatabases` kendi başına, 15 sn'de bir sorar: üye listesi, veritabanları hakkında bilinenden biraz daha yeni olabilir.
 - İyimser güncellemeler (`pickTransport`, `openRequests`, `turnTrial`) başarısızlıkta geri alınır; sunucu cevabına dayananlar (`move`, `save`) başarısızlıkta hiçbir şeyi değiştirmez.
 - `cancelPlan` tarayıcının `window.confirm`'ünü kullanır, network eylemleri ise `ConfirmDialog` kullanır.
 - Yoklama (polling) effect'leri, geç gelen bir cevabın unmount sonrası state ayarlamaması için bir `active` bayrağı ya da `AbortController` kullanır. Yeni bir poller eklerken bunu kopyalayın.

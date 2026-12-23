@@ -90,14 +90,13 @@ Files and cache
 - `cache_memory`: bytes of memory that the caches of all games on this server share.
 
 Network of servers
-- `network_key`: a new server joins this network at start with this key, instead of waiting for the setup page.
-- `network_seeds`: members to ask for the join, separated by commas.
+- `network_key`: a join code. A new server joins with it at its first start, instead of waiting for the setup page.
 - `node_name`: how the others reach this server. Empty means the host of the public URL.
 - `gossip_address`, `gossip_port`: members watch each other over UDP here (gossip = members tell each other who is alive). Empty address means the link address.
 - `peer_port`: members call this server over TCP and QUIC here. 0 leaves them HTTP only.
 - `region`: where this server is. A new game picks a region and stays on a server of it.
 - `insecure_network`: lets members talk over plain HTTP. Only for a developer's machine.
-- `frontend_secret`: a secret that Caddy (the reverse proxy), the panel and the docs of this machine send. Only a request that carries it can name its visitor or count as "this machine".
+- `frontend_secret`: a secret that Caddy (the reverse proxy) and the panel of this machine send. Only a request that carries it can name its visitor or count as "this machine".
 - `setup_token`: the setup asks for it when it is set. `install.sh` makes it and shows it to whoever installed the server; every user of the machine reaches the port of the panel, only that person knows this.
 - `metrics_token`: a bearer token for `/metrics` (Prometheus). Empty lets only this machine in.
 
@@ -119,6 +118,8 @@ Releases and updates (paths on disk)
 ScyllaDB (the replicated database for usage and logs)
 - `scylla_hosts`: empty keeps usage and logs on this server.
 - `scylla_port`, `scylla_keyspace`, `scylla_replication` (copies of every row in each datacenter, 3 for a real cluster), `scylla_datacenter` (empty lets the driver pick).
+- `scylla_user`, `scylla_password`: the login of the cluster; the one typed on the Network page counts before it. The user needs the right to make the keyspace and its tables.
+- `scylla_ca`: PEM file of the certificate that signed the one of the cluster, it turns TLS on. Use a CA made for this cluster.
 
 Mail
 - `smtp_host` (empty sends no mail), `smtp_port`, `smtp_security` (`starttls`, `tls` or `none`), `smtp_username`, `smtp_password`, `mail_from`, `mail_reply_to` (empty leaves answers at the sender).
@@ -292,10 +293,10 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_CACHE_MEMORY`: default `256`, in megabytes, multiplied by 1,000,000 (decimal megabytes, not 1,048,576) into `cache_memory` bytes. Read with `stoll`, no lower clamp.
 - `ANSEKAI_LOGIN`: `login_enabled` is true unless the text is exactly `false`.
 - `ANSEKAI_SITE_LIMIT` 3000 and `ANSEKAI_AUTH_LIMIT` 30: both at least 1.
-- `ANSEKAI_NETWORK_KEY`, `ANSEKAI_NETWORK_SEEDS`, `ANSEKAI_NODE_NAME`: empty.
+- `ANSEKAI_NETWORK_KEY`, `ANSEKAI_NODE_NAME`: empty.
 - `ANSEKAI_GOSSIP_ADDRESS`: default is `link_address`, so it is read after it. `ANSEKAI_GOSSIP_PORT` 4004.
 - `ANSEKAI_REGION`: empty. `ANSEKAI_INSECURE_NETWORK`: true only if `true`.
-- `ANSEKAI_SCYLLA_HOSTS` empty, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (no clamp), `ANSEKAI_SCYLLA_DATACENTER` empty.
+- `ANSEKAI_SCYLLA_HOSTS` empty, `ANSEKAI_SCYLLA_PORT` 9042, `ANSEKAI_SCYLLA_KEYSPACE` `ansekai`, `ANSEKAI_SCYLLA_REPLICATION` 1 (no clamp), `ANSEKAI_SCYLLA_DATACENTER`, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD`, `ANSEKAI_SCYLLA_CA` empty.
 - `ANSEKAI_SMTP_HOST` empty, `ANSEKAI_SMTP_PORT` 587, `ANSEKAI_SMTP_SECURITY` `starttls`, `ANSEKAI_SMTP_USERNAME`, `ANSEKAI_SMTP_PASSWORD`, `ANSEKAI_MAIL_FROM` (`Ansekai <no-reply@ansekai.app>`), `ANSEKAI_MAIL_REPLY_TO`.
 - `ANSEKAI_PADDLE_ENVIRONMENT` `sandbox`, `ANSEKAI_PADDLE_API_URL` empty.
 - Paddle accounts (below).

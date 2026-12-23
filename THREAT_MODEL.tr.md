@@ -61,10 +61,12 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 |---|---|---|
 | Kök anahtar (`root.key`, parola) | yalnız sahibin bilgisayarında | sürüm anahtarları listesini imzalar; onu tutan her sunucuya kod gönderebilir |
 | Sürüm anahtarı | main, `/etc/ansekai/release.key` | manifestleri imzalar |
-| Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı, katılım, sürüm indirme sahteciliği |
+| Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı sahteciliği, üye imzalama, sürüm indirme |
+| ScyllaDB şifresi | veritabanı `site_settings.scylla_password`, AES-256-GCM ile kilitli, her sunucuda; ya da env dosyası | ortak kullanım ve logları okuyup yazmak |
 | Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
 | Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
-| Ağ anahtarı (`ansekai-net:...`) | `site_settings`, env | ağa katılmak, sürüm indirmek |
+| Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm indirmek; kimseyi ağa almaz |
+| Katılım kodu (`ansekai-join:...`) | admine bir kez gösterilir, veritabanında SHA-256'sı vardır (`network_invites`) | tek bir sunucuyu bir kez ve bir saat içinde ağa alır |
 | Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
 | Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
 | Oyun token sırrı | oyun başına, veritabanı | oyuncu tokenlarını, depolama linklerini, realtime imleçlerini imzalar |
@@ -78,7 +80,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 
 ## 2. Main sunucu
 
-Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ anahtarını verir.
+Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imzalar, ortak anahtarları verir.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -87,7 +89,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 | T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
 | R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
-| I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir; anahtarı sitenin, bir node'un ya da bir adminin sırlarını açamayan bir sunucu açılmaz (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
+| I | Veritabanındaki sırlar | `site_settings` içindeki ağ sırrı, gossip anahtarı, bilet ve üye özel anahtarları, üye sırrı, ScyllaDB şifresi ve uyarı token'ları, main'in `network_members.secret` içinde tuttuğu node sırları ve admin doğrulayıcı sırları (`users.totp_secret`, `users.totp_pending`) bir dosyadaki anahtarla AES-256-GCM ile kilitlidir (`site/secrets.cpp`, `secret_key_path`), bu yüzden tek başına veritabanı kopyası hiçbirini göstermez; kilitten önceki düz bir değer sonraki açılışta kilitlenir; anahtarı sitenin, bir node'un ya da bir adminin sırlarını açamayan bir sunucu açılmaz (`seal_stored`); cevaplar sırlar için boolean gösterir; herkese açık ayarlar sır taşımaz (`site/ARCHITECTURE.md`) |
 | D | Giriş kaba kuvveti | 8 karakterlik kodlar (40 rastgele bit), bilet başına 5 deneme; bir hesabın yanlış parolaları: adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, sunucunun kendi makinesi de sayılır (`limits::Guesses`); ikinci adım bilet başına 5 deneme, 15 dakikada 10 yanlış kod; her deneme karşılaştırılmadan önce alınır (`auth/ARCHITECTURE.md`) |
 | D | Yanlış denemelerle hesabın sahibini dışarıda bırakmak | doğru parolalar sayılmaz ve her adresin kendi denemeleri vardır; daha önce giriş yapmış bir tarayıcı hem parola hem ikinci adım için ayrı sayılır (`known_device`); bir kod yaşarken 5 posta almış bir e-posta en yeni kodla açılan biletler alır (`auth/codes.cpp`) |
 | D | Kayıt ve posta seli | adres başına saatte 30, IPv6 hattı başına 100 kayıt; hesapların kodları her şeyden önce gider, yan yana 4 posta (`mail/mail.cpp`) |
@@ -112,11 +114,13 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 
 ### İmzalı node çağrıları
 
-- Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
+- Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
-- Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok); yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
+- Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
 - Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256 bağlantı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
-- Katılım: ağ anahtarı sabit zamanlı karşılaştırılır; ağ, ad ve zaman üzerinde üye sırrıyla HMAC kanıtı (60 sn); main'in imzaladığı sertifika; yeni üye anahtarı eskisiyle imzalanmalı; kaldırılmış adlar sonsuza dek reddedilir (`network_removed`).
+- Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
+- Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
+- ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`).
 - Adlar gerçek alan adı olmalı (`allowed_address`); `insecure_network` bunu yalnız geliştirici makinelerinde gevşetir.
 
 ### Gossip
@@ -125,17 +129,22 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
-| S | Sahte node katılır | ağ anahtarı, HMAC kanıtı, main'in bilet açık anahtarına giden sertifika zinciri; katılan her alanı yeniden kontrol eder (`network/network.cpp`) |
+| S | Sahte node katılır | bir kez ve bir saat geçerli katılım kodu, yalnız main kabul eder, admine bildirim (`network/network.cpp`) |
+| S | Yeni bir sunucuya main gibi davranan bir sunucu | kod main'in açık anahtarını taşır, sertifika ve bilet anahtarı onunla eşleşmeli (`join_main`) |
+| S | ScyllaDB'de uydurma kullanım | satırlar kendi sunucusunca imzalı (`usage/shared.cpp`) |
+| T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`) |
 | S | Sahte gossip | MAC + tekrar + imza + sertifika |
 | S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası; TCP'de imzalı hello, QUIC'te çağrının başında yalnız tek bir bağlantıda geçen imza (`network/peers.cpp`, `webtransport/server.cpp` içindeki `take_hello`) |
 | D | Üye portunda bir yabancı | TCP: 5 sn içinde hello, hello'suz 256 bağlantı; QUIC: 5 sn ve 64 KiB içinde imza, adres başına 256 bağlantı, Retry; ikisinde de bir üyenin çağrıları kuyruğun ve thread'lerin bir kısmını alır; QUIC'te çağrıları çalıştığından hızlı gönderen üye bekler |
 | T | Değiştirilmiş node çağrısı | imza bilet metnini kapsar; peer çerçeveleri AEAD |
 | R | Üye bir eylemi inkâr eder | imzalar üyeyi adlandırır |
-| I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, üye listesi |
+| I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, sürümler için ağ anahtarı, ScyllaDB girişi, üye listesi |
 | D | Ölü veya yalancı üye | üye başına devre kesici, en fazla 16 uçuşta çağrı, cevapsızlıktan sonra 10 sn "dinlenme" (`homes.cpp`); `down` 2 suçlayan ister |
 | D | Yavaş veya takılı katılım | bekleyen oyun oluşturmalar 10 sn'de bir denenir, 2 dakika sonra bırakılır (`sweep_pending`) |
-| E | Çalınmış üye sırrı | hırsız kaldırılana kadar anahtar isteyebilir; `admin_remove` gossip anahtarını ve ağ sırrını döndürür |
-| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta |
+| E | Çalınmış üye sırrı | sır tek başına anahtar almaz, soru üye anahtarıyla da imzalanır; `admin_remove` ve `admin_renew` ortak anahtarları yeniler |
+| D | Tek node'un uyarıları diğerlerini gömer | node başına 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim, başlık hangi node'un konuştuğunu söyler (`site/alerts.cpp`) |
+| D | Bir node rollout sırasında saçma cevap verir | yanlış türde alanlar yok sayılır, tek bir node diğerleri için hiçbir şeyi durdurmaz (`network/rollouts.cpp`) |
+| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta |
 
 Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `POST /api/network/release/take` `from_main(request)` ile korunur.
 
@@ -233,18 +242,18 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 
 | Route | Kim çağırabilir | Auth kontrolü |
 |---|---|---|
-| `POST /api/network/join` | herhangi bir seed üzerinden yeni üye (node main'e iletir) | ağ anahtarı (sabit zamanlı), ad, bölge, format, HMAC kanıtı (60 sn), kaldırılmamış |
-| `POST /api/network/key`, `/rekey` | üye | üye sırrıyla HMAC kanıtı; yeni anahtar eskisiyle imzalı; `/rekey` bilet ister |
+| `POST /api/network/join` | yeni üye, yalnız main'de (node 404 cevaplar) | katılım kodu (hash'i, kullanılmamış, bir saatten genç, bu ad için), ad, bölge, format, üye anahtarı, alınmamış, kaldırılmamış |
+| `POST /api/network/key`, `/rekey` | üye | üye sırrıyla HMAC kanıtı ve üye anahtarının imzası; yeni anahtar eskisiyle imzalı; `/rekey` bilet ister |
 | `POST /api/network/update` | main'den node'a | bilet |
 | `GET /api/network/release`, `/release/package` | üyeler | `X-Ansekai-Network-Key`; katı paket adı regex'i |
 | `POST /api/network/release/take`, `GET .../take` | yalnız main | `from_main`, bilet ("-","-") |
 | `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main'den node'a | amacı `create`/`drop`/`stop`/`user` olan `t3` üye bileti; rol `node` olmalı |
-| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | üyeler | `rooms::network::caller` (imza veya HMAC), oda sahiplik kontrolleri |
+| `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | üyeler | `rooms::network::caller` (bu alıcı için, bir kez geçerli imza), oda sahiplik kontrolleri |
 | `POST /api/network/data/take,apply` | üyeler | `caller`; oyun için token, değişiklik sırası, süre |
 | `POST /api/network/worlds/piece` | üyeler | `caller`; üyenin o world'ün odası olmalı |
-| `GET /api/network/numbers` | main | bilet (user ve game `-`), rol `node` olmalı |
+| `GET /api/network/numbers`, `/databases` | main | bilet (user ve game `-`), rol `node` olmalı |
 | `GET /api/network/metrics` | main | (`metrics/metrics.cpp` `member_metrics`) |
-| `POST /api/network/alert` | node'lar | `rooms::network::caller` |
+| `POST /api/network/alert` | node'lar | `rooms::network::caller`; 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim |
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -324,7 +333,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 
 ### Odalar neye güvenir
 
-- **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre (artı 10 sn) çarpı bir limitle kısar; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
+- **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre çarpı bir limitle kısar, geç beat'ler için odanın ömründe bir kez on saniye vardır; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
 - **Biletler** tek kullanımlık, 60 sn, bir oyuncu ve oda için bir tane; oyuncunun yeri hello'da yeniden sayılır (`room_full`). **Atılan oyuncu** nesneleriyle birlikte hemen çıkar ve 3 sn sonra yeniden katılabilir (`kKickedFor`), eski soketleri o zamana kadar kapanmıştır.
 - **Şablon kodu** canlıya çıkmadan önce bir `Draft` odada derlenir ve deneme çalıştırılır; Luau plugin sandbox'ında zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
 - **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen mesaj ve 8 MB, bir oyuncu bundan payını alır (1024 / oyuncular, en az 16), bir adımdan önce bir oyuncudan 512 hareket ve girdi, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer, bir sırada 5.000, bir oyunda 10.000 oyuncu bekler.

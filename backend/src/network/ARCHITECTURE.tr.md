@@ -27,7 +27,7 @@ Bu dosya Ansekai backend'inin network modülünün nasıl kurulduğunu, parçala
 
 - **gossip**, "kim hayatta" bilgisinin tek sahibidir. Diğer herkes bir kopya olan `gossip::health()` okur. `network.cpp` üyelik değişikliklerini `admit`, `forget` ve `drop` ile içeri verir.
 - **homes**, main'den node'a giden yoldur: `call_member` kendisi imzalamaz, `ticket` veya `member_ticket`'ın yaptığı ticket'ı yollar. Önce `peers::call` dener, olmazsa libcurl HTTPS'ye döner. Üye başına bir circuit breaker (devre kesici) vardır.
-- **network**, üyeliği, sertifikaları ve anahtarları `site_settings`, `network_members` ve `network_removed` içinde tutar. Transport'u da seçer (`site::load` üzerinden `peers::set_transport`).
+- **network**, üyeliği, sertifikaları ve anahtarları `site_settings`, `network_members`, `network_removed`, `network_forgotten` ve `network_invites` içinde tutar. ScyllaDB girişini node'lara verir ve onlara hangi veritabanlarına ulaştıklarını sorar. Transport'u da seçer (`site::load` üzerinden `peers::set_transport`).
 - **peers**, link'leri tutar: üye başına bir `TcpLink` istemcisi (bir okuyucu thread'li) veya bir `quic::Client`; ayrıca TCP sunucusu (`serve_tcp`) ve QUIC sunucusu (`serve_quic`; gerçek sunucu `webtransport/server.cpp` içinde). Bir çağrı HTTP isteğiyle aynı baytlardır; bu yüzden aynı route kodu cevaplar (router üzerinden `run_request`).
 - **protocol**, `sending()` verir: yaşayan her üyenin okuyabildiği en yeni biçim; gossip health'ten hesaplanır.
 - **releases / rollouts / updating** güncelleme zinciridir: main'in `rollouts::run`'ı bir node'dan ister (`/api/network/release/take`), node'un `releases::take`'i `take.json` yazar, dışarıdaki root program kurar, `updating::refresh` "güncellenmek üzere" durumunu gösterir.
@@ -39,18 +39,17 @@ Okuma: [gossip](../../../guide/tr/backend-network/part-1.md#backendsrcnetworkgos
 ### 2.1 Bir node ağa katılır
 
 ```
-node: setup_node / start
-  join_through --POST /api/network/join--> herhangi bir üye (seed)
-                                            node ise: ham gövdeyi main'e iletir
-                                            main: join()
-                                              anahtar eşleşmesi (sabit zamanlı), name, region,
-                                              biçim kesişimi, çıkarılmış mı? alınmış mı? proof?
-                                              certify() -> certificate
-                                              network_members upsert, gossip::admit
-  <---- certificate, gossipKey, ticket açık anahtarı, memberSecret, members ----
-  her alan tekrar kontrol edilir (certified(), anahtar uzunlukları, kendi anahtarı)
+admin: "Sunucu ekle" --POST /api/admin/network/invite--> main admin_invite: hash saklanır, kod bir kez gösterilir
+node: setup_node / start, parse_invite: ağ, sır, main'in anahtarı, main'in adresi
+  join_main --POST /api/network/join--> main: join()
+                                          kod iyi mi? sonra name, region, biçim kesişimi, çıkarılmış mı? alınmış mı?
+                                          certify() -> certificate
+                                          tek transaction: kodu kullan + network_members'a ekle
+                                          gossip::admit, admine bildirim
+  <---- certificate, gossipKey, ticket açık anahtarı, memberSecret, networkSecret, scylla, members ----
+  her alan tekrar kontrol edilir (ticket anahtarı kodunki mi, certified(), kendi anahtarı)
   store_join: site_settings (setup_done...) + network_members, tek transaction
-  her dakika: refresh_key --POST /api/network/key (HMAC proof)--> main key_for_member
+  her dakika: refresh_key --POST /api/network/key (HMAC proof + imza)--> main key_for_member
 ```
 
 ### 2.2 Gossip turu
@@ -117,9 +116,11 @@ rollouts::step her rollout_check_seconds
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport` | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load`; network secret, gossip key, ticket ve member özel anahtarları ve member secret `site::secrets::seal` ile kilitli yazılır (AES-256-GCM, `site/ARCHITECTURE.tr.md`), `site::load` açar |
-| Üyeler, sertifikaları, member secret ve anahtarları | tablo `network_members` | main `join` içinde yazar, secret'ı `seal` ile kilitler ve bir proof'u kontrol etmeden önce `secrets::open` ile açar (katılımda isim kontrolü, `/api/network/key`); node'lar üyeleri `store_join` ile secret olmadan kopyalar |
-| Çıkarılmış isimler | tablo `network_removed` | çıkarılmış isim bir daha kabul edilmez |
+| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport`, ScyllaDB girişi | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load`; network secret, gossip key, ticket ve member özel anahtarları, member secret ve ScyllaDB şifresi `site::secrets::seal` ile kilitli yazılır (AES-256-GCM, `site/ARCHITECTURE.tr.md`), `site::load` açar |
+| Üyeler, sertifikaları, member secret ve anahtarları | tablo `network_members` | main `join` içinde yazar, secret'ı `seal` ile kilitler ve bir proof'u kontrol etmeden önce `secrets::open` ile açar (`/api/network/key`); `signs_keys`, bir üyenin bu soruyu imzaladığını söyler; node'lar üyeleri `store_join` ile secret olmadan kopyalar |
+| Çıkarılmış isimler | tablo `network_removed` | çıkarılmış isim bir daha kabul edilmez; kullanımını imzaladığı anahtar fatura için saklanır |
+| Unutulan anahtarlar | tablo `network_forgotten`, `certified` için bellekte | isim yeniden serbesttir, eski anahtarlı bir sertifika hiçbir yerde geçmez |
+| Katılım kodları | tablo `network_invites` | yalnızca sırrın SHA-256'sı, kimin için olduğu, bitişi, kimin kullandığı |
 | Oyunun home'u, pending/ready, `home_stopped`, `purged` | tablo `games` | `place`, `open_remote`, `sweep_pending`, `stop_remote` |
 | Node'daki hesap kopyası, teslim edilen revision | `users` (node) ve `account_deliveries` (main) | `push_user`, `deliver_account`, `store_user` |
 | Rollout'lar | tablolar `rollouts` ve `rollout_members` (migration `113_rollouts.sql`) | yalnız main |
@@ -132,7 +133,7 @@ rollouts::step her rollout_check_seconds
 | Release'ler | `releases_path` (`latest.json`, `.sig`, paketler) ve `release_state_path` içindeki dosyalar | bu modül yalnız okur |
 | Firewall listesi | `members_path` dosyası, satır başına bir IP | `write_members` bir root program için yazar |
 
-Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla düzenlenmez): bkz. [migration rehberi](../../../guide/tr/backend-migrations/README.md). Bölümlerde görülen adlar: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`.
+Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla düzenlenmez): bkz. [migration rehberi](../../../guide/tr/backend-migrations/README.md). Bölümlerde görülen adlar: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`.
 
 ## 4. Thread'ler ve kilitler
 
@@ -164,31 +165,32 @@ Kilitler ve kurallar:
 - **Bir çağrı başarısız olur**: `peers::call` boş döner, çağıran HTTP kullanır; başarısız üye 10 sn dinlenir (`kRestAfterFailure`). `homes::call_member` 3 hatadan sonra breaker'ını 10 sn açar ve aynı anda 16 çağrıya izin verir; açıkken çağrı yapmadan 503 `node_down` döner.
 - **Oyun açılamadı**: `pending` kalır; 10 sn'lik iş tekrar dener; 2 dakika sonra silinir ve home'a bırakması söylenir. `node_create` `ON CONFLICT DO NOTHING` kullanır, yani kaybolmuş cevaptan sonra tekrar güvenlidir.
 - **Node bir hesap değişikliğini kaçırdı**: `account_deliveries.revision`, `users.account_revision`'dan eskidir; sonraki iş turu tekrar teslim eder.
-- **Node anahtar döndürülürken kapalıydı**: yeni anahtarları yaklaşık bir dakika içinde `refresh_key` ile alır; eski gossip key 2 dakika daha paketleri açar (`kOldKeyFor`).
+- **Node anahtarlar değişirken kapalıydı**: yeni anahtarları yaklaşık bir dakika içinde `refresh_key` ile alır; eski gossip key 2 dakika daha paketleri açar (`kOldKeyFor`).
 - **Rollout başarısız olur**: 404 cevaplayan (eski build) veya `failed`, `held`, `nothing` bildiren node rollout'u başarısız yapar; admin o node'u retry veya skip yapana ya da node release'e kendi başına ulaşana kadar (`unblock`) istek durur. Daha yeni release rollout'un yerini alır.
 - **Güncellenirken sunucu yeniden başlar**: `request.json` her tick'te tekrar okunur; istek kalkınca `status.json` silinir.
-- **Hiçbir seed cevap vermez**: `502 seed_unreachable`; sunucu yine de başlar, kurulum sayfası tekrar deneyebilir.
+- **Katılırken main cevap vermez ya da başka bir şey cevap verir**: `502 main_unreachable`; main onunla bir üye yapmadıkça kod geçerli kalır, sunucu yine de başlar, kurulum sayfası tekrar deneyebilir.
 - **Bilinmesi gereken sessiz hatalar**: `updating::write_file` sessizce başarısız olur; main kapalıyken `refresh_key` sessizce döner.
 
 ## 6. Güvenlik sınırları
 
 Neye güvenir:
 
-- Katılma ve release indirme için network key'e (`ansekai-net:...`, sabit zamanlı karşılaştırma). Gossip MAC'leri için gossip key'e; ayrıca TCP peer anahtarlarının girdisi olarak.
-- Sertifikalar için güven kökü olarak **main'in ticket açık anahtarına**. Bir seed'in söylediği hiçbir şey bununla doğrulanmadan güvenilmez (`join_through`, `store_join`).
+- Tek bir katılma için, hash'iyle aranan bir katılım koduna (`ansekai-join:...`). Yalnızca release indirme için network key'e (`ansekai-net:...`, sabit zamanlı karşılaştırma). Gossip MAC'leri için gossip key'e; ayrıca TCP peer anahtarlarının girdisi olarak.
+- Sertifikalar için güven kökü olarak **main'in ticket açık anahtarına**. Yeni bir sunucu onu katılım kodundan, yani adminden alır: bir cevabın söylediği hiçbir şeye bununla doğrulanmadan güvenilmez (`join_main`, `store_join`).
 - İsimler yalnız gerçek alan adı olarak gelir (`allowed_address`), çünkü bir IP el değiştirebilir; `insecure_network` bunu geliştirici makineleri için gevşetir.
 
 Neyi kontrol eder:
 
 - Gossip: biçim okunabilir mi, MAC (güncel veya eski anahtar), replay belleği, JSON şekli, 60 sn zaman sapması, üye anahtarıyla imza (biçim 2), bilinmeyen üye veya değişen role/region için sertifika, üyenin kendi build bilgisi yalnız kendisinden, "down" iddiası için 30 sn içinde iki suçlayan, başkasının ilettiği "alive" için üyenin kendi damgası.
-- Katılma ve anahtar istekleri: member secret ile network, name ve zaman üzerinde HMAC proof (60 sn); yeni member key eski key ile imzalanmalı; çıkarılmış isimler reddedilir.
+- Katılma: kullanılmamış, bir saatten genç ve bu isim için olan bir kod, yalnızca main üzerinde; alınmış ya da çıkarılmış bir isim, kod ne olursa olsun reddedilir.
+- Anahtar istekleri: member secret ile network, name ve zaman üzerinde HMAC proof (60 sn) ve aynısı üzerinde member key ile imza; yeni member key eski key ile imzalanmalı; çıkarılmış isimler reddedilir. Unutulan bir üyenin anahtarı hiçbir şeyi açmaz.
 - Ticket'lar: imza, süre, üye hash'i, amaç; bir `t2` hiçbir `t3` route'unu açmaz. Yalnız `/api/storage/file` adresinde ticket alabilir. Oyun id'leri `is_uuid`'den geçer. Üye route'ları kendilerini gizlemek için 403 değil 404 döner.
 - Peers TCP: 60 sn zaman penceresiyle imzalı hello, X25519 anahtar değişimi, yön başına anahtarlar, nonce olarak sayaçlar, 32 MiB'a kadar frame, hello yapmamış en çok 256 bağlantı, hello için 5 sn.
 - Peers QUIC: her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; gossip'in bildiği anahtarla doğrulanır. Ondan önce en çok 64 KiB tutulur, 5 sn; bağlantı başına 32 MiB çağrı, adres başına 256 bağlantı.
 - Release paketi: network key başlığı, sıkı isim regex'i `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, `..` yok. Modül release'e güvenmez: kurucu imzaları kendi root anahtarıyla doğrular, sunucu kendisi hiçbir şey kurmaz.
 - Admin route'ları: `site::admin_of`, yoksa 404.
 
-Yapmadıkları: hem network key'e hem gossip key'e sahip birinin gürültüyle hizmet engellemesine karşı korumaz; çalınmış member secret'ı olan üye çıkarılana kadar anahtar isteyebilir (`admin_remove` gossip key ve network secret'ı döndürür).
+Bir sunucuya girildiğinde: `admin_remove` onu çıkarır, `admin_renew` her üyeyi tutar; ikisi de yeni bir gossip key ve yeni bir network secret yapar, bunlar diğer node'lara hemen ulaşır. Admin, katılan her sunucuyu duyar.
 
 ## 7. Performans sınırları
 
@@ -209,7 +211,7 @@ Yapmadıkları: hem network key'e hem gossip key'e sahip birinin gürültüyle h
 
 ## 8. Nasıl test edilir
 
-Bu modül için ayrı bir unit test dosyası yok. Uçtan uca [`backend/tests/e2e/network.py`](../../tests/e2e/network.py) ile test edilir; bu dosya bir main ve node'lar başlatır. Test fonksiyonları: `test_network` (katılma, gossip, sertifikalar, çıkarma), `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (sahte paketler), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Ağdan söz eden diğer suite'ler (tek tek kontrol edilmedi): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` ve `fuzz.py` (`backend/tests/e2e` altında). `backend/tests/fuzz` içindeki fuzzer'lar bu modülü kapsamaz (HTTP, WebSocket, wire, Luau, fizik, world kapsar). Okuma: [backend-tests bölüm 4](../../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) ve [testlerin mimarisi](../../tests/ARCHITECTURE.tr.md).
+Bu modül için ayrı bir unit test dosyası yok. Uçtan uca [`backend/tests/e2e/network.py`](../../tests/e2e/network.py) ile test edilir; bu dosya bir main ve node'lar başlatır. Test fonksiyonları: `test_network` (katılım kodları, katılma, gossip, sertifikalar, çıkarma), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (sahte paketler), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Ağdan söz eden diğer suite'ler (tek tek kontrol edilmedi): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` ve `fuzz.py` (`backend/tests/e2e` altında). `backend/tests/fuzz` içindeki fuzzer'lar bu modülü kapsamaz (HTTP, WebSocket, wire, Luau, fizik, world kapsar). Okuma: [backend-tests bölüm 4](../../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) ve [testlerin mimarisi](../../tests/ARCHITECTURE.tr.md).
 
 ## 9. Nasıl eklenir veya değiştirilir
 

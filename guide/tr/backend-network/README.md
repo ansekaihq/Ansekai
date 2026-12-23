@@ -12,7 +12,7 @@ Bir Ansekai kurulumu bir **server**'dır (sunucu). Birkaç sunucu bir **network*
 
 1. **Gossip** (`gossip.cpp`): her üye diğerlerine küçük UDP ping'leri yollar; kimin hayatta olduğunu, hangi sürümü çalıştırdığını ve güncelleniyor mu diye öğrenir (SWIM tarzı: ping, yardımcılara sor, şüphe, ölü).
 2. **Homes** (`homes.cpp`): yeni oyunun hangi üyede yaşayacağını seçer, kısa ömürlü **ticket** imzalar (main'in panelinin bir node üzerinde iş yapmasına izin veren imzalı metin), panel isteklerini oyunun home'una iletir, yanlış sunucuya gelen oyun istemcilerini yönlendirir (HTTP 421) ve main'in arka plan işlerini yürütür (bekleyen oyunları tekrar dene, hesap değişikliklerini node'lara it, silinen oyunları durdur).
-3. **Üyelik** (`network.cpp`): yeni sunucunun ağa nasıl katıldığı, main'in her üye için **certificate** (imzalı üye kartı) imzalaması, anahtarların döndürülmesi, üyenin çıkarılması ve ağ sayfasının admin route'ları.
+3. **Üyelik** (`network.cpp`): yeni sunucunun ağa nasıl katıldığı, main'in her üye için **certificate** (imzalı üye kartı) imzalaması, ortak anahtarların yenilenmesi, üyenin çıkarılması, her sunucunun hangi veritabanlarına ulaştığı, ScyllaDB girişi ve ağ sayfasının admin route'ları.
 4. **Peers** (`peers.cpp`, `quic_client.cpp`): üyeler arasındaki hızlı yol. Her çağrı için yeni HTTPS isteği yerine üye başına uzun ömürlü bir TCP (mühürlü) veya QUIC bağlantısı. Bozulursa çağıran düz HTTP'ye döner.
 5. **Biçim numarası** (`protocol.cpp`): sunucudan sunucuya mesajların sürümü; farklı build'deki sunucular güncelleme sırasında konuşabilsin diye.
 6. **Releases** (`releases.cpp`): her üye en yeni imzalı release'ini (manifest, anahtarlar, paket) verir; bir node main'den "bu release'i al" emrini kabul eder.
@@ -55,7 +55,7 @@ Karşına çıkacak kelimeler: **plugin** geliştiricinin yüklediği Luau beti�
 | `src/network/gossip.cpp` | UDP hata dedektörü, üyelik haberleri, haberdeki sertifikalar, replay koruması | [bölüm 1](part-1.md#backendsrcnetworkgossipcpp--gossip-döngüsü-udp-üzerinden-swim-benzeri-üye-izleyici) |
 | `src/network/homes.cpp` | ticket'lar, yerleştirme, forward, 421, circuit breaker, node route'ları, 10 sn'lik iş döngüsü | [bölüm 1](part-1.md#backendsrcnetworkhomescpp--oyunların-nerede-yaşadığı-ve-mainin-üyelerle-nasıl-konuştuğu) |
 | `src/network/protocol.cpp` | `sending`, `of`, `software`, `read_release` | [bölüm 2](part-2.md#backendincludeansekainetworkprotocolhpp-ve-backendsrcnetworkprotocolcpp--sunucudan-sunucuya-mesajların-biçim-numarası) |
-| `src/network/network.cpp` | katılma, sertifikalar, anahtar döndürme, üye çıkarma, transport seçimi, admin route'ları | [bölüm 2](part-2.md#backendsrcnetworknetworkcpp--üyelik-sertifikalar-anahtarlar-ve-yönetici-rotaları) |
+| `src/network/network.cpp` | katılım kodları, katılma, sertifikalar, yeni anahtarlar, üye çıkarma, veritabanları, ScyllaDB girişi, transport seçimi, admin route'ları | [bölüm 2](part-2.md#backendsrcnetworknetworkcpp--üyelik-sertifikalar-anahtarlar-ve-yönetici-rotaları) |
 | `src/network/peers.cpp` | TCP link ve sunucu, QUIC link, frame mühürleme, geri dönüşlü `call` | [bölüm 2](part-2.md#backendsrcnetworkpeerscpp--üyeler-arasındaki-hızlı-yol) |
 | `src/network/quic_client.cpp` | kendi thread'inde QUIC istemcisi, çağrı başına bir stream | [bölüm 3](part-3.md#backendsrcnetworkquic_clientcpp--kendi-threadinde-çalışan-quic-istemcisi-çağrı-başına-bir-stream) |
 | `src/network/releases.cpp` | imzalı release'i veren route'lar; node tarafı `take` | [bölüm 3](part-3.md#backendsrcnetworkreleasescpp--imzalı-sürümü-dağıtan-ve-mainin-bir-take-alma-emri-vermesini-sağlayan-routelar) |
@@ -66,15 +66,16 @@ Her bölümün sonunda ayrıca "Ayarlar, sabitler ve sınırlar", "Dikkat edilme
 
 ## Temel kavramlar
 
-- **Network key**: `ansekai-net:<id>:<secret>` biçiminde metin. Elinde olan ağa katılmak isteyebilir ve release indirebilir. Döndürülünce eski anahtar yeni üye kabul ettirmez.
-- **Gossip key**: gossip paketlerini doğrulayan (HMAC) ve TCP peer anahtarlarını besleyen ortak sır. Main döndürür.
+- **Katılım kodu (join code)**: `ansekai-join:<id>:<secret>:<main'in anahtarı>:<main'in adresi>` biçiminde metin. Admin, yeni bir sunucu için Ağ sayfasında yapar. Bir kez ve bir saat çalışır, yalnızca tek bir adres için olabilir ve main sırrının yalnızca hash'ini saklar. Yeni sunucunun güvendiği şey, içindeki anahtardır.
+- **Network key**: `ansekai-net:<id>:<secret>` biçiminde metin. Her üyede durur ve bir release isterken gösterilir. Kimseyi ağa almaz.
+- **Gossip key**: gossip paketlerini doğrulayan (HMAC) ve TCP peer anahtarlarını besleyen ortak sır. Bir üye çıkarıldığında ve admin yeni ortak anahtarlar yaptığında network key ile birlikte değişir.
 - **Certificate**: main'in her üye için imzaladığı kart (name, role, region ve üyenin açık anahtarı). Gossip taşır; böylece üye yabancıyı veritabanı olmadan doğrulayabilir.
-- **Member key**: her üyenin kendi Ed25519 anahtar çifti. Gossip paketlerini ve TCP hello'yu imzalar.
+- **Member key**: her üyenin kendi Ed25519 anahtar çifti. Gossip paketlerini, TCP hello'yu, diğer üyelere yapılan çağrıları, anahtarları isteyen soruyu ve bu sunucunun ScyllaDB'ye yazdığı kullanımı imzalar.
 - **Incarnation**: yalnız üyenin kendisi hakkında artırdığı sayaç; büyük olan daha yeni haberdir. Başlangıçta ms cinsinden şimdiki zamandır.
 - **Ticket**: imzalı, kısa ömürlü metin. `t2` panel ticket'ıdır (bir kullanıcı bir üyedeki bir oyunda iş yapar). `t3` main'in tek bir amaç için üye ticket'ıdır. Özel ikili user `-`, game `-` "main'den sistem çağrısı" demektir.
 - **Home**: oyunun yaşadığı üye. `homes::place` ile bir kez seçilir.
 - **Transport**: üyelerin birbirini çağırma yolu: `http`, `tcp` veya `quic`. Ağ için main seçer.
-- **Biçim numarası**: sunucudan sunucuya mesajların sürümü. Bugün `kOldest` ve `kNewest` ikisi de 2.
+- **Biçim numarası**: sunucudan sunucuya mesajların sürümü. Bugün bu build 2 ve 3'ü okur. 3'te bir çağrı alıcısını söyler ve bir kez geçerlidir, bir üye de ScyllaDB'deki satırlarını imzalar.
 - **Release, rollout, canary, wave**: imzalı build; main'in onu her node'a taşıma planı; tek başına alınan ilk node; ardından gelen gruplar.
 - **Updating**: `release.sh` `request.json` yazınca sunucunun girdiği durum.
 

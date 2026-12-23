@@ -8,6 +8,7 @@
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/cpu.hpp"
+#include "ansekai/usage/shared.hpp"
 #include "ansekai/metrics/metrics.hpp"
 
 #include <nlohmann/json.hpp>
@@ -193,13 +194,28 @@ namespace
             return month;
         }
 
-        auto number = [](const std::optional<std::string> &value) { return static_cast<double>(std::stoll(value.value_or("0"))); };
+        using ansekai::usage::shared::from_before;
+        using ansekai::usage::shared::number;
+
+        auto heard = ansekai::usage::shared::heard({account}, month_name).value_or(std::map<std::string, ansekai::usage::shared::Heard>{});
+
+        for (const auto &[name, numbers] : heard[account])
+        {
+            Month node{.read = number(numbers, "readBytes"), .write = number(numbers, "writeBytes"), .downloads = number(numbers, "downloadBytes"), .runs = number(numbers, "runs"),
+                       .plugin_cpu_micros = number(numbers, "pluginCpuMicros"), .plugin_byte_seconds = number(numbers, "pluginByteSeconds"), .ticks = number(numbers, "ticks"),
+                       .loop_cpu_micros = number(numbers, "loopCpuMicros"), .loop_byte_seconds = number(numbers, "loopByteSeconds")};
+            Month &into = extra != nullptr && paid.contains(name) ? *extra : month;
+
+            into = into + node;
+        }
+
+        // Servers from before signed rows, until they are updated
         std::vector<ansekai::scylla::Value> key = {ansekai::scylla::Uuid{account}, month_name};
 
         for (const auto &row : ansekai::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds FROM monthly_usage WHERE account = ? AND month = ?", key)
                                    .value_or(ansekai::scylla::Rows{}))
         {
-            if (*row[0] != self)
+            if (*row[0] != self && from_before(*row[0]))
             {
                 Month node{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])};
                 Month &into = extra != nullptr && paid.contains(*row[0]) ? *extra : month;
@@ -211,7 +227,7 @@ namespace
         for (const auto &row : ansekai::scylla::query("SELECT node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds FROM monthly_compute WHERE account = ? AND month = ?", key)
                                    .value_or(ansekai::scylla::Rows{}))
         {
-            if (*row[0] != self)
+            if (*row[0] != self && from_before(*row[0]))
             {
                 Month node{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])};
                 Month &into = extra != nullptr && paid.contains(*row[0]) ? *extra : month;

@@ -26,6 +26,7 @@ namespace ansekai::network::homes
     {
         std::string user;
         std::string game;
+        bool person = true; // Someone in the panel, not a deploy key or the token of a program
     };
 
     // The answer of a member
@@ -56,7 +57,7 @@ namespace ansekai::network::homes
     std::map<std::string, CallStats> call_stats();
 
     // Sign a ticket for a member, only the main has the private key
-    std::string ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life);
+    std::string ticket(const std::string &user_id, const std::string &game_id, const std::string &home, std::chrono::seconds life, bool person = true);
 
     // The ticket of a request in the X-Ansekai-Ticket header or the ticket query, checked against the public key of the main
     // A ticket for another member or an old one is no ticket, it doesn't block

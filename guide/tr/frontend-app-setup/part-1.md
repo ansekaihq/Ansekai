@@ -4,7 +4,7 @@
 
 Ansekai, kendi makinelerinizde çalıştırdığınız bir oyun backend'idir. Tsunagi onun io_uring tabanlı ağ motorudur, ama bu bölümün onunla ilgisi yoktur. Bu bölüm, yepyeni bir sunucuda kişinin gördüğü ilk ekrandır: **kurulum sihirbazı** (setup wizard). Next.js (React, App Router) ile `Ansekai/frontend/src/app/setup` içinde yazılmış, `/setup` adresindeki bir sayfadır.
 
-Bir sunucunun iki rolü olabilir. **Main**, web sitesi, yönetim paneli ve hesap veritabanı olan sunucudur. **Node** ise yalnızca oyun çalıştıran ve bir main'in ağına katılan ek sunucudur. Sihirbaz her seferinde tek soru sorar ve sonunda cevapları `POST /api/setup` backend rotasına gönderir. Son adımdan önce hiçbir şey göndermez. Main, bir yönetici hesabı ve sitenin ne kadar herkese açık olacağını sorar. Node ise yalnızca katılacağı ağ anahtarını sorar. "Region" (bölge; sunucunun bulunduğu yeri belirten, "Europe" gibi serbest bir metin) her iki durumda da sorulur; sunucunun bir **kurulum kodu** varsa `install.sh`'ın yazdığı bu kod da.
+Bir sunucunun iki rolü olabilir. **Main**, web sitesi, yönetim paneli ve hesap veritabanı olan sunucudur. **Node** ise yalnızca oyun çalıştıran ve bir main'in ağına katılan ek sunucudur. Sihirbaz her seferinde tek soru sorar ve sonunda cevapları `POST /api/setup` backend rotasına gönderir. Son adımdan önce hiçbir şey göndermez. Main, bir yönetici hesabı ve sitenin ne kadar herkese açık olacağını sorar. Node ise yalnızca bir katılım kodu ve kendi adını sorar. "Region" (bölge; sunucunun bulunduğu yeri belirten, "Europe" gibi serbest bir metin) her iki durumda da sorulur; sunucunun bir **kurulum kodu** varsa `install.sh`'ın yazdığı bu kod da.
 
 Klasörde üç dosya vardır: `page.tsx` (sayfa kabuğu), `setup-form.tsx` (tüm mantık ve ekranlar) ve `setup.module.css` (stiller). Metinler `@/lib/i18n` içindeki `dictionaries[language].setup` üzerinden gelir, bu yüzden sihirbaz kullanılırken dil değiştirilebilir.
 
@@ -33,7 +33,7 @@ node : welcome > language > role(+region, code) > node > done
 2. `SetupPage` logoyu ve formu çizer.
 3. Kullanıcı ekranları sırayla geçer. `go(next)` hatayı temizler ve adımı değiştirir.
 4. Main'de `checkAdmin` iki parolanın eşleştiğini kontrol eder, `finish` her şeyi gönderir. Backend e-posta için bir doğrulama bileti (ticket) döndürürse sihirbaz `verify` adımını gösterir; döndürmezse doğrudan `done` adımına geçer.
-5. Node'da `join`, ağ anahtarını, seed'i ve adı gönderir. Backend ağ üyelerinin listesini döndürür ve bu liste `done` ekranında gösterilir.
+5. Node'da `join`, katılım kodunu ve adı gönderir. Backend ağ üyelerinin listesini döndürür ve bu liste `done` ekranında gösterilir.
 6. Main için `done` ekranında, gizli yönetici adresi (`origin/adminPath`) bir kopyala düğmesi ve iki bağlantıyla birlikte gösterilir.
 
 Backend rotası `backend/src/site/site.cpp` içinde kayıtlıdır (`router.add("POST", "/api/setup", ... setup(config, request) ...)`). Bu rehber backend tarafını kapsamaz. Hangi hata kodlarının var olduğuna backend karar verir; bu form yalnızca bildiklerine tepki verir (aşağıya bakın).
@@ -77,7 +77,7 @@ Tek bileşen. `needsToken`: sunucunun bir kurulum kodu var, `role` adımı onu s
 
 **State** (hepsi `useState`):
 - `step` (başlangıç `"welcome"`), `language` (`"en"`), `role` (`"main"`).
-- Node verisi: `networkKey` (ağa katılma anahtarı, `ansekai-net:...` gibi görünür), `seed` (iletişim kurulacak mevcut bir üyenin adresi, örnek metni `example.com`), `name` (bu node'un adı, örnek metni `eu-1.example.com`), `members` (katıldıktan sonra backend'in döndürdüğü liste).
+- Node verisi: `joinCode` (main'in admininin bu sunucu için yaptığı kod, `ansekai-join:...` gibi görünür; main'in nerede olduğunu söyler), `name` (bu node'un adı, örnek metni `eu-1.example.com`), `members` (katıldıktan sonra backend'in döndürdüğü liste).
 - Ortak: `region`, `token` (kurulum kodu, gönderilirken kırpılır).
 - Yönetici verisi: `username`, `password`, `again` (parola tekrarı), `email`.
 - Doğrulama verisi: `ticket` (backend'in hangi e-posta kodunu kastettiğimizi bilmesi için verdiği kanıt), `code`.
@@ -115,7 +115,7 @@ Doğrulama formunun submit işleyicisi. Bu noktada yönetici zaten oluşturulmu�
 "Yeniden gönder" düğmesi tarafından çağrılır. `{ email, password }` ile `POST /api/account/email`. Yeni bir ticket ile başarılı olursa `ticket` değiştirilir ve `code` temizlenir. Aksi halde hata gösterir. Parolayı tekrar gönderir, böylece backend hesabı yeniden doğrulayabilir (nedeni bu dosyada belirtilmemiştir).
 
 #### `join(event)` (async)
-Node formunun submit işleyicisi. `{ token, role: "node", key: networkKey.trim(), seed, name, language, region }` ile `POST /api/setup`. Yapıştırılan boşlukları temizlemek için anahtar kırpılır (trim). Başarı için `response.ok` ve `body.members` gerekir; sonra `members` saklanır ve `done` adımına geçilir. Aksi halde eşlenmiş hata ya da `words.failed` gösterilir; `wrong_setup_token` ayrıca `role` adımına döner.
+Node formunun submit işleyicisi. `{ token, role: "node", code: joinCode.trim(), name, language, region }` ile `POST /api/setup`. Yapıştırılan boşlukları temizlemek için kod kırpılır (trim). Başarı için `response.ok` ve `body.members` gerekir; sonra `members` saklanır ve `done` adımına geçilir. Aksi halde eşlenmiş hata ya da `words.failed` gösterilir; `wrong_setup_token` ayrıca `role` adımına döner.
 
 #### `address` (türetilmiş sabit)
 `adminPath` ayarlıysa: `window.location.origin + "/" + adminPath` (sunucu tarafı çizimde origin boştur, `typeof window` ile korunur). Aksi halde boş metin. Son ekranda gösterilen gizli yönetici URL'si budur.
@@ -126,7 +126,7 @@ Yerleşim: bir sarmalayıcı (`login.wrap` ve `styles.wrap` sınıfları), bir e
 - **welcome**: "Welcome" kelimesi, `span` içindeki harfler olarak, indeks çarpı 70 ms'lik `animationDelay` ile; sabit yazılmış `Ansekai · Hoş geldin` satırı (Türkçe "welcome" karşılığı) ve `language` adımına giden yuvarlak bir ok düğmesi.
 - **language**: `languages` listesinden düğmelerden oluşan bir radiogroup (bayrak metni = id'nin büyük harfi, etiket). Tıklamak `language` değerini ayarlar ve tüm sihirbaz o dilde yeniden çizilir. Geri welcome'a, İleri role'e gider.
 - **role**: bir form. main/node için iki radyo düğmesi, her birinde başlık ve küçük bir metin. `region` için zorunlu bir metin girdisi (en çok 40 karakter, örnek metni "Europe", bir ipucuyla). `needsToken` varsa kurulum kodu için de zorunlu bir girdi (monospace, otomatik tamamlama yok, kodun nerede olduğunu söyleyen bir ipucuyla). Submit, main için `admin`, node için `node` adımına gider. Hata alanını gösterir. Hata `p` öğesi `key={error}` taşır, bu yüzden mesaj değişince animasyon yeniden oynar.
-- **node**: katılma formu. Alanlar: ağ anahtarı (monospace, autofocus, zorunlu), seed (zorunlu), node adı (zorunlu, ipucuyla). Submit `join` çalıştırır. Düğmeler `pending` iken devre dışıdır; etiket `words.joining` olarak değişir.
+- **node**: katılma formu. Alanlar: katılım kodu (monospace, autofocus, zorunlu), node adı (zorunlu, ipucuyla). Submit `join` çalıştırır. Düğmeler `pending` iken devre dışıdır; etiket `words.joining` olarak değişir.
 - **admin**: ilk yönetici formu. Kullanıcı adı: 3 ile 32 karakter, `[A-Za-z0-9_.\-]+` deseni, autofocus. E-posta: email türü, en çok 254. Parola ve tekrarı: her biri 8 ile 128 karakter, `autoComplete="new-password"`. Submit `checkAdmin` çalıştırır.
 - **access**: iki radyo seçimi (local / public), açılış sayfası için bir `SwitchRow` (çevirmek `landingTouched` değerini ayarlar) ve unlimited için bir `SwitchRow` içeren form. Submit `finish` çalıştırır. Geri, `pending` iken devre dışıdır.
 - **verify**: `words.verifyText` metnini, `{email}` yerine yazılan e-posta konarak gösterir. Mailden gelen sekiz harf ve rakam için kod girdisi: `autoComplete="one-time-code"`, autofocus, zorunlu. Üç düğme: yeniden gönder, sonra (`done` adımına atla), doğrula.

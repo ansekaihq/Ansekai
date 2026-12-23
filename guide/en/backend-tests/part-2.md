@@ -43,7 +43,7 @@ This is the toolbox. Other test files do `from harness import *`. It holds the p
 - `SLOT` (env `E2E_SLOT`, default 0) and `SUFFIX` (empty, or `_1`, `_2` ...): runs side by side each take a slot of their own. `PORT` is `4100 + 100 * SLOT` and every other port of the suites is counted from it, the databases, the keyspace and the key file end with the suffix. The numbers in this guide are those of slot 0.
 - `PORT` 4100 main HTTP. `GOOGLE_PORT` 4101 fake Google. `TLS_PORT` 4102 HTTPS. `TCP_PORT` 4103 and `UDP_PORT` 4104 link ports. `GOSSIP_PORT` 4105 member gossip. `SMTP_PORT` 4106 fake mail server. `PEER_PORT` 4107 member-to-member calls (TCP and QUIC). `PADDLE_PORT` 4108 fake Paddle (payments never reach the real one). `DATABASE_PROXY_PORT` 4117 and `SCYLLA_PROXY_PORT` 4118: the server reaches PostgreSQL and ScyllaDB through proxies so fault tests can break them.
 - `proxies`: dict filled by the runner with `"database"` and `"scylla"` `FaultProxy` objects.
-- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, default 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, default `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` plus `SUFFIX`, `WITH_SCYLLA` (false when env `E2E_NO_SCYLLA` is set).
+- `SCYLLA_PORT` (env `E2E_SCYLLA_PORT`, default 9142), `SCYLLA_CONTAINER` (env `E2E_SCYLLA_CONTAINER`, default `ansekai-scylla-dev`), `SCYLLA_KEYSPACE` = `ansekai_test` plus `SUFFIX`, `WITH_SCYLLA` (false when env `E2E_NO_SCYLLA` is set). Env `E2E_SCYLLA_LOGIN` (`user:password`) is for a cluster that asks for a login: `cql` uses it and `test_scylla_login` runs.
 - `BASE` = `http://127.0.0.1:4100`, `SECURE_BASE` = `https://127.0.0.1:4102`, `PUBLIC` = `http://public.test`.
 - `FRONTEND_SECRET` and `PANEL`: headers `X-Ansekai-Frontend` and `X-Ansekai-Client: 127.0.0.1`. The server only trusts the visitor address when the frontend secret is right, so every call sends them by default (a test speaks "as the panel of this machine").
 - `SETUP_TOKEN`: the setup code of the main, what `install.sh` would print. `SECRET_KEY`: the key file the secrets of `site_settings` are locked with (`ansekai-e2e-secret.key` in the temp folder, with `SUFFIX`).
@@ -136,8 +136,11 @@ Terminates and waits every process in `nodes`, clears the list.
 #### `start_node(index, wait=True, **values)`
 Starts another server (the "node") on its own ports (`PORT + 10*(index+1)`, plus 3 for TCP, 4 UDP, 5 gossip, 6 peer), drops and recreates its database, uses a temp folder for storage, cache, update and members file, `ANSEKAI_TLS_CERT` and `ANSEKAI_SETUP_TOKEN` empty, `ANSEKAI_UPDATE_EMPTY=2`, plus `values` as env overrides. Uses `sys.argv[1]` as the binary. Attaches `files` and `environment` to the process object. Returns `(process, url)`. With `wait=False` returns while it still starts.
 
+#### `join_code(admin, path, name="")`
+Makes a code for one new server with `POST /api/admin/network/invite` (expects 201) and returns its text. It is good once. A `name` makes it good for that address only.
+
 #### `forget_member(admin, path, name)`
-Makes a test node name reusable: marks games homed there as deleted and stopped in SQL, calls `/api/admin/network/remove` with `forget: True`, then reads `/api/admin/network` and returns the new network `key` (forgetting turns the key). Callers: `alerts.py`, `latency.py`.
+Makes a test node name reusable: marks games homed there as deleted and stopped in SQL, calls `/api/admin/network/remove` with `forget: True`, and returns a `join_code` for the new server of that name. Callers: `alerts.py`, `latency.py`.
 
 #### `wait_for_node(port)`
 Polls `/api/site` until 200 (an open port is not enough).
@@ -155,7 +158,7 @@ A value that starts with `enc1:` is a secret of `site_settings` the server locke
 `sql` on the first node database / on the main database.
 
 #### `cql(statement)`
-Runs `cqlsh -e` inside the ScyllaDB docker container; returns stdout; raises on failure.
+Runs `cqlsh -e` inside the ScyllaDB docker container, with `-u` and `-p` when `E2E_SCYLLA_LOGIN` is set; returns stdout; raises on failure.
 
 #### `scylla_rows(statement)`
 Parses the cqlsh table: rows between the dashed line and the `(n rows)` line, split on `|`.
@@ -384,7 +387,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 | `DISK_MEGABYTES` | 4 | tmpfs size in the disk test |
 | `WORKERS` | 12 | fuzz threads |
 | `FUZZ_SECONDS` / `FUZZ_OUT` / `FUZZ_SEED` | 300 / temp dir / time | fuzz env settings |
-| `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, unset, temp dir | env settings of the harness |
+| `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_SCYLLA_LOGIN`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, unset, unset, temp dir | env settings of the harness |
 | `E2E_SLOWER` | 1 (3 in the sanitizer modes of `backend-ci.sh`) | `SLOWER` of the harness: a time a server must keep grows by it, a sanitizer makes the server a few times slower |
 | Rate rule | max 10 rules per module | `test_limits` checks 11 rules gives 400 |
 | `exclusiveIn` | max 30 days (2592000 s) | longer gives 400 |

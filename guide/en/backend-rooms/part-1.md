@@ -36,7 +36,7 @@ rooms thread: network::run  (every 250 ms)
 
 While a remote room runs, its server also calls the home for data: `/api/network/rooms/batch` (home_batch) carries writes, calls, reads, data leases; the home calls back `/api/network/rooms/changed`, `/api/network/data/take` and `/api/network/data/apply`. A world file is fetched in 8 MB pieces with `/api/network/worlds/piece`.
 
-How a call is secured: every call has the headers `X-Ansekai-Member` (who), `X-Ansekai-Member-Time` (when), and a signature over `member\ntime\npath\nbody`. The receiver checks the time (60 s window) and the signature (`caller`). Anything wrong gives 404 `not_found`, so a stranger learns nothing.
+How a call is secured: every call has the headers `X-Ansekai-Member` (who), `X-Ansekai-Member-Time` (when), `X-Ansekai-Receiver` (for whom), `X-Ansekai-Nonce` (a number used once), and a signature over all of them, the path and the body. The receiver checks the time (60 s window), that the call is for it, the signature, and that the number is new (`caller`). Anything wrong gives 404 `not_found`, so a stranger learns nothing.
 
 ## Files
 
@@ -67,7 +67,7 @@ The answer of a member that said no. Fields: `status` (HTTP status; 0 means no a
 Signs a call and sends it. Returns the JSON body on 2xx, else `Failure`. The timeout is for the whole call: the network transport and HTTP after it share it. Callers: `rooms.cpp` (start, join, add, close of remote rooms), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp`, and inside `network.cpp` (`is_home_of`, `send_beats`, `fetch_world`).
 
 #### `network::caller(request)`
-Returns the name of the member that signed a request, or nothing when the signature is wrong or too old. Every handler in this file starts with it. Also used by `site/alerts.cpp`.
+Returns the name of the member that signed a request, or nothing when the signature is wrong or too old, or the call was for another member or came before. Every handler in this file starts with it. Also used by `site/alerts.cpp`.
 
 #### `network::pick(database, region)`
 Picks a healthy member in a region that is not this server. Empty when there is none. Used by `rooms.cpp` when opening a room.
@@ -407,6 +407,15 @@ Unix time in seconds. Used for signing and the age check.
 #### `signed_text(member, time, path, body)`
 The text that is signed: the four values joined with newlines. The same text is built on both sides.
 
+#### `addressed_text(member, receiver, time, nonce, path, body)`
+The text of a call that is for one member and good once: `call`, the receiver, the nonce, then `signed_text`. The member it was sent to can't pass it on as if it was meant for another.
+
+#### `first_time(nonce)`
+Remembers the nonces of the calls that came in the last 120 s (two times `kSignatureLife`), in memory under a mutex. False for one that was here already.
+
+#### `addresses(member, now)`
+Remembers the members that signed a call for a receiver once. From then on nothing without a receiver is taken in their name.
+
 #### `collect(data, size, count, output)`
 libcurl write callback; appends to a `std::string`.
 
@@ -449,10 +458,13 @@ The home takes back a player's data held here. Calls `remote_data::take`; an `er
 #### `apply_data(request)` — route `/api/network/data/apply`
 The home writes data held here. Needs array `arguments`. Calls `remote_data::apply`; if there is no `answer` field gives 409 `not_held`.
 
+#### `time_of_room(room, seconds, usage, rate, ended)`
+How many seconds of use a room may bill with this word of it. It is the time that passed since the last one, and what is left of ten seconds (`kBeatSlack`) for words that come late. Those ten seconds are there once for the whole life of a room: what a word uses of them is gone until time that wasn't used brings it back. `usage` says how many seconds the numbers need (ticks by the rate, micros, bytes by their limits). Kept in memory per room under a mutex, for an hour after its last word or until the room ended; the map is cleaned once a minute.
+
 #### `home_beat(request)` — route `/api/network/rooms/beat`
 What a server running rooms of this home's games says every second. Body: `rooms` (each: `id`, `players`, `usage`, `logs`, `cheats`) and `ended` (each: `id`, `reason`, `result`, plus usage, logs).
-- For each room entry: an SQL `UPDATE rooms ... FROM before` (locks the row with FOR UPDATE) sets `players` and `beat_at = now()` only when the room is open and on that member. If no row: the home says the room must close (`"the home closed it"`). If the row has a `close_request`, the member is told to close with that reason.
-- The inner lambda `take` adds usage to the meters: ticks, errors, micros, cpu micros, loop memory, remote ticks, room bytes. Each number is clamped between 0 and a maximum computed from time since the last beat (+ `kBeatSlack` 10 s) times a limit, so a lying member cannot bill an account for more than the clock allows. Logs (max `kMaxBeatLogs` lines of `kMaxBeatLogSize` chars) and cheat reports (only if the message is valid JSON object text) are collected.
+- For each room entry (a room counts once in a beat, a second entry of it is skipped): an SQL `UPDATE rooms ... FROM before` (locks the row with FOR UPDATE) sets `players` and `beat_at = now()` only when the room is open and on that member. If no row: the home says the room must close (`"the home closed it"`). If the row has a `close_request`, the member is told to close with that reason.
+- The inner lambda `take` adds usage to the meters: ticks, errors, micros, cpu micros, loop memory, remote ticks, room bytes. Each number is clamped between 0 and a maximum: the seconds of `time_of_room` times a limit, so a member cannot bill an account for more than the clock allows. Logs (max `kMaxBeatLogs` lines of `kMaxBeatLogSize` chars) and cheat reports (only if the message is valid JSON object text) are collected.
 - For each ended room: an `UPDATE` closes it once (`NOT ended_heard`), keeps the home's own result and close time if the home closed it first, and sets `ended_heard`. Its last usage comes with it.
 - Logs go to `logs::write(database, "room", ...)` and cheats to `"cheat"`.
 - Answer: `{"close": [{id, reason}, ...]}`.
@@ -500,13 +512,13 @@ For each home from `collect_beats`, calls `/api/network/rooms/beat`. When the ca
 Turns a status and body text into either the parsed JSON (2xx; an empty or invalid body gives `{}`) or `Failure{status, parsed or null}`. Same for HTTP and the network transport.
 
 #### `network::call`
-1. Builds the body text (`json::dump` with `replace` error handler so bad UTF-8 does not throw), the time, and two signatures: the old HMAC with the gossip key (only if `protocol::readable(1)`, i.e. old members are still allowed) and the Ed25519 signature with this node's private key (if it has one).
+1. Builds the body text (`json::dump` with `replace` error handler so bad UTF-8 does not throw), the time, and two signatures: the old HMAC with the gossip key (only if `protocol::readable(1)`, i.e. old members are still allowed) and the Ed25519 signature with this node's private key (if it has one). For each way the call goes, `address_to` adds the receiver, a new nonce of 16 bytes and the signature over `addressed_text`: a call that failed half way may have arrived, so HTTP after the transport gets a number of its own.
 2. Tries the network's own transport first (`peers::call`). If it answers, `finish`.
 3. Otherwise HTTP with libcurl for the time that is left (fails with `Failure{0}` when under 100 ms is left). Sets connect timeout (min of 3 s and the time left), total timeout, no signals, and the body. A curl error gives `Failure{0, null}`.
 Side effects: network traffic. The thread-local curl handle is reused.
 
 #### `network::caller`
-Checks in order: the member header is not empty, a gossip key exists, the time parses; the time is within 60 s (`kSignatureLife`); the name is not this server's own (a call naming us came from someone else); if the member has a registered public key (`member_key`), the Ed25519 signature must verify (no fallback to HMAC, so a keyed member cannot be impersonated with the shared gossip key); otherwise the member must be `known_member`, the old protocol must be readable, and the HMAC must match (constant-time `same_text`). Returns the member name or nothing.
+Checks in order: the member header is not empty, a gossip key exists, the time parses; the time is within 60 s (`kSignatureLife`); the name is not this server's own (a call naming us came from someone else); if the member has a registered public key (`member_key`), it signs with it (no fallback to HMAC, so a keyed member cannot be impersonated with the shared gossip key): the receiver must be this server, the nonce 32 letters and new (`first_time`), and `X-Ansekai-Addressed` a good signature over `addressed_text`. A call without a receiver and a nonce is only taken from a member that never sent one and whose newest format is below 3, with a good signature over `signed_text`. Otherwise the member must be `known_member`, the old protocol must be readable, and the HMAC must match (constant-time `same_text`). Returns the member name or nothing.
 
 #### `network::pick`
 Reads members of the region (not this server) with the count of open rooms of each, ordered by `joined_at`. A member that is updating (`update != 0`) is skipped. Of the `alive` ones the one with the fewest open rooms wins (the count is all open rooms of that node in this database, which the code comment calls "the rooms of this home"). If none is alive, the first `suspect` member is used. Unknown status is never picked.
@@ -543,7 +555,7 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 | `kMaxInLine` / `kMaxOfGame` | 5000 / 10000 | players in one line, in all lines of a game |
 | `kOpensOfLine` / `kRest` | 4 / 2 s | rooms of a line that open at once, its rest after one found no place |
 | `kOpeners` / `kOpenersOfGame` | 16 / 2 | threads that open rooms, those of one game, one for each region |
-| `kBeatSlack` | 10 s | extra time allowed on top of time since last beat |
+| `kBeatSlack` | 10 s | time for words of a room that come late, once for its whole life |
 | `kMaxStepsInSecond` | 128*257 | most tick errors per second a beat may claim |
 | `kMaxRoomBytes` | 32 MiB | memory of one room in a beat (code, history, replica) |
 | `kMaxRoomBytesInSecond` | 125e6 | one gigabit, most bytes per second a beat may claim |
@@ -559,7 +571,9 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 | `kWritesInRun` | 64 | writes per run/transaction |
 | `kWorldPiece` | 8 MiB | bytes of a world per call |
 | default `call` timeout | 10 s | whole call; `fetch_world` uses 20 s per piece |
-| header names | `X-Ansekai-Member`, `-Time`, `-Sign` (HMAC), `-Signature` (Ed25519) | identity of a call |
+| header names | `X-Ansekai-Member`, `-Time`, `-Sign` (HMAC), `-Signature` (Ed25519), `X-Ansekai-Receiver`, `X-Ansekai-Nonce`, `X-Ansekai-Addressed` (Ed25519 over receiver and nonce too) | identity of a call |
+| `kNonceBytes` | 16 | random bytes of a nonce |
+| `kAddressedFormat` | 3 | members of this format sign every call for its receiver |
 | `Sync` constants | see the `sync.hpp` section | anti-cheat limits |
 
 ## Things that bite

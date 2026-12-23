@@ -375,8 +375,11 @@ Gossip'in (sunucular arası mesaj alışverişi) bir üyeden duyduğu şey: `nam
 #### `export type TransportCounts`
 `{ calls, fellBack, averageUs }`: bu sunucunun diğer üyelere yaptığı çağrıların, başladığından beri her taşıma (transport) üzerinde yaptığı.
 
+#### `export type NetworkInvite`
+`{ id, name, expiresAt }`: hâlâ geçerli olan bir katılım kodu. Kodun kendisi yalnızca yapıldığında bir kez gösterilir.
+
 #### `export type NetworkState`
-`network`, `key`, `name`, `members`, `format` (ağın şu an konuştuğu), `newestFormat` (her üye okusaydı bu build'in konuşabileceği), `transport`, `transports` (taşıma başına `TransportCounts` kaydı).
+`network`, `invites` (bir `NetworkInvite` listesi), `name`, `members`, `format` (ağın şu an konuştuğu), `newestFormat` (her üye okusaydı bu build'in konuşabileceği), `transport`, `transports` (taşıma başına `TransportCounts` kaydı).
 
 #### `export async function adminNetwork(path, cookie, client)`
 `adminState` ile aynı, ancak `/api/admin/network` adresine GET yapar, `NetworkState` veya `null` döndürür. Çağıran: `[admin]/network/page.tsx`.

@@ -506,7 +506,7 @@ namespace
 void ansekai::site::load(db::Database &database)
 {
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
-                               "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment, alerts::text, payments_enabled, payments_note, plan_requests, member_private, member_public, trials::text, prices::text FROM site_settings");
+                               "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment, alerts::text, payments_enabled, payments_note, plan_requests, member_private, member_public, trials::text, prices::text, scylla_user, scylla_password FROM site_settings");
 
     if (rows.empty())
     {
@@ -532,6 +532,8 @@ void ansekai::site::load(db::Database &database)
     loaded->member_public = *row[30];
     loaded->trials = *row[31];
     loaded->prices = *row[32];
+    loaded->scylla_user = *row[33];
+    loaded->scylla_password = secrets::open(*row[34]);
 
     ansekai::network::peers::set_transport(ansekai::network::peers::transport_from(loaded->peer_transport).value_or(ansekai::network::peers::Transport::Http));
 

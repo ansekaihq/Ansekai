@@ -418,7 +418,7 @@ Döngüden sonra işlenen baytları siler ve tarama önbelleklerini sıfırlar.
 Dikkat: `done` yalnızca bir istek başlatıldıktan sonra ilerler; bir blocking isteğin arkasındaki boru hattındaki istekler, cevaptan sonraki `serve` çağrısını bekler.
 
 #### `frontend_secret`, `set_frontend_secret`
-Dosya düzeyinde bir string. `main.cpp`, sunucu başlamadan önce bir kez `set_frontend_secret(config.frontend_secret)` çağırır (sonradan değiştirmek iş parçacığı güvenli değildir). Sır, bu makinedeki Caddy'nin (öndeki ters proxy, reverse proxy), panelin ve dokümantasyon sitesinin `X-Ansekai-Frontend` başlığında gönderdiği değerdir (install.sh bunu oluşturur). Boşsa kimseye güvenilmez.
+Dosya düzeyinde bir string. `main.cpp`, sunucu başlamadan önce bir kez `set_frontend_secret(config.frontend_secret)` çağırır (sonradan değiştirmek iş parçacığı güvenli değildir). Sır, bu makinedeki Caddy'nin (öndeki ters proxy, reverse proxy) ve panelin `X-Ansekai-Frontend` başlığında gönderdiği değerdir (install.sh bunu oluşturur). Boşsa kimseye güvenilmez.
 
 #### `from_frontend`
 Yalnızca peer yerel ise (`127.*`, `::1`, `::ffff:127.*`), sır ayarlıysa ve başlık sabit zamanlı bir karşılaştırmayla (`CRYPTO_memcmp`, uzunlukların eşitliği kontrol edildikten sonra) sırra eşitse true. Adres tek başına asla yeterli değildir, çünkü bu makinedeki bir proxy ziyaretçilerinin başlıklarını iletir.

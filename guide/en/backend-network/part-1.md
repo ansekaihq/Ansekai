@@ -74,13 +74,13 @@ A copy of the last published health of every member, this server included. Threa
 Declares the structures and functions that decide where games live and how the main talks to members.
 
 #### `struct Placement` — `name` and `region` of the member a new game goes to; the game stays there for life.
-#### `struct Ticket` — `user` and `game`. What a ticket allows: one user on one game of one member for a short time. A dash `-` in place of user or game means "the main itself" (like asking for usage numbers).
+#### `struct Ticket` — `user`, `game` and `person`. What a ticket allows: one user on one game of one member for a short time. A dash `-` in place of user or game means "the main itself" (like asking for usage numbers). `person` is true for someone in the panel and false for a deploy key or the token of a program, which reads less (no emails of players).
 #### `struct Answer` — `status`, `content_type`, `body` of a member's reply. `status` 0 means no answer.
 #### `call_member(home, method, path, body, content_type, ticket)`
 Call a member from the main. Returns `std::expected<Answer, http::Response>`; the error side is the response to hand to the panel (503 node_down or node_busy). A member that stopped answering is left alone for a while and only a few calls wait on it at once. Callers: `rollouts.cpp`, `network.cpp`, `site/numbers.cpp`, `metrics/metrics.cpp`, and `homes.cpp` itself.
 #### `struct CallStats` and `call_stats()`
 Per-member counters since start: `calls`, `failed`, `average_ms` (only calls that got an answer), `in_flight`, `left_alone` (seconds until the main tries again, 0 = now), `last_failure` (ms since 1970, 0 = none). Used by the observation page (`site/observe.cpp`).
-#### `ticket(user_id, game_id, home, life)` — sign a panel ticket for a member. Only the main has the private key, otherwise it throws.
+#### `ticket(user_id, game_id, home, life, person = true)` — sign a panel ticket for a member. Only the main has the private key, otherwise it throws.
 #### `read_ticket(request)` — read the ticket of a request (header `X-Ansekai-Ticket`, or the `ticket` query on the file route) and check it against the main's public key. A ticket for another member or an old one is just "no ticket" (returns empty); it does not block the request by itself.
 #### `member_ticket(purpose, user_id, game_id, home, life)` — sign a ticket for one call of the main on a member (create, drop, stop, user, and others in `worlds/routes.cpp`). The panel never gets one, so a panel ticket opens none of these.
 #### `read_member_ticket(request, purpose)` — the ticket for exactly this purpose, empty for any other kind.
@@ -103,7 +103,7 @@ Per-member counters since start: `calls`, `failed`, `average_ms` (only calls tha
 All in namespace `ansekai::network`. Entries:
 - `configure(config)`: remember where the addresses of members go.
 - `write_members(database)`: write the addresses of every other member to a file so the root-run `ansekai-firewall` opens gossip and member calls to them. A server that joins later is let in within a minute. Called every 6th round of `homes::run`.
-- `start(database, config)`: run at start after settings are loaded. A main from before networks gets one; a new server with a key in `.env` joins without the setup page.
+- `start(database, config)`: run at start after settings are loaded. A main from before networks gets one; a new server with a join code in `.env` joins without the setup page.
 - `create(database, config, region)`: make the network of a main just set up, inside the setup transaction. Empty region takes the one in `.env`.
 - `url_of(name)`: address of a member; a bare name means a domain behind TLS. Used everywhere a member is called.
 - `clean_region(text)`: normalize a region as people write it (like `Europe` or `Türkiye (İstanbul)`); empty means "not a valid region".
@@ -114,9 +114,9 @@ All in namespace `ansekai::network`. Entries:
 - `known_member(name)`: is the name part of the network (gossip heard it or the database kept it).
 - `allowed_address(name, config)`: members use HTTPS and their own subdomain; an IP or plain HTTP is only allowed when `.env` allows it for a developer machine.
 - `certify_members(database)`: on the main, sign every member whose certificate is missing or old (for example after a region rename).
-- `refresh_key(database)`: on a node, ask the main for the gossip key and the names it took out; the node's secret proves who asks. Called by `homes::run`.
-- `setup_node(body, config)`: set up a node: join through a seed and keep what it says.
-- `is_network_key(text)`: is it the network key (every member knows it, the admin can turn it).
+- `refresh_key(database)`: on a node, ask the main for the gossip key, the members it took out or forgot and the login of ScyllaDB; the node's secret and a signature with its key prove who asks. Called by `homes::run`.
+- `setup_node(body, config)`: set up a node: join with a code the admin of the main made and keep what the main says.
+- `is_network_key(text)`: is it the network key (every member knows it and shows it when it asks for a release; it lets nobody join).
 - `add_routes(router, config)`: routes of `/api/network` and the admin network page; the config must outlive the router.
 
 ### `backend/include/ansekai/network/peers.hpp` — member-to-member calls without plain HTTP (implementation: `peers.cpp`, another part)
@@ -287,9 +287,9 @@ Return a copy of `published` under the mutex.
 ### `backend/src/network/homes.cpp` — where games live and how the main talks to members
 
 #### Constants
-`kTicketHeader` = `X-Ansekai-Ticket`; `kFileRoute` = `/api/storage/file` (the only route that takes a ticket in its address, because pictures and downloads cannot send headers); `kTicketPrefix` = `t2` (panel ticket held by the developer); `kMemberTicketPrefix` = `t3` (ticket of the main for one call with a purpose); `kMainTicket` = `-`; `kNodeHashSize` = 16 (a ticket names its member by the first 16 hex of the hash of its name); `kForwardTicket` = 60 s; `kPanelTicket` = 5 minutes; `kConnectSeconds` = 3; `kTimeoutSeconds` = 15; `kMaxInFlight` = 16; `kFailuresToOpen` = 3; `kOpenFor` = 10 s; `kJobPeriod` = 10 s; `kKeyRounds` = 6 (a node asks the main for the key every minute); `kPendingGiveUp` = "2 minutes"; `kPurgeAfter` = "60 days" (what a deleted game kept stays this long; its record and bills stay for good).
+`kTicketHeader` = `X-Ansekai-Ticket`; `kFileRoute` = `/api/storage/file` (the only route that takes a ticket in its address, because pictures and downloads cannot send headers); `kTicketPrefix` = `t2` (panel ticket held by the developer); `kProgram` = `p` (behind the time of a ticket that a program asked for), `kProgramFormat` = 3 (members of this format know that); `kMemberTicketPrefix` = `t3` (ticket of the main for one call with a purpose); `kMainTicket` = `-`; `kNodeHashSize` = 16 (a ticket names its member by the first 16 hex of the hash of its name); `kForwardTicket` = 60 s; `kPanelTicket` = 5 minutes; `kConnectSeconds` = 3; `kTimeoutSeconds` = 15; `kMaxInFlight` = 16; `kFailuresToOpen` = 3; `kOpenFor` = 10 s; `kJobPeriod` = 10 s; `kKeyRounds` = 6 (a node asks the main for the key every minute); `kPendingGiveUp` = "2 minutes"; `kPurgeAfter` = "60 days" (what a deleted game kept stays this long; its record and bills stay for good).
 
-Ticket text formats: panel ticket = `t2.<user>.<game>.<memberhash>.<expiry seconds>.<signature>` (6 parts); member ticket = `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>` (7 parts). The signature covers everything before the last dot.
+Ticket text formats: panel ticket = `t2.<user>.<game>.<memberhash>.<expiry seconds>.<signature>` (6 parts), with `.p` before the signature when a program asked (7 parts); member ticket = `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>` (7 parts). The signature covers everything before the last dot.
 
 #### Private state
 - `keys_mutex`, `remote_keys`: API key of a game -> name of the member that runs it. Used by `misdirected`.
@@ -336,12 +336,12 @@ For every `pending` game, tries `open_remote`. If it worked (empty result) the g
 #### `homes::call_member(...)`
 Circuit breaker + transport choice. Counts the call. If the member is "left alone" (`open_until` in the future) returns 503 node_down; if 16 calls are in flight returns 503 node_busy; both count as failed. Otherwise increments `in_flight`, tries `peers::call` first (headers: ticket and protocol format), and falls back to libcurl `call` on empty. After the call decrements `in_flight`. Status != 0: reset failures, add time, return the answer (even 4xx/5xx statuses are answers). Status 0: count failure; after 3 failures in a row leave the member alone for 10 s. Returns 503 node_down.
 #### `homes::ticket(...)`
-Build `t2...` text and sign with `settings->ticket_private`. Throws `runtime_error("only the main signs tickets")` if the private key is empty (on nodes).
+Build `t2...` text, with `.p` when `person` is false, and sign with `settings->ticket_private`. A node whose newest format in gossip is below `kProgramFormat` gets the ticket it knows, without `.p`, until it is updated. Throws `runtime_error("only the main signs tickets")` if the private key is empty (on nodes).
 #### `homes::member_ticket(...)` — same with `t3` and the purpose.
 #### `homes::read_member_ticket(request, purpose)`
 Checks: 7 parts, prefix `t3`, purpose equal, public key known, user and game each `-` or a UUID, member hash equals the hash of this server's `node_name`, expiry parsed and not past, signature valid against `ticket_public`. Returns `Ticket{user, game}` or empty.
 #### `homes::read_ticket(request)`
-Same for `t2` (6 parts). Only for GET/HEAD on `/api/storage/file` may the ticket come from the `ticket` query (it can end up in logs or links, so no other route accepts it).
+Same for `t2` (6 parts, or 7 with `p` before the signature: then `person` is false). Only for GET/HEAD on `/api/storage/file` may the ticket come from the `ticket` query (it can end up in logs or links, so no other route accepts it).
 #### `homes::request_game(request)`
 Empty if `games_differ`; otherwise the first non-empty of query `id`, query `gameId`, body `gameId`.
 #### `homes::games_differ(request)`

@@ -74,13 +74,13 @@ Her üyenin, bu sunucu dahil, en son yayımlanan sağlık bilgisinin bir kopyas�
 Oyunların nerede yaşayacağına ve main'in üyelerle nasıl konuşacağına karar veren yapıları ve fonksiyonları bildirir.
 
 #### `struct Placement` — yeni bir oyunun gittiği üyenin `name` ve `region` bilgisi; oyun ömür boyu orada kalır.
-#### `struct Ticket` — `user` ve `game`. Bir ticket'ın izin verdiği şey: bir kullanıcının, bir üyenin bir oyunu üzerinde, kısa bir süre için işlem yapması. user veya game yerine tire `-` "main'in kendisi" anlamına gelir (kullanım sayılarını sormak gibi).
+#### `struct Ticket` — `user`, `game` ve `person`. Bir ticket'ın izin verdiği şey: bir kullanıcının, bir üyenin bir oyunu üzerinde, kısa bir süre için işlem yapması. user veya game yerine tire `-` "main'in kendisi" anlamına gelir (kullanım sayılarını sormak gibi). `person`, paneldeki biri için true, daha az şey okuyan (oyuncuların e-postaları yok) bir deploy key ya da bir programın token'ı için false'tur.
 #### `struct Answer` — bir üyenin yanıtının `status`, `content_type`, `body` alanları. `status` 0 yanıt yok demektir.
 #### `call_member(home, method, path, body, content_type, ticket)`
 Main'den bir üyeyi çağırır. `std::expected<Answer, http::Response>` döndürür; hata tarafı panele verilecek yanıttır (503 node_down veya node_busy). Yanıt vermeyi bırakan bir üye bir süre kendi hâline bırakılır ve aynı anda yalnızca birkaç çağrı onu bekler. Çağıranlar: `rollouts.cpp`, `network.cpp`, `site/numbers.cpp`, `metrics/metrics.cpp` ve `homes.cpp`'nin kendisi.
 #### `struct CallStats` ve `call_stats()`
 Başlangıçtan beri üye başına sayaçlar: `calls`, `failed`, `average_ms` (yalnızca yanıt alan çağrılar), `in_flight`, `left_alone` (main'in tekrar denemesine kalan saniye, 0 = şimdi), `last_failure` (1970'ten beri ms, 0 = yok). Gözlem sayfası (`site/observe.cpp`) tarafından kullanılır.
-#### `ticket(user_id, game_id, home, life)` — bir üye için panel ticket'ı imzalar. Özel anahtar yalnızca main'dedir, aksi hâlde fırlatır (throw).
+#### `ticket(user_id, game_id, home, life, person = true)` — bir üye için panel ticket'ı imzalar. Özel anahtar yalnızca main'dedir, aksi hâlde fırlatır (throw).
 #### `read_ticket(request)` — bir isteğin ticket'ını okur (`X-Ansekai-Ticket` başlığı veya dosya route'unda `ticket` sorgusu) ve main'in genel anahtarına göre doğrular. Başka bir üye için olan veya eski bir ticket sadece "ticket yok" sayılır (boş döner); isteği tek başına engellemez.
 #### `member_ticket(purpose, user_id, game_id, home, life)` — main'in bir üye üzerindeki tek bir çağrısı için ticket imzalar (create, drop, stop, user ve `worlds/routes.cpp` içindekiler). Panel bunlardan hiçbirini almaz, bu yüzden bir panel ticket'ı bunların hiçbirini açmaz.
 #### `read_member_ticket(request, purpose)` — tam olarak bu amaç için olan ticket; başka her tür için boş.
@@ -103,7 +103,7 @@ Başlangıçtan beri üye başına sayaçlar: `calls`, `failed`, `average_ms` (y
 Hepsi `ansekai::network` ad alanında (namespace). Girdiler:
 - `configure(config)`: üyelerin adreslerinin nereye gittiğini hatırlar.
 - `write_members(database)`: root olarak çalışan `ansekai-firewall`'un gossip ve üye çağrılarını onlara açması için diğer her üyenin adreslerini bir dosyaya yazar. Sonradan katılan bir sunucu bir dakika içinde içeri alınır. `homes::run`'ın her 6. turunda çağrılır.
-- `start(database, config)`: ayarlar yüklendikten sonra başlangıçta çalışır. Ağlardan önceki bir main'e bir ağ verilir; `.env` içinde anahtarı olan yeni bir sunucu kurulum sayfası olmadan katılır.
+- `start(database, config)`: ayarlar yüklendikten sonra başlangıçta çalışır. Ağlardan önceki bir main'e bir ağ verilir; `.env` içinde katılım kodu olan yeni bir sunucu kurulum sayfası olmadan katılır.
 - `create(database, config, region)`: yeni kurulmuş bir main'in ağını, kurulum transaction'ı içinde oluşturur. Boş bölge `.env` içindekini alır.
 - `url_of(name)`: bir üyenin adresi; yalın bir ad, TLS arkasındaki bir domain demektir. Bir üye çağrılan her yerde kullanılır.
 - `clean_region(text)`: insanların yazdığı hâliyle bir bölgeyi normalleştirir (`Europe` veya `Türkiye (İstanbul)` gibi); boş, "geçerli bir bölge değil" demektir.
@@ -114,9 +114,9 @@ Hepsi `ansekai::network` ad alanında (namespace). Girdiler:
 - `known_member(name)`: ad ağın parçası mı (gossip duydu veya veritabanı sakladı).
 - `allowed_address(name, config)`: üyeler HTTPS ve kendi alt alan adlarını (subdomain) kullanır; bir IP veya düz HTTP yalnızca `.env` bir geliştirici makinesi için izin verdiğinde kabul edilir.
 - `certify_members(database)`: main üzerinde, sertifikası eksik veya eski olan her üyeyi imzalar (örneğin bir bölge yeniden adlandırmasından sonra).
-- `refresh_key(database)`: bir node üzerinde, main'den gossip anahtarını ve çıkardığı adları ister; node'un sırrı soranın kim olduğunu kanıtlar. `homes::run` tarafından çağrılır.
-- `setup_node(body, config)`: bir node kurar: bir seed aracılığıyla katılır ve söylediklerini saklar.
-- `is_network_key(text)`: ağ anahtarı mı (her üye bilir, yönetici değiştirebilir).
+- `refresh_key(database)`: bir node üzerinde, main'den gossip anahtarını, çıkardığı ve unuttuğu üyeleri ve ScyllaDB girişini ister; node'un sırrı ve kendi anahtarıyla attığı imza soranın kim olduğunu kanıtlar. `homes::run` tarafından çağrılır.
+- `setup_node(body, config)`: bir node kurar: main'in admininin yaptığı bir kodla katılır ve main'in söylediklerini saklar.
+- `is_network_key(text)`: ağ anahtarı mı (her üye bilir ve bir sürüm isterken gösterir; kimseyi ağa almaz).
 - `add_routes(router, config)`: `/api/network` route'ları ve yönetici ağ sayfası; config router'dan uzun yaşamalıdır.
 
 ### `backend/include/ansekai/network/peers.hpp` — düz HTTP olmadan üyeden üyeye çağrılar (uygulama: `peers.cpp`, başka bir bölüm)
@@ -287,9 +287,9 @@ Post eder: members ve broadcasts içinden sil, yayımla; ad geri dönebilir.
 ### `backend/src/network/homes.cpp` — oyunların nerede yaşadığı ve main'in üyelerle nasıl konuştuğu
 
 #### Sabitler
-`kTicketHeader` = `X-Ansekai-Ticket`; `kFileRoute` = `/api/storage/file` (adresinde ticket alan tek route, çünkü resimler ve indirmeler başlık gönderemez); `kTicketPrefix` = `t2` (geliştiricinin elindeki panel ticket'ı); `kMemberTicketPrefix` = `t3` (main'in bir amaçlı tek çağrı için ticket'ı); `kMainTicket` = `-`; `kNodeHashSize` = 16 (bir ticket üyesini adının hash'inin ilk 16 hex karakteriyle adlandırır); `kForwardTicket` = 60 s; `kPanelTicket` = 5 dakika; `kConnectSeconds` = 3; `kTimeoutSeconds` = 15; `kMaxInFlight` = 16; `kFailuresToOpen` = 3; `kOpenFor` = 10 s; `kJobPeriod` = 10 s; `kKeyRounds` = 6 (bir node main'den her dakika anahtarı ister); `kPendingGiveUp` = "2 minutes"; `kPurgeAfter` = "60 days" (silinen bir oyunun sakladıkları bu kadar kalır; kaydı ve faturaları sonsuza dek kalır).
+`kTicketHeader` = `X-Ansekai-Ticket`; `kFileRoute` = `/api/storage/file` (adresinde ticket alan tek route, çünkü resimler ve indirmeler başlık gönderemez); `kTicketPrefix` = `t2` (geliştiricinin elindeki panel ticket'ı); `kProgram` = `p` (bir programın istediği ticket'ta zamanın arkasında durur), `kProgramFormat` = 3 (bu biçimdeki üyeler bunu bilir); `kMemberTicketPrefix` = `t3` (main'in bir amaçlı tek çağrı için ticket'ı); `kMainTicket` = `-`; `kNodeHashSize` = 16 (bir ticket üyesini adının hash'inin ilk 16 hex karakteriyle adlandırır); `kForwardTicket` = 60 s; `kPanelTicket` = 5 dakika; `kConnectSeconds` = 3; `kTimeoutSeconds` = 15; `kMaxInFlight` = 16; `kFailuresToOpen` = 3; `kOpenFor` = 10 s; `kJobPeriod` = 10 s; `kKeyRounds` = 6 (bir node main'den her dakika anahtarı ister); `kPendingGiveUp` = "2 minutes"; `kPurgeAfter` = "60 days" (silinen bir oyunun sakladıkları bu kadar kalır; kaydı ve faturaları sonsuza dek kalır).
 
-Ticket metin formatları: panel ticket'ı = `t2.<user>.<game>.<memberhash>.<expiry seconds>.<signature>` (6 parça); üye ticket'ı = `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>` (7 parça). İmza, son noktadan önceki her şeyi kapsar.
+Ticket metin formatları: panel ticket'ı = `t2.<user>.<game>.<memberhash>.<expiry seconds>.<signature>` (6 parça), bir program istediyse imzadan önce `.p` ile (7 parça); üye ticket'ı = `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>` (7 parça). İmza, son noktadan önceki her şeyi kapsar.
 
 #### Özel durum
 - `keys_mutex`, `remote_keys`: bir oyunun API anahtarı -> onu çalıştıran üyenin adı. `misdirected` tarafından kullanılır.
@@ -336,12 +336,12 @@ Her `pending` oyun için `open_remote` dener. Başarılıysa (boş sonuç) oyun 
 #### `homes::call_member(...)`
 Devre kesici + transport seçimi. Çağrıyı sayar. Üye "kendi hâline bırakılmışsa" (`open_until` gelecekte) 503 node_down döndürür; 16 çağrı uçuştaysa 503 node_busy döndürür; ikisi de başarısız sayılır. Aksi hâlde `in_flight` değerini artırır, önce `peers::call` dener (başlıklar: ticket ve protokol formatı) ve boşsa libcurl `call`'a düşer. Çağrıdan sonra `in_flight` değerini azaltır. Status != 0: failure'ları sıfırla, süreyi ekle, yanıtı döndür (4xx/5xx statüsleri bile yanıttır). Status 0: başarısızlığı say; arka arkaya 3 başarısızlıktan sonra üyeyi 10 s kendi hâline bırak. 503 node_down döndürür.
 #### `homes::ticket(...)`
-`t2...` metnini oluşturur ve `settings->ticket_private` ile imzalar. Özel anahtar boşsa (node'larda) `runtime_error("only the main signs tickets")` fırlatır.
+`t2...` metnini, `person` false ise `.p` ile, oluşturur ve `settings->ticket_private` ile imzalar. Gossip'teki en yeni biçimi `kProgramFormat`'ın altında olan bir node, güncellenene kadar bildiği ticket'ı, `.p` olmadan alır. Özel anahtar boşsa (node'larda) `runtime_error("only the main signs tickets")` fırlatır.
 #### `homes::member_ticket(...)` — aynısı, `t3` ve amaçla.
 #### `homes::read_member_ticket(request, purpose)`
 Kontroller: 7 parça, önek `t3`, amaç eşit, genel anahtar biliniyor, user ve game her biri `-` veya bir UUID, üye hash'i bu sunucunun `node_name` hash'ine eşit, expiry ayrıştırılmış ve geçmemiş, imza `ticket_public`'e göre geçerli. `Ticket{user, game}` veya boş döndürür.
 #### `homes::read_ticket(request)`
-`t2` için aynısı (6 parça). Yalnızca `/api/storage/file` üzerinde GET/HEAD için ticket `ticket` sorgusundan gelebilir (loglarda veya bağlantılarda kalabilir, bu yüzden başka hiçbir route bunu kabul etmez).
+`t2` için aynısı (6 parça ya da imzadan önce `p` ile 7 parça: o zaman `person` false'tur). Yalnızca `/api/storage/file` üzerinde GET/HEAD için ticket `ticket` sorgusundan gelebilir (loglarda veya bağlantılarda kalabilir, bu yüzden başka hiçbir route bunu kabul etmez).
 #### `homes::request_game(request)`
 `games_differ` ise boş; aksi hâlde sorgu `id`, sorgu `gameId`, gövde `gameId` içinden boş olmayan ilki.
 #### `homes::games_differ(request)`

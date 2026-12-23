@@ -101,7 +101,7 @@ libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus and findings | `corpus/...` folders and `findings/` (CI) | corpus grows night by night in CI cache |
 | Python `__pycache__` | `e2e/__pycache__` | build artefact, not source |
 
-Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a number for each of several runs side by side, with ports, databases, keyspace and key file of its own), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (a time a server must keep grows by it, 3 under the sanitizers), `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
+Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a number for each of several runs side by side, with ports, databases, keyspace and key file of its own), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_SCYLLA_LOGIN`, `E2E_STACKS`, `E2E_SLOWER` (a time a server must keep grows by it, 3 under the sanitizers), `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
 
 ## 4. Threads and locks
 
@@ -340,7 +340,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_peer_strangers`: Proves the peer port is safe against strangers. Opens 300 plain TCP connections without a hello; no more than 256 may stay open (`held <= 256`); a connection that sends HTTP garbage is closed at once; members still reach each other; all silent connections are closed after a few seconds.
 - `test_room_network`: The longest test: a game of the main runs rooms on a node of another region. Helpers: `player`, `panel`, `client`, `listing`, `read`, `wait_for`, `say` (send one WebSocket message and wait for its reply, buffering events), `event` (wait for a named event), `outside`, `steps`, `graphs`, `flag`, ...
 - `test_homes`: Returns `{"local": id, "remote": id}`. Gives the admin plan `live`.
-- `test_quotas`: Proves the cloud-save quota counts across servers. Each server writes its own row in ScyllaDB table `account_usage` (account, node, storage_bytes).
+- `test_quotas`: Proves the cloud-save quota counts across servers. Each server writes its own signed row in the ScyllaDB table `signed_usage`; rows nobody signed count for nothing.
+- `test_scylla_login`: The login of ScyllaDB against a cluster that asks for one, only with `E2E_SCYLLA_LOGIN`: a wrong password is told, the right one connects without a restart, a wrong one typed later leaves the connection as it is.
+- `test_databases`: The network page says which databases every server reaches, and the login of ScyllaDB typed there reaches every node.
 - `test_member_keys`: Proves each member has its own signing key and a broken-into member cannot speak for another.
 - `test_gossip_attacks`: Proves gossip cannot be forged even with the shared key. Made-up members (`http://evil.test`, a forged certificate with a fake signature) are ignored; one member cannot call another dead (stays `alive`); two invented names are not two accusers (node stays `alive` over 2 seconds of polling); a ping ...
 - `test_delete_games`: Proves deleting a game. Helpers `create` (makes a game and turns email/password on), `wait_until`, `delete`.

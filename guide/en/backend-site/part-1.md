@@ -154,6 +154,7 @@ A copy of the row of `site_settings`, kept in memory so a request never waits fo
 - `certificate`: JSON signed by the main.
 - `member_secret`: only on a node; proves to the main who it is. Locked (`enc1:`).
 - `member_private`, `member_public`: the key this server signs gossip and member calls with; the public part is in its certificate. `member_private` is locked (`enc1:`); the rows above are opened by `site::load` with `secrets::open`.
+- `scylla_user`, `scylla_password` (""): the login of ScyllaDB typed on the Network page, a node has it from the main. It counts before the one of `.env`. `scylla_password` is locked (`enc1:`).
 - `unlimited` (false): everyone has the unlimited plan, nobody pays.
 - `pre_registration` (false): a sign up waits for the admin.
 - `peer_transport` ("tcp"): how members call each other: http, tcp or quic.
@@ -365,7 +366,7 @@ Registers: `GET /api/account/telegram`, `POST /api/account/telegram/link`, `POST
 
 ### `src/site/alerts.cpp` — problems of the servers to the admins
 
-Constants: `kSendEvery = 5 s` (loop step), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` in seconds, `kDiskBroken = 0.95` (health fails), `kFailedRequests = 10` (5xx in half a minute), `kSlowRequests = 15`, `kSendSeconds = 10`.
+Constants: `kSendEvery = 5 s` (loop step), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` in seconds, `kDiskBroken = 0.95` (health fails), `kFailedRequests = 10` (5xx in half a minute), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (open problems of one node), `kNoticesOfMember = 20` (its notices and its new problems in an hour, each).
 
 State (all behind one `mutex`): `events` (queue, max 1000), `raised` (key to title, the keys of this server that hold now, so the same problem goes once), `active` (on the main: every problem of the network, with `told_at`, `told`, `over`), `telegram_api`, `check_every` (30 s by default), `folders`, `marker`, `os_updates`. `wait_mutex` inside `run` is separate.
 
@@ -397,7 +398,7 @@ On the main: `tell` goes out at once as state "Notice". `raise` creates or updat
 Adds to `events` unless 1000 are waiting (then the event is dropped silently).
 
 #### `deliver()`
-Swaps the queue out under the lock. On the main each event goes to `take`. On a node it finds the main's name (`network_members` where role `main`) and POSTs `/api/network/alert` with `rooms::network::call` (5 s). On a failure it puts the unsent rest back at the front of the queue and returns, so order is kept and it retries next round. If there is no main row, it counts as failure.
+Swaps the queue out under the lock. On the main each event goes to `take`. On a node it finds the main's name (`network_members` where role `main`) and POSTs `/api/network/alert` with `rooms::network::call` (5 s). On a failure it puts the unsent rest back at the front of the queue and returns, so order is kept and it retries next round. If there is no main row, it counts as failure. An answer 429 means the main has enough of this server for now: that event is let go and the next one is sent.
 
 #### `remind()`
 On the main only. Walks `active`: an `over` problem that was told gives "Resolved" and is erased (one never told is erased silently); a problem not told yet, or told 30 min ago, gives "Problem" or "Still a problem". Messages are collected under the lock and sent after it is released (sending blocks).
@@ -429,8 +430,11 @@ Regex check: https on discord.com, discordapp.com, ptb. or canary. discord.com a
 #### `admin_test(request)`
 `POST /api/admin/alerts/test`, sends "Test" to all channels, returns `{sent: {...}}`.
 
+#### `may_alert(member, action, key)`
+May this node raise or tell one more thing. A `raise` is fine for a problem that is open already. A new one needs fewer than `kProblemsOfMember` open ones of the node and fewer than `kNoticesOfMember` new ones in the last hour, because a problem that comes and goes is a message each time. A `tell` needs fewer than `kNoticesOfMember` in the last hour, counted apart; a `clear` is always fine. So one node that goes wrong doesn't bury the alerts of the others.
+
 #### `from_member(request)`
-`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 chars and detail at 1000.
+`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 chars and detail at 1000. The title starts with `<member> says: `, so the admin reads which server the words are from. 429 `too_many_alerts` when `may_alert` says no.
 
 #### `configure(config)` (public)
 Collects `config.storage_path` (default `"storage"`) and `config.cache_path` (default `"cache"`) via `weakly_canonical`, deduplicated, into `folders`. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`. Env `ANSEKAI_TELEGRAM_API` overrides the Telegram address; env `ANSEKAI_ALERTS_EVERY` (seconds, at least 1) sets `check_every` (for tests). Not thread safe; call before the threads start.
@@ -453,7 +457,7 @@ Registers the five routes.
 
 The secrets of `site_settings`, the secrets the main keeps for its nodes and the authenticator secrets of admins are kept in the database only locked, with AES-256-GCM, under a key that lives in a file on this server. A copy of the database alone tells nothing. Everything is in the namespace `ansekai::site::secrets`.
 
-Locked values: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` (the columns of `kColumns`), `telegramToken` and `discordWebhook` inside the `alerts` JSON, `secret` of `network_members` (on the main, one per node) and `totp_secret` and `totp_pending` of `users`. A locked value is `enc1:` followed by the hex text that `auth::encrypt_text` makes (the nonce comes first). A plain value from before the lock is read as it is and is locked at the next start.
+Locked values: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` (the columns of `kColumns`), `telegramToken` and `discordWebhook` inside the `alerts` JSON, `secret` of `network_members` (on the main, one per node) and `totp_secret` and `totp_pending` of `users`. A locked value is `enc1:` followed by the hex text that `auth::encrypt_text` makes (the nonce comes first). A plain value from before the lock is read as it is and is locked at the next start.
 
 #### `configure(key_path)`
 Reads the key file: 64 hex letters. If the file is not there and the path is not empty, it makes one (32 random bytes as hex, `O_CREAT | O_EXCL`, mode 0640), so the first start of a server from before the lock just works; a failed write removes the file again. If there is still no valid key (wrong length, folder that does not allow the file), it logs `no secret key in <path>: ...` and the server keeps its secrets as plain text. The key is kept in memory under a mutex. `main.cpp` calls it with `config.secret_key_path` (env `ANSEKAI_SECRET_KEY_FILE`, default `/etc/ansekai/secret.key`).
@@ -470,7 +474,7 @@ Take the JSON text of `alerts`, lock or open its string fields `telegramToken` a
 #### `seal_stored(database)`
 First it checks every locked column: one that the key in the file cannot open throws (`"<column> of site_settings is locked with another key ..."`), so the start fails. Without this an unopenable `ticket_private` or `member_private` would read as empty and `network::start` would make a new pair over it, which loses the old key for good. The same goes for the secrets of the nodes and the admins: it tries one locked `network_members.secret` and one locked `users.totp_secret`, and throws (`"the secrets of the nodes or the admins are locked with another key ..."`) when the key can't open it, because a server that can't would refuse its own nodes and its own admin. Then, without a key, it stops. With one it locks each of `network_secret`, `gossip_key`, `ticket_private`, `member_secret` and `member_private` that is still plain and not empty (`seal_column`), every non-empty `network_members.secret` that does not start with `enc1:`, every `users.totp_secret` and `users.totp_pending` that is not NULL and does not start with `enc1:`, and writes `alerts` back if locking changed it. `main.cpp` calls it right after `configure`, before `site::load`.
 
-Who calls what: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` writes with `seal_alerts`), `notify.cpp` (reads the bot token through `open_alerts`), `network.cpp` (every write of the network secret, the gossip key, the ticket key, the member key and the member secret uses `seal`, so does the INSERT of a node secret into `network_members` in `join`; the join name check and the `/api/network/key` handler `open` that secret before `proof_of`), `auth/second_factor.cpp` (`admin_start` writes `totp_pending` with `seal`, `check` opens the secret before `right_step`; confirming copies `totp_pending` into `totp_secret` in SQL, so it stays locked).
+Who calls what: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` writes with `seal_alerts`), `notify.cpp` (reads the bot token through `open_alerts`), `network.cpp` (every write of the network secret, the gossip key, the ticket key, the member key, the member secret and the password of ScyllaDB uses `seal`, so does the INSERT of a node secret into `network_members` in `join`; the `/api/network/key` handler `open`s that secret before `proof_of`), `auth/second_factor.cpp` (`admin_start` writes `totp_pending` with `seal`, `check` opens the secret before `right_step`; confirming copies `totp_pending` into `totp_secret` in SQL, so it stays locked).
 
 Backup: back the key file up apart from the database backups, a backup that leaks with its key gives both. A database copied to another server needs the same key file there, otherwise the secrets open as empty text. `deploy/install.sh` makes the file (see the deploy guide).
 
@@ -489,6 +493,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 | alerts `kSlowRequests` | 15 | Requests over a second per window |
 | alerts queue size | 1000 | Events beyond are dropped |
 | alerts title/detail from a node | 300 / 1000 chars | Cut in `from_member` |
+| alerts of one node | 20 open problems, 20 new ones and 20 notices in an hour | `may_alert`, more is 429 |
 | alerts `kSendSeconds` | 10 s | curl timeout; call to the main is 5 s |
 | env `ANSEKAI_TELEGRAM_API` | `https://api.telegram.org` | Telegram address (alerts and notify), for tests |
 | notify `kSendSeconds` | 10 s | Bot call timeout |
@@ -522,7 +527,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 - `send` blocks for up to 10 s per channel. Never call it from a request thread; use `raise` or `tell`, which only queue.
 - `notify::tell` with `once = true` marks the event as told before sending; a failed send is not retried. You must call `clear` when the condition ends or the user will never hear of it again.
 - `notify::tell` must get one of the five event constants; `settings_of(...)[event]` of an unknown name is null (see the unclear note above).
-- `settings.alerts` JSON holds the Telegram token and the Discord webhook; in the database they are locked (`enc1:`), `site::load` opens them, so `settings()` holds plain text in memory. `admin_view` hides them, never put the full settings in a response. Any new code that writes `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `alerts`, `network_members.secret`, `users.totp_secret` or `users.totp_pending` must lock the value with `secrets::seal` or `seal_alerts` first.
+- `settings.alerts` JSON holds the Telegram token and the Discord webhook; in the database they are locked (`enc1:`), `site::load` opens them, so `settings()` holds plain text in memory. `admin_view` hides them, never put the full settings in a response. Any new code that writes `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`, `alerts`, `network_members.secret`, `users.totp_secret` or `users.totp_pending` must lock the value with `secrets::seal` or `seal_alerts` first.
 - The marker file lives in the storage folder; if the storage path changes, a crash is not noticed once, and a clean run on a new path is fine.
 - `docs` ids from the client must pass `is_uuid` before reaching PostgreSQL, otherwise a bad cast throws a 500.
 - `docs` slug change breaks public links; the docs site has no redirects here.

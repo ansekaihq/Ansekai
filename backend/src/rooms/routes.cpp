@@ -6,6 +6,7 @@
 #include "ansekai/games/modules.hpp"
 #include "ansekai/kumi/graph.hpp"
 #include "ansekai/logs/logs.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/plugins/history.hpp"
@@ -441,7 +442,8 @@ namespace
         // A player with an email is shown by it, a guest by the start of its id. Only a person in the panel sees emails: a deploy key or the token of
         // a program reads the reports by the ids of the players, an email is personal data a CI doesn't need
         json players = json::object();
-        bool person = request.header("Authorization").empty();
+        auto ticket = ansekai::network::homes::read_ticket(request);
+        bool person = request.header("Authorization").empty() && (!ticket || ticket->person);
 
         if (!ids.empty() && person)
         {

@@ -193,6 +193,73 @@
   background: var(--card);
 }
 
+/* A code for a new server and the login of ScyllaDB */
+.serverForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  align-items: end;
+  margin-top: 0.9rem;
+}
+
+.serverForm .field {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+
+.openCodes {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.openCodes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0.6rem 0.5rem 1rem;
+  border-radius: 1rem;
+  background: var(--page);
+  font-size: 0.9rem;
+}
+
+/* The databases of a server, a dot and a word like its health */
+.databases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  margin-top: 0.25rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.databases span {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.databases span::before {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #b9b3aa;
+  content: "";
+}
+
+.databases span[data-state="good"]::before {
+  background: #2f9e64;
+}
+
+.databases span[data-state="bad"]::before {
+  background: #d64545;
+}
+
 .subtitle {
   margin: 1.8rem 0 0.7rem 0.4rem;
   font-size: 1.1rem;
@@ -212,7 +279,8 @@
   min-width: 0;
 }
 
-.member b {
+.member b,
+.member .problem {
   overflow-wrap: anywhere;
 }
 
@@ -654,6 +722,17 @@
 @media (max-width: 560px) {
   .group {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The name of a server needs the whole width, its badges and buttons go below */
+  .member {
+    flex-direction: column;
+    gap: 0.6rem;
+    align-items: flex-start;
+  }
+
+  .member .badges {
+    flex-wrap: wrap;
   }
 }
 

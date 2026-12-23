@@ -128,7 +128,7 @@ Tek sunucu her şeyi çalıştırabilir. Tek makine yetmeyince sunucular bir **a
 1. **Kimse oy kullanmaz.** Her bilginin bir sahibi var ve onu sadece sahibi duyurur. Bir sunucu "X ve Y oyunlarını tutuyorum" der. Onun adına kimse konuşmaz.
 2. **Bir oyun asla taşınmaz.** Bölgesi ve home'u ömür boyudur.
 3. **Panel her zaman main üzerinde açılır.** Bir node'daki oyunun verisi gerekince main isteği kısa bir **service ticket** ile iletir ("M üyesindeki G oyununda U kullanıcısı, T zamanına kadar").
-4. **Yeni üyeyi sadece main kabul eder.** Yeni bir node gizli **ağ anahtarını** bildiğini kanıtlar; main ona bir **sertifika** imzalar.
+4. **Yeni üyeyi sadece main kabul eder.** Yeni bir node, adminin onun için yaptığı, bir kez ve bir saat geçerli bir **katılım kodu** gösterir; main ona bir **sertifika** imzalar. Kod main'in anahtarını da taşır, böylece node kime güveneceğini bilir.
 5. **Bir node ölürse hiçbir şey taşınmaz.** Panel onun oyunları için "Bu node'da bir sorun var, üzerinde çalışıyoruz" gösterir. Node dönünce oyunlar da döner.
 6. **Main ölürse** diğer üyeler tanık olduktan sonra bir **standby main** yerini alabilir (yarıdan fazlası main'e 30 saniye ulaşamamalı). Sonra alan adının DNS kaydını kendine yönlendirir. (Bu `docs/cluster.md` içindeki plandır; ne kadarının yapıldığı için o dosyayı oku.)
 

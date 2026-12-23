@@ -162,16 +162,19 @@ namespace
         json state = answer && answer->status == 200 ? json::parse(answer->body, nullptr, false) : json();
 
         // A node that restarts to install doesn't answer for a while, gossip tells when it runs the release
-        if (!state.is_object() || state.value("id", int64_t(0)) != member.ask_id)
+        // It says what it wants: a field of another kind is one that isn't there
+        auto text = [&state](const char *name, std::size_t most) { return state.contains(name) && state[name].is_string() ? state[name].get<std::string>().substr(0, most) : std::string(); };
+
+        if (!state.is_object() || !state.contains("id") || !state["id"].is_number_integer() || state["id"].get<int64_t>() != member.ask_id)
         {
             return;
         }
 
-        std::string progress = state.value("state", "");
+        std::string progress = text("state", 40);
 
         if (progress == "failed" || progress == "held" || progress == "nothing")
         {
-            set_member(database, sequence, member.name, "failed", progress == "failed" ? state.value("message", "") : progress);
+            set_member(database, sequence, member.name, "failed", progress == "failed" ? text("message", 500) : progress);
             database.query("UPDATE rollouts SET state = 'failed' WHERE sequence = $1::bigint AND state = 'running'", {std::to_string(sequence)});
         }
         else if (progress != member.progress)
@@ -245,7 +248,15 @@ namespace
             }
             else if (member.state == "asked" && (found == health.end() || found->second.status != "dead"))
             {
-                follow(database, sequence, member);
+                // One node that answers nonsense stops nothing for the others
+                try
+                {
+                    follow(database, sequence, member);
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "the rollout couldn't follow " << member.name << ": " << error.what() << std::endl;
+                }
             }
         }
 

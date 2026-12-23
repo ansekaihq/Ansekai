@@ -1,16 +1,20 @@
 #include "ansekai/scylla/scylla.hpp"
+#include "ansekai/site/site.hpp"
 
 #include <cassandra.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 /**
  * Usings
@@ -25,6 +29,7 @@ constexpr unsigned kConnectTimeoutMs = 3000;
 constexpr unsigned kRequestTimeoutMs = 5000;
 constexpr cass_duration_t kWaitMicros = 6'000'000; // A little longer than the request timeout of the driver
 constexpr std::chrono::seconds kRetryPeriod(5);
+constexpr std::chrono::seconds kRestAfterSilence(2); // How long nobody asks a cluster that just stayed silent
 
 namespace
 {
@@ -33,11 +38,52 @@ namespace
     using ResultPointer = std::unique_ptr<const CassResult, decltype(&cass_result_free)>;
     using IteratorPointer = std::unique_ptr<CassIterator, decltype(&cass_iterator_free)>;
 
-    CassCluster *cluster = nullptr;
-    CassSession *session = nullptr;
+    // One login on the cluster. A new login is a new one of these, statements that run on the old one still end on it
+    struct Connection
+    {
+        CassCluster *cluster = cass_cluster_new();
+        CassSession *session = cass_session_new();
+
+        Connection() = default;
+        Connection(const Connection &) = delete;
+        Connection &operator=(const Connection &) = delete;
+
+        ~Connection()
+        {
+            cass_session_free(session);
+            cass_cluster_free(cluster);
+        }
+    };
+
+    using Login = std::pair<std::string, std::string>;
+
+    std::mutex mutex;
+    std::condition_variable login_wakes;
+    std::shared_ptr<Connection> current; // The one that works, under the mutex like the two below
+    std::string last_problem;
+    std::string login_problem;           // Why the login of now isn't taken while the connection of the one before still works
+    bool look_again = false;             // The login may have changed
+    Login env_login;
+
+    std::shared_ptr<Connection> connection()
+    {
+        std::scoped_lock lock(mutex);
+
+        return current;
+    }
+
+    // The login the admin typed counts, then the one of the env file
+    Login login()
+    {
+        auto settings = ansekai::site::settings();
+
+        return settings && !settings->scylla_user.empty() ? Login{settings->scylla_user, settings->scylla_password} : env_login;
+    }
+
     std::atomic<bool> configured = false;
     std::atomic<bool> ready = false;
     std::atomic<bool> answering = true; // The last statement got an answer, a timeout or no host says the cluster is away
+    std::atomic<std::chrono::steady_clock::time_point> away_until{}; // Until then no statement is tried
 
     std::string error_of(CassFuture *future)
     {
@@ -49,13 +95,25 @@ namespace
         return std::string(message, size);
     }
 
-    // Wait for a future, an error is written once and counts as no answer
-    bool done(CassFuture *future, std::string_view what)
+    // The cluster doesn't answer: a page that asks it five things waits for the first one only, and the threads of the server are free for the rest
+    void went_away()
+    {
+        answering = false;
+        away_until = std::chrono::steady_clock::now() + kRestAfterSilence;
+    }
+
+    // Wait for a future, an error is written once and counts as no answer. A try with a new login says nothing about the connection in use
+    bool done(CassFuture *future, std::string_view what, bool in_use = true)
     {
         if (cass_future_wait_timed(future, kWaitMicros) == cass_false)
         {
             std::cerr << "scylla: " << what << " timed out" << std::endl;
-            answering = false;
+
+            if (in_use)
+            {
+                went_away();
+            }
+
             return false;
         }
 
@@ -66,16 +124,21 @@ namespace
             std::cerr << "scylla: " << what << " failed: " << error_of(future) << std::endl;
 
             // A wrong statement is no outage, only what says the cluster isn't there
-            if (code == CASS_ERROR_LIB_NO_HOSTS_AVAILABLE || code == CASS_ERROR_LIB_REQUEST_TIMED_OUT || code == CASS_ERROR_SERVER_UNAVAILABLE ||
-                code == CASS_ERROR_SERVER_READ_TIMEOUT || code == CASS_ERROR_SERVER_WRITE_TIMEOUT || code == CASS_ERROR_SERVER_OVERLOADED)
+            if (in_use && (code == CASS_ERROR_LIB_NO_HOSTS_AVAILABLE || code == CASS_ERROR_LIB_REQUEST_TIMED_OUT || code == CASS_ERROR_SERVER_UNAVAILABLE ||
+                           code == CASS_ERROR_SERVER_READ_TIMEOUT || code == CASS_ERROR_SERVER_WRITE_TIMEOUT || code == CASS_ERROR_SERVER_OVERLOADED))
             {
-                answering = false;
+                went_away();
             }
 
             return false;
         }
 
-        answering = true;
+        if (in_use)
+        {
+            answering = true;
+            away_until = std::chrono::steady_clock::time_point{};
+        }
+
         return true;
     }
 
@@ -132,16 +195,31 @@ namespace
         }
     }
 
-    bool run(const std::string &cql)
+    // Remember why the cluster takes nothing, the network page shows it
+    void keep_problem(CassFuture *future)
+    {
+        std::string text = cass_future_ready(future) == cass_true ? error_of(future) : "it didn't answer in time";
+        std::scoped_lock lock(mutex);
+
+        last_problem = text.substr(0, 200);
+    }
+
+    bool run(CassSession *session, const std::string &cql)
     {
         StatementPointer statement(cass_statement_new(cql.c_str(), 0), cass_statement_free);
         FuturePointer future(cass_session_execute(session, statement.get()), cass_future_free);
 
-        return done(future.get(), cql.substr(0, 60));
+        if (!done(future.get(), cql.substr(0, 60), false))
+        {
+            keep_problem(future.get());
+            return false;
+        }
+
+        return true;
     }
 
     // Every statement of every file ends with a semicolon and says IF NOT EXISTS, so every server can run them at every start
-    bool apply_schema(const std::string &folder)
+    bool apply_schema(CassSession *session, const std::string &folder)
     {
         std::vector<std::filesystem::path> files;
         std::error_code error;
@@ -188,7 +266,7 @@ namespace
 
             while (std::getline(text, statement, ';'))
             {
-                if (statement.find_first_not_of(" \t\r\n") != std::string::npos && !run(statement))
+                if (statement.find_first_not_of(" \t\r\n") != std::string::npos && !run(session, statement))
                 {
                     return false;
                 }
@@ -198,20 +276,117 @@ namespace
         return true;
     }
 
-    bool connect(const ansekai::core::Config &config, const std::string &folder)
+    // The certificate that signed the one of the cluster: with it every byte goes over TLS and only that cluster is trusted
+    bool use_tls(CassCluster *cluster, const std::string &path)
     {
-        FuturePointer opened(cass_session_connect(session, cluster), cass_future_free);
+        std::ifstream input(path);
+        std::stringstream pem;
 
-        if (!done(opened.get(), "connect"))
+        pem << input.rdbuf();
+
+        std::unique_ptr<CassSsl, decltype(&cass_ssl_free)> ssl(cass_ssl_new(), cass_ssl_free);
+
+        if (!input || cass_ssl_add_trusted_cert(ssl.get(), pem.str().c_str()) != CASS_OK)
         {
+            std::scoped_lock lock(mutex);
+
+            last_problem = "ANSEKAI_SCYLLA_CA is no certificate this server can read";
+            std::cerr << "scylla: " << last_problem << ": " << path << std::endl;
             return false;
+        }
+
+        cass_ssl_set_verify_flags(ssl.get(), CASS_SSL_VERIFY_PEER_CERT);
+        cass_cluster_set_ssl(cluster, ssl.get());
+
+        return true;
+    }
+
+    // Open a connection with a login and put the schema in place, empty when the cluster takes neither
+    std::shared_ptr<Connection> connect(const ansekai::core::Config &config, const std::string &folder, const Login &login)
+    {
+        auto made = std::make_shared<Connection>();
+        CassCluster *cluster = made->cluster;
+
+        cass_cluster_set_contact_points(cluster, config.scylla_hosts.c_str());
+        cass_cluster_set_port(cluster, config.scylla_port);
+        cass_cluster_set_connect_timeout(cluster, kConnectTimeoutMs);
+        cass_cluster_set_request_timeout(cluster, kRequestTimeoutMs);
+
+        if (!login.first.empty())
+        {
+            cass_cluster_set_credentials(cluster, login.first.c_str(), login.second.c_str());
+        }
+
+        if (!config.scylla_datacenter.empty())
+        {
+            cass_cluster_set_load_balance_dc_aware(cluster, config.scylla_datacenter.c_str(), 0, cass_false);
+        }
+
+        if (!config.scylla_ca.empty() && !use_tls(cluster, config.scylla_ca))
+        {
+            return nullptr;
+        }
+
+        FuturePointer opened(cass_session_connect(made->session, cluster), cass_future_free);
+
+        if (!done(opened.get(), "connect", false))
+        {
+            keep_problem(opened.get());
+            return nullptr;
         }
 
         // Every datacenter keeps the same number of copies, one of them is the datacenter near this server
         std::string keyspace = "CREATE KEYSPACE IF NOT EXISTS " + config.scylla_keyspace +
                                " WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': " + std::to_string(config.scylla_replication) + "}";
 
-        return run(keyspace) && run("USE " + config.scylla_keyspace) && apply_schema(folder);
+        CassSession *session = made->session;
+
+        return run(session, keyspace) && run(session, "USE " + config.scylla_keyspace) && apply_schema(session, folder) ? made : nullptr;
+    }
+
+    // Keeps a connection with the login of now: until the first one works, and again after the admin typed another login
+    void keep_connected(const ansekai::core::Config &config, const std::string &folder)
+    {
+        std::optional<Login> used;
+
+        while (true)
+        {
+            Login wanted = login();
+
+            if (!used || *used != wanted)
+            {
+                auto made = connect(config, folder, wanted);
+                std::shared_ptr<Connection> before; // Closed after the lock, that waits for its last answers
+
+                if (std::scoped_lock lock(mutex); made)
+                {
+                    before = std::exchange(current, std::move(made));
+                    last_problem.clear();
+                    login_problem.clear();
+                    used = wanted;
+                    answering = true;
+                    ready = true;
+                    std::cout << "scylla ready, keyspace " << config.scylla_keyspace << std::endl;
+                }
+                else if (ready)
+                {
+                    login_problem = "the login typed last isn't taken, the one before is still in use: " + last_problem;
+                }
+            }
+            else
+            {
+                std::scoped_lock lock(mutex);
+
+                login_problem.clear();
+            }
+
+            // With a connection the driver finds the cluster again by itself, only a new login needs this thread
+            std::unique_lock lock(mutex);
+            auto changed = [] { return look_again; };
+
+            used && *used == wanted ? login_wakes.wait(lock, changed) : static_cast<void>(login_wakes.wait_for(lock, kRetryPeriod, changed));
+            look_again = false;
+        }
     }
 } // namespace
 
@@ -230,29 +405,38 @@ void ansekai::scylla::start(const core::Config &config, const std::string &cql_f
     // Warnings of the server, like a small replication on a machine of a developer, would fill the log
     cass_log_set_level(CASS_LOG_ERROR);
 
-    cluster = cass_cluster_new();
-    session = cass_session_new();
-
-    cass_cluster_set_contact_points(cluster, config.scylla_hosts.c_str());
-    cass_cluster_set_port(cluster, config.scylla_port);
-    cass_cluster_set_connect_timeout(cluster, kConnectTimeoutMs);
-    cass_cluster_set_request_timeout(cluster, kRequestTimeoutMs);
-
-    if (!config.scylla_datacenter.empty())
     {
-        cass_cluster_set_load_balance_dc_aware(cluster, config.scylla_datacenter.c_str(), 0, cass_false);
+        std::scoped_lock lock(mutex);
+
+        env_login = {config.scylla_user, config.scylla_password};
     }
 
-    std::thread([config, cql_folder]
-    {
-        while (!connect(config, cql_folder))
-        {
-            std::this_thread::sleep_for(kRetryPeriod);
-        }
+    std::thread([config, cql_folder] { keep_connected(config, cql_folder); }).detach();
+}
 
-        ready = true;
-        std::cout << "scylla ready, keyspace " << config.scylla_keyspace << std::endl;
-    }).detach();
+/**
+ * The login may be another one now
+ */
+void ansekai::scylla::login_changed()
+{
+    {
+        std::scoped_lock lock(mutex);
+
+        look_again = true;
+    }
+
+    login_wakes.notify_all();
+}
+
+/**
+ * Why the cluster takes nothing
+ */
+std::string ansekai::scylla::problem()
+{
+    std::scoped_lock lock(mutex);
+
+    // A connection that works with an old login ends with the next start, the admin has to know before that
+    return !login_problem.empty() ? login_problem : ready && answering ? "" : last_problem;
 }
 
 /**
@@ -276,6 +460,9 @@ bool ansekai::scylla::connected()
  */
 bool ansekai::scylla::probe()
 {
+    // The rest after a silence isn't for this one, it is what finds out that the cluster is back
+    away_until = std::chrono::steady_clock::time_point{};
+
     return query("SELECT now() FROM system.local").has_value();
 }
 
@@ -284,7 +471,14 @@ bool ansekai::scylla::probe()
  */
 std::optional<Rows> ansekai::scylla::query(std::string_view cql, const std::vector<Value> &values)
 {
-    if (!ready)
+    if (std::chrono::steady_clock::now() < away_until.load())
+    {
+        return std::nullopt;
+    }
+
+    auto used = connection();
+
+    if (!used)
     {
         return std::nullopt;
     }
@@ -320,10 +514,11 @@ std::optional<Rows> ansekai::scylla::query(std::string_view cql, const std::vect
         }
     }
 
-    FuturePointer future(cass_session_execute(session, statement.get()), cass_future_free);
+    FuturePointer future(cass_session_execute(used->session, statement.get()), cass_future_free);
 
     if (!done(future.get(), cql.substr(0, 60)))
     {
+        keep_problem(future.get());
         return std::nullopt;
     }
 

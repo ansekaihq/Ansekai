@@ -29,7 +29,7 @@ Dosyalar:
 
 `__main__.py` (bu parçanın dışında) bir `Step(...)` girdileri listesi kurar. Her adım sırayla bir `test_*` fonksiyonu çalıştırır. Fonksiyonlar, `harness.py` içindeki `check(condition, "what it proves")` fonksiyonunu çağıran düz fonksiyonlardır. `check`, `FAILED in <test>: <name>` yazdırır ve ilk başarısızlıkta tüm süreci 1 durum koduyla sonlandırır. Yani bir test fonksiyonu bir iddialar listesidir ve ilk yanlış çıkan iddia çalışmayı durdurur.
 
-`__main__.py` içindeki sıra (okunduğu haliyle): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, sonra `oauth.test_oauth`, `oauth.test_mcp`, sonra diğer ağ testlerinin çoğunu kendisi çalıştıran ağ grubu `network.test_network`, `network.test_releases`, `network.test_rollouts`, sonra alerts testleri, sonra `operations.test_operations`. Yönetici çerezi (cookie) gerektirenler `needs="admin"` ile tanımlanır.
+`__main__.py` içindeki sıra (okunduğu haliyle): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, sonra `oauth.test_oauth`, `oauth.test_mcp`, sonra diğer ağ testlerinin çoğunu kendisi çalıştıran ağ grubu `network.test_network`, `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, sonra alerts testleri, sonra `operations.test_operations`. Yönetici çerezi (cookie) gerektirenler `needs="admin"` ile tanımlanır.
 
 ```
 __main__.py
@@ -38,7 +38,7 @@ __main__.py
   |
   |-- Step test_network(admin, path)
   |      |-- starts real nodes (start_node), joins them, kills them
-  |      |-- test_homes -> test_room_network -> test_peer_transports
+  |      |-- test_homes -> test_room_network -> test_databases -> test_peer_transports
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
@@ -62,21 +62,22 @@ Bu dosyada 15 test fonksiyonu ve 5 küçük yardımcı vardır. Paket sahtecili�
 
 #### `test_network(admin, path)`
 
-Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yoludur (`X-Ansekai-Admin` başlığında gönderilir). `__main__.py` içinden bir kez çağrılır. İçinde `network`, `join`, `setup`, `late_pending`, `rejoin`, `statuses`, `wait_until`, `ask_key`, `remote_down`, `region_outage`, `n9_status` yardımcıları vardır. Her iddia, sırayla:
+Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yoludur (`X-Ansekai-Admin` başlığında gönderilir). `__main__.py` içinden bir kez çağrılır. İçinde `network`, `join`, `admin_call`, `setup`, `late_pending`, `statuses`, `wait_until`, `ask_key`, `shared`, `remote_down`, `region_outage`, `n9_status` yardımcıları vardır. Her iddia, sırayla:
 
-- Kurulum `ansekai-net:<12 hex>:<48 hex>` biçiminde bir ağ anahtarı üretti; main ilk üyedir (rol main, durum alive); ağ sayfası yalnızca yöneticiye açıktır (yanlış yönetici yolu 404 verir).
-- Katılma (`POST /api/network/join`): yanlış anahtar 403, anahtar olmayan bir metin 403, kötü bir ad 400, main'in kendi adı 409 verir. Yalnızca 5 ile 6 arası biçimleri destekleyen bir node 426 `protocol_unsupported` alır. `X-Ansekai-Protocol: 9` başlığı 426 verir. Ağ sayfası main için "1.18.0" yazılımını, biçim 2'yi ve protokol `[2, 2]`'yi gösterir (not: sürüm numarası testte yazılıdır, bu yüzden sürüm artırımı testi bozar).
-- `ANSEKAI_INSECURE_NETWORK=false` ile başlatılan bir node, düz HTTP üzerinden bir seed'i (`insecure_seed`) ve IP olan bir adı (`insecure_name`) reddeder.
-- Normal bir node: dış bir istemci adresinden `/api/setup` 404 verir (kurulum yalnızca yereldir); kötü anahtar metni `invalid_key` verir; ulaşılamayan bir seed `seed_unreachable` verir; bölge olarak `<b>` `invalid_region` verir; yanlış anahtar `wrong_key` verir; doğru kurulum üye listesiyle 201 verir; ikinci kurulum 404 verir.
+- Kurulum bir ağ kurdu: sayfa id'sini (12 hex) verir, açık kod ve anahtar yoktur; main ilk üyedir (rol main, durum alive); ağ sayfası yalnızca yöneticiye açıktır (yanlış yönetici yolu 404 verir).
+- Bir katılım kodu (`join_code`) `ansekai-join:<id>:<64 hex>:<main'in ticket anahtarı>:<main'in adı>` biçimindedir; veritabanında yalnızca SHA-256'sı vardır; onu yalnızca admin yapar.
+- Katılma (`POST /api/network/join`): yanlış bir kod, kod olmayan bir metin, ağ anahtarı ve başka bir ağın kodu 403 `wrong_join_code` verir; bir sunucunun adresi olmayan adlar (`-o.example.com`, bir yol, addan önce bir kullanıcı) 400 `invalid_name` verir; main'in kendi adı 409 verir. Tek bir ad için olan bir kod başkasını almaz; geri alınan (`uninvite`) ya da bir saatten eski bir kod hiçbir şeyi açmaz. Yalnızca 5 ile 6 arası biçimleri destekleyen bir node 426 `protocol_unsupported` alır. `X-Ansekai-Protocol: 9` başlığı 426 verir. Ağ sayfası main için "1.18.0" yazılımını, biçim 3'ü ve protokol `[2, 3]`'ü gösterir (not: sürüm numarası testte yazılıdır, bu yüzden sürüm artırımı testi bozar).
+- `ANSEKAI_INSECURE_NETWORK=false` ile başlatılan bir node, düz HTTP üzerindeki bir main'i ve IP olan bir adı (`insecure_name`) reddeder.
+- Normal bir node: dış bir istemci adresinden `/api/setup` 404 verir (kurulum yalnızca yereldir); kod olmayan bir metin `invalid_code` verir; cevap vermeyen bir main `main_unreachable` verir; bölge olarak `<b>` `invalid_region` verir; yanlış bir kod `wrong_join_code` verir; main'in başka bir anahtarını taşıyan bir kod, o adresteki sunucu ne cevaplarsa cevaplasın `main_unreachable` verir; doğru kurulum üye listesiyle 201 verir; ikinci kurulum 404 verir.
 - Node'un sitesi yoktur: `/api/site` `role: node` der; `/api/games` ve `/api/auth/login` 404 verir; oyuncu giriş rotası vardır (kötü anahtar için 401).
 - Main node'u tanır. Main'in adını değiştirmek 409 `name_locked` verir.
 - `test_homes`'u çağırır, sonra node'a bir oda satırı ekler ve main'in `/api/site/numbers` içindeki "matches" değeri main sayısı artı node sayısına eşit olana kadar bekler. Bir node üzerinde `/api/network/numbers` dışarıdakilere 404 verir.
-- `test_room_network`, `test_peer_transports`, `test_peer_strangers`, `test_quotas`, `test_delete_games`, `test_holds` (yeniden başlatılmış olabilecek node'u döndürür), `test_updates` çağrılır.
+- `test_room_network`, `test_databases`, `test_peer_transports`, `test_peer_strangers`, `test_quotas`, `test_delete_games`, `test_holds` (yeniden başlatılmış olabilecek node'u döndürür), `test_updates` çağrılır.
 - Node'u durdurur, home'u kapalıyken bir oyun oluşturur (durum 202, `pending`, sayfasında `game_pending`), node'u yeniden başlatır ve main oyunu açana kadar bekler.
-- İkinci bir node `.env` değerleriyle (`ANSEKAI_NETWORK_KEY`, `ANSEKAI_NETWORK_SEEDS`, `ANSEKAI_NODE_NAME`, `ANSEKAI_REGION`) katılır. Alınmış bir adla katılma 409 `name_taken` verir. `rejoin`, bir node sırrını görmüş bir seed'in yine de node'un anahtarını değiştiremeyeceğini kanıtlar (403 `key_signature`, anahtar eksikse 400); saklanan `member_key` kalır.
+- Kullanılmış bir kod artık hiçbir şeyi açmaz. İkinci bir node `.env` değerleriyle (bir katılım koduyla `ANSEKAI_NETWORK_KEY`, `ANSEKAI_NODE_NAME`, `ANSEKAI_REGION`) katılır. Bir node kimseyi kabul etmez (`not_the_main`) ve alınmış bir ad altında iyi bir kod 409 `name_taken` verir.
 - Gossip ikinci node'u main'e taşır (`statuses`). `test_member_keys` çalışır. İkinci node'u durdurmak onu 25 saniye içinde `dead` yapar, ilki `alive` kalır. Ölü node için, daha yüksek incarnation ile, başka bir üyenin imzaladığı sahte bir UDP "alive" yok sayılır. Yeniden başlatmadan sonra yine alive olur (daha yüksek incarnation kazanır). `test_gossip_attacks` çalışır.
-- Yönetici ile çıkarma: `POST /api/admin/network/remove` `{"removed": name, "games": 0}` döndürür; gossip anahtarı değişir ve diğerlerine hemen verilir; eski ağ anahtarı artık `wrong_key` verir; ağ sırrı da döner; çıkarılmış bir ad yeniden katılamaz (`name_removed`); `ask_key` (`POST /api/network/key`, node sırrının HMAC kanıtı) çıkarılan node için `removed` der, ilk node için çalışır, kötü sır için `wrong_proof` verir ve yeni bir member key ayarlamaya çalışan yalnızca-sır 403 alır. Gossip yeni anahtarla devam eder.
-- Anahtar döndürme (`POST /api/admin/network/rotate`): ağ kimliği kısmı kalır, eski anahtar reddedilir, yeni anahtar "n9.example.com"u kabul eder. Alınmış bir adla geri dönüş, node sırrı kanıtı ve `member-key\n<network>\n<name>\n<time>\n<key>` üzerinde bir Ed25519 `keySignature` gerektirir; her daha zayıf biçim `name_taken` ya da `key_signature` verir.
+- Yönetici ile çıkarma: `POST /api/admin/network/remove` `{"removed": name, "games": 0}` döndürür; gossip anahtarı değişir ve diğerlerine hemen verilir; ağ sırrı da değişir ve diğerlerinde yenisi vardır; çıkarılmış bir ad yeniden katılamaz ve kod alamaz (`name_removed`); `ask_key` (`POST /api/network/key`, node sırrının HMAC kanıtı ve anahtarıyla bir imza) çıkarılan node için `removed` der, ilk node için çalışır ve unutulan üyeleri listeler, kötü bir sır ya da imzasız sır için `wrong_proof` verir ve yeni bir member key ayarlamaya çalışan yalnızca-sır 403 alır. Gossip yeni anahtarla devam eder.
+- Yeni ortak anahtarlar (`POST /api/admin/network/renew`): gossip anahtarı ve ağ sırrı main'de ve node'unda hemen değişir. Daha önce başarısız olan bir kod yine de "n9.example.com"u kabul eder; ondan sonra ad kendi sunucusunda kalır (`name_taken`).
 - Home node durur: panel `down` görür, `/api/site/status` üzerinde `region_down` nedenli bir olay (incident) açılır ve `operational` false olur, oyun sayfası 503 `node_down` verir, diğer sunucuların oyunları hâlâ çalışır.
 - `finally` içinde: node'u durdurur, node veritabanlarını siler. Sonrasında: yalnızca bir çağrıyla katılmış ve hiç çalışmamış n9 şüpheli (suspect) ya da ölü (dead) olmalı, ve yeni bir oyun yine yanıt veren ve açık bir sunucuda oluşturulabilmelidir.
 
@@ -124,7 +125,7 @@ En uzun test: main'in bir oyunu, başka bir bölgedeki bir node üzerinde oda ç
 
 #### `test_quotas(admin, node_url, homes)`
 
-Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `account_usage` tablosuna (account, node, storage_bytes) kendi satırını yazar. Kontroller: node ve main satırlarını yazar; `/api/game/usage` içindeki `storage.accountUsed` her iki toplama eşittir; sahte bir üçüncü satır (`http://elsewhere.test`) hesabı plan sınırına (500 GB) yaklaştırır ve bunun üzerindeki bir yazma 403 `storage_full` verir, geri kalan kullanılabilir. ScyllaDB 17 saniye duraklatıldığında (`docker pause`) bir sunucu kalanın yalnızca eşit bir kısmını (üçte birini) kullanır; duraklatma kaldırılınca planın tamamı yine sayılır. Son olarak bir oyuncu yüklemesi fatura için `monthly_usage` içine bir satır yazar ve node üzerindeki `/api/network/usage` 404 verir (kullanım artık HTTP üzerinden gitmez).
+Bulut kayıt kotasının sunucular arasında sayıldığını kanıtlar. Her sunucu ScyllaDB `signed_usage` tablosuna kendi imzalı satırını (ve `account_usage` içine imzasız birini) yazar. Kontroller: node ve main satırlarını yazar; `/api/game/usage` içindeki `storage.accountUsed` her iki toplama eşittir; ağda hiç olmamış sunucuların satırları sayılmaz; çıkarılmış bir sunucunun satırı da (anahtarı `network_removed` içinde, `http://elsewhere.test`) sayılmaz; üye olunca sayılır ve hesabı plan sınırına (500 GB) yaklaştırır ve bunun üzerindeki bir yazma 403 `storage_full` verir, geri kalan kullanılabilir. ScyllaDB 17 saniye duraklatıldığında (`docker pause`) bir sunucu kalanın yalnızca eşit bir kısmını (üçte birini) kullanır; duraklatma kaldırılınca planın tamamı yine sayılır. Son olarak bir oyuncu yüklemesi fatura için `monthly_usage` içine bir satır yazar ve node üzerindeki `/api/network/usage` 404 verir (kullanım artık HTTP üzerinden gitmez). Bir node'daki bir oyunun hile raporları oyuncuların e-postalarını paneldeki sahibe gösterir, bir deploy anahtarına göstermez.
 
 #### `fresh_key()`
 
@@ -142,13 +143,21 @@ Baytları bir Ed25519 özel anahtarıyla (hex) imzalar ve imzayı hex bayt olara
 
 Bir üyenin yaptığı gibi bir UDP gossip paketi kurar: 1 biçim baytı, sonra 16 baytlık kısaltılmış bir HMAC-SHA256 (main'in `gossip_key` anahtarıyla, ağ kimliği, biçim baytı, imza ve gövde üzerinden), sonra imza (yalnızca bir `signer` verildiğinde, biçim 2), sonra milisaniye cinsinden `ts` zaman damgası içeren JSON gövde. Biçim 1 yalnızca paylaşılan gossip anahtarıdır. Biçim 2 üyenin kendi imzasını ekler (128 hex karakter).
 
-#### `member_call(base, path, body, member, signer=None)`
+#### `member_call(base, path, body, member, signer=None, receiver=None, nonce=None)`
 
-İmzalı bir sunucudan sunucuya HTTP çağrısı yapar. Başlıklar: `X-Ansekai-Member` (ad), `X-Ansekai-Member-Time`, `X-Ansekai-Member-Sign` (`member\ntime\npath\nbody` üzerinde gossip anahtarıyla HMAC) ve bir `signer` varsa ayrıca `X-Ansekai-Member-Signature` (Ed25519). `(status, answer_text)` döndürür.
+İmzalı bir sunucudan sunucuya HTTP çağrısı yapar. Başlıklar: `X-Ansekai-Member` (ad), `X-Ansekai-Member-Time`, `X-Ansekai-Member-Sign` (`member\ntime\npath\nbody` üzerinde gossip anahtarıyla HMAC) ve bir `signer` varsa ayrıca `X-Ansekai-Member-Signature` (Ed25519), `X-Ansekai-Receiver`, `X-Ansekai-Nonce` ve `X-Ansekai-Addressed` (`call`, alıcı, nonce ve gerisi üzerinde Ed25519). Verilmezlerse alıcı `base`'deki sunucudur, nonce rastgeledir; boş bir alıcı, onlardan önceki bir sürüm gibi üçünü de dışarıda bırakır. `(status, answer_text)` döndürür.
 
-#### `test_member_keys(network, node_url, second_url)`
+#### `test_scylla_login(admin, path)`
 
-Her üyenin kendi imza anahtarı olduğunu ve ele geçirilmiş bir üyenin başkası adına konuşamayacağını kanıtlar. İddialar: her üyenin `signs` değeri true'dur; ilk node'un anahtarından, ikinci olduğunu iddia eden biçim 2 bir ping yanıtlanmaz; başka bir ad için biçim 1 yanıtlanmaz; node'un kendi ping'i yanıtlanır. Üye çağrıları: imzalı kendi çağrısı (`/api/network/rooms/beat`) 200 verir; yalnızca gossip anahtarı 404 verir; başka üye için imzalı 404 verir. Bir `beat`, son beat'ten bu yana geçen sürenin izin verdiğinden fazlasını faturalayamaz (çok büyük sayılar loop tahminini 1 doların altında tutar), sıfırın altında faturalayamaz ve bir odanın bitişi yalnızca bir kez sayılır. Bir gün önce kapanmış bir oda yalnızca kapanış zamanına kadar faturalanır ve ilk sonucunu korur. Anahtarı olmayan adlar (main, bilinmeyen bir üye, node'un kendisi) `/api/network/alert`, `/api/network/rooms/batch` ve beat üzerinde 404 alır. Yalnızca gossip anahtarıyla ham peer port hello'su (`AKP1` sihirli değeri, ad, zaman, nonce, MAC) kimseye açılmaz.
+ScyllaDB girişini, giriş isteyen bir kümeye (PasswordAuthenticator) karşı kanıtlar. Yalnızca `E2E_SCYLLA_LOGIN=user:password` ile çalışır, o kümenin portu ve konteyneri `E2E_SCYLLA_PORT` ve `E2E_SCYLLA_CONTAINER` içindedir; yoksa atlandığını yazdırır. Giriş yokken main bağlı değildir; yanlış bir şifre `scyllaProblem` içinde söylenir; doğrusu yeniden başlatmadan bağlanır. Ondan sonra yazılan yanlış bir şifre bağlantıyı olduğu gibi bırakır ve `scyllaProblem` kabul edilmediğini söyler; doğrusu bunu temizler.
+
+#### `test_databases(admin, path, node_url)`
+
+Ağ sayfasının her sunucunun hangi veritabanlarına ulaştığını söylediğini kanıtlar: onu yalnızca admin görür ve bir node'a yalnızca main sorabilir. İki sunucu da PostgreSQL ve ScyllaDB'yi bağlı gösterir (`WITH_SCYLLA` yoksa ScyllaDB null). Orada yazılan bir giriş (`/api/admin/network/scylla`) node'a ulaşır; sayfa kullanıcısını ve bir şifre olduğunu gösterir ama şifreyi asla; ikisi de onunla devam eder ve boş bir kullanıcı onu kaldırır.
+
+#### `test_member_keys(admin, path, network, node_url, second_url)`
+
+Her üyenin kendi imza anahtarı olduğunu ve ele geçirilmiş bir üyenin başkası adına konuşamayacağını kanıtlar. İddialar: her üyenin `signs` değeri true'dur; ilk node'un anahtarından, ikinci olduğunu iddia eden biçim 2 bir ping yanıtlanmaz; başka bir ad için biçim 1 yanıtlanmaz; node'un kendi ping'i yanıtlanır. Üye çağrıları: imzalı kendi çağrısı (`/api/network/rooms/beat`) 200 verir; yalnızca gossip anahtarı 404 verir; başka üye için imzalı 404 verir. Alıcısı başka bir üye olan, daha önce gelmiş bir nonce taşıyan ve alıcısı olmayan bir çağrı da 404 verir. İkinci node en fazla 20 açık sorun bildirir (`/api/network/alert`, sonra 429) ve başlıkları `<node> says: ` ile başlar. Bir `beat`, son beat'ten bu yana geçen sürenin izin verdiğinden fazlasını faturalayamaz (çok büyük sayılar loop tahminini 1 doların altında tutar), sıfırın altında faturalayamaz ve bir odanın bitişi yalnızca bir kez sayılır. Bir gün önce kapanmış bir oda yalnızca kapanış zamanına kadar faturalanır ve ilk sonucunu korur. Anahtarı olmayan adlar (main, bilinmeyen bir üye, node'un kendisi) `/api/network/alert`, `/api/network/rooms/batch` ve beat üzerinde 404 alır. Yalnızca gossip anahtarıyla ham peer port hello'su (`AKP1` sihirli değeri, ad, zaman, nonce, MAC) kimseye açılmaz.
 
 #### `test_gossip_attacks(network, node_url)`
 
@@ -176,13 +185,13 @@ Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `
 |---|---|---|
 | `GOSSIP_PORT` (harness) | 4105 | main'in gossip için UDP portu |
 | `PEER_PORT` (harness) | 4107 | main'in TCP peer portu; bir node'un peer portu portu artı 6'dır |
-| network protocol | biçimler 2 ile 2 | testlerin katılmalarda `protocol` olarak verdiği |
-| network key shape | `ansekai-net:` 12 hex `:` 48 hex | regex ile kontrol edilir |
+| network protocol | biçimler 2 ile 3 | testlerin katılmalarda `protocol` olarak verdiği |
+| join code shape | `ansekai-join:` 12 hex `:` 64 hex `:` 64 hex `:` adres | parça parça kontrol edilir |
 | stranger limit | 256 | hello göndermeyen en fazla bu kadar bağlantı |
 | delete purge | 60 gün | silmeden sonra temizleme |
 | cloud saves, live plan | 500 GB | `test_quotas` ve `test_room_network` içinde kullanılan kota |
 | Player Data value limit | 12288 bayt | `test_quotas` içindeki yorum 12 KB der |
-| `ANSEKAI_INSECURE_NETWORK` | false | node'un düz HTTP seed'lerini reddetmesini sağlar |
+| `ANSEKAI_INSECURE_NETWORK` | false | node'un düz HTTP üzerindeki bir main'i reddetmesini sağlar |
 | `ANSEKAI_MEMBERS_FILE` | env | diğer üyelerin adreslerinin dosyası |
 | `ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_KEYS` | env | sürüm dosyaları |
 | `ANSEKAI_RELEASE_STATE` | env | bir node'un kurduklarını sakladığı yer |

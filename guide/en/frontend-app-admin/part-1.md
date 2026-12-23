@@ -4,7 +4,7 @@
 
 Ansekai is a backend for games. It has a website with a hidden admin area. This module is the admin area of the website. It is written in React (Next.js, "use client" components). The folder is `Ansekai/frontend/src/app/[admin]`. The `[admin]` name is a dynamic route segment: the real URL prefix is a secret "admin path" chosen at setup (called `adminPath` in the code). Every request the admin screens make carries that path in the header `X-Ansekai-Admin`, so the server can check that the caller knows the hidden path.
 
-This part (chunk 0) has ten files: the big shell `admin-panel.tsx` that draws the side menu and all tabs, and nine smaller "cards" that the shell shows: alerts, admin email, legal data, metrics graphs, payments, prices, rollout (release roll-out to nodes) and second-factor security and the second-step gate. The remaining files of the folder (docs editor, incidents, operations, revenue, pre-registrations, plan requests, game picker, CSS, `page.tsx` files) are in part 2.
+This part (chunk 0) has eleven files: the big shell `admin-panel.tsx` that draws the side menu and all tabs, and ten smaller "cards" that the shell shows: alerts, admin email, legal data, metrics graphs, payments, prices, rollout (release roll-out to nodes), servers (join codes, databases, the login of ScyllaDB) and second-factor security and the second-step gate. The remaining files of the folder (docs editor, incidents, operations, revenue, pre-registrations, plan requests, game picker, CSS, `page.tsx` files) are in part 2.
 
 Project words used here. **main** = the one server that owns the accounts and settings. **node** = an extra server that joins the network of the main and runs game rooms. **network** / **member** = the main plus its nodes; every server is a "member". **room** = one running match of a game. **Paddle** = the payment company the site sells plans through. **landing** = the public front page of the site. **plan** = a subscription level (solo is free; the others are paid, for example studio). **Tsunagi** = the io_uring network engine under the servers. This part only talks to HTTP routes under `/api/admin/...`; it never touches Tsunagi directly.
 
@@ -23,7 +23,7 @@ browser opens /<adminPath>/<tab>
    |-- tab "setup"   : AdminEmail, AdminSecurity, AdminAlerts, AdminPayments(+AdminPrices), AdminLegal,
    |                   then language/access/region/name card -> POST /api/admin/setup
    |-- tab "landing" : section editor (Field tree)            -> POST /api/admin/content
-   |-- tab "network" : Network (key, transport, members) + AdminRollout
+   |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
    |-- tab "stats"   : AdminMetrics (graphs, polled every 60 s)
@@ -155,16 +155,16 @@ Makes an empty copy of a value with the same shape: strings become `""`, boolean
 Recursive editor. A boolean draws nothing (visibility is handled by the section switch). A string draws an `<input>`, or a `<textarea rows=3>` with the `wide` style if longer than 70 characters or containing a newline. An array named `games` draws `GamePicker` (part 2): the landing's game list must come from this server's real games, not free text. Any other array draws a fieldset where each item has its own `Field` and a "×" remove button, plus "+ add". An object draws a group, one `Field` per key. All changes are immutable: a new array/object is built and passed to `onChange`. Edge case: a list whose first item is missing uses `""` as the sample, so a new row is a string.
 
 #### `Network({ network, adminPath, words, language })`
-The "network" tab. State: `network` (copy of server state, refreshed), `key` (the join key shown once for new nodes), `now`, `copied`, `status`, `note`, `asking` (which confirm dialog is open: remove, forget, rotate, end).
+The "network" tab. State: `network` (copy of server state, refreshed), `now`, `note`, `asking` (which confirm dialog is open: remove, forget, end, renew), and `databases` with `again` from `useDatabases`.
 - Effect: every 3000 ms `GET /api/admin/network` (gossip changes every second, so it asks every few seconds). On success it replaces `network` and `now`; on error it keeps the last answer.
 - `ago(time)`: relative time ("3 minutes ago") via `Intl.RelativeTimeFormat`, seconds below 60, minutes below 3600, else hours.
 - `endUpdate(name, deadline)`: POST `/api/admin/network/update` `{ name, deadline }`. A node that is updating tells its rooms to end by a deadline; the admin can only move the deadline closer (comment in code). Two buttons use it: "end in an hour" (deadline = now + 3 600 000 ms, shown only if the current deadline is more than one hour away) and "end now" (confirmed, deadline = now). Failure sets a note.
 - `remove(name, forget)`: POST `/api/admin/network/remove` `{ name, forget }`. "Remove" takes a node out for good: it never returns under its name and the others get new keys it never sees. "Forget" does the same but keeps the name free for a fresh install. On success the member is dropped from the local list and a note says forgotten / removed / removed with N games. If the server answers `member_has_games` a note says how many games block a forget. Other failures: generic failed note.
 - `pickTransport(transport)`: optimistic update. It sets the new value, POSTs `/api/admin/network/transport` `{ transport }`, and puts the old value back with a failed note on any error. Transports: `tcp`, `quic`, `http`; they say how members call each other (the main picks, nodes follow). Each radio button also shows call counts, average time (`average(micros)` formats µs or ms) and fallbacks (`fellBack`) when `network.transports` has numbers.
 - `average(micros)`: `"1.5 ms"` for 1000 µs or more, otherwise `"N µs"`.
-- `rotate()`: POST `/api/admin/network/rotate`; on success shows the new key and resets `copied`. Confirmed by a dialog first. Rotating the key changes what new nodes must use (unclear: what happens to nodes already joined is not stated here).
-- Render: key card (copy button uses `navigator.clipboard`), transport card, a "behind" banner when `network.format < network.newestFormat` listing members whose `protocol[1]` is older, the members list (region, "this server", joined date, software version, last heard, dead problem label, unsigned warning, update info, status badge, role badge, buttons end hour / end now / forget / remove; forget and remove are hidden for the server itself), then `<AdminRollout>`, then the `ConfirmDialog` for the pending `asking`.
-Gotcha: the key is only in the first server render plus rotations; the 3-second refresh does not update `key`.
+- `renew()`: POST `/api/admin/network/renew`, after a confirm dialog: every server gets a new gossip key and a new key for releases. Shows a note, `words.renewed` or the generic failed one.
+- Render: `<AddServer>`, transport card, a "behind" banner when `network.format < network.newestFormat` listing members whose `protocol[1]` is older, the members list (region, "this server", joined date, software version, last heard, `<DatabasePills>`, dead problem label, unsigned warning, update info, status badge, role badge, buttons end hour / end now / forget / remove; forget and remove are hidden for the server itself), the card of the shared keys (only with more than one member), `<ScyllaLogin>`, then `<AdminRollout>`, then the `ConfirmDialog` for the pending `asking`.
+Gotcha: a join code is only in the answer that made it (`AddServer`); the 3-second refresh brings the list of open codes, never a code.
 
 #### `Users({ adminPath, words, language })`
 The "users" tab: four stat tiles, a search box, a paged list, and two dialogs (hold and gift).
@@ -246,6 +246,29 @@ When the main signs a release it goes to the nodes by itself. This card shows it
 `othersAt` = earliest `finishedAt` of done members plus canary minutes. Edge case: with no done member `Math.min` of an empty list is Infinity, which `Number.isFinite` turns into 0.
 Used by `Network` in `admin-panel.tsx`.
 
+### `Ansekai/frontend/src/app/[admin]/admin-servers.tsx` — join codes, the databases of each server and the login of ScyllaDB
+
+The parts of the network tab that are about servers. `Network` in `admin-panel.tsx` draws them.
+
+#### Types `DatabaseState` and `Databases`
+`DatabaseState`: `postgres` and `scylla` (true, false, or null for not used or not known) and `scyllaProblem`; the whole is null while nobody knows, because the server didn't answer or runs a build from before this. `Databases`: `members` (a state by name) and `scylla` (`configured`, `user`, `passwordSet`).
+
+#### `useDatabases(adminPath)`
+A hook. `GET /api/admin/network/databases` at once and every 15 s, the last answer stays when one fails. Returns `databases` (null at first) and `again()`, which asks now.
+
+#### `DatabasePills({ state, words })`
+Two pills beside a member, PostgreSQL and ScyllaDB: connected, not connected or not used (`data-state` `good`, `bad`, `off` for the color). A text that they aren't known for a null state, nothing before the first answer. The problem of ScyllaDB stands below: what the cluster said last while it is away, or beside "connected" that the login typed last isn't taken.
+
+#### `AddServer({ invites, adminPath, words, language })`
+The card "Add a server". A form with an optional address (up to 253 letters).
+- `make(event)`: POST `/api/admin/network/invite` `{ name }`. Shows the code with a copy button and until when it works; the code is in this answer only. An error goes through `words.codeErrors`, else the generic failed text.
+- `takeBack(id)`: POST `/api/admin/network/uninvite` `{ id }`. The row leaves the list at once (`gone`), and the code on the screen closes.
+- The list shows the open codes of `invites`: for whom and until when.
+
+#### `ScyllaLogin({ databases, adminPath, words, onSaved })`
+The card of the login. Draws nothing before the first answer of `useDatabases`. User and password, up to 200 letters each; the password field is empty, dots stand in it while one is kept, and an empty one keeps it. An empty user takes the login away. The text says when this server has no cluster in its env file.
+- `save(event)`: POST `/api/admin/network/scylla` `{ user, password }`. On success the password field is emptied and `onSaved` runs 2.5 s later: the servers log in again, a moment later they can say how it went.
+
 ### `Ansekai/frontend/src/app/[admin]/admin-security.tsx` — second step for the admin login (authenticator app)
 
 #### `type State`
@@ -277,6 +300,7 @@ Gotcha: the button appears right after the step is on, and the reload loses reco
 | `kRanges` | 1h, 24h, 7d, 30d, 90d | metric ranges |
 | Metrics refresh | 60 s | `AdminMetrics` polling |
 | Network refresh | 3 s | `Network` and `AdminRollout` polling |
+| Databases refresh | 15 s | `useDatabases` polling, and 2.5 s after a new login of ScyllaDB |
 | Observe refresh | 5 s | `Observe` polling |
 | Users search debounce | 200 ms | before `GET /api/admin/users` |
 | End-in-an-hour | 3 600 000 ms | deadline for "end in an hour"; the button shows only if deadline is farther |
@@ -300,7 +324,7 @@ Gotcha: the button appears right after the step is on, and the reload loses reco
 - `AdminPanel` keeps `settings.language` as the language of the admin UI, and `editing` as the language of the landing text. They are different things.
 - Landing save stores only the difference from `defaultContent` (`changedFrom`). A reset button keeps `visible` but sets every text back to the default.
 - `Field` renders nothing for booleans: visibility is only changed by the switch in the section head.
-- `Network.key` is state initialised once from the first props; only `rotate()` changes it.
+- `useDatabases` asks on its own, every 15 s: the list of members may be a little newer than what is known of their databases.
 - Optimistic updates (`pickTransport`, `openRequests`, `turnTrial`) roll back on failure; those that rely on the server answer (`move`, `save`) do not change anything on failure.
 - `cancelPlan` uses the browser `window.confirm`, while network actions use `ConfirmDialog`.
 - Polling effects use an `active` flag or `AbortController` so a late answer does not set state after unmount. Copy this when adding a poller.

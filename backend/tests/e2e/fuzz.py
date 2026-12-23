@@ -30,7 +30,7 @@ FIELDS = sorted({match for file in SOURCE.rglob("*.cpp")
 TEXTS = ["", " ", "a", "0", "-1", "null", "true", "{}", "[]", "\x00", "\u0000x", "é", "\U0001F600", "퟿", "a" * 70000, "../../../../etc/passwd", "..\\..\\x",
          "%00", "%zz", "%", "' OR 1=1 --", "\"; DROP TABLE users; --", "${jndi:ldap://x.invalid/a}", "<script>alert(1)</script>", "\r\nX-Injected: 1",
          "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff", "not-a-uuid", "http://127.0.0.1:1/", "https://x.invalid/",
-         "ansekai_dk_" + "0" * 48, "ansekai-net:000000000000:" + "0" * 48, "bytes=0-", "bytes=-1", "bytes=5-1", "bytes=0-18446744073709551615",
+         "ansekai_dk_" + "0" * 48, "ansekai-join:000000000000:" + "0" * 64 + ":" + "0" * 64 + ":http://127.0.0.1", "bytes=0-", "bytes=-1", "bytes=5-1", "bytes=0-18446744073709551615",
          "bytes=99999999999999999999-", "*", "\t", "a\nb", "1e400", "NaN", "-0", "0x10", "+1", "1" * 400]
 NUMBERS = [0, 1, -1, 2, 7, 255, 256, 65535, 65536, 2 ** 31 - 1, 2 ** 31, -2 ** 31, 2 ** 53, 2 ** 63 - 1, 2 ** 63, -2 ** 63, 2 ** 64, 10 ** 30, 0.5, -0.0, 1e308, -1e308, 5e-324]
 METHODS = ["GET", "POST", "POST", "POST", "PUT", "DELETE", "OPTIONS", "HEAD", "PATCH", "BREW"]

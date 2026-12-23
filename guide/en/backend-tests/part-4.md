@@ -29,7 +29,7 @@ The files are:
 
 `__main__.py` (not part of this chunk) builds a list of `Step(...)` entries. Each step runs one `test_*` function in order. The functions are plain functions that call `check(condition, "what it proves")` from `harness.py`. `check` prints `FAILED in <test>: <name>` and exits the whole process with status 1 on the first failure. So a test function is a list of claims, and the first false one stops the run.
 
-Order in `__main__.py` (as read): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, then `oauth.test_oauth`, `oauth.test_mcp`, then the network group `network.test_network` (which runs most of the other network tests itself), `network.test_releases`, `network.test_rollouts`, then the alerts tests, then `operations.test_operations`. The ones that need the admin cookie are declared with `needs="admin"`.
+Order in `__main__.py` (as read): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, then `oauth.test_oauth`, `oauth.test_mcp`, then the network group `network.test_network` (which runs most of the other network tests itself), `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, then the alerts tests, then `operations.test_operations`. The ones that need the admin cookie are declared with `needs="admin"`.
 
 ```
 __main__.py
@@ -38,7 +38,7 @@ __main__.py
   |
   |-- Step test_network(admin, path)
   |      |-- starts real nodes (start_node), joins them, kills them
-  |      |-- test_homes -> test_room_network -> test_peer_transports
+  |      |-- test_homes -> test_room_network -> test_databases -> test_peer_transports
   |      |   -> test_peer_strangers -> test_quotas -> test_delete_games
   |      |   -> test_holds -> test_updates -> test_member_keys
   |      |   -> test_gossip_attacks   (called from inside)
@@ -62,21 +62,22 @@ This file has 15 test functions and 5 small helpers. It imports a lot (crypto, s
 
 #### `test_network(admin, path)`
 
-The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`). It is called once from `__main__.py`. It has inner helpers `network`, `join`, `setup`, `late_pending`, `rejoin`, `statuses`, `wait_until`, `ask_key`, `remote_down`, `region_outage`, `n9_status`. Each claim, in order:
+The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`). It is called once from `__main__.py`. It has inner helpers `network`, `join`, `admin_call`, `setup`, `late_pending`, `statuses`, `wait_until`, `ask_key`, `shared`, `remote_down`, `region_outage`, `n9_status`. Each claim, in order:
 
-- The setup made a network key of shape `ansekai-net:<12 hex>:<48 hex>`; the main is the first member (role main, status alive); the network page is admin-only (wrong admin path gives 404).
-- Joining (`POST /api/network/join`): a wrong key gives 403, a non-key gives 403, a bad name gives 400, the main's own name gives 409. A node that supports only formats 5 to 6 gets 426 `protocol_unsupported`. An `X-Ansekai-Protocol: 9` header gets 426. The network page shows software "1.18.0", format 2 and protocol `[2, 2]` for the main (note: the version number is written in the test, so a version bump breaks it).
-- A node started with `ANSEKAI_INSECURE_NETWORK=false` refuses a seed over plain HTTP (`insecure_seed`) and a name that is an IP (`insecure_name`).
-- A normal node: `/api/setup` from an outside client address gives 404 (setup is local only); bad key text gives `invalid_key`; an unreachable seed gives `seed_unreachable`; `<b>` as region gives `invalid_region`; a wrong key gives `wrong_key`; a good setup gives 201 with the member list; a second setup gives 404.
+- The setup made a network: the page gives its id (12 hex), no open codes and no key; the main is the first member (role main, status alive); the network page is admin-only (wrong admin path gives 404).
+- A join code (`join_code`) has the shape `ansekai-join:<id>:<64 hex>:<ticket key of the main>:<name of the main>`; the database has only its SHA-256; only the admin makes one.
+- Joining (`POST /api/network/join`): a wrong code, something that isn't one, the network key and a code of another network give 403 `wrong_join_code`; names that are no address of a server (`-o.example.com`, a path, a user before the host) give 400 `invalid_name`; the main's own name gives 409. A code for one name lets no other in, one that was taken back (`uninvite`) or is over an hour old opens nothing. A node that supports only formats 5 to 6 gets 426 `protocol_unsupported`. An `X-Ansekai-Protocol: 9` header gets 426. The network page shows software "1.18.0", format 3 and protocol `[2, 3]` for the main (note: the version number is written in the test, so a version bump breaks it).
+- A node started with `ANSEKAI_INSECURE_NETWORK=false` refuses a main over plain HTTP and a name that is an IP (`insecure_name`).
+- A normal node: `/api/setup` from an outside client address gives 404 (setup is local only); text that is no code gives `invalid_code`; a main that doesn't answer gives `main_unreachable`; `<b>` as region gives `invalid_region`; a wrong code gives `wrong_join_code`; a code with another key of the main gives `main_unreachable`, whatever the server at that address answers; a good setup gives 201 with the member list; a second setup gives 404.
 - A node has no site: `/api/site` says `role: node`; `/api/games` and `/api/auth/login` give 404; the player login route exists (401 for a bad key).
 - The main knows the node. Changing the main's name gives 409 `name_locked`.
 - Calls `test_homes`, then inserts a room row on the node and waits until the main's `/api/site/numbers` "matches" equals main count plus node count. `/api/network/numbers` on a node gives 404 for outsiders.
-- Calls `test_room_network`, `test_peer_transports`, `test_peer_strangers`, `test_quotas`, `test_delete_games`, `test_holds` (returns the possibly restarted node), `test_updates`.
+- Calls `test_room_network`, `test_databases`, `test_peer_transports`, `test_peer_strangers`, `test_quotas`, `test_delete_games`, `test_holds` (returns the possibly restarted node), `test_updates`.
 - Stops the node, creates a game while its home is down (status 202, `pending`, `game_pending` on its page), restarts the node and waits until the main opens the game.
-- A second node joins from `.env` values (`ANSEKAI_NETWORK_KEY`, `ANSEKAI_NETWORK_SEEDS`, `ANSEKAI_NODE_NAME`, `ANSEKAI_REGION`). A join under a taken name gives 409 `name_taken`. `rejoin` proves a seed that saw a node secret still cannot swap the node's key (403 `key_signature`, or 400 when the key is missing); the stored `member_key` stays.
+- A code that was used opens nothing anymore. A second node joins from `.env` values (`ANSEKAI_NETWORK_KEY` with a join code, `ANSEKAI_NODE_NAME`, `ANSEKAI_REGION`). A node admits nobody (`not_the_main`), and a good code under a taken name gives 409 `name_taken`.
 - Gossip carries the second node to the main (`statuses`). `test_member_keys` runs. Stopping the second node makes it `dead` within 25 seconds while the first stays `alive`. A forged UDP "alive" for the dead node with a higher incarnation, signed by another member, is ignored. After restart it is alive again (a higher incarnation wins). `test_gossip_attacks` runs.
-- Admin removal: `POST /api/admin/network/remove` returns `{"removed": name, "games": 0}`; the gossip key changes and is handed to the others at once; the old network key now gives `wrong_key`; the network secret turns too; a removed name cannot join again (`name_removed`); `ask_key` (`POST /api/network/key`, HMAC proof of the node secret) says `removed` for the removed node, works for the first node, gives `wrong_proof` for a bad secret, and a secret alone gives 403 when it tries to set a new member key. Gossip goes on with the new key.
-- Key rotation (`POST /api/admin/network/rotate`): the network id part stays, the old key is refused, the new key admits "n9.example.com". A comeback under a taken name needs the node secret proof and an Ed25519 `keySignature` over `member-key\n<network>\n<name>\n<time>\n<key>`; every weaker form gives `name_taken` or `key_signature`.
+- Admin removal: `POST /api/admin/network/remove` returns `{"removed": name, "games": 0}`; the gossip key changes and is handed to the others at once; the network secret turns too and the others have the new one; a removed name cannot join again and gets no code (`name_removed`); `ask_key` (`POST /api/network/key`, HMAC proof of the node secret and a signature with its key) says `removed` for the removed node, works for the first node and lists the forgotten members, gives `wrong_proof` for a bad secret or for the secret without a signature, and a secret alone gives 403 when it tries to set a new member key. Gossip goes on with the new key.
+- New shared keys (`POST /api/admin/network/renew`): the gossip key and the network secret change on the main and on its node at once. A code that failed before still admits "n9.example.com"; the name stays with its server after that (`name_taken`).
 - The home node stops: the panel sees `down`, an incident with cause `region_down` opens on `/api/site/status` and `operational` becomes false, the game page gives 503 `node_down`, games of other servers still work.
 - In `finally`: stops the node, drops the node databases. Afterwards: n9 (which only joined by a call and never ran) must become suspect or dead, and a new game must still be created on a server that answers and open.
 
@@ -124,7 +125,7 @@ Returns `{"local": id, "remote": id}`. Gives the admin plan `live`. Claims: the 
 
 #### `test_quotas(admin, node_url, homes)`
 
-Proves the cloud-save quota counts across servers. Each server writes its own row in ScyllaDB table `account_usage` (account, node, storage_bytes). Checks: node and main write their rows; `/api/game/usage` `storage.accountUsed` equals both sums; a fake third row (`http://elsewhere.test`) pushes the account near the plan limit (500 GB) and a write over it gives 403 `storage_full` while the rest can be used. With ScyllaDB paused (`docker pause`) for 17 seconds a server only uses an even part (a third) of what is left; after unpause the whole plan counts again. Finally a player upload writes a row in `monthly_usage` for the bill, and `/api/network/usage` on the node gives 404 (usage no longer goes over HTTP).
+Proves the cloud-save quota counts across servers. Each server writes its own signed row in the ScyllaDB table `signed_usage` (and an unsigned one in `account_usage`). Checks: node and main write their rows; `/api/game/usage` `storage.accountUsed` equals both sums; rows of servers the network never had count for nothing; nor does the row of a server that was taken out (its key is in `network_removed`, `http://elsewhere.test`); as a member it counts and pushes the account near the plan limit (500 GB) and a write over it gives 403 `storage_full` while the rest can be used. With ScyllaDB paused (`docker pause`) for 17 seconds a server only uses an even part (a third) of what is left; after unpause the whole plan counts again. Finally a player upload writes a row in `monthly_usage` for the bill, and `/api/network/usage` on the node gives 404 (usage no longer goes over HTTP). The cheat reports of a game on a node show the emails of its players to the owner in the panel and not to a deploy key.
 
 #### `fresh_key()`
 
@@ -142,13 +143,21 @@ Signs bytes with an Ed25519 private key (hex) and returns the signature as hex b
 
 Builds a UDP gossip packet like a member does: 1 format byte, then a 16 byte truncated HMAC-SHA256 (keyed by the main's `gossip_key`, over network id, format byte, signature and body), then the signature (only when a `signer` is given, format 2), then the JSON body with a `ts` millisecond timestamp. Format 1 is only the shared gossip key. Format 2 adds the member's own signature (128 hex characters).
 
-#### `member_call(base, path, body, member, signer=None)`
+#### `member_call(base, path, body, member, signer=None, receiver=None, nonce=None)`
 
-Makes a signed server-to-server HTTP call. Headers: `X-Ansekai-Member` (name), `X-Ansekai-Member-Time`, `X-Ansekai-Member-Sign` (HMAC with gossip key over `member\ntime\npath\nbody`), and with a `signer` also `X-Ansekai-Member-Signature` (Ed25519). Returns `(status, answer_text)`.
+Makes a signed server-to-server HTTP call. Headers: `X-Ansekai-Member` (name), `X-Ansekai-Member-Time`, `X-Ansekai-Member-Sign` (HMAC with gossip key over `member\ntime\npath\nbody`), and with a `signer` also `X-Ansekai-Member-Signature` (Ed25519), `X-Ansekai-Receiver`, `X-Ansekai-Nonce` and `X-Ansekai-Addressed` (Ed25519 over `call`, the receiver, the nonce and the rest). The receiver is the server at `base` and the nonce random unless they are given; an empty receiver leaves the three out, like a build from before them. Returns `(status, answer_text)`.
 
-#### `test_member_keys(network, node_url, second_url)`
+#### `test_scylla_login(admin, path)`
 
-Proves each member has its own signing key and a broken-into member cannot speak for another. Claims: every member's `signs` is true; a ping in format 2 from the first node's key claiming to be the second is not answered; format 1 for another name is not answered; the node's own ping is answered. Member calls: signed own call (`/api/network/rooms/beat`) gives 200; gossip key alone gives 404; signed for another member gives 404. A `beat` cannot bill more than the time since the last beat allows (huge numbers keep the loops estimate under 1 dollar), cannot bill below zero, and the end of a room counts only once. A room closed a day ago bills only to its close time and keeps its first result. Names without a key (the main, an unknown member, the node itself) get 404 on `/api/network/alert`, `/api/network/rooms/batch` and beat. The raw peer-port hello (`AKP1` magic, name, time, nonce, MAC) with only the gossip key opens for nobody.
+Proves the login of ScyllaDB against a cluster that asks for one (PasswordAuthenticator). It runs only with `E2E_SCYLLA_LOGIN=user:password`, with the port and the container of that cluster in `E2E_SCYLLA_PORT` and `E2E_SCYLLA_CONTAINER`, else it prints that it was skipped. Without a login the main isn't connected; a wrong password is told in `scyllaProblem`; the right one connects without a restart. A wrong one typed after that leaves the connection as it is and `scyllaProblem` says that it isn't taken; the right one clears it.
+
+#### `test_databases(admin, path, node_url)`
+
+Proves the network page says which databases every server reaches: only the admin sees it, and only the main may ask a node. Both servers show PostgreSQL and ScyllaDB as connected (ScyllaDB null without `WITH_SCYLLA`). A login typed there (`/api/admin/network/scylla`) reaches the node, the page shows its user and that a password is set but never the password, both go on with it, and an empty user takes it away.
+
+#### `test_member_keys(admin, path, network, node_url, second_url)`
+
+Proves each member has its own signing key and a broken-into member cannot speak for another. Claims: every member's `signs` is true; a ping in format 2 from the first node's key claiming to be the second is not answered; format 1 for another name is not answered; the node's own ping is answered. Member calls: signed own call (`/api/network/rooms/beat`) gives 200; gossip key alone gives 404; signed for another member gives 404. A call whose receiver is another member, one with a nonce that came before and one without a receiver give 404 too. The second node raises at most 20 open problems (`/api/network/alert`, then 429), and their titles start with `<node> says: `. A `beat` cannot bill more than the time since the last beat allows (huge numbers keep the loops estimate under 1 dollar), cannot bill below zero, and the end of a room counts only once. A room closed a day ago bills only to its close time and keeps its first result. Names without a key (the main, an unknown member, the node itself) get 404 on `/api/network/alert`, `/api/network/rooms/batch` and beat. The raw peer-port hello (`AKP1` magic, name, time, nonce, MAC) with only the gossip key opens for nobody.
 
 #### `test_gossip_attacks(network, node_url)`
 
@@ -176,13 +185,13 @@ Proves the automatic rollout of a signed release across nodes. Helpers `rollout`
 |---|---|---|
 | `GOSSIP_PORT` (harness) | 4105 | UDP port of the main for gossip |
 | `PEER_PORT` (harness) | 4107 | TCP peer port of the main; a node's peer port is its port plus 6 |
-| network protocol | formats 2 to 2 | what the tests give as `protocol` in joins |
-| network key shape | `ansekai-net:` 12 hex `:` 48 hex | checked by regex |
+| network protocol | formats 2 to 3 | what the tests give as `protocol` in joins |
+| join code shape | `ansekai-join:` 12 hex `:` 64 hex `:` 64 hex `:` address | checked part by part |
 | stranger limit | 256 | at most this many connections without a hello |
 | delete purge | 60 days | purge after deletion |
 | cloud saves, live plan | 500 GB | quota used in `test_quotas` and `test_room_network` |
 | Player Data value limit | 12288 bytes | in `test_quotas` the comment says 12 KB |
-| `ANSEKAI_INSECURE_NETWORK` | false | makes a node refuse plain HTTP seeds |
+| `ANSEKAI_INSECURE_NETWORK` | false | makes a node refuse a main over plain HTTP |
 | `ANSEKAI_MEMBERS_FILE` | env | file of other members' addresses |
 | `ANSEKAI_RELEASES_PATH`, `ANSEKAI_RELEASE_KEYS` | env | release files |
 | `ANSEKAI_RELEASE_STATE` | env | where a node keeps what it installed |

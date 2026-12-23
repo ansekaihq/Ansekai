@@ -40,6 +40,7 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/admin-payments.tsx` | Paddle aç/kapa, sandbox ya da production, denemeler | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-açkapa-sandbox-ya-da-production-deneme-süreleri) |
 | `[admin]/admin-prices.tsx` | Her planın Paddle fiyatı (`readPrices`) | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-pricestsx--her-planın-paddle-fiyatını-seçmek) |
 | `[admin]/admin-rollout.tsx` | İmzalı sürümü node'lara dağıtma | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-rollouttsx--imzalı-bir-sürümü-nodelara-kademeli-dağıtmak) |
+| `[admin]/admin-servers.tsx` | Katılım kodları, her sunucunun veritabanları, ScyllaDB girişi | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--katılım-kodları-her-sunucunun-veritabanları-ve-scylladb-girişi) |
 | `[admin]/admin-security.tsx` | Admin girişi için ikinci adım (authenticator uygulaması) | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--admin-girişi-için-ikinci-adım-authenticator-uygulaması) |
 | `[admin]/second-step-gate.tsx` | İkinci adımı olmayan adminin sayfası: `AdminSecurity` artı devam düğmesi | [bölüm](part-1.md) |
 | `[admin]/docs-editor.tsx` | Herkese açık docs sayfaları için editör | [bölüm](part-2.md#ansekaifrontendsrcappadmindocs-editortsx--herkese-açık-docs-sitesinin-sayfaları-için-editör) |

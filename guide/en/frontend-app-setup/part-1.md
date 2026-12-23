@@ -4,7 +4,7 @@
 
 Ansekai is a game backend you run on your own machines. Tsunagi is its io_uring network engine, but this part has nothing to do with it. This part is the first screen a person sees on a brand new server: the **setup wizard**, a page at `/setup` built with Next.js (React, App Router) in `Ansekai/frontend/src/app/setup`.
 
-A server can have one of two roles. A **main** is the server with the website, the admin panel and the database of accounts. A **node** is an extra server that only runs games and joins a main's network. The wizard asks one question at a time and, at the end, sends the answers to the backend route `POST /api/setup`. It sends nothing before the last step. A main asks for an admin account and how public the site is. A node asks only for the network key to join. A "region" (a free text like "Europe", the place where this server lives) is asked in both cases, and so is the **setup code** that `install.sh` printed, when the server has one.
+A server can have one of two roles. A **main** is the server with the website, the admin panel and the database of accounts. A **node** is an extra server that only runs games and joins a main's network. The wizard asks one question at a time and, at the end, sends the answers to the backend route `POST /api/setup`. It sends nothing before the last step. A main asks for an admin account and how public the site is. A node asks only for a join code and its own name. A "region" (a free text like "Europe", the place where this server lives) is asked in both cases, and so is the **setup code** that `install.sh` printed, when the server has one.
 
 The folder has three files: `page.tsx` (the page shell), `setup-form.tsx` (all the logic and screens) and `setup.module.css` (styles). Texts come from `dictionaries[language].setup` in `@/lib/i18n`, so the wizard can change language while you use it.
 
@@ -33,7 +33,7 @@ node : welcome > language > role(+region, code) > node > done
 2. `SetupPage` draws the logo and the form.
 3. The user steps through screens. `go(next)` clears the error and changes the step.
 4. On a main, `checkAdmin` checks that both passwords match, `finish` posts everything. If the backend returns a verification ticket for the email, the wizard shows the `verify` step; otherwise it goes straight to `done`.
-5. On a node, `join` posts the network key, seed and name. The backend answers with the list of network members, shown on `done`.
+5. On a node, `join` posts the join code and the name. The backend answers with the list of network members, shown on `done`.
 6. On `done` for a main, the screen shows the secret admin address (`origin/adminPath`) with a copy button and two links.
 
 The backend route is registered in `backend/src/site/site.cpp` (`router.add("POST", "/api/setup", ... setup(config, request) ...)`). This guide does not cover the backend side. The backend decides which error codes exist; this form only reacts to the ones it knows (see below).
@@ -77,7 +77,7 @@ The only component. `needsToken`: the server has a setup code, the `role` step a
 
 **State** (all `useState`):
 - `step` (starts `"welcome"`), `language` (`"en"`), `role` (`"main"`).
-- Node data: `networkKey` (the key to join the network, looks like `ansekai-net:...`), `seed` (the address of an existing member to contact, placeholder `example.com`), `name` (this node's name, placeholder `eu-1.example.com`), `members` (the list the backend returns after joining).
+- Node data: `joinCode` (the code the admin of the main made for this server, looks like `ansekai-join:...`; it says where the main is), `name` (this node's name, placeholder `eu-1.example.com`), `members` (the list the backend returns after joining).
 - Shared: `region`, `token` (the setup code, trimmed when it is sent).
 - Admin data: `username`, `password`, `again` (password repeat), `email`.
 - Verify data: `ticket` (the proof the backend gives so it knows which email code we mean), `code`.
@@ -115,7 +115,7 @@ Submit handler of the verify form. The admin is already created and signed in by
 Called by the "resend" button. `POST /api/account/email` with `{ email, password }`. On success with a new ticket, replaces `ticket` and clears `code`. Otherwise shows an error. It sends the password again, so the backend can re-check the account (the reason is not stated in this file).
 
 #### `join(event)` (async)
-Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", key: networkKey.trim(), seed, name, language, region }`. The key is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members` and goes to `done`. Otherwise it shows the mapped error or `words.failed`; `wrong_setup_token` also goes back to the `role` step.
+Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", code: joinCode.trim(), name, language, region }`. The code is trimmed to remove pasted spaces. Success needs `response.ok` and `body.members`; then it stores `members` and goes to `done`. Otherwise it shows the mapped error or `words.failed`; `wrong_setup_token` also goes back to the `role` step.
 
 #### `address` (derived constant)
 If `adminPath` is set: `window.location.origin + "/" + adminPath` (empty origin during server render, guarded by `typeof window`). Otherwise an empty string. This is the hidden admin URL shown on the final screen.
@@ -126,7 +126,7 @@ Layout: a wrapper (classes `login.wrap` and `styles.wrap`) with a dragon picture
 - **welcome**: the word "Welcome" as letters in `span`s with an `animationDelay` of 70 ms times the index, a hardcoded line `Ansekai · Hoş geldin` (Turkish for "welcome"), and a round arrow button that goes to `language`.
 - **language**: a radiogroup of buttons from `languages` (flag text = upper-cased id, label). Click sets `language`, and the whole wizard re-renders in that language. Back goes to welcome, Next to role.
 - **role**: a form. Two radio buttons for main/node, each with a title and a small text. A required text input for `region` (max 40 chars, placeholder "Europe", with a hint). With `needsToken` also a required input for the setup code (monospace, no autocomplete, with a hint that says where it is). Submit goes to `admin` for a main and `node` for a node. Shows the error area. The error `p` has `key={error}` so it re-animates when the message changes.
-- **node**: form for joining. Fields: network key (monospace, autofocus, required), seed (required), node name (required, with hint). Submit runs `join`. The buttons are disabled while `pending`; the label changes to `words.joining`.
+- **node**: form for joining. Fields: join code (monospace, autofocus, required), node name (required, with hint). Submit runs `join`. The buttons are disabled while `pending`; the label changes to `words.joining`.
 - **admin**: form for the first admin. Username: 3 to 32 chars, pattern `[A-Za-z0-9_.\-]+`, autofocus. Email: type email, max 254. Password and again: 8 to 128 chars each, `autoComplete="new-password"`. Submit runs `checkAdmin`.
 - **access**: form with two radio choices (local / public), a `SwitchRow` for the landing page (flipping it sets `landingTouched`), and a `SwitchRow` for unlimited. Submit runs `finish`. Back is disabled while pending.
 - **verify**: shows `words.verifyText` with `{email}` replaced by the typed email. Code input for the eight letters and digits of the mail: `autoComplete="one-time-code"`, autofocus, required. Three buttons: resend, later (skip to `done`), verify.

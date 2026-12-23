@@ -8,12 +8,13 @@ Her oyunun ne kadar kullandığını sayan, dolarla fiyatlayan, harcama ve bulut
 
 ## Parçalar
 
-Kaynaklar: `backend/src/usage/{cpu,spend,accounts,usage}.cpp`, başlıklar `backend/include/ansekai/usage/{cpu,spend,usage}.hpp`.
+Kaynaklar: `backend/src/usage/{cpu,spend,accounts,shared,usage}.cpp`, başlıklar `backend/include/ansekai/usage/{cpu,spend,shared,usage}.hpp`.
 
 - `cpu.cpp`: `cpu::Scope`, oyun başına bir saniyelik pencereler.
 - `usage.cpp`: `Meter` (bellek sayaçları ve flush), fiyat hesabı (`costs_of`), `month_spend`, `fits_plan`, `GET /api/game/usage` route'u.
 - `spend.cpp`: `parse_rules`, `check_limits`, blocked ve stopped kümeleri, `over_limit`, `standing_of`, `rules_of`, `region_multiplier`, aşım maili (`tell_once`).
 - `accounts.cpp`: ScyllaDB paylaşımı (`tell`, `learn`, `tell_months`), `account_limit`, `saves_fit`, `account_totals` ve `share` thread döngüsü.
+- `shared.cpp`: sunucuların birbiri için yazdığı satırlar, her biri kendi sunucusunun üye anahtarıyla imzalı (`tell`, `heard`, `from_before`).
 
 Nasıl konuşurlar: diğer modüller `meter().add_*` çağırır -> `Meter`. `share` thread'i `check_limits` çağırır -> `month_spend` (PostgreSQL, `Meter::pending`, ScyllaDB'den `remote_month` okur). `fits_plan` -> `saves_fit` -> `account_limit` (`learn`'ün doldurduğu `elsewhere`'i kullanır).
 
@@ -32,9 +33,10 @@ PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (oyun, ay
 ```
 share() thread'i, her 2 sn (kSharePeriod)
   ScyllaDB bağlı ve node'un adı var mı?
-    tell()        -> account_usage   (bayt toplamı, her 60 sn hepsini yeniden yaz)
+    tell()        -> signed_usage "saves"   (bayt toplamı, her 60 sn hepsini yeniden yaz)
     learn()       -> elsewhere{others, here, servers, fetched}
-    tell_months() -> monthly_usage, monthly_compute (her 30 sn)
+    tell_months() -> ayın signed_usage satırı (her 30 sn)
+    biçim 3'ten önceki üyeler için account_usage, monthly_usage, monthly_compute içinde imzasız kopyalar
   her spend_every sn:
     check_limits(db)
        kuralı enforced olan sahipler -> month_spend -> aşım (overage)
@@ -52,7 +54,8 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 
 - Bellek: `Meter::games_` (`mutex_` korur), `spend.cpp` içinde `blocked` ve `stopped` kümeleri (shared mutex), `accounts.cpp` içinde `elsewhere` ve `shared_at` (atomic), `cpu.cpp` içinde pencere haritası ve `thread_local` `Running`.
 - PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
-- ScyllaDB: `account_usage`, `monthly_usage`, `monthly_compute`.
+- ScyllaDB: `signed_usage`; ondan önceki üyeler için `account_usage`, `monthly_usage` ve `monthly_compute`.
+- `shared.cpp` belleği: üyelerin anahtarları (10 sn), denetlenmiş imzalar ve her sunucunun en son satırı (her biri en çok 200000).
 - Dosya: yok.
 - Bellek durumu yeniden başlatmada yeniden kurulur: blocked kümesi sonraki `check_limits`'te, `elsewhere` sonraki `learn`'de.
 
@@ -79,7 +82,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 - `game_usage` giriş yapmış kullanıcı ister (`auth::request_user`), id'nin UUID olduğunu ve oyunun o kullanıcıya ait olduğunu denetler (`games::find_game`). Yoksa 401 `not_signed_in` veya 404 `game_not_found`.
 - Harcama kuralları main'den `users.spend_rules` ile gelir; dikkatli ayrıştırılır (tipler denetlenir, `multiplier` en az 1, `hard` en az `account`).
 - Aşım maili sadece main'den gider ve hesap/oyun/ay başına bir kez (`overage_notices`).
-- ScyllaDB'den (diğer node'lar) gelen veriye sayı olarak güvenilir, sadece toplanır (belirsiz: bu modülde imza denetimi görünmüyor).
+- ScyllaDB'den gelen veri yalnızca ağın bir üyesi yazdıysa sayılır: her satır, kendi sunucusunun anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalıdır. Sıfırın altında hiçbir şey sayılmaz yenisinin yerindeki eski bir satır hiçbir şey söylemez, 5 dakikadan fazla gelecekten gelen bir satır da. Çıkmış bir sunucunun ayları faturada kalır, sakladığı artık sayılmaz. İmzasız satırlar yalnızca biçimi 3'ün altında olan üyeler için sayılır.
 - Oyun limiti aşsa da giriş ve Player Data açık kalır (`players/routes.cpp` `auth` ve `data`'yı atlar).
 
 ## Performans sınırları
@@ -94,6 +97,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 ## Testler
 
 - `backend/tests/e2e/billing.py` (`ANSEKAI_SPEND_CHECK_EVERY` ayarlar, `plugin_usage` doldurur, aşım limitini ve haftalık ücreti denetler).
+- `backend/tests/e2e/network.py` (`test_quotas`: kimsenin olmayan ve çıkarılmış bir sunucunun satırları sayılmaz, bir üyeninkiler sayılır).
 - `backend/tests/e2e/security.py` ve `backend/tests/e2e/__main__.py` de dokunur.
 - Bu modül için birim test dosyası bulunmadı (belirsiz: `tests/e2e` dışında yok).
 

@@ -139,7 +139,7 @@ Query `id` = game id. Returns the whole rooms tab in one JSON: `templates` (all,
 
 #### `panel_cheats(request)` — GET `/api/game/rooms/cheats`
 
-Returns cheat reports of the game. Each log line of type "cheat" holds a JSON message (written by the room code when `Sync` reports a broken rule). Lines that are not objects with a string `player` are skipped. Each report gets `template` and `at` added. It collects player ids and, only when the request has no `Authorization` header (a person in the panel, not a deploy key or program token), looks up emails from the `players` table and returns a `players` map id to email (or null for guests). Reason in the code comment: email is personal data a CI tool does not need. The ids are put into a Postgres array literal `{id,id}`; only ids that passed `is_uuid` are added, so there is no injection.
+Returns cheat reports of the game. Each log line of type "cheat" holds a JSON message (written by the room code when `Sync` reports a broken rule). Lines that are not objects with a string `player` are skipped. Each report gets `template` and `at` added. It collects player ids and, only for a person in the panel (no `Authorization` header, and on a node a ticket of the main whose `person` is true; not a deploy key or program token), looks up emails from the `players` table and returns a `players` map id to email (or null for guests). Reason in the code comment: email is personal data a CI tool does not need. The ids are put into a Postgres array literal `{id,id}`; only ids that passed `is_uuid` are added, so there is no injection.
 
 #### `panel_detail(request)` — GET `/api/game/room-template`
 
@@ -586,7 +586,7 @@ The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition
 - `put_live` must keep the dry run in a `Draft`: it protects against code that crashes on load. Publish is where the world is frozen into the version (id, version, hash); a world with no version gives 409 `world_empty`.
 - Rollback to a version whose world version was deleted gives 409 `world_gone`.
 - Panel routes must answer 404 `game_not_found` for games the user does not own, never 403, so ids are not revealed.
-- Emails in `panel_cheats` are only shown to a person (no `Authorization` header). Keep that rule.
+- Emails in `panel_cheats` are only shown to a person (no `Authorization` header, and a ticket of a person on a node). Keep that rule.
 - In `Sync::step`, a broken move ends the loop for that object (`break`) and clears its queue; the epoch change is what makes old moves harmless. If you change epoch handling, the client's correction logic must change too.
 - `Sync::take_back` and `give` both bump the epoch and reset seq; the client must follow the authority message.
 - `watch::data_changed` is deferred until after commit; `cache_changed` and `changed` are not deferred here (`changed` is called by the realtime code after its transaction, per the header comment).

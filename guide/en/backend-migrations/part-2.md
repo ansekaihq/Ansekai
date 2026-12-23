@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 172 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 174 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 172, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 174, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -227,6 +227,16 @@ New table `overage_floors` (`user_id`, `month` as `YYYY-MM`, `cents` >= 0, prima
 
 Docs. `plans-and-billing`: a section "When a card is refused", how often a charge is tried, that use above the plan stops after the second refusal, where the open amount and **Try again** are, that a payment taken back through the bank stops it until the bank gives it back, and that a lower limit holds only what comes after it.
 
+### `173_join_codes.sql` — join codes, forgotten keys, the login of ScyllaDB
+
+New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `expires_at`, `used_at`, `used_by`): the codes the admin made for new servers, only the SHA-256 of their secret. `name` empty lets any server use it. New table `network_forgotten` (`member_key` as primary key, `name`, `forgotten_at`): the keys of members the admin forgot, a certificate with one of them isn't good anymore though the name is free, and the months signed with it stay on the bill.
+
+`network_removed.member_key` (text, empty by default): what a member that is out signed its use with, its months stay on the bill. `network_members.signs_keys` (boolean, false): a member that signed its question for the keys once always has to. `site_settings.scylla_user` and `scylla_password` (text, empty): the login of ScyllaDB from the Network page, the password locked with `site::secrets::seal`.
+
+### `174_join_docs.sql` — the docs of the network
+
+`cluster`: how a server joins with a code, that only the main admits and its key comes with the code, what happens to a name, the login and TLS of ScyllaDB, signed rows, which databases the Network page shows, calls that are for one member and good once, format 3. `configuration`: `ANSEKAI_NETWORK_KEY` takes a join code, `ANSEKAI_NETWORK_SEEDS` is gone, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`. `installing`: a game node joins with a code.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -251,7 +261,7 @@ Docs. `plans-and-billing`: a section "When a card is refused", how often a charg
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `173_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `175_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

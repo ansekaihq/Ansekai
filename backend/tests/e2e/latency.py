@@ -36,17 +36,21 @@ def delay(on):
     loss = os.environ.get("LATENCY_LOSS")  # Percent of packets lost on top of the delay, TCP sends them again
     run("qdisc", "add", "dev", "lo", "parent", "1:3", "handle", "30:", "netem", "delay", f"{DELAY_MS}ms", *(["loss", f"{loss}%"] if loss else []))
 
+    # The proxies before the databases are in that range too, every server has its databases near it
     for side in ("dport", "sport"):
-        run("filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip", "prio", "1", "u32", "match", "ip", side, "4096", "0xff80", "flowid", "1:3")
+        for port in (DATABASE_PROXY_PORT, SCYLLA_PROXY_PORT):
+            run("filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip", "prio", "1", "u32", "match", "ip", side, str(port), "0xffff", "flowid", "1:2")
+
+        run("filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip", "prio", "2", "u32", "match", "ip", side, "4096", "0xff80", "flowid", "1:3")
 
 
 def test_remote_latency(admin, path):
     node, node_url = start_node(0)
-    key = forget_member(admin, path, node_url)
+    code = forget_member(admin, path, node_url)
     node_port = int(node_url.rsplit(":", 1)[1])
 
     try:
-        status, _, text = call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)
+        status, _, text = call("POST", "/api/setup", {"role": "node", "code": code, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)
         check(status == 201, f"the node joins, got {status} {text}")
 
         owner = new_account("latency@example.com")
@@ -136,6 +140,20 @@ end)
         # From here every packet between the servers waits, as between two regions; turned on under open connections, TCP stops for seconds
         delay(True)
 
+        # The connection between the servers was open before, it needs a few seconds to get used to the way
+        settled = time.time() + 30
+        quick = False
+
+        while not quick and time.time() < settled:
+            started = time.time()
+
+            try:
+                asked = call("GET", "/api/admin/network/databases", cookie=admin, extra={"X-Ansekai-Admin": path})[2]
+                quick = json.loads(asked)["members"].get(node_url) is not None and time.time() - started < 2
+            except TimeoutError:
+                pass
+
+        check(quick, "the servers talk over the slow way")
         status, body = panel("open", {"template": "far", "region": "Europe"})
         check(status == 201, f"a room on the node, got {status} {body}")
         room = body["id"]
@@ -270,12 +288,12 @@ end)
 def test_remote_shutdown(admin, path):
     # A node that stops sends its last changes and gives the data of its players back before it goes
     node, node_url = start_node(0)
-    key = forget_member(admin, path, node_url)
+    code = forget_member(admin, path, node_url)
     node_port = int(node_url.rsplit(":", 1)[1])
     stopped = False
 
     try:
-        check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
+        check(call("POST", "/api/setup", {"role": "node", "code": code, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201,
               "the node joins")
         owner = new_account("shutdown@example.com")
         check(give_plan(owner, "live") == 200, "a plan with rooms in two regions")
@@ -374,9 +392,9 @@ class Network:
         # The second node of test_network was taken out of the network for good under its name, these use the first and the third
         for index, region in zip((0, 2), regions):
             node, url = start_node(index)
-            key = forget_member(admin, path, url)
+            code = forget_member(admin, path, url)
             self.nodes.append({"process": node, "url": url, "port": int(url.rsplit(":", 1)[1]), "region": region, "index": index})
-            check(call("POST", "/api/setup", {"role": "node", "key": key, "seed": BASE, "name": url, "language": "en", "region": region}, base=url)[0] == 201,
+            check(call("POST", "/api/setup", {"role": "node", "code": code, "name": url, "language": "en", "region": region}, base=url)[0] == 201,
                   f"a node joins in {region}")
 
         self.owner = new_account(email)

@@ -16,8 +16,8 @@ proxy.ts (middleware) ---> [admin]/<tab>/page.tsx (server component)
       +----------+-----------+--------+---------+----------+----------+
       |          |           |        |         |          |          |
    setup cards  Network     Users   Observe   AdminMetrics  part-2 tabs  StoresBehind
- (alerts,email, +AdminRollout                                (docs, incidents, operations
-  legal,payments                                              +Revenue, plan-requests,
+ (alerts,email, +AdminServers                                (docs, incidents, operations
+  legal,payments +AdminRollout                                +Revenue, plan-requests,
   +prices,security)                                           pre-registrations, GamePicker)
       \___________ each fetch("/api/admin/...", header X-Ansekai-Admin) ____________/
 ```
@@ -39,9 +39,9 @@ Change something:
 button -> POST /api/admin/<x> (JSON) -> server answers new state/list
        -> component replaces its copy  (or bumps `version` to reload)
 ```
-Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`.
+Polling: `Network`/`AdminRollout` every 3 s, `Observe` 5 s, `useDatabases` (which databases every server reaches) 15 s, `AdminMetrics` 60 s, each with an `active` flag or `AbortController`.
 
-Secrets: Telegram token, Discord webhook, payment keys go up only. The server answers without them.
+Secrets: Telegram token, Discord webhook, payment keys and the password of ScyllaDB go up only. The server answers without them. A join code comes down once, in the answer that made it.
 
 ## 4. State and where it lives
 

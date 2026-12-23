@@ -418,7 +418,7 @@ After the loop it erases handled bytes and resets the scan caches.
 Notice: `done` is only advanced after a request is started; pipelined requests behind a blocking one wait for the `serve` call after the answer.
 
 #### `frontend_secret`, `set_frontend_secret`
-A file-level string. `main.cpp` calls `set_frontend_secret(config.frontend_secret)` once before the server starts (not thread safe to change later). The secret is what Caddy (the reverse proxy in front), the panel and the docs site on this machine send in the `X-Ansekai-Frontend` header (install.sh creates it). Empty trusts no one.
+A file-level string. `main.cpp` calls `set_frontend_secret(config.frontend_secret)` once before the server starts (not thread safe to change later). The secret is what Caddy (the reverse proxy in front) and the panel on this machine send in the `X-Ansekai-Frontend` header (install.sh creates it). Empty trusts no one.
 
 #### `from_frontend`
 True only if the peer is local (`127.*`, `::1`, `::ffff:127.*`), the secret is set, and the header equals it with a constant-time compare (`CRYPTO_memcmp`, after checking equal length). Address alone is never enough, because a proxy on this machine passes its visitors' headers on.

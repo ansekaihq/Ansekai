@@ -126,7 +126,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 ## 6. Güvenlik sınırları
 
 - Core kimseyi doğrulamaz. Process ortamına ve `.env` dosyasına güvenir (ikisini de sunucuyu çalıştıran kişi yönetir).
-- `Config` sır taşır (`google_client_secret`, `smtp_password`, Paddle anahtarları, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`). Core bunları loglamaz; watchdog yalnızca aralığını ve sabit bir hata satırını yazar.
+- `Config` sır taşır (`google_client_secret`, `smtp_password`, Paddle anahtarları, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`, `scylla_password`). Core bunları loglamaz; watchdog yalnızca aralığını ve sabit bir hata satırını yazar.
 - `admin_second_step` (`ANSEKAI_ADMIN_SECOND_STEP`, varsayılan true, yalnız tam olarak `false` metni kapatır) admin tarafı açılmadan önce her adminin ikinci adım kurmasını ister; e2e testleri kapatır. `secret_key_path` (`ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`) veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyasını gösterir; core yalnız yolu tutar, dosyayı `site::secrets::configure` okur.
 - Core'un yaptığı kontroller: SMTP kipi ve Paddle ortamı değerleri beyaz listeyle sınırlı; `DATABASE_URL` dolu olmalı; zamanlayıcılar alt sınıra çekilir.
 - `Places`, bir adresin ve hepsinin birlikte bir portta kaç bağlantı açık tutabileceğini sınırlar; dosya tanımlayıcıları dosyalara ve veritabanına da kalır.

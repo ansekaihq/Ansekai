@@ -14,15 +14,18 @@ Burada kullanılan terimler. "Keyspace", Cassandra'da veritabanına (tablolar i�
 main.cpp
   scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")
      |-- no hosts in .env? return (feature off, enabled() = false)
-     |-- configured = true, make cluster + session objects
-     `-- detached thread: loop { connect() } every 5 s until it works
-              connect(): open session -> CREATE KEYSPACE -> USE -> apply_schema(cql/*.cql)
-              then ready = true, print "scylla ready"
+     |-- configured = true, remember the login of .env
+     `-- detached thread keep_connected(): connect(login()) every 5 s until it works
+              connect(): cluster + session with login and TLS -> CREATE KEYSPACE -> USE -> apply_schema(cql/*.cql)
+              then it becomes the current connection, ready = true, print "scylla ready"
+              sleeps until login_changed(), a new login makes a new connection
 
 usage / logs code
   scylla::query("INSERT ... ?", {values})   -> optional<Rows>
   scylla::connected()   -> ready && answering
   scylla::probe()       -> one tiny query, refreshes `answering`
+network.cpp (Network page)
+  scylla::login_changed(), scylla::problem()
 alerts.cpp: every check calls probe() and raises the "scylla" alert after 2 misses
 observe.cpp: reports enabled/connected in the admin JSON
 ```
@@ -50,6 +53,12 @@ Bir sonucun bütün satırları.
 #### `void start(const core::Config &config, const std::string &cql_folder)`
 İstemciyi başlatır (bkz. .cpp girişi). `main.cpp` içinden `ANSEKAI_SOURCE_DIR "/cql"` klasörüyle bir kez çağrılır. Bir şey döndürmez.
 
+#### `void login_changed()`
+Giriş artık başka olabilir: Ağ sayfasında yazılmış ya da main'den gelmiştir. Arka plandaki thread bakar ve değiştiyse yeniden bağlanır. Çağıranlar: `network/network.cpp` içindeki `store_join`, `node_rekey`, `refresh_key` ve `admin_scylla`.
+
+#### `std::string problem()`
+Küme hiçbir şey kabul etmezken en son ne söylediği, en fazla 200 harf. Bir bağlantı çalışırken boştur ya da son yazılan girişin kabul edilmediğini ve öncekinin hâlâ kullanıldığını söyler. Ağ sayfasında gösterilir.
+
 #### `bool enabled()`
 `.env` herhangi bir küme belirtiyorsa (hosts boş değilse) true. Küme kapalı olsa bile true kalır. Çağıranlar: `logs/logs.cpp` (Scylla mı yerel depolama mı seçilir), `site/alerts.cpp`, `site/observe.cpp`.
 
@@ -64,31 +73,45 @@ Bir ifadeyi LOCAL_QUORUM ile çalıştırır. Boş optional "cevap yok ya da hat
 
 ### `Ansekai/backend/src/scylla/scylla.cpp` — gerçekleştirme (implementation)
 
-Dosyada önce dosya düzeyinde sabitler, sonra özel yardımcılar ve durumun bulunduğu isimsiz bir namespace, en sonda da dört genel fonksiyon vardır.
+Dosyada önce dosya düzeyinde sabitler, sonra özel yardımcılar ve durumun bulunduğu isimsiz bir namespace, en sonda da genel fonksiyonlar vardır.
 
 #### Using bildirimleri `Rows`, `Value`
 Başlık dosyasındaki türlerin kısa adları.
 
-#### Sabitler `kConnectTimeoutMs`, `kRequestTimeoutMs`, `kWaitMicros`, `kRetryPeriod`
+#### Sabitler `kConnectTimeoutMs`, `kRequestTimeoutMs`, `kWaitMicros`, `kRetryPeriod`, `kRestAfterSilence`
 Aşağıdaki sabitler tablosuna bakın.
 
 #### İşaretçi takma adları `FuturePointer`, `StatementPointer`, `ResultPointer`, `IteratorPointer`
 Silici (deleter) olarak sürücünün serbest bırakma fonksiyonunu kullanan `std::unique_ptr` türleri. Erken dönüşler dahil her yolda her sürücü nesnesinin serbest bırakılmasını sağlarlar. `ResultPointer`'ın bir `const CassResult` tuttuğuna dikkat edin.
 
-#### Durum değişkenleri `cluster`, `session`, `configured`, `ready`, `answering`
-- `cluster` ve `session`: ham sürücü nesneleri, `start` içinde bir kez atanır. Hiç serbest bırakılmaz (bütün süreç boyunca yaşarlar).
+#### `struct Connection`
+Kümedeki tek bir giriş: kendi `CassCluster` ve `CassSession` nesneleri, yıkıcıda birlikte serbest bırakılır. İşaretçiyle paylaşılır: eskisinde hâlâ çalışan ifadeler onda biter.
+
+#### Durum değişkenleri `current`, `last_problem`, `login_problem`, `look_again`, `env_login`, `configured`, `ready`, `answering`, `away_until`
+- `mutex`; `current` (çalışan bağlantı), `last_problem` (kümenin neden hiçbir şey kabul etmediği), `login_problem` (öncekinin bağlantısı çalışırken şimdiki girişin neden kabul edilmediği) ve `look_again` (giriş değişmiş olabilir) değerlerini korur; `login_wakes` arka plandaki thread'i uyandırır.
+- `env_login`: `.env` içindeki kullanıcı ve şifre, `start` içinde bir kez atanır.
 - `configured`: atomic, `start` host bulduktan sonra true olur. `enabled()` buna dayanır.
-- `ready`: atomic, şema bittiğinde arka plan thread'i tarafından true yapılır. `query` ve `connected()` buna dayanır.
-- `answering`: atomic, true olarak başlar. `done()`, küme cevap vermediğinde bunu false, her başarıda true yapar. `connected()` buna dayanır.
+- `ready`: atomic, şema bittiğinde arka plan thread'i tarafından true yapılır. `connected()` buna dayanır.
+- `answering`: atomic, true olarak başlar. `went_away()` onu false, `done()` her başarıda true yapar. `connected()` buna dayanır.
+- `away_until`: atomic zaman, o ana kadar hiçbir ifade denenmez.
+
+#### `connection()` ve `login()`
+`connection()` geçerli bağlantıyı mutex altında verir. `login()` geçerli olan kullanıcı ve şifre çiftini verir: kullanıcısı varsa site ayarlarındakini, yoksa `env_login`.
+
+#### `went_away()`
+Küme sessiz kalıyor: `answering` false olur ve `kRestAfterSilence` boyunca kimse sormaz; böylece sunucunun thread'leri hep birlikte onu beklemez.
+
+#### `keep_problem(future)`
+Başarısız bir future'ın hatasının ilk 200 harfini ya da "it didn't answer in time" metnini `problem()` için saklar.
 
 #### `std::string error_of(CassFuture *future)`
-Özel. Başarısız bir future'ın hata mesajını `std::string` içine okur. Yalnızca `done` çağırır.
+Özel. Başarısız bir future'ın hata mesajını `std::string` içine okur. `done` ve `keep_problem` çağırır.
 
-#### `bool done(CassFuture *future, std::string_view what)`
-Özel ve merkezi. Future için en fazla `kWaitMicros` kadar bekler.
-- Zaman aşımı: stderr'e `scylla: <what> timed out` yazar, `answering = false` yapar, false döndürür.
-- Hata: `scylla: <what> failed: <message>` yazar. Yalnızca "no hosts available", "request timed out", "server unavailable", "server read timeout", "server write timeout" ve "server overloaded" kodları `answering = false` yapar. Başka her hata (örneğin bozuk bir ifade) kesinti sayılmaz, bu yüzden `answering` olduğu gibi kalır. False döndürür.
-- Başarı: `answering = true`, true döndürür.
+#### `bool done(CassFuture *future, std::string_view what, bool in_use = true)`
+Özel ve merkezi. Future için en fazla `kWaitMicros` kadar bekler. `in_use` false iken yeni bir girişle yapılan bir denemedir (`connect` ve `run`): kullanılan bağlantı hakkında bir şey söylemez, bu yüzden `answering` ve `away_until` olduğu gibi kalır.
+- Zaman aşımı: stderr'e `scylla: <what> timed out` yazar, `went_away()` çağırır, false döndürür.
+- Hata: `scylla: <what> failed: <message>` yazar. Yalnızca "no hosts available", "request timed out", "server unavailable", "server read timeout", "server write timeout" ve "server overloaded" kodları `went_away()` çağırır. Başka her hata (örneğin bozuk bir ifade) kesinti sayılmaz, bu yüzden `answering` olduğu gibi kalır. False döndürür.
+- Başarı: `answering = true`, dinlenme biter (`away_until`), true döndürür.
 Çağıranlar: `run`, `connect`, `query`. `what`, `run` ve `query` için CQL'in ilk 60 karakteridir; oturum açma için `connect` kelimesidir ve logda kullanılır.
 Sınır durumu: log satırları bir ifadenin başlangıcını gösterebilir, bu yüzden CQL metnine asla sır koymayın. Bağlanmış değerler kullanın.
 
@@ -102,23 +125,34 @@ Sınır durumu: log satırları bir ifadenin başlangıcını gösterebilir, bu 
 - geri kalan her şey: `cass_value_get_string` denenir; başarısız olursa boş optional. Yani text ve varchar çalışır; diğer türler (double, blob, list, map) boş ya da sürücüye bağlı çıktı verir. (belirsiz: blob veya koleksiyonların ne döndürdüğü; cql dosyalarında yalnızca metin benzeri türler kullanılıyor.)
 `query`, her sütun için bunu çağırır.
 
-#### `bool run(const std::string &cql)`
-Özel. Bağlanmış değer ve sonuç okuma olmadan, varsayılan consistency ile bir ifade çalıştırır. `cass_statement_new` (C string) kullanır. `done`'ın sonucunu döndürür. CREATE KEYSPACE, USE ve şema ifadeleri için kullanılır. Kullanıcı verisi için kullanılmaz.
+#### `bool run(CassSession *session, const std::string &cql)`
+Özel. Bağlanmış değer ve sonuç okuma olmadan, varsayılan consistency ile bir ifade çalıştırır. `cass_statement_new` (C string) kullanır. `done`'ın sonucunu döndürür; bir başarısızlık `keep_problem`'e gider. CREATE KEYSPACE, USE ve şema ifadeleri için kullanılır. Kullanıcı verisi için kullanılmaz.
 
-#### `bool apply_schema(const std::string &folder)`
+#### `bool apply_schema(CassSession *session, const std::string &folder)`
 Özel. Tabloları oluşturur.
 1. Klasördeki `.cql` uzantılı dosyaları error_code ile (istisna olmadan) listeler. Klasör açılamazsa (örneğin dosya tanımlayıcı kalmadıysa) `scylla schema: can't read ...` yazar ve false döndürür. Bu, başlatma denemesinin başarısız olmasına ve yeniden denenmesine yol açar, asla çökmeye değil.
 2. Yolları sıralar, böylece dosyalar ad sırasıyla çalışır (`001_`, `002_`, ...).
 3. Her dosya için: dosyayı açar (başarısızlık `can't open` yazar ve false döndürür, böylece tablolar sessizce eksik kalmaz), `--` ile başlayan her satırı (yorumları) atar, kalanı birleştirir, `;` üzerinden böler ve boş olmayan her parçayı `run` ile çalıştırır. Tek bir ifadenin başarısız olması her şeyi durdurur ve false döndürür.
 Yorum kuralı: yalnızca 0. sütundan başlayan, tamamı `--` ile başlayan satırlar silinir. Girintili bir yorum ya da bir yorumun veya string'in içindeki noktalı virgül bölmeyi bozar. Her ifade noktalı virgülle bitmeli ve `IF NOT EXISTS` içermelidir, böylece her sunucu her başlangıçta bütün dosyaları çalıştırabilir.
 
-#### `bool connect(const ansekai::core::Config &config, const std::string &folder)`
-Özel. Tek bir bağlantı denemesi. Oturumu açar (`cass_session_connect`), ardından `CREATE KEYSPACE IF NOT EXISTS <keyspace> WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': <n>}`, sonra `USE <keyspace>`, sonra `apply_schema` çalıştırır. Kısa devre yapan `&&` ilk başarısızlıkta durur. Keyspace adı doğrudan string'e yazılır, bu yüzden yalnızca güvenilir `.env`'den gelmelidir. `start` içindeki yeniden deneme thread'i çağırır.
-Sınır durumu: bağlantı başarılı olup şema başarısız olduysa, bir sonraki denemede aynı oturumda `cass_session_connect` yeniden çağrılır. (belirsiz: sürücünün zaten bağlı bir oturumda ikinci bağlantıya nasıl tepki verdiği; kod bunu korumaz.)
+#### `bool use_tls(CassCluster *cluster, const std::string &path)`
+Özel. `ANSEKAI_SCYLLA_CA` içindeki PEM dosyasını okur, ona güvenir ve `CASS_SSL_VERIFY_PEER_CERT` ile TLS'yi açar: kümenin sertifikası onunla imzalanmış olmalıdır, bu yüzden bu küme için yapılmış bir CA'dır. Okunamayan bir dosya `problem()`'in sorunu olur ve false döndürür.
+
+#### `std::shared_ptr<Connection> connect(const core::Config &config, const std::string &folder, const Login &login)`
+Özel. Tek bir girişle tek bir bağlantı denemesi. Yeni bir `Connection` oluşturur; contact point'leri, portu, bağlantı ve istek zaman aşımını; girişte kullanıcı varsa kimlik bilgilerini; `scylla_datacenter` ayarlıysa uzak veri merkezlerinden 0 host alan ve yerel consistency için uzak kullanımı olmayan (`cass_false`) DC-aware yük dengelemeyi; `scylla_ca` ayarlıysa TLS'yi ayarlar. Oturumu açar (`cass_session_connect`), ardından `CREATE KEYSPACE IF NOT EXISTS <keyspace> WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': <n>}`, sonra `USE <keyspace>`, sonra `apply_schema` çalıştırır. İlk başarısızlıkta null döndürür ve oluşturulan her şey serbest bırakılır. Keyspace adı doğrudan string'e yazılır, bu yüzden yalnızca güvenilir `.env`'den gelmelidir.
+
+#### `void keep_connected(const core::Config &config, const std::string &folder)`
+Özel, arka plandaki thread. Geçerli giriş kullanılan giriş olmadığı sürece `connect` çağırır, çalışana kadar her `kRetryPeriod`'da bir; sonra yeni bağlantı `current`'ın yerini alır, sorunlar temizlenir, `ready` ve `answering` true olur ve `scylla ready, keyspace <name>` yazdırılır. Bağlantı varken sürücü kümeyi kendisi yeniden bulur, bu yüzden thread `login_changed`'e kadar uyur. Yeni bir giriş çalışana kadar eski bağlantı kalır ve `login_problem` yenisinin neden kabul edilmediğini söyler; eski girişi yeniden yazmak onu temizler. Eski bağlantı mutex bırakıldıktan sonra kapatılır, çünkü bu son cevaplarını bekler.
 
 #### `void start(const core::Config &config, const std::string &cql_folder)`
-Genel. `scylla_hosts` boşsa döner ve hiçbir şey yapmaz. Aksi halde `configured`'ı ayarlar, sürücü log seviyesini ERROR yapar (geliştirme makinesindeki düşük replikasyon faktörü gibi uyarılar logu doldururdu), cluster ve session oluşturur ve contact point'leri, portu, bağlantı zaman aşımını ve istek zaman aşımını ayarlar. `scylla_datacenter` ayarlıysa, o veri merkezi için DC-aware yük dengeleme kullanır; uzak veri merkezlerinden 0 host alır ve yerel consistency için uzak kullanım yoktur (`cass_false`). Sonra ayrık (detached) bir thread başlatır (`config` ve klasörün kopyalarını alır); bu thread 5 saniyelik uykuyla `connect`'i döngüde çağırır, `ready = true` yapar ve `scylla ready, keyspace <name>` yazdırır.
-Yan etkiler: hiç join edilmeyen bir thread, ağ bağlantıları, Scylla'ya yazma (keyspace ve tablolar), stdout ve stderr satırları. `start`'ı iki kez çağırmak sızıntıya yol açar ve ikinci bir thread oluşturur (belirsiz: korunmuyor, main'den bir kez çağrılıyor).
+Genel. `scylla_hosts` boşsa döner ve hiçbir şey yapmaz. Aksi halde `configured`'ı ayarlar, sürücü log seviyesini ERROR yapar (geliştirme makinesindeki düşük replikasyon faktörü gibi uyarılar logu doldururdu), `.env` içindeki girişi `env_login`'de saklar ve `keep_connected`'ı ayrık (detached) bir thread'de başlatır (`config` ve klasörün kopyalarını alır).
+Yan etkiler: hiç join edilmeyen bir thread, ağ bağlantıları, Scylla'ya yazma (keyspace ve tablolar), stdout ve stderr satırları. `start`'ı iki kez çağırmak ikinci bir thread oluşturur (belirsiz: korunmuyor, main'den bir kez çağrılıyor).
+
+#### `void login_changed()`
+Mutex altında `look_again`'i ayarlar ve `keep_connected`'ı uyandırır.
+
+#### `std::string problem()`
+Varsa `login_problem`: eski bir girişle çalışan bir bağlantı sonraki başlangıçta biter, adminin bunu önceden bilmesi gerekir. Yoksa küme `ready` değilken ya da cevap vermezken `last_problem`, aksi halde boş.
 
 #### `bool enabled()`
 `configured` döndürür.
@@ -127,18 +161,18 @@ Yan etkiler: hiç join edilmeyen bir thread, ağ bağlantıları, Scylla'ya yazm
 `ready && answering` döndürür.
 
 #### `bool probe()`
-`query` üzerinden `SELECT now() FROM system.local` çalıştırır ve cevap gelip gelmediğini döndürür. `query` `done` üzerinden geçtiği için bu, `answering`'i günceller. Scylla etkinken `site/alerts.cpp` içindeki uyarı kontrolü tarafından çağrılır. `ready` olmadan önce ağa dokunmadan false döndürür.
+`query` üzerinden `SELECT now() FROM system.local` çalıştırır ve cevap gelip gelmediğini döndürür. `query` `done` üzerinden geçtiği için bu, `answering`'i günceller. Önce bir sessizlikten sonraki dinlenmeyi bitirir (`away_until`): kümenin geri geldiğini bulan odur. Scylla etkinken `site/alerts.cpp` içindeki uyarı kontrolü ve `network/network.cpp` içindeki `databases_here` tarafından çağrılır. Bağlantı yokken ağa dokunmadan false döndürür.
 
 #### `std::optional<Rows> query(std::string_view cql, const std::vector<Value> &values)`
 Genel. Adımlar:
-1. `ready` değilse boş döndür.
+1. `away_until`'den önceyse ya da bağlantı yoksa boş döndür. Aksi halde geçerli bağlantıyı al ve sonuna kadar tut.
 2. `cass_statement_new_n` ile (işaretçi ve boyut, yani sıfır sonlandırıcı gerekmez) ve `?` sayısı `values.size()`'a eşit olacak şekilde bir ifade oluştur.
 3. Consistency'yi LOCAL_QUORUM yap (yerel veri merkezindeki kopyaların çoğunluğu).
 4. Her değeri variant türüne göre bağla: string (`bind_string_n`), int64, bool, Uuid. Uuid için metin `cass_uuid_from_string` ile ayrıştırılır; ayrıştırma başarısız olursa hemen boş döner (sorgu gönderilmez ve `answering`'e dokunulmaz).
-5. Çalıştır ve `done` üzerinden bekle. Başarısızlık boş döndürür.
+5. Çalıştır ve `done` üzerinden bekle. Başarısızlık `keep_problem`'e gider ve boş döndürür.
 6. Sonucu bir iteratörle oku; her satır için her sütunda `text_of` çağır ve metinleri topla.
 7. Satırları döndür. Sonuç satırı olmayan bir ifade (INSERT) boş bir `Rows` döndürür; bu hâlâ bir değerdir, bu yüzden başarı testi `has_value()`'dur.
-Çağıran thread'i en fazla 6 saniye bloklar. Çağıranlar: `usage/accounts.cpp` (hesap kullanımı insert/select, aylık hesaplama ve kullanım insert'leri), `usage/usage.cpp` (aylık okumalar), `logs/logs.cpp` (oyun logu insert ve select) ve `probe`.
+Çağıran thread'i en fazla 6 saniye bloklar. Çağıranlar: `usage/accounts.cpp` (hesap kullanımı insert/select, aylık hesaplama ve kullanım insert'leri), `usage/usage.cpp` (aylık okumalar), `usage/shared.cpp` (imzalı satırlar), `logs/logs.cpp` (oyun logu insert ve select) ve `probe`.
 Sınır durumları: `?` sayısı değerlerle eşleşmelidir, yoksa sürücü hata bildirir (loglanır, boş döner). Çağıran, zaman aşımını bozuk ifadeden ayıramaz; ikisi de boştur. `string_view`, bağlama anında sürücü tarafından kopyalanır, bu yüzden yalnızca çağrı süresince yaşaması yeterlidir.
 
 ## Ayarlar, sabitler ve sınırlar
@@ -149,6 +183,7 @@ Sınır durumları: `?` sayısı değerlerle eşleşmelidir, yoksa sürücü hat
 | `kRequestTimeoutMs` | 5000 | Sürücü istek zaman aşımı. |
 | `kWaitMicros` | 6,000,000 (6 s) | `done`'ın ne kadar bekleyeceği; istek zaman aşımından biraz yüksektir, böylece sürücü önce cevap verir. |
 | `kRetryPeriod` | 5 s | Başarısız bağlantı denemeleri arasındaki bekleme. |
+| `kRestAfterSilence` | 2 s | Sessiz kalmış bir kümeye ne kadar süre kimsenin sormadığı. |
 | Consistency | LOCAL_QUORUM | Her `query` için. |
 | Sürücü log seviyesi | ERROR | `start` içinde ayarlanır. |
 | `ANSEKAI_SCYLLA_HOSTS` | "" | Contact point'lerin virgüllü listesi. Boş olması özelliği kapatır. Config alanı `scylla_hosts`. |
@@ -156,7 +191,9 @@ Sınır durumları: `?` sayısı değerlerle eşleşmelidir, yoksa sürücü hat
 | `ANSEKAI_SCYLLA_KEYSPACE` | `ansekai` | Config alanı `scylla_keyspace`. |
 | `ANSEKAI_SCYLLA_REPLICATION` | 1 | Veri merkezi başına kopya sayısı; gerçek bir kümede 3 kullanın. |
 | `ANSEKAI_SCYLLA_DATACENTER` | "" | Yerel veri merkezi. Boşsa sürücü seçer. |
-| Şema klasörü | `ANSEKAI_SOURCE_DIR "/cql"` | Yazıldığı sırada `001_usage.cql`, `002_logs.cql`, `003_compute.cql` dosyaları. |
+| `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` | "" | Kümenin girişi. Ağ sayfasındaki ondan önce geçerlidir. Config alanları `scylla_user`, `scylla_password`. |
+| `ANSEKAI_SCYLLA_CA` | "" | Kümenin sertifikasını imzalayan sertifikanın PEM dosyası, TLS'yi açar. Bu küme için yapılmış bir CA kullanın. Config alanı `scylla_ca`. |
+| Şema klasörü | `ANSEKAI_SOURCE_DIR "/cql"` | Yazıldığı sırada `001_usage.cql`, `002_logs.cql`, `003_compute.cql`, `004_signed.cql` dosyaları. |
 
 ## Dikkat edilecek noktalar
 
@@ -168,12 +205,13 @@ Sınır durumları: `?` sayısı değerlerle eşleşmelidir, yoksa sürücü hat
 - Şema dosyaları: her ifade `;` ile biter ve `IF NOT EXISTS` kullanır; yorum satırları satır başında `--` ile başlamalıdır; string'lerin içinde `;` olmaz. Bir dosya yazıldıktan sonra her başlangıçta çalışır, bu yüzden yeni tabloları yeni numaralı bir dosyaya ekleyin (migration'lardaki yalnızca ekleme, append-only, fikrinin aynısı).
 - Keyspace adı ve replikasyon sayısı CQL'e yapıştırılır. Yalnızca güvenilir `.env`'den gelmelidirler.
 - Bağlanan değerler yalnızca dört türü destekler. Yeni bir tür, hem `Value` variant'ında hem de `query` içindeki bağlama zincirinde değişiklik gerektirir.
-- `start`'ın durdurma fonksiyonu yoktur. Session ve cluster hiç serbest bırakılmaz.
+- `start`'ın durdurma fonksiyonu yoktur. Bir bağlantı, yeni bir giriş yerini aldığında ve üzerindeki son ifade bittiğinde serbest bırakılır; geçerli olan hiç bırakılmaz.
+- Girişin keyspace'i ve tablolarını oluşturma hakkı olmalıdır, `connect` şemayı onunla çalıştırır.
 
 ## Nasıl değiştirilir
 
-1. Tablo eklemek: `Ansekai/backend/cql/` içinde bir sonraki numaralı dosyayı oluşturun (örneğin `004_x.cql`) ve içine `CREATE TABLE IF NOT EXISTS ...;` yazın. Eski dosyaları düzenlemeyin. Bir sonraki başlangıçta `apply_schema` tarafından uygulanır.
+1. Tablo eklemek: `Ansekai/backend/cql/` içinde bir sonraki numaralı dosyayı oluşturun (örneğin `005_x.cql`) ve içine `CREATE TABLE IF NOT EXISTS ...;` yazın. Eski dosyaları düzenlemeyin. Bir sonraki başlangıçta `apply_schema` tarafından uygulanır.
 2. Kullanmak: ağ thread'i olmayan bir yerden `ansekai::scylla::query("... ?", {value, ...})` çağırın, `.has_value()` kontrol edin ve `Row` sütunlarını metin olarak `std::stoll` veya benzeriyle okuyun.
 3. Bağlanan değer türü eklemek (örneğin double): `scylla.hpp` içinde `Value`'ya ekleyin, `scylla.cpp` içindeki `query`'ye `std::get_if` ile bir `else if` ve doğru `cass_statement_bind_*` çağrısını ekleyin.
 4. Yeni bir sütun türünü okumak: `scylla.cpp` içindeki `text_of`'a bir `case` ekleyin.
-5. Ayar eklemek: alanı `core/config.hpp` içine ekleyin, `core/config.cpp` içinde `env_or` ile okuyun ve `start` veya `connect` içinde kullanın.
+5. Ayar eklemek: alanı `core/config.hpp` içine ekleyin, `core/config.cpp` içinde `env_or` ile okuyun ve `connect` içinde kullanın.

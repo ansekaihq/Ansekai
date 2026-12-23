@@ -59,6 +59,10 @@ Partition key `(game, source, day)`, clustering `at` (a timeuuid, newest first).
 #### `monthly_compute`
 Key `((account, month), node)`. Columns `ticks`, `loop_cpu_micros`, `plugin_cpu_micros`, `plugin_byte_seconds`, `updated_at`. The CPU time and memory-over-time of loops and plugins in a month on one server. It is a separate table because a column added to `monthly_usage` could not say `IF NOT EXISTS`.
 
+### `backend/cql/004_signed.cql` — what a server says about an account, signed (Scylla)
+
+`signed_usage` (`account` uuid, `kind`, `node`, `body`, `signature`, partition by account and kind, one row per node): the use of an account on one server. `kind` is a month like `2026-12`, or `saves` for what it keeps there. `body` is JSON with the numbers and the time `at`, `signature` is made with the member key of the server over the network, the account, the kind, the server and the body. The bill and the limits read these rows (`usage/shared.cpp`); the tables of 001 and 003 stay for members from before them.
+
 ### `backend/migrations/001_accounts.sql` — panel accounts
 Creates `users` (id, email unique, display_name, password_hash nullable so Google-only users work), `identities` (outside-provider accounts: provider + provider id to user, one user can have many), `sessions` (only `token_hash` is stored, so a leaked table cannot sign anyone in; indexes on user and on `expires_at`).
 
@@ -129,7 +133,7 @@ Adds `plugins.own_settings`. A plugin can keep its own settings in `game_modules
 Creates `site_settings` (always one row, `id BOOLEAN` pinned to true): `setup_done`, `language` (en/tr), `public`, `landing`, `sign_in`, `sign_up`, `admin_path` (hidden admin URL; a guess gets 404), `content` JSONB. Inserts the row. Makes `users.email` nullable, adds `username` (unique), `is_admin`, and a check that email or username exists.
 
 ### `024_network.sql` — main/node network
-Adds to `site_settings`: `role` (`main`/`node`), `network_id`, `network_secret` (admits new members), `node_name`. Creates `network_members` (name, role, joined_at, last_seen), which a restart tries before the seeds of `.env`.
+Adds to `site_settings`: `role` (`main`/`node`), `network_id`, `network_secret` (every member holds it, releases are asked with it; new members join with a code since `173`), `node_name`. Creates `network_members` (name, role, joined_at, last_seen), the servers this one knows.
 
 ### `025_gossip.sql`
 Adds `site_settings.gossip_key` (signs every gossip UDP packet), `network_members.gossip_port` (0 until told), `network_members.status` (`alive`, `suspect`, `dead`).

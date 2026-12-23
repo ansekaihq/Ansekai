@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 172 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
+# backend-migrations — bölüm 2: 128 ile 174 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 172 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 174 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -227,6 +227,16 @@ Yeni tablo `overage_floors` (`user_id`, `YYYY-MM` biçiminde `month`, `cents` >=
 
 Docs. `plans-and-billing`: "When a card is refused" bölümü; bir tahsilatın kaç kez denendiği, ikinci retten sonra plan üstü kullanımın durduğu, açık tutarın ve **Try again** düğmesinin nerede olduğu, banka üzerinden geri alınan bir ödemenin onu banka geri verene kadar durdurduğu ve daha düşük bir limitin yalnızca kendisinden sonrasını tuttuğu.
 
+### `173_join_codes.sql` — katılım kodları, unutulan anahtarlar, ScyllaDB girişi
+
+Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`, `expires_at`, `used_at`, `used_by`): adminin yeni sunucular için yaptığı kodlar, yalnızca sırlarının SHA-256'sı. `name` boşsa onu herhangi bir sunucu kullanabilir. Yeni tablo `network_forgotten` (birincil anahtar `member_key`, `name`, `forgotten_at`): adminin unuttuğu üyelerin anahtarları; ad serbest olsa da onlardan birini taşıyan bir sertifika artık geçmez; onunla imzalanmış aylar faturada kalır.
+
+`network_removed.member_key` (metin, varsayılan boş): çıkarılmış bir üyenin kullanımını neyle imzaladığı, ayları faturada kalır. `network_members.signs_keys` (boolean, false): anahtarları isteyen sorusunu bir kez imzalamış bir üye hep imzalamak zorundadır. `site_settings.scylla_user` ve `scylla_password` (metin, boş): Ağ sayfasındaki ScyllaDB girişi, şifre `site::secrets::seal` ile kilitlidir.
+
+### `174_join_docs.sql` — ağın docs sayfaları
+
+`cluster`: bir sunucunun kodla nasıl katıldığı, yalnızca main'in kabul ettiği ve anahtarının kodla geldiği, bir ada ne olduğu, ScyllaDB girişi ve TLS, imzalı satırlar, Ağ sayfasının hangi veritabanlarını gösterdiği, tek bir üye için olan ve bir kez geçerli çağrılar, biçim 3. `configuration`: `ANSEKAI_NETWORK_KEY` bir katılım kodu alır, `ANSEKAI_NETWORK_SEEDS` yoktur, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` ve `ANSEKAI_SCYLLA_CA`. `installing`: bir oyun node'u kodla katılır.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -251,7 +261,7 @@ Docs. `plans-and-billing`: "When a card is refused" bölümü; bir tahsilatın k
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `173_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `175_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).

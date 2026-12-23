@@ -37,7 +37,7 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 
 | Dosya ya da grup | Ne tutar | Nerede |
 | --- | --- | --- |
-| `backend/cql/001_usage.cql` ile `003_compute.cql` | Scylla tabloları: node başına kullanım, oyun logları, compute kullanımı | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
+| `backend/cql/001_usage.cql` ile `004_signed.cql` | Scylla tabloları: node başına kullanım, oyun logları, compute kullanımı, imzalı kullanım | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
 | `001` ile `014` | Hesaplar, oyunlar, oyun modülleri, taşıma ayarları, token'lar, Player Data, Realtime Database, depolama sayaçları | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
 | `015` ile `022` | Plugin'ler, loop'lar, özel bağlantı, Files (Storage), plugin ayarları | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
 | `023` ile `036` | Site ayarları, main/node ağı, gossip, bölgeler, ticket'lar, sertifikalar, silinen oyunlar, misafirler | [bölüm 1, Dosyalar](part-1.md#dosyalar) |
@@ -53,13 +53,14 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `167` ile `170` | Temizlenmiş oyunlardan kalanlar, docs'taki limitler, bağlantıların ömrü ve bir oyunun sunucudaki zamanı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `171` | Bir oda şablonunda senkronlanan prefab'ların şekli ve hızı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `172` | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `173`, `174` | Katılım kodları, unutulan anahtarlar, ScyllaDB girişi, ağın docs sayfaları | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |
 | Tarifler | Yeni tablo, docs değişikliği, Scylla tablosu, CHECK genişletme | [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir) |
 | Bütün modülün tasarımı | Akışlar, kilitler, hata, testler | [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md) |
 
-Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 172". `backend/migrations` klasöründe 001 ile 172 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
+Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 174". `backend/migrations` klasöründe 001 ile 174 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
 
 ## Temel kavramlar
 

@@ -32,8 +32,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
   const [language, setLanguage] = useState<Language>("en");
   const [role, setRole] = useState<Role>("main");
   const [token, setToken] = useState("");
-  const [networkKey, setNetworkKey] = useState("");
-  const [seed, setSeed] = useState("");
+  const [joinCode, setJoinCode] = useState("");
   const [name, setName] = useState("");
   const [region, setRegion] = useState("");
   const [members, setMembers] = useState<{ name: string; role: string }[]>([]);
@@ -179,7 +178,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
       const response = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token.trim(), role: "node", key: networkKey.trim(), seed, name, language, region }),
+        body: JSON.stringify({ token: token.trim(), role: "node", code: joinCode.trim(), name, language, region }),
       });
       const body = (await response.json().catch(() => null)) as { members?: { name: string; role: string }[]; error?: string } | null;
 
@@ -310,24 +309,19 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
               <p className={styles.text}>{words.joinText}</p>
 
               <label className={login.field}>
-                <span>{words.networkKey}</span>
+                <span>{words.joinCode}</span>
                 <input
                   className={styles.mono}
                   type="text"
-                  name="key"
+                  name="code"
                   autoComplete="off"
                   spellCheck={false}
                   autoFocus
                   required
-                  placeholder="ansekai-net:…"
-                  value={networkKey}
-                  onChange={(event) => setNetworkKey(event.target.value)}
+                  placeholder="ansekai-join:…"
+                  value={joinCode}
+                  onChange={(event) => setJoinCode(event.target.value)}
                 />
-              </label>
-
-              <label className={login.field}>
-                <span>{words.seed}</span>
-                <input type="text" name="seed" autoComplete="off" spellCheck={false} required placeholder="example.com" title={words.seedHint} value={seed} onChange={(event) => setSeed(event.target.value)} />
               </label>
 
               <label className={login.field}>

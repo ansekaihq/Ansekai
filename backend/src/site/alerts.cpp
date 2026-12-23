@@ -50,6 +50,8 @@ constexpr double kDiskBroken = 0.95; // The health of the server fails above thi
 constexpr uint64_t kFailedRequests = 10;  // 5xx in half a minute that make a problem, when they are 5 % of the requests or more
 constexpr uint64_t kSlowRequests = 15;    // Requests over a second in half a minute
 constexpr long kSendSeconds = 10;
+constexpr long kProblemsOfMember = 20;       // Open problems of one node,
+constexpr std::size_t kNoticesOfMember = 20; // and its notices and its new problems in an hour, each
 
 namespace
 {
@@ -243,6 +245,12 @@ namespace
                                        : ansekai::rooms::network::call(home, "/api/network/alert",
                                                                        {{"action", event.action}, {"key", event.key}, {"title", event.title}, {"detail", event.detail}},
                                                                        std::chrono::seconds(5));
+
+            // The main has enough of this server for now, it keeps nothing back for that
+            if (!answer && answer.error().status == 429)
+            {
+                continue;
+            }
 
             if (!answer)
             {
@@ -582,6 +590,46 @@ namespace
         return {.body = json{{"sent", send("Test", "Alerts of Ansekai reach you here", "This is a test from the admin side")}}.dump()};
     }
 
+    // Alerts of one member, one that goes wrong doesn't bury the ones of the others: so many open problems, and so many notices in an hour
+    bool may_alert(const std::string &member, const std::string &action, const std::string &key)
+    {
+        static std::map<std::string, std::deque<Clock::time_point>> told_by;
+
+        std::scoped_lock lock(mutex);
+
+        if (action != "tell" && action != "raise")
+        {
+            return true;
+        }
+
+        if (action == "raise" && active.contains(key))
+        {
+            return true;
+        }
+
+        if (action == "raise" && std::ranges::count_if(active, [&](const auto &problem) { return problem.first.starts_with(member + " "); }) >= kProblemsOfMember)
+        {
+            return false;
+        }
+
+        // A problem that comes and goes is a message each time, so new ones are counted like notices
+        auto &told = told_by[member + " " + action];
+
+        while (!told.empty() && Clock::now() - told.front() > std::chrono::hours(1))
+        {
+            told.pop_front();
+        }
+
+        if (told.size() >= kNoticesOfMember)
+        {
+            return false;
+        }
+
+        told.push_back(Clock::now());
+
+        return true;
+    }
+
     // A node tells the main of a problem of its own
     Response from_member(const Request &request)
     {
@@ -601,7 +649,13 @@ namespace
             return error_response(400, "invalid_request");
         }
 
-        take({action, *member + " " + text("key"), text("title").substr(0, 300), text("detail").substr(0, 1000)});
+        if (!may_alert(*member, action, *member + " " + text("key")))
+        {
+            return error_response(429, "too_many_alerts");
+        }
+
+        // The admin reads who says it: the message comes from the main, the words are of the member
+        take({action, *member + " " + text("key"), *member + " says: " + text("title").substr(0, 300), text("detail").substr(0, 1000)});
 
         return {.body = "{}"};
     }

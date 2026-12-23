@@ -49,6 +49,8 @@ namespace ansekai::site
         std::string alerts = "{}";            // JSON: email, telegramToken, telegramChat, discordWebhook
         std::string trials = "{}";            // JSON: a paid plan and whether its free trial is on, a plan that isn't named has it on
         std::string prices = "{}";            // JSON: the prices of Paddle each environment sells as the admin picked them, empty keeps those of the env file
+        std::string scylla_user = "";           // The login of ScyllaDB from the admin side, a node has it from the main
+        std::string scylla_password = "";
     };
 
     // Read the settings from the database, it runs at start and after every change

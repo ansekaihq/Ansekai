@@ -154,6 +154,7 @@ Hesap sayfası rotaları.
 - `certificate`: main tarafından imzalanmış JSON.
 - `member_secret`: yalnızca node'da; main'e kim olduğunu kanıtlar. Kilitlidir (`enc1:`).
 - `member_private`, `member_public`: bu sunucunun gossip'i ve üye çağrılarını imzaladığı anahtar; açık (public) kısım sertifikasındadır. `member_private` kilitlidir (`enc1:`); yukarıdaki satırları `site::load`, `secrets::open` ile açar.
+- `scylla_user`, `scylla_password` (""): Ağ sayfasında yazılan ScyllaDB girişi, bir node onu main'den alır. `.env` içindekinden önce geçerlidir. `scylla_password` kilitlidir (`enc1:`).
 - `unlimited` (false): herkesin sınırsız planı var, kimse ödemez.
 - `pre_registration` (false): bir kayıt admin'i bekler.
 - `peer_transport` ("tcp"): üyelerin birbirini nasıl çağırdığı: http, tcp ya da quic.
@@ -365,7 +366,7 @@ Kaydeder: `GET /api/account/telegram`, `POST /api/account/telegram/link`, `POST 
 
 ### `src/site/alerts.cpp` — sunucuların sorunları admin'lere
 
-Sabitler: `kSendEvery = 5 s` (döngü adımı), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` saniye olarak, `kDiskBroken = 0.95` (sağlık başarısız olur), `kFailedRequests = 10` (yarım dakikada 5xx), `kSlowRequests = 15`, `kSendSeconds = 10`.
+Sabitler: `kSendEvery = 5 s` (döngü adımı), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` saniye olarak, `kDiskBroken = 0.95` (sağlık başarısız olur), `kFailedRequests = 10` (yarım dakikada 5xx), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (bir node'un açık sorunları), `kNoticesOfMember = 20` (bir saatteki bildirimleri ve yeni sorunları, her biri ayrı).
 
 Durum (hepsi tek bir `mutex` arkasında): `events` (kuyruk, en fazla 1000), `raised` (key'den title'a, bu sunucunun şu an süren key'leri, böylece aynı sorun bir kez gider), `active` (main'de: ağın her sorunu, `told_at`, `told`, `over` ile), `telegram_api`, `check_every` (varsayılan 30 sn), `folders`, `marker`, `os_updates`. `run` içindeki `wait_mutex` ayrıdır.
 
@@ -397,7 +398,7 @@ Main'de: `tell` hemen "Notice" durumuyla gider. `raise`, `active` içinde kayıt
 1000 tane beklemiyorsa `events` içine ekler (bekliyorsa olay sessizce atılır).
 
 #### `deliver()`
-Kuyruğu kilit altında değiştirerek (swap) alır. Main'de her olay `take`'e gider. Bir node'da main'in adını bulur (`network_members` içinde role `main`) ve `rooms::network::call` ile (5 sn) `/api/network/alert` adresine POST eder. Başarısızlıkta gönderilmemiş kalanı kuyruğun başına geri koyar ve döner; böylece sıra korunur ve bir sonraki turda yeniden dener. Main satırı yoksa başarısızlık sayılır.
+Kuyruğu kilit altında değiştirerek (swap) alır. Main'de her olay `take`'e gider. Bir node'da main'in adını bulur (`network_members` içinde role `main`) ve `rooms::network::call` ile (5 sn) `/api/network/alert` adresine POST eder. Başarısızlıkta gönderilmemiş kalanı kuyruğun başına geri koyar ve döner; böylece sıra korunur ve bir sonraki turda yeniden dener. Main satırı yoksa başarısızlık sayılır. 429 cevabı, main'in şimdilik bu sunucudan yeterince aldığı anlamına gelir: o olay bırakılır ve sıradaki gönderilir.
 
 #### `remind()`
 Yalnızca main'de. `active` içinde gezer: told olmuş bir `over` sorun "Resolved" verir ve silinir (hiç söylenmemiş olan sessizce silinir); henüz söylenmemiş ya da 30 dk önce söylenmiş bir sorun "Problem" ya da "Still a problem" verir. Mesajlar kilit altında toplanır ve kilit bırakıldıktan sonra gönderilir (göndermek bloklar).
@@ -429,8 +430,11 @@ Regex kontrolü: discord.com, discordapp.com, ptb. ya da canary. discord.com üz
 #### `admin_test(request)`
 `POST /api/admin/alerts/test`, tüm kanallara "Test" gönderir, `{sent: {...}}` döndürür.
 
+#### `may_alert(member, action, key)`
+Bu node bir şey daha bildirebilir mi. `raise`, zaten açık olan bir sorun için geçer. Yeni bir sorun için node'un `kProblemsOfMember`'dan az açık sorunu ve son bir saatte `kNoticesOfMember`'dan az yeni sorunu olmalıdır, çünkü gelip giden bir sorun her seferinde bir mesajdır. `tell` için son bir saatte `kNoticesOfMember`'dan az bildirim gerekir, ayrı sayılır; `clear` her zaman geçer. Böylece bozulan tek bir node diğerlerinin uyarılarını gömmez.
+
 #### `from_member(request)`
-`POST /api/network/alert`, node'lar için. `rooms::network::caller(request)` bir üyeyi tanımlamalıdır (imzalı çağrı) ve bu sunucu bir node olmamalıdır; aksi halde 404. `action` `raise|clear|tell` olmalıdır (400). `take` fonksiyonunu `"<member> <key>"` key'i ile çağırır (böylece farklı node'lardaki eşit key'ler ayrı kalır), title 300 karaktere ve detail 1000 karaktere kesilir.
+`POST /api/network/alert`, node'lar için. `rooms::network::caller(request)` bir üyeyi tanımlamalıdır (imzalı çağrı) ve bu sunucu bir node olmamalıdır; aksi halde 404. `action` `raise|clear|tell` olmalıdır (400). `take` fonksiyonunu `"<member> <key>"` key'i ile çağırır (böylece farklı node'lardaki eşit key'ler ayrı kalır), title 300 karaktere ve detail 1000 karaktere kesilir. Title `<member> says: ` ile başlar; admin sözlerin hangi sunucudan olduğunu okur. `may_alert` hayır derse 429 `too_many_alerts`.
 
 #### `configure(config)` (herkese açık)
 `config.storage_path` (varsayılan `"storage"`) ve `config.cache_path` (varsayılan `"cache"`) değerlerini `weakly_canonical` ile toplar, tekrarları eler ve `folders` içine koyar. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`. Env `ANSEKAI_TELEGRAM_API` Telegram adresini geçersiz kılar; env `ANSEKAI_ALERTS_EVERY` (saniye, en az 1) `check_every` değerini ayarlar (testler için). İş parçacığı güvenli değildir; iş parçacıkları başlamadan önce çağrılmalıdır.
@@ -453,7 +457,7 @@ Beş rotayı kaydeder.
 
 `site_settings` sırları, main'in node'ları için tuttuğu sırlar ve adminlerin doğrulayıcı sırları veritabanında yalnızca kilitli tutulur: AES-256-GCM ile, bu sunucudaki bir dosyada duran anahtarla. Tek başına veritabanı kopyası bir şey söylemez. Her şey `ansekai::site::secrets` isim alanındadır.
 
-Kilitli değerler: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` (`kColumns` sütunları), `alerts` JSON'unun içindeki `telegramToken` ile `discordWebhook`, `network_members` içindeki `secret` (main'de, node başına bir tane) ve `users` içindeki `totp_secret` ile `totp_pending`. Kilitli değer `enc1:` ve ardından `auth::encrypt_text`'in yaptığı hex metindir (nonce başta gelir). Kilitten önceki düz değer olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir.
+Kilitli değerler: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` (`kColumns` sütunları), `alerts` JSON'unun içindeki `telegramToken` ile `discordWebhook`, `network_members` içindeki `secret` (main'de, node başına bir tane) ve `users` içindeki `totp_secret` ile `totp_pending`. Kilitli değer `enc1:` ve ardından `auth::encrypt_text`'in yaptığı hex metindir (nonce başta gelir). Kilitten önceki düz değer olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir.
 
 #### `configure(key_path)`
 Anahtar dosyasını okur: 64 hex harf. Dosya yoksa ve yol boş değilse bir tane yapar (32 rastgele bayt hex olarak, `O_CREAT | O_EXCL`, mod 0640), böylece kilitten önceki bir sunucunun ilk başlangıcı sorunsuz çalışır; yazma başarısız olursa dosya yeniden silinir. Hâlâ geçerli anahtar yoksa (yanlış uzunluk, dosyaya izin vermeyen klasör) `no secret key in <path>: ...` loglar ve sunucu sırlarını düz metin tutar. Anahtar bellekte bir mutex altında durur. `main.cpp` bunu `config.secret_key_path` ile çağırır (env `ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`).
@@ -470,7 +474,7 @@ Boş değer, zaten `enc1:` ile başlayan değer veya hiç anahtar yoksa: değer 
 #### `seal_stored(database)`
 Önce kilitli her sütunu dener: dosyadaki anahtarın açamadığı biri hata fırlatır (`"<column> of site_settings is locked with another key ..."`), böylece başlangıç başarısız olur. Bu olmasa açılamayan bir `ticket_private` veya `member_private` boş okunur ve `network::start` üstüne yeni bir çift yapar, eski anahtar kalıcı olarak kaybolurdu. Aynısı node'ların ve adminlerin sırları için de geçerlidir: kilitli bir `network_members.secret` ve kilitli bir `users.totp_secret` dener, anahtar açamazsa hata fırlatır (`"the secrets of the nodes or the admins are locked with another key ..."`); çünkü bunları açamayan bir sunucu kendi node'larını ve kendi adminini reddederdi. Sonra anahtar yoksa durur. Anahtar varsa hâlâ düz ve boş olmayan `network_secret`, `gossip_key`, `ticket_private`, `member_secret` ve `member_private` değerlerini (`seal_column`), `enc1:` ile başlamayan boş olmayan her `network_members.secret` değerini, NULL olmayan ve `enc1:` ile başlamayan her `users.totp_secret` ve `users.totp_pending` değerini kilitler, kilitleme `alerts` içeriğini değiştirdiyse onu geri yazar. `main.cpp` bunu `configure`'dan hemen sonra, `site::load`'dan önce çağırır.
 
-Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, gossip anahtarı, bilet anahtarı, üye anahtarı ve üye sırrının her yazımı `seal` kullanır, `join` içinde node sırrının `network_members`'a INSERT'ü de; katılımdaki isim kontrolü ve `/api/network/key` işleyicisi bu sırrı `proof_of`'tan önce `open` ile açar), `auth/second_factor.cpp` (`admin_start` `totp_pending`'i `seal` ile yazar, `check` sırrı `right_step`'ten önce açar; onaylama `totp_pending`'i SQL içinde `totp_secret`'a kopyalar, böylece kilitli kalır).
+Kim neyi çağırır: `main.cpp` (`configure`, `seal_stored`), `site::load` (`open`, `open_alerts`), `alerts.cpp` (`admin_set` `seal_alerts` ile yazar), `notify.cpp` (bot token'ını `open_alerts` ile okur), `network.cpp` (ağ sırrı, gossip anahtarı, bilet anahtarı, üye anahtarı, üye sırrı ve ScyllaDB şifresinin her yazımı `seal` kullanır, `join` içinde node sırrının `network_members`'a INSERT'ü de; `/api/network/key` işleyicisi bu sırrı `proof_of`'tan önce `open` ile açar), `auth/second_factor.cpp` (`admin_start` `totp_pending`'i `seal` ile yazar, `check` sırrı `right_step`'ten önce açar; onaylama `totp_pending`'i SQL içinde `totp_secret`'a kopyalar, böylece kilitli kalır).
 
 Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir. Başka sunucuya kopyalanan veritabanı orada aynı anahtar dosyasını ister, yoksa sırlar boş metin olarak açılır. Dosyayı `deploy/install.sh` yapar (deploy rehberine bak).
 
@@ -489,6 +493,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 | alerts `kSlowRequests` | 15 | Pencere başına bir saniyeyi aşan istekler |
 | alerts kuyruk boyutu | 1000 | Fazlası atılır |
 | bir node'dan alerts title/detail | 300 / 1000 karakter | `from_member` içinde kesilir |
+| tek bir node'un alerts'i | 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim | `may_alert`, fazlası 429 |
 | alerts `kSendSeconds` | 10 s | curl zaman aşımı; main'e çağrı 5 s |
 | env `ANSEKAI_TELEGRAM_API` | `https://api.telegram.org` | Telegram adresi (alerts ve notify), testler için |
 | notify `kSendSeconds` | 10 s | Bot çağrısı zaman aşımı |
@@ -522,7 +527,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 - `send`, kanal başına 10 sn'ye kadar bekler. Asla bir istek iş parçacığından çağırmayın; yalnızca kuyruğa koyan `raise` ya da `tell` kullanın.
 - `once = true` ile `notify::tell`, olayı göndermeden önce söylenmiş olarak işaretler; başarısız bir gönderim yeniden denenmez. Koşul bittiğinde `clear` çağırmalısınız, yoksa kullanıcı bunu bir daha asla duymaz.
 - `notify::tell` beş olay sabitinden birini almalıdır; bilinmeyen bir adın `settings_of(...)[event]` değeri null'dır (yukarıdaki belirsiz notuna bakın).
-- `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `alerts`, `network_members.secret`, `users.totp_secret` veya `users.totp_pending` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
+- `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`, `alerts`, `network_members.secret`, `users.totp_secret` veya `users.totp_pending` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
 - İşaretçi dosya depolama klasöründe durur; depolama yolu değişirse bir çökme bir kez fark edilmez, yeni yolda temiz bir çalışma ise sorun değildir.
 - İstemciden gelen `docs` id'leri PostgreSQL'e ulaşmadan önce `is_uuid` kontrolünden geçmelidir, yoksa kötü bir çevirme 500 fırlatır.
 - `docs` slug değişimi herkese açık bağlantıları bozar; burada doküman sitesinin yönlendirmesi yoktur.

@@ -7,7 +7,7 @@ Ansekai, kendi makinelerinde çalıştırdığın bir oyun backend'idir. Bu mod�
 Bir sunucunun iki rolü olabilir:
 
 - **main**: web sitesi, admin paneli ve hesap veritabanı olan sunucu. Sihirbaz burada ilk admin hesabını açar.
-- **node**: sadece oyun çalıştıran, bir main'in ağına katılan ek sunucu. Sihirbaz sadece ağ anahtarını sorar.
+- **node**: sadece oyun çalıştıran, bir main'in ağına katılan ek sunucu. Sihirbaz sadece bir katılım kodu ve sunucunun adını sorar.
 
 Sihirbaz her ekranda tek soru sorar. Son adıma kadar backend'e **hiçbir şey** göndermez. Sonra `POST /api/setup` çağırır.
 
@@ -50,7 +50,7 @@ part-1 içinde işe yarar başlıklar: [Baştan sona nasıl çalışır](part-1.
 - **adminPath**: backend'in döndürdüğü gizli admin paneli yolu. Son ekranda gösterilir.
 - **Region (bölge)**: "Europe" gibi serbest metin, bu sunucunun bulunduğu yer. `role` adımında yazılır, en sonda gönderilir.
 - **Kurulum kodu (setup code)**: `install.sh`'ın yeni bir sunucu için yazdığı kod (`ANSEKAI_SETUP_TOKEN`). `role` adımında sorulur, onsuz kurulum bitmez.
-- **Ağ anahtarı**: node'un main'in ağına katılmak için kullandığı anahtar.
+- **Katılım kodu**: bir node'u main'in ağına bir kez ve bir saat içinde alan kod. Admin onu main'in Ağ sayfasında yapar.
 
 ## Yeni biri için okuma sırası
 

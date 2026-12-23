@@ -37,7 +37,7 @@ All paths are relative to this folder. Every migration has one short entry in a 
 
 | File or group | What it holds | Where |
 | --- | --- | --- |
-| `backend/cql/001_usage.cql` to `003_compute.cql` | Scylla tables: per-node usage, game logs, compute use | [part-1, Files](part-1.md#files) |
+| `backend/cql/001_usage.cql` to `004_signed.cql` | Scylla tables: per-node usage, game logs, compute use, signed usage | [part-1, Files](part-1.md#files) |
 | `001` to `014` | Accounts, games, game modules, transport settings, tokens, Player Data, Realtime Database, storage counters | [part-1, Files](part-1.md#files) |
 | `015` to `022` | Plugins, loops, exclusive connections, Files (Storage), plugin settings | [part-1, Files](part-1.md#files) |
 | `023` to `036` | Site settings, main/node network, gossip, regions, tickets, certificates, deleted games, guests | [part-1, Files](part-1.md#files) |
@@ -53,13 +53,14 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `167` to `170` | What purged games left behind, the limits, the life of connections and the time of a game on the server in the docs | [part-2, Files](part-2.md#files) |
 | `171` | The shape and the speed of synced prefabs on a room template | [part-2, Files](part-2.md#files) |
 | `172` | What a month used above the plan under a limit that was lowered later | [part-2, Files](part-2.md#files) |
+| `173`, `174` | Join codes, forgotten keys, the login of ScyllaDB, the docs of the network | [part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |
 | Recipes | New table, docs change, Scylla table, widen a CHECK | [part-1](part-1.md#how-to-change-it), [part-2](part-2.md#how-to-change-it) |
 | Whole-module design | Flows, locks, failure, tests | [ARCHITECTURE.md](../../../backend/migrations/ARCHITECTURE.md) |
 
-Note: part-1 is titled "001 to 127" and part-2 "128 to 172". The folder `backend/migrations` holds files 001 to 172. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
+Note: part-1 is titled "001 to 127" and part-2 "128 to 174". The folder `backend/migrations` holds files 001 to 174. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
 
 ## Key concepts
 

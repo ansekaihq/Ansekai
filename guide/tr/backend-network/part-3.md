@@ -251,7 +251,7 @@ Bir node'dan sürümü almasını ister: user `-`, game `-` için 60 saniyelik b
 
 #### `follow(database, sequence, member)`
 
-`asked` durumundaki bir node için: ona `GET /api/network/release/take` çağırır. Kullanılabilir cevap yoksa ya da cevabın `id` değeri üyenin `ask_id` değerine eşit değilse geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez, gossip söyleyecektir). Durum `failed`, `held` veya `nothing` ise üye `failed` olur (mesaj: `failed` için node'un mesajı, aksi halde durum kelimesi) ve rollout `failed` olur. Aksi halde durum metni değiştiyse `progress` olarak saklanır.
+`asked` durumundaki bir node için: ona `GET /api/network/release/take` çağırır. Kullanılabilir cevap yoksa ya da cevabın `id` değeri üyenin `ask_id` değerine eşit değilse geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez, gossip söyleyecektir). Durum `failed`, `held` veya `nothing` ise üye `failed` olur (mesaj: `failed` için node'un mesajı, aksi halde durum kelimesi) ve rollout `failed` olur. Aksi halde durum metni değiştiyse `progress` olarak saklanır. Bu alanları node yazar: başka türde bir alan yok sayılır, durum 40, mesaj 500 harfte kesilir.
 
 #### `unblock(database, sequence)`
 
@@ -267,7 +267,7 @@ Bir rollout'un üyelerini `position` sırasıyla `Member` yapılarına okur.
 
 1. `latest.json` içindeki `sequence`, `rollouts` tablosundaki en büyük değerden yüksekse `open_rollout` çağrılır.
 2. `running`, `paused` veya `failed` durumundaki en yeni rollout alınır. Yoksa: geri dön.
-3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip yazılımının bu sürümde ya da daha yenisinde olduğunu gösteriyorsa (`release_of >= sequence`) `done` işaretlenir; değilse ve `asked` olup gossip'te `dead` değilse `follow` çağrılır.
+3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip yazılımının bu sürümde ya da daha yenisinde olduğunu gösteriyorsa (`release_of >= sequence`) `done` işaretlenir; değilse ve `asked` olup gossip'te `dead` değilse `follow` çağrılır. Oradaki bir istisna loglanır ve sıradaki üyeyle devam edilir.
 4. `unblock` çağrılır.
 5. Rollout durumu yeniden okunur; `running` değilse (paused veya failed) yalnızca izler ve geri döner.
 6. Her üye `done` veya `skipped` ise rollout `done` işaretlenir ve bir satır yazdırılır.
