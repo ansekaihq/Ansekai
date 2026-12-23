@@ -12,6 +12,7 @@ import type { Dictionary } from "@/lib/i18n";
 import { returnKey, safeReturn, takeReturn } from "@/lib/return-to";
 
 import styles from "./login.module.css";
+import { CodeBoxes, CodeWindow } from "./second-step";
 
 type Mode = "signin" | "signup";
 type Step = "form" | "code" | "forgot" | "reset" | "second"; // A sign in and a sign up wait for a code, a new password asks for the email first, an admin with an app gives its code
@@ -42,6 +43,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false); // The box of the terms, a sign up can't go without it
+  const [recovery, setRecovery] = useState(false); // The second step takes a recovery code instead of the code of the app
 
   // A program that sent its user to sign in gets them back after it, through Google too
   useEffect(() => {
@@ -74,6 +76,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
     setError(null);
     setNotice(null);
     setCode("");
+    setRecovery(false);
   }
 
   // Send a step and go where its answer leads, the error stays on the card
@@ -120,6 +123,11 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
       const second: Record<string, string> = { wrong_code: words.secondWrong, code_expired: words.secondExpired };
 
       setError((answer?.error && ((step === "second" && second[answer.error]) || words.errors[answer.error])) || words.fallback);
+
+      // Six boxes that still hold a wrong code would have to be emptied by hand first
+      if (step === "second" && !recovery) {
+        setCode("");
+      }
     } catch {
       setError(words.offline);
     }
@@ -249,32 +257,70 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
       ) : step === "second" ? (
         <form className={styles.form} onSubmit={submitCode}>
           <h1 className={styles.title}>{words.secondTitle}</h1>
-          <p className={styles.hint}>{words.secondText}</p>
 
-          <label className={styles.field}>
-            <span>{words.code}</span>
-            <input
-              className={styles.code}
-              type="text"
-              name="code"
-              autoComplete="one-time-code"
-              maxLength={12}
-              required
-              autoFocus
-              placeholder="123 456"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-          </label>
+          {/* Where the code comes from, and how long the one on the phone still works */}
+          <div className={styles.from}>
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {recovery ? (
+                <>
+                  <circle cx="8" cy="15" r="4.5" />
+                  <path d="m11.5 11.5 8-8M16.5 6.5l2.5 2.5M14 9l2 2" />
+                </>
+              ) : (
+                <>
+                  <rect x="6" y="2.5" width="12" height="19" rx="3" />
+                  <path d="M10.5 18h3" />
+                </>
+              )}
+            </svg>
+            <p>
+              {recovery ? words.secondRecovery : words.secondOpen}
+              <small>{recovery ? words.secondRecoveryText : words.secondApps}</small>
+            </p>
+            {!recovery && <CodeWindow label={words.secondLeft} />}
+          </div>
+
+          {recovery ? (
+            <label className={styles.field}>
+              <span>{words.secondRecovery}</span>
+              <input
+                className={styles.code}
+                type="text"
+                name="code"
+                autoComplete="off"
+                maxLength={12}
+                required
+                autoFocus
+                placeholder="abcd-ef12-34"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+              />
+            </label>
+          ) : (
+            <CodeBoxes value={code} label={words.secondDigits} disabled={pending} onChange={setCode} onFull={(full) => void send("/api/auth/login/second", { ticket, code: full }, "second")} />
+          )}
 
           {errorLine}
 
           <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
-            {pending ? words.wait : words.codeSend}
+            {pending ? words.wait : words.signIn}
           </button>
-          <button className={styles.link} type="button" onClick={() => changeStep("form")}>
-            {words.back}
-          </button>
+          <div className={styles.links}>
+            <button className={styles.link} type="button" onClick={() => changeStep("form")}>
+              {words.back}
+            </button>
+            <button
+              className={styles.link}
+              type="button"
+              onClick={() => {
+                setRecovery((on) => !on);
+                setCode("");
+                setError(null);
+              }}
+            >
+              {recovery ? words.secondUseApp : words.secondUseRecovery}
+            </button>
+          </div>
         </form>
       ) : step === "code" || step === "reset" ? (
         <form className={styles.form} onSubmit={submitCode}>

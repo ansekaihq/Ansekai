@@ -4,7 +4,7 @@
 
 Ansekai bir oyun arka ucu (backend) platformudur. Web paneli ("frontend") bir Next.js uygulamasıdır. Bu modül panelin `/login` sayfasıdır. Bir kişinin giriş yaptığı, hesap açtığı, yeni şifre istediği veya ikinci faktör kodunu (doğrulayıcı uygulamadan gelen kod) yazdığı tek sayfadır.
 
-Klasör `Ansekai/frontend/src/app/login`. İçinde üç dosya var: bir sunucu sayfası, bir istemci formu ve bir CSS modülü.
+Klasör `Ansekai/frontend/src/app/login`. İçinde dört dosya var: bir sunucu sayfası, bir istemci formu, ikinci faktör adımının kod kutuları ve bir CSS modülü.
 
 ## Sistemde nerede durur
 
@@ -18,7 +18,8 @@ Klasör `Ansekai/frontend/src/app/login`. İçinde üç dosya var: bir sunucu sa
 |---|---|---|
 | [`page.tsx`](../../../frontend/src/app/login/page.tsx) | sunucu sayfası: `metadata`, `LeaveIfSignedIn`, `Form`, `LoginPage` | [bölüm 1](part-1.md#ansekaifrontendsrcapploginpagetsx--sunucu-sayfası-koruma-ayarlar-düzen) |
 | [`auth-form.tsx`](../../../frontend/src/app/login/auth-form.tsx) | istemci formu: `Mode`, `Step`, `Answer` tipleri; `AuthForm`, `changeMode`, `changeStep`, `send`, `submit`, `submitCode`, `submitForgot`, `sendAgain`, `passwordField`, `errorLine` | [bölüm 1](part-1.md) |
-| [`login.module.css`](../../../frontend/src/app/login/login.module.css) | sayfanın stilleri (düzen, maskot, kart, sekmeler, alanlar, kod kutusu, bitti kartı) | [bölüm 1](part-1.md) |
+| [`second-step.tsx`](../../../frontend/src/app/login/second-step.tsx) | ikinci faktör adımının parçaları: `CodeBoxes` (tek input üstünde altı kutu, altıncı rakamda gönderir), `CodeWindow` (30 sn'lik TOTP penceresinin kalan saniyesi) | [bölüm 1](part-1.md) |
+| [`login.module.css`](../../../frontend/src/app/login/login.module.css) | sayfanın stilleri (düzen, maskot, kart, sekmeler, alanlar, kod kutusu, kod kutuları ve pencere, bitti kartı) | [bölüm 1](part-1.md) |
 
 (Başlık bağlantıları Türkçe başlıklara göre değişir; tam yer için [bölüm 1](part-1.md) içindeki dosya başlıklarına bakın.) Bölüm 1 ayrıca ayarlar ve sınırlar, dikkat edilecekler ve nasıl değiştirilir kısımlarını içerir. Mimari görünüm: [ARCHITECTURE.tr.md](../../../frontend/src/app/login/ARCHITECTURE.tr.md).
 
@@ -27,7 +28,8 @@ Klasör `Ansekai/frontend/src/app/login`. İçinde üç dosya var: bir sunucu sa
 - **Sunucu bileşeni ve istemci bileşeni**: `page.tsx` sunucuda çalışır; `auth-form.tsx` içinde `"use client"` var ve tarayıcıda çalışır.
 - **Adım (step)**: hangi kartın gösterildiği: `form`, `code`, `forgot`, `reset`, `second`. `waitingFor` doluysa "bekliyor" kartı.
 - **Ticket (bilet)**: kod isteyen bir adımdan sonra arka ucun verdiği jeton. Kodla birlikte geri yollanır.
-- **İkinci faktör**: uygulaması olan hesaplar için doğrulayıcı uygulama kodu.
+- **İkinci faktör**: uygulaması olan hesaplar için doğrulayıcı uygulama kodu. Adım onu altı kutuda alır ve altıncı rakamda gönderir; kurtarma kodunun (kaydedilen 10 koddan biri) kendi düğmesi vardır.
+- **TOTP penceresi**: uygulama kodu saate göre 30 saniye yaşar; `CodeWindow` kaç saniye kaldığını gösterir.
 - **Ön kayıt (pre-registration)**: kayıt olmanın sadece bir istek bıraktığı site modu (HTTP 202), oturum açılmaz.
 - **Dönüş adresi**: `safeReturn` süzgecinden geçen `next` değeri (yalnızca `/connect?request=<uuid>`). `returnKey` anahtarıyla `sessionStorage` içinde tutulur.
 - **Iris**: panelin sayfa geçişi. `irisNavigate` koddan sayfadan çıkar.

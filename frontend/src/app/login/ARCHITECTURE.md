@@ -12,13 +12,15 @@ Detail per function: [part 1](../../../../guide/en/frontend-app-login/part-1.md)
                            |- Logo
                            '- Form --getSite()--> <AuthForm words signUpOpen preRegistration>
                                                         |  (client, auth-form.tsx)
+                                                        |--step "second"--> CodeWindow, CodeBoxes (second-step.tsx)
                                                         |--fetch POST--> /api/auth/* (backend)
                                                         '--irisNavigate--> /dashboard or return address
- login.module.css styles both files.
+ login.module.css styles all three .tsx files.
 ```
 
 - `page.tsx` is a server component. It decides who may see the page (signed in users leave), picks the language and flags from the server settings, and hands them to the form.
 - `auth-form.tsx` is a client component. It holds all form state and talks to the backend with `fetch`.
+- `second-step.tsx` is a client file with two pieces of the second-factor step: `CodeBoxes` (six boxes drawn over one transparent input with `inputMode="numeric"`, `autoComplete="one-time-code"`, `maxLength=6`; the sixth digit calls `onFull`, which posts the code at once) and `CodeWindow` (a ring with the seconds left of the 30 s TOTP window, from the device clock, ticking every 250 ms, `role="timer"`).
 - `lib/return-to.ts` (outside this module) holds `returnKey`, `safeReturn`, `takeReturn`.
 
 ## Main data flows
@@ -28,6 +30,7 @@ Sign in or sign up:
 ```
 submit -> send(firstPath, {email,password,displayName[,acceptTerms]})
   answer.secondFactor -> step "second" -> POST /api/auth/login/second {ticket,code}
+                         (sixth digit in CodeBoxes sends by itself; recovery mode: a text field and the button)
   answer.code         -> step "code"   -> POST {firstPath}/code {ticket,code}
   status 202          -> "waiting" card (pre-registration)
   response.ok         -> irisNavigate(takeReturn() ?? "/dashboard")
@@ -47,7 +50,7 @@ Return address: `next` in the query -> effect -> `safeReturn` -> `sessionStorage
 
 ## State and where it lives
 
-- Memory (React `useState` in `AuthForm`): `mode`, `displayName`, `email`, `password`, `showPassword`, `pending`, `typingPassword`, `error`, `waitingFor`, `step`, `ticket`, `codeFor`, `code`, `notice`, `accepted`. Lost on reload.
+- Memory (React `useState` in `AuthForm`): `mode`, `displayName`, `email`, `password`, `showPassword`, `pending`, `typingPassword`, `error`, `waitingFor`, `step`, `ticket`, `codeFor`, `code`, `notice`, `accepted`, `recovery` (reset by `changeStep`). In `CodeBoxes`: `focused`; in `CodeWindow`: `left`. Lost on reload.
 - Browser `sessionStorage`: only the return address (`returnKey`). Wrapped in try/catch.
 - URL: `error`, `second`, `next`. The `second` ticket is removed from the address bar with `history.replaceState`.
 - Server settings: `getSite()` gives `language`, `signUp`, `preRegistration`.
@@ -61,8 +64,9 @@ None in this module. Only the browser event loop. `pending` is set during a `fet
 
 - Network failure: `fetch` throws, `words.offline` is shown, `pending` is reset, the user can retry.
 - Body not JSON: `answer` is `null`, so `words.fallback` is shown unless the status is 202 or ok.
-- Backend error code: mapped through `words.errors`; on the `second` step `wrong_code` and `code_expired` use `words.secondWrong` / `words.secondExpired`.
+- Backend error code: mapped through `words.errors`; on the `second` step `wrong_code` and `code_expired` use `words.secondWrong` / `words.secondExpired`. After a failed send on the `second` step outside recovery mode the code is cleared, so the six boxes start empty.
 - `sessionStorage` blocked: ignored, the return address is simply lost.
+- Device clock wrong: `CodeWindow` shows a wrong count; nothing sent depends on it.
 - Success: `pending` stays true on purpose while the page leaves.
 - A ticket that expired: the user goes back (`changeStep`) and signs in again.
 
@@ -76,7 +80,7 @@ None in this module. Only the browser event loop. `pending` is set during a `fet
 
 ## Performance limits
 
-Small page: one server settings read and one session check per visit, both inside `Suspense` so the shell shows first. The mascot image is `priority`. One `fetch` per step. (unclear: any measured numbers; none are in the code.)
+Small page: one server settings read and one session check per visit, both inside `Suspense` so the shell shows first. The mascot image is `priority`. One `fetch` per step. `CodeWindow` runs one 250 ms interval while the second step is shown. (unclear: any measured numbers; none are in the code.)
 
 ## How it is tested
 
@@ -84,7 +88,7 @@ No unit test file in the frontend for this module. The backend routes it calls a
 
 ## How to add / change
 
-1. New text: add the key in both `english.login` and `turkish.login` in `frontend/src/lib/i18n.ts`, then use `words.<key>`.
+1. New text: add the key in both `english.login` and `turkish.login` in `frontend/src/lib/i18n.ts`, then use `words.<key>`. The second step uses `secondTitle`, `secondOpen`, `secondApps`, `secondLeft`, `secondDigits`, `secondRecovery`, `secondRecoveryText`, `secondUseRecovery`, `secondUseApp`, `secondWrong`, `secondExpired`, `signIn`. Second-step look: the boxes and the window are in `second-step.tsx`, their classes (`from`, `window`, `boxes`, `box`, `boxFilled`, `boxCurrent`, `boxInput`) in `login.module.css`, with reduced-motion rules at the end of its media block.
 2. New backend error code: add it to `login.errors` in both languages.
 3. New step: add to `type Step`, add a JSX branch in `AuthForm`, pass a `codeStep` to `send`, extend `submitCode`, add CSS in `login.module.css`.
 4. Another return address: edit `safeReturn` in `lib/return-to.ts`, keep it strict.

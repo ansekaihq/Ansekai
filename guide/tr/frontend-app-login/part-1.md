@@ -4,7 +4,7 @@
 
 Ansekai oyun arka ucu (backend) platformudur. Web paneli ("frontend") bir Next.js uygulamasıdır. Bu modül, panelin `/login` sayfasıdır. Bir kişinin giriş yaptığı, hesap oluşturduğu, yeni parola istediği veya ikinci faktör kodunu yazdığı tek sayfadır.
 
-`Ansekai/frontend/src/app/login` klasöründe üç dosya vardır. `page.tsx` bir sunucu bileşenidir (server component): sunucuda çalışır, kişinin zaten giriş yapıp yapmadığına bakar, site ayarlarını okur ve metinleri ile bayrakları forma verir. `auth-form.tsx` bir istemci bileşenidir (client component, `"use client"`): tarayıcıda çalışır ve tüm form mantığını tutar. `login.module.css` ikisinin ortak CSS modülüdür (bkz. Dosyalar bölümü).
+`Ansekai/frontend/src/app/login` klasöründe dört dosya vardır. `page.tsx` bir sunucu bileşenidir (server component): sunucuda çalışır, kişinin zaten giriş yapıp yapmadığına bakar, site ayarlarını okur ve metinleri ile bayrakları forma verir. `auth-form.tsx` bir istemci bileşenidir (client component, `"use client"`): tarayıcıda çalışır ve tüm form mantığını tutar. `second-step.tsx` ikinci faktör adımının altı kod kutusunu ve 30 saniyelik penceresini tutar. `login.module.css` ikisinin ortak CSS modülüdür (bkz. Dosyalar bölümü).
 
 Form veritabanıyla hiç konuşmaz. Yalnızca `fetch` ile arka uç auth rotalarını (`/api/auth/...`) çağırır ve cevabı izler. Tüm metinler `words` sözlüğünden gelir (`@/lib/i18n` içindeki `Dictionary["login"]`, İngilizce ve Türkçe), bu yüzden bu dosyada neredeyse hiç sabit yazılmış metin yoktur.
 
@@ -65,11 +65,11 @@ Sayfanın kendisi. `PageProps<"/login">` ile tiplenmiştir; `searchParams` değe
 Bir istemci bileşenidir. Durum (state) React `useState` içinde tutulur. Tek bir kart, `waitingFor` ve `step` değerlerine göre şu görünümlerden birini gösterir:
 - `waitingFor` dolu: "istek alındı" kartı (ön kayıt tamamlandı).
 - `step === "forgot"`: sıfırlama kodunun gönderileceği e-postayı iste.
-- `step === "second"`: doğrulayıcı uygulama kodunu yaz.
+- `step === "second"`: doğrulayıcı uygulama kodunu altı kutuya yaz, ya da `recovery` açıkken bir kurtarma kodu yaz.
 - `step === "code"` veya `"reset"`: e-postayla gelen kodu yaz (reset ayrıca yeni parolayı da ister).
 - diğer durumlar (`"form"`): sekmeler, Google düğmesi ve e-posta/parola formu.
 
-Bilinmesi gereken importlar: `LegalLinks` (bir metindeki adları yasal sayfalara bağlantıya çevirir), `irisNavigate` (sayfa geçişi), `@/lib/return-to` içinden `returnKey`, `safeReturn`, `takeReturn`, `Image` (maskot), `useSearchParams`.
+Bilinmesi gereken importlar: `LegalLinks` (bir metindeki adları yasal sayfalara bağlantıya çevirir), `irisNavigate` (sayfa geçişi), `@/lib/return-to` içinden `returnKey`, `safeReturn`, `takeReturn`, `Image` (maskot), `useSearchParams` ve `./second-step` içinden `CodeBoxes`, `CodeWindow`.
 
 #### `type Mode`
 `"signin" | "signup"`. İlk adımda hangi sekmenin etkin olduğu.
@@ -88,7 +88,7 @@ Render başında hesaplanan değerler:
 - `secondFromGoogle`: `second` sorgu değeri tam olarak 64 küçük harfli hex karakter ise o değer, değilse `""`. Doluysa form `second` adımında, bu değer bilet olarak başlar.
 - `waitingFromGoogle`: `error` değeri `pre_registration_pending` olduğunda true (yalnızca istek bırakan bir Google kaydı). İlk adımda hata yerine bir bildirim gösterir.
 
-Durum değişkenleri: `mode`, `displayName`, `email`, `password`, `showPassword`, `pending` (bir istek yolda), `typingPassword` (parola alanı odakta; maskot için kullanılır), `error`, `waitingFor` (az önce giden ön kaydın e-postası), `step`, `ticket`, `codeFor` (kodun gönderildiği e-posta), `code`, `notice` (yeşil bilgi satırı), `accepted` (şartlar onay kutusu).
+Durum değişkenleri: `mode`, `displayName`, `email`, `password`, `showPassword`, `pending` (bir istek yolda), `typingPassword` (parola alanı odakta; maskot için kullanılır), `error`, `waitingFor` (az önce giden ön kaydın e-postası), `step`, `ticket`, `codeFor` (kodun gönderildiği e-posta), `code`, `notice` (yeşil bilgi satırı), `accepted` (şartlar onay kutusu), `recovery` (ikinci adım uygulama kodu yerine kurtarma kodu alır).
 
 Efektler:
 - Efekt 1 (`searchParams` değerine bağlı): `safeReturn(searchParams.get("next"))`; geçerliyse `returnKey` altında `sessionStorage` içine kaydeder (try/catch içinde, depolama engellenmiş olabilir). Neden depoda: giriş Google üzerinden gidip dönebilir ve sorgu dizesi kaybolur.
@@ -100,7 +100,7 @@ Türetilenler: `signingUp = mode === "signup"`; `firstPath` kayıt sırasında `
 `mode` değerini ayarlar ve `error` değerini temizler. İki sekme ve bekleme kartının "geri" düğmesi kullanır.
 
 #### `changeStep(next)`
-`step` değerini ayarlar, `error` ile `notice` değerlerini ve `code` değerini temizler. Geri / unuttum düğmeleri ve 202 durumu için `send` kullanır.
+`step` değerini ayarlar, `error` ile `notice` değerlerini ve `code` değerini temizler, `recovery` değerini kapatır. Geri / unuttum düğmeleri ve 202 durumu için `send` kullanır.
 
 #### `send(path, body, codeStep = "code")` (async, boolean döndürür)
 Arka uçla konuşan tek yer. `pending` değerini ayarlar, `error` ve `notice` değerlerini temizler, `path` adresine JSON POST eder. Cevap `.json().catch(() => null)` ile çözülür. Sonra şu sırayla:
@@ -108,7 +108,7 @@ Arka uçla konuşan tek yer. `pending` değerini ayarlar, `error` ve `notice` de
 2. `answer.code`: biletini saklar, `codeFor = answer.code.email` yapar, `codeStep` adımına geçer (varsayılan `"code"`, unuttum için `"reset"`, ikinci adımdan çağrıldığında `"second"`), `true` döndürür.
 3. HTTP 202: ön kayıt durumudur. `waitingFor` değerini `codeFor || email` yapar, parolayı temizler, `changeStep("form")` çağırır, `true` döndürür.
 4. `response.ok`: `irisNavigate(takeReturn() ?? "/dashboard")`, `true` döndürür. `pending` bilerek true kalır, sayfa ayrılıyor.
-5. Aksi halde hata: yerel bir `second` eşlemesi `wrong_code` ve `code_expired` değerlerini `words.secondWrong` / `words.secondExpired` metinlerine çevirir, ama yalnızca `step === "second"` iken (uygulama kodu e-postada değildir). Yoksa `words.errors[answer.error]`, o da yoksa `words.fallback`.
+5. Aksi halde hata: yerel bir `second` eşlemesi `wrong_code` ve `code_expired` değerlerini `words.secondWrong` / `words.secondExpired` metinlerine çevirir, ama yalnızca `step === "second"` iken (uygulama kodu e-postada değildir). Yoksa `words.errors[answer.error]`, o da yoksa `words.fallback`. `second` adımında `recovery` kapalıysa ardından kod temizlenir; böylece altı kutu bir sonraki kod için boş kalır (kurtarma kodu kalır, yazım hatası düzeltilebilsin).
 Ağ hatası (`fetch` fırlatırsa) `words.offline` metnini ayarlar. Sonunda `pending` değerini false yapar ve `false` döndürür.
 `submit`, `submitCode`, `submitForgot`, `sendAgain` tarafından çağrılır.
 
@@ -133,12 +133,27 @@ Parola etiketi + girişi + göster/gizle düğmesini döndürür. `fresh` true i
 #### Döndürülen JSX
 - Maskot `Image` (`/characters/dragon.webp`, 720x900, `priority`, boş alt). Sınıflar: `typingPassword && !showPassword` iken `ducked` (gizli parola yazılırken maskot saklanır), `pending` iken `hopping`.
 - Kart, yukarıda sayılan beş görünümden biri. Bekleme kartı bir onay simgesi, `preDoneTitle`, `{email}` değiştirilmiş `preDoneText` ve `waitingFor` değerini temizleyip giriş sekmesine dönen `preBack` düğmesini gösterir.
-- Kod görünümleri: giriş `pattern="[0-9 ]{6,7}"`, `maxLength=7`, e-posta kodları için sayısaldır; `second` için düz metindir, `maxLength=12`, desen yok (doğrulayıcı veya kurtarma tarzı kodlar farklı olabilir; (belirsiz: arka ucun hangi biçimleri kabul ettiği)). Düğmeler: gönder, "tekrar" (`pending` iken devre dışı; yalnızca `code` ve `reset` görünümünde, `second` görünümünde yalnızca gönder ve "geri" vardır) ve "geri" (`reset` içinden `forgot` adımına, diğer durumlarda `form` adımına gider). `second` görünümü de e-posta kodu görünümü gibi `autoComplete="one-time-code"` ve `autoFocus` içerir. `forgot` görünümünde bir e-posta girişi (`type="email"`), bir gönder düğmesi ve `form` adımına dönen bir "geri" düğmesi vardır. `Site` (`getSite()` türü) `lib/site-fetch.ts` içinde tanımlıdır ve `lib/site.ts` tarafından yeniden dışa aktarılır.
+- E-posta kodu görünümleri: giriş `pattern="[0-9 ]{6,7}"`, `maxLength=7`, sayısaldır. Düğmeler: gönder, "tekrar" (`pending` iken devre dışı) ve "geri" (`reset` içinden `forgot` adımına, diğer durumlarda `form` adımına gider).
+- `second` görünümü: başlık `words.secondTitle`; simge ve iki satırlı lavanta renkli bir `.from` satırı: telefon simgesi, `secondOpen` ve `secondApps` (küçük) ile sağda `CodeWindow` (etiket `secondLeft`), ya da kurtarma modunda anahtar simgesi, `secondRecovery` ve `secondRecoveryText`, pencere yok. Altında `CodeBoxes` (etiket `secondDigits`, `pending` iken `disabled`, `onFull` hemen gönderir), ya da kurtarma modunda `secondRecovery` etiketli bir metin alanı (`maxLength=12`, `autoComplete="off"`, placeholder `abcd-ef12-34`, `autoFocus`). Sonra hata satırı, `words.signIn` gönder düğmesi (`pending` iken `words.wait`) ve "geri" (`form` adımına) ile `recovery` değerini çeviren, kodu ve hatayı temizleyen `secondUseRecovery` / `secondUseApp` düğmesini içeren bir `.links` satırı. Burada "tekrar" düğmesi yoktur. `forgot` görünümünde bir e-posta girişi (`type="email"`), bir gönder düğmesi ve `form` adımına dönen bir "geri" düğmesi vardır. `Site` (`getSite()` türü) `lib/site-fetch.ts` içinde tanımlıdır ve `lib/site.ts` tarafından yeniden dışa aktarılır.
 - İlk adım: başlık (ön kayıt başlığı, katılma başlığı veya "tekrar hoş geldin"), Google bildirimi, sekmeler (`role="group"`; `signUpOpen` false iken kayıt sekmesi `disabled` olur ve `closedSignUp` araç ipucu (tooltip) gösterir; etiketi `preRegister` veya `create`), düz bir `<a href="/api/auth/google">` (tam sayfa gezinmesi, çünkü arka uç Google'a yönlendirir; html bağlantıları için eslint kuralı o satırda kapatılmıştır), `LegalLinks` ile şartlar metni, bir ayırıcı, sonra form: isteğe bağlı ipucu (ön kayıt), açılıp kapanabilen ad alanı (`data-open={signingUp}`, kapalıyken odaklanamasın diye `tabIndex` -1), e-posta (kayıtta `email` türü, girişte `text`, çünkü giriş e-posta veya kullanıcı adı kabul eder, etiket `emailOrName`), parola, bir "unuttum" bağlantısı (yalnızca giriş), şartlar onay kutusu (yalnızca kayıt, `required`), hata satırı ve gönder düğmesi.
+
+### `Ansekai/frontend/src/app/login/second-step.tsx` — altı kod kutusu ve 30 saniyelik pencere
+
+`second` adımının bir input'tan fazlasını çizen iki parçasını tutan istemci bileşeni dosyası (`"use client"`). İkisini de `auth-form.tsx` import eder. Stiller `login.module.css` içinden gelir.
+
+#### `CodeBoxes({ value, label, disabled, onChange, onFull })` (dışa aktarılan bileşen)
+Tek bir gerçek input'un üstüne çizilen altı kutu. Prop'lar: `value` şimdiye kadarki kod (formun `code` değeri), `label` input'un `aria-label` değeri (`words.secondDigits`), `disabled` `pending` değeridir, `onChange` yeni kodu alır, `onFull` kod altı haneye ulaşınca kodu alır. İç durum: `focused` (input odakta).
+- Input (`.boxInput`) `position: absolute` ile kutuların üstünde, saydam ve `opacity: 0` durur; kutuların herhangi bir yerine dokunmak ona yazar. `type="text"`, `name="code"`, `inputMode="numeric"` (telefonda sayı klavyesi), `autoComplete="one-time-code"` (telefonun önerdiği kod), `maxLength={6}`, `required`, `autoFocus` içerir. Yazmak, yapıştırmak ve önerilen kod hepsi ona düşer; kutular yalnızca onu çizer.
+- Her değişiklik yalnızca rakamları ve ilk altısını tutar (`replace(/\D/g, "").slice(0, 6)`), `onChange` çağırır ve altı hanede hemen `onFull` çağırır. `auth-form.tsx`, `send` ile `{ ticket, code }` değerlerini `/api/auth/login/second` adresine gönderen bir `onFull` verir (codeStep `"second"`); kullanıcı düğmeye basmaz.
+- Kutu sınıfları: her zaman `.box`, rakam tutan kutuda `.boxFilled`, input odaktayken sıradaki boş kutuda `.boxCurrent` (bir halka ve `::after` ile çizilen yanıp sönen imleç). Kutular `aria-hidden`; ekran okuyucular yalnızca input'u görür.
+- Uç durum: yedinci rakam veya harfler atılır. `123 456` yapıştırmak `123456` olur ve hemen gönderilir.
+
+#### `CodeWindow({ label })` (dışa aktarılan bileşen)
+Doğrulayıcı uygulamadaki kodun kalan saniyesini gösteren küçük bir halka. TOTP kodları saate göre her 30 saniyede değişir, bu yüzden cihaz saatinden `30 - (floor(now / 1000) % 30)` sayar. İç durum: `left` (ilk tıktan önce null; böylece sunucu render'ı dolu halka gösterir, sayı göstermez). Bir efekt hemen ve sonra `setInterval` ile her 250 ms'de tıklar, bileşen kalkınca zamanlayıcıyı temizler. Halka yarıçapı 15 olan iki SVG çemberidir (uzunluk 94.25 = 2π·15): beyaz bir iz ve `strokeDashoffset` değeri `94.25 * (1 - left / 30)` olan `var(--brand)` bir yay. Span `role="timer"` ve `aria-label={label}` (`words.secondLeft`) içerir. Dikkat: cihaz saatine güvenir; saatleri farklı olan telefon ve bilgisayar farklı pencere gösterir ve arka uç önceki veya sonraki pencerenin kodunu kabul edebilir (belirsiz: arka ucun izin verdiği kayma bu dosyada yok).
 
 ### `Ansekai/frontend/src/app/login/login.module.css` — giriş sayfasının stilleri
 
-Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping animasyonları, kart, başlık, sekmeler, Google düğmesi, ayırıcı, form alanları, parola kutusu, hata, açılır-kapanır alan (collapse), gönder, kod girişi, bağlantılar, unuttum, accept (şartlar onay kutusu), şartlar, ipucu, bildirim ve tamamlandı kartı içeren CSS modülü. (Bu bölüm için tamamı okunmadı; sınıf adları dosyadan listelendi.)
+Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping animasyonları, kart, başlık, sekmeler, Google düğmesi, ayırıcı, form alanları, parola kutusu, hata, açılır-kapanır alan (collapse), gönder, kod girişi, bağlantılar, unuttum, accept (şartlar onay kutusu), şartlar, ipucu, bildirim ve tamamlandı kartı içeren CSS modülü. İkinci adım şunları ekler: `.from` (lavanta satır), `.window` (halka; üstten başlasın diye -90deg döndürülür), `.boxes`, `.box`, `.boxFilled`, `.boxCurrent` (halka ve yanıp sönen imleç, `@keyframes caret`) ve `.boxInput` (kutuların üstündeki saydam input; iOS yakınlaştırmasın diye `font-size: 16px`); `prefers-reduced-motion` altında kutu ve halka geçişleri ile imleç yanıp sönmesi kapanır. (Bu bölüm için tamamı okunmadı; sınıf adları dosyadan listelendi.)
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -149,7 +164,8 @@ Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping anima
 | `second` sorgu deseni | `^[0-9a-f]{64}$` | geçerli bir Google ikinci faktör biletinin görünümü |
 | parola uzunluğu | en az 8 (yeni parola), en çok 128 | yalnızca input öznitelikleri |
 | e-posta kodu | `[0-9 ]{6,7}`, en çok 7 karakter | rakamlar ve isteğe bağlı boşluk, örn. `123 456` |
-| ikinci kod | en çok 12 karakter | doğrulayıcı kodu |
+| ikinci kod | `CodeBoxes` içinde 6 rakam, kurtarma kodu olarak en çok 12 karakter | doğrulayıcı kodu veya kurtarma kodu |
+| TOTP penceresi | 30 sn, 250 ms'de bir tıklar | `CodeWindow` cihaz saatinden sayar |
 | görünen ad | en çok 80 | input özniteliği |
 | varsayılan hedef | `/dashboard` | dönüş adresi olmadan girişten sonra |
 | `/api/auth/login`, `/register` | ilk adım | e-posta kodu için `+ /code` |
@@ -165,6 +181,8 @@ Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping anima
 - `send`, başarılı gezinmeden sonra `pending` değerini bilerek true bırakır. `irisNavigate` sonrasına kod eklerseniz bunu unutmayın.
 - 202 dalı gösterilen e-posta için `codeFor || email` değerine dayanır; doğrudan kayıtta `codeFor` boş olabilir, bu yüzden `email` kullanılır.
 - `step`'e bağlı hata eşlemesi: `wrong_code` metni `second` adımında farklıdır. `send` kullanan yeni bir adım burada hesaba katılmalıdır.
+- `CodeBoxes` altıncı rakamda kendiliğinden gönderir. Yanlış kod kutuları temizler, yani her deneme altı yeni rakam ister; `pending` iken input devre dışıdır, bu yüzden biri yoldayken ikinci gönderim başlayamaz.
+- `CodeWindow` sunucunun değil cihazın saatini kullanır. Yanlış saat yanlış sayı gösterir ama gönderilen hiçbir şeyi değiştirmez.
 - URL'deki bilet (`second`) `replaceState` ile kaldırılır, ama önce render sırasında okunur; bu sıra korunmalıdır.
 - `sessionStorage` fırlatabilir (gizli mod); hem okumalar hem yazmalar try/catch içindedir. Bu korunmalıdır.
 - `{email}` içeren metinler `String.replace` ile yalnızca ilk geçtiği yerde değiştirilir.

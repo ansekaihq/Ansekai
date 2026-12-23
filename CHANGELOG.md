@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Login: the step of the authenticator code says where the code comes from, shows how many seconds the code on the phone has left, takes it in six boxes and goes on by itself after the sixth digit. A recovery code has its own switch on the card.
+
 ## 1.17.0
 
 - Security: register and upgrade told anyone with the public key of a game whether an email had an account in it, as often as they asked. One address gets that answer 100 times an hour in a game now, then `rate_limited`; signing in isn't counted.

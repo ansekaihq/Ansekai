@@ -207,6 +207,113 @@
   text-align: center;
 }
 
+/* The second step: where the code comes from, six boxes over one input and the 30 seconds of the app */
+.from {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 1.1rem;
+  background: #eeebff;
+}
+
+.from svg {
+  flex: none;
+}
+
+.from p {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.from small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.window {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 2.2rem;
+  height: 2.2rem;
+  place-items: center;
+  color: var(--brand);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.window svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+
+.window circle {
+  transition: stroke-dashoffset 250ms linear;
+}
+
+.boxes {
+  position: relative;
+  display: flex;
+  gap: 0.45rem;
+}
+
+.box {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  height: 3.6rem;
+  place-items: center;
+  border-radius: 1rem;
+  background: var(--page);
+  font-family: var(--display);
+  font-size: 1.75rem;
+  font-weight: 600;
+  transition: box-shadow 160ms ease, background 160ms ease;
+}
+
+.boxFilled {
+  background: #eeebff;
+}
+
+.boxCurrent {
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--brand);
+}
+
+.boxCurrent::after {
+  content: "";
+  width: 2px;
+  height: 1.4rem;
+  background: var(--brand);
+  animation: caret 1s steps(1) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The real input lies over the boxes, a tap anywhere on them types into it */
+.boxInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  opacity: 0;
+  cursor: text;
+}
+
 .links {
   display: flex;
   flex-wrap: wrap;
@@ -252,6 +359,15 @@
   }
 
   .hopping {
+    animation: none;
+  }
+
+  .box,
+  .window circle {
+    transition: none;
+  }
+
+  .boxCurrent::after {
     animation: none;
   }
 }

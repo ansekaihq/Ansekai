@@ -4,7 +4,7 @@
 
 Ansekai is the game backend platform. Its web panel (the "frontend") is a Next.js app. This module is the `/login` page of that panel. It is the one page where a person signs in, creates an account, asks for a new password, or types a second-factor code (a code from an authenticator app).
 
-The folder is `Ansekai/frontend/src/app/login`. It has three files: a server page, a client form and a CSS module.
+The folder is `Ansekai/frontend/src/app/login`. It has four files: a server page, a client form, the code boxes of the second-factor step and a CSS module.
 
 ## Where it sits in the system
 
@@ -18,7 +18,8 @@ The folder is `Ansekai/frontend/src/app/login`. It has three files: a server pag
 |---|---|---|
 | [`page.tsx`](../../../frontend/src/app/login/page.tsx) | server page: `metadata`, `LeaveIfSignedIn`, `Form`, `LoginPage` | [part 1](part-1.md#ansekaifrontendsrcapploginpagetsx--server-page-guard-settings-layout) |
 | [`auth-form.tsx`](../../../frontend/src/app/login/auth-form.tsx) | client form: types `Mode`, `Step`, `Answer`; `AuthForm`, `changeMode`, `changeStep`, `send`, `submit`, `submitCode`, `submitForgot`, `sendAgain`, `passwordField`, `errorLine` | [part 1](part-1.md#ansekaifrontendsrcapploginauth-formtsx--the-whole-sign-in--sign-up--reset--code-form) |
-| [`login.module.css`](../../../frontend/src/app/login/login.module.css) | styles of the page (layout, mascot, card, tabs, fields, code input, done card) | [part 1](part-1.md#ansekaifrontendsrcapploginloginmodulecss--styles-of-the-login-page) |
+| [`second-step.tsx`](../../../frontend/src/app/login/second-step.tsx) | second-factor step pieces: `CodeBoxes` (six boxes over one input, sends at the sixth digit), `CodeWindow` (seconds left of the 30 s TOTP window) | [part 1](part-1.md#ansekaifrontendsrcapploginsecond-steptsx--six-code-boxes-and-the-30-second-window) |
+| [`login.module.css`](../../../frontend/src/app/login/login.module.css) | styles of the page (layout, mascot, card, tabs, fields, code input, code boxes and window, done card) | [part 1](part-1.md#ansekaifrontendsrcapploginloginmodulecss--styles-of-the-login-page) |
 
 Also in part 1: [settings and limits](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it). The architecture view is in [ARCHITECTURE.md](../../../frontend/src/app/login/ARCHITECTURE.md).
 
@@ -27,7 +28,8 @@ Also in part 1: [settings and limits](part-1.md#settings-constants-and-limits), 
 - **Server component vs client component**: `page.tsx` runs on the server; `auth-form.tsx` has `"use client"` and runs in the browser.
 - **Step**: which card is shown: `form`, `code`, `forgot`, `reset`, `second`. Plus the "waiting" card when `waitingFor` is set.
 - **Ticket**: a token the backend gives after a step that needs a code. It is sent back with the code.
-- **Second factor**: an extra code from an authenticator app for accounts that have one.
+- **Second factor**: an extra code from an authenticator app for accounts that have one. The step takes it in six boxes and sends at the sixth digit; a recovery code (one of the 10 saved ones) has its own switch.
+- **TOTP window**: an app code lives 30 seconds by the clock; `CodeWindow` shows how many are left.
 - **Pre-registration**: a site mode where sign up only leaves a request (HTTP 202), no session.
 - **Return address**: a `next` value that passes `safeReturn` (only `/connect?request=<uuid>`). Kept in `sessionStorage` under `returnKey`.
 - **Iris**: the panel page transition. `irisNavigate` leaves by code.
