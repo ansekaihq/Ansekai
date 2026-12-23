@@ -55,7 +55,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 
 ## 3. Durum ve nerede yaşar
 
-- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 20 tane).
+- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 26 tane).
 - Burada dosya yazılmaz. Dosya satırları silinir; baytlar Storage çöpüne gider, süpürme (sweep) Kura'dan kaldırır.
 - `account_revision`, diğer node'ların değişikliği fark etme yoludur (`homes::push_user` ve revision kontrolü; tam taşıma yolu (unclear: bu modülün dışında)).
 
@@ -80,6 +80,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 - Güvenilen: `auth::request_user` ile gelen oturum açmış kullanıcı.
 - Kontrol edilen: sahiplik (`owns_game` ya da `WHERE owner_id`), uuid biçimi (`is_uuid`), isimler (`clean_name`), izinli listeler (mode, encryption, key exchange, SDK, delivery), limit politikası (`limits::parse_policy`), Google client id biçimi, parola uzunluğu, sayı aralıkları.
 - Başkasının oyunu ile olmayan oyun aynı 404'ü verir.
+- `refuse_stopped`: kilitli bir oyuna (423) ya da askıdaki bir hesabın oyununa (`until` ile 403), iletme kancasından geçmeyen yollarda da (dünya yüklemeleri, panelin dosyaları) yeni bir şey girmez.
 - Kaçışsız: `array_of` ve `set_google_clients` `{a,b}` yazısını elle kurar; rotadaki kontroller korunmalı.
 - `purge_game` içindeki `std::format` yalnızca sabit tablo adlarını kullanır.
 - Paddle aboneliği ve daha pahalı planlar `/api/plan` ile değiştirilemez.
@@ -89,7 +90,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 - `find_game` yaklaşık 9 sorgu çalıştırır; sık çalışan yolda kullanma.
 - Sayfa boyu 25, sayfa en çok 1.000.000, arama en çok 254 karakter.
 - İsim en çok 60, token günü en çok 3650, Google client en çok 10.
-- `purge_game` tek transaction'da 20 DELETE yapar; çok büyük oyun uzun tutabilir.
+- `purge_game` tek transaction'da 26 DELETE yapar; çok büyük oyun uzun tutabilir.
 - `change_plan` içindeki `account_totals` satır kilidi altında çalışır.
 
 ## 8. Testler

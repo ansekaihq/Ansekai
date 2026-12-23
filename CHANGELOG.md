@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Worlds: what the bodies of a file name together has a limit, 6 million vertices, 16.8 million samples of heightfields and 1 million points of convex shapes, also when many bodies name the same data. The shapes of a version take 256 MB at most, and so do the worlds of all open rooms of a game on one server. A version kept from before that is over one of these no longer opens a room, export a smaller one. A game uploads one file at a time and 120 in an hour, an upload keeps the room on the disk like a file does.
+- Projects: 50 plugins, loops and templates, 20 deploy keys, the open rooms and the running loops of a plan hold when many requests come at once too.
+- Storage: a game has 10,000 files, or one for every 16 KB of the cloud saves of its plan when that is more, and 10,000 empty folders; above it an upload gets `too_many_files`.
+- Games: nothing new goes into a locked game or one of a held account, a world and a file of the panel included. A purged game takes its content and its deploy keys along, content of games purged before this no longer counts in the cloud saves.
+- Cache: reading a key on disk that ran out no longer holds up the cache of everyone, and a server with a big cache on disk starts at once.
 - Security: a program that registers with OAuth keeps each of its addresses whole, one with a comma was stored as two. An address has only the letters an address may have, and it is checked again when a sign in starts, on the consent page and when the user answers. The panel leaves only for an address that isn't a script.
 - Security: the codes in mails have 8 letters and digits in place of 6 digits. A code belongs to its email: once an address got 5 mails while a code lives, a new ticket takes the code of the newest one, so a stranger who asks for resets no longer closes the way of the owner.
 - Security: wrong passwords of a developer account no longer lock its owner out. After 50 wrong ones from everywhere each address has 3 tries, an address of the owner included, and right passwords don't count. This machine counts too.

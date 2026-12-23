@@ -19,8 +19,10 @@ namespace JPH
 // The Jolt shapes of a world: made once on a server, shared by every room that opens with it (docs/worlds.md)
 namespace ansekai::worlds
 {
-    inline constexpr std::size_t kMaxShapeMemory = 512ull * 1024 * 1024; // What the shapes of one version may take, more is refused at the upload
+    inline constexpr std::size_t kMaxShapeMemory = 256ull * 1024 * 1024; // What the shapes of one version may take, more is refused at the upload, and those of a game on one server
+    inline constexpr std::size_t kMaxTotalShapes = 4ull * 1024 * 1024 * 1024; // Of every game on a server, a quarter of a machine with less than 16 GB
     inline constexpr std::size_t kKeptBuilt = 8;                         // Versions kept made while no room holds them
+    inline constexpr int kBuildsAtOnce = 2;                              // Threads that make shapes, the rest of the server goes on
 
     // The shapes of a version, Jolt never changes a shape once it is made, so rooms on many threads read them at once
     struct Built;

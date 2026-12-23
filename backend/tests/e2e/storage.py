@@ -323,6 +323,18 @@ end)
     check(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": alice_id}, cookie=owner)[0] == 200, "delete the player")
     check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
+    # An empty file is a file too: a game has 10000 of them, and one more for every 16 KB of the cloud saves of its plan
+    sql(f"SET session_replication_role = replica; INSERT INTO storage_files (id, game_id, name, content_type, size, etag, access, object) SELECT gen_random_uuid(), '{game_id}', 'n' || n, 'text/plain', 0, '', 'private', 'none/' || n "
+        "FROM generate_series(1, 62000) n")
+    status, body = upload(b"", who=bob)
+    check(status == 403 and body["error"] == "too_many_files", f"a game full of empty files takes no other one, got {status} {body}")
+    sql(f"SET session_replication_role = replica; DELETE FROM storage_files WHERE game_id = '{game_id}' AND object LIKE 'none/%'")
+    check(upload(b"", who=bob)[0] == 201, "then it does again")
+    sql(f"INSERT INTO storage_folders (game_id, path) SELECT '{game_id}', 'folder' || n FROM generate_series(1, 10000) n")
+    status, _, text = call("POST", "/api/game/storage/folder", {"gameId": game_id, "path": "one more"}, cookie=owner)
+    check(status == 403 and json.loads(text)["error"] == "too_many_folders", f"and 10000 empty folders, got {status} {text}")
+    sql(f"DELETE FROM storage_folders WHERE game_id = '{game_id}'")
+
 
 def test_file_tunnels():
     """The bytes of files on a WebSocket of their own and on a stream of WebTransport, with the same checks as over HTTP."""

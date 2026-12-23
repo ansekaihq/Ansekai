@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <list>
@@ -336,29 +337,33 @@ namespace
         std::vector<std::string> objects;
         std::string object;
         Entry entry;
+        bool there = false;
 
         {
             std::lock_guard lock(mutex);
-            Item *item = find(id, objects);
 
-            if (item == nullptr)
+            if (Item *item = find(id, objects); item != nullptr)
             {
-                forget(objects);
-                return std::nullopt;
+                touch(*item);
+
+                if (item->tier == Tier::Memory)
+                {
+                    return entry_of(*item, item->value);
+                }
+
+                there = true;
+                object = item->object;
+                entry = entry_of(*item, "");
             }
-
-            touch(*item);
-
-            if (item->tier == Tier::Memory)
-            {
-                return entry_of(*item, item->value);
-            }
-
-            object = item->object;
-            entry = entry_of(*item, "");
         }
 
+        // One that ran out goes from the disk after the lock, everyone else goes on meanwhile
         forget(objects);
+
+        if (!there)
+        {
+            return std::nullopt;
+        }
 
         // A reader keeps working when a newer write deletes the object meanwhile
         auto value = read_object(object);
@@ -473,6 +478,23 @@ void ansekai::cache::open(const std::string &path, int64_t memory_budget)
 {
     budget = memory_budget;
 
+    // A cache doesn't live through a restart: the files of the store the last run left go at once, removing its keys one by one would take as long as it is big
+    std::error_code error;
+
+    for (const char *folder : {"data", "log"})
+    {
+        for (const auto &entry : std::filesystem::directory_iterator(std::filesystem::path(path) / folder, error))
+        {
+            if (entry.is_regular_file(error) && (entry.path().extension() == ".seg" || entry.path().extension() == ".log"))
+            {
+                std::filesystem::remove(entry.path(), error);
+            }
+        }
+    }
+
+    std::filesystem::remove(std::filesystem::path(path) / "snapshot", error);
+    std::filesystem::remove(std::filesystem::path(path) / "snapshot.tmp", error);
+
     tsunagi::Loop loop({.entries = 64});
 
     auto opened = wait_for<std::shared_ptr<kura::Store>>(loop, [&path, &loop](kura::Callback<std::shared_ptr<kura::Store>> done)
@@ -493,26 +515,6 @@ void ansekai::cache::open(const std::string &path, int64_t memory_budget)
         {
             throw std::runtime_error(std::string("the cache store can't make its bucket: ") + kura::describe(made.error()));
         }
-    }
-
-    // A cache doesn't live through a restart, what the last run left is garbage
-    for (bool removing = true; removing;)
-    {
-        auto page = (*opened)->list(kBucket);
-
-        removing = page && !page->objects.empty();
-
-        for (std::size_t index = 0; removing && index < page->objects.size(); index++)
-        {
-            const std::string &object = page->objects[index].key;
-
-            removing = wait_for<void>(loop, [&](kura::DoneCallback done) { (*opened)->remove(loop, kBucket, object, std::move(done)); }).has_value();
-        }
-    }
-
-    if (auto compacted = wait_for<kura::CompactResult>(loop, [&](kura::Callback<kura::CompactResult> done) { (*opened)->compact(loop, kCompactBelow, std::move(done)); }); !compacted)
-    {
-        std::cerr << "cache compaction failed: " << kura::describe(compacted.error()) << std::endl;
     }
 
     store = std::move(*opened);

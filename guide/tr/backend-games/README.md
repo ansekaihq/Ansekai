@@ -37,7 +37,7 @@ Sözcükler: **main**, hesap veritabanını tutan merkez sunucudur. **node**, fi
 | `include/ansekai/games/games.hpp` | `Game`, `CreateGame`, `ChangePlan`, `ANSEKAI_GAME_STOPPED`, yaşam döngüsü bildirimleri | [part-1](part-1.md#dosyalar) |
 | `include/ansekai/games/modules.hpp` | `ModuleConfig`, `GameDetail`, modül ayar bildirimleri | [part-1](part-1.md#dosyalar) |
 | `include/ansekai/games/routes.hpp` | `add_routes`, `module_json` | [part-1](part-1.md#dosyalar) |
-| `src/games/games.cpp` | `list_games`, `create_game`, `change_plan`, `apply_game_limit`, `purge_game` | [part-1](part-1.md#dosyalar) |
+| `src/games/games.cpp` | `list_games`, `create_game`, `change_plan`, `apply_game_limit`, `purge_game`, `refuse_stopped` | [part-1](part-1.md#dosyalar) |
 | `src/games/limit.cpp` | `enforce_game_limit` | [part-1](part-1.md#dosyalar) |
 | `src/games/modules.cpp` | izinli değerler, `find_game`, `set_module`, token/misafir/Google/SDK ayarları, `plugin_key` | [part-1](part-1.md#dosyalar) |
 | `src/games/routes.cpp` | bütün `/api/game*` ve `/api/plan` işleyicileri | [part-1](part-1.md#dosyalar) |

@@ -3,6 +3,7 @@
 import base64
 import json
 import math
+import os
 import socket
 import struct
 import time
@@ -180,6 +181,16 @@ def test_worlds():
     refused(world_file([{"position": [0, 0, 0], "shape": {"type": "heightfield", "size": 4, "scale": [1, 1, 1], "samples": {"offset": 0, "count": 9}}}], floats(*[0] * 9)),
             "size x size", "a heightfield with the wrong count")
     refused(world_file([{"position": [0, 0, 0], "shape": {"type": "box", "halfExtents": [1, 1, 1]}}] * 16385), "16384 bodies", "too many bodies")
+    # Bodies may name the same data again and again, what they name together has a limit: a small file can't ask for gigabytes of shapes
+    field = {"position": [0, 0, 0], "shape": {"type": "heightfield", "size": 1024, "scale": [1, 1, 1], "samples": {"offset": 0, "count": 1024 * 1024}}}
+    started = time.monotonic()
+    refused(world_file([field] * 2000, b"\0" * (4 * 1024 * 1024)), "more samples than", "2000 heightfields of the same data")
+    check(time.monotonic() - started < 5 * SLOWER, f"and quickly, it took {time.monotonic() - started:.1f} s")
+    mesh = {"position": [0, 0, 0], "shape": {"type": "mesh", "vertices": {"offset": 12, "count": 300000}, "indices": {"offset": 0, "count": 3}}}
+    refused(world_file([mesh] * 2000, uints(0, 1, 2) + b"\0" * 3600000), "more vertices than", "2000 meshes of the same vertices")
+    hull = {"position": [0, 0, 0], "shape": {"type": "convex", "points": {"offset": 0, "count": 256}}}
+    refused(world_file([hull] * 5000, b"\0" * 3072), "more points than", "5000 hulls of the same points")
+
     # Numbers that pass the checks of the file but make no shape in Jolt are refused at the upload too, never in a room
     refused(world_file([{"name": "Flat", "position": [0, 0, 0], "shape": {"type": "convex", "points": {"offset": 0, "count": 4}}}], floats(*[1, 2, 3] * 4)),
             "bodies[0] (Flat)", "a hull of one point four times")
@@ -277,6 +288,23 @@ def test_worlds():
     check(status == 200 and upload(world_file(bodies[:3], b""), name="From CI", engine="godot", given=given["ticket"])[0] == 201, f"a key that writes exports, got {status} {given}")
     check(ticket(cookie=None, extra={"Authorization": f"Bearer {reader}"})[0] == 401, "a key that only reads gets no ticket")
     check(call("GET", f"/api/game/worlds?id={game_id}", extra={"Authorization": f"Bearer {reader}"})[0] == 200, "but it lists the worlds")
+
+    # Nothing new goes into a game its plan has no room for, or of an account that is held: with a ticket from before it neither
+    status, given = ticket()
+    sql(DATABASE, f"UPDATE games SET locked_at = now() WHERE id = '{game_id}'")
+    check(ticket()[1].get("error") == "game_locked", "a locked game gets no ticket")
+    check(upload(world_file(bodies[:2]), name="Late", given=given["ticket"]) == (423, {"error": "game_locked"}), "nor takes a file with an older one")
+    status, _, text = call("POST", f"/api/storage/upload?gameId={game_id}&name=late.txt", {"late": True}, cookie=owner)
+    check(status == 423 and "game_locked" in text, f"nor a file of the panel, got {status} {text}")
+    sql(DATABASE, f"UPDATE games SET locked_at = NULL WHERE id = '{game_id}'")
+    sql(DATABASE, f"UPDATE users SET status = 'suspended' WHERE id = (SELECT owner_id FROM games WHERE id = '{game_id}')")
+    check(upload(world_file(bodies[:2]), name="Late", given=given["ticket"]) == (403, {"error": "account_suspended", "until": None}), "nor a game of a held account")
+    sql(DATABASE, f"UPDATE users SET status = 'active' WHERE id = (SELECT owner_id FROM games WHERE id = '{game_id}')")
+
+    # Every upload takes a processor to check, a game has 120 of them in an hour
+    given = ticket()[1]["ticket"]
+    statuses = [upload(b"NOPE", given=given)[0] for _ in range(121)]
+    check(statuses[-1] == 429, f"then it waits, got {statuses[-5:]}")
 
     # A new name, then the world goes and takes its bytes along
     check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Sketch"})[1].get("error") == "name_taken", "a rename to a taken name")
@@ -397,7 +425,10 @@ end)
     check(panel("templates/rollback", {"templateId": template, "version": 3})[1].get("error") == "world_gone", "a version whose world is gone doesn't come back")
     check(panel("templates/rollback", {"templateId": template, "version": 1})[0] == 200 and played("duel") == {"world": False}, "one without a world does")
 
-    # A deleted game takes its worlds, their files and its cheat reports along when it is purged, like its players and saves
+    # A deleted game takes its worlds, their files, its content, its keys and its cheat reports along when it is purged, like its players and saves
+    sql(DATABASE, f"INSERT INTO content_config (game_id, key, type, value) VALUES ('{game_id}', 'speed', 'int', '5')")
+    check(call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "left", "scopes": ["read"]}, cookie=owner)[0] == 201, "a deploy key")
+    check(sql(DATABASE, f"SELECT content_bytes FROM game_storage WHERE game_id = '{game_id}'") != "0", "content counts while the game is there")
     watch_trash()
     sql(DATABASE, f"INSERT INTO cheat_logs (game_id, template_name, message) VALUES ('{game_id}', 'duel', '{{\"player\":\"someone\"}}')")
     name = json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["name"]
@@ -412,6 +443,16 @@ end)
     check(sql(DATABASE, f"SELECT count(*) FROM worlds WHERE game_id = '{game_id}'") == "0" and sql(DATABASE, f"SELECT count(*) FROM world_versions WHERE game_id = '{game_id}'") == "0",
           "its worlds are gone")
     check(trashed(f"worlds/{game_id}/") != "0", "their files go to the trash")
+    check(sql(DATABASE, f"SELECT content_bytes FROM game_storage WHERE game_id = '{game_id}'") == "0", "its content no longer counts in the cloud saves")
+    check(sql(DATABASE, f"SELECT count(*) FROM deploy_keys WHERE game_id = '{game_id}'") == "0", "its deploy keys are gone")
+
+    # Every table of games loses the rows of a purged one, but those that hold its usage: a new table has to be in one of the two lists
+    kept = {"game_storage", "realtime_usage", "plugin_usage", "loop_usage", "storage_usage", "overage_notices", "metric_games"}
+    tables = set(sql(DATABASE, "SELECT table_name FROM information_schema.columns WHERE column_name = 'game_id' AND table_schema = 'public'").split())
+    left = {table for table in tables - kept if sql(DATABASE, f"SELECT count(*) FROM {table} WHERE game_id = '{game_id}'") != "0"}
+    source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../src/games/games.cpp")).read()
+    unnamed = {table for table in tables - kept if f'"{table}"' not in source} - {"content_bundles", "world_versions", "room_players"}
+    check(not left and not unnamed, f"a table forgot a purged game: {left or unnamed}")
     check(swept(f"worlds/{game_id}/"), "and the sweep takes them from Kura")
     unwatch_trash()
     check(sql(DATABASE, f"SELECT count(*) FROM cheat_logs WHERE game_id = '{game_id}'") == "0", "and its cheat reports are gone")

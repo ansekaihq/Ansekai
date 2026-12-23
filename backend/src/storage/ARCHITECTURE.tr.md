@@ -38,7 +38,7 @@ Modül bir oyunun dosyalarını tutar: satırlar PostgreSQL'de, baytlar Kura'da.
 
 ```
  istemci --POST /api/storage/upload--> open_upload
-     caller_of -> klasör, tür, oyuncu, replace mi?, ad, erişim, boyut ve plan
+     caller_of -> klasör, tür, oyuncu, durdurulmuş oyun mu (panel)?, replace mi?, ad, erişim, boyut ve plan
      reserve  (disk + hesap alanı)              red: 507 disk_full / 403 storage_full
      begin_file: id + object, INSERT storage_trash (1 gün sonra vadeli)
      -> Upload exchange
@@ -46,7 +46,7 @@ Modül bir oyunun dosyalarını tutar: satırlar PostgreSQL'de, baytlar Kura'da.
  bitiş           --> Upload::finish --> writer finish --> thread pool --> commit
  commit (thread pool, tek transaction, commit_file):
      [oyuncu satırını kilitle, dosyaları say] -> INSERT ya da UPDATE storage_files
-     -> hesap alanı kontrolü (usage::saves_fit) -> trash satırını DELETE -> COMMIT
+     -> hesap alanı kontrolü (usage::saves_fit) -> oyunun dosya sayısı -> trash satırını DELETE -> COMMIT
  tamam : 200 (replace) ya da 201 (yeni), {file} ile, yükleme baytları ölçülür
  hata  : trash satırı hemen vadeli, 403 storage_full / too_many_files, 404 file_not_found
 ```
@@ -102,7 +102,7 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 - `read_bytes`, `put_object`, `get_object`, `sweep` thread'in kendi loop'unu (`thread_loop()`) kullanır ve `wait_for` ile bekler. Ağ loop'unda çalışmamalıdır. `object_size` Kura `head`'i doğrudan çağırır.
 - `reserved_mutex` rezervasyon sayaçlarını korur. `has_room` dosya sistemine sorarken tutulur, bu yüzden kısa tut.
 - `Reservation`, `Upload` içinde `shared_ptr` ile tutulur; yıkıcı alanı mutex altında geri verir.
-- Veritabanı kilitleri: `commit_file` önce `SELECT ... FROM players ... FOR UPDATE` yapar; böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: önce oyuncu satırı, sonra dosyalar.
+- Veritabanı kilitleri: `commit_file` önce `SELECT ... FROM players ... FOR UPDATE` yapar; böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: önce oyuncu satırı, sonra dosyalar. `make_folder` saymadan önce oyunun adı altında sıraya girer (`db::line_up`).
 - `Transaction`, `commit()` çağrılmadan kapsamdan çıkarsa geri alır. `commit_file`'ın erken dönüşleri buna güvenir.
 
 ## 5. Nasıl bozulur ve nasıl toparlar
@@ -129,7 +129,7 @@ Nelere bakılır:
 
 - Oyun kimliği: `X-Ansekai-Key` (ya da `key`), `players::find_access`/`request_access` ile; durdurulmuş oyun, limitler ve adres kuralları `check_gate` ile. İmzalı bağlantı da `check_gate`'ten geçer.
 - Oyuncu kimliği: token `session_of` ile (`not_signed_in`, `token_expired`).
-- Panel kimliği: `auth::request_user` ve o kullanıcı için `games::find_game`; node, main'in biletini kontrol eder; yanlış home 421 `wrong_home` alır.
+- Panel kimliği: `auth::request_user` ve o kullanıcı için `games::find_game`; node, main'in biletini kontrol eder; yanlış home 421 `wrong_home` alır. Kilitli bir oyuna ya da askıdaki bir hesabın oyununa panelden de yeni bir şey girmez (`games::refuse_stopped`).
 - Sahiplik: `readable` (başkasının private dosyası yok gibi görünür), update ve delete için `not_your_file`, istemciler yalnız kendi dosyasını replace edebilir.
 - Girdi: her SQL `::uuid` dönüşümünden önce `is_uuid`, `valid_name`, `clean_folder`, `valid_content_type`, `known_access`, ayar aralıkları.
 - Başlık güvenliği: ad ve içerik türü kontrol karakteri ya da tırnak taşıyamaz; tünel `key`, `token`, `contentType` içinde CR ve LF'yi reddeder, gerisini yüzde-kodlar.
@@ -147,7 +147,7 @@ Nelere bakılır:
 - `read_bytes` en çok 1 MiB; `get_object` çağıranın `max_size` değeriyle sınırlı.
 - Sweep çağrı başına en çok 200 nesne siler; compaction her 120. sweep'te.
 - Disk `min(512 MiB, disk/20)` boş bırakır.
-- Oyuncu başına dosya sayısı varsayılan 100, ayar üst sınırı 10000.
+- Oyuncu başına dosya sayısı varsayılan 100, ayar üst sınırı 10000. Bir oyunun 10000 dosyası, ya da daha çoksa planının bulut kaydının her 16 KB'ı için bir dosyası, ve 10000 boş klasörü olabilir: Kura her nesnenin adını bellekte tutar.
 
 ## 8. Nasıl test edilir
 

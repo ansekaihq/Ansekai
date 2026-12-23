@@ -79,7 +79,7 @@ A folder directly under the open one: `name`, `path`, and `files` and `bytes` co
 What an upload asks to become: `id`, `game_id`, `owner_id`, `name`, `content_type`, `access`, `folder`, `object`, and `replace` (true when the id already exists and only its bytes change).
 
 #### `enum class Commit`
-Result of `commit_file`: `Done`, `NotFound` (replace of a file that is gone, or an unexpected error), `StorageFull` (the plan's space is full), `TooManyFiles` (the player is at its file limit).
+Result of `commit_file`: `Done`, `NotFound` (replace of a file that is gone, or an unexpected error), `StorageFull` (the plan's space is full), `TooManyFiles` (the player is at its file limit, or the game at the one of its plan).
 
 #### Declared functions
 `open`, `store`, `disk_full`, `has_room`, `Reservation` plus `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `sweep`, `file_json`, `folder_json`. Each is explained under `storage.cpp` below.
@@ -108,6 +108,9 @@ Runs one JSON call of a plugin (called from `plugins/vm.cpp`; `client_call` is a
 #### Constants of the file
 - `kMinFileSize` = 1000: smallest `maxFileSize` setting that `parse_settings` accepts.
 - `kMaxFilesPerPlayer` = 10000: biggest `maxFilesPerPlayer` setting it accepts.
+- `kMinFilesInGame` = 10000: files a game may have on every plan.
+- `kBytesForFile` = 16 KB: and one more for this much of the cloud saves of the plan, when that gives more. The store keeps the name of every file in memory.
+- `kMaxFoldersInGame` = 10000: empty folders of a game that the panel made.
 - `kSweepBatch` = 200: rows removed per sweep.
 - `kCompactEvery` = 120: compaction every 120th sweep (the ticker in `main.cpp` runs the sweep every `kTickPeriod` = 5 seconds, so a compaction about every 10 minutes).
 - `kCompactBelow` = 0.5: a Kura segment with less than half live bytes is rewritten.
@@ -140,7 +143,7 @@ A mutex, the total of reserved bytes, and a map account id to reserved bytes. Th
 Gives the reserved room back, under the mutex: subtracts `bytes` from the total (never below zero) and from the account entry, erasing the entry at zero. The `Upload` exchange holds the reservation by `shared_ptr`, so the room is freed when the upload object dies, however it ends.
 
 #### `reserve(bytes, account, account_used, account_limit, refusal)`
-Holds room for an upload. Under the mutex it checks two things. First `has_room(reserved_total + bytes)`: if not, `refusal = "disk_full"`. Then `account_used + reserved_of_account + bytes > account_limit`: if so, `refusal = "storage_full"`. Both return `nullptr`. Otherwise it adds to the totals and returns a `Reservation`. Why it exists: uploads that each fit alone could fill the disk together. Called only by `open_upload`.
+Holds room for an upload. Under the mutex it checks two things. First `has_room(reserved_total + bytes)`: if not, `refusal = "disk_full"`. Then `account_used + reserved_of_account + bytes > account_limit`: if so, `refusal = "storage_full"`. Both return `nullptr`. Otherwise it adds to the totals and returns a `Reservation`. Why it exists: uploads that each fit alone could fill the disk together. `account` is any name that shares a limit: `open_upload` uses the account, `worlds::keep_upload` the worlds of a game.
 
 #### `has_room(bytes)`
 Asks `std::filesystem::space` for the store's path. The reserve is `min(512 MiB, capacity/20)`. It returns true if `available >= reserve` and `available - reserve >= bytes`. If the disk cannot be asked (error), it returns true: "the write tells".
@@ -182,7 +185,7 @@ Lists files newest first (`created_at DESC, id DESC`) with keyset paging: `after
 Gives the folders right under `folder`, with count and total bytes of everything at any depth inside. It builds a CTE `paths` of the folder column of files plus the rows of `storage_folders` (empty folders; only when no owner is asked, because empty folders belong to nobody). Then it cuts the first path part after the prefix with `split_part`, groups and sorts by lowercased name. Example: files in `a/b` and `a/c/d` listed under `a` give folders `a/b` and `a/c`.
 
 #### `make_folder(database, game_id, path)`
-Inserts into `storage_folders`, ignoring duplicates. Parent folders show up by themselves because `list_folders` cuts paths.
+Inserts into `storage_folders`, ignoring duplicates. It counts and inserts in one transaction after `db::line_up("folders:" + game)`, so two at once can't both take the last place; false means that the game has `kMaxFoldersInGame` already (the route answers 403 `too_many_folders`). Parent folders show up by themselves because `list_folders` cuts paths.
 
 #### `move_folder(database, game_id, from, to)`
 Returns false if `from` or `to` is empty, they are equal, or `to` is inside `from`. In one transaction it rewrites `folder` of all files at or under `from`, copies the empty-folder rows to the new prefix, and deletes the old rows. Returns true. Prefix rewrite uses `substr(folder, length(from)+1)`.
@@ -198,7 +201,8 @@ Makes the upload visible in one transaction.
 1. If there is an owner and this is not a replace: lock the player row (`FOR UPDATE`) so two uploads cannot both take the last place, count the player's files, return `TooManyFiles` at the limit.
 2. A replace does `UPDATE storage_files` (name only changes when non-empty, new content type, size, etag, object) restricted to the id and game, and to the owner when there is one. A new file does `INSERT`. No row returned gives `NotFound`.
 3. Asks the account's used space (`storage_bytes + file_bytes`); the database trigger already counted this row. If `usage::saves_fit` says no, returns `StorageFull`.
-4. Deletes the trash row for the new object and commits. Returns `Done`.
+4. For a new file: counts the files of the game, an empty one is a file too. More than `kMinFilesInGame` or `storage_bytes of the plan / kBytesForFile`, whichever is more, gives `TooManyFiles`. The trigger holds the row of the account by now, so uploads at once count each other.
+5. Deletes the trash row for the new object and commits. Returns `Done`.
 Early returns leave the `Transaction` to roll back when it goes out of scope (it is not committed). The caller then marks the new bytes due.
 
 #### `update_file(database, game_id, id, name, access, folder, result)`
@@ -312,7 +316,7 @@ A wrapper that forwards to an inner exchange and runs the final response through
 Decides who calls. If there is an `X-Ansekai-Key` header or a `key` query value: `players::find_access` (401 `invalid_key`), `check_gate` with an empty mode (HTTP stays open for the bytes whatever the module wants), parse settings, and the session of the token (a player, optional). Else the panel: `auth::request_user` (401), on a node the ticket of the main must name this game (404 `game_not_found`), `games::find_game` (404), and if the game's home is another server the main answers 421 `wrong_home` with the home URL. Panel callers have `panel = true`, `metered = false`.
 
 #### `open_upload(request, body_size, context)` (private)
-The long gate before an upload, in order: caller; folder; content type default `application/octet-stream`; a client needs a player (401) and `player_uploads` (403 `uploads_disabled`); the panel may name a `playerId` (must exist in the game, else 404 `player_not_found`); content type valid; `id` query means replace (the file must be in this game, and a client must own it, else 404; the owner stays the old owner, and a client keeps itself); default access from settings; name valid unless a replace without a name; access known; `body_size` at most `max_file_size`; then the reservation (disk full gives 507, else 403 `storage_full`) using the account's used space minus the old size on a replace. At last `begin_file` and the `Upload`. All refusals go through `players::client_cors`.
+The long gate before an upload, in order: caller; folder; content type default `application/octet-stream`; a client needs a player (401) and `player_uploads` (403 `uploads_disabled`); the panel is refused for a stopped game (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`) and may name a `playerId` (must exist in the game, else 404 `player_not_found`); content type valid; `id` query means replace (the file must be in this game, and a client must own it, else 404; the owner stays the old owner, and a client keeps itself); default access from settings; name valid unless a replace without a name; access known; `body_size` at most `max_file_size`; then the reservation (disk full gives 507, else 403 `storage_full`) using the account's used space minus the old size on a replace. At last `begin_file` and the `Upload`. All refusals go through `players::client_cors`.
 
 #### `open_download(request, size, context)` (private)
 Finds the file by `id` (404). If a `signature` is given and valid, the link is enough (an img tag cannot send headers); then it still loads the game access and runs `check_gate`, because a link must not skip a stopped game, overage limit or the address rules (404 when the game access is gone). A signature that is present but invalid gives 403 `link_expired`. With no signature: `caller_of`, the file must belong to the game and be `readable` for a client (panel sees all). Then `If-None-Match` equal to the etag gives 304. Then `parse_range` (416 with `Content-Range: bytes */size` when invalid). Returns a `Download`.
@@ -364,6 +368,8 @@ Registers:
 | `kDefaultUrlSeconds` | 3600 | default signed link |
 | `kMinFileSize` | 1000 | smallest `maxFileSize` setting |
 | `kMaxFilesPerPlayer` | 10000 | biggest `maxFilesPerPlayer` setting |
+| `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | files of a game: 10000, or one per 16 KB of the plan when that is more |
+| `kMaxFoldersInGame` | 10000 | empty folders of a game |
 | `kSweepBatch` | 200 | trash rows per sweep |
 | `kCompactEvery` | 120 | sweeps between compactions |
 | `kCompactBelow` | 0.5 | segment rewritten below this live share |

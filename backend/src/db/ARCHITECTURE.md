@@ -80,6 +80,7 @@ The module writes no other files.
 - Calls block the calling thread, so they never belong on a Tsunagi network thread.
 - The only cross-thread signal is `g_away_until`.
 - Migrations use a PostgreSQL advisory lock (key `7262341`) so two servers do not migrate at once.
+- `line_up(database, name)` takes `pg_advisory_xact_lock` on the hash of a name: limits that are counted and then filled (plugins, loops, templates, deploy keys, folders of a game) hold when many requests come at once. It lasts until the outermost transaction ends.
 
 ## How it fails and recovers
 
@@ -117,6 +118,7 @@ The module writes no other files.
 
 - **New table or column:** add `backend/migrations/NNN_name.sql` with the next number (three digits; names sort as text). Never edit an old file. No `BEGIN`/`COMMIT` inside.
 - **Atomic work:** `Transaction tx(db); db.query(...); tx.commit();`
+- **A new limit of how many:** `Transaction`, `line_up` with a name of the game, count, insert, commit. Slow work before it.
 - **Name already taken:** catch `DatabaseError` and test `unique_violation()`.
 - **New error helper:** add a method to `DatabaseError` in `database.hpp`, define it in `database.cpp`, compare `state_`.
 - **Change timeouts:** config values `database_timeout_seconds` and `database_wait_seconds` (read in `main.cpp`); per call, pass the `timeout` argument.

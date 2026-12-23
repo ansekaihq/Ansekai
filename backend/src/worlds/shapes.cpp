@@ -19,6 +19,8 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstring>
 #include <deque>
@@ -26,6 +28,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <semaphore>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -291,7 +294,7 @@ namespace
         std::mutex mutex;
         std::unordered_map<std::string, std::weak_ptr<const Built>> made;
         std::unordered_map<std::string, std::shared_future<Made>> making; // Two rooms that open with the same world wait for one build
-        std::deque<std::shared_ptr<const Built>> kept;                   // Used lately, the next room doesn't build them again
+        std::deque<std::pair<std::string, std::shared_ptr<const Built>>> kept; // Used lately with their game, the next room doesn't build them again
     };
 
     Cache &cache()
@@ -300,6 +303,61 @@ namespace
 
         return instance;
     }
+
+    // What the shapes of every game may take on this machine
+    int64_t total_limit()
+    {
+        static const int64_t limit = std::min<int64_t>(ansekai::worlds::kMaxTotalShapes, static_cast<int64_t>(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE) / 4);
+
+        return limit;
+    }
+
+    // Bytes the versions of a game take here, those rooms hold and those that are kept
+    std::size_t memory_of(const Cache &shapes, const std::string &game_id)
+    {
+        std::size_t bytes = 0;
+
+        for (const auto &[key, made] : shapes.made)
+        {
+            if (auto alive = key.starts_with(game_id + "/") ? made.lock() : nullptr)
+            {
+                bytes += alive->bytes;
+            }
+        }
+
+        return bytes;
+    }
+
+    // Keep a new version, the mutex is held. What no room holds goes first, a game that still has too much or a machine without room gets a reason
+    std::optional<std::string> keep(Cache &shapes, const std::string &game_id, const std::string &key, const std::shared_ptr<const Built> &built)
+    {
+        std::erase_if(shapes.made, [](const auto &entry) { return entry.second.expired(); });
+
+        if (memory_of(shapes, game_id) + built->bytes > ansekai::worlds::kMaxShapeMemory)
+        {
+            std::erase_if(shapes.kept, [&game_id](const auto &kept) { return kept.first == game_id; });
+
+            if (memory_of(shapes, game_id) + built->bytes > ansekai::worlds::kMaxShapeMemory)
+            {
+                return std::format("the worlds of the open rooms take more than {} MB on this server", ansekai::worlds::kMaxShapeMemory >> 20);
+            }
+        }
+
+        while (!shapes.kept.empty() && (shapes.kept.size() >= ansekai::worlds::kKeptBuilt || ansekai::worlds::total_memory() > total_limit()))
+        {
+            shapes.kept.pop_front();
+        }
+
+        if (ansekai::worlds::total_memory() > total_limit())
+        {
+            return "this server has no memory left for worlds";
+        }
+
+        shapes.made[key] = built;
+        shapes.kept.emplace_back(game_id, built);
+
+        return std::nullopt;
+    }
 } // namespace
 
 /**
@@ -307,6 +365,11 @@ namespace
  */
 Made ansekai::worlds::build(const World &world)
 {
+    static std::counting_semaphore<kBuildsAtOnce> building(kBuildsAtOnce);
+
+    building.acquire();
+
+    std::unique_ptr<std::counting_semaphore<kBuildsAtOnce>, void (*)(std::counting_semaphore<kBuildsAtOnce> *)> done(&building, [](auto *place) { place->release(); });
     ansekai::plugins::physics::Paying paying(worlds_host());
 
     try
@@ -380,13 +443,9 @@ Made ansekai::worlds::shared(const std::string &game_id, const std::string &hash
 
         if (result)
         {
-            std::erase_if(shapes.made, [](const auto &entry) { return entry.second.expired(); });
-            shapes.made[key] = *result;
-            shapes.kept.push_back(*result);
-
-            if (shapes.kept.size() > kKeptBuilt)
+            if (auto refused = keep(shapes, game_id, key, *result))
             {
-                shapes.kept.pop_front();
+                result = std::unexpected(*refused);
             }
         }
 

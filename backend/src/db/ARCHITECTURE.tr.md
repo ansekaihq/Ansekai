@@ -80,6 +80,7 @@ Modül başka dosya yazmaz.
 - Çağrılar çağıran thread'i bloklar; bu yüzden Tsunagi ağ thread'inde olmamalı.
 - Thread'ler arası tek sinyal `g_away_until`'dir.
 - Migration'lar PostgreSQL advisory lock kullanır (anahtar `7262341`); iki sunucu aynı anda migrate etmez.
+- `line_up(database, name)`, bir adın hash'i üzerinde `pg_advisory_xact_lock` alır: sayılıp sonra doldurulan limitler (bir oyunun plugin'leri, loop'ları, şablonları, deploy anahtarları, klasörleri) çok istek aynı anda geldiğinde de tutar. En dıştaki transaction bitene kadar sürer.
 
 ## Nasıl bozulur ve nasıl düzelir
 
@@ -117,6 +118,7 @@ Modül başka dosya yazmaz.
 
 - **Yeni tablo veya sütun:** sıradaki numarayla `backend/migrations/NNN_ad.sql` ekle (üç hane; adlar yazı olarak sıralanır). Eski dosyayı asla değiştirme. İçine `BEGIN`/`COMMIT` koyma.
 - **Atomik iş:** `Transaction tx(db); db.query(...); tx.commit();`
+- **Yeni bir adet limiti:** `Transaction`, oyuna ait bir adla `line_up`, say, ekle, commit. Yavaş iş bundan önce.
 - **Ad zaten alınmış:** `DatabaseError` yakala ve `unique_violation()` kontrol et.
 - **Yeni hata yardımcısı:** `database.hpp`'deki `DatabaseError`'a metod ekle, `database.cpp`'de tanımla, `state_` ile karşılaştır.
 - **Zaman aşımlarını değiştirme:** config değerleri `database_timeout_seconds` ve `database_wait_seconds` (`main.cpp` okur); çağrı başına `timeout` argümanını ver.

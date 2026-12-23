@@ -297,7 +297,7 @@ Reads the game name and sends the owner a `kSecurityChanged` mail (change `deplo
 GET `/api/deploy-keys?gameId=`. 404 `game_not_found` if not owned. Returns `{keys:[...]}` ordered by creation.
 
 #### `create_key(request)`
-POST body `{gameId, name, scopes}`. 400 `invalid_request` (not JSON), 404 `game_not_found`, 400 `invalid_name` (empty or over 60), 400 `invalid_scopes`, 403 `too_many_keys` (20). Makes the secret, INSERTs the hash, mails the owner, returns 201 `{key, secret}`. This is the only time the secret leaves the server.
+POST body `{gameId, name, scopes}`. 400 `invalid_request` (not JSON), 404 `game_not_found`, 400 `invalid_name` (empty or over 60), 400 `invalid_scopes`, 403 `too_many_keys` (20). Counts and INSERTs the hash of the new secret in one transaction after `db::line_up("deploy_keys:" + game)`, so the limit holds when many requests come at once. Mails the owner, returns 201 `{key, secret}`. This is the only time the secret leaves the server.
 
 #### `change_scopes(request)`
 POST `{gameId, keyId, scopes}`. 400 `invalid_request` (not JSON), 404 `key_not_found` (also returned when the game is not the caller's, or `keyId` is not a uuid), 400 `invalid_scopes`. UPDATE scoped by key and game id, mails the owner, returns `{key}`.

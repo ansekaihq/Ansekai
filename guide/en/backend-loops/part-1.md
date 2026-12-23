@@ -230,7 +230,7 @@ Shared first step of the POST routes. Parses JSON, requires a JSON content type 
 Builds a throwaway `LoopMachine` to verify the code loads and offers a tick (and does not reach data at top level). Returns a `code_error` response or `nullopt`. Note: it dereferences the access without a null check.
 
 #### `panel_create` (POST `/api/game/loops/create`)
-Body: `gameId`, `name`, `source`, optional `tickRate` (default 1), optional graph. Checks in order: JSON, game, name (max 64 and `data::valid_key`) -> 400 `invalid_name`, source size -> 413 `source_too_large`, graph -> 400 `invalid_graph`, tick rate 1..plan max -> 400 `invalid_tick_rate`, loop count under 50 -> 403 `too_many_loops`. Inserts the row, returns 201 `{id}`. A unique violation gives 409 `name_taken`. Source is not compiled here.
+Body: `gameId`, `name`, `source`, optional `tickRate` (default 1), optional graph. Checks in order: JSON, game, name (max 64 and `data::valid_key`) -> 400 `invalid_name`, source size -> 413 `source_too_large`, graph -> 400 `invalid_graph`, tick rate 1..plan max -> 400 `invalid_tick_rate`, loop count under 50 -> 403 `too_many_loops`. Counts and inserts in one transaction after `db::line_up("loops:" + game)`, so the limit holds when many requests come at once; returns 201 `{id}`. A unique violation gives 409 `name_taken`. Source is not compiled here.
 
 #### `panel_save` (POST `/api/game/loops/save`)
 Saves `source` and the graph (a save without a graph keeps the old one, through `CASE WHEN`). Does not compile and does not change the live code. Returns `{}`.
@@ -245,7 +245,7 @@ Reads the saved name and source, calls `put_live` with no version.
 Body has an integer `version` (else 400 `invalid_version`). Finds that version's source (404 `version_not_found`) and calls `put_live` with it. Note: `version->get<int>()` is used for a value read as int64 above; a huge number would not match a row first, so it ends in 404.
 
 #### `panel_start` (POST `/api/game/loops/start`)
-Checks in order: overage limit (`usage::over_limit` -> 403 `overage_limit`), published (409 `not_published`), already running and in memory (returns `{}`), saved tick rate over plan (403 `tick_rate_over_plan`), number of other running loops at the plan max (403 `too_many_running`). Then sets `running = true`, clears `last_error`, and `launch`.
+Checks in order: overage limit (`usage::over_limit` -> 403 `overage_limit`), published (409 `not_published`), already running and in memory (returns `{}`), saved tick rate over plan (403 `tick_rate_over_plan`), number of other running loops at the plan max (403 `too_many_running`). Counting and `running = true` (with `last_error` cleared) are one transaction in the same line of the game, then `launch`.
 
 #### `panel_stop` (POST `/api/game/loops/stop`)
 Sets `running = false`, `Host::stop`.

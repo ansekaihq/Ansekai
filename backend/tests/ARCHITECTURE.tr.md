@@ -383,6 +383,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - `test_rooms`: Bu bölümdeki en büyük test. `Step(rooms, rooms.test_rooms)` ile çağrılır.
 - `test_room_fairness`: Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
+- `test_limit_races`: Oda, şablon, plugin, loop ve deploy anahtarı limitlerinin çok istek aynı anda geldiğinde de tuttuğunu kanıtlar.
 - `test_fps_example`: FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, ...
 - `test_cubes_example`: Godot demo odası Cube Party için aynı fikir (`SDKs/godot/demo/cubes.luau` ve `cubes.kumi.json`): tick 16, en fazla 16, `emptyClose` 60, `playersOpen` olan bir şablon.
 - `test_webtransport`: Odaları ve modülleri WebTransport (bir tarayıcıda QUIC/HTTP3) üzerinden `aioquic` Python kitaplığıyla test eder; kurulu değilse atlanır.
@@ -528,7 +529,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `fuzz/world_fuzz.cpp`
 
-- `LLVMFuzzerTestOneInput`: `ansekai::worlds::parse` çağırır. Bir ret boş olmayan bir mesaj taşımalıdır.
+- `LLVMFuzzerTestOneInput`: İlk bayta göre sabit verili bir JSON, kendi verisiyle bir JSON ya da bütün bir dosya üzerinde `ansekai::worlds::parse` çağırır. Bir ret boş olmayan bir mesaj taşımalı, kabul edilen world toplamların ve belleğin içinde kalmalıdır.
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--world-dosyası-okuyucusunu-fuzz-eder)
 

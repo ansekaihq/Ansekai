@@ -55,7 +55,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, `enforce_game_limit`, 
 
 ## 3. State and where it lives
 
-- No in-memory state in this module. Everything is in PostgreSQL: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`), plus tables owned by other modules that `purge_game` deletes (20 tables in `kTables`).
+- No in-memory state in this module. Everything is in PostgreSQL: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`), plus tables owned by other modules that `purge_game` deletes (26 tables in `kTables`).
 - No files written here. File rows are deleted; bytes go to the Storage trash and the sweep removes them from Kura.
 - `account_revision` is how other nodes notice a change (they learn via `homes::push_user` and revision checks; exact transport is (unclear: outside this module)).
 
@@ -80,6 +80,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, `enforce_game_limit`, 
 - Trusted: the signed-in user from `auth::request_user`.
 - Checked: ownership (`owns_game`, or `WHERE owner_id`), uuid shape (`is_uuid`), names (`clean_name`), allowed lists (modes, encryptions, key exchanges, SDKs, deliveries), limits policy (`limits::parse_policy`), Google client id shape, password length, number ranges.
 - Someone else's game and a missing game give the same 404.
+- `refuse_stopped`: nothing new goes into a locked game (423) or one of a held account (403 with `until`), on the roads that don't pass the forward hook too (uploads of worlds, files of the panel).
 - Not escaped: `array_of` and `set_google_clients` build `{a,b}` literals by hand; route checks must stay.
 - `std::format` in `purge_game` uses only constant table names.
 - Paddle subscription and dearer plans cannot be changed through `/api/plan`.
@@ -89,7 +90,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, `enforce_game_limit`, 
 - `find_game` runs about 9 queries; avoid it in hot paths.
 - Page size 25, page at most 1,000,000, search at most 254 chars.
 - Name at most 60, token days at most 3650, Google clients at most 10.
-- `purge_game` does 20 deletes in one transaction; a huge game may hold it long.
+- `purge_game` does 26 deletes in one transaction; a huge game may hold it long.
 - `account_totals` in `change_plan` runs under the row lock.
 
 ## 8. Tests

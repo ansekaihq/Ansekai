@@ -119,6 +119,7 @@ PLAN = [
     Step(server_code, server_code.test_hostile_arguments),
     Step(rooms, rooms.test_rooms),
     Step(rooms, rooms.test_room_fairness),
+    Step(rooms, rooms.test_limit_races),
     Step(rooms, rooms.test_webtransport),
     Step(rooms, rooms.test_fps_example),
     Step(rooms, rooms.test_cubes_example),

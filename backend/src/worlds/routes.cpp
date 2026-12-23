@@ -4,8 +4,10 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/http/stream.hpp"
+#include "ansekai/limits/limits.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/site/site.hpp"
@@ -16,12 +18,13 @@
 
 #include <tsunagi/core/loop.hpp>
 
-#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 
 /**
@@ -43,13 +46,30 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxNameSize = 64;
 constexpr std::size_t kMaxPanelFile = 512 * 1024; // A world the editor of the panel saves, primitives only
-constexpr int kMaxUploads = 4; // At once on a server, each holds its file in memory until it is checked
+constexpr int kMaxUploads = 4; // At once on a server and one of a game, each holds its file in memory until it is checked
+constexpr ansekai::limits::Rule kUploadsOfGame{ansekai::limits::Scope::AnyIp, 3600, 120, 0}; // Checking a file takes a processor for a while
 constexpr std::chrono::minutes kUploadTicket(10);
 constexpr std::string_view kUploadPurpose = "world_upload";
 
 namespace
 {
-    std::atomic<int> uploads{0};
+    // The games whose uploads are on their way
+    std::mutex uploads_mutex;
+    std::set<std::string> uploads;
+
+    bool begin_upload(const std::string &game_id)
+    {
+        std::scoped_lock lock(uploads_mutex);
+
+        return uploads.size() < kMaxUploads && uploads.insert(game_id).second;
+    }
+
+    void end_upload(const std::string &game_id)
+    {
+        std::scoped_lock lock(uploads_mutex);
+
+        uploads.erase(game_id);
+    }
 
     struct Uploader
     {
@@ -419,11 +439,6 @@ namespace
             return error_response(404, "not_found");
         }
 
-        if (auto held = ansekai::auth::refuse_held(request))
-        {
-            return *held;
-        }
-
         json body = json::parse(request.body, nullptr, false);
         std::string game = body.is_object() ? text_field(body, "gameId") : "";
         auto user = ansekai::auth::request_user(request);
@@ -439,6 +454,11 @@ namespace
         if (rows.empty())
         {
             return error_response(404, "game_not_found");
+        }
+
+        if (auto stopped = ansekai::games::refuse_stopped(ansekai::db::thread_connection(), game))
+        {
+            return *stopped;
         }
 
         std::string home = rows.front()[0]->empty() ? settings->node_name : *rows.front()[0];
@@ -458,6 +478,46 @@ namespace
     // Keep a checked file as the next version of the world with that name, a new locked world when there is none
     Response keep_upload(const std::string &user_id, const std::string &game_id, const std::string &name, const std::string &engine, const std::string &file)
     {
+        static ansekai::limits::Limiter limiter;
+        auto &database = ansekai::db::thread_connection();
+
+        // Everything that costs nothing comes before the file is looked at
+        if (!ansekai::games::find_game(database, user_id, game_id))
+        {
+            return error_response(404, "game_not_found");
+        }
+
+        if (auto stopped = ansekai::games::refuse_stopped(database, game_id))
+        {
+            return *stopped;
+        }
+
+        if (auto verdict = limiter.check(game_id, {.rules = {kUploadsOfGame}, .allow = {}, .block = {}}, ""); verdict.status != 0)
+        {
+            return {.status = 429,
+                    .body = json{{"error", "rate_limited"}, {"retryAfter", verdict.retry_after}}.dump(),
+                    .headers = {{"Retry-After", std::to_string(verdict.retry_after)}}};
+        }
+
+        std::string hash = ansekai::auth::sha256_hex(file);
+        std::string object = ansekai::worlds::object_name(game_id, hash);
+        bool stored = !database.query("SELECT 1 FROM world_versions WHERE game_id = $1 AND hash = $2 LIMIT 1", {game_id, hash}).empty();
+        std::shared_ptr<ansekai::storage::Reservation> reservation;
+
+        // The bytes hold their room on the disk and in the worlds of the game until they have their row, uploads at once count each other
+        if (!stored)
+        {
+            std::string refusal;
+            auto bytes = database.query("SELECT COALESCE(sum(size), 0) FROM (SELECT DISTINCT hash, size FROM world_versions WHERE game_id = $1) files", {game_id});
+
+            reservation = ansekai::storage::reserve(file.size(), "worlds:" + game_id, std::stoll(*bytes.front()[0]), ansekai::worlds::kMaxGameBytes, refusal);
+
+            if (!reservation)
+            {
+                return refusal == "disk_full" ? error_response(507, "disk_full") : error_response(413, "worlds_full");
+            }
+        }
+
         auto world = ansekai::worlds::parse(file);
 
         if (!world)
@@ -471,26 +531,8 @@ namespace
             return {.status = 400, .body = json{{"error", "invalid_world"}, {"message", built.error()}}.dump()};
         }
 
-        auto &database = ansekai::db::thread_connection();
-
-        if (!ansekai::games::find_game(database, user_id, game_id))
-        {
-            return error_response(404, "game_not_found");
-        }
-
-        std::string hash = ansekai::auth::sha256_hex(file);
-        std::string object = ansekai::worlds::object_name(game_id, hash);
-        bool stored = !database.query("SELECT 1 FROM world_versions WHERE game_id = $1 AND hash = $2 LIMIT 1", {game_id, hash}).empty();
-
         if (!stored)
         {
-            auto bytes = database.query("SELECT COALESCE(sum(size), 0) FROM (SELECT DISTINCT hash, size FROM world_versions WHERE game_id = $1) files", {game_id});
-
-            if (std::stoll(*bytes.front()[0]) + static_cast<int64_t>(file.size()) > ansekai::worlds::kMaxGameBytes)
-            {
-                return error_response(413, "worlds_full");
-            }
-
             // The trash takes the bytes if the version never gets its row, a crash in between leaves nothing
             database.query("INSERT INTO storage_trash (object, due_at) VALUES ($1, now() + interval '1 day') ON CONFLICT (object) DO UPDATE SET due_at = now() + interval '1 day'",
                            {object});
@@ -630,7 +672,7 @@ namespace
 
         ~Upload() override
         {
-            uploads--;
+            end_upload(game_id_);
         }
 
         void write(std::string bytes, std::function<void(bool)> done) override
@@ -730,13 +772,21 @@ namespace
             return std::unexpected(error_response(413, "world_too_large"));
         }
 
-        if (++uploads > kMaxUploads)
+        if (!begin_upload(ticket->game))
         {
-            uploads--;
             return std::unexpected(ansekai::http::busy_response());
         }
 
-        return std::make_shared<Upload>(context, ticket->user, ticket->game, name, engine, body_size);
+        // The upload gives the place of its game back when it goes, one that never came to be can't
+        try
+        {
+            return std::make_shared<Upload>(context, ticket->user, ticket->game, name, engine, body_size);
+        }
+        catch (...)
+        {
+            end_upload(ticket->game);
+            throw;
+        }
     }
 } // namespace
 

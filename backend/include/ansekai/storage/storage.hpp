@@ -88,7 +88,7 @@ namespace ansekai::storage
         Done,
         NotFound,     // A replace of a file that is gone
         StorageFull,  // The files of the plan are full
-        TooManyFiles  // The player has as many files as the game allows
+        TooManyFiles  // The player has as many files as the game allows, or the game as many as its plan
     };
 
     // Open the store of the files, it runs before the server starts and throws std::runtime_error on failure
@@ -152,7 +152,7 @@ namespace ansekai::storage
                                      bool shared_only = false);
 
     // Make an empty folder, its parents show up by themselves
-    void make_folder(db::Database &database, const std::string &game_id, const std::string &path);
+    bool make_folder(db::Database &database, const std::string &game_id, const std::string &path);
 
     // Move a folder and everything inside it, false means that the target is inside the folder itself
     bool move_folder(db::Database &database, const std::string &game_id, const std::string &from, const std::string &to);

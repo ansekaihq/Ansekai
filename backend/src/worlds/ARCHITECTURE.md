@@ -33,10 +33,12 @@ Upload from an exporter:
 Exporter --POST /api/worlds/ticket--> main: upload_ticket()
          <-- {url, ticket, maxSize} (url empty = this server is the home)
 Exporter --POST <home>/api/worlds/upload?name&engine, X-Ansekai-Ticket--> open_upload()
-   checks ticket, name, engine, size, <=4 uploads  -> Upload (streams bytes)
+   checks ticket, name, engine, size, <=4 uploads and one of the game  -> Upload (streams bytes)
    Upload::finish() -> blocking pool (keyed by game id) -> keep()
-   keep_upload(): parse -> build -> sha256 hash
-      new hash? -> game bytes <= 512 MB -> storage_trash row (due 1 day) -> put_object
+   keep_upload(): game stopped? 423/403 -> 120 an hour? 429 -> sha256 hash
+      new hash? -> storage::reserve: free disk (507), game bytes <= 512 MB (413)
+      parse -> build (400 invalid_world)
+      new hash? -> storage_trash row (due 1 day) -> put_object
       transaction (game row FOR UPDATE): world row / version number / world_versions row
         / remove trash row / prune old versions
    -> 201 {world, version} or {unchanged:true}
@@ -51,7 +53,8 @@ rooms.cpp: world hash known and node is the home
   -> shared(game, hash)
        lock: live in `made`? return it : wait on `making` future : register promise
        builder: bytes (fetch() or storage::get_object) -> sha256 == hash? -> parse -> build
-       store in `made` (weak) and `kept` (last 8), fulfil promise
+       keep(): the game under 256 MB here, the server under its total? -> `made` (weak) and `kept` (last 8)
+       fulfil promise
   -> RoomWorld(Built): Jolt system, add_bodies, add_objects, OptimizeBroadPhase
 room loop: step(seconds), cast/raycast/touching/hold/let_go/place/move_to/put_player...
 ```
@@ -66,7 +69,9 @@ room loop: step(seconds), cast/raycast/touching/hold/let_go/place/move_to/put_pl
 | `Built` shapes | process memory, cache (`made` weak, `kept` 8 strong) | while a room uses it, plus 8 recent |
 | `RoomWorld::State` | process memory, owned by the room | room life |
 | local ticket key | process memory (`local_key`) | until restart |
-| `uploads` counter | atomic in memory | per upload |
+| `uploads` (games with an upload) | set in memory under `uploads_mutex` | per upload |
+| uploads of a game in an hour | `static limits::Limiter` in `keep_upload` | lost on restart |
+| reserved bytes of an upload | `storage::Reservation` | until the version has its row |
 
 ## 4. Database
 
@@ -77,7 +82,7 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 - JSON routes run as `RouteMode::Blocking` on the thread pool (they use the database).
 - Upload: bytes arrive on the network loop; `finish` submits `keep()` to the blocking pool keyed by game id, so uploads of one game run one after another. The reply is posted back to the loop. If the pool refuses: busy response.
 - `keep_upload` and `create_world` lock the game row (`FOR UPDATE`) to keep the 20-world limit and version numbers right.
-- Shape cache: one mutex around three maps. Building runs outside the lock; waiters use a shared future.
+- Shape cache: one mutex around three maps. Building runs outside the lock, on two threads at once (`kBuildsAtOnce`, a semaphore); waiters use a shared future.
 - `Built` is immutable and read by many room threads at once.
 - `RoomWorld` has no locks (no-lock Jolt interfaces) and must be used from its room's thread only.
 - Memory accounting: a `Paying` scope around Jolt allocations charges the room's `Host` (or `worlds_host()` for shared shapes). `host` is the first member of `State` so it is destroyed last.
@@ -89,6 +94,8 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 - `put_object` fails: 500 `storage_failed`.
 - Bad or missing file when a room opens: `shared` returns an error (default "the file of the world is missing"); failures are not cached; the room does not start (`world_unavailable`).
 - Shapes too big: `kMaxShapeMemory` error; `std::bad_alloc` becomes "its shapes don't fit in memory".
+- No memory left when a room opens: the versions no room holds go first; when the open rooms of the game take 256 MB or the server is at its total, the room gets `world_unavailable` and the reason is in the log of the server.
+- The game was locked or its account held after the ticket: 423 `game_locked` or 403 `account_suspended`, the file isn't looked at.
 - Exceptions in `keep()` become 500 `server_error`.
 - Same bytes uploaded again: `{unchanged: true}`.
 
@@ -97,18 +104,18 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 - Trusts nothing from the exporter: ticket checked (HMAC, expiry, purpose), then the whole file is parsed and built again.
 - Tickets: local `world.<user>.<game>.<until>.<hmac>` or a member ticket with purpose `world_upload`, so a deploy key never gets a panel ticket.
 - Panel routes use `panel_game`: signed in, UUID, owner of the game; else 404 (does not reveal other games).
-- File checks: every number finite and in range, `find` instead of `[]`, overflow-safe part bounds, limits on bodies, triangles, sizes, names.
+- File checks: every number finite and in range, `find` instead of `[]`, overflow-safe part bounds, limits on bodies, sizes, names, and on the triangles, vertices, hull points and samples of all bodies together, counted before their data is read.
 - A stored file is addressed by sha256; `shared` re-checks the hash.
 - Locked (engine) worlds cannot be saved from the panel; panel worlds refuse exports.
 
 ## 8. Performance limits
 
-32 MB file, 16384 bodies, 256 objects, 2,000,000 triangles, 20 worlds and 512 MB per game, 4 uploads at once per server, 30 versions kept, 512 MB shape memory per version, 8 built versions kept. Meshes are merged by (friction, restitution) so thousands of meshes become few bodies. A room reserves still bodies + 256 slots. `step` cuts time to 0.25 s and uses 1 to 4 collision steps. Full table: [part-1.md](../../../guide/en/backend-worlds/part-1.md#settings-constants-and-limits).
+32 MB file, 16384 bodies, 256 objects; over all bodies 2,000,000 triangles, 6,000,000 vertices, 1,000,000 hull points and 16.8 million samples; 20 worlds and 512 MB per game, 4 uploads at once per server and one of a game, 120 uploads of a game in an hour, 30 versions kept; 256 MB shape memory per version and per game on a server, 4 GB or a quarter of the machine for every game together, 2 builds at once, 8 built versions kept. Meshes are merged by (friction, restitution) so thousands of meshes become few bodies. A room reserves still bodies + 256 slots. `step` cuts time to 0.25 s and uses 1 to 4 collision steps. Full table: [part-1.md](../../../guide/en/backend-worlds/part-1.md#settings-constants-and-limits).
 
 ## 9. How it is tested
 
-- `backend/tests/e2e/worlds.py`: `test_worlds` (routes, tickets, checks, limits, deploy keys, delete) and `test_room_worlds` (templates, rooms, plugin reaching the world, purge); helpers `world_file`, `world_file_with_objects`, `upload_raw`, `every_shape`, `upload_world`, `arena`.
-- `backend/tests/fuzz/world_fuzz.cpp`: a taken file must build or fail with a message, and `parse(write(w))` must match. It is the only caller of `write`.
+- `backend/tests/e2e/worlds.py`: `test_worlds` (routes, tickets, checks, limits, locked games and held accounts, deploy keys, delete) and `test_room_worlds` (templates, rooms, plugin reaching the world, purge); helpers `world_file`, `world_file_with_objects`, `upload_raw`, `every_shape`, `upload_world`, `arena`.
+- `backend/tests/fuzz/world_fuzz.cpp`: a taken file must stay in the totals and build in `kMaxShapeMemory` or fail with a message, and `parse(write(w))` must match. It is the only caller of `write`.
 - `backend/tests/e2e/network.py` touches the remote-home world fetch.
 
 ## 10. How to add / change

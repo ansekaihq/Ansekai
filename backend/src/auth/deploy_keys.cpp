@@ -271,6 +271,10 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
+        ansekai::db::Transaction transaction(database);
+
+        ansekai::db::line_up(database, "deploy_keys:" + *game);
+
         if (std::stoi(*database.query("SELECT count(*) FROM deploy_keys WHERE game_id = $1", {*game}).front()[0]) >= kMaxKeys)
         {
             return error_response(403, "too_many_keys");
@@ -280,6 +284,7 @@ namespace
         auto rows = database.query("INSERT INTO deploy_keys (game_id, name, prefix, key_hash, scopes) VALUES ($1, $2, $3, $4, $5::text[]) RETURNING " ANSEKAI_KEY_COLUMNS,
                                    {*game, name, secret.substr(0, kShownSize), ansekai::auth::sha256_hex(secret), array_text(*scopes)});
 
+        transaction.commit();
         tell(database, owner, *game, "created", name, *scopes);
 
         // The only time the key leaves the server, only its hash stays

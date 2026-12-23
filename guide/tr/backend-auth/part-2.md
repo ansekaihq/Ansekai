@@ -42,7 +42,7 @@ Her normal kullanıcı şifre VE kendisine e-postayla gönderilen bir kodla giri
 
 Tüm backend'deki diğer her korumalı rota, kimin istek yaptığını öğrenmek için `request_user(request)` çağırır. Main üzerinde oturum çerezini okur; çerez yoksa bir OAuth token'ı, sonra bir deploy anahtarı dener. Bir node üzerinde ise main'den gelen imzalı bir bileti (ticket) okur (`homes::read_ticket`).
 
-`main.cpp` her şeyi kaydeder: önce `auth::add_routes`, sonra `auth::second_factor::add_routes`. Ayrıca `refuse_held` fonksiyonunu router'ın "forward" (iletme) kancasına (hook) takar ve `worlds/routes.cpp` de `refuse_held` fonksiyonunu çağırır.
+`main.cpp` her şeyi kaydeder: önce `auth::add_routes`, sonra `auth::second_factor::add_routes`. Ayrıca `refuse_held` fonksiyonunu router'ın "forward" (iletme) kancasına (hook) takar. Dünya yüklemeleri ve panelin dosyaları `games::refuse_stopped`'a sorar.
 
 ## Dosyalar
 
@@ -183,7 +183,7 @@ Kimin istek yaptığını söyleyen tek fonksiyon. Bir node üzerinde (`site::se
 Şunları kaydeder: POST `/api/auth/register`, `/register/code`, `/login`, `/login/code`, `/forgot`, `/reset`, `/logout`; GET `/api/auth/me`; POST `/api/account/email`, `/email/code`, `/name`, `/avatar`, `/avatar/remove`; GET `/api/account/avatar`; GET `/api/auth/google`, `/api/auth/google/callback`. Config referansla yakalanır, bu yüzden router'dan uzun yaşamalıdır.
 
 #### `ansekai::auth::refuse_held(request)` (public)
-İletilen panel istekleri için (ve worlds tarafından) çağrılır. Yalnızca `/api/games`, `/api/plan`, `/api/game` veya `/api/game/...` yollarına yapılan GET olmayan istekler kontrol edilir. `suspended` bir hesap 403 `account_suspended` alır (`until` ile). Sonra: `/api/game/delete` dışındaki bir `/api/game/` altı yol için, oyun (`homes::request_game`'den, 36 karakter) bu kullanıcıya aitse ve kilitliyse (planın oyun sınırının üstünde) ve silinmemişse 423 `game_locked`. Silmeye izin verilir ki sahip yer açabilsin. Boş, "devam et" demektir.
+İletilen panel istekleri için çağrılır. Yalnızca `/api/games`, `/api/plan`, `/api/game` veya `/api/game/...` yollarına yapılan GET olmayan istekler kontrol edilir. `suspended` bir hesap 403 `account_suspended` alır (`until` ile). Sonra: `/api/game/delete` dışındaki bir `/api/game/` altı yol için, oyun (`homes::request_game`'den, 36 karakter) bu kullanıcıya aitse ve kilitliyse (planın oyun sınırının üstünde) ve silinmemişse 423 `game_locked`. Silmeye izin verilir ki sahip yer açabilsin. Boş, "devam et" demektir.
 
 ### `src/auth/second_factor.cpp` — admin için TOTP ikinci adımı
 

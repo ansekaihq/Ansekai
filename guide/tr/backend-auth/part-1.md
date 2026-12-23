@@ -297,7 +297,7 @@ Oyun adını okur ve sahibine bir `kSecurityChanged` postası gönderir (değiş
 GET `/api/deploy-keys?gameId=`. Sahip değilse 404 `game_not_found`. `{keys:[...]}` döndürür, oluşturma sırasına göre.
 
 #### `create_key(request)`
-POST gövdesi `{gameId, name, scopes}`. 400 `invalid_request` (JSON değil), 404 `game_not_found`, 400 `invalid_name` (boş ya da 60'tan uzun), 400 `invalid_scopes`, 403 `too_many_keys` (20). Sırrı üretir, özeti INSERT eder, sahibine posta atar, 201 `{key, secret}` döndürür. Sırrın sunucudan çıktığı tek an budur.
+POST gövdesi `{gameId, name, scopes}`. 400 `invalid_request` (JSON değil), 404 `game_not_found`, 400 `invalid_name` (boş ya da 60'tan uzun), 400 `invalid_scopes`, 403 `too_many_keys` (20). `db::line_up("deploy_keys:" + game)` sonrasında tek bir transaction içinde sayar ve yeni sırrın özetini INSERT eder, böylece limit çok istek aynı anda geldiğinde de tutar. Sahibine posta atar, 201 `{key, secret}` döndürür. Sırrın sunucudan çıktığı tek an budur.
 
 #### `change_scopes(request)`
 POST `{gameId, keyId, scopes}`. 400 `invalid_request` (JSON değil), 404 `key_not_found` (oyun çağıranın değilse ya da `keyId` uuid değilse de bu döner), 400 `invalid_scopes`. Anahtar ve oyun kimliğiyle sınırlı UPDATE, sahibine posta, `{key}` döndürür.

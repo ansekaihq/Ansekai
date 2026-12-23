@@ -208,7 +208,7 @@ Kısayol tuşlu üç araç: Move W, Turn E, Size R.
 Segmentli kontrol için etiketler ve her hareket türü için bir cümle (still = duvar; dynamic = düşer ve itilir; kinematic = yalnızca oda kodu hareket ettirir).
 
 #### `saveErrors`
-`worlds_full` (oyun başına 512 MB), `world_locked`, `world_not_found` için metinler.
+`worlds_full` (oyun başına 512 MB), `world_locked`, `world_not_found`, `rate_limited` (saatte 120 kayıt), `disk_full` ve `game_locked` için metinler.
 
 #### `NumberField({ label, value, min, onCommit })`
 Bir sayı için metin girdisi. Kendi metnini tutar. Blur ya da Enter'da ayrıştırır; boş, sonlu olmayan ya da `min`'in altındaysa metni eski değere sıfırlar; değişmiş geçerli bir sayı 3 ondalığa yuvarlanarak `onCommit` çağırır. Üstü ona değeri içeren bir `key` verir, böylece yeni bir değer onu yeniden başlatır.

@@ -590,6 +590,10 @@ namespace
             return *stop;
         }
 
+        ansekai::db::Transaction transaction(database);
+
+        ansekai::db::line_up(database, "templates:" + call.game);
+
         if (std::stoi(*database.query("SELECT count(*) FROM room_templates WHERE game_id = $1", {call.game}).front()[0]) >= kMaxTemplatesInGame)
         {
             return error_response(403, "too_many_templates");
@@ -603,6 +607,8 @@ namespace
                                        {call.game, name, std::to_string(settings.tick_rate), std::to_string(settings.max_players), optional_text(settings.empty_close),
                                         std::to_string(settings.lifetime), source, connection.mode, connection.delivery, connection.encryption, connection.key_exchange,
                                         std::to_string(settings.match_size), std::to_string(settings.match_wait), settings.players_open ? "true" : "false", graph.text});
+
+            transaction.commit();
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }

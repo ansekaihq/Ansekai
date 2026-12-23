@@ -262,11 +262,14 @@ World depolamasını ve yüklemeyi kanıtlar:
 - Başta boş liste; sınır `worlds` 20'dir; yalnızca sahibi onları görür. Panelde bir world oluşturmak (`engine == "panel"`, kilitli değil, sürüm 0); adlar benzersizdir (`name_taken`); kötü adlar (boş, baştaki boşluk, eğik çizgi, 65 karakter, `<script>`) `invalid_name` verir; yabancılar 404 alır.
 - Yükleme bileti: `url` tek sunucuda boştur, `maxSize` 32 MB'tır; yalnızca sahibi (aksi halde 401/404); bilet yalnızca yüklemeyi açar, panel yollarını açmaz.
 - `invalid_world` ile retler: yanlış magic, biçim 2, dosyadan uzun JSON ("cut off"), NaN, sonlu olmayan veri, çok uzak konum, birim olmayan bir kuaterniyon (quaternion), yarıçap 0, bilinmeyen şekil, köşeleri aşan mesh indeksi, veri dışında ya da hizası bozuk parçalar, yanlış sayılı heightfield, 16384'ten fazla gövde ve şekil oluşturmayan bir hull (mesaj `bodies[0] (Flat)` adını verir). Reddedilen dosya hiç bayt ve `storage_trash` satırı bırakmaz.
+- Toplamlar: hepsi aynı küçük veriyi adlandıran 2000 heightfield, 2000 mesh ya da 5000 hull reddedilir ("more samples than", "more vertices than", "more points than"), heightfield'lar 5 saniye içinde.
 - 32 MB'ı aşan bir dosya, gövde okunmadan başından reddedilir (`413 world_too_large`) (ham bir soket yalnızca büyük bir `Content-Length` ile başlıkları gönderir).
 - Yanlış bilet `401 invalid_ticket` verir; engine unity/godot olmalıdır (`invalid_engine`); bir dışa aktarım hiçbir zaman bir panel world'ünün üzerine yazmaz (`world_of_the_panel`).
 - Panel kendi world'ünü sonraki sürümler olarak kaydedebilir (`/api/game/worlds/save`, dosya base64 olarak); bozuk dosya sürüm olmaz; bir şekilde eksik alanlar çökme değil `invalid_world` verir; şekil türü olmayan nesneler de öyle; yabancılar 404 alır.
 - Her şekille dışa aktarım: sürüm 1, `locked` true, 7 gövde, 2 üçgen, boyut baytlara eşit; aynı baytlar yeniden gönderilirse 200 `unchanged` verir; panel bir dışa aktarımın üzerine kaydedemez (`world_locked`); değişmiş bir sahne sürüm 2 olur; sürüm listesi en yeniyi önce ve source ile gösterir; her sürümün dosyası bayt bayt aynıdır; bilinmeyen sürüm 404.
 - Yazma kapsamlı bir dağıtım anahtarı bilet alır ve yükleyebilir; salt okunur anahtar bilet alamaz (401) ama world'leri listeleyebilir.
+- Durdurulmuş oyunlar: kilitli bir oyun bilet alamaz (`game_locked`), eski bir biletle world (423) ve panelden dosya almaz; askıdaki bir hesabın oyunu `until` ile `account_suspended` verir.
+- Saatte 120 yükleme: tek biletle gönderilen 121 bozuk dosyanın sonuncusu 429'dur.
 - Yeniden adlandırma (`name_taken` mümkün), silme (yalnızca sahibi) ve world'ün iki dosyası da vadesi hemen gelmiş olarak `storage_trash`'e girer, süpürme (sweep) onları alır. Sunucunun süpürmesi onları test bakmadan önce alabilir; bu yüzden `watch_trash()` `storage_trash` üzerine, vadesi gelen her nesneyi `e2e_trashed` tablosuna yazan bir trigger koyar. `trashed(prefix)` onları sayar, `swept(prefix)` çöpte hiçbiri kalmayana kadar 30 sn'ye kadar bekler. `unwatch_trash()` trigger'ı kaldırır.
 İç yardımcılar `panel`, `ticket`, `upload`, `worlds`, `refused`, `save`, `file`.
 
@@ -283,7 +286,7 @@ Bir zemini (üst yüzü y 0'da) ve `wall_x` konumunda x ekseni boyunca bir duvar
 - Taslak world'ü ve `liveVersion` değerini adlandırır; yayınlamak sürüm 1'i korur. Yeni bir dışa aktarım (duvar 8'de) şablon yeniden yayınlanana kadar odaları kımıldatmaz (yeni odalar hâlâ 4.5 görür, yayınladıktan sonra 7.5).
 - Bir world sayfası onu kullanan şablonları listeler; kullanımdayken silmek şablon adlarıyla `409 world_in_use` verir.
 - Başka bir world'e geçtikten sonra ilki silinebilir; world'ü gitmiş bir şablon sürümüne geri dönmek `world_gone` verir; world'süz bir sürüm çalışır.
-- Temizleme (purge): bir oyunu silmek ve `deleted_at` değerini 61 gün yaşlandırmak, temizleme işinin `purged_at` ayarlamasına, `worlds`, `world_versions` ve `cheat_logs` kayıtlarını kaldırmasına yol açar; dosyalar `storage_trash`'e girer (`watch_trash()` ile görülür) ve süpürme onları alır. Test her biri için 30 sn'ye kadar bekler.
+- Temizleme (purge): bir oyunu silmek ve `deleted_at` değerini 61 gün yaşlandırmak, temizleme işinin `purged_at` ayarlamasına, `worlds`, `world_versions`, `cheat_logs`, içerik (`content_bytes` 0 olur) ve deploy anahtarı kayıtlarını kaldırmasına yol açar; dosyalar `storage_trash`'e girer (`watch_trash()` ile görülür) ve süpürme onları alır. Test her biri için 30 sn'ye kadar bekler. Sonra PostgreSQL'e `game_id` taşıyan her tabloyu sorar: kullanım tabloları (`kept`) dışında hiçbirinde oyunun satırı kalmış olamaz ve her birinin adı `games.cpp` içinde geçmelidir; böylece yeni bir tablo unutulamaz.
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — fuzzer'lar nasıl derlenir
 
@@ -370,13 +373,19 @@ Aynı baytlar üzerinde `wire::Reader::skip` ve `wire::Reader::json` çalıştı
 ### `Ansekai/backend/tests/fuzz/world_fuzz.cpp` — world dosyası okuyucusunu fuzz eder
 
 #### `data()`
-Sabit bir ikili blok yapar: 512 float (-2.0'dan adım adım artan değerler) sonra 512 küçük uint32 indeks (0 ile 5). Ayrıştırıcının ilk kontrollerini geçmesini sağlar.
+Yalnızca JSON olan girdiler için sabit bir ikili blok yapar: 512 float (-2.0'dan adım adım artan değerler) sonra 512 küçük uint32 indeks (0 ile 5). Ayrıştırıcının ilk kontrollerini geçmesini sağlar.
 
-#### `file(json, size)`
-Tam bir world dosyası kurar: `AWLD`, biçim 1, JSON uzunluğu, JSON olarak fuzz girdisi, 4'e dolgu ve sabit veri (bir kez, bir static içinde hesaplanır).
+#### `file(json, after)`
+Tam bir world dosyası kurar: `AWLD`, biçim 1, JSON uzunluğu, JSON, 4'e dolgu ve ardından gelen `after` verisi.
+
+#### `file_of(input)`
+Girdinin ne olduğunu ilk baytından seçer: `w`, gerisi başlığıyla birlikte bütün bir dosyadır; `d`, aralarında satır sonu olan JSON ve veridir; başka her şey, sabit `data()`'dan önceki JSON'dur. Böylece fuzzer başlığa, ofsetlere ve veriyi paylaşan şekillere de ulaşır.
+
+#### `within_limits(world)`
+Kabul edilmiş bir world'ün gövdelerinin köşelerini, örneklerini ve noktalarını toplar, bunları ve üçgenlerini `kMaxVertices`, `kMaxSamples`, `kMaxHullPoints` ve `kMaxTriangles` ile karşılaştırır.
 
 #### `LLVMFuzzerTestOneInput(input, size)`
-`ansekai::worlds::parse` çağırır. Bir ret boş olmayan bir mesaj taşımalıdır. Kabul edilirse `worlds::build` ya çalışmalı ya da boş olmayan bir mesaj vermelidir; ve world'ün `worlds::write` çıktısı aynı gövde ve nesne sayısıyla yeniden ayrıştırılmalıdır. `-dict=tests/fuzz/world.dict` kullanır.
+`file_of(input)` üzerinde `ansekai::worlds::parse` çağırır. Bir ret boş olmayan bir mesaj taşımalıdır. Kabul edilirse world `within_limits` içinde olmalı ve `worlds::build` ya en fazla `kMaxShapeMemory` ile çalışmalı ya da boş olmayan bir mesaj vermelidir; ve world'ün `worlds::write` çıktısı aynı gövde ve nesne sayısıyla yeniden ayrıştırılmalıdır. `-dict=tests/fuzz/world.dict` ve `seeds/world` içindeki tohumları kullanır: yalnız JSON için `box.json`, `convex_mesh.json`, `heightfield.json` ve `objects.json`, `shared_data` (`d`: verisiyle bir JSON) ve `whole_file` (`w`).
 
 ### `Ansekai/backend/tests/fuzz/seeds/luau/*.luau` — `luau_fuzz` için başlangıç betikleri
 

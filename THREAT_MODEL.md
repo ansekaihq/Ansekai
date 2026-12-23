@@ -93,7 +93,8 @@ The main is the most valuable target: it holds the account database, signs ticke
 | D | Flood of sign ups and mails | 30 sign ups an hour per address, 100 per line of IPv6; codes of accounts go out before everything else, 4 mails side by side (`mail/mail.cpp`) |
 | D | Request flood on site routes | per-IP `site_limit` 3000/min and stricter `auth_limit` 30/min on `kAuthPaths` (`site/site.cpp` `limited`); nft guard per address on every server (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/memory exhaustion | 64 MiB, 3 iterations, slot pool `clamp(cores/2,1,4)`, fair share between games, 1 s wait for a slot (`auth/crypto.cpp`) |
-| E | A banned or held user keeps access | `session_user` returns nothing for banned; `refuse_held` blocks changes of held accounts |
+| E | A banned or held user keeps access | `session_user` returns nothing for banned; `refuse_held` blocks changes of held accounts, `games::refuse_stopped` uploads into their games and into locked ones |
+| D | Many requests at once to pass a limit | counting and adding is one transaction in a line of the game (`db::line_up`): loops, plugins, templates, deploy keys, folders; a room gets its id only with a place (`take_place` in `rooms/rooms.cpp`) |
 | E | SQL injection | all SQL uses parameters; the one string glue (`secret_column` in `auth/second_factor.cpp`) must stay a constant |
 | S | Words of a stranger in a mail of the site | the name in a greeting has only letters of an alphabet, digits, space, `-`, `'`, `_` and 32 bytes (`greeting_name`); the mail about a plan request names the account only (`site/plan_requests.cpp`) |
 | E | Google sign-in forged | panel login uses the claims of the id token received directly from Google over TLS (`auth/ARCHITECTURE.md`) |
@@ -337,7 +338,7 @@ Input caps: 8 objects per player, 256 per room, 8 moves per object per step, sna
 
 ### Worlds
 
-Uploaded scene files (`AWLD`): the exporter is not trusted. Upload needs a ticket (HMAC, expiry, purpose) from a signed-in owner or a deploy key with `write`; the whole file is parsed and built again; every number must be finite and in range; limits 32 MB per file, 16384 bodies, 256 objects, 2,000,000 triangles, 20 worlds and 512 MB per game, 4 uploads at once per server, 512 MB shape memory per version. A stored file is addressed by sha256 and re-checked by `shared`. The `storage_trash` row exists before `put_object` so a crash cannot leave a permanent orphan. A member serves a world piece only if it has a room of that world.
+Uploaded scene files (`AWLD`): the exporter is not trusted. Upload needs a ticket (HMAC, expiry, purpose) from a signed-in owner or a deploy key with `write`; the whole file is parsed and built again; every number must be finite and in range; limits 32 MB per file, 16384 bodies, 256 objects, and for what all bodies name together, also when they share data, 2,000,000 triangles, 6,000,000 vertices, 1,000,000 hull points and 16.8 million samples; 20 worlds and 512 MB per game, 4 uploads at once per server and one of a game, 120 of a game in an hour; 256 MB shape memory per version and for the open rooms of a game on a server, 4 GB or a quarter of the machine for every game together, 2 builds at once (`worlds/file.cpp`, `worlds/shapes.cpp`). A stored file is addressed by sha256 and re-checked by `shared`. The `storage_trash` row exists before `put_object` so a crash cannot leave a permanent orphan. A member serves a world piece only if it has a room of that world.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -348,7 +349,8 @@ Uploaded scene files (`AWLD`): the exporter is not trusted. Upload needs a ticke
 | R | Cheater denies | cheat reports with kind, meters, suspicion, kicked flag in the panel |
 | I | Hidden objects leak | `set_interest` radius sends only nearby objects |
 | D | Many objects or moves | caps listed above; step cut at 0.25 s |
-| D | Huge world upload | size limits, parse/build before store, 4 uploads at once |
+| D | Huge world upload, or a small file that names the same data thousands of times | size limits, totals counted before the data is read, the bytes reserved, parse/build before store, 4 uploads at once and one of a game, 120 an hour |
+| D | Rooms that fill the memory with worlds | 256 MB of shapes per game and a total per server, versions no room holds go first (`worlds/shapes.cpp` `keep`) |
 | E | Room Luau writes world objects while a player holds it | `reclaim` makes the code win |
 | E | `Sync::suspicion` unused | the kick rule uses `Report.suspicion` |
 
@@ -381,6 +383,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 | I | Private file via cursor or id guess | `shared_only` in SQL; 404 instead of 403; ids are UUIDs |
 | I | Script in a download | CSP sandbox, nosniff, inline types allow-list |
 | D | Disk fill | reservations, plan limits, per-file size limits, trash sweep |
+| D | Many tiny or empty files and folders | 10,000 files per game, or one per 16 KB of the plan, and 10,000 empty folders (`storage/storage.cpp`) |
 | D | Cache eviction attack | memory guarantee per account; lending rules; entry overhead |
 | D | Kura lock contention | no lock held while Kura works |
 | E | Escape the Kura key space | keys are `<gameId>/<fileId>/<random>`; names never come from clients |

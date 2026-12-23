@@ -93,7 +93,8 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri imzalar, ağ an
 | D | Kayıt ve posta seli | adres başına saatte 30, IPv6 hattı başına 100 kayıt; hesapların kodları her şeyden önce gider, yan yana 4 posta (`mail/mail.cpp`) |
 | D | Site route'larına istek seli | IP başına `site_limit` 3000/dk ve `kAuthPaths` üzerinde daha sıkı `auth_limit` 30/dk (`site/site.cpp` `limited`); her sunucuda adres başına nft guard (`deploy/guard/guard.nft.template`) |
 | D | Argon2 CPU/bellek tüketimi | 64 MiB, 3 tur, slot havuzu `clamp(çekirdek/2,1,4)`, oyunlar arası adil pay, slot için 1 sn bekleme (`auth/crypto.cpp`) |
-| E | Yasaklı veya askıdaki kullanıcı erişimi korur | banlı için `session_user` boş döner; `refuse_held` askıdaki hesabın değişikliklerini engeller |
+| E | Yasaklı veya askıdaki kullanıcı erişimi korur | banlı için `session_user` boş döner; `refuse_held` askıdaki hesabın değişikliklerini, `games::refuse_stopped` onun oyunlarına ve kilitli oyunlara yüklemeyi engeller |
+| D | Bir limiti geçmek için aynı anda çok istek | saymak ve eklemek, oyunun bir sırasında tek transaction'dır (`db::line_up`): loop'lar, plugin'ler, şablonlar, deploy anahtarları, klasörler; bir oda id'sini ancak bir yerle birlikte alır (`rooms/rooms.cpp` içindeki `take_place`) |
 | E | SQL enjeksiyonu | tüm SQL parametre kullanır; tek metin yapıştırma (`auth/second_factor.cpp` içinde `secret_column`) sabit kalmalı |
 | S | Sitenin postasında bir yabancının sözleri | selamlamadaki ad yalnızca bir alfabenin harfleri, rakam, boşluk, `-`, `'`, `_` ve 32 bayttan oluşur (`greeting_name`); plan başvurusu postası yalnızca hesabı söyler (`site/plan_requests.cpp`) |
 | E | Sahte Google girişi | panel girişi Google'dan TLS ile doğrudan alınan id token'ın iddialarını kullanır (`auth/ARCHITECTURE.md`) |
@@ -337,7 +338,7 @@ Girdi sınırları: oyuncu başına 8 nesne, oda başına 256, adım başına ne
 
 ### World'ler
 
-Yüklenen sahne dosyaları (`AWLD`): dışa aktarıcıya güvenilmez. Yükleme, giriş yapmış sahipten veya `write` yetkili deploy anahtarından bir bilet (HMAC, süre, amaç) ister; tüm dosya yeniden ayrıştırılıp yeniden kurulur; her sayı sonlu ve aralıkta olmalı; limitler: dosya başına 32 MB, 16384 gövde, 256 nesne, 2.000.000 üçgen, oyun başına 20 world ve 512 MB, sunucuda aynı anda 4 yükleme, sürüm başına 512 MB şekil belleği. Saklanan dosya sha256 ile adreslenir ve `shared` tarafından yeniden kontrol edilir. `storage_trash` satırı `put_object`'ten önce vardır, böylece çökme kalıcı yetim bırakmaz. Bir üye, world parçasını yalnız o world'ün odası varsa sunar.
+Yüklenen sahne dosyaları (`AWLD`): dışa aktarıcıya güvenilmez. Yükleme, giriş yapmış sahipten veya `write` yetkili deploy anahtarından bir bilet (HMAC, süre, amaç) ister; tüm dosya yeniden ayrıştırılıp yeniden kurulur; her sayı sonlu ve aralıkta olmalı; limitler: dosya başına 32 MB, 16384 gövde, 256 nesne; bütün gövdelerin, veriyi paylaşsalar da, birlikte adlandırdığı 2.000.000 üçgen, 6.000.000 köşe, 1.000.000 hull noktası ve 16,8 milyon örnek; oyun başına 20 world ve 512 MB, sunucuda aynı anda 4, bir oyunun 1 yüklemesi, bir oyunun saatte 120 yüklemesi; sürüm başına ve bir oyunun bir sunucudaki açık odaları için 256 MB şekil belleği, bütün oyunlar için birlikte 4 GB ya da makinenin dörtte biri, aynı anda 2 kurma (`worlds/file.cpp`, `worlds/shapes.cpp`). Saklanan dosya sha256 ile adreslenir ve `shared` tarafından yeniden kontrol edilir. `storage_trash` satırı `put_object`'ten önce vardır, böylece çökme kalıcı yetim bırakmaz. Bir üye, world parçasını yalnız o world'ün odası varsa sunar.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -348,7 +349,8 @@ Yüklenen sahne dosyaları (`AWLD`): dışa aktarıcıya güvenilmez. Yükleme, 
 | R | Hileci inkâr eder | panelde tür, metre, şüphe, atıldı bayrağı içeren hile raporları |
 | I | Gizli nesneler sızar | `set_interest` yarıçapı yalnız yakın nesneleri gönderir |
 | D | Çok sayıda nesne veya hareket | yukarıdaki sınırlar; adım 0,25 sn'de kesilir |
-| D | Dev world yükleme | boyut sınırları, saklamadan önce ayrıştırma/kurma, aynı anda 4 yükleme |
+| D | Dev world yükleme ya da aynı veriyi binlerce kez adlandıran küçük bir dosya | boyut sınırları, veri okunmadan önce sayılan toplamlar, ayrılan baytlar, saklamadan önce ayrıştırma/kurma, aynı anda 4 ve bir oyunun 1 yüklemesi, saatte 120 |
+| D | Belleği world'lerle dolduran odalar | oyun başına 256 MB şekil ve sunucu başına bir toplam, hiçbir odanın tutmadığı sürümler önce gider (`worlds/shapes.cpp` `keep`) |
 | E | Oyuncu tutarken oda Luau'su world nesnesi yazar | `reclaim` kodun kazanmasını sağlar |
 | E | `Sync::suspicion` kullanılmıyor | atma kuralı `Report.suspicion` kullanır |
 
@@ -381,6 +383,7 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 | I | İmleç veya id tahminiyle özel dosya | SQL'de `shared_only`; 403 yerine 404; id'ler UUID |
 | I | İndirmede script | CSP sandbox, nosniff, satır içi tip izin listesi |
 | D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, çöp süpürme |
+| D | Çok sayıda küçük ya da boş dosya ve klasör | oyun başına 10.000 dosya ya da planın her 16 KB'ı için bir, ve 10.000 boş klasör (`storage/storage.cpp`) |
 | D | Cache tahliye saldırısı | hesap başına bellek garantisi; ödünç kuralları; kayıt ek yükü |
 | D | Kura kilit çekişmesi | Kura çalışırken kilit tutulmaz |
 | E | Kura anahtar alanından kaçış | anahtarlar `<gameId>/<fileId>/<random>`; adlar istemciden gelmez |

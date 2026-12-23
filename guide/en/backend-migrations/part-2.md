@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 166 (Content, member keys, billing fixes, worlds, sync, codes and mails)
+# backend-migrations — part 2: migrations 128 to 168 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 166, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 168, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -199,6 +199,14 @@ Deletes waiting `oauth_requests` whose `redirect_uri` is no address (a scheme li
 - `mail_outbox.priority` SMALLINT (0 codes of accounts, 1 sign ups, 2 the rest, the default) and `expires_at` (a code that ran out isn't sent). The partial index `mail_outbox_waiting` is made again on `(priority, id)`.
 - Table `google_tokens_used` (`token_hash` primary key, `used_at`, `expires_at`, index on `expires_at`): the ID tokens of Google players signed in with, until they run out.
 
+### `167_purged_games.sql` — what purged games left
+
+For every game with `purged_at`: deletes its rows in `content_versions` (its bundles go with them), `content_texts`, `content_config`, `content_settings`, `deploy_keys` and `data_leases`. `purge_game` does the same from now on; the triggers take the bytes of the content off the cloud saves of the account.
+
+### `168_limits_docs.sql` — limits in the docs
+
+Docs. `worlds`: totals of vertices, hull points and samples, memory of the shapes, uploads of a game. `files`: how many files a game keeps. `errors`: `too_many_files`, and `rate_limited` for wrong passwords. `authentication`: a section "Wrong passwords", and that an ID token of Google signs in once. `configuration`: codes of eight letters and five mails. `installing`: the setup code.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -223,7 +231,7 @@ Deletes waiting `oauth_requests` whose `redirect_uri` is no address (a scheme li
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `167_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `169_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

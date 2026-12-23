@@ -4,6 +4,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
@@ -767,6 +768,10 @@ namespace
 
             file.owner_id = caller->player->id;
         }
+        else if (auto stopped = ansekai::games::refuse_stopped(database, caller->game_id))
+        {
+            return refuse(std::move(*stopped));
+        }
         else if (std::string player = request.query_value("playerId"); !player.empty())
         {
             // The panel can put a file in the name of a player
@@ -1382,7 +1387,10 @@ void ansekai::storage::add_routes(Router &router)
                 return error_response(400, "invalid_folder");
             }
 
-            make_folder(ansekai::db::thread_connection(), game, *path);
+            if (!make_folder(ansekai::db::thread_connection(), game, *path))
+            {
+                return error_response(403, "too_many_folders");
+            }
 
             return Response{.status = 201, .body = json{{"path", *path}}.dump()}; }); }, RouteMode::Blocking);
 

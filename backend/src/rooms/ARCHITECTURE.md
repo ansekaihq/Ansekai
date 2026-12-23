@@ -46,6 +46,7 @@ Open a room and play:
 route / Luau / matching -> rooms::open(database, game, template, options)
    read template + plan, check region, limits
    place(): this member, or network::pick(region)
+   take_place(): count the open rooms again, give the id
    INSERT INTO rooms (the record, in the home database)
    remote?  network::call(member, /api/network/rooms/start, spec) -> start_remote -> Host::start
    local?   build Room -> Host::start
@@ -127,6 +128,7 @@ Locks (outer to inner):
 
 - `Room::mutex` then `Room::inbox_mutex` (never the reverse). Sending to channels happens after the room lock is released.
 - `remote_data`: `games_mutex`, then `Game::mutex`; `Game::trip` (one trip at a time) is taken before `Game::mutex` and the network call never runs under `Game::mutex`.
+- `take_place` has 64 mutexes, one per game by hash, held for one count in the database, and `placed_mutex` for the places given in the last 90 s. No lock in the database: a plugin that opens a room holds up no other open of the game.
 - `matching` has one mutex; it is held during a database query in `run` but not during `rooms::open`.
 - `watch` has one global mutex; `tell` loops all members under it, the network calls happen after release.
 - `Host` has `mutex_`, `log_mutex_` (logs and cheats of the panel), `ends_mutex` (ended remote rooms), `drops_mutex` (sessions to remove). (unclear: the order between `Host::mutex_` and `Room::mutex`; the code takes them in separate blocks.)
@@ -179,7 +181,7 @@ Hot spots: the room lock during a step, the one matching mutex during its databa
 ## 8. How it is tested
 
 - `backend/tests/rooms_test.cpp` (CMake target `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `history_looks_back`. It tests the wire format, `replica` and `history` of the plugins module that rooms use, not rooms classes directly.
-- `backend/tests/e2e/rooms.py`: `test_rooms` (templates, join, tickets, matching, regions, links), `test_room_fairness`, `test_fps_example`, `test_cubes_example`, `test_webtransport`.
+- `backend/tests/e2e/rooms.py`: `test_rooms` (templates, join, tickets, matching, regions, links), `test_room_fairness`, `test_limit_races` (open rooms and templates when many requests come at once), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
 - `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (remote rooms), `test_holds` (held data), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.

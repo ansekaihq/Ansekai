@@ -44,6 +44,9 @@ const saveErrors: Record<string, string> = {
   worlds_full: "The worlds of this game hold 512 MB at most.",
   world_locked: "This world comes from an export now, it can't be saved here.",
   world_not_found: "The world is gone.",
+  rate_limited: "This world was saved very often, wait a few minutes.",
+  disk_full: "The server has no room on its disk now.",
+  game_locked: "The plan has no room for this game, nothing new goes into it.",
 };
 
 // A number typed in a field counts once the field is left or Enter is pressed, a wrong one goes back

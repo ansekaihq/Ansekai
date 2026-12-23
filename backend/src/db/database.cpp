@@ -353,6 +353,14 @@ void Database::execute(std::string_view sql, std::chrono::milliseconds timeout)
 }
 
 /**
+ * Wait in line under a name
+ */
+void ansekai::db::line_up(Database &database, const std::string &name)
+{
+    database.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", {name});
+}
+
+/**
  * Set the address of the thread connections
  */
 void ansekai::db::configure(std::string url, std::chrono::milliseconds timeout)

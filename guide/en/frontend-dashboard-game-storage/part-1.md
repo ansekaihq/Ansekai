@@ -82,7 +82,7 @@ One file as the server describes it: `id`, `name`, `contentType`, `size` (bytes)
 Maps each access value to a CSS class (`accessTag`, plus `accessPlayers` or `accessPublic`).
 
 #### `problems` (constant)
-Maps server error codes to friendly text: `file_too_large`, `storage_full`, `invalid_file_name`, `invalid_content_type`, `invalid_folder` (up to 16 folders of 1 to 100 characters, no `.` or `..`), and `network` (the upload was cut off, set by `send` itself).
+Maps server error codes to friendly text: `file_too_large`, `storage_full`, `too_many_files`, `too_many_folders`, `game_locked`, `invalid_file_name`, `invalid_content_type`, `invalid_folder` (up to 16 folders of 1 to 100 characters, no `.` or `..`), and `network` (the upload was cut off, set by `send` itself).
 
 #### `linkSeconds`, `fileDrag`, `doneShownMs`, `ticketRefresh` (constants)
 `linkSeconds` = 24 hours, the lifetime of a signed link. `fileDrag` = `"application/x-ansekai-file"`, a custom drag type so a dragged file row is told apart from files dragged in from the computer (those carry `Files`). `doneShownMs` = 2500, how long a finished upload stays in the list. `ticketRefresh` = 4 minutes, because a ticket lives 5 minutes.
@@ -125,7 +125,7 @@ Inner functions:
 The rename button is disabled when pending, unchanged or empty; Move is disabled when the cleaned folder equals the current one. Called by `Files`, with `key={chosen.id}` so state resets per file.
 
 #### `FolderDialog({ gameId, folder, parent, onClose, onDone })`
-Dialog to create a folder (`folder` null) or rename/move/delete an existing one. The final path `target` is `cleanFolder(parent/name)`. Inner functions: `post(path, body)` (POST to `/api/game/storage/<path>`; success calls `onDone()` and closes; status 400 shows the invalid-folder message, anything else a generic one) and `save()` (new: `post("folder", { path: target })`; existing with a different target: `post("folder/move", { from, to })`; same path: just closes). Enter in the input saves. Delete (existing folders only) asks with `ConfirmDialog` and then `post("folder/delete", { path })`; the text warns that all files inside go too. The Make/Save button is disabled when target is empty. Folder files keep their ids when moved.
+Dialog to create a folder (`folder` null) or rename/move/delete an existing one. The final path `target` is `cleanFolder(parent/name)`. Inner functions: `post(path, body)` (POST to `/api/game/storage/<path>`; success calls `onDone()` and closes; an error with a text in `problems` shows it, another 400 the invalid-folder message, anything else a generic one) and `save()` (new: `post("folder", { path: target })`; existing with a different target: `post("folder/move", { from, to })`; same path: just closes). Enter in the input saves. Delete (existing folders only) asks with `ConfirmDialog` and then `post("folder/delete", { path })`; the text warns that all files inside go too. The Make/Save button is disabled when target is empty. Folder files keep their ids when moved.
 
 #### `FileBrowser({ gameId, defaultAccess })` (exported)
 The entry. Calls `useHome`; returns null until it is known ("until the server of the game is known an upload could go to the wrong one"). Then wraps `Files` in `HomeContext`. Called by `page.tsx`.

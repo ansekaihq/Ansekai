@@ -52,7 +52,7 @@ Every number is little endian. The JSON lists the bodies, the data holds what is
 
 The axes are those of Jolt and Godot: y up, right handed, meters. The exporter of Unity turns its left handed axes: z changes its sign, so do x and y of a rotation, and a triangle is wound the other way. A scale is baked into the shape before it is written, the server never scales.
 
-The server checks every file before it keeps it: the sizes, every number finite, every offset and index inside the data, every shape inside its limits. A file that fails is refused with the reason, nothing of it stays.
+The server checks every file before it keeps it: the sizes, every number finite, every offset and index inside the data, every shape inside its limits, and what all bodies name together inside the ones below. Bodies may name the same part of the data, each still counts. A file that fails is refused with the reason, nothing of it stays.
 
 ### Limits
 
@@ -61,11 +61,16 @@ The server checks every file before it keeps it: the sizes, every number finite,
 | A file | 32 MB |
 | Bodies | 16384 |
 | Triangles of all meshes | 2 million |
+| Vertices of all meshes | 6 million |
+| Points of all convex shapes | 1 million |
+| Samples of all heightfields | 16.8 million, four of the largest |
 | Points of a convex | 256 |
 | A heightfield | 2049 × 2049 samples |
 | Worlds of a game | 20 |
 | Kept versions of a world | 30, and those that a version of a template names |
 | Bytes of all worlds of a game | 512 MB |
+| Memory of the shapes of a version, and of the worlds of all open rooms of a game on one server | 256 MB |
+| Uploads of a game | one at a time, 120 in an hour |
 
 ### Routes
 

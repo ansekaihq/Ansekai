@@ -154,7 +154,7 @@ Common start of every POST panel route. Parses the JSON body (no throw: `parse(.
 
 #### `panel_create(request)` — POST `/api/game/rooms/templates/create`
 
-Makes a template. Checks: name length at most 64 and `data::valid_key(name)` (else 400 `invalid_name`); source at most 64 KiB (413 `source_too_large`); Kumi graph valid (`kumi::read_graph`, else 400 `invalid_graph`). Default tick rate is the smaller of 8 and the plan's maximum. Then `read_settings`. Limit 50 templates per game (403 `too_many_templates`). Inserts the row and returns 201 `{id}`. A unique violation (same name in the game) becomes 409 `name_taken`; other database errors are rethrown. The count check and insert are not in one transaction, so two parallel creates at the limit could slightly exceed it (unclear: not locked).
+Makes a template. Checks: name length at most 64 and `data::valid_key(name)` (else 400 `invalid_name`); source at most 64 KiB (413 `source_too_large`); Kumi graph valid (`kumi::read_graph`, else 400 `invalid_graph`). Default tick rate is the smaller of 8 and the plan's maximum. Then `read_settings`. Limit 50 templates per game (403 `too_many_templates`). Inserts the row and returns 201 `{id}`. A unique violation (same name in the game) becomes 409 `name_taken`; other database errors are rethrown. Counting and inserting are one transaction after `db::line_up("templates:" + game)`, so the limit holds when many requests come at once.
 
 #### `panel_save(request)` — POST `/api/game/rooms/templates/save`
 

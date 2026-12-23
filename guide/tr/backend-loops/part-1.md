@@ -230,7 +230,7 @@ POST route'larının ortak ilk adımı. JSON'u ayrıştırır, JSON içerik tür
 Kodun yüklendiğini ve bir tick sunduğunu (ve en üst düzeyde veriye ulaşmadığını) doğrulamak için geçici bir `LoopMachine` kurar. Bir `code_error` yanıtı ya da `nullopt` döndürür. Not: access değerini null kontrolü olmadan dereference eder.
 
 #### `panel_create` (POST `/api/game/loops/create`)
-Gövde: `gameId`, `name`, `source`, isteğe bağlı `tickRate` (varsayılan 1), isteğe bağlı graf. Kontroller sırayla: JSON, oyun, ad (en çok 64 ve `data::valid_key`) -> 400 `invalid_name`, kaynak boyutu -> 413 `source_too_large`, graf -> 400 `invalid_graph`, tick hızı 1..plan en yüksek -> 400 `invalid_tick_rate`, loop sayısı 50'nin altında -> 403 `too_many_loops`. Satırı ekler, 201 `{id}` döndürür. Benzersizlik ihlali 409 `name_taken` verir. Kaynak burada derlenmez.
+Gövde: `gameId`, `name`, `source`, isteğe bağlı `tickRate` (varsayılan 1), isteğe bağlı graf. Kontroller sırayla: JSON, oyun, ad (en çok 64 ve `data::valid_key`) -> 400 `invalid_name`, kaynak boyutu -> 413 `source_too_large`, graf -> 400 `invalid_graph`, tick hızı 1..plan en yüksek -> 400 `invalid_tick_rate`, loop sayısı 50'nin altında -> 403 `too_many_loops`. `db::line_up("loops:" + game)` sonrasında tek bir transaction içinde sayar ve ekler, böylece limit çok istek aynı anda geldiğinde de tutar; 201 `{id}` döndürür. Benzersizlik ihlali 409 `name_taken` verir. Kaynak burada derlenmez.
 
 #### `panel_save` (POST `/api/game/loops/save`)
 `source` ve grafı kaydeder (grafsız bir kayıt eskisini korur, `CASE WHEN` ile). Derlemez ve canlı kodu değiştirmez. `{}` döndürür.
@@ -245,7 +245,7 @@ Kaydedilmiş adı ve kaynağı okur, `put_live` fonksiyonunu sürüm vermeden ç
 Gövdede tamsayı bir `version` vardır (yoksa 400 `invalid_version`). O sürümün kaynağını bulur (404 `version_not_found`) ve onunla `put_live` çağırır. Not: yukarıda int64 olarak okunan bir değer için `version->get<int>()` kullanılır; çok büyük bir sayı önce hiçbir satırla eşleşmez, bu yüzden 404 ile biter.
 
 #### `panel_start` (POST `/api/game/loops/start`)
-Sırayla kontrol eder: aşım limiti (`usage::over_limit` -> 403 `overage_limit`), yayımlanmış mı (409 `not_published`), zaten çalışıyor ve bellekte mi (`{}` döndürür), kaydedilmiş tick hızı plan üstünde mi (403 `tick_rate_over_plan`), çalışan diğer loop sayısı plan en yükseğinde mi (403 `too_many_running`). Sonra `running = true` ayarlar, `last_error` temizler ve `launch` çağırır.
+Sırayla kontrol eder: aşım limiti (`usage::over_limit` -> 403 `overage_limit`), yayımlanmış mı (409 `not_published`), zaten çalışıyor ve bellekte mi (`{}` döndürür), kaydedilmiş tick hızı plan üstünde mi (403 `tick_rate_over_plan`), çalışan diğer loop sayısı plan en yükseğinde mi (403 `too_many_running`). Sayım ve `running = true` (`last_error` temizlenerek) oyunun aynı sırasında tek bir transaction'dır, sonra `launch` çağrılır.
 
 #### `panel_stop` (POST `/api/game/loops/stop`)
 `running = false` ayarlar, `Host::stop` çağırır.

@@ -38,6 +38,9 @@ const accessStyle: Record<StorageAccess, string> = {
 const problems: Record<string, string> = {
   file_too_large: "Bigger than this game allows.",
   storage_full: "The plan has no room left.",
+  too_many_files: "The game has as many files as its plan allows.",
+  too_many_folders: "The game has 10,000 empty folders already.",
+  game_locked: "The plan has no room for this game, nothing new goes into it.",
   invalid_file_name: "This name can't be used.",
   invalid_content_type: "The type of this file can't be used.",
   invalid_folder: "Use up to 16 folders of 1 to 100 characters, without . or .. as a name.",
@@ -419,7 +422,9 @@ function FolderDialog({ gameId, folder, parent, onClose, onDone }: { gameId: str
         onDone();
         modal.current?.close();
       } else {
-        setProblem(response.status === 400 ? problems.invalid_folder : "Couldn't do that. Try again.");
+        const error = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? "";
+
+        setProblem(problems[error] ?? (response.status === 400 ? problems.invalid_folder : "Couldn't do that. Try again."));
       }
     } catch {
       setPending(false);

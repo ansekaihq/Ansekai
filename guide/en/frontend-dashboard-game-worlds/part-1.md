@@ -208,7 +208,7 @@ The three tools with hot keys: Move W, Turn E, Size R.
 Labels for the segmented control and a sentence per motion (still = wall; dynamic = falls and gets pushed; kinematic = only room code moves it).
 
 #### `saveErrors`
-Texts for `worlds_full` (512 MB per game), `world_locked`, `world_not_found`.
+Texts for `worlds_full` (512 MB per game), `world_locked`, `world_not_found`, `rate_limited` (120 saves in an hour), `disk_full` and `game_locked`.
 
 #### `NumberField({ label, value, min, onCommit })`
 A text input for a number. Keeps its own text. On blur or Enter, it parses; empty, non-finite or below `min` resets the text to the old value; a changed valid number calls `onCommit` rounded to 3 decimals. Its parent gives it a `key` containing the value so a new value restarts it.

@@ -42,7 +42,7 @@ Modülde dört dosya var ve şunları verir:
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--veritabanının-genel-apisi) |
+| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--veritabanının-genel-apisi) |
 | `src/db/database.cpp` | gerçekleştirim: `poll()` ile zaman aşımı, "away" bayrağı, sonuç okuma, thread başına bağlantı | [part-1](part-1.md#srcdbdatabasecpp--gerçekleştirim) |
 | `include/ansekai/db/migrations.hpp` | `run_migrations` bildirimi | [part-1](part-1.md#includeansekaidbmigrationshpp--migration-giriş-noktası) |
 | `src/db/migrations.cpp` | migration çalıştırıcı, advisory lock, `schema_migrations` tablosu | [part-1](part-1.md#srcdbmigrationscpp--migration-çalıştırıcısı) |
@@ -60,6 +60,7 @@ Kaynak dosyalar: [database.hpp](../../../backend/include/ansekai/db/database.hpp
 - **Süre sınırı.** Her bekleme, süre sınırlı bir `poll()`'dur. Zaman aşımı bağlantıyı bozuk işaretler.
 - **"Away" bayrağı.** Bir hatadan sonra tüm thread'ler 1 saniye hemen hata alır; her biri tam zaman aşımını beklemez. Çağıranlar `unavailable()` hatasını "sonra dene" diye ele alır.
 - **Transaction RAII'dir.** `commit()` çalışmadıysa yıkıcı geri alır.
+- **`line_up`**, bir ad altında sayıp sonra ekleyen herkesi, transaction'larının geri kalanı boyunca sıraya sokar.
 - **Migration'lar yalnızca eklenir.** Çalışmış olabilecek dosyayı değiştirme; sıradaki numarayı ekle.
 
 ## Yeni biri için okuma sırası

@@ -55,7 +55,7 @@ Listenin gösterdiği haliyle tek bir oyun. Alanlar: `id`, `name`, `created_at` 
 #### `enum class ChangePlan { Done, TooManyGames, TooMuchData }`
 `change_plan` sonucu. `TooManyGames`: hesabın, yeni planın izin verdiğinden fazla oyunu var. `TooMuchData`: kayıtlı değerler yeni planın depolamasından büyük.
 
-#### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `change_plan`
+#### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `refuse_stopped`, `change_plan`
 Bildirimler; `games.cpp` ve `limit.cpp` altında açıklanır.
 
 ### `Ansekai/backend/include/ansekai/games/modules.hpp` — modül ayarlarının başlığı
@@ -103,7 +103,10 @@ Hesabı var olması gereken bir plana taşır (çağıran kontrol etmiştir). Bi
 Hesabı kilitler, silinmemiş tüm oyunları `preferred_at DESC NULLS LAST, created_at, id` sırasıyla okur. Bunların ilk `limit` tanesi açık kalır; geri kalanlara `locked_at = now()` verilir. Yeniden sığan bir oyun `locked_at = NULL` alır. Yani sıra şöyledir: önce sahibin seçtiği oyunlar (`preferred_at`, `keep_open` tarafından ayarlanır), sonra en eskiler. Bir şey değiştiyse `account_revision`'ı artırır. Bir kilidin değişip değişmediğini döndürür. Limit yoksa hiçbir şey kilitlenmez ve tüm kilitler kaldırılır. İstemcileri kesmez: bu `enforce_game_limit`'in işidir.
 
 #### `purge_game`
-Bir oyunun sakladığı her şeyi tek transaction'da siler. Sabit bir 20 tablolu listede (`kTables`) döner: `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`; her biri için `DELETE FROM <table> WHERE game_id = $1` çalıştırır (önce çocuk tablolar). Sonra `games.purged_at` değerini ayarlar. Oyun kaydı ve kullanım sayaçları faturalar için kalır. Dosya satırları kaldırılır ve dosyalar Storage'ın çöp kutusuna gider; sonraki süpürme (sweep) baytları Kura'dan siler. 60 günlük beklemeden sonra `network/homes.cpp` tarafından çağrılır. Tablo adları `std::format` ile eklenir; bu yalnızca sabit listeden geldikleri için güvenlidir.
+Bir oyunun sakladığı her şeyi tek transaction'da siler. Sabit bir 26 tablolu listede (`kTables`) döner: `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, `content_versions`, `content_texts`, `content_config`, `content_settings`, `deploy_keys`, `data_leases`; her biri için `DELETE FROM <table> WHERE game_id = $1` çalıştırır (önce çocuk tablolar). Sonra `games.purged_at` değerini ayarlar. Oyun kaydı ve kullanım sayaçları faturalar için kalır. Dosya satırları kaldırılır ve dosyalar Storage'ın çöp kutusuna gider; sonraki süpürme (sweep) baytları Kura'dan siler. 60 günlük beklemeden sonra `network/homes.cpp` tarafından çağrılır. Tablo adları `std::format` ile eklenir; bu yalnızca sabit listeden geldikleri için güvenlidir.
+
+#### `refuse_stopped(database, game_id)`
+Durdurulmuş bir oyuna yeni bir şey girmez: `ANSEKAI_GAME_STOPPED` ile tek bir sorgu. Boş sonuç devam et demektir (ya da böyle bir oyun yoktur, bunu çağıran daha önce sorar). Kilitli bir oyun 423 `game_locked`, hesabı askıda olan bir oyun, `refuse_held` gibi, `until` ile (süresizse null) 403 `account_suspended` verir. `auth::refuse_held` kullanan iletme kancasının kapsamadığı yollar içindir: `worlds/routes.cpp` (`upload_ticket`, `keep_upload`) ve `storage/routes.cpp` içindeki panel yüklemesi.
 
 ### `Ansekai/backend/src/games/limit.cpp` — oyun limitini bu sunucuda uygula
 
@@ -300,14 +303,14 @@ Bir modülün JSON'unu oluşturur: `mode`, `delivery`, `encryption`, `keyExchang
 | `kModes` | http, websocket, webtransport, tcp, udp | Bağlantı modları |
 | `kSafeDeliveries` | reliable, reliable_unordered | Bir modülün isteyebileceği tek teslim türleri |
 | `kEncryptions` / `kKeyExchanges` | yukarıya bakın | İzin verilen kripto adları |
-| `kTables` (`purge_game` içinde) | 20 tablo | Bir purge'ün sildikleri |
+| `kTables` (`purge_game` içinde) | 26 tablo | Bir purge'ün sildikleri |
 
 ## Isıran şeyler
 
 - `locked_game_count`, kullanıcı satırında `FOR UPDATE` alır. Yalnızca bir `Transaction` içinde çağırın ve transaction'ı kısa tutun. `create` rotası bir dış transaction ve iç içe `create_game` transaction'ı tutar; `Transaction` (`db/database.cpp` içinde) güvenle iç içe geçer: dış olan `BEGIN` gönderir, iç olan `SAVEPOINT` kullanır. Satır kilidi dış commit'e kadar sürer. `create_game` erken dönerse (`LimitReached`), savepoint'i geri alınır ve rota döner, böylece dış olan da geri alınır.
 - Kilit sırası: `apply_game_limit`, `preferred_at DESC NULLS LAST, created_at, id` ile sıralar. Bunu değiştirmek hangi oyunların duracağını değiştirir.
 - `array_of` ve `set_google_clients` kaçış yapmaz. Her zaman önce doğrulayın (`google_client_valid`, `known_sdk`, `browser_modes_of`).
-- `purge_game` tablo sırası önemlidir (önce çocuklar) ve `game_id` taşıyan yeni bir tablo `kTables`'a eklenmelidir, yoksa satırları sonsuza kadar kalır.
+- `purge_game` tablo sırası önemlidir (önce çocuklar) ve `game_id` taşıyan yeni bir tablo `kTables`'a eklenmelidir, yoksa satırları sonsuza kadar kalır. `e2e/worlds.py` içindeki `test_room_worlds`, `game_id` taşıyan her tabloya bakar; ne burada ne de kendi kullanım tabloları listesinde olan bir tablo için başarısız olur.
 - `change_plan` oyunlar için `>` kullanır ama `apply_game_limit` `>=` tarzı bir indeks kullanır; ikisi de "limite kadar sorun yok" anlamına gelir.
 - `enforce_game_limit` istemcileri yalnızca bu node'da keser. `apply_game_limit` tek başına hiçbir şeyi durdurmaz.
 - `change_module`, gövde `sdkAccess`'i atlarsa onu true'ya sıfırlar.

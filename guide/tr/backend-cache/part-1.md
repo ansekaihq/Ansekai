@@ -171,7 +171,7 @@ Bir item'dan ve bir değer metninden `Entry` oluşturur.
 Tüm bir disk nesnesini Kura'dan bir string'e okur: bir reader açar, `remaining()` bayt dolana kadar `reader->read` döngüsünü çalıştırır. Nesne yoksa, okuma başarısız olursa ya da 0 bayt dönerse nullopt döner.
 
 #### `read(id)`
-Okuma yolu. `mutex` altında: find (süresi dolanı atar), `touch`; memory item'ları hemen döner. Disk item'ları için `object` ve metadata kopyalanır, sonra kilit bırakılır, süresi dolmuş disk nesneleri silinir ve değer Kura'dan okunur. Yeni bir yazma nesneyi o arada silse bile reader çalışmaya devam eder (açık reader nesneyi hâlâ tutar; açma başarısız olursa okuma nullopt = ıskalama (miss) döner).
+Okuma yolu. `mutex` altında: find (süresi dolanı atar), `touch`; memory item'ları hemen döner. Disk item'ları için `object` ve metadata kopyalanır. Sonra kilit bırakılır ve süresi dolmuş key'lerin disk nesneleri, key bulunmuş olsun olmasın, ancak bundan sonra silinir: yavaş bir disk yalnızca bu okuyanı bekletir. En son değer Kura'dan okunur. Yeni bir yazma nesneyi o arada silse bile reader çalışmaya devam eder (açık reader nesneyi hâlâ tutar; açma başarısız olursa okuma nullopt = ıskalama (miss) döner).
 
 #### `store_value(owner, key, id, value, tier, expires_at, entry)`
 Yazma yolu; key'in stripe'ı tutulmuş olmalıdır. Adımlar:
@@ -187,7 +187,7 @@ Uç durum: aynı katman durumunda eski item `keep` olduğu için asla kendi kurb
 ms cinsinden `now + ttl*1000`, ttl pozitif değilse 0.
 
 #### `open(path, memory_budget)`
-Başlangıçta `main.cpp` içinde bir kez çağrılır (path yapılandırmadan gelir, varsayılan `<source dir>/cache`; budget `config.cache_memory`'den). Bütçeyi kaydeder, geçici bir Tsunagi `Loop` oluşturur (64 giriş), Kura deposunu açar, `cache` bucket'ı yoksa oluşturur, sonra önceki çalışmadan kalan her nesneyi siler (liste sayfalarını gezip boşalana ya da bir silme başarısız olana kadar kaldırır), sonra sıkıştırır (hata yalnızca loglanır) ve depoyu saklar. Depo açılamazsa ya da bucket oluşturulamazsa `std::runtime_error` fırlatır.
+Başlangıçta `main.cpp` içinde bir kez çağrılır (path yapılandırmadan gelir, varsayılan `<source dir>/cache`; budget `config.cache_memory`'den). Bütçeyi kaydeder, sonra önceki çalışmanın deposundan kalan dosyaları bu yolun altından siler: `data/*.seg`, `log/*.log`, `snapshot` ve `snapshot.tmp` (Kura'nın dosyaları, diğerleri kalır). Key'leri teker teker silmek önbellek ne kadar büyükse o kadar sürerdi. Ardından geçici bir Tsunagi `Loop` oluşturur (64 giriş), artık boş olan Kura deposunu açar, `cache` bucket'ını oluşturur ve depoyu saklar. Depo açılamazsa ya da bucket oluşturulamazsa `std::runtime_error` fırlatır.
 
 #### `tier_named(name)`
 `"memory"` -> Memory, `"disk"` -> Disk, aksi halde nullopt. `read_write` ve plugin'ler tarafından kullanılır.

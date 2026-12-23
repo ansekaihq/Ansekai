@@ -61,7 +61,7 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 |---|---|---|
 | item'lar, kullanım listeleri, bitiş haritası, hesap/oyun/node sayaçları | bellek, `cache.cpp` içindeki globaller, `mutex` altında | hayır |
 | bellek katmanı değerleri | bellekte `Item::value` | hayır |
-| disk katmanı değerleri | Kura bucket `cache`, yol `config.cache_path` (varsayılan `<source>/cache`), her yazma bir nesne (`o<sayaç>`) | hayır: `open` başlangıçta her nesneyi siler |
+| disk katmanı değerleri | Kura bucket `cache`, yol `config.cache_path` (varsayılan `<source>/cache`), her yazma bir nesne (`o<sayaç>`) | hayır: `open` başlangıçta deponun dosyalarını siler |
 | oyunun kendi disk limiti `maxDisk` | veritabanı, modül ayarları `cache` (`games::set_module_settings`) | evet |
 | plan limitleri `cache_memory`, `cache_disk`, bulut kaydı baytları | veritabanı (plan, users, games) | evet |
 
@@ -80,7 +80,7 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 - Kura açılamaz ya da bucket yapılamaz: `open` `std::runtime_error` fırlatır, başlangıç başarısız olur.
 - Disk yazması başarısız: `Result::Failed`, HTTP 503 `cache_unavailable`.
 - Tahliyeden sonra bile yer yok: `Result::Full`, HTTP 403 `cache_full`; yeni nesne silinir.
-- Nesne silme başarısız: yalnız loglanır; çöp bir sonraki başlangıca kalır, `open` her şeyi siler. Key tablolardan zaten çıkmıştır.
+- Nesne silme başarısız: yalnız loglanır; çöp bir sonraki başlangıca kalır, `open` eski deponun dosyalarını siler. Bu, küçük önbellekte de büyüğünde de aynı kısa süreyi alır. Key tablolardan zaten çıkmıştır.
 - Okurken disk nesnesi yok: okuma "bulunamadı" döner.
 - Çökme ya da yeniden başlatma: tüm key'ler bilerek kaybolur.
 - Sayı olmayana increment ya da sonsuz toplam: `NotANumber`, 409.

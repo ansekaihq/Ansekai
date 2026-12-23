@@ -79,7 +79,7 @@ Açık olan klasörün hemen altındaki bir klasör: `name`, `path`, ayrıca her
 Bir yüklemenin olmak istediği şey: `id`, `game_id`, `owner_id`, `name`, `content_type`, `access`, `folder`, `object` ve `replace` (id zaten varsa ve yalnızca baytları değişiyorsa true).
 
 #### `enum class Commit`
-`commit_file` sonucu: `Done`, `NotFound` (artık var olmayan bir dosyanın değiştirilmesi ya da beklenmeyen bir hata), `StorageFull` (planın alanı dolu), `TooManyFiles` (oyuncu dosya sınırında).
+`commit_file` sonucu: `Done`, `NotFound` (artık var olmayan bir dosyanın değiştirilmesi ya da beklenmeyen bir hata), `StorageFull` (planın alanı dolu), `TooManyFiles` (oyuncu dosya sınırında ya da oyun planının dosya sınırında).
 
 #### Bildirilen fonksiyonlar
 `open`, `store`, `disk_full`, `has_room`, `Reservation` ile `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `sweep`, `file_json`, `folder_json`. Her biri aşağıda `storage.cpp` altında açıklanır.
@@ -108,6 +108,9 @@ Bir plugin'in tek bir JSON çağrısını çalıştırır (`plugins/vm.cpp` içi
 #### Dosyanın sabitleri
 - `kMinFileSize` = 1000: `parse_settings`'in kabul ettiği en küçük `maxFileSize` ayarı.
 - `kMaxFilesPerPlayer` = 10000: kabul ettiği en büyük `maxFilesPerPlayer` ayarı.
+- `kMinFilesInGame` = 10000: her planda bir oyunun sahip olabileceği dosya.
+- `kBytesForFile` = 16 KB: planın bulut kaydının bu kadarı için bir dosya daha; bu daha çok veriyorsa geçerlidir. Depo her dosyanın adını bellekte tutar.
+- `kMaxFoldersInGame` = 10000: panelin bir oyunda oluşturduğu boş klasörler.
 - `kSweepBatch` = 200: her süpürmede kaldırılan satır sayısı.
 - `kCompactEvery` = 120: her 120. süpürmede sıkıştırma (compaction) (`main.cpp` içindeki ticker süpürmeyi her `kTickPeriod` = 5 saniyede çalıştırır, yani yaklaşık her 10 dakikada bir sıkıştırma olur).
 - `kCompactBelow` = 0.5: canlı baytları yarıdan az olan bir Kura segmenti yeniden yazılır.
@@ -140,7 +143,7 @@ Bir mutex, ayrılan baytların toplamı ve hesap id'sinden ayrılan baytlara bir
 Ayrılan alanı mutex altında geri verir: `bytes` değerini toplamdan (asla sıfırın altına inmeden) ve hesap girdisinden çıkarır, sıfıra inen girdiyi siler. `Upload` exchange'i rezervasyonu `shared_ptr` ile tutar, bu yüzden yükleme nasıl biterse bitsin, yükleme nesnesi öldüğünde alan serbest kalır.
 
 #### `reserve(bytes, account, account_used, account_limit, refusal)`
-Bir yükleme için alan ayırır. Mutex altında iki şeyi denetler. Önce `has_room(reserved_total + bytes)`: değilse `refusal = "disk_full"`. Sonra `account_used + reserved_of_account + bytes > account_limit`: öyleyse `refusal = "storage_full"`. İkisi de `nullptr` döndürür. Aksi halde toplamlara ekler ve bir `Reservation` döndürür. Neden var: tek başına sığan yüklemeler birlikte diski doldurabilir. Yalnızca `open_upload` tarafından çağrılır.
+Bir yükleme için alan ayırır. Mutex altında iki şeyi denetler. Önce `has_room(reserved_total + bytes)`: değilse `refusal = "disk_full"`. Sonra `account_used + reserved_of_account + bytes > account_limit`: öyleyse `refusal = "storage_full"`. İkisi de `nullptr` döndürür. Aksi halde toplamlara ekler ve bir `Reservation` döndürür. Neden var: tek başına sığan yüklemeler birlikte diski doldurabilir. `account`, bir limiti paylaşan herhangi bir addır: `open_upload` hesabı, `worlds::keep_upload` bir oyunun dünyalarını kullanır.
 
 #### `has_room(bytes)`
 Deponun yolu için `std::filesystem::space` sorar. Ayrılan alan `min(512 MiB, capacity/20)`'dir. `available >= reserve` ve `available - reserve >= bytes` ise true döner. Diske sorulamazsa (hata) true döner: "yazma işlemi söyler".
@@ -182,7 +185,7 @@ Dosyaları en yeniden eskiye (`created_at DESC, id DESC`) keyset sayfalama ile l
 `folder`'ın hemen altındaki klasörleri, içlerinde her derinlikteki her şeyin sayısı ve toplam baytıyla verir. Dosyaların klasör sütunundan ve `storage_folders` satırlarından (boş klasörler; yalnızca sahip istenmediğinde, çünkü boş klasörler kimseye ait değildir) oluşan bir `paths` CTE'si kurar. Sonra önekten sonraki ilk yol parçasını `split_part` ile keser, gruplar ve küçük harfe çevrilmiş ada göre sıralar. Örnek: `a/b` ve `a/c/d` içindeki dosyalar `a` altında listelenirse `a/b` ve `a/c` klasörleri çıkar.
 
 #### `make_folder(database, game_id, path)`
-`storage_folders` tablosuna ekler, kopyaları yok sayar. Üst klasörler kendiliğinden görünür çünkü `list_folders` yolları keser.
+`storage_folders` tablosuna ekler, kopyaları yok sayar. `db::line_up("folders:" + game)` sonrasında tek bir transaction içinde sayar ve ekler, böylece aynı anda gelen iki istek son yeri birlikte alamaz; false, oyunun zaten `kMaxFoldersInGame` klasörü olduğu anlamına gelir (rota 403 `too_many_folders` cevaplar). Üst klasörler kendiliğinden görünür çünkü `list_folders` yolları keser.
 
 #### `move_folder(database, game_id, from, to)`
 `from` ya da `to` boşsa, ikisi eşitse veya `to`, `from`'un içindeyse false döndürür. Tek bir transaction içinde `from` altındaki (ve `from`'un kendisindeki) tüm dosyaların `folder` değerini yeniden yazar, boş klasör satırlarını yeni öneke kopyalar ve eski satırları siler. true döndürür. Önek yeniden yazımı `substr(folder, length(from)+1)` kullanır.
@@ -198,7 +201,8 @@ Yüklemeyi tek bir transaction içinde görünür yapar.
 1. Bir sahip varsa ve bu bir replace değilse: oyuncu satırını kilitler (`FOR UPDATE`), böylece iki yükleme son hakkı birlikte alamaz; oyuncunun dosyalarını sayar, sınırdayken `TooManyFiles` döndürür.
 2. Bir replace, `UPDATE storage_files` yapar (ad yalnızca boş değilse değişir; yeni content type, size, etag, object), id ve oyunla, varsa sahiple sınırlı olarak. Yeni bir dosya `INSERT` yapar. Satır dönmezse `NotFound` verir.
 3. Hesabın kullandığı alanı sorar (`storage_bytes + file_bytes`); veritabanı trigger'ı bu satırı zaten saymıştır. `usage::saves_fit` hayır derse `StorageFull` döndürür.
-4. Yeni object için trash satırını siler ve commit eder. `Done` döndürür.
+4. Yeni bir dosya için: oyunun dosyalarını sayar, boş bir dosya da dosyadır. `kMinFilesInGame` ile `planın storage_bytes'ı / kBytesForFile` değerlerinin büyüğünden fazlası `TooManyFiles` verir. Trigger bu noktada hesabın satırını tutar, bu yüzden aynı anda gelen yüklemeler birbirini sayar.
+5. Yeni object için trash satırını siler ve commit eder. `Done` döndürür.
 Erken dönüşler `Transaction`'ın kapsam dışına çıkınca geri alınmasına (rollback) bırakılır (commit edilmez). Çağıran bu durumda yeni baytları vadesi gelmiş olarak işaretler.
 
 #### `update_file(database, game_id, id, name, access, folder, result)`
@@ -312,7 +316,7 @@ Bir iç exchange'e yönlendiren ve son cevabı `named`'den geçiren bir sarmalay
 Çağıranın kim olduğuna karar verir. Bir `X-Ansekai-Key` header'ı ya da `key` sorgu değeri varsa: `players::find_access` (401 `invalid_key`), boş modla `check_gate` (modül ne isterse istesin, baytlar için HTTP açık kalır), ayarları ayrıştırır ve token'ın oturumunu bulur (bir oyuncu, isteğe bağlı). Yoksa panel: `auth::request_user` (401); bir node üzerinde main'in ticket'ı bu oyunu adlandırmalı (404 `game_not_found`), `games::find_game` (404) ve oyunun home'u başka bir sunucuysa main, home URL'siyle 421 `wrong_home` cevaplar. Panel çağıranlarında `panel = true`, `metered = false` olur.
 
 #### `open_upload(request, body_size, context)` (özel)
-Bir yüklemeden önceki uzun geçit, sırayla: çağıran; klasör; content type varsayılanı `application/octet-stream`; bir istemcinin oyuncuya (401) ve `player_uploads`'a (403 `uploads_disabled`) ihtiyacı var; panel bir `playerId` verebilir (oyunda var olmalı, yoksa 404 `player_not_found`); content type geçerli; `id` sorgusu replace demektir (dosya bu oyunda olmalı ve bir istemci ona sahip olmalı, yoksa 404; sahip eski sahip kalır ve bir istemci kendisini korur); varsayılan access ayarlardan gelir; replace olup ad verilmediği durum dışında ad geçerli; access bilinen biri; `body_size` en fazla `max_file_size`; sonra rezervasyon (disk doluysa 507, yoksa 403 `storage_full`), bir replace'te hesabın kullandığı alandan eski boyut çıkarılarak. En sonda `begin_file` ve `Upload`. Tüm retler `players::client_cors` üzerinden geçer.
+Bir yüklemeden önceki uzun geçit, sırayla: çağıran; klasör; content type varsayılanı `application/octet-stream`; bir istemcinin oyuncuya (401) ve `player_uploads`'a (403 `uploads_disabled`) ihtiyacı var; panel durdurulmuş bir oyunda reddedilir (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`) ve bir `playerId` verebilir (oyunda var olmalı, yoksa 404 `player_not_found`); content type geçerli; `id` sorgusu replace demektir (dosya bu oyunda olmalı ve bir istemci ona sahip olmalı, yoksa 404; sahip eski sahip kalır ve bir istemci kendisini korur); varsayılan access ayarlardan gelir; replace olup ad verilmediği durum dışında ad geçerli; access bilinen biri; `body_size` en fazla `max_file_size`; sonra rezervasyon (disk doluysa 507, yoksa 403 `storage_full`), bir replace'te hesabın kullandığı alandan eski boyut çıkarılarak. En sonda `begin_file` ve `Upload`. Tüm retler `players::client_cors` üzerinden geçer.
 
 #### `open_download(request, size, context)` (özel)
 Dosyayı `id` ile bulur (404). Bir `signature` verilmiş ve geçerliyse bağlantı yeterlidir (bir img etiketi header gönderemez); yine de oyun access'ini yükler ve `check_gate` çalıştırır, çünkü bir bağlantı durdurulmuş bir oyunu, aşım (overage) sınırını ya da adres kurallarını atlamamalıdır (oyun access'i yoksa 404). Var olan ama geçersiz bir imza 403 `link_expired` verir. İmza yoksa: `caller_of`, dosya oyuna ait olmalı ve bir istemci için `readable` olmalı (panel hepsini görür). Sonra etag'e eşit bir `If-None-Match` 304 verir. Sonra `parse_range` (geçersizse `Content-Range: bytes */size` ile 416). Bir `Download` döndürür.
@@ -364,6 +368,8 @@ JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `k
 | `kDefaultUrlSeconds` | 3600 | varsayılan imzalı bağlantı |
 | `kMinFileSize` | 1000 | en küçük `maxFileSize` ayarı |
 | `kMaxFilesPerPlayer` | 10000 | en büyük `maxFilesPerPlayer` ayarı |
+| `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | bir oyunun dosyaları: 10000 ya da daha çoksa planın her 16 KB'ı için bir |
+| `kMaxFoldersInGame` | 10000 | bir oyunun boş klasörleri |
 | `kSweepBatch` | 200 | süpürme başına trash satırı |
 | `kCompactEvery` | 120 | sıkıştırmalar arası süpürme sayısı |
 | `kCompactBelow` | 0.5 | canlı payı bunun altındaki segment yeniden yazılır |

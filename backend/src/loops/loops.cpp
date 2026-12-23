@@ -920,6 +920,10 @@ namespace
             return error_response(400, "invalid_tick_rate");
         }
 
+        ansekai::db::Transaction transaction(database);
+
+        ansekai::db::line_up(database, "loops:" + *game);
+
         if (std::stoi(*database.query("SELECT count(*) FROM loops WHERE game_id = $1", {*game}).front()[0]) >= kMaxLoopsInGame)
         {
             return error_response(403, "too_many_loops");
@@ -929,6 +933,8 @@ namespace
         {
             auto rows = database.query("INSERT INTO loops (game_id, name, tick_rate, source, graph) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id",
                                        {*game, name, std::to_string(tick_rate), source, graph.text});
+
+            transaction.commit();
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }
@@ -1088,12 +1094,20 @@ namespace
             return error_response(403, "tick_rate_over_plan");
         }
 
-        if (std::stoi(*database.query("SELECT count(*) FROM loops WHERE game_id = $1 AND running AND id <> $2", {call.game, call.loop}).front()[0]) >= plan.max_loops)
         {
-            return error_response(403, "too_many_running");
+            ansekai::db::Transaction transaction(database);
+
+            ansekai::db::line_up(database, "loops:" + call.game);
+
+            if (std::stoi(*database.query("SELECT count(*) FROM loops WHERE game_id = $1 AND running AND id <> $2", {call.game, call.loop}).front()[0]) >= plan.max_loops)
+            {
+                return error_response(403, "too_many_running");
+            }
+
+            database.query("UPDATE loops SET running = true, last_error = NULL WHERE id = $1", {call.loop});
+            transaction.commit();
         }
 
-        database.query("UPDATE loops SET running = true, last_error = NULL WHERE id = $1", {call.loop});
         launch(database, call.loop);
 
         return {.body = "{}"};

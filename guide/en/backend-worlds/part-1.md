@@ -22,11 +22,11 @@ open_upload(): checks ticket, name, engine, size  <-- save_world() base64 --+
    |  Upload::write() collects bytes                    |
    |  Upload::finish() -> thread pool -> keep_upload() <-+
    v
-keep_upload(): parse() -> build() -> size limit -> storage_trash row
+keep_upload(): game stopped? 120 an hour? room for the bytes? -> parse() -> build() -> storage_trash row
    -> put_object() -> transaction: world row, world_versions row, prune old
 
 Room opens (rooms.cpp)
-   worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build()
+   worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build(), keep()
    RoomWorld(shared Built)               -> Jolt PhysicsSystem with still bodies + moving objects
    room loop: step(seconds), cast(), raycast(), touching(), hold()/let_go(), place(), move_to()...
 ```
@@ -52,8 +52,8 @@ Each shape that needs big arrays (convex points, mesh vertices and indices, heig
 
 This header defines the limits, the shape types, the parsed structures (`Body`, `WorldObject`, `World`) and the declarations of `parse`, `write`, `object_name` and `add_routes`. It includes the HTTP router and nlohmann JSON. Everything is in namespace `ansekai::worlds`.
 
-#### Constants `kMaxFileSize`, `kMaxBodies`, `kMaxObjects`, `kMaxKeySize`, `kMaxTriangles`, `kMaxConvexPoints`, `kMaxHeightfieldSize`, `kMaxWorlds`, `kKeptVersions`, `kMaxGameBytes`
-Limits. Values are in the constants table below. Used by `parse`, `read_body`, `read_object`, the routes and `shapes.cpp`.
+#### Constants `kMaxFileSize`, `kMaxBodies`, `kMaxObjects`, `kMaxKeySize`, `kMaxTriangles`, `kMaxVertices`, `kMaxHullPoints`, `kMaxSamples`, `kMaxConvexPoints`, `kMaxHeightfieldSize`, `kMaxWorlds`, `kKeptVersions`, `kMaxGameBytes`
+Limits. Values are in the constants table below. Triangles, vertices, hull points and samples count over all bodies and objects of a file together: many of them may name the same part of the data, each still costs its own work and memory. Used by `parse`, `read_body`, `read_object`, the routes and `shapes.cpp`.
 
 #### `enum class ShapeType`
 `Box, Sphere, Capsule (along y), Cylinder (along y), Convex, Mesh, Heightfield`. The shape of one body. Mesh and Heightfield can only be still.
@@ -89,8 +89,8 @@ Registers the routes. Called once in `src/main.cpp`.
 
 Declares how a checked world becomes immutable Jolt shapes (`Built`) shared by all rooms. Forward-declares `JPH::PhysicsSystem` so the header does not include Jolt.
 
-#### `kMaxShapeMemory`, `kKeptBuilt`
-Memory cap of one version's shapes, and how many built versions stay in memory after no room uses them.
+#### `kMaxShapeMemory`, `kMaxTotalShapes`, `kKeptBuilt`, `kBuildsAtOnce`
+Memory cap of one version's shapes, and of all versions of one game on one server; the cap of every game on a server together; how many built versions stay in memory after no room uses them; how many threads make shapes at once, so the rest of the server goes on.
 
 #### `struct Built` (opaque here)
 The shapes of one version. Jolt never changes a shape after it is made, so rooms on many threads read the same `Built` at once. Its body is in `shapes.cpp`.
@@ -163,18 +163,21 @@ Maps text (`box`, `sphere`, `capsule`, `cylinder`, `convex`, `mesh`, `heightfiel
 #### `type_name(type)` (private)
 The reverse mapping, used by `body_json`.
 
-#### `read_body(item, index, data, triangles)` (private)
+#### `struct Totals`, `add(read, total, count, limit, what)` (private)
+`Totals` holds what the bodies of a file name together: `triangles`, `vertices`, `points`, `samples`. `add` adds to one of them and fails the reader when it is over its limit ("the heightfields have more samples than ..."). It runs before the data of a body is looked at, so a small file that names the same data thousands of times is refused at once.
+
+#### `read_body(item, index, data, totals)` (private)
 Reads one body. Steps: must be an object; optional `name` (text, at most 128 bytes); `position` (required, within 100000); `rotation` (default identity, each part -2..2); `friction` (0..10, default 0.6); `restitution` (0..1, default 0). The rotation length must be within 0.01 of 1, and then it is divided by its length to be exactly 1. Then `shape.type` selects the checks:
 - Box: `halfExtents` three numbers, all more than 0.
 - Sphere: `radius`.
 - Capsule/Cylinder: `radius` and `halfHeight`.
-- Convex: `points` part (stride 12), 4 to 256 points, floats within 10000.
-- Mesh: `vertices` (stride 12) and `indices` (stride 4); at least 3 vertices, indices a multiple of 3, floats within 100000, every index below the vertex count; adds to the shared `triangles` count and fails above 2,000,000.
-- Heightfield: `size` an unsigned integer 4..2049, `samples` part, `scale` three numbers (0..1000, all more than 0), sample count must be size x size, floats within 100000.
-Returns the `Body` or the error. Note: the mesh `triangles` counter is added before the limit check, so it counts even when an error was found earlier (harmless because the parse then fails).
+- Convex: `points` part (stride 12), 4 to 256 points, at most 1,000,000 over all bodies, floats within 10000.
+- Mesh: `vertices` (stride 12) and `indices` (stride 4); at least 3 vertices, indices a multiple of 3; over all bodies at most 6,000,000 vertices and 2,000,000 triangles; then floats within 100000 and every index below the vertex count.
+- Heightfield: `size` an unsigned integer 4..2049, `samples` part, `scale` three numbers (0..1000, all more than 0), sample count must be size x size, over all bodies at most `kMaxSamples` (four of the largest), floats within 100000.
+Returns the `Body` or the error.
 
-#### `read_object(item, index, data, keys)` (private)
-Reads a moving object. It reuses `read_body`, rewrites the error prefix from `bodies[` to `objects[`, and rejects Mesh and Heightfield. `key` must be 1 to 64 characters of letters, digits, `-` and `_`, and unique (checked against the `keys` set). Optional `motion` (`dynamic` or `kinematic`) and `mass` (0.01 to 100000, default 1).
+#### `read_object(item, index, data, totals, keys)` (private)
+Reads a moving object. It reuses `read_body` with the same `totals` as the bodies, rewrites the error prefix from `bodies[` to `objects[`, and rejects Mesh and Heightfield. `key` must be 1 to 64 characters of letters, digits, `-` and `_`, and unique (checked against the `keys` set). Optional `motion` (`dynamic` or `kinematic`) and `mass` (0.01 to 100000, default 1).
 
 #### `put_u32(bytes, value)` (private)
 Appends a uint32 in machine order (little endian).
@@ -217,16 +220,25 @@ Makes a primitive or a convex hull. Other types return `"<what>: not a convex sh
 A group per (friction, restitution) pair. Each group has a compound for primitives, a vertex list and a triangle list for meshes.
 
 #### `make(world)` (private)
-Calls `plugins::physics::start()` (the Jolt setup). For each body: a mesh adds its vertices (moved into world space by position and rotation) and indices to its material group, so thousands of meshes become few bodies; a heightfield becomes its own part; everything else is added to the compound of its group. After the loop, each group becomes one compound part and one mesh part (Jolt drops zero-area triangles, so a mesh of only those fails with an error). Each object gets its own shape around its own centre. Then the memory is counted with `GetStatsRecursive` over visited shapes (shared shapes are counted once) and the total must be at most `kMaxShapeMemory` (512 MB) or an error is returned.
+Calls `plugins::physics::start()` (the Jolt setup). For each body: a mesh adds its vertices (moved into world space by position and rotation) and indices to its material group, so thousands of meshes become few bodies; a heightfield becomes its own part; everything else is added to the compound of its group. After the loop, each group becomes one compound part and one mesh part (Jolt drops zero-area triangles, so a mesh of only those fails with an error). Each object gets its own shape around its own centre. Then the memory is counted with `GetStatsRecursive` over visited shapes (shared shapes are counted once) and the total must be at most `kMaxShapeMemory` (256 MB) or an error is returned.
 
 #### `struct Cache`, `cache()` (private)
-A mutex plus three maps: `made` (weak pointers: alive while a room holds it), `making` (shared futures: two rooms opening with the same world wait for one build), `kept` (a deque of strong pointers to the last 8 built versions).
+A mutex plus three maps: `made` (weak pointers: alive while a room holds it), `making` (shared futures: two rooms opening with the same world wait for one build), `kept` (a deque of strong pointers to the last 8 built versions, each with its game).
+
+#### `total_limit()` (private)
+What the shapes of every game may take on this machine: `kMaxTotalShapes` (4 GB) or a quarter of its memory, whichever is less. Read once.
+
+#### `memory_of(cache, game_id)` (private)
+Bytes the living versions of a game take on this server, those that rooms hold and those that are kept.
+
+#### `keep(cache, game_id, key, built)` (private)
+Puts a new version into the cache, with the mutex held; a text is the reason why it can't. Expired entries of `made` go first. When the game would have more than `kMaxShapeMemory`, its versions in `kept` go; still too much, what open rooms hold, gives "the worlds of the open rooms take more than 256 MB on this server". Then the oldest of `kept` go until there are fewer than 8 and the server is under `total_limit()`; still over it gives "this server has no memory left for worlds". Otherwise the version goes into `made` and `kept`.
 
 #### `build(world)`
-Opens a `Paying` for `worlds_host()`, calls `make`, and turns `std::bad_alloc` into `"its shapes don't fit in memory"`. Called by `keep_upload` (to prove a file can be built before it is stored) and `shared`.
+Waits for one of `kBuildsAtOnce` (2) places (a semaphore), opens a `Paying` for `worlds_host()`, calls `make`, and turns `std::bad_alloc` into `"its shapes don't fit in memory"`. Called by `keep_upload` (to prove a file can be built before it is stored) and `shared`.
 
 #### `shared(game_id, hash, fetch)`
-Key is `game_id/hash`. Under the lock: return the live cached `Built` if any; otherwise either wait for the build already in progress, or register a promise. The builder fetches the bytes (`fetch()` if given, else `storage::get_object(object_name, kMaxFileSize)`), requires `sha256_hex(bytes) == hash` (a file changed on disk is a different hash), then `parse` and `build`. Any exception becomes an error result. If the result is good it is put in `made` (expired entries are erased) and in `kept` (oldest popped after 8). `making` is erased and the promise is always fulfilled, so waiters never hang. Failures are not cached; the default failure text is "the file of the world is missing". Called by `rooms.cpp` when opening a room (local home: no fetch; remote: fetch through `rooms::network::fetch_world`).
+Key is `game_id/hash`. Under the lock: return the live cached `Built` if any; otherwise either wait for the build already in progress, or register a promise. The builder fetches the bytes (`fetch()` if given, else `storage::get_object(object_name, kMaxFileSize)`), requires `sha256_hex(bytes) == hash` (a file changed on disk is a different hash), then `parse` and `build`. Any exception becomes an error result. A good result goes through `keep`; when the game or the server has no memory left for it, the result becomes that reason. `making` is erased and the promise is always fulfilled, so waiters never hang. Failures are not cached; the default failure text is "the file of the world is missing". Called by `rooms.cpp` when opening a room (local home: no fetch; remote: fetch through `rooms::network::fetch_world`).
 
 #### `memory(built)`, `body_count(built)`
 Return `bytes` and `parts.size()`.
@@ -320,11 +332,14 @@ Bytes charged to this room's host (shared shapes excluded).
 
 All JSON routes are `RouteMode::Blocking` (they run on the thread pool, because they use the database). The upload route is a stream route.
 
-#### Constants `kMaxNameSize` (64), `kMaxPanelFile`, `kMaxUploads`, `kUploadTicket`, `kUploadPurpose`
+#### Constants `kMaxNameSize` (64), `kMaxPanelFile`, `kMaxUploads`, `kUploadsOfGame`, `kUploadTicket`, `kUploadPurpose`
 See the table.
 
-#### `uploads` (atomic counter), `struct Uploader`
-Counter of uploads in progress on this server; `Uploader` is the user id and game id read from a ticket.
+#### `uploads`, `uploads_mutex`, `begin_upload(game_id)`, `end_upload(game_id)`
+The games whose exporter uploads are on their way on this server. `begin_upload` takes a place, false when 4 are taken or this game has one already: each upload holds its file in memory until it is checked. `end_upload` gives it back.
+
+#### `struct Uploader`
+The user id and game id read from a ticket.
 
 #### `local_key()`, `now_seconds()`, `local_ticket(user, game)`, `read_local_ticket(ticket)`
 When the game's home is this server, the ticket is `world.<user>.<game>.<until>.<hmac>`, signed with a random key made at process start (it lives as long as the process; a ticket only lives 10 minutes). The reader checks the prefix, the HMAC with constant-time `same_text`, the format and that the expiry has not passed. A server without a network has no main key, so it uses this local one.
@@ -357,10 +372,10 @@ Checks the name (400 `invalid_name`) and that no other world uses it (409 `name_
 Refuses with 409 `world_in_use` and the list of template names when a template names the world or its live version opens with it. Otherwise deletes the row; versions go with it (cascade), and the last user of a file sends it to the trash (a database trigger, mentioned in code comments).
 
 #### `upload_ticket` — `POST /api/worlds/ticket {gameId}`
-Main only (a node answers 404). Refuses held accounts (`refuse_held`), requires sign-in (401), and an owned, not-deleted game (404). If the home is another node and it is pending or down: 503 `node_down`. Answers `{url, ticket, maxSize}`: `url` is empty if this server is the home; the ticket is local or a member ticket from `network::homes::member_ticket` with purpose `world_upload`. The code comment explains why: a panel ticket would open every route of the game on its home; a deploy key that may only write worlds must not get one.
+Main only (a node answers 404). Requires sign-in (401) and an owned, not-deleted game (404), and refuses a stopped one (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`). If the home is another node and it is pending or down: 503 `node_down`. Answers `{url, ticket, maxSize}`: `url` is empty if this server is the home; the ticket is local or a member ticket from `network::homes::member_ticket` with purpose `world_upload`. The code comment explains why: a panel ticket would open every route of the game on its home; a deploy key that may only write worlds must not get one.
 
 #### `keep_upload(user, game, name, engine, file)`
-The core. Runs on the thread pool. Steps: `parse` (400 `invalid_world` with message), `build` (400 too: a file Jolt cannot make never reaches a room), find the game, compute the hash. If this hash is not stored yet for the game: check game bytes (413 `worlds_full` above 512 MB), insert a `storage_trash` row due in 1 day (so a crash leaves nothing behind), `put_object` (500 `storage_failed`). Then in a transaction (game row locked): panel saves need an existing panel world (409 `world_locked`); a new name creates the world (limit 20) with version 1; an existing panel world refuses an export (409 `world_of_the_panel`); otherwise version is old + 1. If the newest version has the same hash, nothing changes: the trash row is removed and the answer is `{unchanged: true}`. Otherwise it inserts `world_versions`, updates `worlds`, removes the trash row, and deletes versions at or below `version - 30` unless a template version opens with them. Returns 201 with world and version.
+The core. Runs on the thread pool. What costs nothing comes before the file is looked at: find the game (404), `games::refuse_stopped` (423, 403; a ticket from before the lock doesn't help), 120 uploads of a game in an hour (429 `rate_limited` with `Retry-After`, `kUploadsOfGame`; saves of the panel count too). Then the hash. If this hash is not stored yet for the game, `storage::reserve` holds the bytes until the version has its row, against the free disk (507 `disk_full`) and the 512 MB of the game (413 `worlds_full`), so uploads at once count each other. Then `parse` (400 `invalid_world` with message) and `build` (400 too: a file Jolt cannot make never reaches a room). For a new hash: insert a `storage_trash` row due in 1 day (so a crash leaves nothing behind), `put_object` (500 `storage_failed`). Then in a transaction (game row locked): panel saves need an existing panel world (409 `world_locked`); a new name creates the world (limit 20) with version 1; an existing panel world refuses an export (409 `world_of_the_panel`); otherwise version is old + 1. If the newest version has the same hash, nothing changes: the trash row is removed and the answer is `{unchanged: true}`. Otherwise it inserts `world_versions`, updates `worlds`, removes the trash row, and deletes versions at or below `version - 30` unless a template version opens with them. Returns 201 with world and version.
 
 #### `from_base64(text)`
 Decodes with OpenSSL `EVP_DecodeBlock`; length must be a multiple of 4; subtracts padding bytes.
@@ -369,10 +384,10 @@ Decodes with OpenSSL `EVP_DecodeBlock`; length must be a multiple of 4; subtract
 The panel editor saves its own world. The base64 text may not exceed about `kMaxPanelFile / 3 * 4 + 4` characters (512 KB of file). Then `keep_upload(..., "panel", ...)` with the world's current name. 400 `invalid_world` on bad base64.
 
 #### `class Upload` (an `http::Exchange`)
-Collects a streamed body. The constructor reserves `size` bytes. `write` refuses more bytes than the head announced (`done(false)`). `finish` requires exactly `size` bytes (400 `incomplete_upload`), then submits `keep()` to the blocking thread pool keyed by the game id (so uploads of one game are serialized); the answer is posted back to the loop. If the pool refuses: `busy_response`. The destructor decrements `uploads`. `keep()` calls `keep_upload` and turns exceptions into 500 `server_error` (and logs to stderr).
+Collects a streamed body. The constructor reserves `size` bytes. `write` refuses more bytes than the head announced (`done(false)`). `finish` requires exactly `size` bytes (400 `incomplete_upload`), then submits `keep()` to the blocking thread pool keyed by the game id; the answer is posted back to the loop. If the pool refuses: `busy_response`. The destructor calls `end_upload`. `keep()` calls `keep_upload` and turns exceptions into 500 `server_error` (and logs to stderr).
 
 #### `open_upload(request, body_size, context)`
-Reads the ticket from header `X-Ansekai-Ticket` (local first, then member ticket), requires UUIDs, checks `name`, `engine`, size (0 gives 400, over 32 MB gives 413 `world_too_large`), and the concurrent limit of 4 uploads (`busy_response`). Returns the `Upload`. A missing or bad ticket gives 401 `invalid_ticket`; a bad `name` 400 `invalid_name`; an engine other than unity/godot 400 `invalid_engine`. Note the counter is incremented before creating the `Upload`; the destructor decrements it.
+Reads the ticket from header `X-Ansekai-Ticket` (local first, then member ticket), requires UUIDs, checks `name`, `engine`, size (0 gives 400, over 32 MB gives 413 `world_too_large`), and takes a place with `begin_upload` (`busy_response` without one: 4 on the server, one of a game). Returns the `Upload`. A missing or bad ticket gives 401 `invalid_ticket`; a bad `name` 400 `invalid_name`; an engine other than unity/godot 400 `invalid_engine`. The place is taken before the `Upload` exists: its destructor gives it back, and when it can't be made (no memory for the file) `open_upload` does and throws on.
 
 #### `add_routes(router)`
 Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/file`, POST `/api/game/worlds/create`, `/save`, `/rename`, `/delete`, POST `/api/worlds/ticket`, and the stream POST `/api/worlds/upload`.
@@ -386,13 +401,18 @@ Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/f
 | `kMaxObjects` | 256 | moving objects per world (also counts for synced objects of a room) |
 | `kMaxKeySize` | 64 | length of an object key |
 | `kMaxTriangles` | 2,000,000 | total mesh triangles |
+| `kMaxVertices` | 6,000,000 | total mesh vertices, three for a triangle |
+| `kMaxHullPoints` | 1,000,000 | total points of convex shapes |
+| `kMaxSamples` | 4 x 2049 x 2049 | total heightfield samples |
 | `kMaxConvexPoints` | 256 | points of a convex shape (minimum 4) |
 | `kMaxHeightfieldSize` | 2049 | heightfield side (minimum 4) |
 | `kMaxWorlds` | 20 | worlds per game |
 | `kKeptVersions` | 30 | versions kept per world, besides those a template version names |
 | `kMaxGameBytes` | 512 MB | sum of distinct files per game |
-| `kMaxShapeMemory` | 512 MB | Jolt memory of one version's shapes |
+| `kMaxShapeMemory` | 256 MB | Jolt memory of one version's shapes, and of all versions of a game on one server |
+| `kMaxTotalShapes` | 4 GB, or a quarter of the machine | Jolt memory of the shapes of every game on a server |
 | `kKeptBuilt` | 8 | built versions kept in memory without a room |
+| `kBuildsAtOnce` | 2 | threads that make shapes at once |
 | `kMagic`, `kFormat`, `kHeaderSize` | `AWLD`, 1, 12 | file header |
 | `kMaxCoordinate` | 100000 | position and mesh/sample limit (float precision) |
 | `kMaxExtent` | 10000 | sizes, convex points |
@@ -409,7 +429,8 @@ Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/f
 | step cap | 0.25 s | `step` cuts a longer time |
 | `kMaxNameSize` (routes.cpp) | 64 | world name |
 | `kMaxPanelFile` | 512 KB | panel-saved file |
-| `kMaxUploads` | 4 | uploads at once per server |
+| `kMaxUploads` | 4, one of a game | uploads at once per server |
+| `kUploadsOfGame` | 120 in an hour | uploads and panel saves of a game |
 | `kUploadTicket` | 10 minutes | ticket life |
 | `kUploadPurpose` | `world_upload` | member ticket purpose |
 | trash delay | 1 day | `storage_trash` due time before the version row exists |
@@ -423,7 +444,9 @@ Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/f
 - The player body count: `put_player` silently does nothing if the system is full (256 spare slots shared with moving objects).
 - Indices passed to `RoomWorld` methods (`state`, `place`, ...) are not range-checked here.
 - In `parse`, extra unknown JSON fields are ignored; unknown shape types are an error.
-- Upload order matters in `keep_upload`: trash row first, then `put_object`, then the version row and the trash row removal. This is what makes a crash safe.
+- The limits of a file are checked again when a room opens, because `shared` parses and builds. A stored version that is over a limit doesn't open rooms.
+- A new shape type that takes data from the file needs a total in `Totals`, or many bodies can name the same data without a limit.
+- Upload order matters in `keep_upload`: the reservation and the trash row first, then `put_object`, then the version row and the trash row removal. This is what makes a crash safe.
 - Locks: the game row `FOR UPDATE` lock is held in `create_world` and `keep_upload` to keep the 20 worlds limit and version numbers correct.
 - Migrations are append-only (project rule): changing the `worlds`, `world_versions` tables means a new migration (the migrations are not in this part).
 - `write` is not called by the server routes or any other server code; the exporters write the files, and only `tests/fuzz/world_fuzz.cpp` calls it.

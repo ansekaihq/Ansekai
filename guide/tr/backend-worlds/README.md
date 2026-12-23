@@ -11,7 +11,7 @@ Fonksiyon fonksiyon ayrıntı: [part-1.md](part-1.md). Sistem düzeyinde bakış
 Modülün dört işi vardır:
 
 1. Dünya dosyasını okumak, sıkı denetlemek ve yazmak (`file.cpp`).
-2. Denetlenmiş dünyayı sunucu başına bir kez Jolt şekillerine çevirip odalar arasında paylaştırmak (`shapes.cpp`).
+2. Denetlenmiş dünyayı sunucu başına bir kez Jolt şekillerine çevirip odalar arasında, her oyun ve sunucu için bir bellek limiti içinde paylaştırmak (`shapes.cpp`).
 3. Oda başına bir Jolt sistemi çalıştırmak: ışın, şekil cast'i, hareketli nesneler, oyuncular (`room_world.cpp`).
 4. Panelin HTTP rotalarını ve dışa aktarıcı yüklemesini sunmak (`routes.cpp`).
 

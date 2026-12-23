@@ -513,6 +513,10 @@ namespace
 
         auto &database = ansekai::db::thread_connection();
 
+        ansekai::db::Transaction transaction(database);
+
+        ansekai::db::line_up(database, "plugins:" + *game);
+
         if (std::stoi(*database.query("SELECT count(*) FROM plugins WHERE game_id = $1", {*game}).front()[0]) >= kMaxPlugins)
         {
             return error_response(403, "too_many_plugins");
@@ -521,6 +525,8 @@ namespace
         try
         {
             auto rows = database.query("INSERT INTO plugins (game_id, name, source, graph) VALUES ($1, $2, $3, $4::jsonb) RETURNING id", {*game, name, source, graph.text});
+
+            transaction.commit();
 
             return {.status = 201, .body = json{{"id", *rows.front()[0]}}.dump()};
         }

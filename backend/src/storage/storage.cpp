@@ -47,6 +47,9 @@ using json = nlohmann::json;
  */
 constexpr int64_t kMinFileSize = 1000;
 constexpr int kMaxFilesPerPlayer = 10000;
+constexpr int64_t kMinFilesInGame = 10000;     // Files a game may have on every plan
+constexpr int64_t kBytesForFile = 16 * 1024;   // And one more for this much of the cloud saves of the plan: the store keeps the name of every file in memory
+constexpr int kMaxFoldersInGame = 10000;       // Empty folders the panel made
 constexpr int kSweepBatch = 200;
 constexpr int kCompactEvery = 120; // Sweeps, a sweep runs every few seconds
 constexpr double kCompactBelow = 0.5; // A segment with less live bytes than this is rewritten
@@ -445,9 +448,21 @@ std::vector<ansekai::storage::Folder> ansekai::storage::list_folders(Database &d
 /**
  * Make an empty folder
  */
-void ansekai::storage::make_folder(Database &database, const std::string &game_id, const std::string &path)
+bool ansekai::storage::make_folder(Database &database, const std::string &game_id, const std::string &path)
 {
+    Transaction transaction(database);
+
+    ansekai::db::line_up(database, "folders:" + game_id);
+
+    if (std::stoi(*database.query("SELECT count(*) FROM storage_folders WHERE game_id = $1", {game_id}).front()[0]) >= kMaxFoldersInGame)
+    {
+        return false;
+    }
+
     database.query("INSERT INTO storage_folders (game_id, path) VALUES ($1, $2) ON CONFLICT DO NOTHING", {game_id, path});
+    transaction.commit();
+
+    return true;
 }
 
 /**
@@ -564,6 +579,17 @@ Commit ansekai::storage::commit_file(Database &database, const NewFile &file, in
     if (!ansekai::usage::saves_fit(database, *used[2], *used[1], std::stoll(*used[0])))
     {
         return Commit::StorageFull;
+    }
+
+    // An empty file is no bytes but still a file
+    if (!file.replace)
+    {
+        auto count = database.query("SELECT count(*) FROM storage_files WHERE game_id = $1", {file.game_id});
+
+        if (std::stoll(*count.front()[0]) > std::max(kMinFilesInGame, ansekai::auth::find_plan(*used[1])->storage_bytes / kBytesForFile))
+        {
+            return Commit::TooManyFiles;
+        }
     }
 
     database.query("DELETE FROM storage_trash WHERE object = $1", {file.object});

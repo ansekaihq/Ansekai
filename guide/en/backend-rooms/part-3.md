@@ -294,18 +294,21 @@ Returns the regions where a game opens rooms: the list the game picked (`games.r
 ##### `extra_regions(database, game_id)`
 True when the owner's `rules_of(...).extra_regions` contains this game (a Solo game that opens rooms in every region and pays from the balance). Used by `open` for the room limit, and by routes.
 
+##### `struct Placed`, `take_place(database, game_id, max_rooms)` (private)
+Gives the id of a new room when the game has a place for it, an empty text when it has none. The home of a game opens all of its rooms, so this process counts them: a lock in the database would last as long as the plugin that opens the room runs. One of 64 mutexes, picked by the game, lets one open of a game count at a time. It counts the open rows of `rooms` plus the places given in the last `kPlaceHeld` (90 s) whose row this connection doesn't see yet (`Placed`: the id and until when), because a plugin commits its row only at the end of its run. Then it remembers the new id, which PostgreSQL makes. A run that is undone frees its place after those 90 seconds. Caller: `open`.
+
 ##### `open(database, game_id, template_name, options)`
 Opens a room and returns its id or an error code (string). Steps:
 
 1. Read the template by name, with the owner's plan, the connection settings, the world hash of the live version, `kick_suspicion` and `interest_radius`. Errors: `template_not_found`, `template_not_published` (no live version).
 2. Region: `options.region` or the first of `regions_of`; if not among them: `region_not_allowed`.
-3. Open-room limit: `plan.max_rooms`, times the number of regions for a game with extra regions. Counts rows `open` in `rooms` for the game. Error `too_many_rooms`. (A race between two parallel opens can go slightly over; no lock protects it.)
+3. Open-room limit: `plan.max_rooms`, times the number of regions for a game with extra regions. Counts rows `open` in `rooms` for the game. Error `too_many_rooms`. Asked here so that nothing slow starts for a room that has no place, and again in step 9.
 4. Lifetime: `options.lifetime_seconds` or the template's; must be 10..`kMaxLifetimeSeconds` (24 h), else `invalid_lifetime`.
 5. Every player in `options.players` must be a UUID and exist in the game's `players`: else `player_not_found`.
 6. `place(...)`; errors pass through.
-7. If this server runs it: compile through `compiled` (null gives `template_not_published`); load the world with `worlds::shared(game, hash)` (failure gives `world_unavailable`).
+7. If this server runs it: compile through `compiled` (null gives `template_not_published`); load the world with `worlds::shared(game, hash)` (failure gives `world_unavailable`, also when the worlds of the open rooms of the game take 256 MB on this server; the reason is in the log).
 8. Rate = min(template rate, `plan.max_room_tick_rate`).
-9. INSERT the room row (returns the id) with `closes_at = now() + lifetime`, and the invited players into `room_players`.
+9. `take_place(...)` counts again and gives the id (none: `too_many_rooms`), so many opens at once can't go over the plan. INSERT the room row with that id and `closes_at = now() + lifetime`, and the invited players into `room_players`.
 10. Look up the plugin access of the game (`players::find_access_by_id(..., "plugins")`); none gives `template_not_found`. (The row is already inserted at this point, and it is not closed on this error. Unclear if that leaves an orphan open record; the code does not close it.)
 11. If another node: reads the source and sends a spec JSON (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, connection, and optionally world hash, kickSuspicion, interestRadius) to `/api/network/rooms/start` with a timeout of 10 s (60 s with a world, because the other server fetches and builds it). On failure it closes the row with reason "the server of the region refused it" and returns the other server's error text or `region_unavailable`. The bytecode never travels; the other server compiles the source itself.
 12. Local: build the `Room`, fill it (including `sync.set_interest`), `host().start`.
@@ -462,6 +465,7 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 | drop delay | 1 s | A TCP/UDP session is removed one second after the room tells its player goodbye |
 | `kTickRates` (header) | 1,2,4,8,16,32,64,128 | Allowed tick rates (the plan lowers the maximum) |
 | `kMaxPlayers` (header) | 1000 | Most players of a room |
+| `kPlaceHeld` | 90 s | A new room keeps its place while its row waits for the commit of who opened it, a room elsewhere may take a minute to start |
 | `kMaxLifetimeSeconds` (header) | 86400 | Longest room life; the shortest is 10 s |
 | `kDefaultLifetimeSeconds` (header) | 3600 | Default life of a remote room if the spec has none |
 | `kSocketPrefix` (header) | `room:` | Prefix of the socket game of a room |
@@ -480,7 +484,7 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 - **Tickets live in memory of one server.** Join on a remote node gives a ticket from that node; the ticket is useless on another.
 - **Remote rooms never send data to the home directly.** Usage, logs and ends travel in beats. If `return_beat` is not called after a failed send, usage and ends are lost.
 - **The `open` ordering.** The `rooms` row is inserted before the access lookup and before the remote call; each failure after that needs its own cleanup (the remote failure has one; the access failure has none).
-- **Open-room limit is not atomic.** Counting then inserting can go slightly over the plan limit when two opens race.
+- **Rooms take their place in this process.** `take_place` counts for the whole game only because the home opens all of its rooms. A new road that opens rooms must go through `open`.
 - **Binary vs text.** Sync only works for players who said hello in binary. `room_send` in binary form parses the text as JSON.
 - **JSON safety.** Always use `text_field` or `is_string()` checks for player-supplied JSON; `json::value` and `get<std::string>` on a wrong type throw. The handlers are also wrapped in `guarded`.
 - **Quick path rules.** `socket_quick` must stay cheap (it runs on the network thread) and must return `nullopt` for anything that needs a lock-heavy decision, so the pool answers (hello, kicked players, calls).

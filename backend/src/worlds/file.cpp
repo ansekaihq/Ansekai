@@ -232,7 +232,29 @@ namespace
         return "box";
     }
 
-    std::expected<Body, std::string> read_body(const json &item, std::size_t index, const std::string &data, uint64_t &triangles)
+    // What the bodies of a file name together, counted before a body is looked at closer: a small file can name the same data thousands of times
+    struct Totals
+    {
+        uint64_t triangles = 0;
+        uint64_t vertices = 0;
+        uint64_t points = 0;
+        uint64_t samples = 0;
+    };
+
+    // Add to a total, false when it is over
+    bool add(Reader &read, uint64_t &total, uint64_t count, uint64_t limit, const char *what)
+    {
+        total += count;
+
+        if (!read.error && total > limit)
+        {
+            read.fail(std::format("the {} than {}", what, limit));
+        }
+
+        return !read.error;
+    }
+
+    std::expected<Body, std::string> read_body(const json &item, std::size_t index, const std::string &data, Totals &totals)
     {
         Reader read(data, index);
         Body body;
@@ -317,7 +339,11 @@ namespace
                 read.fail(std::format("points must be 4 to {}", ansekai::worlds::kMaxConvexPoints));
             }
 
-            read.check_floats(body.points, 3, kMaxExtent, "points");
+            if (add(read, totals.points, body.points.count, ansekai::worlds::kMaxHullPoints, "convex shapes have more points"))
+            {
+                read.check_floats(body.points, 3, kMaxExtent, "points");
+            }
+
             break;
         case ShapeType::Mesh:
         {
@@ -327,6 +353,12 @@ namespace
             if (!read.error && (body.vertices.count < 3 || body.indices.count < 3 || body.indices.count % 3 != 0))
             {
                 read.fail("a mesh needs 3 vertices and its indices in threes");
+            }
+
+            if (!add(read, totals.vertices, body.vertices.count, ansekai::worlds::kMaxVertices, "meshes have more vertices") ||
+                !add(read, totals.triangles, body.indices.count / 3, ansekai::worlds::kMaxTriangles, "meshes have more triangles"))
+            {
+                break;
             }
 
             read.check_floats(body.vertices, 3, kMaxCoordinate, "vertices");
@@ -339,13 +371,6 @@ namespace
                 {
                     read.fail(std::format("indices name vertex {} of {}", vertex, body.vertices.count));
                 }
-            }
-
-            triangles += body.indices.count / 3;
-
-            if (!read.error && triangles > ansekai::worlds::kMaxTriangles)
-            {
-                read.fail(std::format("the meshes have more than {} triangles", ansekai::worlds::kMaxTriangles));
             }
 
             break;
@@ -375,7 +400,11 @@ namespace
                 read.fail("scale must be more than 0");
             }
 
-            read.check_floats(body.samples, 1, kMaxCoordinate, "samples");
+            if (add(read, totals.samples, body.samples.count, ansekai::worlds::kMaxSamples, "heightfields have more samples"))
+            {
+                read.check_floats(body.samples, 1, kMaxCoordinate, "samples");
+            }
+
             break;
         }
         }
@@ -389,11 +418,10 @@ namespace
     }
 
     // An object that moves: the shape and the place of a body, its key, how it moves and its mass
-    std::expected<WorldObject, std::string> read_object(const json &item, std::size_t index, const std::string &data, std::set<std::string> &keys)
+    std::expected<WorldObject, std::string> read_object(const json &item, std::size_t index, const std::string &data, Totals &totals, std::set<std::string> &keys)
     {
-        uint64_t triangles = 0;
         std::string what = std::format("objects[{}]", index);
-        auto body = read_body(item, index, data, triangles);
+        auto body = read_body(item, index, data, totals);
 
         if (!body)
         {
@@ -548,12 +576,13 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
     }
 
     World world;
+    Totals totals;
 
     world.data = std::string(file.substr(data_start));
 
     for (std::size_t index = 0; index < document["bodies"].size(); index++)
     {
-        auto body = read_body(document["bodies"][index], index, world.data, world.triangles);
+        auto body = read_body(document["bodies"][index], index, world.data, totals);
 
         if (!body)
         {
@@ -562,6 +591,8 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
 
         world.bodies.push_back(std::move(*body));
     }
+
+    world.triangles = totals.triangles;
 
     // The objects that move, a world of part 1 has none
     if (auto objects = document.find("objects"); objects != document.end())
@@ -575,7 +606,7 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
 
         for (std::size_t index = 0; index < objects->size(); index++)
         {
-            auto object = read_object((*objects)[index], index, world.data, keys);
+            auto object = read_object((*objects)[index], index, world.data, totals, keys);
 
             if (!object)
             {

@@ -100,7 +100,7 @@ Shared start of save, publish, rollback, enable, settings, delete and test. Retu
 Builds a 400 response `{"error":"code_error","message":...}` for compile or inspect failures, so the editor can show the message.
 
 #### `panel_create(request)`
-`POST /api/game/plugins/create` with `gameId`, `name`, `source`, optional graph. Checks: valid name (length at most 64 and `data::valid_key`), else 400 `invalid_name`; source size, else 413 `source_too_large`; graph valid via `kumi::read_graph`, else 400 `invalid_graph`; fewer than `kMaxPlugins` plugins, else 403 `too_many_plugins`. Inserts and returns 201 `{id}`. A unique violation gives 409 `name_taken`. The source is not compiled here; errors show on publish. Race note: the count check and insert are not in one transaction, so two parallel creates could pass the limit by one.
+`POST /api/game/plugins/create` with `gameId`, `name`, `source`, optional graph. Checks: valid name (length at most 64 and `data::valid_key`), else 400 `invalid_name`; source size, else 413 `source_too_large`; graph valid via `kumi::read_graph`, else 400 `invalid_graph`; fewer than `kMaxPlugins` plugins, else 403 `too_many_plugins`. Inserts and returns 201 `{id}`. A unique violation gives 409 `name_taken`. The source is not compiled here; errors show on publish. Counting and inserting are one transaction after `db::line_up("plugins:" + game)`, so the limit holds when many requests come at once.
 
 #### `panel_save(request)`
 `POST /api/game/plugins/save`. Stores `source` and graph as the draft, sets `updated_at`. If the body has no graph (`graph.present` false) the existing graph is kept, so an old panel cannot turn a Kumi plugin into plain code. Saving does not change what runs. Returns `{}`.

@@ -11,7 +11,7 @@ A **world** is the still collision of a level (walls, floors, meshes, terrain) p
 The module does four things:
 
 1. Reads, strictly checks and writes the world file (`file.cpp`).
-2. Turns a checked world into Jolt shapes once per server and shares them between rooms (`shapes.cpp`).
+2. Turns a checked world into Jolt shapes once per server and shares them between rooms, inside a limit of memory for each game and for the server (`shapes.cpp`).
 3. Runs one Jolt system per room: rays, shape casts, moving objects, players as bodies (`room_world.cpp`).
 4. Serves the HTTP routes of the panel and the exporter upload (`routes.cpp`).
 

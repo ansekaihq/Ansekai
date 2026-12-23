@@ -17,6 +17,7 @@ __main__.py  (list of Step(...))
    +-- rooms.test_rooms             -> panel API, room sockets, TCP/UDP links, binary format
    |        |-- node sdk_room.mjs   (Web SDK in a room, prints JSON)
    +-- rooms.test_room_fairness
+   +-- rooms.test_limit_races       -> many requests at once at a limit
    +-- rooms.test_webtransport      -> aioquic client (+ optional real Chromium)
    +-- rooms.test_fps_example  ---- node sdk_fps.mjs
    +-- rooms.test_cubes_example --- node sdk_cubes.mjs
@@ -91,6 +92,9 @@ What it proves, section by section:
 
 #### `test_room_fairness()`
 Proves that one game flooding its rooms does not stop the rooms of another game. Inner helpers `game(email, name, plan)`, `make(owner, game_id, name, source, **settings)`, `open_room(owner, game_id, template)`, `ticks()`. A free game opens four `hog` rooms (each message busy-waits 18 ms with `os.clock`) and each gets 1000 messages at once. A `calm` room of another game (16 Hz, writes `calm/ticks`) must still add at least 30 ticks in 3 seconds. Called as `Step(rooms, rooms.test_room_fairness)`.
+
+#### `test_limit_races()`
+Proves that limits hold when many requests come at once, because counting and adding is one step (`db::line_up`, `take_place` for rooms). A Solo game gets 24 requests to open a room at the same time: five are 201 and five rooms are open. Then rows written with SQL bring the game close to a limit and 16 requests come at once: three of 16 templates, plugins and loops fit under 50, and of 30 deploy keys twenty. Inner `at_once(count, path, body_of)` posts from a thread pool and returns the statuses.
 
 #### `test_fps_example()`
 Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` keys), checks the docs page `kumi` mentions "(lag-compensation)" and "Get damage", then runs `sdk_fps.mjs` with a 120 s timeout. Passes when exit code is 0 and the last line is `ok`. Skipped with a printed message when node or the built SDK is missing.

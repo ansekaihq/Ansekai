@@ -61,7 +61,7 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 |---|---|---|
 | items, recency lists, expiry map, per account/game/node counters | memory, globals in `cache.cpp`, under `mutex` | no |
 | memory-tier values | `Item::value` in memory | no |
-| disk-tier values | Kura bucket `cache` at `config.cache_path` (default `<source>/cache`), one object per write (`o<counter>`) | no: `open` deletes every object at start |
+| disk-tier values | Kura bucket `cache` at `config.cache_path` (default `<source>/cache`), one object per write (`o<counter>`) | no: `open` removes the files of the store at start |
 | game's own disk limit `maxDisk` | database, module settings `cache` (`games::set_module_settings`) | yes |
 | plan limits `cache_memory`, `cache_disk`, cloud-save bytes | database (plan, users, games) | yes |
 
@@ -80,7 +80,7 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 - Kura cannot open or the bucket cannot be made: `open` throws `std::runtime_error`, startup fails.
 - Disk write fails: `Result::Failed`, HTTP 503 `cache_unavailable`.
 - No room even after eviction: `Result::Full`, HTTP 403 `cache_full`; the new object is deleted.
-- Object delete fails: logged only; garbage stays until the next start, when `open` wipes everything. The key is already gone from the tables.
+- Object delete fails: logged only; garbage stays until the next start, when `open` removes the files of the old store. That takes the same moment for a small cache and a big one. The key is already gone from the tables.
 - Disk object missing at read time: read returns a miss.
 - Crash or restart: all keys are lost on purpose.
 - Increment on a non-number or a non-finite sum: `NotANumber`, 409.

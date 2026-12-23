@@ -22,11 +22,11 @@ open_upload(): checks ticket, name, engine, size  <-- save_world() base64 --+
    |  Upload::write() collects bytes                    |
    |  Upload::finish() -> thread pool -> keep_upload() <-+
    v
-keep_upload(): parse() -> build() -> size limit -> storage_trash row
+keep_upload(): game stopped? 120 an hour? room for the bytes? -> parse() -> build() -> storage_trash row
    -> put_object() -> transaction: world row, world_versions row, prune old
 
 Room opens (rooms.cpp)
-   worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build()
+   worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build(), keep()
    RoomWorld(shared Built)               -> Jolt PhysicsSystem with still bodies + moving objects
    room loop: step(seconds), cast(), raycast(), touching(), hold()/let_go(), place(), move_to()...
 ```
@@ -52,8 +52,8 @@ Büyük diziler gerektiren her şekil (convex noktaları, mesh köşe ve indeksl
 
 Bu başlık dosyası limitleri, şekil tiplerini, ayrıştırılmış yapıları (`Body`, `WorldObject`, `World`) ve `parse`, `write`, `object_name` ile `add_routes` bildirimlerini tanımlar. HTTP yönlendiricisini ve nlohmann JSON'u içerir. Her şey `ansekai::worlds` isim alanındadır.
 
-#### Sabitler `kMaxFileSize`, `kMaxBodies`, `kMaxObjects`, `kMaxKeySize`, `kMaxTriangles`, `kMaxConvexPoints`, `kMaxHeightfieldSize`, `kMaxWorlds`, `kKeptVersions`, `kMaxGameBytes`
-Limitler. Değerler aşağıdaki sabitler tablosundadır. `parse`, `read_body`, `read_object`, rotalar ve `shapes.cpp` tarafından kullanılır.
+#### Sabitler `kMaxFileSize`, `kMaxBodies`, `kMaxObjects`, `kMaxKeySize`, `kMaxTriangles`, `kMaxVertices`, `kMaxHullPoints`, `kMaxSamples`, `kMaxConvexPoints`, `kMaxHeightfieldSize`, `kMaxWorlds`, `kKeptVersions`, `kMaxGameBytes`
+Limitler. Değerler aşağıdaki sabitler tablosundadır. Üçgenler, köşeler, hull noktaları ve örnekler bir dosyanın bütün gövdeleri ve nesneleri için birlikte sayılır: birçoğu verinin aynı parçasını adlandırabilir, her biri yine kendi işini ve belleğini tutar. `parse`, `read_body`, `read_object`, rotalar ve `shapes.cpp` tarafından kullanılır.
 
 #### `enum class ShapeType`
 `Box, Sphere, Capsule (along y), Cylinder (along y), Convex, Mesh, Heightfield`. Tek bir gövdenin şekli. Mesh ve Heightfield yalnızca hareketsiz olabilir.
@@ -89,8 +89,8 @@ Rotaları kaydeder. `src/main.cpp` içinde bir kez çağrılır.
 
 Denetlenmiş bir dünyanın, tüm odalarca paylaşılan değişmez Jolt şekillerine (`Built`) nasıl dönüştüğünü bildirir. `JPH::PhysicsSystem` için ileri bildirim (forward declaration) yapar, böylece başlık dosyası Jolt'u içermez.
 
-#### `kMaxShapeMemory`, `kKeptBuilt`
-Bir sürümün şekilleri için bellek sınırı ve hiçbir oda kullanmadığında bellekte kalan oluşturulmuş sürüm sayısı.
+#### `kMaxShapeMemory`, `kMaxTotalShapes`, `kKeptBuilt`, `kBuildsAtOnce`
+Bir sürümün şekilleri ve bir oyunun bir sunucudaki bütün sürümleri için bellek sınırı; bir sunucudaki her oyunun toplam sınırı; hiçbir oda kullanmadığında bellekte kalan oluşturulmuş sürüm sayısı; aynı anda şekil üreten thread sayısı, böylece sunucunun geri kalanı işine devam eder.
 
 #### `struct Built` (burada opak)
 Bir sürümün şekilleri. Jolt bir şekli oluşturulduktan sonra asla değiştirmez, bu yüzden birçok thread üzerindeki odalar aynı `Built`'i aynı anda okur. Gövdesi `shapes.cpp` içindedir.
@@ -163,18 +163,21 @@ Metni (`box`, `sphere`, `capsule`, `cylinder`, `convex`, `mesh`, `heightfield`) 
 #### `type_name(type)` (özel)
 Ters eşleme, `body_json` tarafından kullanılır.
 
-#### `read_body(item, index, data, triangles)` (özel)
+#### `struct Totals`, `add(read, total, count, limit, what)` (özel)
+`Totals`, bir dosyanın gövdelerinin birlikte adlandırdığını tutar: `triangles`, `vertices`, `points`, `samples`. `add` bunlardan birine ekler ve sınırını aşınca okuyucuyu hatayla bitirir ("the heightfields have more samples than ..."). Bir gövdenin verisine bakılmadan önce çalışır; böylece aynı veriyi binlerce kez adlandıran küçük bir dosya hemen reddedilir.
+
+#### `read_body(item, index, data, totals)` (özel)
 Tek bir gövdeyi okur. Adımlar: bir nesne (object) olmalı; isteğe bağlı `name` (metin, en fazla 128 bayt); `position` (zorunlu, 100000 içinde); `rotation` (varsayılan birim, her bileşen -2..2); `friction` (0..10, varsayılan 0.6); `restitution` (0..1, varsayılan 0). Rotasyon uzunluğu 1'e 0.01 kadar yakın olmalı, sonra tam 1 olması için uzunluğuna bölünür. Ardından `shape.type` denetimleri seçer:
 - Box: `halfExtents` üç sayı, hepsi 0'dan büyük.
 - Sphere: `radius`.
 - Capsule/Cylinder: `radius` ve `halfHeight`.
-- Convex: `points` parçası (stride 12), 4 ila 256 nokta, float'lar 10000 içinde.
-- Mesh: `vertices` (stride 12) ve `indices` (stride 4); en az 3 köşe, indeks sayısı 3'ün katı, float'lar 100000 içinde, her indeks köşe sayısının altında; paylaşılan `triangles` sayısına eklenir ve 2.000.000'un üstünde başarısız olur.
-- Heightfield: `size` 4..2049 arası işaretsiz tamsayı, `samples` parçası, `scale` üç sayı (0..1000, hepsi 0'dan büyük), örnek sayısı size x size olmalı, float'lar 100000 içinde.
-`Body`'yi ya da hatayı döndürür. Not: mesh `triangles` sayacı limit denetiminden önce eklenir, bu yüzden daha önce bir hata bulunmuş olsa bile sayılır (zararsızdır, çünkü o zaman ayrıştırma zaten başarısız olur).
+- Convex: `points` parçası (stride 12), 4 ila 256 nokta, bütün gövdelerde en fazla 1.000.000, float'lar 10000 içinde.
+- Mesh: `vertices` (stride 12) ve `indices` (stride 4); en az 3 köşe, indeks sayısı 3'ün katı; bütün gövdelerde en fazla 6.000.000 köşe ve 2.000.000 üçgen; sonra float'lar 100000 içinde ve her indeks köşe sayısının altında.
+- Heightfield: `size` 4..2049 arası işaretsiz tamsayı, `samples` parçası, `scale` üç sayı (0..1000, hepsi 0'dan büyük), örnek sayısı size x size olmalı, bütün gövdelerde en fazla `kMaxSamples` (en büyüklerinden dört tane), float'lar 100000 içinde.
+`Body`'yi ya da hatayı döndürür.
 
-#### `read_object(item, index, data, keys)` (özel)
-Hareket eden bir nesneyi okur. `read_body`'yi yeniden kullanır, hata önekini `bodies[`'dan `objects[`'a çevirir ve Mesh ile Heightfield'ı reddeder. `key` 1 ila 64 karakter, harf, rakam, `-` ve `_` olmalı ve benzersiz olmalıdır (`keys` kümesine karşı denetlenir). İsteğe bağlı `motion` (`dynamic` veya `kinematic`) ve `mass` (0.01 ila 100000, varsayılan 1).
+#### `read_object(item, index, data, totals, keys)` (özel)
+Hareket eden bir nesneyi okur. `read_body`'yi gövdelerle aynı `totals` ile yeniden kullanır, hata önekini `bodies[`'dan `objects[`'a çevirir ve Mesh ile Heightfield'ı reddeder. `key` 1 ila 64 karakter, harf, rakam, `-` ve `_` olmalı ve benzersiz olmalıdır (`keys` kümesine karşı denetlenir). İsteğe bağlı `motion` (`dynamic` veya `kinematic`) ve `mass` (0.01 ila 100000, varsayılan 1).
 
 #### `put_u32(bytes, value)` (özel)
 Bir uint32'yi makine sırasıyla (little endian) ekler.
@@ -217,16 +220,25 @@ Bir ilkel (primitive) ya da convex hull üretir. Diğer tipler `"<what>: not a c
 Her (sürtünme, sekme) çifti için bir grup. Her grubun ilkeller için bir compound'u, mesh'ler için bir köşe listesi ve bir üçgen listesi vardır.
 
 #### `make(world)` (özel)
-`plugins::physics::start()` çağırır (Jolt kurulumu). Her gövde için: bir mesh, köşelerini (konum ve rotasyonla dünya uzayına taşınmış) ve indekslerini kendi malzeme grubuna ekler, böylece binlerce mesh birkaç gövdeye dönüşür; bir heightfield kendi parçası olur; geri kalan her şey grubunun compound'una eklenir. Döngüden sonra her grup bir compound parçası ve bir mesh parçası olur (Jolt sıfır alanlı üçgenleri atar, bu yüzden yalnızca onlardan oluşan bir mesh hatayla başarısız olur). Her nesne kendi merkezi etrafında kendi şeklini alır. Ardından bellek, ziyaret edilen şekiller üzerinde `GetStatsRecursive` ile sayılır (paylaşılan şekiller bir kez sayılır) ve toplam en fazla `kMaxShapeMemory` (512 MB) olmalıdır, aksi halde hata döner.
+`plugins::physics::start()` çağırır (Jolt kurulumu). Her gövde için: bir mesh, köşelerini (konum ve rotasyonla dünya uzayına taşınmış) ve indekslerini kendi malzeme grubuna ekler, böylece binlerce mesh birkaç gövdeye dönüşür; bir heightfield kendi parçası olur; geri kalan her şey grubunun compound'una eklenir. Döngüden sonra her grup bir compound parçası ve bir mesh parçası olur (Jolt sıfır alanlı üçgenleri atar, bu yüzden yalnızca onlardan oluşan bir mesh hatayla başarısız olur). Her nesne kendi merkezi etrafında kendi şeklini alır. Ardından bellek, ziyaret edilen şekiller üzerinde `GetStatsRecursive` ile sayılır (paylaşılan şekiller bir kez sayılır) ve toplam en fazla `kMaxShapeMemory` (256 MB) olmalıdır, aksi halde hata döner.
 
 #### `struct Cache`, `cache()` (özel)
-Bir mutex ve üç map: `made` (zayıf işaretçiler: bir oda tuttuğu sürece canlı), `making` (paylaşılan future'lar: aynı dünyayla açılan iki oda tek bir yapıyı bekler), `kept` (son 8 oluşturulmuş sürüme güçlü işaretçilerin deque'si).
+Bir mutex ve üç map: `made` (zayıf işaretçiler: bir oda tuttuğu sürece canlı), `making` (paylaşılan future'lar: aynı dünyayla açılan iki oda tek bir yapıyı bekler), `kept` (son 8 oluşturulmuş sürüme, her biri oyunuyla birlikte, güçlü işaretçilerin deque'si).
+
+#### `total_limit()` (özel)
+Her oyunun şekillerinin bu makinede birlikte tutabileceği bellek: `kMaxTotalShapes` (4 GB) ya da makinenin belleğinin dörtte biri, hangisi küçükse. Bir kez okunur.
+
+#### `memory_of(cache, game_id)` (özel)
+Bir oyunun bu sunucudaki canlı sürümlerinin, odaların tuttuklarının ve saklananların, kapladığı bayt.
+
+#### `keep(cache, game_id, key, built)` (özel)
+Mutex tutulurken yeni bir sürümü önbelleğe koyar; dönen metin neden koyamadığıdır. Önce `made` içindeki süresi dolmuş girdiler gider. Oyun `kMaxShapeMemory`'yi aşacaksa `kept` içindeki sürümleri gider; hâlâ fazlaysa, yani açık odalar tutuyorsa, "the worlds of the open rooms take more than 256 MB on this server" döner. Sonra 8'den az kalana ve sunucu `total_limit()` altına inene kadar `kept`'in en eskileri gider; hâlâ üstündeyse "this server has no memory left for worlds" döner. Aksi halde sürüm `made` ve `kept` içine girer.
 
 #### `build(world)`
-`worlds_host()` için bir `Paying` açar, `make` çağırır ve `std::bad_alloc`'ı `"its shapes don't fit in memory"` hatasına çevirir. `keep_upload` (bir dosyanın saklanmadan önce üretilebildiğini kanıtlamak için) ve `shared` tarafından çağrılır.
+`kBuildsAtOnce` (2) yerden birini bekler (bir semaphore), `worlds_host()` için bir `Paying` açar, `make` çağırır ve `std::bad_alloc`'ı `"its shapes don't fit in memory"` hatasına çevirir. `keep_upload` (bir dosyanın saklanmadan önce üretilebildiğini kanıtlamak için) ve `shared` tarafından çağrılır.
 
 #### `shared(game_id, hash, fetch)`
-Anahtar `game_id/hash`'tir. Kilit altında: canlı bir önbellekli `Built` varsa onu döndürür; yoksa ya zaten süren yapımı bekler ya da bir promise kaydeder. Yapıcı baytları getirir (verilmişse `fetch()`, yoksa `storage::get_object(object_name, kMaxFileSize)`), `sha256_hex(bytes) == hash` olmasını şart koşar (diskte değişmiş bir dosya farklı bir hash'tir), sonra `parse` ve `build` yapar. Her istisna bir hata sonucuna dönüşür. Sonuç iyiyse `made` içine (süresi dolmuş girdiler silinir) ve `kept` içine konur (8'den sonra en eskisi atılır). `making` silinir ve promise her zaman tamamlanır, böylece bekleyenler asla takılı kalmaz. Hatalar önbelleğe alınmaz; varsayılan hata metni "the file of the world is missing"dir. Oda açılırken `rooms.cpp` tarafından çağrılır (yerel home: fetch yok; uzak: `rooms::network::fetch_world` ile getirme).
+Anahtar `game_id/hash`'tir. Kilit altında: canlı bir önbellekli `Built` varsa onu döndürür; yoksa ya zaten süren yapımı bekler ya da bir promise kaydeder. Yapıcı baytları getirir (verilmişse `fetch()`, yoksa `storage::get_object(object_name, kMaxFileSize)`), `sha256_hex(bytes) == hash` olmasını şart koşar (diskte değişmiş bir dosya farklı bir hash'tir), sonra `parse` ve `build` yapar. Her istisna bir hata sonucuna dönüşür. İyi bir sonuç `keep`'ten geçer; oyunun ya da sunucunun ona yer verecek belleği yoksa sonuç bu nedene dönüşür. `making` silinir ve promise her zaman tamamlanır, böylece bekleyenler asla takılı kalmaz. Hatalar önbelleğe alınmaz; varsayılan hata metni "the file of the world is missing"dir. Oda açılırken `rooms.cpp` tarafından çağrılır (yerel home: fetch yok; uzak: `rooms::network::fetch_world` ile getirme).
 
 #### `memory(built)`, `body_count(built)`
 `bytes` ve `parts.size()` döndürür.
@@ -320,11 +332,14 @@ Bu odanın host'una yazılan bayt sayısı (paylaşılan şekiller hariç).
 
 Tüm JSON rotaları `RouteMode::Blocking`'dir (veritabanı kullandıkları için thread havuzunda çalışırlar). Yükleme rotası bir akış (stream) rotasıdır.
 
-#### Sabitler `kMaxNameSize` (64), `kMaxPanelFile`, `kMaxUploads`, `kUploadTicket`, `kUploadPurpose`
+#### Sabitler `kMaxNameSize` (64), `kMaxPanelFile`, `kMaxUploads`, `kUploadsOfGame`, `kUploadTicket`, `kUploadPurpose`
 Tabloya bakın.
 
-#### `uploads` (atomik sayaç), `struct Uploader`
-Bu sunucuda süren yüklemelerin sayacı; `Uploader`, bir biletten okunan kullanıcı kimliği ve oyun kimliğidir.
+#### `uploads`, `uploads_mutex`, `begin_upload(game_id)`, `end_upload(game_id)`
+Dışa aktarıcı yüklemeleri bu sunucuda süren oyunlar. `begin_upload` bir yer alır; 4 yer doluysa ya da bu oyunun zaten bir yüklemesi varsa false döner: her yükleme, denetlenene kadar dosyasını bellekte tutar. `end_upload` yeri geri verir.
+
+#### `struct Uploader`
+Bir biletten okunan kullanıcı kimliği ve oyun kimliği.
 
 #### `local_key()`, `now_seconds()`, `local_ticket(user, game)`, `read_local_ticket(ticket)`
 Oyunun home'u bu sunucu olduğunda bilet `world.<user>.<game>.<until>.<hmac>` biçimindedir ve süreç başlangıcında üretilen rastgele bir anahtarla imzalanır (süreç kadar yaşar; bir bilet yalnızca 10 dakika yaşar). Okuyucu öneki, sabit zamanlı `same_text` ile HMAC'i, biçimi ve süresinin dolmadığını denetler. Ağı olmayan bir sunucunun main anahtarı yoktur, bu yüzden bu yerel anahtarı kullanır.
@@ -357,10 +372,10 @@ Adı denetler (400 `invalid_name`) ve başka hiçbir dünyanın onu kullanmadı�
 Bir şablon dünyayı adıyla belirtiyorsa ya da canlı sürümü onunla açılıyorsa 409 `world_in_use` ve şablon adları listesiyle reddeder. Aksi halde satırı siler; sürümler onunla birlikte gider (cascade) ve bir dosyanın son kullanıcısı onu çöpe gönderir (bir veritabanı trigger'ı, kod yorumlarında anılır).
 
 #### `upload_ticket` — `POST /api/worlds/ticket {gameId}`
-Yalnızca main (bir düğüm 404 yanıtlar). Askıdaki hesapları reddeder (`refuse_held`), oturum açmayı (401) ve sahip olunan, silinmemiş bir oyunu (404) şart koşar. Home başka bir düğümse ve beklemede ya da kapalıysa: 503 `node_down`. `{url, ticket, maxSize}` yanıtlar: bu sunucu home ise `url` boştur; bilet yereldir ya da `world_upload` amacıyla `network::homes::member_ticket` tarafından verilen bir üye biletidir. Kod yorumu nedenini açıklar: bir panel bileti, oyunun home'undaki tüm rotaları açardı; yalnızca dünya yazabilen bir deploy anahtarı onu almamalıdır.
+Yalnızca main (bir düğüm 404 yanıtlar). Oturum açmayı (401) ve sahip olunan, silinmemiş bir oyunu (404) şart koşar, durdurulmuş olanı reddeder (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`). Home başka bir düğümse ve beklemede ya da kapalıysa: 503 `node_down`. `{url, ticket, maxSize}` yanıtlar: bu sunucu home ise `url` boştur; bilet yereldir ya da `world_upload` amacıyla `network::homes::member_ticket` tarafından verilen bir üye biletidir. Kod yorumu nedenini açıklar: bir panel bileti, oyunun home'undaki tüm rotaları açardı; yalnızca dünya yazabilen bir deploy anahtarı onu almamalıdır.
 
 #### `keep_upload(user, game, name, engine, file)`
-Çekirdek. Thread havuzunda çalışır. Adımlar: `parse` (mesajla 400 `invalid_world`), `build` (yine 400: Jolt'un üretemediği bir dosya asla bir odaya ulaşmaz), oyunu bul, hash'i hesapla. Bu hash oyun için henüz saklanmadıysa: oyun baytlarını denetle (512 MB üstünde 413 `worlds_full`), 1 gün sonra vadesi dolan bir `storage_trash` satırı ekle (böylece bir çökme geride hiçbir şey bırakmaz), `put_object` (500 `storage_failed`). Sonra bir transaction içinde (oyun satırı kilitli): panel kaydetmeleri mevcut bir panel dünyası ister (409 `world_locked`); yeni bir ad, sürüm 1 ile dünyayı oluşturur (limit 20); mevcut bir panel dünyası bir dışa aktarımı reddeder (409 `world_of_the_panel`); aksi halde sürüm eski + 1'dir. En yeni sürüm aynı hash'e sahipse hiçbir şey değişmez: çöp satırı kaldırılır ve cevap `{unchanged: true}` olur. Aksi halde `world_versions` ekler, `worlds`'ü günceller, çöp satırını kaldırır ve `version - 30` ve altındaki sürümleri, bir şablon sürümü onlarla açılmıyorsa siler. Dünya ve sürümle 201 döndürür.
+Çekirdek. Thread havuzunda çalışır. Bir şeye mal olmayan her şey, dosyaya bakılmadan önce gelir: oyunu bul (404), `games::refuse_stopped` (423, 403; kilitten önce alınmış bir bilet işe yaramaz), bir oyunun saatte 120 yüklemesi (`Retry-After` ile 429 `rate_limited`, `kUploadsOfGame`; panelin kayıtları da sayılır). Sonra hash. Bu hash oyun için henüz saklanmadıysa `storage::reserve`, sürüm satırını alana kadar baytların yerini tutar: boş diske (507 `disk_full`) ve oyunun 512 MB'ına (413 `worlds_full`) göre; böylece aynı anda gelen yüklemeler birbirini sayar. Ardından `parse` (mesajla 400 `invalid_world`) ve `build` (yine 400: Jolt'un üretemediği bir dosya asla bir odaya ulaşmaz). Yeni bir hash için: 1 gün sonra vadesi dolan bir `storage_trash` satırı ekle (böylece bir çökme geride hiçbir şey bırakmaz), `put_object` (500 `storage_failed`). Sonra bir transaction içinde (oyun satırı kilitli): panel kaydetmeleri mevcut bir panel dünyası ister (409 `world_locked`); yeni bir ad, sürüm 1 ile dünyayı oluşturur (limit 20); mevcut bir panel dünyası bir dışa aktarımı reddeder (409 `world_of_the_panel`); aksi halde sürüm eski + 1'dir. En yeni sürüm aynı hash'e sahipse hiçbir şey değişmez: çöp satırı kaldırılır ve cevap `{unchanged: true}` olur. Aksi halde `world_versions` ekler, `worlds`'ü günceller, çöp satırını kaldırır ve `version - 30` ve altındaki sürümleri, bir şablon sürümü onlarla açılmıyorsa siler. Dünya ve sürümle 201 döndürür.
 
 #### `from_base64(text)`
 OpenSSL `EVP_DecodeBlock` ile çözer; uzunluk 4'ün katı olmalıdır; dolgu baytlarını çıkarır.
@@ -369,10 +384,10 @@ OpenSSL `EVP_DecodeBlock` ile çözer; uzunluk 4'ün katı olmalıdır; dolgu ba
 Panel editörü kendi dünyasını kaydeder. Base64 metni yaklaşık `kMaxPanelFile / 3 * 4 + 4` karakteri aşamaz (512 KB dosya). Sonra dünyanın güncel adıyla `keep_upload(..., "panel", ...)` çağrılır. Hatalı base64 için 400 `invalid_world`.
 
 #### `class Upload` (bir `http::Exchange`)
-Akış halindeki bir gövdeyi toplar. Kurucu `size` bayt ayırır. `write`, başlığın duyurduğundan fazla baytı reddeder (`done(false)`). `finish` tam olarak `size` bayt ister (400 `incomplete_upload`), sonra `keep()`'i oyun kimliğine göre anahtarlanmış engelleyici (blocking) thread havuzuna gönderir (böylece bir oyunun yüklemeleri sıraya girer); cevap döngüye geri gönderilir. Havuz reddederse: `busy_response`. Yıkıcı `uploads`'ı azaltır. `keep()`, `keep_upload`'ı çağırır ve istisnaları 500 `server_error`'a çevirir (ve stderr'e kaydeder).
+Akış halindeki bir gövdeyi toplar. Kurucu `size` bayt ayırır. `write`, başlığın duyurduğundan fazla baytı reddeder (`done(false)`). `finish` tam olarak `size` bayt ister (400 `incomplete_upload`), sonra `keep()`'i oyun kimliğine göre anahtarlanmış engelleyici (blocking) thread havuzuna gönderir; cevap döngüye geri gönderilir. Havuz reddederse: `busy_response`. Yıkıcı `end_upload` çağırır. `keep()`, `keep_upload`'ı çağırır ve istisnaları 500 `server_error`'a çevirir (ve stderr'e kaydeder).
 
 #### `open_upload(request, body_size, context)`
-Bileti `X-Ansekai-Ticket` başlığından okur (önce yerel, sonra üye bileti), UUID'leri şart koşar, `name`, `engine`, boyutu denetler (0 için 400, 32 MB üstü için 413 `world_too_large`) ve eşzamanlı 4 yükleme limitini denetler (`busy_response`). `Upload`'ı döndürür. Eksik ya da kötü bilet 401 `invalid_ticket` verir; kötü `name` 400 `invalid_name`; unity/godot dışında bir engine 400 `invalid_engine`. Not: sayaç `Upload` oluşturulmadan önce artırılır; yıkıcı onu azaltır.
+Bileti `X-Ansekai-Ticket` başlığından okur (önce yerel, sonra üye bileti), UUID'leri şart koşar, `name`, `engine`, boyutu denetler (0 için 400, 32 MB üstü için 413 `world_too_large`) ve `begin_upload` ile bir yer alır (yer yoksa `busy_response`: sunucuda 4, bir oyunun bir). `Upload`'ı döndürür. Eksik ya da kötü bilet 401 `invalid_ticket` verir; kötü `name` 400 `invalid_name`; unity/godot dışında bir engine 400 `invalid_engine`. Yer, `Upload` var olmadan önce alınır: yıkıcısı onu geri verir; `Upload` oluşturulamazsa (dosyaya bellek yoksa) yeri `open_upload` geri verir ve hatayı yeniden fırlatır.
 
 #### `add_routes(router)`
 Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/file`, POST `/api/game/worlds/create`, `/save`, `/rename`, `/delete`, POST `/api/worlds/ticket` ve akış POST'u `/api/worlds/upload`.
@@ -386,13 +401,18 @@ Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/fi
 | `kMaxObjects` | 256 | dünya başına hareket eden nesne (bir odanın senkronize nesneleri için de geçerli) |
 | `kMaxKeySize` | 64 | nesne anahtarının uzunluğu |
 | `kMaxTriangles` | 2,000,000 | toplam mesh üçgeni |
+| `kMaxVertices` | 6,000,000 | toplam mesh köşesi, üçgen başına üç |
+| `kMaxHullPoints` | 1,000,000 | convex şekillerin toplam noktası |
+| `kMaxSamples` | 4 x 2049 x 2049 | toplam heightfield örneği |
 | `kMaxConvexPoints` | 256 | convex bir şeklin noktaları (en az 4) |
 | `kMaxHeightfieldSize` | 2049 | heightfield kenarı (en az 4) |
 | `kMaxWorlds` | 20 | oyun başına dünya |
 | `kKeptVersions` | 30 | dünya başına tutulan sürüm, bir şablon sürümünün adını verdikleri hariç |
 | `kMaxGameBytes` | 512 MB | oyun başına farklı dosyaların toplamı |
-| `kMaxShapeMemory` | 512 MB | bir sürümün şekillerinin Jolt belleği |
+| `kMaxShapeMemory` | 256 MB | bir sürümün şekillerinin ve bir oyunun bir sunucudaki bütün sürümlerinin Jolt belleği |
+| `kMaxTotalShapes` | 4 GB ya da makinenin dörtte biri | bir sunucudaki her oyunun şekillerinin Jolt belleği |
 | `kKeptBuilt` | 8 | odası olmadan bellekte tutulan oluşturulmuş sürüm |
+| `kBuildsAtOnce` | 2 | aynı anda şekil üreten thread |
 | `kMagic`, `kFormat`, `kHeaderSize` | `AWLD`, 1, 12 | dosya başlığı |
 | `kMaxCoordinate` | 100000 | konum ve mesh/örnek limiti (float hassasiyeti) |
 | `kMaxExtent` | 10000 | boyutlar, convex noktalar |
@@ -409,7 +429,8 @@ Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/fi
 | step cap | 0.25 s | `step` daha uzun süreyi keser |
 | `kMaxNameSize` (routes.cpp) | 64 | dünya adı |
 | `kMaxPanelFile` | 512 KB | panelde kaydedilen dosya |
-| `kMaxUploads` | 4 | sunucu başına aynı anda yükleme |
+| `kMaxUploads` | 4, bir oyunun bir | sunucu başına aynı anda yükleme |
+| `kUploadsOfGame` | saatte 120 | bir oyunun yüklemeleri ve panel kayıtları |
 | `kUploadTicket` | 10 minutes | bilet ömrü |
 | `kUploadPurpose` | `world_upload` | üye bileti amacı |
 | trash delay | 1 day | sürüm satırı var olmadan önce `storage_trash` vade süresi |
@@ -423,7 +444,9 @@ Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/fi
 - Oyuncu gövdesi sayısı: sistem doluysa `put_player` sessizce hiçbir şey yapmaz (hareket eden nesnelerle paylaşılan 256 yedek yuva).
 - `RoomWorld` metotlarına (`state`, `place`, ...) verilen indeksler burada aralık denetiminden geçmez.
 - `parse` içinde fazladan bilinmeyen JSON alanları yok sayılır; bilinmeyen şekil tipleri hatadır.
-- `keep_upload` içinde yükleme sırası önemlidir: önce çöp satırı, sonra `put_object`, sonra sürüm satırı ve çöp satırının kaldırılması. Bir çökmeyi güvenli yapan budur.
+- Bir dosyanın limitleri oda açılırken yeniden denetlenir, çünkü `shared` ayrıştırır ve üretir. Bir limiti aşan saklı bir sürüm oda açmaz.
+- Dosyadan veri alan yeni bir şekil tipi `Totals` içinde bir toplam ister, yoksa birçok gövde aynı veriyi sınırsız adlandırabilir.
+- `keep_upload` içinde yükleme sırası önemlidir: önce yer ayırma ve çöp satırı, sonra `put_object`, sonra sürüm satırı ve çöp satırının kaldırılması. Bir çökmeyi güvenli yapan budur.
 - Kilitler: 20 dünya limitini ve sürüm numaralarını doğru tutmak için `create_world` ve `keep_upload` içinde oyun satırı `FOR UPDATE` kilidi tutulur.
 - Migration'lar yalnızca eklemelidir (proje kuralı): `worlds`, `world_versions` tablolarını değiştirmek yeni bir migration demektir (migration'lar bu bölümde değildir).
 - `write`, sunucu rotaları ya da başka herhangi bir sunucu kodu tarafından çağrılmaz; dosyaları dışa aktarıcılar yazar ve onu yalnızca `tests/fuzz/world_fuzz.cpp` çağırır.

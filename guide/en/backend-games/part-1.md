@@ -55,7 +55,7 @@ Result of `create_game`.
 #### `enum class ChangePlan { Done, TooManyGames, TooMuchData }`
 Result of `change_plan`. `TooManyGames`: the account has more games than the new plan allows. `TooMuchData`: the saved values are bigger than the new plan's storage.
 
-#### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `change_plan`
+#### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `refuse_stopped`, `change_plan`
 Declarations, explained under `games.cpp` and `limit.cpp`.
 
 ### `Ansekai/backend/include/ansekai/games/modules.hpp` — header of module settings
@@ -103,7 +103,10 @@ Moves the account to a plan that must exist (the caller checked). Inside a trans
 Locks the account, reads all non-deleted games ordered by `preferred_at DESC NULLS LAST, created_at, id`. The first `limit` of them stay open; the rest get `locked_at = now()`. A game that fits again gets `locked_at = NULL`. So the order is: games the owner picked (`preferred_at`, set by `keep_open`), then the oldest. If anything changed it bumps `account_revision`. Returns whether a lock changed. With no limit, nothing is locked and all locks are released. It does not cut clients: that is `enforce_game_limit`.
 
 #### `purge_game`
-Deletes everything a game kept, in one transaction. It loops over a fixed list of 20 tables (`kTables`): `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, running `DELETE FROM <table> WHERE game_id = $1` for each (children first). Then sets `games.purged_at`. The game record and the usage counters stay for the bills. File rows are removed and the files go to the trash of Storage; the sweep later removes the bytes from Kura. Called from `network/homes.cpp`, after the 60 day wait. The table names are inserted with `std::format`, which is safe only because they come from the constant list.
+Deletes everything a game kept, in one transaction. It loops over a fixed list of 26 tables (`kTables`): `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, `content_versions`, `content_texts`, `content_config`, `content_settings`, `deploy_keys`, `data_leases`, running `DELETE FROM <table> WHERE game_id = $1` for each (children first). Then sets `games.purged_at`. The game record and the usage counters stay for the bills. File rows are removed and the files go to the trash of Storage; the sweep later removes the bytes from Kura. Called from `network/homes.cpp`, after the 60 day wait. The table names are inserted with `std::format`, which is safe only because they come from the constant list.
+
+#### `refuse_stopped(database, game_id)`
+Nothing new goes into a stopped game: one query with `ANSEKAI_GAME_STOPPED`. Empty means go on (or no such game, the caller asks that first). A locked game gives 423 `game_locked`, one whose account is held 403 `account_suspended` with `until` (null when it is for good), like `refuse_held`. For roads that the forward hook with `auth::refuse_held` doesn't cover: `worlds/routes.cpp` (`upload_ticket`, `keep_upload`) and the panel upload in `storage/routes.cpp`.
 
 ### `Ansekai/backend/src/games/limit.cpp` — apply the game limit on this server
 
@@ -300,14 +303,14 @@ Registers: GET `/api/games`, POST `/api/games`, POST `/api/games/keep`, GET `/ap
 | `kModes` | http, websocket, webtransport, tcp, udp | Connection modes |
 | `kSafeDeliveries` | reliable, reliable_unordered | Only deliveries a module may ask for |
 | `kEncryptions` / `kKeyExchanges` | see above | Allowed crypto names |
-| `kTables` (in `purge_game`) | 20 tables | What a purge deletes |
+| `kTables` (in `purge_game`) | 26 tables | What a purge deletes |
 
 ## Things that bite
 
 - `locked_game_count` takes `FOR UPDATE` on the user row. Call it only inside a `Transaction`, and keep the transaction short. The `create` route holds an outer transaction and the nested `create_game` one; `Transaction` (in `db/database.cpp`) nests safely: the outer one sends `BEGIN`, an inner one uses a `SAVEPOINT`. The row lock lasts until the outer commit. If `create_game` returns early (`LimitReached`), its savepoint is rolled back and the route returns, so the outer one rolls back too.
 - Locking order: `apply_game_limit` sorts by `preferred_at DESC NULLS LAST, created_at, id`. Changing this changes which games stop.
 - `array_of` and `set_google_clients` do not escape. Always validate before (`google_client_valid`, `known_sdk`, `browser_modes_of`).
-- `purge_game` table order matters (children first), and a new table that has a `game_id` must be added to `kTables`, or its rows stay forever.
+- `purge_game` table order matters (children first), and a new table that has a `game_id` must be added to `kTables`, or its rows stay forever. `test_room_worlds` in `e2e/worlds.py` looks at every table with a `game_id` and fails for one that is neither here nor in its list of usage tables.
 - `change_plan` uses `>` for games but `apply_game_limit` uses `>=`-style index; both mean "up to the limit is fine".
 - `enforce_game_limit` cuts clients only on this node. `apply_game_limit` alone does not stop anything.
 - `change_module` resets `sdkAccess` to true when the body omits it.

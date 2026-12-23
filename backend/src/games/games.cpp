@@ -3,6 +3,8 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/usage/usage.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -175,9 +177,11 @@ void ansekai::games::purge_game(Database &database, const std::string &game_id)
 {
     // Children first, the usage of every month and the counters of the game stay. The versions of a world go with it, the last one of a file sends it
     // to the trash of the files and the sweep removes it from Kura
-    static constexpr std::array<std::string_view, 20> kTables = {"storage_files", "storage_folders", "room_logs", "cheat_logs", "rooms", "room_templates", "worlds", "player_data", "players", "realtime_changes",
+    // The tests look whether a table of games is missing here
+    static constexpr std::array<std::string_view, 26> kTables = {"storage_files", "storage_folders", "room_logs", "cheat_logs", "rooms", "room_templates", "worlds", "player_data", "players", "realtime_changes",
                                                                 "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
-                                                                "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens"};
+                                                                "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens",
+                                                                "content_versions", "content_texts", "content_config", "content_settings", "deploy_keys", "data_leases"};
     Transaction transaction(database);
 
     for (std::string_view table : kTables)
@@ -187,4 +191,28 @@ void ansekai::games::purge_game(Database &database, const std::string &game_id)
 
     database.query("UPDATE games SET purged_at = now() WHERE id = $1", {game_id});
     transaction.commit();
+}
+
+/**
+ * Refuse what is new in a stopped game
+ */
+std::optional<ansekai::http::Response> ansekai::games::refuse_stopped(Database &database, const std::string &game_id)
+{
+    auto rows = database.query("SELECT g.locked_at IS NOT NULL, " ANSEKAI_GAME_STOPPED("g", "u") ", to_char(u.status_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+                               "FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1",
+                               {game_id});
+
+    if (rows.empty() || *rows.front()[1] == "f")
+    {
+        return std::nullopt;
+    }
+
+    if (*rows.front()[0] == "t")
+    {
+        return ansekai::http::error_response(423, "game_locked");
+    }
+
+    const auto &until = rows.front()[2];
+
+    return ansekai::http::Response{.status = 403, .body = nlohmann::json{{"error", "account_suspended"}, {"until", until ? nlohmann::json(*until) : nlohmann::json(nullptr)}}.dump()};
 }

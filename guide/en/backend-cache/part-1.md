@@ -171,7 +171,7 @@ Builds an `Entry` from an item and a value text.
 Reads a whole disk object from Kura into a string: opens a reader, loops `reader->read` until `remaining()` bytes are filled. Returns nullopt if the object is gone or a read fails or returns 0 bytes.
 
 #### `read(id)`
-The read path. Under `mutex`: find (drops expired), `touch`; memory items return at once. Disk items copy `object` and metadata, then the lock is released, expired disk objects are deleted, and the value is read from Kura. A reader keeps working if a newer write deletes the object meanwhile (the open reader still holds it; if the open fails the read returns nullopt = a miss).
+The read path. Under `mutex`: find (drops expired), `touch`; memory items return at once. Disk items copy `object` and metadata. Then the lock is released, and only after that the disk objects of keys that ran out are deleted, whether the key was found or not: a slow disk holds up this reader and nobody else. Last the value is read from Kura. A reader keeps working if a newer write deletes the object meanwhile (the open reader still holds it; if the open fails the read returns nullopt = a miss).
 
 #### `store_value(owner, key, id, value, tier, expires_at, entry)`
 The write path; the stripe of the key must be held. Steps:
@@ -187,7 +187,7 @@ Edge: in the same-tier case the old item is `keep`, so it is never its own victi
 `now + ttl*1000` in ms, or 0 when ttl is not positive.
 
 #### `open(path, memory_budget)`
-Called once in `main.cpp` at startup (path from config, default `<source dir>/cache`; budget from `config.cache_memory`). Saves the budget, creates a temporary Tsunagi `Loop` (64 entries), opens the Kura store, creates the `cache` bucket if missing, then deletes every object the last run left (loops listing pages and removing until empty or a remove fails), then compacts (failure only logged), and keeps the store. Throws `std::runtime_error` if the store cannot open or the bucket cannot be made.
+Called once in `main.cpp` at startup (path from config, default `<source dir>/cache`; budget from `config.cache_memory`). Saves the budget, then removes the files the store of the last run left under the path: `data/*.seg`, `log/*.log`, `snapshot` and `snapshot.tmp` (the files of Kura, others stay). Removing its keys one by one would take as long as the cache is big. Then it creates a temporary Tsunagi `Loop` (64 entries), opens the Kura store, which is empty now, creates the `cache` bucket, and keeps the store. Throws `std::runtime_error` if the store cannot open or the bucket cannot be made.
 
 #### `tier_named(name)`
 `"memory"` -> Memory, `"disk"` -> Disk, otherwise nullopt. Used by `read_write` and plugins.

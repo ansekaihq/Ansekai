@@ -294,18 +294,21 @@ Bir oyunun oda açtığı bölgeleri döndürür: oyunun seçtiği liste (`games
 ##### `extra_regions(database, game_id)`
 Sahibin `rules_of(...).extra_regions` değeri bu oyunu içeriyorsa true (her bölgede oda açan ve bakiyeden ödeyen bir Solo oyun). Oda sınırı için `open` ve route'lar tarafından kullanılır.
 
+##### `struct Placed`, `take_place(database, game_id, max_rooms)` (özel)
+Oyunun yeri varsa yeni bir odanın id'sini, yoksa boş metin verir. Bir oyunun bütün odalarını home'u açar, bu yüzden onları bu süreç sayar: veritabanındaki bir kilit, odayı açan plugin çalıştığı sürece tutulurdu. Oyuna göre seçilen 64 mutex'ten biri, bir oyunun aynı anda tek bir open'ının saymasını sağlar. `rooms` içindeki açık satırlara, son `kPlaceHeld` (90 sn) içinde verilmiş ve satırını bu bağlantının henüz görmediği yerleri ekler (`Placed`: id ve ne zamana kadar), çünkü bir plugin satırını ancak çalışmasının sonunda commit eder. Sonra PostgreSQL'in ürettiği yeni id'yi hatırlar. Geri alınan bir çalışma yerini bu 90 saniyeden sonra boşaltır. Çağıran: `open`.
+
 ##### `open(database, game_id, template_name, options)`
 Bir oda açar ve id'sini ya da bir hata kodunu (string) döndürür. Adımlar:
 
 1. Template'i ada göre okur; sahibin planı, bağlantı ayarları, canlı sürümün dünya hash'i, `kick_suspicion` ve `interest_radius` ile birlikte. Hatalar: `template_not_found`, `template_not_published` (canlı sürüm yok).
 2. Bölge: `options.region` ya da `regions_of`'un ilki; aralarında değilse: `region_not_allowed`.
-3. Açık oda sınırı: `plan.max_rooms`, ekstra bölgeleri olan bir oyun için bölge sayısıyla çarpılır. Oyun için `rooms` içindeki `open` satırlarını sayar. Hata `too_many_rooms`. (Paralel iki open arasındaki bir yarış (race) sınırı biraz aşabilir; hiçbir kilit korumaz.)
+3. Açık oda sınırı: `plan.max_rooms`, ekstra bölgeleri olan bir oyun için bölge sayısıyla çarpılır. Oyun için `rooms` içindeki `open` satırlarını sayar. Hata `too_many_rooms`. Yeri olmayan bir oda için yavaş bir şey başlamasın diye burada, bir kez de 9. adımda sorulur.
 4. Ömür: `options.lifetime_seconds` ya da template'inki; 10..`kMaxLifetimeSeconds` (24 saat) olmalı, aksi halde `invalid_lifetime`.
 5. `options.players` içindeki her oyuncu bir UUID olmalı ve oyunun `players` tablosunda bulunmalı: aksi halde `player_not_found`.
 6. `place(...)`; hatalar olduğu gibi geçer.
-7. Bu sunucu çalıştırıyorsa: `compiled` ile derler (null `template_not_published` verir); dünyayı `worlds::shared(game, hash)` ile yükler (başarısızlık `world_unavailable` verir).
+7. Bu sunucu çalıştırıyorsa: `compiled` ile derler (null `template_not_published` verir); dünyayı `worlds::shared(game, hash)` ile yükler (başarısızlık `world_unavailable` verir, oyunun açık odalarının dünyaları bu sunucuda 256 MB tutuyorsa da; nedeni logdadır).
 8. Hız = min(template hızı, `plan.max_room_tick_rate`).
-9. Oda satırını INSERT eder (id'yi döndürür), `closes_at = now() + lifetime` ile ve davet edilen oyuncuları `room_players` içine.
+9. `take_place(...)` yeniden sayar ve id'yi verir (yer yoksa `too_many_rooms`); böylece aynı anda gelen çok sayıda open planı aşamaz. Oda satırını bu id ve `closes_at = now() + lifetime` ile INSERT eder, davet edilen oyuncuları `room_players` içine ekler.
 10. Oyunun plugin erişimini arar (`players::find_access_by_id(..., "plugins")`); yoksa `template_not_found` verir. (Satır bu noktada zaten eklenmiştir ve bu hatada kapatılmaz. Bunun yetim bir açık kayıt bırakıp bırakmadığı belirsiz; kod onu kapatmaz.)
 11. Başka bir düğümse: kaynağı okur ve `/api/network/rooms/start` adresine bir spec JSON'u (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, connection ve isteğe bağlı olarak world hash, kickSuspicion, interestRadius) 10 s zaman aşımıyla gönderir (dünya varsa 60 s, çünkü diğer sunucu onu getirir ve kurar). Başarısızlıkta satırı "the server of the region refused it" nedeniyle kapatır ve diğer sunucunun hata metnini ya da `region_unavailable` döndürür. Bytecode asla yolculuk etmez; diğer sunucu kaynağı kendisi derler.
 12. Yerel: `Room`'u kurar, doldurur (`sync.set_interest` dahil), `host().start`.
@@ -462,6 +465,7 @@ Oturum tablosu pointer'ını saklar. Route'lar eklendiğinde çağrılır (`rout
 | drop delay | 1 s | Bir TCP/UDP oturumu, oda oyuncusuna veda ettikten bir saniye sonra kaldırılır |
 | `kTickRates` (header) | 1,2,4,8,16,32,64,128 | İzin verilen tick hızları (plan maksimumu düşürür) |
 | `kMaxPlayers` (header) | 1000 | Bir odanın en çok oyuncusu |
+| `kPlaceHeld` | 90 s | Yeni bir oda, satırı onu açanın commit'ini beklerken yerini bu kadar tutar; başka sunucudaki bir odanın başlaması bir dakika sürebilir |
 | `kMaxLifetimeSeconds` (header) | 86400 | En uzun oda ömrü; en kısası 10 s |
 | `kDefaultLifetimeSeconds` (header) | 3600 | Spec'te yoksa bir uzak odanın varsayılan ömrü |
 | `kSocketPrefix` (header) | `room:` | Bir odanın soket oyununun öneki |
@@ -480,7 +484,7 @@ Oturum tablosu pointer'ını saklar. Route'lar eklendiğinde çağrılır (`rout
 - **Biletler tek bir sunucunun belleğinde yaşar.** Uzak bir düğümde join, o düğümden bir bilet verir; bilet başka bir sunucuda işe yaramaz.
 - **Uzak odalar home'a asla doğrudan veri göndermez.** Kullanım, loglar ve bitişler beat'lerle yolculuk eder. Başarısız bir gönderimden sonra `return_beat` çağrılmazsa, kullanım ve bitişler kaybolur.
 - **`open` sıralaması.** `rooms` satırı, erişim aramasından ve uzak çağrıdan önce eklenir; bundan sonraki her başarısızlığın kendi temizliği gerekir (uzak başarısızlığın vardır; erişim başarısızlığının yoktur).
-- **Açık oda sınırı atomik değildir.** Saymak sonra eklemek, iki open yarıştığında plan sınırını biraz aşabilir.
+- **Odalar yerlerini bu süreçte alır.** `take_place` bütün oyun için sayabilir, çünkü bütün odalarını home açar. Oda açan yeni bir yol `open` üzerinden geçmelidir.
 - **İkili ve metin.** Sync yalnızca hello'yu ikili modda diyen oyuncular için çalışır. İkili biçimde `room_send`, metni JSON olarak ayrıştırır.
 - **JSON güvenliği.** Oyuncunun sağladığı JSON için her zaman `text_field` ya da `is_string()` kontrollerini kullanın; yanlış türde `json::value` ve `get<std::string>` fırlatır. İşleyiciler ayrıca `guarded` içinde sarılıdır.
 - **Hızlı yol kuralları.** `socket_quick` ucuz kalmalıdır (ağ thread'inde çalışır) ve kilit ağırlıklı bir karar gerektiren her şey için `nullopt` döndürmelidir, böylece havuz yanıt verir (hello, atılmış oyuncular, çağrılar).

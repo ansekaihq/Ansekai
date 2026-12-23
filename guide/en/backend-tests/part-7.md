@@ -262,11 +262,14 @@ Proves the world storage and upload:
 - Empty list at start; limit `worlds` is 20; only the owner sees them. Creating a world in the panel (`engine == "panel"`, not locked, version 0); names unique (`name_taken`); bad names (empty, leading space, slash, 65 chars, `<script>`) give `invalid_name`; strangers get 404.
 - Upload ticket: `url` is empty on a single server, `maxSize` is 32 MB; only owner (401/404 otherwise); the ticket opens only the upload, not panel routes.
 - Refusals with `invalid_world`: wrong magic, format 2, JSON longer than the file ("cut off"), NaN, non-finite data, position too far, a non-unit quaternion, radius 0, unknown shape, mesh index past vertices, parts outside the data or off alignment, heightfield with the wrong count, more than 16384 bodies, and a hull that makes no shape (message names `bodies[0] (Flat)`). A refused file leaves no bytes and no `storage_trash` row.
+- Totals: 2000 heightfields, 2000 meshes or 5000 hulls that all name the same small data are refused ("more samples than", "more vertices than", "more points than"), the heightfields within 5 seconds.
 - A file over 32 MB is refused from its head (`413 world_too_large`) before the body is read (a raw socket sends only headers with a big `Content-Length`).
 - Wrong ticket gives `401 invalid_ticket`; engine must be unity/godot (`invalid_engine`); an export never writes over a panel world (`world_of_the_panel`).
 - The panel can save its own world as next versions (`/api/game/worlds/save`, file as base64); a broken file is no version; fields missing from a shape give `invalid_world`, not a crash; objects without a shape type likewise; strangers get 404.
 - Export with every shape: version 1, `locked` true, 7 bodies, 2 triangles, size equals bytes; the same bytes again give 200 `unchanged`; the panel cannot save over an export (`world_locked`); a changed scene is version 2; the versions list shows newest first with source; each version's file is byte exact; unknown version 404.
 - A deploy key with write scope gets a ticket and can upload; a read-only key gets no ticket (401) but can list worlds.
+- Stopped games: a locked game gets no ticket (`game_locked`), takes no world with an older ticket (423) and no file of the panel; a game of a suspended account gives `account_suspended` with `until`.
+- 120 uploads in an hour: of 121 broken files with one ticket the last is 429.
 - Rename (`name_taken` possible), delete (owner only), and both files of the world go to `storage_trash` due now and the sweep takes them. The sweep of the server may take them before the test looks, so `watch_trash()` puts a trigger on `storage_trash` that writes every object due now into a table `e2e_trashed`; `trashed(prefix)` counts them and `swept(prefix)` waits up to 30 s until none is left in the trash. `unwatch_trash()` drops the trigger.
 Inner helpers `panel`, `ticket`, `upload`, `worlds`, `refused`, `save`, `file`.
 
@@ -283,7 +286,7 @@ Proves templates and worlds together:
 - The draft names the world and `liveVersion`; publishing keeps version 1. A new export (wall at 8) does not move rooms until the template is published again (new rooms still see 4.5, after publishing 7.5).
 - A world page lists the templates that use it; deleting it while in use gives `409 world_in_use` with template names.
 - After switching to another world, the first can be deleted; rolling back to a template version whose world is gone gives `world_gone`; a version without a world works.
-- Purge: deleting a game and aging `deleted_at` 61 days makes the purge job set `purged_at`, remove `worlds`, `world_versions`, and `cheat_logs`, while the files go to `storage_trash` (seen with `watch_trash()`) and the sweep takes them. The test waits up to 30 s for each.
+- Purge: deleting a game and aging `deleted_at` 61 days makes the purge job set `purged_at`, remove `worlds`, `world_versions`, `cheat_logs`, its content (`content_bytes` goes to 0) and its deploy keys, while the files go to `storage_trash` (seen with `watch_trash()`) and the sweep takes them. The test waits up to 30 s for each. Then it asks PostgreSQL for every table with a `game_id`: none but those of the usage (`kept`) may still have a row of the game, and each must be named in `games.cpp`, so a new table can't be forgotten.
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — how the fuzzers are built
 
@@ -370,13 +373,19 @@ Runs `wire::Reader::skip` and `wire::Reader::json` on the same bytes. Promises: 
 ### `Ansekai/backend/tests/fuzz/world_fuzz.cpp` — fuzzes the world file reader
 
 #### `data()`
-Makes a fixed binary block: 512 floats (values from -2.0 up in steps) then 512 small uint32 indices (0 to 5). It lets the parser get past its first checks.
+Makes a fixed binary block for inputs that are only a JSON: 512 floats (values from -2.0 up in steps) then 512 small uint32 indices (0 to 5). It lets the parser get past its first checks.
 
-#### `file(json, size)`
-Builds a full world file: `AWLD`, format 1, JSON length, the fuzz input as the JSON, padding to 4, and the fixed data (computed once, in a static).
+#### `file(json, after)`
+Builds a full world file: `AWLD`, format 1, JSON length, the JSON, padding to 4, and the data `after` it.
+
+#### `file_of(input)`
+Picks by the first byte what the input is: `w` means the rest is a whole file with its head, `d` means the JSON and the data with a line break between them, anything else is the JSON before the fixed `data()`. So the fuzzer also reaches the head, the offsets and shapes that share data.
+
+#### `within_limits(world)`
+Adds up the vertices, samples and points of the bodies of an accepted world and checks them and its triangles against `kMaxVertices`, `kMaxSamples`, `kMaxHullPoints` and `kMaxTriangles`.
 
 #### `LLVMFuzzerTestOneInput(input, size)`
-Calls `ansekai::worlds::parse`. A refusal must carry a non-empty message. If accepted, `worlds::build` must either work or give a non-empty message; and `worlds::write` of the world must parse again with the same number of bodies and objects. Uses `-dict=tests/fuzz/world.dict`.
+Calls `ansekai::worlds::parse` on `file_of(input)`. A refusal must carry a non-empty message. If accepted, the world must be `within_limits`, and `worlds::build` must either work with at most `kMaxShapeMemory` or give a non-empty message; and `worlds::write` of the world must parse again with the same number of bodies and objects. Uses `-dict=tests/fuzz/world.dict` and the seeds in `seeds/world`: `box.json`, `convex_mesh.json`, `heightfield.json` and `objects.json` for the JSON alone, `shared_data` (`d`: a JSON with its data) and `whole_file` (`w`).
 
 ### `Ansekai/backend/tests/fuzz/seeds/luau/*.luau` — starter scripts for `luau_fuzz`
 

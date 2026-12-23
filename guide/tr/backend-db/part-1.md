@@ -84,6 +84,9 @@ RAII koruyucusu (temizliği yıkıcısında (destructor) nesnenin kendisi yapar)
 - `~Transaction()`: `commit()` çalışmadıysa geri alır.
 - `commit()`: yapılan işi kalıcı kılar.
 
+#### `void line_up(Database &database, const std::string &name)`
+Açık transaction bitene kadar bir ad altında sıraya girer. Sayıp sonra ekleyen iş bunu tek başına yapar, böylece aynı anda gelen iki istek son yeri birlikte alamaz.
+
 #### `void configure(std::string url, std::chrono::milliseconds timeout)`
 Genel URL'yi ve varsayılan sorgu zaman aşımını ayarlar. Başlangıçta, herhangi bir `thread_connection()` çağrısından önce bir kez çağrılır.
 
@@ -175,6 +178,9 @@ Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır; daha derins
 #### `void Transaction::commit()`
 `COMMIT` (derinlik 0) ya da `RELEASE SAVEPOINT ansekai_<depth>` çalıştırır, derinliği azaltır, `finished_` değerini ayarlar. `execute` fırlatırsa `finished_` false kalır; bu yüzden yıkıcı geri almayı dener ve derinliği azaltır.
 
+#### `void ansekai::db::line_up(Database &database, const std::string &name)`
+`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`: adın hash'i üzerinde bir kilit; bağlantının en dıştaki transaction'ı bitene kadar (ya da alındığı savepoint'e geri dönülene kadar) tutulur. Açık bir `Transaction` ister ve yavaş iş ondan önce gelir, çünkü aynı ad altındaki herkes bekler; sorgu zaman aşımından uzun bekleyen, her yavaş sorgu gibi hata alır. Bu yüzden kısa panel istekleri içindir, bir plugin'in kendi transaction'ı içinde çağırdığı kod için değil (odaları `take_place` sayar). Kullanılan adlar: oyun kimliğiyle birlikte `deploy_keys:`, `plugins:`, `loops:`, `templates:` ve `folders:`. Çağıranlar: `auth/deploy_keys.cpp`, `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/routes.cpp`, `storage/storage.cpp`.
+
 #### `void ansekai::db::wait_for_database(std::chrono::seconds at_most)`
 Başlangıçta `main.cpp` içinde çağrılır. `thread_connection()` çağırarak döner. `DatabaseError` olursa: son tarih geçtiyse yeniden fırlatır; geçmediyse en fazla 10 saniyede bir stderr'e "waiting for the database: ..." yazar ve `kAwayFor` (1 sn) kadar uyur; bu, tam olarak "away" bayrağının bittiği andır. Yan etki: çağıran thread (ana thread), `t_connection` içinde saklanan canlı bir bağlantıyla sonlanır.
 
@@ -246,6 +252,7 @@ Sınır durumları: bir migration fırlatırsa fonksiyon `kUnlock` çalıştırm
 
 - **Yeni bir tablo ya da sütun eklemek:** `Ansekai/backend/migrations/` içinde bir sonraki numarayla yeni bir dosya oluşturun (örneğin en yüksek `NNN_name.sql` dosyasından sonraki numara). Eski dosyaları değiştirmeyin. İçine `BEGIN`/`COMMIT` koymayın. Bir sonraki başlangıçta `run_migrations` ile çalışır.
 - **Kodu atomik çalıştırmak:** `auto &db = ansekai::db::thread_connection(); ansekai::db::Transaction tx(db); db.query(...); db.query(...); tx.commit();`
+- **İstekler aynı anda geldiğinde bir limiti tutmak:** bir `Transaction` açın, `line_up(db, "things:" + game)` çağırın, sayın, ekleyin, commit edin.
 - **"İsim alınmış" durumunu ele almak:** `INSERT` ifadesini `try { ... } catch (const ansekai::db::DatabaseError &error) { if (!error.unique_violation()) throw; ... }` içine alın, `src/auth/accounts.cpp` içindeki gibi.
 - **Varsayılan zaman aşımını ya da beklemeyi değiştirmek:** bunlar `src/main.cpp` içinde okunan config'den gelir (`database_timeout_seconds`, `database_wait_seconds`); çağrı başına zaman aşımı `query()` fonksiyonunun üçüncü, `execute()` fonksiyonunun ikinci argümanıdır.
 - **Yeni bir hata kontrol yardımcısı eklemek:** `database.hpp` içindeki `DatabaseError` sınıfına bir metot ekleyin, `database.cpp` içinde `unavailable()` yanında tanımlayın ve `state_` değerini SQLSTATE ile karşılaştırın (liste: PostgreSQL belgeleri, "Error Codes").

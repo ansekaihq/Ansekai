@@ -46,6 +46,7 @@ Oda açmak ve oynamak:
 rota / Luau / matching -> rooms::open(database, game, template, options)
    template + plan oku, bölgeyi ve sınırları kontrol et
    place(): bu üye, ya da network::pick(region)
+   take_place(): açık odaları yeniden say, id'yi ver
    INSERT INTO rooms (kayıt, home'un veritabanında)
    uzak mı?  network::call(member, /api/network/rooms/start, spec) -> start_remote -> Host::start
    yerel mi? Room kur -> Host::start
@@ -127,6 +128,7 @@ Kilitler (dıştan içe):
 
 - `Room::mutex`, sonra `Room::inbox_mutex` (asla tersi değil). Kanallara gönderme oda kilidi bırakıldıktan sonra yapılır.
 - `remote_data`: `games_mutex`, sonra `Game::mutex`; `Game::trip` (aynı anda tek yolculuk) `Game::mutex`'ten önce alınır ve ağ çağrısı `Game::mutex` altında asla çalışmaz.
+- `take_place`'in 64 mutex'i vardır; oyuna hash ile biri düşer ve veritabanındaki tek bir sayım boyunca tutulur. `placed_mutex` son 90 sn'de verilen yerleri korur. Veritabanında kilit yoktur: oda açan bir plugin oyunun diğer open'larını bekletmez.
 - `matching`'in tek bir mutex'i vardır; `run` içinde veritabanı sorgusu sırasında tutulur ama `rooms::open` sırasında tutulmaz.
 - `watch`'ın tek bir global mutex'i vardır; `tell` bunun altında bütün üyeleri gezer, ağ çağrıları kilit bırakıldıktan sonra yapılır.
 - `Host`'ta `mutex_`, `log_mutex_` (panel için loglar ve hileler), `ends_mutex` (biten uzak odalar), `drops_mutex` (kaldırılacak oturumlar) vardır. (unclear: `Host::mutex_` ile `Room::mutex` arasındaki sıra; kod bunları ayrı bloklarda alıyor.)
@@ -179,7 +181,7 @@ Sıcak noktalar: bir adım sırasında oda kilidi, veritabanı sorgusu sırasın
 ## 8. Nasıl test edilir
 
 - `backend/tests/rooms_test.cpp` (CMake hedefi `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `history_looks_back`. Rooms sınıflarını doğrudan değil, odaların kullandığı plugins modülündeki wire biçimini, `replica`'yı ve `history`'yi test eder.
-- `backend/tests/e2e/rooms.py`: `test_rooms` (şablonlar, katılma, biletler, matching, bölgeler, link'ler), `test_room_fairness`, `test_fps_example`, `test_cubes_example`, `test_webtransport`.
+- `backend/tests/e2e/rooms.py`: `test_rooms` (şablonlar, katılma, biletler, matching, bölgeler, link'ler), `test_room_fairness`, `test_limit_races` (çok istek aynı anda geldiğinde açık odalar ve şablonlar), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
 - `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (uzak odalar), `test_holds` (tutulan veri), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.

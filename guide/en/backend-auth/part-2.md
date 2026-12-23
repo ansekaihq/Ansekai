@@ -42,7 +42,7 @@ Every normal user signs in with password AND a code mailed to them. The admin si
 
 Every other protected route in the whole backend calls `request_user(request)` to learn who is asking. On the main it reads the session cookie; with no cookie it tries an OAuth token, then a deploy key. On a node it reads a signed ticket from the main (`homes::read_ticket`).
 
-`main.cpp` registers everything: `auth::add_routes`, then later `auth::second_factor::add_routes`. It also installs `refuse_held` in the "forward" hook of the router, and `worlds/routes.cpp` calls `refuse_held` too.
+`main.cpp` registers everything: `auth::add_routes`, then later `auth::second_factor::add_routes`. It also installs `refuse_held` in the "forward" hook of the router. Uploads of worlds and files of the panel ask `games::refuse_stopped`.
 
 ## Files
 
@@ -183,7 +183,7 @@ The one function that says who is asking. On a node (`site::settings()->role == 
 Registers: POST `/api/auth/register`, `/register/code`, `/login`, `/login/code`, `/forgot`, `/reset`, `/logout`; GET `/api/auth/me`; POST `/api/account/email`, `/email/code`, `/name`, `/avatar`, `/avatar/remove`; GET `/api/account/avatar`; GET `/api/auth/google`, `/api/auth/google/callback`. The config is captured by reference, so it must outlive the router.
 
 #### `ansekai::auth::refuse_held(request)` (public)
-Called for forwarded panel requests (and by worlds). Only non-GET requests to `/api/games`, `/api/plan`, `/api/game` or `/api/game/...` are checked. A `suspended` account gets 403 `account_suspended` (with `until`). Then: for a path under `/api/game/` other than `/api/game/delete`, if the game (from `homes::request_game`, 36 chars) belongs to this user and is locked (over the plan's game limit) and not deleted, 423 `game_locked`. Deleting is allowed so the owner can make room. Empty means "go on".
+Called for forwarded panel requests. Only non-GET requests to `/api/games`, `/api/plan`, `/api/game` or `/api/game/...` are checked. A `suspended` account gets 403 `account_suspended` (with `until`). Then: for a path under `/api/game/` other than `/api/game/delete`, if the game (from `homes::request_game`, 36 chars) belongs to this user and is locked (over the plan's game limit) and not deleted, 423 `game_locked`. Deleting is allowed so the owner can make room. Empty means "go on".
 
 ### `src/auth/second_factor.cpp` — TOTP second step for the admin
 

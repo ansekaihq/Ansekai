@@ -65,6 +65,7 @@ using json = nlohmann::json;
  * Constants
  */
 constexpr unsigned kThreads = 4; // Their own threads, like loops, a busy room can't slow down the API
+constexpr std::chrono::seconds kPlaceHeld(90); // A new room keeps its place while its row waits for the commit of who opened it, a room elsewhere may take a minute to start
 constexpr std::size_t kQueue = 4096; // One game takes a quarter of it, the rooms of the others still find room
 constexpr std::size_t kMaxRemoteRooms = 10000;       // Rooms this server runs for other homes
 constexpr std::size_t kMaxRemoteRoomsOfHome = 5000;  // Of one home among them
@@ -1722,6 +1723,61 @@ bool ansekai::rooms::extra_regions(Database &database, const std::string &game_i
     return !owner.empty() && ansekai::usage::rules_of(database, *owner.front()[0]).extra_regions.contains(game_id);
 }
 
+namespace
+{
+    // Rooms that took their place a moment ago, a plugin that opens one may not have committed its row yet and no other thread sees it
+    struct Placed
+    {
+        std::string id;
+        Clock::time_point until;
+    };
+
+    // The id of a new room when the game has a place for it, empty when it has none. The home of a game opens all of its rooms, so this process counts
+    // them: a lock in the database would last as long as the plugin that opens the room runs
+    std::string take_place(Database &database, const std::string &game_id, int max_rooms)
+    {
+        static std::array<std::mutex, 64> lines;
+        static std::mutex placed_mutex;
+        static std::map<std::string, std::vector<Placed>> placed;
+
+        std::scoped_lock line(lines[std::hash<std::string>{}(game_id) % lines.size()]);
+        std::string ids = "{";
+
+        {
+            std::scoped_lock lock(placed_mutex);
+
+            for (auto entry = placed.begin(); entry != placed.end();)
+            {
+                std::erase_if(entry->second, [now = Clock::now()](const Placed &room) { return room.until < now; });
+                entry = entry->second.empty() ? placed.erase(entry) : std::next(entry);
+            }
+
+            if (auto found = placed.find(game_id); found != placed.end())
+            {
+                for (const Placed &room : found->second)
+                {
+                    ids += (ids.size() > 1 ? "," : "") + room.id;
+                }
+            }
+        }
+
+        auto counted = database.query("SELECT (SELECT count(*) FROM rooms WHERE game_id = $1 AND open) + "
+                                      "(SELECT count(*) FROM unnest($2::uuid[]) AS place WHERE NOT EXISTS (SELECT 1 FROM rooms WHERE id = place)), gen_random_uuid()",
+                                      {game_id, ids + "}"});
+
+        if (std::stoi(*counted.front()[0]) >= max_rooms)
+        {
+            return "";
+        }
+
+        std::scoped_lock lock(placed_mutex);
+
+        placed[game_id].push_back({*counted.front()[1], Clock::now() + kPlaceHeld});
+
+        return *counted.front()[1];
+    }
+} // namespace
+
 /**
  * Open a room from a template
  */
@@ -1758,6 +1814,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     // Every region of a game that opens rooms everywhere has the rooms of the plan
     int max_rooms = plan.max_rooms * (extra_regions(database, game_id) ? static_cast<int>(regions.size()) : 1);
 
+    // Asked here so nothing slow starts for a room that has no place, it takes its place below
     if (std::stoi(*database.query("SELECT count(*) FROM rooms WHERE game_id = $1 AND open", {game_id}).front()[0]) >= max_rooms)
     {
         return std::unexpected("too_many_rooms");
@@ -1817,10 +1874,16 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     // A plan with a lower limit than the template ticks at its own limit
     int rate = std::min(std::stoi(*row[2]), plan.max_room_tick_rate);
     ansekai::rooms::Connection connection = {*row[7], *row[8], *row[9], *row[10]};
-    std::string id = *database.query("INSERT INTO rooms (game_id, template_id, template_name, version, node, region, tick_rate, closes_at) "
-                                     "VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::int * interval '1 second') RETURNING id",
-                                     {game_id, *row[0], template_name, std::to_string(version), node, region, std::to_string(rate), std::to_string(lifetime)})
-                          .front()[0];
+    std::string id = take_place(database, game_id, max_rooms);
+
+    if (id.empty())
+    {
+        return std::unexpected("too_many_rooms");
+    }
+
+    database.query("INSERT INTO rooms (id, game_id, template_id, template_name, version, node, region, tick_rate, closes_at) "
+                   "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::int * interval '1 second')",
+                   {id, game_id, *row[0], template_name, std::to_string(version), node, region, std::to_string(rate), std::to_string(lifetime)});
 
     for (const std::string &player : options.players)
     {

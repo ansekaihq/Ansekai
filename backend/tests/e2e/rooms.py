@@ -31,6 +31,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCh
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from concurrent.futures import ThreadPoolExecutor
+
 from harness import *  # noqa: F401,F403
 from clients import *  # noqa: F401,F403
 from wire import *  # noqa: F401,F403
@@ -1077,3 +1079,34 @@ end)
     check(0 <= seen["ping"] < 1 and abs(seen["clock"]) < 1, f"the browser knows the clock of the room, got {seen}")
     check(seen["modules"] == "webtransport" and seen["node"] is None, f"the modules of the browser move to WebTransport, got {seen}")
     check(panel("close", {"roomId": browser_room})[0] == 200, "close the room of the browser")
+
+
+def test_limit_races():
+    # Limits hold when many requests come at once: counting and adding is one step
+    owner = new_account("race.owner@example.com")
+    game_id = json.loads(create_game(owner, "Race Game")[2])["game"]["id"]
+
+    def at_once(count, path, body_of):
+        with ThreadPoolExecutor(count) as pool:
+            return list(pool.map(lambda index: call("POST", path, {"gameId": game_id, **body_of(index)}, cookie=owner)[0], range(count)))
+
+    template = json.loads(call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "duel", "source": "", "tickRate": 1}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": template}, cookie=owner)[0] == 200, "a template")
+    opened = at_once(24, "/api/game/rooms/open", lambda index: {"template": "duel"})
+    limit = 5
+    check(opened.count(201) == limit and main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game_id}' AND open") == str(limit), f"a Solo game has {limit} rooms, got {sorted(opened)}")
+
+    main_sql(f"INSERT INTO room_templates (game_id, name, source) SELECT '{game_id}', 'filler' || n, '' FROM generate_series(1, 46) n")
+    made = at_once(16, "/api/game/rooms/templates/create", lambda index: {"name": f"late{index}", "source": ""})
+    check(made.count(201) == 3 and main_sql(f"SELECT count(*) FROM room_templates WHERE game_id = '{game_id}'") == "50", f"50 templates, got {sorted(made)}")
+
+    main_sql(f"INSERT INTO plugins (game_id, name, source) SELECT '{game_id}', 'filler' || n, '' FROM generate_series(1, 47) n")
+    made = at_once(16, "/api/game/plugins/create", lambda index: {"name": f"late{index}", "source": ""})
+    check(made.count(201) == 3, f"50 plugins, got {sorted(made)}")
+
+    main_sql(f"INSERT INTO loops (game_id, name, source) SELECT '{game_id}', 'filler' || n, '' FROM generate_series(1, 47) n")
+    made = at_once(16, "/api/game/loops/create", lambda index: {"name": f"late{index}", "source": ""})
+    check(made.count(201) == 3, f"50 loops, got {sorted(made)}")
+
+    made = at_once(30, "/api/deploy-keys/create", lambda index: {"name": f"key{index}", "scopes": ["read"]})
+    check(made.count(201) == 20, f"20 deploy keys, got {sorted(made)}")

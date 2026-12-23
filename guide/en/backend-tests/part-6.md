@@ -156,6 +156,7 @@ Check groups:
 15. Delete: a deleted file is 404 and the sweep empties the trash (the test polls `storage_trash` rows due now for up to 10 seconds).
 16. Money and room: `usage.files.gameBytes`, `downloadBytes >= 3 * len(big)`; `storage` block shows files counted into cloud saves and `accountLimit` 1000000000; Player Data and files fill the same room (a 100 byte upload gets 403 `storage_full` when only 5 bytes remain); `dollars > 0` and `dollarsPerGb == 0.08`.
 17. Folders: `folder=a/../b` and a path 17 levels deep are 400; slashes at the ends of `folder` are trimmed; list shows files and subfolders with counts and bytes; root list shows `three.dat` and folder `levels` (2 files, 7 bytes); another player sees nothing of a private folder and no cursor that would leak a private file id; `update` with `folder` moves a file keeping id and bytes; panel makes empty folders (`/api/game/storage/folder`), rejects `../x`, hides nothing from the panel while players do not see empty folders; `folder/move` into itself is 400, a move works and carries files; `folder/delete` returns the file count.
+18. How many: 62000 rows of empty files (written with SQL, past one file per 16 KB of the plan) make the next empty upload 403 `too_many_files`, and after they are gone it works again; with 10000 empty folders the next one is 403 `too_many_folders`.
 18. Deleting a player removes their files and the `file_bytes` of the owner equals the sum of the game's file sizes.
 
 #### `test_file_tunnels()`

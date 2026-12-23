@@ -84,6 +84,9 @@ RAII guard (the object does the cleanup in its destructor). Not copyable. Member
 - `~Transaction()`: rolls back unless `commit()` ran.
 - `commit()`: keeps the work.
 
+#### `void line_up(Database &database, const std::string &name)`
+Waits in line under a name until the open transaction ends. What counts and then adds does it alone, so two at once can't both take the last place.
+
 #### `void configure(std::string url, std::chrono::milliseconds timeout)`
 Sets the global URL and default query timeout. Call once at start before any `thread_connection()`.
 
@@ -175,6 +178,9 @@ If `commit()` already ran, does nothing. Otherwise decrements `transaction_depth
 #### `void Transaction::commit()`
 Runs `COMMIT` (depth 0) or `RELEASE SAVEPOINT ansekai_<depth>`, decrements the depth, sets `finished_`. If `execute` throws, `finished_` stays false, so the destructor then tries the rollback and decrements the depth.
 
+#### `void ansekai::db::line_up(Database &database, const std::string &name)`
+`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`: a lock on the hash of the name, held until the outermost transaction of the connection ends (or until a rollback to the savepoint it was taken in). It needs an open `Transaction`, and the slow work comes before it, because everyone else under the name waits; one that waits longer than the query timeout fails like any slow query. So it is for short panel requests, not for code that a plugin calls in its own transaction (rooms count with `take_place`). Names in use: `deploy_keys:`, `plugins:`, `loops:`, `templates:` and `folders:` plus the game id. Callers: `auth/deploy_keys.cpp`, `plugins/routes.cpp`, `loops/loops.cpp`, `rooms/routes.cpp`, `storage/storage.cpp`.
+
 #### `void ansekai::db::wait_for_database(std::chrono::seconds at_most)`
 Called in `main.cpp` at start. Loops calling `thread_connection()`. On `DatabaseError`: if the deadline passed, rethrows; else prints "waiting for the database: ..." to stderr at most every 10 seconds and sleeps `kAwayFor` (1 s), which is exactly when the "away" flag ends. Side effect: the calling thread (main thread) ends up with a live connection stored in its `t_connection`.
 
@@ -246,6 +252,7 @@ Edge cases: if a migration throws, the function exits without running `kUnlock`;
 
 - **Add a new table or column:** create a new file in `Ansekai/backend/migrations/` with the next number (for example the one after the highest `NNN_name.sql`). Do not change old files. Do not put `BEGIN`/`COMMIT` in it. It runs at the next start through `run_migrations`.
 - **Run code atomically:** `auto &db = ansekai::db::thread_connection(); ansekai::db::Transaction tx(db); db.query(...); db.query(...); tx.commit();`
+- **Keep a limit when requests come at once:** open a `Transaction`, call `line_up(db, "things:" + game)`, count, insert, commit.
 - **Handle a "name taken" case:** wrap the `INSERT` in `try { ... } catch (const ansekai::db::DatabaseError &error) { if (!error.unique_violation()) throw; ... }`, as in `src/auth/accounts.cpp`.
 - **Change the default timeout or wait:** these come from the config (`database_timeout_seconds`, `database_wait_seconds`) read in `src/main.cpp`; a per-call timeout is the third argument of `query()` / second of `execute()`.
 - **Add a new error check helper:** add a method to `DatabaseError` in `database.hpp`, define it in `database.cpp` next to `unavailable()`, comparing `state_` to the SQLSTATE (list: PostgreSQL docs, "Error Codes").

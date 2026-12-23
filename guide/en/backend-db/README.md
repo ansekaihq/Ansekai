@@ -42,7 +42,7 @@ The module has four files and gives you:
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--public-api-of-the-database) |
+| `include/ansekai/db/database.hpp` | `DatabaseError`, `Value`/`Row`/`Rows`, `Database`, `Transaction`, `line_up`, `configure`, `thread_connection`, `wait_for_database` | [part-1](part-1.md#includeansekaidbdatabasehpp--public-api-of-the-database) |
 | `src/db/database.cpp` | the implementation: timeouts with `poll()`, the "away" flag, result reading, per-thread connection | [part-1](part-1.md#srcdbdatabasecpp--the-implementation) |
 | `include/ansekai/db/migrations.hpp` | declares `run_migrations` | [part-1](part-1.md#includeansekaidbmigrationshpp--migration-entry-point) |
 | `src/db/migrations.cpp` | the migration runner, advisory lock, `schema_migrations` table | [part-1](part-1.md#srcdbmigrationscpp--the-migration-runner) |
@@ -60,6 +60,7 @@ Source files: [database.hpp](../../../backend/include/ansekai/db/database.hpp), 
 - **Deadlines.** Every wait is a `poll()` with a deadline. A timeout marks the connection broken.
 - **The "away" flag.** After a failure all threads fail fast for 1 second instead of each waiting a full timeout. Callers treat `unavailable()` as "try later".
 - **Transactions are RAII.** The destructor rolls back unless `commit()` ran.
+- **`line_up`** puts everyone who counts and then adds under one name in a line, for the rest of their transaction.
 - **Migrations are append-only.** Never edit a file that may have run; add the next number.
 
 ## Reading order for a newcomer

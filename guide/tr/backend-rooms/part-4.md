@@ -154,7 +154,7 @@ Her POST panel rotasının ortak başlangıcı. JSON gövdeyi ayrıştırır (ha
 
 #### `panel_create(request)` — POST `/api/game/rooms/templates/create`
 
-Bir şablon oluşturur. Denetimler: ad uzunluğu en fazla 64 ve `data::valid_key(name)` (yoksa 400 `invalid_name`); kaynak en fazla 64 KiB (413 `source_too_large`); Kumi graph geçerli (`kumi::read_graph`, yoksa 400 `invalid_graph`). Varsayılan tick hızı 8 ile planın maksimumundan küçük olandır. Sonra `read_settings`. Oyun başına 50 şablon sınırı (403 `too_many_templates`). Satırı ekler ve 201 `{id}` döndürür. Bir benzersizlik ihlali (oyunda aynı ad) 409 `name_taken` olur; diğer veritabanı hataları yeniden fırlatılır. Sayım denetimi ve ekleme tek bir transaction içinde değildir, bu yüzden sınırda iki paralel oluşturma sınırı biraz aşabilir (belirsiz: kilitlenmemiş).
+Bir şablon oluşturur. Denetimler: ad uzunluğu en fazla 64 ve `data::valid_key(name)` (yoksa 400 `invalid_name`); kaynak en fazla 64 KiB (413 `source_too_large`); Kumi graph geçerli (`kumi::read_graph`, yoksa 400 `invalid_graph`). Varsayılan tick hızı 8 ile planın maksimumundan küçük olandır. Sonra `read_settings`. Oyun başına 50 şablon sınırı (403 `too_many_templates`). Satırı ekler ve 201 `{id}` döndürür. Bir benzersizlik ihlali (oyunda aynı ad) 409 `name_taken` olur; diğer veritabanı hataları yeniden fırlatılır. Sayma ve ekleme, `db::line_up("templates:" + game)` sonrasında tek bir transaction'dır; sınır çok istek aynı anda geldiğinde de tutar.
 
 #### `panel_save(request)` — POST `/api/game/rooms/templates/save`
 

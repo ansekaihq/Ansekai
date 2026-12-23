@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ansekai/db/database.hpp"
+#include "ansekai/http/response.hpp"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +59,9 @@ namespace ansekai::games
 
     // The same, and what follows on this server: the loops of a locked game stop and its clients are cut, the ones let go can play again
     void enforce_game_limit(db::Database &database, const std::string &owner_id);
+
+    // Nothing new goes into a game its plan has no room for or whose account is held, empty means that it may
+    std::optional<http::Response> refuse_stopped(db::Database &database, const std::string &game_id);
 
     // Move an account to a plan, the plan must exist
     ChangePlan change_plan(db::Database &database, const std::string &owner_id, std::string_view plan_id);

@@ -17,6 +17,7 @@ __main__.py  (list of Step(...))
    +-- rooms.test_rooms             -> panel API, room sockets, TCP/UDP links, binary format
    |        |-- node sdk_room.mjs   (Web SDK in a room, prints JSON)
    +-- rooms.test_room_fairness
+   +-- rooms.test_limit_races       -> many requests at once at a limit
    +-- rooms.test_webtransport      -> aioquic client (+ optional real Chromium)
    +-- rooms.test_fps_example  ---- node sdk_fps.mjs
    +-- rooms.test_cubes_example --- node sdk_cubes.mjs
@@ -91,6 +92,9 @@ Bölüm bölüm kanıtladıkları:
 
 #### `test_room_fairness()`
 Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar. İç yardımcılar `game(email, name, plan)`, `make(owner, game_id, name, source, **settings)`, `open_room(owner, game_id, template)`, `ticks()`. Ücretsiz bir oyun dört `hog` odası açar (her mesaj `os.clock` ile 18 ms meşgul bekler) ve her birine aynı anda 1000 mesaj gönderilir. Başka bir oyunun `calm` odası (16 Hz, `calm/ticks` yazar) 3 saniyede yine de en az 30 tick eklemelidir. `Step(rooms, rooms.test_room_fairness)` olarak çağrılır.
+
+#### `test_limit_races()`
+Çok istek aynı anda geldiğinde limitlerin tuttuğunu kanıtlar, çünkü saymak ve eklemek tek adımdır (`db::line_up`, odalar için `take_place`). Bir Solo oyununa aynı anda 24 oda açma isteği gelir: beşi 201'dir ve beş oda açıktır. Sonra SQL ile yazılan satırlar oyunu bir limite yaklaştırır ve aynı anda 16 istek gelir: 16 şablon, plugin ve loop'tan üçü 50'nin altına sığar, 30 deploy anahtarından da yirmisi. İç `at_once(count, path, body_of)` bir thread havuzundan post eder ve durumları döndürür.
 
 #### `test_fps_example()`
 FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, `deaths`, `wins` birer `server` anahtarıdır), `kumi` dokümantasyon sayfasında "(lag-compensation)" ve "Get damage" geçtiğini kontrol eder, sonra `sdk_fps.mjs`'i 120 sn zaman aşımıyla çalıştırır. Çıkış kodu 0 ve son satır `ok` ise geçer. node ya da derlenmiş SDK yoksa bir mesaj yazdırılarak atlanır.

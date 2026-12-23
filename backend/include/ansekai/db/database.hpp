@@ -91,6 +91,10 @@ namespace ansekai::db
         bool finished_ = false;
     };
 
+    // Wait in line under a name until this transaction ends: what counts and then adds does it alone, two at once can't both take the last place.
+    // It needs an open transaction, the slow work comes before it
+    void line_up(Database &database, const std::string &name);
+
     // Set the address that thread_connection() uses and how long a query may take
     void configure(std::string url, std::chrono::milliseconds timeout);
 

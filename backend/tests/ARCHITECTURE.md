@@ -383,6 +383,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - `test_rooms`: The biggest test in this part. Called by `Step(rooms, rooms.test_rooms)`.
 - `test_room_fairness`: Proves that one game flooding its rooms does not stop the rooms of another game.
+- `test_limit_races`: Proves that the limits of rooms, templates, plugins, loops and deploy keys hold when many requests come at once.
 - `test_fps_example`: Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` ...
 - `test_cubes_example`: Same idea for Cube Party, the Godot demo room (`SDKs/godot/demo/cubes.luau` and `cubes.kumi.json`): a template with tick 16, max 16, `emptyClose` 60, `playersOpen`.
 - `test_webtransport`: Tests rooms and modules over WebTransport (QUIC/HTTP3 in a browser) using the `aioquic` Python library; skipped if it is not installed.
@@ -528,7 +529,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `fuzz/world_fuzz.cpp`
 
-- `LLVMFuzzerTestOneInput`: Calls `ansekai::worlds::parse`. A refusal must carry a non-empty message.
+- `LLVMFuzzerTestOneInput`: Calls `ansekai::worlds::parse` on a JSON with fixed data, a JSON with its own data or a whole file, picked by the first byte. A refusal must carry a non-empty message, an accepted world stays in the totals and in memory.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--fuzzes-the-world-file-reader)
 

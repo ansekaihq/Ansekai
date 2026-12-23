@@ -19,9 +19,13 @@ namespace ansekai::worlds
     inline constexpr std::size_t kMaxBodies = 16384;
     inline constexpr std::size_t kMaxObjects = 256; // Moving objects of a world, they count toward the synced objects of a room
     inline constexpr std::size_t kMaxKeySize = 64;
+    // Of all bodies together: many bodies may name the same part of the data, each still costs its own work and memory
     inline constexpr uint64_t kMaxTriangles = 2'000'000;
-    inline constexpr std::size_t kMaxConvexPoints = 256;
-    inline constexpr uint32_t kMaxHeightfieldSize = 2049;
+    inline constexpr uint64_t kMaxVertices = 3 * kMaxTriangles;
+    inline constexpr uint64_t kMaxHullPoints = 1'000'000;
+    inline constexpr uint64_t kMaxSamples = 4ull * 2049 * 2049;
+    inline constexpr std::size_t kMaxConvexPoints = 256;    // Of one body
+    inline constexpr uint32_t kMaxHeightfieldSize = 2049;   // Of one body, on a side
     inline constexpr int kMaxWorlds = 20;    // Of a game
     inline constexpr int kKeptVersions = 30; // Of a world, besides those a version of a template names
     inline constexpr int64_t kMaxGameBytes = 512ll * 1024 * 1024;

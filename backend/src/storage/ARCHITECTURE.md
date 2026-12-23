@@ -38,7 +38,7 @@ The module keeps the files of a game: rows in PostgreSQL, bytes in Kura. Headers
 
 ```
  client --POST /api/storage/upload--> open_upload
-     caller_of -> folder, type, player, replace?, name, access, size vs plan
+     caller_of -> folder, type, player, stopped game (panel)?, replace?, name, access, size vs plan
      reserve  (disk + account room)             refuse: 507 disk_full / 403 storage_full
      begin_file: id + object, INSERT storage_trash (due in 1 day)
      -> Upload exchange
@@ -46,7 +46,7 @@ The module keeps the files of a game: rows in PostgreSQL, bytes in Kura. Headers
  end         --> Upload::finish --> writer finish --> thread pool --> commit
  commit (thread pool, one transaction, commit_file):
      [lock player row, count files]  -> INSERT or UPDATE storage_files
-     -> account space check (usage::saves_fit) -> DELETE trash row -> COMMIT
+     -> account space check (usage::saves_fit) -> files of the game -> DELETE trash row -> COMMIT
  ok   : 200 (replace) or 201 (new) with {file}, meter upload bytes
  fail : trash row due now, 403 storage_full / too_many_files, 404 file_not_found
 ```
@@ -102,7 +102,7 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 - `read_bytes`, `put_object`, `get_object`, `sweep` use the thread's own loop (`thread_loop()`) and block with `wait_for`. They must not run on the network loop. `object_size` calls Kura `head` directly.
 - `reserved_mutex` guards the reservation counters. It is held while `has_room` asks the filesystem, so keep that short.
 - `Reservation` is held by `shared_ptr` inside `Upload`; the destructor gives the room back under the mutex.
-- Database locks: `commit_file` does `SELECT ... FROM players ... FOR UPDATE` first, so two uploads of one player cannot both take the last place. Keep the order: player row, then files.
+- Database locks: `commit_file` does `SELECT ... FROM players ... FOR UPDATE` first, so two uploads of one player cannot both take the last place. Keep the order: player row, then files. `make_folder` waits in line under the game (`db::line_up`) before it counts.
 - `Transaction` rolls back when it leaves scope without `commit()`. Early returns of `commit_file` rely on this.
 
 ## 5. How it fails and recovers
@@ -129,7 +129,7 @@ What is checked:
 
 - Game identity: the `X-Ansekai-Key` (or `key`) via `players::find_access`/`request_access`; stopped games, limits and address rules via `check_gate`. A signed link also passes `check_gate`.
 - Player identity: the token via `session_of` (`not_signed_in`, `token_expired`).
-- Panel identity: `auth::request_user` and `games::find_game` for that user; a node checks the ticket of the main; a wrong home gets 421 `wrong_home`.
+- Panel identity: `auth::request_user` and `games::find_game` for that user; a node checks the ticket of the main; a wrong home gets 421 `wrong_home`. Nothing new goes into a locked game or one of a held account, from the panel either (`games::refuse_stopped`).
 - Ownership: `readable` (a private file of another player looks like a missing file), `not_your_file` for update and delete, replace only of own file for clients.
 - Input: `is_uuid` before any SQL `::uuid` cast, `valid_name`, `clean_folder`, `valid_content_type`, `known_access`, settings ranges.
 - Header safety: names and content types cannot hold control characters or quotes; the tunnel refuses CR and LF in `key`, `token`, `contentType` and percent-encodes the rest.
@@ -147,7 +147,7 @@ What is checked:
 - `read_bytes` at most 1 MiB; `get_object` limited by the caller's `max_size`.
 - Sweep removes at most 200 objects per call; compaction every 120th sweep.
 - Disk keeps free `min(512 MiB, disk/20)`.
-- Per-player file count default 100, max setting 10000.
+- Per-player file count default 100, max setting 10000. A game has 10000 files, or one per 16 KB of the cloud saves of its plan when that is more, and 10000 empty folders: Kura keeps the name of every object in memory.
 
 ## 8. How it is tested
 
