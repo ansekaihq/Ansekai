@@ -19,7 +19,7 @@ player client
 matching::enter  -- puts the player in a line in memory (game, template, region)
    ...
 rooms thread: network::run  (every 250 ms)
-   |-- matching::run  -- a line is ready? take the players out of it
+   |-- matching::run  -- a line is ready? its group goes to a thread that opens rooms
    |        |
    |        v
    |     rooms::open (rooms.cpp)
@@ -54,7 +54,7 @@ Takes the player out of line. Returns true if the player was waiting. Called fro
 Is the player in a line now. Called from `routes.cpp` to put a `waiting` flag in an answer.
 
 #### `matching::run(database)`
-Opens the rooms the lines are ready for. Called by `network::run` four times a second.
+Gives the rooms the lines are ready for to the threads that open them. Called by `network::run` four times a second, it waits for no room.
 
 ### `backend/include/ansekai/rooms/network.hpp` — API of member-to-member calls
 
@@ -199,7 +199,7 @@ Number of rooms running on this server, including rooms of games of other server
 At shutdown: each room runs its code's `stop` and tells its home, for at most the given time. Called from `main.cpp`.
 
 #### `struct Entry`, `join(game_id, room_id, player_id)`
-`Entry`: `ticket`, `url` (address of the room server when not this one), `webtransport` (port and maybe cert hash, or null). `join` checks the player may join an open room and gives a ticket for its socket; error is a code (`room_not_found`, `room_full`, others map to 403 in `room_join`). A room on another server gives its ticket there.
+`Entry`: `ticket`, `url` (address of the room server when not this one), `webtransport` (port and maybe cert hash, or null). `join` checks the player may join an open room and gives a ticket for its socket; error is a code (`room_not_found`, `room_full`, others like `kicked` map to 403 in `room_join`). A room on another server gives its ticket there.
 
 #### `describe(game_id, room_id)`
 JSON of an open room for a client, empty if not open.
@@ -254,6 +254,13 @@ Constants (all `inline constexpr`):
 - `kMaxObjectsOfPlayer` = 8: objects one player may own.
 - `kMaxObjects` = 256: objects in a room; the world's physics system has room for these.
 - `kMovesInStep` = 8: moves of one object accepted in one step; a flood waits for the next.
+- `kMaxPrefabs` = 64: prefabs a template has rules for.
+- `kSpawnsAtOnce` = 16 and `kSpawnsInSecond` = 2: objects a player makes at once, and then in a second.
+- `kRelocateAfter` = 5.0: seconds before a player makes an object far from its others and its last place again; the first 8 are free.
+- `kNearOwn` = 5.0: meters from another object of the player that count as near, like a crate it throws. The way there is one like any other: it takes time and no wall may be in it.
+- `kMaxSources` = 4: places a new object may have come from, one free way is enough.
+- `kTimeAhead` = 0.25: seconds of movement a client may be ahead, once.
+- `kTimeSaved` = 2.0: the most time that counts after nothing of an object arrived for a while.
 - `kMaxSnapshotSize` = 1000: bytes of a snapshot packet; fits a WebTransport datagram.
 - `kTouchMargin` = 0.1: a player's body this close to a world object touches it.
 - `kHoldSeconds` = 1.0: a player holds a world object this long after its last touch.
@@ -277,6 +284,9 @@ A move of a player's object, from binary packet 0x85: `object` id, `epoch` (corr
 #### `struct Report`
 A move that broke the rules: `player`, `object`, `kind` (`speed`, `teleport`, `wall`, `inside`), `by` (meters past the limit), `suspicion`. For the room's code, its log, and the kick.
 
+#### `struct Prefab` and `read_prefabs(list)`
+What the room checks an object of a player with: `shape` (a `worlds::CastShape`, a capsule of radius 0.4 and 1 m of straight part unless said), `center`, `max_speed` (10 m/s), `step` (0.3), `skin` (0.08). It comes from the template of the room by the name of the prefab, a client only names the prefab. `read_prefabs` reads the list of a template and gives nothing when an entry can't be.
+
 #### `struct SyncOutput`
 What a step leaves to send: `owner_events` (to one player, corrections), `spawned` (to everyone), `despawned`, `authority` (to everyone: who holds a world object now), `reports`.
 
@@ -284,37 +294,44 @@ What a step leaves to send: `owner_events` (to one player, corrections), `spawne
 What one player gets in a step: objects that came into view (`spawned`), went out (`despawned`), and the snapshot `packets`.
 
 #### `class Sync` — public methods
-- `set_interest(radius)`: a player gets only objects this close to one of its own; 0 sends all to everyone; a player with no object of its own sees all.
+- `set_interest(radius)`: a player gets only objects this close to one of its own; 0 sends all to everyone. A player whose objects went sees what is around the last place, one that never had an object sees nothing.
+- `spectate(player, on)`: the code of the room lets a player see every object, like someone who only watches.
+- `set_prefabs(prefabs)`: what the template says about each prefab. One that names some names them all, players can't make another; of a template that names none only the speed is checked. `names_prefabs()` says which it is. `take_unknown()`: the prefabs made since the last call it doesn't name, each once.
 - `view(viewer, greeted, output, now, full)`: what a player gets after a step. `greeted` = just said hello (gets everything it sees); `full` = a snapshot of all.
-- `spawn(player, data)`: a player makes an object it moves; the object number comes back at once, others hear with the next step. Returns an error string on failure (for example too many objects).
-- `despawn(player, object)`: player removes one of its objects; bool success.
-- `forget(player)`: a player left, its objects go.
+- `spawn(player, data, now)`: a player makes an object it moves; the object number comes back at once, others hear with the next step. The template decides about its shape and its speed. Returns an error string on failure (for example `too_many_objects`, `unknown_prefab`, `too_many_spawns`, `too_soon`).
+- `despawn(player, object, now)`: player removes one of its objects; bool success.
+- `forget(player, now)`: a player left, its objects go.
 - `move(player, move)`: queue a move for the next step.
 - `add_world(world)`: world objects that move become server objects, once when the room opens.
 - `step(world, now, seconds, pings, lowest)`: checks queued moves against the world, then steps the world: player objects push, server objects fall and roll. The lowest round trip of each player decides when a moved door becomes a wall for it, so a ping made high on purpose buys no time. Returns `SyncOutput`.
 - `reclaim(index, world)`: the room code moved a world object: a holding player lets go at once; the code wins.
-- `sees(viewer, object)`: does the player hear about this object (near it with interest, or the last holder).
+- `sees(viewer, object)`: does the player hear about this object (near it with interest, or the one that held it until this step).
 - `everything(viewer)`: objects a player sees, for `sync.list`.
 - `listing(owner)`: every object with where the room last accepted it, or only one owner's, by id; what the room code reads.
-- `sent()`: all snapshots went out; nothing counts as changed.
+- `sent()`: all snapshots went out; nothing counts as changed and nobody as the last holder.
 - `suspicion(player, now)`: 0 to 1 of how much the player's moves broke rules lately.
 - `holder(key)`: who holds a world object; empty while the server moves it or no such key.
 - `idle(now)`: nothing to check or send (no objects and the last went long enough ago that every client knows; a full empty snapshot tells a client that missed a despawn).
 
 #### `class Sync` — private parts
-- `struct Object`: one synced object. Key fields: `id`, `owner` (empty = server), `key` (editor id of a world object), `index` (in the room's physics system), `server`, `kinematic` (only the code moves it, like a door), hold-state fields (`touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_from`, `lift_speed`, `lift_at`, `pull`, `pull_from`), `moved_at`, `prefab`, `data`, `shape` (`worlds::CastShape`), `center`, `max_speed` (0 = no speed check), `step_height` (0.3), `skin` (0.08), accepted state (`position`, `rotation`, `velocity`, `time`, `came`, `seq`, `epoch`), `correction` and `corrected_at` (last correction, resent while old-epoch moves keep coming, since it may be lost), `changed` flag, and `waiting` deque of moves.
+- `struct Object`: one synced object. Key fields: `id`, `owner` (empty = server), `key` (editor id of a world object), `index` (in the room's physics system), `server`, `kinematic` (only the code moves it, like a door), hold-state fields (`touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_from`, `lift_speed`, `lift_at`, `pull`, `pull_from`), `moved_at`, `step_from` and `went` (how fast it really goes), `prefab`, `data`, `rules` (its `Prefab`), `ruled` (the template names it), `made_at`, `from`, accepted state (`position`, `rotation`, `velocity`, `seq`, `epoch`), the clock of its moves (`time`, `came`) and the seconds of movement it has left (`claimed`, `passed`), `correction` and `corrected_at` (last correction, resent while old-epoch moves keep coming, since it may be lost), `changed` flag, and `waiting` deque of moves.
+- `struct Source`: a place a new object may have come from (`place`) and what its time would be then (`passed`); `Object::from` has them until the next step.
+- `struct Maker`: per player, how many objects it may still make (`spawns`, `relocations`, `at`) and where its last one went (`last`, `gone_at`, and `passed`, the time it had left).
 - `struct Suspicion`: `score` and `at` per player.
-- Helpers: `spawned_json`, `visible`, `snapshot` (packets of what changed for one player; its own objects are not in it), `check` (rules check of one move: returns a `Report` or nothing), `walls` (indexes of doors that count as walls for a given round trip), `give` / `take_back` (hand a world object to a player or back to the server), `authority_json`, `blame` (adds weight to a player's suspicion).
-- Members: `objects_`, `suspicion_`, `spawned_`, `despawned_`, `released_` (world objects whose holder left; next step gives them back), `reclaimed_`, `interest_`, `seen_`, `next_` (next id, starts at 1), `emptied_at_`.
+- Helpers: `spawned_json`, `visible`, `snapshot` (packets of what changed for one player; its own objects are not in it), `check` (rules check of one move: returns a `Report` or nothing), `check_speed` (its part about time and speed), `check_way` (its part about walls), `refuse` (a correction), `arrive` (the way of a new object), `time_left`, `remember_place`, `walls` (indexes of doors that count as walls for a given round trip), `give` / `take_back` (hand a world object to a player or back to the server), `authority_json`, `blame` (adds weight to a player's suspicion).
+- Members: `objects_`, `prefabs_`, `unknown_` and `unknown_new_`, `makers_`, `spectators_`, `suspicion_`, `spawned_`, `despawned_`, `released_` (world objects whose holder left; next step gives them back), `reclaimed_`, `interest_`, `seen_`, `next_` (next id, starts at 1), `emptied_at_`.
 
 (The function bodies are in `sync.cpp`, another part of this module. Here only the contract is described.)
 
 ### `backend/src/rooms/matching.cpp` — the waiting line implementation
 
-All state is in the anonymous namespace: a `std::mutex mutex`, a map `lines` (key = game id, template name, region; value = vector of `Waiting`), and `waiting_players` (game + player to the line key). All guarded by the one mutex.
+All state is in the anonymous namespace: a `std::mutex mutex`, a map `lines` (key = game id, template name, region; value = a `Line`), and `waiting_players` (game + player to a `Place`). All guarded by the one mutex, which is held for no query and no opening. The rooms open on a pool of their own.
 
 #### `kGiveUp`
 2 minutes. A player who waited this long without a room leaves the line; the SDK asks again.
+
+#### The other constants
+`kMaxInLine` 5000 players in one line and `kMaxOfGame` 10000 in all lines of a game, above it `line_full`. `kOpensOfLine` 4 rooms of one line that open at once. `kRest` 2 seconds before a line whose game has no place tries again. `kOpeners` 16 threads that open rooms, `kOpenersOfGame` 2 of them for one game, one for each of its regions.
 
 #### `struct Waiting`
 `player` and `since` (steady-clock time when it joined).
@@ -322,13 +339,31 @@ All state is in the anonymous namespace: a `std::mutex mutex`, a map `lines` (ke
 #### `LineKey`
 Alias for `tuple<string,string,string>`: game, template, region.
 
+#### `struct Line` and `struct Group`
+A `Line` has the players that wait (`waiting`, the first came first), how many of its groups open a room now (`opening`) and until when it rests (`rests_until`). A `Group` is the key of its line and the players whose room opens; they are out of `waiting` but still in `waiting_players`, so they count as waiting until the room is there.
+
+#### `struct Place`
+The line a player waits in (`key`) and since when (`since`). A player that left and came back while a room opened for it is another one in line, `since` tells them apart.
+
 #### `remove_player(game_id, player_id)` (private)
-Removes a player from its line and from `waiting_players`; erases the line if it becomes empty. The caller must hold the mutex. Called by `enter` and `leave`.
+Removes a player from its line and from `waiting_players`; erases the line if it becomes empty and opens no room. The caller must hold the mutex. Called by `enter` and `leave`.
+
+#### `of_game(game_id)` (private)
+Players that wait in all lines of a game. The caller holds the mutex.
+
+#### `finish(group, opened, again)` (private)
+The room of a group is open, or it isn't. When it opened, or failed for good, its players leave `waiting_players`. When it may work later (`again`), they go back into their line by the time they wait since and the line rests for `kRest`. A player that left meanwhile, also one that came back, is left as it is (`since` differs).
+
+#### `open_for(group)` (private)
+The job of a group on a thread of `openers`: calls `rooms::open` with its players and its region, then `finish`. `region_unavailable`, `region_updating`, `too_many_rooms` and an exception may work later, any other error is printed to stderr and the players must ask again.
+
+#### `openers()` (private)
+The pool that opens rooms: a lane for each region of a game with one thread, a group for the game with `kOpenersOfGame`. A slow region doesn't hold up the others of its game. A room on another server may take many seconds to open, no beat of a room waits for it.
 
 #### `matching::enter`
 1. Reads `live_version` of the template from `room_templates`. No row gives `template_not_found`; a null `live_version` gives `template_not_published`.
 2. Gets allowed regions (`regions_of`); empty region means the first one; a region not in the list gives `region_not_allowed`.
-3. Under the lock: if the player already waits in the same line it returns at once and keeps its place. Otherwise it removes the player from any other line and appends it with now as `since`.
+3. Under the lock: if the player already waits in the same line it returns at once and keeps its place. A line or a game that is full gives `line_full`. Otherwise it removes the player from any other line and appends it with now as `since`.
 Returns the region. Database errors would throw (not caught here). Note: `regions.front()` assumes `regions_of` returns at least one region (unclear: not checked here).
 
 #### `matching::leave`
@@ -338,10 +373,11 @@ Under the lock, checks if the player waits, removes it, returns the old state.
 Under the lock, `waiting_players.contains`.
 
 #### `matching::run`
-Two phases.
-Phase 1, under the lock, for every line: drop players older than `kGiveUp`; drop the line if empty; query `match_size` and `match_wait` of the live template (if the template is gone or back to draft, the whole line is cleared); then while the line has at least `match_size` players, or the first waiting player has waited at least `match_wait` seconds, take up to `match_size` players off the front into a `Group` and remove them from `waiting_players`. Note: the database query happens while the matching mutex is held (a design choice; it keeps state consistent but blocks `enter` for that time).
-Phase 2, without the lock (opening may call another server): for each group, build `Options` (players, region) and call `rooms::open`. On success nothing more to do. On `region_unavailable`, `region_updating` or `too_many_rooms` the players are put back at the front of their line, keeping their original `since`, and the line is sorted by `since`; they leave only when `kGiveUp` passes. Any other error is printed to stderr and the players are dropped (they must ask again).
-Edge case: a player who re-entered some other line while the group was opening is not put back (the `!waiting_players.contains` check).
+Four steps, the lock is only held in the first and the third.
+1. For every line: drop players older than `kGiveUp`, and the line when it is empty and opens no room. Note the templates of the rest.
+2. Without the lock: query `match_size` and `match_wait` of each template that is live.
+3. For every line with an answer: a template that is gone or back to a draft clears the line. Otherwise, while fewer than `kOpensOfLine` of its groups open, the line doesn't rest, and it has at least `match_size` players or its first one has waited `match_wait` seconds, take up to `match_size` players off the front into a `Group`. A line that came between the first step and this one has its turn in the next round.
+4. Without the lock: give every group to `openers` in the lane of its game and its region. When the pool takes no more, `finish` puts its players back.
 
 ### `backend/src/rooms/network.cpp` — signed calls between members and their handlers
 
@@ -504,6 +540,9 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 | `kDefaultLifetimeSeconds` | 3600 | default room life |
 | `kSocketPrefix` | `room:` | game name prefix of room sockets |
 | `kGiveUp` (matching) | 2 min | a waiting player leaves the line |
+| `kMaxInLine` / `kMaxOfGame` | 5000 / 10000 | players in one line, in all lines of a game |
+| `kOpensOfLine` / `kRest` | 4 / 2 s | rooms of a line that open at once, its rest after one found no place |
+| `kOpeners` / `kOpenersOfGame` | 16 / 2 | threads that open rooms, those of one game, one for each region |
 | `kBeatSlack` | 10 s | extra time allowed on top of time since last beat |
 | `kMaxStepsInSecond` | 128*257 | most tick errors per second a beat may claim |
 | `kMaxRoomBytes` | 32 MiB | memory of one room in a beat (code, history, replica) |
@@ -530,8 +569,8 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 - The signed text uses `request.path` on the receiving side and the `path` given to `call` on the sending side. They must be equal, so do not add a query string or rewrite the route.
 - `home_batch` order matters: leases changes, writes, calls (waiting), leases grant, renew, reads. Reads must come last and take `revision` and `stamp` just before they run.
 - The leases `Caller` RAII sets a thread-local caller; do not return in a way that skips its destructor (it is a destructor so it is safe).
-- `matching.cpp` holds the one mutex during a database query in `run`; a slow database blocks `enter`, `leave` and `waiting`. Never call `rooms::open` while holding it (it may call another server) - the code does it after the block.
-- `matching::run` erases entries from `waiting_players` while taking a group; if `open` fails with a non-retryable error the players are gone and the client must ask again.
+- `matching.cpp` never holds its mutex during a database query or `rooms::open` (which may call another server). Keep it so, `enter`, `leave` and `waiting` wait for it.
+- Players whose room opens stay in `waiting_players`, only `finish` takes them out. If `open` fails with an error that won't go away, they are gone and the client must ask again.
 - Usage in beats is clamped: when you add a new field to the beat, clamp it with `bounded` or a member could bill a game for anything.
 - `home_beat` uses `FOR UPDATE` row locks inside a CTE; keep the id and node conditions or one member could touch rooms of another.
 - Curl handles are thread-local; never pass `handle()` result to another thread.
@@ -545,5 +584,5 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 2. **Allow one more read call to be copied on a room server.** Add its `module.name` to `kReadCalls`. In the `watch` lambda of `home_batch` add the topic text the `watch::want` must get (today: `realtime <path>`, `data <player>`, `cache <key> <player>`). Make sure the home calls the right `watch::*_changed` when that data changes, and `remote_data.cpp` can hold the copy.
 3. **Let remote rooms use a new module.** Add the module name to `kModules`. Check that `kBridge` and `kReads` find `ansekai.<module>.<name>` (they look the function up by name, so the module must be exposed to the plugin VM).
 4. **Add a new field to the beat.** Producer: `rooms::collect_beats` and `return_beat` in `rooms.cpp`. Consumer: `home_beat` in `network.cpp` (inside `take`, with `bounded`). Keep the field optional so old members still work.
-5. **Change how matching decides.** Edit `matching::run` phase 1 (`size`/`wait` come from the `match_size` and `match_wait` columns of `room_templates`). To add a new retryable error, add it to the `if` in phase 2. To change the give-up time, edit `kGiveUp`.
+5. **Change how matching decides.** Edit the third step of `matching::run` (`size`/`wait` come from the `match_size` and `match_wait` columns of `room_templates`). To add a new retryable error, add it to `again` in `open_for`. To change the give-up time, edit `kGiveUp`.
 6. **Add a rule of sync anti-cheat.** Add a constant to `sync.hpp`, a new `kind` in `Report`, and the check in `Sync::check` (in `sync.cpp`, other part). Update the panel reader of the `cheat` logs if it lists kinds.

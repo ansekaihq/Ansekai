@@ -12,6 +12,7 @@
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/rooms/matching.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/rooms/sync.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/usage/usage.hpp"
 
@@ -49,6 +50,7 @@ constexpr std::size_t kMaxNameSize = 64;
 constexpr int kMaxTemplatesInGame = 50;
 constexpr int kKeptVersions = 30;
 constexpr int kRecentRooms = 20;
+constexpr std::size_t kMaxSyncObjects = 64 * 1024; // Bytes of what a template says about its synced prefabs
 
 namespace
 {
@@ -497,7 +499,7 @@ namespace
         item["versions"] = versions;
 
         // The world the draft names and the one the live version opens with, a newer version of it reaches rooms with the next publish
-        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version, t.kick_suspicion, t.interest_radius FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
+        auto world = database.query("SELECT w.id, w.name, w.version, v.world_version, t.kick_suspicion, t.interest_radius, t.sync_objects::text FROM room_templates t LEFT JOIN worlds w ON w.id = t.world_id "
                                     "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version AND v.world_id = t.world_id WHERE t.id = $1",
                                     {id});
         const Row &bound = world.front();
@@ -506,6 +508,7 @@ namespace
                                  : json(nullptr);
         item["kickSuspicion"] = bound[4] ? json(std::stod(*bound[4])) : json(nullptr);
         item["interestRadius"] = bound[5] ? json(std::stod(*bound[5])) : json(nullptr);
+        item["syncObjects"] = json::parse(*bound[6], nullptr, false);
 
         return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
@@ -691,6 +694,42 @@ namespace
                            {call.item, interest->is_null() ? std::nullopt : Value(std::to_string(interest->get<double>()))});
         }
 
+        // The shape and the speed of each synced prefab, a room checks the objects of players with them
+        if (auto objects = call.body.find("syncObjects"); objects != call.body.end())
+        {
+            if (!ansekai::rooms::read_prefabs(*objects))
+            {
+                return error_response(400, "invalid_sync_objects");
+            }
+
+            json kept = json::array();
+
+            // Only the fields a room reads
+            for (const json &object : *objects)
+            {
+                json item = json::object();
+
+                for (const char *name : {"prefab", "shape", "center", "maxSpeed", "step", "skin"})
+                {
+                    if (object.contains(name))
+                    {
+                        item[name] = object[name];
+                    }
+                }
+
+                kept.push_back(std::move(item));
+            }
+
+            std::string text = kept.dump(-1, ' ', false, json::error_handler_t::replace);
+
+            if (text.size() > kMaxSyncObjects || !ansekai::data::storable(kept))
+            {
+                return error_response(400, "invalid_sync_objects");
+            }
+
+            database.query("UPDATE room_templates SET sync_objects = $2::jsonb WHERE id = $1", {call.item, text});
+        }
+
         // A world of the same game, null takes it away, no field keeps the one there
         if (auto world = call.body.find("worldId"); world != call.body.end())
         {
@@ -838,6 +877,7 @@ namespace
         return code == "template_not_found" || code == "player_not_found" ? 404
                : code == "too_many_rooms" || code == "region_not_allowed" || code == "players_cant_open" ? 403
                : code == "template_not_published" ? 409
+               : code == "line_full" ? 429
                : code == "region_unavailable" || code == "region_updating" ? 503
                : 400;
     }

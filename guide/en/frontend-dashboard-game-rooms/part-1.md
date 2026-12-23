@@ -27,6 +27,7 @@ The part has two pages. The list page (`rooms/page.tsx` + `room-list.tsx`) shows
       Go back    -> POST .../templates/rollback
       Delete     -> POST .../templates/delete
       <ConnectionSettings> and <WorldSettings> -> POST .../templates/save (partial body, instant)
+      <SyncedObjects>                           -> the same with syncObjects, from its own Save objects
 ```
 
 Draft versus publish: saving only stores a draft. Publishing makes a numbered version live; new rooms use it, open rooms keep running their old code. `liveVersion === null` means never published (shown as "Draft").
@@ -118,7 +119,7 @@ Exports `metadata` (title "Room template · Ansekai"). `Editor({ params })` awai
 ### `rooms/[templateId]/template-editor.tsx` — the IDE-like template screen (client)
 
 #### `Template` and `Settings` (types)
-`Template` = `RoomTemplate` plus `source`, `graph` (Kumi graph, unknown shape), `versions` (list of `{version, createdAt}`), `world`, `kickSuspicion`, `interestRadius`. `Settings` is what the side panel edits and saves with the code: `tickRate`, `maxPlayers`, `lifetimeMinutes`, `emptyClose`, `matchSize`, `matchWait`, `playersOpen`.
+`Template` = `RoomTemplate` plus `source`, `graph` (Kumi graph, unknown shape), `versions` (list of `{version, createdAt}`), `world`, `kickSuspicion`, `interestRadius`, `syncObjects`. `Settings` is what the side panel edits and saves with the code: `tickRate`, `maxPlayers`, `lifetimeMinutes`, `emptyClose`, `matchSize`, `matchWait`, `playersOpen`.
 
 #### `problems` (constant)
 Error code messages: `invalid_tick_rate`, `tick_rate_over_plan`, `invalid_max_players` (1 to 1000), `invalid_lifetime` (10 seconds to a day), `invalid_empty_close`, `invalid_match_size` (1 to 1000), `invalid_match_wait` (0 to 600 s), `template_not_published`, `too_many_rooms`.
@@ -141,7 +142,7 @@ Keeps data in state (`item`, `plan`, `rates`, `settings`, `start`, `notice`, `pr
 - `openRoom()`: posts to `/api/game/rooms/open` with the template name (note it posts directly, not through `post`). Success tells the user to look at the Rooms page.
 - `remove()`: closes the confirm, posts `templates/delete`, and on success `router.push`es to the list.
 
-Render: returns null until loaded. Left: a bar (back link, `name.luau` with a green dot if live, a status line "Not saved yet" or the notice, Save draft, Publish) and the `ScriptArea` (shared code editor, `kind="room"`; its `onChange` keeps the text and graph in refs and marks changed). The `lightConsole` class is used when a Kumi graph is drawn. Right side cards: **Room** (tick chips disabled above `plan.maxTickRate`, players at most, lifetime minutes, empty-close checkbox default 30 s and seconds field, explanatory hint, "Open a room" button disabled until published), **Connection** (embeds `ConnectionSettings`, saved immediately), `WorldSettings`, **Matching** (match size, max wait, players can open rooms), **From Luau** (hint about `ansekai.rooms.create`, `rooms.add`, `rooms.current()`, `rooms.join(id)`), **Versions** (list with Live tag or Go back), and **Delete** with a `ConfirmDialog`. Number inputs fall back to 1 on NaN (matchWait falls back to 0). The settings changed in the Room and Matching cards are only saved with Save draft or Publish; the Connection and World cards save at once.
+Render: returns null until loaded. Left: a bar (back link, `name.luau` with a green dot if live, a status line "Not saved yet" or the notice, Save draft, Publish) and the `ScriptArea` (shared code editor, `kind="room"`; its `onChange` keeps the text and graph in refs and marks changed). The `lightConsole` class is used when a Kumi graph is drawn. Right side cards: **Room** (tick chips disabled above `plan.maxTickRate`, players at most, lifetime minutes, empty-close checkbox default 30 s and seconds field, explanatory hint, "Open a room" button disabled until published), **Connection** (embeds `ConnectionSettings`, saved immediately), `WorldSettings`, `SyncedObjects`, **Matching** (match size, max wait, players can open rooms), **From Luau** (hint about `ansekai.rooms.create`, `rooms.add`, `rooms.current()`, `rooms.join(id)`), **Versions** (list with Live tag or Go back), and **Delete** with a `ConfirmDialog`. Number inputs fall back to 1 on NaN (matchWait falls back to 0). The settings changed in the Room and Matching cards are only saved with Save draft or Publish; the Connection and World cards save at once, Synced objects with its own button.
 
 ### `rooms/[templateId]/connection-settings.tsx` — connection dialog
 
@@ -171,7 +172,24 @@ Loads worlds from `/api/game/worlds?id=` on mount. Imports the `World` type from
 - `save(change)`: POST `templates/save` with `worldId`, `kickSuspicion` or `interestRadius` (only the changed field). On failure shows "It couldn't be saved." On success computes the picked world and calls `onSaved`. Note: when a different world is picked, `liveVersion` becomes null (it is only kept for the same world).
 - Hints describe the state: no world (moves are not checked), not yet published, live version older than latest, or fully live (server checks every move of a synced object against it).
 - Kick checkbox (default 0.9 when turned on) and a number 0.05 to 0.99; only values strictly between 0 and 1 are saved. The checkbox only shows when a world is set.
-- Interest radius checkbox (default 50; unlike the kick checkbox it shows even without a world) and meters 1 to 10000; out of range values are not saved. Objects within the radius are made on a player's screen, farther ones are removed.
+- Interest radius checkbox (default 50; unlike the kick checkbox it shows even without a world) and meters 1 to 10000; out of range values are not saved. Objects within the radius are made on a player's screen, farther ones are removed; the hint says that a player without an object sees nothing and names `ansekai.room.spectate`.
+
+### `rooms/[templateId]/synced-objects.tsx` — what the server checks each synced prefab with (client)
+
+#### `SyncObject` (exported type)
+One entry: `prefab`, and as far as it says them `shape` (`kind`, `radius`, `height`, `size`), `center`, `maxSpeed`, `step`, `skin`. The same JSON as `syncObjects` of the backend.
+
+#### `kinds`, `most` (constants)
+The shapes of the select (capsule, box, sphere), and 64 entries at most.
+
+#### `SyncedObjects({ gameId, templateId, objects, onSaved })`
+The **Synced objects** card. Keeps a `draft` of the list and which entry is open. **Add** makes a capsule on its feet at 6 m/s and opens it. **Save objects** and **Undo** show up when the draft differs from what is saved. `save()` trims the names, refuses an empty one and one that is there twice, and posts the whole list as `syncObjects` to `templates/save`; the backend checks the ranges again. New rooms take it without a publish. The hint says that every prefab needs an entry once there is one.
+
+#### `Entry` (private)
+One prefab: a line with its name, shape and speed that opens its fields. Which size fields show depends on the shape.
+
+#### `NumberInput`, `NumberField`, `VectorField` (private)
+A text field for a number. What is typed stays as it is (`0.` on the way to `0.4`, a comma counts as a point), only a number in the range goes on through `onChange`, and leaving the field shows the last good one. `VectorField` has three of them for x, y and z.
 
 ## Settings, constants and limits
 
@@ -186,12 +204,13 @@ Loads worlds from `/api/game/worlds?id=` on mount. Imports the `World` type from
 | match size / wait | 1 to 1000 / 0 to 600 s | matching |
 | kick suspicion | 0.05 to 0.99, default 0.9 | 0 to 1 |
 | interest radius | 1 to 10000 m, default 50 | |
+| synced objects | 64 prefabs | radius, height and size up to 20 m, speed 0.1 to 1000 m/s, step up to 2, skin up to 0.5 |
 | open room data | JSON, max 12 KB | `invalid_data` |
 | plan limits | `maxTickRate`, `maxRooms` | from `RoomPlan`; chips above the max are disabled; 128 used as fallback |
 
 ## Things that bite
 
-- The Room and Matching card values are only saved by Save draft or Publish; Connection and World save at once with partial bodies. Both go to the same `templates/save` route, so the server must accept partial bodies.
+- The Room and Matching card values are only saved by Save draft or Publish; Connection and World save at once, Synced objects with its own button, all with partial bodies. All of them go to the same `templates/save` route, so the server must accept partial bodies.
 - `ConnectionSettings` serializes saves with a promise chain; keep that, or fast clicks race.
 - Publish saves first; if the save fails, nothing is published.
 - `TemplateEditor` is keyed by `templateId`; remove the key and stale state leaks between templates.

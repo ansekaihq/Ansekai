@@ -33,7 +33,7 @@ Words: **Ansekai** is the game backend. **Tsunagi** is the io_uring network engi
 
 - `rooms.cpp` is the centre. Everyone else is a helper or an edge.
 - `routes.cpp` never runs a room. It validates, reads and writes the database and calls `rooms::open`, `join`, `close`, `describe` and `matching::*`.
-- `matching.cpp` knows only players and lines. It calls `rooms::open` after releasing its lock.
+- `matching.cpp` knows only players and lines. It calls `rooms::open` without its lock, on threads of its own.
 - `network.cpp` owns the thread loop `network::run` (matching, beats, lost-room check) and all member-to-member handlers.
 - `remote_data.cpp` is used only by a room server for a remote room. `watch.cpp` is used only by the home.
 - `sync.cpp` has no knowledge of the rest. `rooms.cpp` drives it.
@@ -94,6 +94,7 @@ Sync (inside the room lock):
 
 ```
 sync.spawn / sync.move -> object.waiting
+Sync::spawn: the template says the shape and the speed of the prefab; near another place of the player the way counts like a move
 Sync::step: check each move -> accept, or blame + epoch++ + correction (owner_events, reports)
             world physics, give / take_back of server objects
 Sync::view per player -> spawned, despawned, snapshot packets;  Sync::sent clears changed flags
@@ -112,7 +113,7 @@ Sync::view per player -> spawned, despawned, snapshot packets;  Sync::sent clear
 | Compiled Luau code (`plugins::compiled`, one cache with plugins and loops), time on the threads of each game (`Host::held_`) | memory | yes |
 | World file | fetched by hash from the home in 8 MiB pieces; stored by the `worlds` code (unclear: exact place is outside this module) | no |
 
-Tables are made by migrations in `backend/migrations`: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`. The others with "room" in the name mostly insert documentation pages. Never edit an old migration: write the next number.
+Tables are made by migrations in `backend/migrations`: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`, `171_sync_objects.sql`. The others with "room" in the name mostly insert documentation pages. Never edit an old migration: write the next number.
 
 ## 4. Threads and locks
 
@@ -129,9 +130,9 @@ Locks (outer to inner):
 - `Room::mutex` then `Room::inbox_mutex` (never the reverse). Sending to channels happens after the room lock is released.
 - `remote_data`: `games_mutex`, then `Game::mutex`; `Game::trip` (one trip at a time) is taken before `Game::mutex` and the network call never runs under `Game::mutex`.
 - `take_place` has 64 mutexes, one per game by hash, held for one count in the database, and `placed_mutex` for the places given in the last 90 s. No lock in the database: a plugin that opens a room holds up no other open of the game.
-- `matching` has one mutex; it is held during a database query in `run` but not during `rooms::open`.
+- `matching` has one mutex; it is held neither during a database query nor during `rooms::open`, which runs on a pool of 16 threads, 2 for one game and one for each of its regions.
 - `watch` has one global mutex; `tell` loops all members under it, the network calls happen after release.
-- `Host` has `mutex_`, `log_mutex_` (logs and cheats of the panel), `ends_mutex` (ended remote rooms), `drops_mutex` (sessions to remove). (unclear: the order between `Host::mutex_` and `Room::mutex`; the code takes them in separate blocks.)
+- `Host` has `mutex_` (the clock of the rooms), `rooms_mutex_` (shared, to look a room up), `tickets_mutex_`, `log_mutex_` (logs and cheats of the panel), `ends_mutex` (ended remote rooms), `drops_mutex` (sessions to remove). (unclear: the order between `Host::mutex_` and `Room::mutex`; the code takes them in separate blocks.)
 - `Sync` has no lock. It is touched only under the room lock by the room's job.
 - A room has `busy`: only one job at a time runs it, so the job-only members (`machine`, `world`, `history`, `replica`) need no lock.
 - curl handles are thread-local.
@@ -156,7 +157,7 @@ Locks (outer to inner):
 - **A home trusts a room server only so far.** Beat numbers are clamped by time since the last beat (plus 10 s) times a limit, logs are capped at 1000 lines of 2000 characters, cheat text must be a JSON object. `home_beat` updates only rooms that are open and on that member. `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`.
 - **Panel routes** answer 404 `game_not_found` for games the user does not own, never 403. Emails in cheat reports are shown only to a person (no `Authorization` header).
 - **Client routes** need a valid game key and a signed-in player (`session_player`). Rooms with TLS requirements answer 403 `tls_required`.
-- **Player input is not trusted**: JSON is read with `text_field` or type checks; moves are checked by `Sync::check` (time, speed, teleport, wall, inside, float); numbers have caps (`kMaxData` 1024, `kMaxCoordinate` 100000...). A kicked player stays kicked for the life of the room.
+- **Player input is not trusted**: JSON is read with `text_field` or type checks; moves are checked by `Sync::check` (time, speed, teleport, wall, inside, float); numbers have caps (`kMaxData` 1024, `kMaxCoordinate` 100000...). The shape and the speed of a synced object come from the template (`sync_objects`), never from a client. Once it names a prefab players can't make another; of a template that names none only the speed is checked. A kicked player may join again after 3 seconds.
 - **Template code** is compiled and dry-run in a `Draft` room before it goes live (`put_live`). Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`), and `plugins::step_limits` ends a statement of the database that waits too long.
 - **Tickets** are one-use, 60 s, in memory of the server that made them.
 
@@ -169,22 +170,22 @@ Locks (outer to inner):
 | Room life | 10 s to 86400 s, default 3600 |
 | Thread time of the rooms of a game on a server | 500, 2000 or 4000 ms a second by the plan, work and waits together |
 | Remote rooms on one server | 10000, per home 5000 |
-| Events waiting in a room | 1024; inbox 2048; 256 events per tick; 20 ms of events per step |
-| Log lines | 20 per room per second, 2000 waiting |
-| Synced objects | 8 per player, 256 per room, 8 moves per object per step, snapshot 1000 bytes |
+| Messages waiting in a room | 1024 and 8 MiB, a player has its share of them; inbox 512 notes of a player and 65536 in all; 256 events per tick; 20 ms of events per step |
+| Log lines | 20 per room per second, 1000 waiting of a game and 10000 of all |
+| Synced objects | 8 per player, 256 per room, 16 made at once and then 2 a second, 64 prefabs of a template, 8 moves per object per step, snapshot 1000 bytes |
 | Remote data copies | 4096 per game, 10000 waiting writes, 512 per trip, 256,000,000 bytes held |
-| Matching | wait up to 120 s in a line; the template sets `match_size` and `match_wait` (0 to 600 s) |
+| Matching | wait up to 120 s in a line; 5000 players in a line and 10000 in a game; the template sets `match_size` and `match_wait` (0 to 600 s) |
 | Watch | 4096 waiting changes per member per game, push every 20 ms |
 | World piece | 8 MiB per call, 20 s per piece |
 | Beat | every second; lost after 30 s |
 
-Hot spots: the room lock during a step, the one matching mutex during its database query, and `Host` list scans (unclear: not measured in the code).
+Hot spots: the room lock during a step and `Host` list scans (unclear: not measured in the code).
 
 ## 8. How it is tested
 
 - `backend/tests/rooms_test.cpp` (CMake target `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `history_looks_back`. It tests the wire format, `replica` and `history` of the plugins module that rooms use, not rooms classes directly.
 - `backend/tests/e2e/rooms.py`: `test_rooms` (templates, join, tickets, matching, regions, links), `test_room_fairness`, `test_limit_races` (open rooms and templates when many requests come at once), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
-- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
+- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (remote rooms), `test_holds` (held data), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: `test_silent_player` among others.
@@ -200,7 +201,7 @@ Hot spots: the room lock during a step, the one matching mutex during its databa
 5. **New thing a player can say**: new `type` branch in `answer` (`rooms.cpp`); for a fast one also `binary_answer` and `socket_quick`.
 6. **New template setting**: migration (new number), `ANSEKAI_TEMPLATE_COLUMNS`, `template_json`, `Settings`, `read_settings`, `panel_create`, `panel_save`, the SELECT in `open`, the `spec` JSON and `start_remote`.
 7. **New client method**: handler in `routes.cpp`, branch in `client_call`, one `add_client_route` line in `add_routes`, a code in `open_status` if needed.
-8. **New cheat rule**: check in `Sync::check` with a new `kind`, weight in `Sync::step`, constant in `sync.hpp`.
+8. **New cheat rule**: check in `Sync::check` (`Sync::check_speed` for time and speed) with a new `kind`, weight in `Sync::step`, constant in `sync.hpp`.
 9. **New close reason**: a branch in the close decision of `Host::work`.
-10. **Matching rule**: edit phase 1 of `matching::run`; new retryable error goes into the `if` of phase 2.
+10. **Matching rule**: edit the third step of `matching::run`; a new error that may go away goes into `again` of `open_for`.
 11. **Always**: add a `CHANGELOG.md` line under Unreleased, never edit an old migration.

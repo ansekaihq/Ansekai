@@ -241,7 +241,7 @@ JSON as the SDK sees it. File keys: `id`, `name`, `contentType`, `size`, `etag`,
 `kReadPiece` = 256 KiB (bytes per read to the socket), `kDefaultPageSize` = 50, `kMaxPageSize` = 100, `kMaxSettingFileSize` = 5,000,000,000 (biggest `maxFileSize` the panel will save).
 
 #### `write_failure(error)` (private)
-Maps a Kura write error to a response: `TooLarge` gives 413 `file_too_large`; else if `disk_full()` 507 `disk_full`; else 500 `storage_failed`.
+Maps a Kura write error to a response: `TooLarge` gives 413 `file_too_large`; else `NoSpace` of Kura, or `disk_full()`, gives 507 `disk_full`; else 500 `storage_failed`.
 
 #### `named(response, access)` (private)
 Adds header `X-Ansekai-Files` (where this game wants file bytes to go, from `file_road(access)`) and runs `players::name_protocol`. Every answer to a game client goes through it.

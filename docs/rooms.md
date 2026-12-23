@@ -50,7 +50,8 @@ end)
 | `ansekai.room.players()` | The players in the room now |
 | `ansekai.room.send(player, message)` | Sends a table to one player |
 | `ansekai.room.broadcast(message)` | Sends a table to every player |
-| `ansekai.room.kick(player)` | Sends a player out, it can join again |
+| `ansekai.room.kick(player)` | Sends a player out with its synced objects, it can join again after 3 seconds |
+| `ansekai.room.spectate(player, on)` | Lets a player see every synced object of a room with an interest radius, `false` takes it back. Gives whether the player is there |
 | `ansekai.room.close(result)` | Ends the room after this step, `stop` runs and the result is kept |
 
 `ctx.room` is the id of the room, `ctx.tick` and `ctx.rate` are like in a loop. A room reaches Player Data, the Realtime Database, the Cache and Storage like any other code.

@@ -11,12 +11,13 @@ rooms/page.tsx (sunucu) --getGame--> RoomList (client)
 rooms/[templateId]/page.tsx (sunucu) --> TemplateEditor (client)
                                       |-- ConnectionSettings
                                       |-- WorldSettings
+                                      |-- SyncedObjects
                                       '-- room-state.tsx kullanır
 ```
 
 - Sunucu sayfaları sadece `params` okur (bir promise) ve client bileşeni `Suspense` içinde çizer. `rooms/page.tsx` ayrıca `getGame` çağırır; oyun yoksa `/dashboard` adresine yönlendirir.
 - `room-state.tsx` saftır: tipler ve biçimlendirme fonksiyonları, React yok.
-- Çocuk bileşenler (`ConnectionSettings`, `WorldSettings`) değeri editörden alır, kayıt olunca `onSaved` ile haber verir.
+- Çocuk bileşenler (`ConnectionSettings`, `WorldSettings`, `SyncedObjects`) değeri editörden alır, kayıt olunca `onSaved` ile haber verir.
 - `modeLabels`, `connection-settings.tsx` içinden dışa aktarılır ve `room-list.tsx` kullanır.
 
 ## Ana veri akışları
@@ -34,6 +35,7 @@ Save draft: POST templates/save {source, graph, ayarlar}
 Publish   : kaydet --ok--> POST templates/publish --> GET /api/game/room-template ile yenile
 code_error -> answer.message gösterilir
 Connection / World kartı: kısmi gövdeyle POST templates/save (anında)
+Synced objects kartı: aynısı syncObjects ile, kendi Save objects düğmesinden
 ```
 
 ## Durum ve nerede durur

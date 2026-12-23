@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 170 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
+# backend-migrations — bölüm 2: 128 ile 171 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 170 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 171 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -215,6 +215,12 @@ Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` ve `ANSEKAI_SOCKET_QUIET`. `conne
 
 Docs. `plugins`: bir plugin'in 256 rpc'si ve 64 zamanlayıcısı, bir çalıştırmanın ve tek bir çağrısının ne kadar sürebileceği. `loops`: bir oyunun bütün loop'larının beklemeleri, bir saniyede kod sürelerinin on katı. `rooms`: bir oyunun bütün odalarının bir sunucuda paylaştığı zaman ve fazlasını aldıklarında tick'lerinin geç geldiği.
 
+### `171_sync_objects.sql` — senkronlanan bir prefab'ın ne olduğunu şablon söyler
+
+`room_templates.sync_objects` (JSONB, not null, `[]`): bir odanın her prefab'ı neyle denetlediği; şekil, merkez, hız, basamak ve skin. `rooms::read_prefabs` okur. Önceden nesneyi üreten istemciden gelirdi.
+
+Docs. `sync`: "What the template says" bölümü; zamanın, hızın, ilgi yarıçapının ve nesne sayısının nasıl sayıldığı kaydı olan bir şablonun her prefab için bir kayda ihtiyaç duyduğu ve hiç kaydı olmayanın yalnızca hızı denetlediği. `ansekai.room.kick` geçen her sayfa: atılan bir oyuncunun birkaç saniye beklediği ve `ansekai.room.spectate`. `rooms`, `web-sdk`, `native-sdk`, `unity-sdk`, `godot-sdk`: şeklin ve hızın artık nerede ayarlandığı. `errors`: `kicked`, `line_full`, `too_many_spawns`, `too_soon`, `unknown_prefab`.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -239,7 +245,7 @@ Docs. `plugins`: bir plugin'in 256 rpc'si ve 64 zamanlayıcısı, bir çalışt�
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `171_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `172_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).

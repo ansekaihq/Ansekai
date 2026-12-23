@@ -13,9 +13,10 @@ import { ScriptArea } from "../../script-area";
 import styles from "../../game.module.css";
 import { duration, type RoomPlan, type RoomTemplate } from "../room-state";
 import { ConnectionSettings, modeLabels } from "./connection-settings";
+import { SyncedObjects, type SyncObject } from "./synced-objects";
 import { WorldSettings, type TemplateWorld } from "./world-settings";
 
-type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[]; world: TemplateWorld; kickSuspicion: number | null; interestRadius: number | null };
+type Template = RoomTemplate & { source: string; graph: unknown; versions: { version: number; createdAt: string }[]; world: TemplateWorld; kickSuspicion: number | null; interestRadius: number | null; syncObjects: SyncObject[] };
 
 // What the side panel edits, it is saved with the code
 type Settings = { tickRate: number; maxPlayers: number; lifetimeMinutes: number; emptyClose: number | null; matchSize: number; matchWait: number; playersOpen: boolean };
@@ -357,6 +358,13 @@ export function TemplateEditor({ gameId, templateId }: { gameId: string; templat
           kickSuspicion={item.kickSuspicion}
           interestRadius={item.interestRadius}
           onSaved={(world, kickSuspicion, interestRadius) => setItem((current) => (current ? { ...current, world, kickSuspicion, interestRadius } : current))}
+        />
+
+        <SyncedObjects
+          gameId={gameId}
+          templateId={templateId}
+          objects={item.syncObjects}
+          onSaved={(syncObjects) => setItem((current) => (current ? { ...current, syncObjects } : current))}
         />
 
         <section className={styles.sideCard}>

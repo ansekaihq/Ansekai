@@ -66,7 +66,7 @@ namespace
             return error_response(413, "file_too_large");
         }
 
-        if (ansekai::storage::disk_full())
+        if (error == kura::Error::NoSpace || ansekai::storage::disk_full())
         {
             return error_response(507, "disk_full");
         }

@@ -7,7 +7,7 @@ Bu bölüm, `Ansekai/backend/src/rooms/` içindeki üç dosyayı kapsar. Birlikt
 Önce birkaç kelime. **Ansekai** oyun backend'idir (projenin tamamı). **Game** (oyun), onun üzerinde çalışan tek bir müşteri oyunudur. **Room** (oda), bir oyunun canlı bir oturumudur (örneğin 8 oyunculu bir maç). **Template** (şablon), bir odanın tarifidir: bir Luau betiği (Luau, projenin kullandığı küçük betik dilidir; **Kumi** ise bu tür betikleri görsel olarak yapma yoludur, "graph" olarak kaydedilir) ile tick hızı ve en fazla oyuncu gibi sayılar. **Tick**, bir odanın döngüsünün tek adımıdır; **tick rate** (tick hızı) saniyedeki adım sayısıdır. **Plugin** (eklenti), sunucuda çalışan müşteri Luau kodudur. **main**, veritabanını tutan merkez sunucudur; **node**, başka bir bölgedeki ek sunucudur; bir oyunun **home**'u (ana sunucusu) o oyunun verisini tutan sunucudur. **World** (dünya), Unity/Godot'tan dışa aktarılmış bir seviyedir (duvarlar, kapılar, toplar) ve sunucu bunun üzerinde fizik çalıştırabilir. **Sync** (eşitleme), nesnelerin her istemcide aynı görünmesini sağlayan özelliktir. **Tsunagi**, HTTP sunucusunun altındaki io_uring ağ motorudur.
 
 1. `routes.cpp` rooms'un HTTP tarafını tutar. İki rota grubu vardır: **panel** rotaları (bir oyun sahibi için web sitesindeki yönetim sekmesi: odaları listele, şablon oluştur/kaydet/yayınla/geri al/sil, oda aç ve kapat, bölge seç, hile raporlarını gör) ve **client** (istemci) rotaları (oyun SDK'sının çağırdığı şeyler: bir odaya katıl, hangi odada olduğumu sor, eşleştirme sırasına gir, iptal et, oluştur, listele, bölgeleri listele). Girdiyi doğrular, veritabanını okur ve yazar, gerçek işi yapan `rooms.cpp` (`open`, `join`, `close`, `describe`) ve `matching.cpp` içindeki fonksiyonları çağırır.
-2. `sync.cpp`, `Sync` sınıfıdır: tek bir odanın nesne eşitleme motoru. Oyuncular nesne üretir (bir karakter, bir top) ve hareketlerini gönderir. Sunucu bu hareketlere güvenmez. Her hareketi hız, ışınlanma, duvardan geçme, duvarın içinde durma ve havada süzülme açısından denetler; bir kural bozulursa düzeltme (correction) gönderir. Ayrıca dünyanın "sunucu nesnelerini" (bir top, bir kapı) kendilerine dokunan oyuncuya verir ve geri alır. Her oyuncunun aldığı snapshot paketlerini oluşturur.
+2. `sync.cpp`, `Sync` sınıfıdır: tek bir odanın nesne eşitleme motoru. Oyuncular nesne üretir (bir karakter, bir top) ve hareketlerini gönderir. Sunucu bu hareketlere güvenmez; her prefab'ın ne kadar büyük ve hızlı olduğunu istemci değil odanın şablonu söyler. Her hareketi hız, ışınlanma, duvardan geçme, duvarın içinde durma ve havada süzülme açısından denetler; bir kural bozulursa düzeltme (correction) gönderir. Ayrıca dünyanın "sunucu nesnelerini" (bir top, bir kapı) kendilerine dokunan oyuncuya verir ve geri alır. Her oyuncunun aldığı snapshot paketlerini oluşturur.
 3. `watch.cpp` küçük bir itme (push) servisidir. Bir oyunun verisinin kopyalarını tutan sunucular (Realtime Database yolları, Player Data, Cache anahtarları) "bu konunun bir kopyasını tutuyorum" der. Home bu veriyi değiştirdiğinde `watch` değişiklikleri toplar ve bu sunuculara her 20 ms'de bir gönderir; sunucuların sürekli sormasına gerek kalmaz.
 
 ## Baştan sona nasıl çalışır
@@ -65,6 +65,7 @@ Hata yanıtları `error_response(status, code)` kullanır: code, panelin ve SDK'
 - `kMaxTemplatesInGame` = 50: oyun başına şablon sayısı.
 - `kKeptVersions` = 30: yayınlanmış kaç sürümün saklandığı (daha eskileri yayın sırasında silinir).
 - `kRecentRooms` = 20: panel listesinin gösterdiği kapanmış oda sayısı.
+- `kMaxSyncObjects` = 64 KiB: bir şablonun eşitlenen prefab'ları hakkında söylediklerinin metni.
 
 #### `class Draft` (`ansekai::plugins::RoomLink` sınıfından türer)
 
@@ -142,7 +143,7 @@ Oyunun hile raporlarını döndürür. "cheat" türündeki her log satırı bir 
 
 #### `panel_detail(request)` — GET `/api/game/room-template`
 
-Sorgu `id` (oyun) ve `templateId`. Oyun veya şablon bulunamazsa 404 `template_not_found`. Tek bir şablonu döndürür: `source`, Kumi `graph` (`kumi::graph_json` ile), `savedIsLive` (kayıtlı kaynak, canlı sürümün kaynağına eşitse true; CLI gibi araçların yalnızca değişeni yayınlamasını sağlar), `versions` listesi (version, createdAt, kumi = graph'ı var mı), bağlı `world` (id, name, version, liveVersion veya null), `kickSuspicion`, `interestRadius`, ayrıca `tickRates` ve `plan`. Dünyanın `liveVersion` değeri, canlı şablon sürümünün açıldığı dünya sürümüdür; daha yeni bir dünya sürümü odalara ancak sonraki yayınla ulaşır.
+Sorgu `id` (oyun) ve `templateId`. Oyun veya şablon bulunamazsa 404 `template_not_found`. Tek bir şablonu döndürür: `source`, Kumi `graph` (`kumi::graph_json` ile), `savedIsLive` (kayıtlı kaynak, canlı sürümün kaynağına eşitse true; CLI gibi araçların yalnızca değişeni yayınlamasını sağlar), `versions` listesi (version, createdAt, kumi = graph'ı var mı), bağlı `world` (id, name, version, liveVersion veya null), `kickSuspicion`, `interestRadius`, `syncObjects`, ayrıca `tickRates` ve `plan`. Dünyanın `liveVersion` değeri, canlı şablon sürümünün açıldığı dünya sürümüdür; daha yeni bir dünya sürümü odalara ancak sonraki yayınla ulaşır.
 
 #### `struct PanelCall`
 
@@ -158,10 +159,11 @@ Bir şablon oluşturur. Denetimler: ad uzunluğu en fazla 64 ve `data::valid_key
 
 #### `panel_save(request)` — POST `/api/game/rooms/templates/save`
 
-Kodu ve sayıları birlikte kaydeder. Saklanan ayarları yükler, tick hızını plana göre sınırlar (düşen bir plan kodun kaydedilmesini engellemez, yalnızca daha yüksek hız istenmesi reddedilir), `read_settings` uygular, verilmişse yeni `source`'u yoksa eskisini kullanır, boyutu ve graph'ı denetler. Sonra üç isteğe bağlı alan gelir, her biri ana UPDATE'ten önce kendi UPDATE'ini yapar:
+Kodu ve sayıları birlikte kaydeder. Saklanan ayarları yükler, tick hızını plana göre sınırlar (düşen bir plan kodun kaydedilmesini engellemez, yalnızca daha yüksek hız istenmesi reddedilir), `read_settings` uygular, verilmişse yeni `source`'u yoksa eskisini kullanır, boyutu ve graph'ı denetler. Sonra dört isteğe bağlı alan gelir, her biri ana UPDATE'ten önce kendi UPDATE'ini yapar:
 
 - `kickSuspicion`: null veya 0 ile 1 arasında kesin bir sayı (yoksa `invalid_kick_suspicion`). Şüphesi bunu geçen bir oyuncu oda tarafından atılır; null kimseyi atmaz.
 - `interestRadius`: null veya 1 ile 10000 metre arası (yoksa `invalid_interest_radius`). Null her nesneyi herkese gönderir.
+- `syncObjects`: `rooms::read_prefabs`'in listesi, eşitlenen her prefab'ın şekli ve hızı. Yalnızca bir odanın okuduğu alanlar saklanır, metin en fazla `kMaxSyncObjects` olabilir (yoksa `invalid_sync_objects`). Bir sürümde değil şablondadır: yeni odalar onu yayın olmadan alır.
 - `worldId`: null dünyayı kaldırır; bir metin, aynı oyunun bir dünyasının UUID'si olmalıdır (404 `world_not_found`).
 
 Sonra tüm sütunların tek bir UPDATE'i yapılır; graph yalnızca istekte varsa değiştirilir (`graph.present`). `updated_at` ayarlanır. Önemli: bu güncellemeler tek bir transaction içine sarılmamıştır, bu yüzden `kickSuspicion` yazıldıktan sonra bir hata olursa o kısım kayıtlı kalır. Zaten açık olan odalar başladıkları şeyi korur (kod bellekte). Kaydetmek yayınlamaz; yayın ayrıdır.
@@ -190,7 +192,7 @@ Gövdedeki `version` bir tam sayı olmalıdır (400 `invalid_version`). O sürü
 
 #### `open_status(code)`
 
-`rooms::open` veya matching'in bir hata kodunu HTTP durumuna eşler: `template_not_found` ve `player_not_found` 404; `too_many_rooms`, `region_not_allowed`, `players_cant_open` 403; `template_not_published` 409; `region_unavailable`, `region_updating` 503; geri kalan her şey 400.
+`rooms::open` veya matching'in bir hata kodunu HTTP durumuna eşler: `template_not_found` ve `player_not_found` 404; `too_many_rooms`, `region_not_allowed`, `players_cant_open` 403; `template_not_published` 409; `line_full` 429; `region_unavailable`, `region_updating` 503; geri kalan her şey 400.
 
 #### `panel_open(request)` — POST `/api/game/rooms/open`
 
@@ -250,7 +252,7 @@ Dağıtıcı (dispatcher). Önce oturumu çözer: `players::session_player`; `Mi
 
 ### `Ansekai/backend/src/rooms/sync.cpp` — hile korumalı nesne eşitleme motoru (`class Sync`)
 
-Başlık dosyası `include/ansekai/rooms/sync.hpp`'dir. Bir `Sync` bir odaya aittir. Ona yalnızca odayı tutan iş (job), odanın kilidi altında dokunur; bu yüzden sınıfın kendi kilitleri yoktur. Çağıranların hepsi `rooms.cpp` içindedir: istemci mesajlarından `spawn`, `despawn`, `move`, `forget`, `everything`; oda döngüsünden ve odanın Luau API'sinden `step`, `view`, `sent`, `sees`, `holder`, `reclaim`, `listing`, `idle`, `add_world`, `set_interest` (`Sync::suspicion`'ın kodda çağıranı yoktur; rooms.cpp içindeki atma kuralı her `Report`'un `suspicion` alanını kullanır).
+Başlık dosyası `include/ansekai/rooms/sync.hpp`'dir. Bir `Sync` bir odaya aittir. Ona yalnızca odayı tutan iş (job), odanın kilidi altında dokunur; bu yüzden sınıfın kendi kilitleri yoktur. Çağıranların hepsi `rooms.cpp` içindedir: istemci mesajlarından `spawn`, `despawn`, `move`, `forget`, `everything`; oda döngüsünden ve odanın Luau API'sinden `step`, `view`, `sent`, `sees`, `holder`, `reclaim`, `listing`, `idle`, `add_world`, `set_interest`, `set_prefabs`, `take_unknown`, `spectate` (`Sync::suspicion`'ın kodda çağıranı yoktur; rooms.cpp içindeki atma kuralı her `Report`'un `suspicion` alanını kullanır).
 
 İki tür nesne vardır. **Oyuncu nesnesi** bir oyuncu tarafından üretilir, ona aittir, onun tarafından hareket ettirilir (`authority = "player"`). **Sunucu nesnesi** (`server = true`) dünyadan gelir (bir top, bir kapı); sunucu onu fizikle hareket ettirir, ancak bir oyuncu onu "tutuyorsa" (holding) yani ona dokunmuş ve şimdi hareketlerini gönderiyorsa, hareketleri herhangi bir oyuncununki gibi denetlenir.
 
@@ -260,24 +262,26 @@ Kabul edilen her durumun bir **epoch**'u ve bir **seq**'i vardır. Bir hareket b
 
 cpp içinde:
 
-- `kTimeSlack` 0.25 s: bir hareketin bir öncekinden ne kadar geç gelebileceği (ağ titreşimi, jitter).
 - `kCorrectAgain` 0.5 s: reddedilen yerden hâlâ hareket eden bir istemciye bir düzeltmenin yeniden gönderilmesi için en az bekleme.
 - `kFarewellSeconds` 5: son nesne gittikten sonra tam snapshot'lar bu kadar süre devam eder (despawn kaybolmuş olabilir).
-- `kDistanceSlack` 0.25 m: bir hareketin hız sınırının ötesine geçebileceği ek mesafe.
+- `kDistanceSlack` 0.25 m: bir nesnenin hızının ne kadar ötesinde olabileceği; sonraki hareketler bunu geri öder.
 - `kSpeedSlack` 1.1: hızın yüzde 10 fazlası.
 - `kTeleport` 3.0: sınırını bu kadar kat (artı 1 m) aşan bir hareket "speed" değil "teleport" (ışınlanma) sayılır.
 - `kFadeSeconds` 30: şüphe bu zaman sabitiyle sönümlenir.
-- `kMaxPrefab` 128: en uzun prefab adı. `kMaxData` 1024: bir nesnenin en büyük `data` JSON metni. `kMaxSize` 20: en büyük şekil boyutu/yarıçapı. `kMaxCoordinate` 100000: en büyük koordinat.
+- `kMaxPrefab` 128: en uzun prefab adı. `kMaxData` 1024: bir nesnenin en büyük `data` JSON metni. `kMaxSize` 20: en büyük şekil boyutu/yarıçapı. `kMaxCoordinate` 100000: en büyük koordinat. `kMaxSpeed` 1000: bir prefab'ın en büyük `maxSpeed` değeri.
+- `kMaxMakers` 2000: son yeri saklanan oyuncular. `kMaxUnknown` 64: geliştiricinin duyduğu kuralsız prefab'lar, adları istemcilerden gelir.
 
-Başlıkta (`ansekai::rooms`): `kMaxObjectsOfPlayer` 8, `kMaxObjects` 256, `kMovesInStep` 8 (adım başına bir nesneden alınan hareketler; fazlası bekler), `kMaxSnapshotSize` 1000 bayt (bir WebTransport datagram'ına sığar), `kTouchMargin` 0.1 m, `kHoldSeconds` 1.0, `kTakeAfter` 0.25, `kTakeBelow` 2 m/s, `kHeldSpeed` 30 m/s, `kSettled` 0.2, `kWallRtt` 0.3, `kAirMost` 2.0, `kHoldRest` 1.0, `kGravity` 9.81, `kFloatSlack` 0.3, `kKickUp` 10, `kPullNear` 0.5, `kPullMost` 1.0, `kPullFade` 0.5. Anlamları aşağıdaki tabloda.
+Başlıkta (`ansekai::rooms`): `kMaxObjectsOfPlayer` 8, `kMaxObjects` 256, `kMovesInStep` 8 (adım başına bir nesneden alınan hareketler; fazlası bekler), `kMaxPrefabs` 64 (bir şablonun), `kSpawnsAtOnce` 16 ve `kSpawnsInSecond` 2, `kRelocateAfter` 5 s, `kNearOwn` 5 m, `kMaxSources` 4, `kTimeAhead` 0.25 s, `kTimeSaved` 2 s, `kMaxSnapshotSize` 1000 bayt (bir WebTransport datagram'ına sığar), `kTouchMargin` 0.1 m, `kHoldSeconds` 1.0, `kTakeAfter` 0.25, `kTakeBelow` 2 m/s, `kHeldSpeed` 30 m/s, `kSettled` 0.2, `kWallRtt` 0.3, `kAirMost` 2.0, `kHoldRest` 1.0, `kGravity` 9.81, `kFloatSlack` 0.3, `kKickUp` 10, `kPullNear` 0.5, `kPullMost` 1.0, `kPullFade` 0.5. Anlamları aşağıdaki tabloda.
 
-#### Başlık türleri: `Move`, `Report`, `SyncOutput`, `View`, `Sync::Object`, `Sync::Suspicion`
+#### Başlık türleri: `Move`, `Report`, `Prefab`, `SyncOutput`, `View`, `Sync::Object`, `Sync::Maker`, `Sync::Suspicion`
 
 - `Move`: ikili 0x85 paketinden bir hareket: nesne id'si, epoch, seq, istemci `time`, konum (3 float), dönüş (quaternion, 4 float), hız ve `came` (sunucunun ne zaman aldığı).
 - `Report`: bozulmuş bir kural: player, object, `kind` (speed, teleport, wall, inside, float), `by` (sınırın kaç metre ötesi), `suspicion` (bu rapordan sonra 0 ile 1 arası).
+- `Prefab`: odanın bir nesneyi neyle denetlediği: `shape`, `center`, `max_speed`, `step`, `skin`. Prefab'ın adıyla şablondan gelir; eksik alanlar 0.4'e 1 m'lik, 10 m/s giden bir kapsülünkilerdir. Bazı prefab'ları anan bir şablon hepsini anmış olur, oyuncular başkasını yapamaz. Hiçbirini anmayan bir şablonun yalnızca bu hızı denetlenir (`Object::ruled` false'tur): nesnelerinin ne kadar büyük olduğunu ya da yerlerinin neresinde durduğunu kimse söylememiştir, bu yüzden yoldaki bir duvar hiçbir şey kanıtlamaz.
 - `SyncOutput`: bir adımın gönderilmek üzere bıraktığı şeyler: `owner_events` (tek bir oyuncuya düzeltmeler), `spawned` ve `despawned` (herkese), `authority` (sunucu nesnelerini şu anda kimin tuttuğu), `reports`.
 - `View`: bir oyuncunun aldığı şey: `spawned`, `despawned`, `packets` (snapshot baytları).
-- `Object`: nesne başına tüm durum (owner, key, dünyadaki index, bayraklar, şekil, konum, dönüş, hız, kabul edilen time/seq/epoch, son düzeltme, `waiting` kuyruğu ve tutma için muhasebe: `touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_*`, `pull`, `pull_from`, `moved_at`, `changed`).
+- `Object`: nesne başına tüm durum (owner, key, dünyadaki index, bayraklar, `rules` (bir `Prefab`) ve `ruled` (şablon onu anıyor), `made_at` (yapıldığı ya da bir oyuncunun onu tuttuğu an), `from` (gelmiş olabileceği `Source`'lar; her biri bir yer, `place`, ve o zaman nesnenin zamanının ne olacağı, `passed`; sonraki adım yolları denetleyene kadar), konum, dönüş, hız, kabul edilen seq/epoch, hareketlerinin saati `time` ve `came` ile kalan saniyeleri `claimed` ve `passed`, son düzeltme, `waiting` kuyruğu ve tutma için muhasebe: `touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_*`, `pull`, `pull_from`, `step_from` ve `went` (gerçekte ne kadar hızlı gittiği), `moved_at`, `changed`).
+- `Maker`: bir oyuncunun son zamanlarda nasıl nesne ürettiği: kalan `spawns`, kalan `relocations`, sonuncusunun zamanı `at` ve giden son nesnenin yeri `last`, zamanı `gone_at` ve kalan zamanı `passed`.
 - `Suspicion`: `score` ve son güncellemenin zamanı `at`.
 
 #### `plus(first, second)` (özel yardımcı)
@@ -300,29 +304,59 @@ Tam olarak `Count` float'lık bir dizi okur; her biri sonlu ve mutlak değeri en
 
 Sunucunun bir hareketi sınamak için kullandığı şekli oluşturur. **Skin** (kabuk payı) kadar küçültülür (böylece bir duvara sadece değmek çarpma sayılmaz) ve **step** (basamak) kadar yukarı kaldırılır (böylece merdivenler çarpma sayılmaz). Bir kapsül için: lift, step ile kapsül yüksekliğinden küçük olanın yarısıdır; yarıçap eksi skin (en az 0.01); yarım yükseklik eksi lift. Bir kutu için: lift, step ile kutunun yarım yüksekliğinden (y) küçük olanın yarısıdır; x ve z yarım boyutları skin kaybeder, y lift ve skin kaybeder (her biri en az 0.01). Bir küre için: yarıçap eksi skin. Lift'i `lift` çıkış parametresine yazar ve değiştirilmiş kopyayı döndürür.
 
+#### `slower(velocity, most)` (özel yardımcı)
+
+Aynı yönde, `most`'tan uzun olmayan bir hız. Bir istemci hareketiyle her hızı söyleyebilir, bu yüzden saklanan hız nesnenin sınırına kesilir.
+
 #### `vector_json(value)` (özel yardımcı)
 
 3 float'ı bir JSON dizisine çevirir.
 
-#### `Sync::spawn(player, data)`
+#### `read_prefabs(list)` (herkese açık)
+
+Bir şablonun prefab'ları hakkında söylediklerini okur: `[{"prefab", "shape": {"kind", "radius", "height", "size"}, "center", "maxSpeed", "step", "skin"}]`. Addan `Prefab`'a bir harita verir; bir kayıt olamayacaksa hiçbir şey: liste değilse, `kMaxPrefabs`'tan fazlaysa, ad yoksa, boşsa, 128'den uzunsa ya da iki kez varsa, tür bilinmiyorsa, `radius` ya da `size`'ın bir kenarı 0.01'in altındaysa, bir değer aralığının dışındaysa (`radius`, `height`, `size` ve `center` 20, `maxSpeed` 0.1 ile 1000, `step` 2, `skin` 0.5). Eksik alanlar `Prefab`'ın varsayılanlarını alır. Denetlemek için `panel_save`, oda için `rooms::open` ve `start_remote` çağırır.
+
+#### `Sync::set_prefabs(prefabs)`
+
+Şablonun kurallarını saklar, oda açılırken bir kez.
+
+#### `Sync::take_unknown()`
+
+Son çağrıdan beri oyuncuların ürettiği ve kaydı olmayan prefab'ların adları, her biri odanın ömründe bir kez (en fazla `kMaxUnknown`). `Host::tell_unknown` bunları loga yazar.
+
+#### `Sync::names_prefabs()` (const)
+
+Şablonun herhangi bir prefab'ı anıp anmadığı. Anıyorsa oyuncular başkasını yapamaz.
+
+#### `Sync::time_left(object, now)` (özel, statik)
+
+Bir nesnenin şu an sahip olduğu hareket saniyeleri, en fazla `kTimeSaved`. Son hareketinden ya da yapılmasından beri geçen süre `passed`'e eklenir ve saat ilerler, böylece bir kez sayılır.
+
+#### `Sync::remember_place(object, now)` (özel)
+
+Şimdi giden bir nesnenin nerede olduğunu ve ne kadar zamanı kaldığını sahibinin `Maker`'ına yazar. Kendi yolu henüz denetlenmemiş biri (`from` boş değil) hiçbir şeyi değiştirmez, ondan önceki yer sonuncu olarak kalır. `kMaxMakers` oyuncu saklanıyorsa bir dakikadır bir şey yapmayanlar önce gider.
+
+#### `Sync::spawn(player, data, now)`
 
 Bir oyuncu nesne üretir. Yeni nesne id'sini veya bir hata metnini döndürür.
 
 - `data` bir nesne olmalıdır (`invalid_object`). `authority` yalnızca "player" olabilir (yoksa `invalid_authority`; sunucu tarafından hareket ettirilen oyuncu nesneleri burada uygulanmamıştır).
 - Oyuncu başına en fazla 8 nesne (`too_many_objects`) ve oda başına 256 (`room_full_of_objects`).
-- `shape` nesnesini okur: `kind` capsule (varsayılan), sphere veya box; `radius` (0.01 ile 20, varsayılan 0.4), `height` (0 ile 20, varsayılan 1), `size` (varsayılan 1,1,1; her biri en az 0.01), `center`. Sonra `maxSpeed` (0 ile 1000, 0 hız denetimi yok demektir), `step` (0 ile 2, varsayılan 0.3), `skin` (0 ile 0.5, varsayılan 0.08), `position` ve `rotation` (her birinin mutlak değeri en fazla 2; varsayılan birim). Herhangi bir kötü değer `invalid_object` verir.
-- `prefab` en fazla 128 karakterlik metin, `data` saklanabilir (storable) JSON olmalı ve dökümü en fazla 1024 bayt olmalıdır.
-- `Object`'i doldurur, yarım yüksekliği ve yarım boyutları saklar (kullanıcı tam boyutu verir). Tarifini `spawned_` içine ekler (sonraki adımda herkese gönderilir) ve id'yi döndürür (`next_++`).
+- `position` ve `rotation` (her değer en fazla 2; varsayılan birim), `prefab` (en fazla 128 karakterlik metin) ve `data` (en fazla 1024 baytlık saklanabilir JSON) okunur. Herhangi bir kötü değer `invalid_object` verir.
+- Kurallar (`Prefab`) prefab'ın adıyla şablondan gelir. İstemcinin gönderdiği şekil ya da hız hiçbir şey ifade etmez. Kaydı olmayan bir ad `take_unknown` için yazılır. Şablon başkalarını anıyorsa `unknown_prefab` olur, hiçbirini anmayan bir şablonda yalnızca hızı denetlenir.
+- Aynı anda `kSpawnsAtOnce` nesne, sonra saniyede `kSpawnsInSecond`; üstünde `too_many_spawns`.
+- Yer: oyuncunun `kNearOwn` içindeki bir nesnesinden ya da sonuncusunun gittiği yerden gelen yol bir hareket gibi sayılır. `from`, kalan zamanlarıyla (`time_left`) gelmiş olabileceği yerleri toplar; en fazla `kMaxSources` tane, en yakın nesne önde, son yer sonda; kendi yolu henüz denetlenmemiş bir nesne bunlardan değildir. Bedeli yeni nesne taşır: ilkinin zamanından kalanla başlar, en fazla `kTimeAhead`, yanındaki nesne kendininkini korur. Böylece koşan biri istediği gibi atar, bir nesneden diğerine sıçrama ise öder, sonraki yeni nesneden başlar. Böyle bir yer yoksa `relocations`'tan bir tane alır; ilk başta 8, sonra `kRelocateAfter` içinde bir tane; yoksa `too_soon`.
+- `made_at`'i yazar, id'yi `spawned_` içine ekler (sonraki adımda söylenir) ve döndürür (`next_++`).
 
 rooms.cpp içindeki `sync.spawn` mesajı tarafından çağrılır.
 
-#### `Sync::despawn(player, object)`
+#### `Sync::despawn(player, object, now)`
 
-Oyuncunun sahip olduğu bir nesneyi kaldırır. Yoksa, başkasına aitse veya bir sunucu nesnesiyse false döner. Aksi halde onu siler ve id'sini `despawned_` içine kuyruğa alır.
+Oyuncunun sahip olduğu bir nesneyi kaldırır. Yoksa, başkasına aitse veya bir sunucu nesnesiyse false döner. Aksi halde yerini hatırlar, onu siler ve id'sini `despawned_` içine kuyruğa alır. Son adımdan beri üretilmiş olan yalnızca `spawned_`'dan çıkarılır: onu kimse duymamıştır.
 
-#### `Sync::forget(player)`
+#### `Sync::forget(player, now)`
 
-Oyuncu ayrıldı. Onun `seen_` kümesini siler. Sahip olduğu her nesne için: tuttuğu bir sunucu nesnesi `released_` içine gider (sonraki adım onu sunucuya geri verir); normal bir nesne silinir ve `despawned_` içine kuyruğa alınır.
+Oyuncu ayrıldı ya da atıldı. Onun `seen_` kümesini siler ve onu izleyicilerden çıkarır. Sahip olduğu her nesne için: tuttuğu bir sunucu nesnesi `released_` içine gider (sonraki adım onu sunucuya geri verir); normal bir nesne silinir, yeri hatırlanır ve henüz kimsenin duymadığı biri değilse id'si `despawned_` içine kuyruğa alınır.
 
 #### `Sync::move(player, move)`
 
@@ -332,13 +366,28 @@ Bir hareketi kuyruğa alır. Nesne yoksa veya sahibi bu oyuncu değilse yok say�
 
 Tek bir hareketi yargılar. Bir `Report` veya hiçbir şey döndürür (hareket sorunsuz).
 
-1. Zaman: istemcinin iddia ettiği zaman (`move.time - object.time`) ile sunucunun geçtiğini gördüğü zaman (`came` farkı artı `kTimeSlack` artı gidiş-dönüş süresinin yarısı; gidiş-dönüş süresi önce 0.5 s ile sınırlanır). Küçük olanı kullanılır, böylece bir istemci sahip olduğundan fazla zaman iddia edemez.
-2. Hız: sınır, tutulan bir sunucu nesnesi için `kHeldSpeed`, aksi halde nesnenin `max_speed`'idir (0 sınır yok demektir). İzin verilen mesafe `speed * seconds * 1.1 + 0.25`'tir. Aşarsa, `allowed * 3 + 1` değerini de geçiyorsa "teleport", aksi halde "speed" verir; `by` = fazlalık.
-3. Dünya yoksa hareket kabul edilir.
-4. Aksi halde `walls` listesini alır (bu oyuncunun gidiş-dönüş süresi kadar yeterince uzun süre duran kapılar). Tutulan bir **sunucu nesnesi** için: kendi şeklinin eski konumdan yeni konuma bir cast'i (şekil taraması); yolun kesin olarak içinde bir çarpma "wall" sayılır. Sonra yeni konumda küçük bir yukarı doğru cast; skin'den daha derin bir şekilde zaten içindeyse "inside". Sonra **float** (süzülme) denetimi: son dokunuştan beri kinematik olmayan bir nesne, son dokunuşta yukarı atılmış ve yerçekimi etkisindeki bir top kadar yüksekte olabilir (`lift_from.y + lift_speed*t - 0.5*g*t*t + kFloatSlack`). Bundan daha yüksekteyse ve altında hiçbir şey yoksa (6 cm aşağı bir cast hiçbir şey bulmaz), "float" olur. `t` süresi, istemciye adil davranmak için gidiş-dönüş süresi ve 0.1 s kadar azaltılır.
-5. Bir **oyuncu nesnesi** için: şekil `checked_shape`'den gelir, merkez ve lift kadar kaydırılır. Eski yerden yeniye bir cast: kesirli kısmı kesin olarak 0 ile 1 arasında olan bir çarpma "wall" sayılır (0 kesri eski yerin zaten değdiği anlamına gelir, bu yüzden yalnızca son nokta sayılır). Sonra son nokta denetimi: skin'den derindeyse "inside".
+1. Zaman ve hız: `check_speed`; ondan gelen rapor cevaptır.
+2. Dünya yoksa hareket kabul edilir.
+3. Aksi halde `walls` listesini alır (bu oyuncunun gidiş-dönüş süresi kadar yeterince uzun süre duran kapılar). Tutulan bir **sunucu nesnesi** için: kendi şeklinin eski konumdan yeni konuma bir cast'i (şekil taraması); yolun kesin olarak içinde bir çarpma "wall" sayılır. Sonra yeni konumda küçük bir yukarı doğru cast; skin'den daha derin bir şekilde zaten içindeyse "inside". Sonra **float** (süzülme) denetimi: son dokunuştan beri kinematik olmayan bir nesne, son dokunuşta yukarı atılmış ve yerçekimi etkisindeki bir top kadar yüksekte olabilir (`lift_from.y + lift_speed*t - 0.5*g*t*t + kFloatSlack`). Bundan daha yüksekteyse ve altında hiçbir şey yoksa (6 cm aşağı bir cast hiçbir şey bulmaz), "float" olur. `t` süresi, istemciye adil davranmak için gidiş-dönüş süresi ve 0.1 s kadar azaltılır.
+4. Şablonun prefab'ını andığı (`ruled`) bir **oyuncu nesnesi** için: `check_way`.
 
 Uç durumlar: `lift_at` 0 ise (hiç dokunulmamış) `float` denetimi atlanır.
+
+#### `Sync::check_way(object, from, to, rotation, world, wall_rtt, now)` (const)
+
+Bir oyuncunun nesnesinin yolunda bir duvar var mı ya da yolun sonu birinin içinde mi. Şekil, prefab'ının kurallarıyla `checked_shape`'den gelir, merkez ve lift kadar kaydırılır. Bir yerden diğerine bir cast: kesirli kısmı kesin olarak 0 ile 1 arasında olan bir çarpma "wall" sayılır (0 kesri başlangıcın zaten değdiği anlamına gelir, bu yüzden yalnızca son nokta sayılır). Sonra son nokta denetimi: skin'den derindeyse "inside". Bir hareket için ve `arrive` tarafından kullanılır.
+
+#### `Sync::check_speed(object, move, went)` (const)
+
+Nesnenin bu kadar uzağa gidecek zamanı var mıydı. Yanında saniye tutan iki hesap yürür ve bir hareket ikisine de ihtiyaç duyar: `claimed`, istemcisinin geçtiğini söylediği zaman (`move.time`), ve `passed`, gerçekten geçen zaman (`move.came`). Her hareket bir öncekinden beri geçeni ekler, geri giden bir zaman hiçbir şey eklemez (bir istemci odanın saatini ilk ping'iyle öğrenir). Geçen bir hareket ikisinden de `went / speed` alır, kullanmadığı sonrakilere kalır. Bir hareket eklemeden önce `claimed` en fazla `kTimeAhead` tutar; `passed` en fazla `kTimeSaved` tutar, böylece ağın duraklamasından sonra birlikte gelen hareketler duraklamanın zamanına sahiptir. Sınır, tutulan bir sunucu nesnesi için `kHeldSpeed`, aksi halde kurallarının `max_speed`'idir, yüzde on fazlasıyla. Bir hareket olandan `kDistanceSlack` fazlasını alabilir, sonrakiler geri öder: çok sayıda küçük hareket tek bir uzun hareketten uzağa gitmez. Aşarsa, yol izin verilenin üç katından ve bir metreden fazlaysa "teleport", değilse "speed" verir; `by` aşılan metredir.
+
+#### `Sync::refuse(object, seq, now, output)` (özel)
+
+Sahip son kabul edilen yere döner ve sonrasında gönderdiklerini bırakır: epoch++, seq ayarlanır, hız sıfırlanır, kuyruk temizlenir, düzeltme JSON'u (object, epoch, seq, konum, dönüş, hız) nesnede saklanır ve `owner_events` içine itilir.
+
+#### `Sync::arrive(object, world, now, output)` (özel)
+
+Oyuncusunun başka yerlerinin yakınında yapılan yeni bir nesnenin yolları; yapıldıktan sonraki ilk adımda `check_way` ile denetlenir, dünyaya yalnızca orada dokunulur. `from` içinde yolu açık olan ilk kaynak geldiği yerdir ve orada kalan zamanla devam eder. Hepsinde duvar varsa, varsa serbest `relocations`'tan bir tane alır. Yoksa nesne ilk kaynakta durur; bir rapor, 0.35 şüphe ve bir düzeltmeyle. Dünya yoksa ya da şablon hiçbir prefab'ı anmıyorsa hiçbir şey denetlenmez.
 
 #### `Sync::blame(report, weight, now)`
 
@@ -352,23 +401,23 @@ Dünyalı bir oda açıldığında bir kez çağrılır. Her dünya nesnesi (top
 
 Kalp. Tick başına bir çağrı. `pings` her oyuncunun gidiş-dönüş süresi, `lowest` her birinin gördüğü en düşük gidiş-dönüş süresidir (kapılar için kullanılır, böylece sahte yüksek ping zaman kazandırmaz).
 
-1. `spawned_`, `despawned_` ve `reclaimed_` içeriğini çıktıya taşır (`std::exchange` onları boşaltır).
+1. `spawned_` içindeki her id için: yakınındaki bir yerden geldiyse (`from` boş değilse) `arrive`, sonra tarifi çıktıya girer. `despawned_` ve `reclaimed_` içeriğini çıktıya taşır (`std::exchange` onları boşaltır).
 2. Dünya varsa: despawn edilmiş nesnelerin gövdeleri dünyadan çıkar (`drop_player`); `released_` içindeki nesneler (tutan ayrıldı) `take_back` ile geri alınır.
 3. Son nesne az önce gittiyse `emptied_at_` hatırlanır.
-4. Bir oyuncunun hareket ettirdiği her nesne için (sahibi olmayan sunucu nesnelerini atla): bekleyen en fazla 8 hareketi al. Her biri için: epoch'u nesneninkinden eskiyse ve bir düzeltme varsa, düzeltmeyi en fazla her `max(0.5 s, 2*ping)` aralıkla yeniden gönder (bir UDP itmesi tekrarlanmaz, bu yüzden kaybolan bir düzeltme yeniden gönderilmelidir). Başka bir epoch'a sahip veya `seq`'i daha yeni olmayan hareketleri atla. İlk hareket nesnenin saatini başlatır. `check` çağır. Sorun yoksa: kabul et (konum, dönüş, hız, time, came, seq, `changed = true`) ve tutulan sunucu nesneleri için dünyaya `hold` ile bildir. Bir kural bozulduysa: ağırlık teleport için 0.5, wall için 0.35, inside veya float için 0.25, diğerleri için `0.05 + 0.15*min(by,1)`; `blame`; epoch++; seq ayarlanır; hız sıfırlanır; kuyruk temizlenir; düzeltme JSON'u oluşturulur (object, epoch, seq, son kabul edilen konum, dönüş, hız); `owner_events` ve `reports` içine itilir; bu adımda bu nesnenin hareketlerini almayı bırak.
+4. Bir oyuncunun hareket ettirdiği her nesne için (sahibi olmayan sunucu nesnelerini atla): bekleyen en fazla 8 hareketi al. Her biri için: epoch'u nesneninkinden eskiyse ve bir düzeltme varsa, düzeltmeyi en fazla her `max(0.5 s, 2*ping)` aralıkla yeniden gönder (bir UDP itmesi tekrarlanmaz, bu yüzden kaybolan bir düzeltme yeniden gönderilmelidir). Başka bir epoch'a sahip veya `seq`'i daha yeni olmayan hareketleri atla. Bir nesnenin saati `made_at`'ten işler: ilk hareketinin yolu, istemci ne derse desin o zamandan beri geçen süreye sahipti. `check` çağır. Sorun yoksa: kabul et (konum, dönüş, `slower` ile kesilmiş hız, seq, `changed = true`) ve tutulan sunucu nesneleri için dünyaya `hold` ile bildir. Bir kural bozulduysa: ağırlık teleport için 0.5, wall için 0.35, inside veya float için 0.25, diğerleri için `0.05 + 0.15*min(by,1)`; `blame`; `refuse`; `reports` içine itilir; bu adımda bu nesnenin hareketlerini almayı bırak.
 5. Dünya yoksa: şimdi dön.
 6. Her oyuncu nesnesinin gövdesini dünyaya koy (`put_player`), fiziği `seconds` kadar ilerlet, sonra sahibi olmayan her sunucu nesnesinin durumunu geri oku; konum, dönüş veya hız küçük eşiklerin ötesinde değiştiyse güncelle, `moved_at` ve `changed` ayarla.
-7. Kinematik olmayan sunucu nesneleri için tutma mantığı:
+7. Kinematik olmayan sunucu nesneleri için tutma mantığı. Önce `went`, istemcisi ne derse desin son adımdan beri gerçekte ne kadar hızlı gittiği:
    - Tutuluyorsa: altında `kAirMost` (2 s) süresinden fazla hiçbir şey yoksa, sunucu onu geri alır ve tutan `kHoldRest` süresince dinlenir (böylece bir gövdeye yapışmış top düşer). Ayrıca `pull` izlenir: nesnenin tutanın gövdesine yatay olarak ne kadar yaklaştığı; saniyede `kPullFade` kadar söner; `kPullMost` üzerinde sunucu onu geri alır (ayaklara yapışmış bir top).
    - Dokunanları bul: nesneye `kTouchMargin` içindeki oyuncu gövdeleri (dinlenen hariç).
    - Sahipsizse: ilk dokunan onu alır (`give`).
-   - Tutuluyorsa: tutan hâlâ dokunuyorsa `touched_at` ve lift verisini tazele; değilse başkası dokunuyorsa ve tutan `kTakeAfter` süredir dokunmamışsa ve nesne `kTakeBelow` değerinden yavaşsa, diğerine ver; değilse dokunmadan `kHoldSeconds` sonra sunucu onu geri alır.
+   - Tutuluyorsa: tutan hâlâ dokunuyorsa `touched_at` ve lift verisini tazele; değilse başkası dokunuyorsa ve tutan `kTakeAfter` süredir dokunmamışsa ve nesne, hızına ya da `went`'e göre `kTakeBelow` değerinden yavaşsa, diğerine ver; değilse dokunmadan `kHoldSeconds` sonra sunucu onu geri alır.
 
 `SyncOutput` döndürür.
 
 #### `Sync::give(object, player, now, output, world)`
 
-Bir oyuncu bir sunucu nesnesini tutmaya başlar. Önceki tutanı hatırlar, sahibi ayarlar, air/pull/lift verisini sıfırlar, epoch++, seq/time/came 0, düzeltmeyi ve kuyruğu temizler, `world.hold` çağırır ve bir authority mesajı iter.
+Bir oyuncu bir sunucu nesnesini tutmaya başlar. Önceki tutanı hatırlar, sahibi ayarlar, air/pull/lift verisini sıfırlar, epoch++, seq/time/came 0, `made_at` şimdi ve `kTimeAhead` kadar zaman, düzeltmeyi ve kuyruğu temizler, `world.hold` çağırır ve bir authority mesajı iter.
 
 #### `Sync::take_back(object, output, world)`
 
@@ -380,7 +429,7 @@ Odanın Luau kodu bir dünya nesnesini hareket ettirdi, bu yüzden her tutan hem
 
 #### `Sync::sees(viewer, id)` (const)
 
-Nesne varsa ve izleyici ona sahipse, onun son tutanıysa (böylece bıraktığını duyar) veya `seen_` kümesinde varsa true. Authority mesajları gönderilmeden önce kullanılır.
+Nesne varsa ve izleyici ona sahipse, onu bu adıma kadar tuttuysa (`last_holder`, böylece bıraktığını duyar; `sent` onu temizler) veya `seen_` kümesinde varsa true. Authority mesajları gönderilmeden önce kullanılır.
 
 #### `Sync::authority_json(object)` (const)
 
@@ -398,13 +447,17 @@ Bu editör anahtarına sahip sunucu nesnesinin sahibi. Sunucu onu hareket ettiri
 
 İlgi yarıçapını ayarlar; negatif 0 olur. 0, herkesin her şeyi gördüğü anlamına gelir. Bir oda açılırken (şablonun `interest_radius` değerinden) ve spec öyle dediğinde çağrılır.
 
+#### `Sync::spectate(player, on)`
+
+Bir oyuncunun, ilgi yarıçapı olan bir odanın her nesnesini görmesini sağlar ya da bunu geri alır. Odanın kodu onu `ansekai.room.spectate` üzerinden çağırır, `forget` ayrılan oyuncuyu çıkarır.
+
 #### `Sync::visible(viewer)` (const)
 
-Bir oyuncunun görmesi gereken nesne id'lerinin kümesi. Kendi nesneleri dışındaki her nesne. Bir ilgi yarıçapı ve en az bir kendi nesnesi varsa, yalnızca kendi nesnelerinden birinin yarıçapı içindeki nesneler; zaten gördüğü bir nesne yüzde 10 daha geniş erişim alır (histerezis, böylece kenardaki bir nesne yanıp sönmez). Hiç nesnesi olmayan bir oyuncu hepsini görür.
+Bir oyuncunun görmesi gereken nesne id'lerinin kümesi. Kendi nesneleri dışındaki her nesne. Bir ilgi yarıçapı varsa, yalnızca kendi nesnelerinden birinin yarıçapı içindeki nesneler, izleyen (spectator) için hepsi; zaten gördüğü bir nesne yüzde 10 daha geniş erişim alır (histerezis, böylece kenardaki bir nesne yanıp sönmez). Nesneleri giden bir oyuncu sonuncusunun yerinin çevresini görür (`Maker::last`), hiç nesnesi olmamış biri hiçbir şey görmez.
 
 #### `Sync::view(viewer, greeted, output, now, full)`
 
-Bir adımdan sonra bir oyuncunun aldığı şeyi oluşturur. `greeted` ise (az önce merhaba dedi) görünen her nesne için bir spawn alır. Aksi halde görebildiği adımın spawn'larını, ayrıca yeni yaklaşan nesneler için spawn'lar alır (`seen_` içinde olmayanlar). `despawned`, çıktının listesiyle başlar, artı görüşten çıkan nesneler (gösterilmeyen, tutulmayan, hâlâ var olan). Sonra `seen_`, yeni gösterilen küme artı tutulanlarla değiştirilir. Paketler `snapshot`'tan gelir (`full` veya `greeted` ise tam). Not: `objects_.at(id)` kullanılır; bir id haritada yoksa hata fırlatır, ama id'ler yalnızca var olanları listeleyen `visible`'dan gelir.
+Bir adımdan sonra bir oyuncunun aldığı şeyi oluşturur. `greeted` ise (az önce merhaba dedi) görünen her nesne için bir spawn alır. Aksi halde görebildiği adımın spawn'larını, ayrıca yeni yaklaşan nesneler için spawn'lar alır (`seen_` içinde olmayanlar). `despawned`, çıktıdakilerden gördüklerini taşır, artı görüşten çıkan nesneler (gösterilmeyen, tutulmayan, hâlâ var olan). Sonra `seen_`, yeni gösterilen küme artı tutulanlarla değiştirilir. Paketler `snapshot`'tan gelir (`full` veya `greeted` ise tam). Not: `objects_.at(id)` kullanılır; bir id haritada yoksa hata fırlatır, ama id'ler yalnızca var olanları listeleyen `visible`'dan gelir.
 
 #### `Sync::listing(owner)` (const)
 
@@ -420,7 +473,7 @@ Bir oyuncunun görebildiği tüm nesnelerin spawn JSON'u (`sync.list` mesajı i�
 
 #### `Sync::sent()`
 
-Tüm snapshot'lar çıktıktan sonra tüm nesnelerdeki `changed` bayrağını temizler.
+Tüm snapshot'lar çıktıktan sonra tüm nesnelerdeki `changed` ve `last_holder` alanlarını temizler.
 
 #### `Sync::suspicion(player, now)` (const)
 
@@ -494,12 +547,18 @@ Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 2
 | matchWait aralığı | 0 ile 600 s | Matching'in ne kadar beklediği |
 | kickSuspicion | (0,1) veya null | Bir oyuncuyu atan şüphe |
 | interestRadius | 1 ile 10000 m veya null | Bir oyuncunun eşitlenen nesneleri ne kadar uzağa kadar gördüğü |
+| syncObjects | 64 prefab, 64 KiB | Eşitlenen her prefab'ın şekli ve hızı |
 | oyunculara listelenen odalar | 50 | `list_rooms` içindeki sınır |
 | `kMaxObjectsOfPlayer` | 8 | Oyuncu başına nesne |
 | `kMaxObjects` | 256 | Oda başına nesne |
 | `kMovesInStep` | 8 | Adım başına nesne başına alınan hareket |
 | `kMaxSnapshotSize` | 1000 bayt | Paket boyutu sınırı (bir datagram) |
-| `kTimeSlack` | 0.25 s | Hareketler arasında izin verilen titreşim |
+| `kTimeAhead` | 0.25 s | Bir istemcinin önde olabileceği hareket, her harekette değil bir kez |
+| `kTimeSaved` | 2 s | Ağın duraklamasından sonra sayılan en çok zaman |
+| `kSpawnsAtOnce` / `kSpawnsInSecond` | 16 / 2 | Bir oyuncunun ürettiği nesneler |
+| `kRelocateAfter` / `kNearOwn` | 5 s / 5 m | Diğerlerinden ve son yerden uzak bir nesne, ve neyin yakın sayıldığı: oradaki yol zaman alır ve içinde duvar olamaz |
+| `kMaxSources` | 4 | Yeni bir nesnenin gelmiş olabileceği yerler, tek bir açık yol yeter |
+| `kMaxPrefabs` / `kMaxUnknown` | 64 / 64 | Bir şablonun prefab'ları, söylenen kayıtsız adlar |
 | `kCorrectAgain` | 0.5 s | Bir düzeltmenin yeniden gönderilmesinden önceki en az süre |
 | `kDistanceSlack` / `kSpeedSlack` | 0.25 m / 1.1 | Hız sınırındaki pay |
 | `kTeleport` | 3.0 | Işınlanma için aşma çarpanı |
@@ -523,7 +582,7 @@ Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 2
 
 - `Sync`'in kilidi yoktur. Ona yalnızca oda kilidi altında, odanın işinden dokunun. Onu asla bir HTTP thread'inden çağırmayın.
 - `ANSEKAI_TEMPLATE_COLUMNS` ve `template_json` aynı sütun sırasını korumalıdır. `panel_detail`, onlardan sonra 15. ve 16. sütun olarak `source` ve `graph::text` ekler.
-- `panel_save` bir transaction olmadan birkaç ayrı UPDATE yapar (`kickSuspicion`, `interestRadius`, `worldId`, sonra ana olan). Ortada bir hata kısmi bir kayıt bırakır.
+- `panel_save` bir transaction olmadan birkaç ayrı UPDATE yapar (`kickSuspicion`, `interestRadius`, `syncObjects`, `worldId`, sonra ana olan). Ortada bir hata kısmi bir kayıt bırakır.
 - `put_live` deneme çalıştırmasını bir `Draft` içinde tutmalıdır: yüklemede çöken koda karşı korur. Yayın, dünyanın sürüme dondurulduğu yerdir (id, sürüm, hash); sürümü olmayan bir dünya 409 `world_empty` verir.
 - Dünya sürümü silinmiş bir sürüme geri alma 409 `world_gone` verir.
 - Panel rotaları, kullanıcının sahip olmadığı oyunlar için asla 403 değil, her zaman 404 `game_not_found` yanıtlamalıdır; böylece id'ler açığa çıkmaz.
@@ -540,6 +599,6 @@ Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 2
 
 1. **Yeni bir istemci oda metodu ekleme** (örneğin `rooms.leave`): `routes.cpp` dosyasının anonim namespace'inde `static` tarzı bir işleyici yazın (imzası `join_room(access, player, params)` gibi), `client_call` içine bir `if (method == "rooms.leave")` dalı ekleyin ve `add_routes` içine `http_call(request, "rooms.leave")` çağıran bir `add_client_route(router, "POST", "/api/rooms/leave", ...)` satırı ekleyin. Gerçek iş rooms.cpp'ye aitse, fonksiyonu `rooms.hpp`'ye ekleyin ve onu çağırın. 400 dışı bir durum gerekiyorsa hata kodlarını `open_status`'a ekleyin.
 2. **Yeni bir şablon ayarı ekleme** (örneğin bir sayı): yeni bir migration ile bir sütun ekleyin (eski olanı asla düzenlemeyin), onu `ANSEKAI_TEMPLATE_COLUMNS`'a ekleyin (15'in sonuna ve `panel_detail` index'lerini 15 ve 16 olarak kaydırın), `template_json`'a, `Settings`'e, `read_settings`'e, `panel_create` içindeki INSERT'e ve `panel_save` içindeki SELECT/UPDATE'e ekleyin. Sonra `rooms.cpp`'nin bir oda açarken bunu okumasını sağlayın.
-3. **Hile korumasına yeni bir hile kuralı ekleme**: denetimi `Sync::check` içine ekleyin ve yeni bir `kind` ile bir `Report` döndürün; ağırlığını `Sync::step` içindeki `weight` ifadesinde seçin; `sync.hpp` içindeki `Report::kind` yorumunu güncelleyin. Gerekirse sabiti `sync.hpp`'ye ekleyin (ve yukarıdaki tabloya).
-4. **Eşitlenen bir nesneye alan ekleme** (örneğin bir renk): onu `Sync::spawn` içinde okuyup doğrulayın, `Object` içinde saklayın (`sync.hpp`) ve `spawned_json`'a ekleyin (Luau okumalıysa `listing`'e de). Boyut sınırlarını koruyun.
+3. **Hile korumasına yeni bir hile kuralı ekleme**: denetimi `Sync::check` içine (zaman ve hız için `Sync::check_speed`) ekleyin ve yeni bir `kind` ile bir `Report` döndürün; ağırlığını `Sync::step` içindeki `weight` ifadesinde seçin; `sync.hpp` içindeki `Report::kind` yorumunu güncelleyin. Gerekirse sabiti `sync.hpp`'ye ekleyin (ve yukarıdaki tabloya).
+4. **Eşitlenen bir nesneye alan ekleme** (örneğin bir renk): onu `Sync::spawn` içinde okuyup doğrulayın, `Object` içinde saklayın (`sync.hpp`) ve `spawned_json`'a ekleyin (Luau okumalıysa `listing`'e de). Boyut sınırlarını koruyun. Sunucunun denetlerken kullandığı bir şey ise `Prefab` ve `read_prefabs` içine girer, ona bir istemci karar vermemelidir.
 5. **Yeni bir tür veriyi izleme**: `watch.cpp` içine `cache_changed` gibi bir fonksiyon ekleyin (JSON'u bir `kind` ile oluşturun, konu metniniz için bir eşleştiriciyle `tell` çağırın), onu `watch.hpp` içinde bildirin, veriyi değiştiren modülden çağırın (transaction kullanıyorsa commit'ten sonra, `realtime::after_commit` ile) ve üyeler onu okurken `network.cpp`'nin konu metninizle `watch::want` çağırmasını sağlayın. Üye tarafı da yeni `kind`'ı anlamalıdır (belirsiz: üye tarafı bu dosyalarda değil).

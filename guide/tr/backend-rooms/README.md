@@ -16,7 +16,7 @@
 - **Network**: sunucular arası imzalı çağrılar. Ansekai birçok sunucuda çalışır. **main** bütün ağı bilen sunucudur, **node** diğer her sunucudur, birlikte **member** (üye) olurlar. Her oyunun bir **home**'u vardır: oyunun veritabanı verisinin sahibi olan üye. Bir oda başka bir üyede çalışabilir (**remote room**, uzak oda; oyunculara yakın olsun diye **region**'a (bölge) göre seçilir). Dosyası `network.cpp`.
 - **Remote data**: uzak bir oda her `ansekai.data.get` için home'a gidip gelmeyi beklememeli. `remote_data.cpp` kopyalar tutar, oyuncu verisini kiralayarak (lease) elinde tutar ve yazmaları toplu yollar.
 - **Watch**: home, kopya tutan üyelere "şu değişti" diye iter. Dosyası `watch.cpp`.
-- **Sync**: odanın isteğe bağlı nesne eşitlemesi (oyuncular nesne yaratır, sunucu hareketlerini **world**'e karşı kontrol eder; world duvarları, kapıları, topları olan bir seviye dosyasıdır; amaç hileyi önlemek). Dosyası `sync.cpp`.
+- **Sync**: odanın isteğe bağlı nesne eşitlemesi (oyuncular nesne yaratır, sunucu hareketlerini şablonun her prefab için söylediği şekil ve hızla **world**'e karşı kontrol eder; world duvarları, kapıları, topları olan bir seviye dosyasıdır; amaç hileyi önlemek). Dosyası `sync.cpp`.
 
 ## Nerede durur
 
@@ -47,7 +47,7 @@ Bütün çağrılar kaynakta grep ile bulundu. Diğer sunucular bu modülü `/ap
 | `include/ansekai/rooms/remote_data.hpp` | `Answer`, `call`, `take`, `apply`, `changed`, `report`, `flush_all`, `run` | [part 1](part-1.md#backendincludeansekairoomsremote_datahpp--uzak-bir-odanın-veri-kopyalarının-apisi) |
 | `include/ansekai/rooms/watch.hpp` | `want`, `stamp`, `changed`, `data_changed`, `cache_changed`, `run` | [part 1](part-1.md#backendincludeansekairoomswatchhpp--homedan-gelen-ne-değişti-mesajlarının-apisi) |
 | `include/ansekai/rooms/rooms.hpp` | sabitler, `Connection`, `Options`, `open`, `close`, `join`, `describe`, `socket_*`, `client_call`, `add_routes` ve daha fazlası | [part 1](part-1.md#backendincludeansekairoomsroomshpp--odaların-merkezi-apisi) |
-| `include/ansekai/rooms/sync.hpp` | `Move`, `Report`, `SyncOutput`, `View`, `class Sync`, hile önleme sabitleri | [part 1](part-1.md#backendincludeansekairoomssynchpp--her-istemcinin-aynı-gördüğü-nesneler-hile-önlemeyle) |
+| `include/ansekai/rooms/sync.hpp` | `Move`, `Report`, `Prefab`, `read_prefabs`, `SyncOutput`, `View`, `class Sync`, hile önleme sabitleri | [part 1](part-1.md#backendincludeansekairoomssynchpp--her-istemcinin-aynı-gördüğü-nesneler-hile-önlemeyle) |
 | `src/rooms/matching.cpp` | bekleme sıraları, `kGiveUp`, `matching::*` | [part 1](part-1.md#backendsrcroomsmatchingcpp--bekleme-sırasının-gerçeklenmesi) |
 | `src/rooms/network.cpp` | üye çağrıları, imzalar, bütün `/api/network/...` handler'ları, beat'ler, world parçaları | [part 1](part-1.md#backendsrcroomsnetworkcpp--üyeler-arası-imzalı-çağrılar-ve-handlerları) |
 | `src/rooms/remote_data.cpp` | kopyalar, tutulan veri, home'a yolculuklar, lease'ler | [part 2](part-2.md#ansekaibackendsrcroomsremote_datacpp--kopyalar-tutulan-veri-ve-homea-yolculuklar) |

@@ -19,7 +19,7 @@ player client
 matching::enter  -- puts the player in a line in memory (game, template, region)
    ...
 rooms thread: network::run  (every 250 ms)
-   |-- matching::run  -- a line is ready? take the players out of it
+   |-- matching::run  -- a line is ready? its group goes to a thread that opens rooms
    |        |
    |        v
    |     rooms::open (rooms.cpp)
@@ -54,7 +54,7 @@ Oyuncuyu sıradan çıkarır. Oyuncu bekliyorsa true döner. `routes.cpp` içind
 Oyuncu şu an bir sırada mı. `routes.cpp` içinden, bir cevaba `waiting` bayrağı koymak için çağrılır.
 
 #### `matching::run(database)`
-Sıraların hazır olduğu odaları açar. `network::run` tarafından saniyede dört kez çağrılır.
+Sıraların hazır olduğu odaları, onları açan thread'lere verir. `network::run` tarafından saniyede dört kez çağrılır, hiçbir odayı beklemez.
 
 ### `backend/include/ansekai/rooms/network.hpp` — üyeden üyeye çağrıların API'si
 
@@ -199,7 +199,7 @@ Bu sunucuda çalışan oda sayısı, diğer sunucuların oyunlarının odaları 
 Kapanışta: her oda kodunun `stop` fonksiyonunu çalıştırır ve home'una haber verir, en fazla verilen süre boyunca. `main.cpp` içinden çağrılır.
 
 #### `struct Entry`, `join(game_id, room_id, player_id)`
-`Entry`: `ticket`, `url` (bu sunucu değilse oda sunucusunun adresi), `webtransport` (port ve belki sertifika hash'i, ya da null). `join`, oyuncunun açık bir odaya katılıp katılamayacağını denetler ve socket'i için bir ticket verir; hata bir koddur (`room_not_found`, `room_full`, diğerleri `room_join` içinde 403'e eşlenir). Başka bir sunucudaki bir oda, ticket'ını orada verir.
+`Entry`: `ticket`, `url` (bu sunucu değilse oda sunucusunun adresi), `webtransport` (port ve belki sertifika hash'i, ya da null). `join`, oyuncunun açık bir odaya katılıp katılamayacağını denetler ve socket'i için bir ticket verir; hata bir koddur (`room_not_found`, `room_full`, `kicked` gibi diğerleri `room_join` içinde 403'e eşlenir). Başka bir sunucudaki bir oda, ticket'ını orada verir.
 
 #### `describe(game_id, room_id)`
 Bir istemci için açık bir odanın JSON'u, açık değilse boş.
@@ -254,6 +254,13 @@ Sabitler (hepsi `inline constexpr`):
 - `kMaxObjectsOfPlayer` = 8: bir oyuncunun sahip olabileceği nesneler.
 - `kMaxObjects` = 256: bir odadaki nesneler; world'ün fizik sisteminde bunlar kadar yer var.
 - `kMovesInStep` = 8: bir adımda kabul edilen tek nesnenin hareketleri; fazlası sonraki adımı bekler.
+- `kMaxPrefabs` = 64: bir şablonun kural koyduğu prefab'lar.
+- `kSpawnsAtOnce` = 16 ve `kSpawnsInSecond` = 2: bir oyuncunun aynı anda ve sonra bir saniyede ürettiği nesneler.
+- `kRelocateAfter` = 5.0: bir oyuncunun diğer nesnelerinden ve son yerinden uzakta yeniden nesne üretmesinden önceki saniye; ilk 8 tanesi serbesttir.
+- `kNearOwn` = 5.0: oyuncunun başka bir nesnesinden, attığı bir sandık gibi, yakın sayılan metre. Oradaki yol diğerleri gibidir: zaman alır ve içinde duvar olamaz.
+- `kMaxSources` = 4: yeni bir nesnenin gelmiş olabileceği yerler, tek bir açık yol yeter.
+- `kTimeAhead` = 0.25: bir istemcinin önde olabileceği hareket saniyesi, bir kez.
+- `kTimeSaved` = 2.0: bir nesneden bir süre hiçbir şey gelmeyince sayılan en çok zaman.
 - `kMaxSnapshotSize` = 1000: bir snapshot paketinin baytları; bir WebTransport datagram'ına sığar.
 - `kTouchMargin` = 0.1: bir oyuncunun gövdesi bir world nesnesine bu kadar yakınsa ona dokunmuş sayılır.
 - `kHoldSeconds` = 1.0: bir oyuncu, son dokunuşundan sonra bir world nesnesini bu kadar süre tutar.
@@ -277,6 +284,9 @@ Sabitler (hepsi `inline constexpr`):
 #### `struct Report`
 Kuralları bozan bir hareket: `player`, `object`, `kind` (`speed`, `teleport`, `wall`, `inside`), `by` (sınırı aşan metre), `suspicion` (şüphe). Odanın kodu, logu ve atma (kick) için.
 
+#### `struct Prefab` ve `read_prefabs(list)`
+Odanın bir oyuncunun nesnesini neyle denetlediği: `shape` (bir `worlds::CastShape`; söylenmezse yarıçapı 0.4, düz kısmı 1 m olan bir kapsül), `center`, `max_speed` (10 m/s), `step` (0.3), `skin` (0.08). Prefab'ın adıyla odanın şablonundan gelir, istemci yalnızca prefab'ın adını söyler. `read_prefabs` bir şablonun listesini okur ve bir kayıt olamayacaksa hiçbir şey vermez.
+
 #### `struct SyncOutput`
 Bir adımın gönderilmek üzere bıraktığı: `owner_events` (tek bir oyuncuya, düzeltmeler), `spawned` (herkese), `despawned`, `authority` (herkese: bir world nesnesini şu an kimin tuttuğu), `reports`.
 
@@ -284,37 +294,44 @@ Bir adımın gönderilmek üzere bıraktığı: `owner_events` (tek bir oyuncuya
 Bir oyuncunun bir adımda aldığı: görüş alanına giren (`spawned`), çıkan (`despawned`) nesneler ve snapshot `packets`.
 
 #### `class Sync` — public metotlar
-- `set_interest(radius)`: bir oyuncu yalnızca kendi nesnelerinden birine bu kadar yakın nesneleri alır; 0 herkese hepsini gönderir; kendi nesnesi olmayan bir oyuncu hepsini görür.
+- `set_interest(radius)`: bir oyuncu yalnızca kendi nesnelerinden birine bu kadar yakın nesneleri alır; 0 herkese hepsini gönderir. Nesneleri giden bir oyuncu son yerin çevresini görür, hiç nesnesi olmamış biri hiçbir şey görmez.
+- `spectate(player, on)`: odanın kodu bir oyuncunun, yalnızca izleyen biri gibi, her nesneyi görmesini sağlar.
+- `set_prefabs(prefabs)`: şablonun her prefab hakkında söyledikleri. Bazılarını anan hepsini anmış olur, oyuncular başkasını yapamaz; hiçbirini anmayan bir şablonda yalnızca hız denetlenir. Hangisi olduğunu `names_prefabs()` söyler. `take_unknown()`: son çağrıdan beri üretilen ve şablonun adını vermediği prefab'lar, her biri bir kez.
 - `view(viewer, greeted, output, now, full)`: bir oyuncunun bir adımdan sonra aldığı. `greeted` = az önce hello dedi (gördüğü her şeyi alır); `full` = hepsinin snapshot'ı.
-- `spawn(player, data)`: bir oyuncu, hareket ettireceği bir nesne yapar; nesne numarası hemen döner, diğerleri sonraki adımla duyar. Başarısızlıkta bir hata metni döndürür (örneğin çok fazla nesne).
-- `despawn(player, object)`: oyuncu kendi nesnelerinden birini kaldırır; başarı bool'u.
-- `forget(player)`: bir oyuncu ayrıldı, nesneleri gider.
+- `spawn(player, data, now)`: bir oyuncu, hareket ettireceği bir nesne yapar; nesne numarası hemen döner, diğerleri sonraki adımla duyar. Şekline ve hızına şablon karar verir. Başarısızlıkta bir hata metni döndürür (örneğin `too_many_objects`, `unknown_prefab`, `too_many_spawns`, `too_soon`).
+- `despawn(player, object, now)`: oyuncu kendi nesnelerinden birini kaldırır; başarı bool'u.
+- `forget(player, now)`: bir oyuncu ayrıldı, nesneleri gider.
 - `move(player, move)`: bir hareketi sonraki adım için sıraya koyar.
 - `add_world(world)`: hareket eden world nesneleri sunucu nesnesi olur, oda açıldığında bir kez.
 - `step(world, now, seconds, pings, lowest)`: sıradaki hareketleri world'e karşı denetler, sonra world'ü ilerletir: oyuncu nesneleri iter, sunucu nesneleri düşer ve yuvarlanır. Her oyuncunun en düşük gidiş-dönüş süresi, hareket etmiş bir kapının onun için ne zaman duvar olacağına karar verir; böylece bilerek yükseltilmiş bir ping zaman kazandırmaz. `SyncOutput` döndürür.
 - `reclaim(index, world)`: oda kodu bir world nesnesini hareket ettirdi: tutan oyuncu hemen bırakır; kod kazanır.
-- `sees(viewer, object)`: oyuncu bu nesneyi duyar mı (interest ile ona yakın ya da son tutan).
+- `sees(viewer, object)`: oyuncu bu nesneyi duyar mı (interest ile ona yakın ya da onu bu adıma kadar tutan).
 - `everything(viewer)`: bir oyuncunun gördüğü nesneler, `sync.list` için.
 - `listing(owner)`: odanın en son kabul ettiği yerleriyle her nesne ya da yalnızca bir sahibin nesneleri, id'ye göre; oda kodunun okuduğu şey.
-- `sent()`: tüm snapshot'lar gitti; hiçbir şey değişmiş sayılmaz.
+- `sent()`: tüm snapshot'lar gitti; hiçbir şey değişmiş, kimse son tutan sayılmaz.
 - `suspicion(player, now)`: oyuncunun hareketlerinin son zamanlarda kuralları ne kadar bozduğuna dair 0 ile 1 arası değer.
 - `holder(key)`: bir world nesnesini kim tutuyor; sunucu hareket ettirirken ya da böyle bir anahtar yokken boştur.
 - `idle(now)`: denetlenecek ya da gönderilecek bir şey yok (nesne yok ve sonuncusu her istemcinin bildiği kadar uzun süre önce gitti; tam boş bir snapshot, bir despawn'ı kaçıran istemciye bunu söyler).
 
 #### `class Sync` — private kısımlar
-- `struct Object`: eşitlenen bir nesne. Ana alanlar: `id`, `owner` (boş = sunucu), `key` (bir world nesnesinin editör id'si), `index` (odanın fizik sistemindeki), `server`, `kinematic` (yalnızca kod hareket ettirir, kapı gibi), tutma durumu alanları (`touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_from`, `lift_speed`, `lift_at`, `pull`, `pull_from`), `moved_at`, `prefab`, `data`, `shape` (`worlds::CastShape`), `center`, `max_speed` (0 = hız denetimi yok), `step_height` (0.3), `skin` (0.08), kabul edilen durum (`position`, `rotation`, `velocity`, `time`, `came`, `seq`, `epoch`), `correction` ve `corrected_at` (son düzeltme; eski epoch'lu hareketler gelmeye devam ettikçe yeniden gönderilir, çünkü kaybolmuş olabilir), `changed` bayrağı ve hareketlerin `waiting` deque'su.
+- `struct Object`: eşitlenen bir nesne. Ana alanlar: `id`, `owner` (boş = sunucu), `key` (bir world nesnesinin editör id'si), `index` (odanın fizik sistemindeki), `server`, `kinematic` (yalnızca kod hareket ettirir, kapı gibi), tutma durumu alanları (`touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_from`, `lift_speed`, `lift_at`, `pull`, `pull_from`), `moved_at`, `step_from` ve `went` (gerçekte ne kadar hızlı gittiği), `prefab`, `data`, `rules` (`Prefab`'ı), `ruled` (şablon onu anıyor), `made_at`, `from`, kabul edilen durum (`position`, `rotation`, `velocity`, `seq`, `epoch`), hareketlerinin saati (`time`, `came`) ve kalan hareket saniyeleri (`claimed`, `passed`), `correction` ve `corrected_at` (son düzeltme; eski epoch'lu hareketler gelmeye devam ettikçe yeniden gönderilir, çünkü kaybolmuş olabilir), `changed` bayrağı ve hareketlerin `waiting` deque'su.
+- `struct Source`: yeni bir nesnenin gelmiş olabileceği bir yer (`place`) ve o zaman zamanının ne olacağı (`passed`); sonraki adıma kadar `Object::from` içindedirler.
+- `struct Maker`: oyuncu başına, daha kaç nesne üretebileceği (`spawns`, `relocations`, `at`) ve sonuncusunun nereden gittiği (`last`, `gone_at` ve kalan zamanı `passed`).
 - `struct Suspicion`: oyuncu başına `score` ve `at`.
-- Yardımcılar: `spawned_json`, `visible`, `snapshot` (bir oyuncu için değişenlerin paketleri; kendi nesneleri içinde değildir), `check` (bir hareketin kural denetimi: bir `Report` ya da hiçbir şey döndürür), `walls` (verilen bir gidiş-dönüş süresi için duvar sayılan kapıların indeksleri), `give` / `take_back` (bir world nesnesini bir oyuncuya ya da sunucuya geri verir), `authority_json`, `blame` (bir oyuncunun şüphesine ağırlık ekler).
-- Üyeler: `objects_`, `suspicion_`, `spawned_`, `despawned_`, `released_` (tutanı ayrılan world nesneleri; sonraki adım onları geri verir), `reclaimed_`, `interest_`, `seen_`, `next_` (sonraki id, 1'den başlar), `emptied_at_`.
+- Yardımcılar: `spawned_json`, `visible`, `snapshot` (bir oyuncu için değişenlerin paketleri; kendi nesneleri içinde değildir), `check` (bir hareketin kural denetimi: bir `Report` ya da hiçbir şey döndürür), `check_speed` (zaman ve hız kısmı), `check_way` (duvar kısmı), `refuse` (bir düzeltme), `arrive` (yeni bir nesnenin yolu), `time_left`, `remember_place`, `walls` (verilen bir gidiş-dönüş süresi için duvar sayılan kapıların indeksleri), `give` / `take_back` (bir world nesnesini bir oyuncuya ya da sunucuya geri verir), `authority_json`, `blame` (bir oyuncunun şüphesine ağırlık ekler).
+- Üyeler: `objects_`, `prefabs_`, `unknown_` ve `unknown_new_`, `makers_`, `spectators_`, `suspicion_`, `spawned_`, `despawned_`, `released_` (tutanı ayrılan world nesneleri; sonraki adım onları geri verir), `reclaimed_`, `interest_`, `seen_`, `next_` (sonraki id, 1'den başlar), `emptied_at_`.
 
 (Fonksiyon gövdeleri bu modülün başka bir bölümü olan `sync.cpp` içindedir. Burada yalnızca sözleşme anlatılır.)
 
 ### `backend/src/rooms/matching.cpp` — bekleme sırasının gerçeklenmesi
 
-Tüm durum anonim namespace içindedir: bir `std::mutex mutex`, bir `lines` map'i (anahtar = oyun id'si, şablon adı, bölge; değer = `Waiting` vektörü) ve `waiting_players` (oyun + oyuncudan sıra anahtarına). Hepsi tek mutex ile korunur.
+Tüm durum anonim namespace içindedir: bir `std::mutex mutex`, bir `lines` map'i (anahtar = oyun id'si, şablon adı, bölge; değer = bir `Line`) ve `waiting_players` (oyun + oyuncudan bir `Place`'e). Hepsi tek mutex ile korunur; mutex hiçbir sorgu ve hiçbir açılış boyunca tutulmaz. Odalar kendi pool'larında açılır.
 
 #### `kGiveUp`
 2 dakika. Bu kadar süre oda bulamadan bekleyen bir oyuncu sıradan ayrılır; SDK tekrar sorar.
+
+#### Diğer sabitler
+`kMaxInLine` bir sırada 5000, `kMaxOfGame` bir oyunun bütün sıralarında 10000 oyuncu, üstünde `line_full`. `kOpensOfLine` bir sıranın aynı anda açılan 4 odası. `kRest`, oyununun yeri olmayan bir sıranın yeniden denemesinden önceki 2 saniye. `kOpeners` oda açan 16 thread, `kOpenersOfGame` bunlardan bir oyunun aldığı 2 tanesi, her bölgesi için bir tane.
 
 #### `struct Waiting`
 `player` ve `since` (katıldığı andaki steady-clock zamanı).
@@ -322,13 +339,31 @@ Tüm durum anonim namespace içindedir: bir `std::mutex mutex`, bir `lines` map'
 #### `LineKey`
 `tuple<string,string,string>` için takma ad: oyun, şablon, bölge.
 
+#### `struct Line` ve `struct Group`
+Bir `Line`'da bekleyen oyuncular (`waiting`, ilk gelen önde), kaç grubunun şu an oda açtığı (`opening`) ve ne zamana kadar dinlendiği (`rests_until`) vardır. Bir `Group`, sırasının anahtarı ve odası açılan oyunculardır; `waiting`'den çıkmışlardır ama hâlâ `waiting_players` içindedirler, yani oda hazır olana kadar bekliyor sayılırlar.
+
+#### `struct Place`
+Bir oyuncunun beklediği sıra (`key`) ve ne zamandan beri beklediği (`since`). Kendisi için bir oda açılırken ayrılıp geri gelen bir oyuncu sırada başka biridir, onları `since` ayırır.
+
 #### `remove_player(game_id, player_id)` (private)
-Bir oyuncuyu sırasından ve `waiting_players`'tan kaldırır; sıra boşalırsa onu siler. Çağıran mutex'i tutmalıdır. `enter` ve `leave` tarafından çağrılır.
+Bir oyuncuyu sırasından ve `waiting_players`'tan kaldırır; sıra boşalırsa ve oda açmıyorsa onu siler. Çağıran mutex'i tutmalıdır. `enter` ve `leave` tarafından çağrılır.
+
+#### `of_game(game_id)` (private)
+Bir oyunun bütün sıralarında bekleyen oyuncular. Mutex'i çağıran tutar.
+
+#### `finish(group, opened, again)` (private)
+Bir grubun odası açıldı ya da açılmadı. Açıldıysa ya da tamamen başarısız olduysa oyuncuları `waiting_players`'tan çıkar. Sonra olabilecekse (`again`) bekledikleri zamana göre sıralarına geri girerler ve sıra `kRest` kadar dinlenir. Bu arada ayrılan, geri gelmiş olsa da, oyuncuya dokunulmaz (`since` farklıdır).
+
+#### `open_for(group)` (private)
+Bir grubun `openers` thread'indeki işi: oyuncuları ve bölgesiyle `rooms::open`, sonra `finish` çağırır. `region_unavailable`, `region_updating`, `too_many_rooms` ve bir exception sonra olabilir, diğer her hata stderr'e yazılır ve oyuncular yeniden sormalıdır.
+
+#### `openers()` (private)
+Odaları açan pool: bir oyunun her bölgesi için tek thread'lik bir şerit, oyun için `kOpenersOfGame` thread'lik bir grup. Yavaş bir bölge oyununun diğer bölgelerini bekletmez. Başka sunucudaki bir odanın açılması saniyeler sürebilir, hiçbir odanın beat'i onu beklemez.
 
 #### `matching::enter`
 1. `room_templates` içinden şablonun `live_version` değerini okur. Satır yoksa `template_not_found`; null bir `live_version` `template_not_published` verir.
 2. İzin verilen bölgeleri alır (`regions_of`); boş bölge ilkini demektir; listede olmayan bir bölge `region_not_allowed` verir.
-3. Kilit altında: oyuncu zaten aynı sırada bekliyorsa hemen döner ve yerini korur. Aksi halde oyuncuyu başka herhangi bir sıradan çıkarır ve şimdiki zamanla `since` olarak ekler.
+3. Kilit altında: oyuncu zaten aynı sırada bekliyorsa hemen döner ve yerini korur. Dolu bir sıra ya da oyun `line_full` verir. Aksi halde oyuncuyu başka herhangi bir sıradan çıkarır ve şimdiki zamanla `since` olarak ekler.
 Bölgeyi döndürür. Veritabanı hataları fırlatır (burada yakalanmaz). Not: `regions.front()`, `regions_of`'un en az bir bölge döndürdüğünü varsayar (belirsiz: burada denetlenmiyor).
 
 #### `matching::leave`
@@ -338,10 +373,11 @@ Kilit altında oyuncunun bekleyip beklemediğine bakar, onu çıkarır, eski dur
 Kilit altında `waiting_players.contains`.
 
 #### `matching::run`
-İki aşama.
-Aşama 1, kilit altında, her sıra için: `kGiveUp`'tan eski oyuncuları at; sıra boşsa sırayı at; canlı şablonun `match_size` ve `match_wait` değerlerini sorgula (şablon yoksa ya da taslağa döndüyse tüm sıra temizlenir); sonra sırada en az `match_size` oyuncu varken ya da bekleyen ilk oyuncu en az `match_wait` saniye beklediyse, baştan en fazla `match_size` oyuncuyu bir `Group` içine al ve onları `waiting_players`'tan kaldır. Not: veritabanı sorgusu eşleştirme mutex'i tutulurken yapılır (bir tasarım seçimi; durumu tutarlı tutar ama o süre boyunca `enter`'ı bloklar).
-Aşama 2, kilitsiz (açma işlemi başka bir sunucuyu çağırabilir): her grup için `Options` kur (oyuncular, bölge) ve `rooms::open` çağır. Başarıda yapılacak başka bir şey yok. `region_unavailable`, `region_updating` ya da `too_many_rooms` durumunda oyuncular sıralarının başına geri konur, özgün `since` değerleri korunur ve sıra `since`'e göre sıralanır; ancak `kGiveUp` geçince ayrılırlar. Diğer her hata stderr'e yazılır ve oyuncular atılır (tekrar sormaları gerekir).
-Uç durum: grup açılırken başka bir sıraya yeniden giren bir oyuncu geri konmaz (`!waiting_players.contains` denetimi).
+Dört adım, kilit yalnızca birincisinde ve üçüncüsünde tutulur.
+1. Her sıra için: `kGiveUp`'tan eski oyuncuları at, sıra boşsa ve oda açmıyorsa sırayı da. Kalanların şablonlarını yaz.
+2. Kilitsiz: canlı olan her şablonun `match_size` ve `match_wait` değerlerini sorgula.
+3. Cevabı olan her sıra için: yok olmuş ya da taslağa dönmüş bir şablon sırayı temizler. Değilse, açılan grupları `kOpensOfLine`'dan azken, sıra dinlenmiyorken ve en az `match_size` oyuncusu varken ya da ilki `match_wait` saniye beklediyse, baştan en fazla `match_size` oyuncuyu bir `Group` içine al. Birinci adımla bunun arasında gelen bir sıranın turu sonraki roundda gelir.
+4. Kilitsiz: her grubu oyununun ve bölgesinin şeridinde `openers`'a ver. Pool daha fazla almazsa `finish` oyuncularını geri koyar.
 
 ### `backend/src/rooms/network.cpp` — üyeler arası imzalı çağrılar ve handler'ları
 
@@ -504,6 +540,9 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 | `kDefaultLifetimeSeconds` | 3600 | varsayılan oda ömrü |
 | `kSocketPrefix` | `room:` | oda socket'lerinin oyun adı öneki |
 | `kGiveUp` (matching) | 2 dk | bekleyen bir oyuncu sıradan ayrılır |
+| `kMaxInLine` / `kMaxOfGame` | 5000 / 10000 | bir sıradaki, bir oyunun bütün sıralarındaki oyuncular |
+| `kOpensOfLine` / `kRest` | 4 / 2 sn | bir sıranın aynı anda açılan odaları, biri yer bulamayınca dinlenmesi |
+| `kOpeners` / `kOpenersOfGame` | 16 / 2 | oda açan thread'ler, bir oyununkiler, her bölge için bir tane |
 | `kBeatSlack` | 10 sn | son beat'ten beri geçen sürenin üstüne izin verilen ekstra süre |
 | `kMaxStepsInSecond` | 128*257 | bir beat'in iddia edebileceği saniyedeki en fazla tick hatası |
 | `kMaxRoomBytes` | 32 MiB | bir beat'te bir odanın belleği (kod, geçmiş, replika) |
@@ -530,8 +569,8 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 - İmzalanan metin, alıcı tarafta `request.path`'i, gönderen tarafta ise `call`'a verilen `path`'i kullanır. Eşit olmaları gerekir, bu yüzden bir query string eklemeyin ya da route'u yeniden yazmayın.
 - `home_batch` sırası önemlidir: lease değişiklikleri, yazmalar, calls (bekleyen), lease grant, renew, okumalar. Okumalar en sonda gelmeli ve `revision` ile `stamp` değerlerini çalışmadan hemen önce almalıdır.
 - Leases `Caller` RAII'si thread-local bir caller ayarlar; destructor'ını atlayacak şekilde return etmeyin (zaten bir destructor olduğu için güvenlidir).
-- `matching.cpp`, `run` içinde bir veritabanı sorgusu sırasında tek mutex'i tutar; yavaş bir veritabanı `enter`, `leave` ve `waiting`'i bloklar. Onu tutarken asla `rooms::open` çağırmayın (başka bir sunucuyu çağırabilir) - kod bunu bloktan sonra yapar.
-- `matching::run`, bir grup alırken `waiting_players`'tan girdileri siler; `open` yeniden denenemez bir hatayla başarısız olursa oyuncular gitmiştir ve istemci tekrar sormalıdır.
+- `matching.cpp`, mutex'ini bir veritabanı sorgusu ya da (başka bir sunucuyu çağırabilen) `rooms::open` sırasında asla tutmaz. Böyle kalmalı, `enter`, `leave` ve `waiting` onu bekler.
+- Odası açılan oyuncular `waiting_players` içinde kalır, onları yalnızca `finish` çıkarır. `open` geçmeyecek bir hatayla başarısız olursa oyuncular gitmiştir ve istemci tekrar sormalıdır.
 - Beat'lerdeki kullanım kıstırılır: beat'e yeni bir alan eklediğinizde onu `bounded` ile kıstırın, yoksa bir üye bir oyunu her şey için faturalandırabilir.
 - `home_beat`, bir CTE içinde `FOR UPDATE` satır kilitleri kullanır; id ve node koşullarını koruyun, yoksa bir üye başka birinin odalarına dokunabilir.
 - Curl handle'ları thread-local'dir; `handle()` sonucunu asla başka bir thread'e vermeyin.
@@ -545,5 +584,5 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 2. **Bir oda sunucusunda kopyalanabilecek bir okuma çağrısı daha izin verme.** Onun `module.name` değerini `kReadCalls` içine ekleyin. `home_batch`'in `watch` lambda'sında, `watch::want`'ın alması gereken konu metnini ekleyin (bugün: `realtime <path>`, `data <player>`, `cache <key> <player>`). Home'un o veri değiştiğinde doğru `watch::*_changed` fonksiyonunu çağırdığından ve `remote_data.cpp`'nin kopyayı tutabildiğinden emin olun.
 3. **Uzak odaların yeni bir modül kullanmasına izin verme.** Modül adını `kModules` içine ekleyin. `kBridge` ve `kReads`'in `ansekai.<module>.<name>`'i bulduğunu denetleyin (fonksiyonu adıyla ararlar, bu yüzden modül plugin VM'ine açılmış olmalıdır).
 4. **Beat'e yeni bir alan ekleme.** Üretici: `rooms.cpp` içindeki `rooms::collect_beats` ve `return_beat`. Tüketici: `network.cpp` içindeki `home_beat` (`take` içinde, `bounded` ile). Alanı isteğe bağlı tutun, böylece eski üyeler çalışmaya devam eder.
-5. **Eşleştirmenin nasıl karar verdiğini değiştirme.** `matching::run` aşama 1'i düzenleyin (`size`/`wait`, `room_templates`'in `match_size` ve `match_wait` sütunlarından gelir). Yeni bir yeniden denenebilir hata eklemek için onu aşama 2'deki `if` içine ekleyin. Vazgeçme süresini değiştirmek için `kGiveUp`'ı düzenleyin.
+5. **Eşleştirmenin nasıl karar verdiğini değiştirme.** `matching::run`'ın üçüncü adımını düzenleyin (`size`/`wait`, `room_templates`'in `match_size` ve `match_wait` sütunlarından gelir). Yeni bir yeniden denenebilir hata eklemek için onu `open_for` içindeki `again`'e ekleyin. Vazgeçme süresini değiştirmek için `kGiveUp`'ı düzenleyin.
 6. **Sync hile önlemine bir kural ekleme.** `sync.hpp`'ye bir sabit, `Report` içine yeni bir `kind` ve `Sync::check` içine denetimi ekleyin (`sync.cpp` içinde, başka bir bölüm). `cheat` loglarının panel okuyucusu türleri listeliyorsa onu güncelleyin.

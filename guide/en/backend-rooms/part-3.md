@@ -93,7 +93,7 @@ Anything called "under the mutex" below means `Room::mutex`, the one lock of the
 
 #### Constants (the top of the file)
 
-All of them are listed with values in the table near the end. Short notes in source order: `kThreads` and `kQueue` size the thread pool, `kThreadsOfGame` is what one game has of it at once; `kMaxRemoteRooms` and `kMaxRemoteRoomsOfHome` cap rooms this server runs for other homes; `kMaxEvents`, `kEventsInStep`, `kEventsTime` limit how many player events a room takes; `kMaxStrikes` is how many crashes in a row kill a room; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` are the time budgets of Luau steps; `kQuietCheck` is how often a tickless room looks at its players; `kTicketLife` is the life of a socket ticket; `kMaxWaitingLogs` and `kLogsInSecond` limit log lines; `kOwnThreadRate` and `kSpin` are for rooms with their own thread; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` are the ping system; `kSyncFullEvery` is how often sync sends a full snapshot; `kRemoteBudget` and `kMostBudget` are the time on the threads of remote rooms, `kTellSlowEvery` how often the log says that a game takes more than its time, `kQuietTurn` how long a room may be without a turn before it goes in front.
+All of them are listed with values in the table near the end. Short notes in source order: `kThreads` and `kQueue` size the thread pool, `kThreadsOfGame` is what one game has of it at once; `kMaxRemoteRooms` and `kMaxRemoteRoomsOfHome` cap rooms this server runs for other homes; `kMaxEvents`, `kLeastMessages`, `kMaxMessageBytes`, `kNotesOfPlayer`, `kInboxOfPlayer`, `kMaxNotes`, `kEventsInStep`, `kEventsTime` limit how many player events a room takes, all together and of one player; `kKickedFor` is how long a kicked player waits; `kMaxStrikes` is how many crashes in a row kill a room; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` are the time budgets of Luau steps; `kQuietCheck` is how often a tickless room looks at its players; `kTicketLife` is the life of a socket ticket; `kMaxWaitingLogs`, `kMaxWaitingLogsOfGame` and `kLogsInSecond` limit log lines; `kOwnThreadRate` and `kSpin` are for rooms with their own thread; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` are the ping system; `kSyncFullEvery` is how often sync sends a full snapshot; `kRemoteBudget` and `kMostBudget` are the time on the threads of remote rooms, `kTellSlowEvery` how often the log says that a game takes more than its time, `kQuietTurn` how long a room may be without a turn before it goes in front.
 
 #### Anonymous namespace, part 1
 
@@ -129,9 +129,9 @@ Job-only data (only the job that holds `busy` touches it): `world_shapes` (the s
 
 Flags: `busy` (a job is running this room right now), `finished` (the room is over), `quiet` (the code has no tick, set by the job and read by the scheduler), `memory` and `metered_at` (for memory billing).
 
-Locks: `mutex` (the room lock) and `inbox_mutex` (a second lock only for the inbox and `greeted`). The inbox has its own lock so that network threads adding to it never wait behind a step of the room.
+Locks: `mutex` (the room lock) and `inbox_mutex` (a second lock only for `inbox`, `inbox_of`, `greeted` and `out`). They have their own lock so that network threads never wait behind a step of the room. `inbox_of` counts what waits of each player (`Waits`: notes and bytes), `out` has the kicked players whose sockets close.
 
-State under the mutex: `allowed` (empty means every player of the game may join), `connected` (player id to `weak_ptr<Channel>`; weak so a closed socket just expires), `kicked`, `events`, `empty_since`, `closing`, `close_reason`, `close_result` (JSON text, default "null"), `pings`, `lowest_pings`, `heard`, `ping_times`, `seats`, `sync`, `sync_greet`, `sync_full_at`, `sync_stepped_at`, `kick_suspicion`.
+State under the mutex: `allowed` (empty means every player of the game may join), `connected` (player id to `weak_ptr<Channel>`; weak so a closed socket just expires), `kicked` (player to when), `events` with the counts of what waits in it (`messages`, `message_bytes`, `messages_of`, `cheats_waiting`), `empty_since`, `closing`, `close_reason`, `close_result` (JSON text, default "null"), `pings`, `lowest_pings`, `heard`, `ping_times`, `seats`, `sync`, `sync_greet`, `sync_full_at`, `sync_stepped_at`, `kick_suspicion`.
 
 ##### `Room::count_bytes(sent, received)`
 Adds to `sent_bytes` and `received_bytes`; for a remote room also to `beat_sent` and `beat_received`. Called by `deliver` and by the message handlers.
@@ -158,7 +158,16 @@ Sends `room.message` with the `text` (already JSON) to one player. Looks the cha
 Same message to everybody. It builds the binary and the text version at most once each (lazily) and reuses them. Uses `targets()`.
 
 ##### `room_kick(player)`
-Removes the player from `connected`, `seats`, `heard`, adds it to `kicked`, calls `greet(false)`, queues a "leave" event, then (outside the lock) sends `room.kicked` and schedules the session drop. Returns false when the player was not connected. Callers: Luau via the interface, and `Host::cheat` when suspicion is too high.
+Notes the player and the time in `kicked`, calls `gone`, and notes it in `out` for the network threads, then (outside the lock) sends `room.kicked` and schedules the session drop. Returns false when the player was not connected. `join` lets the player in again after `kKickedFor`. Callers: Luau via the interface, and `Host::cheat` when suspicion is too high.
+
+##### `gone(player)`
+Everything a player that is out leaves behind: `connected`, `seats`, `heard`, `pings`, `lowest_pings`, `sync_greet` and its synced objects (`sync.forget`, what it held goes back to the server), `greet(false)` and a "leave" for the code. Used by a kick, a leave and a lost connection. The caller holds the mutex.
+
+##### `tell(phase, player)`
+Queues a "join" or a "leave". The same one twice in a row is told once, and a leave takes back a join that still waits when nothing of the player came between them: the code never heard of it. So a player that comes and goes fast has two of these waiting at most.
+
+##### `takes_message(player, size)`, `add_message(player, text)`, `took(event)`
+The share of the messages. A room holds `kMaxEvents` messages of `kMaxMessageBytes` together, and one player has `kMaxEvents / (players + 1)` of them, `kLeastMessages` at least: one that floods waits behind its own, the others still find room. Joins, leaves and cheats don't count. `add_message` queues one and counts it, `took` counts an event out that a step takes. The caller holds the mutex.
 
 ##### `room_close(result)`
 From Luau: sets `closing` with reason "code" and the result JSON, only if not already closing. The real closing happens in `work`.
@@ -169,8 +178,8 @@ From Luau: sets `closing` with reason "code" and the result JSON, only if not al
 ##### `room_history()`, `room_state()`, `room_world()`
 Return raw pointers to `history`, `replica` and `world` for the Luau side (history is for lag-compensation style rewind, `replica` is the state replicated to players, `world` is for casts). `room_world()` is null when the template has no world.
 
-##### `room_object_holder(key)`, `room_object_reclaim(index)`, `room_synced(owner)`
-Pass-throughs to `Sync` (`holder`, `reclaim`, `listing`), each under the mutex. `room_object_reclaim` does nothing without a world.
+##### `room_object_holder(key)`, `room_object_reclaim(index)`, `room_synced(owner)`, `room_spectate(player, on)`
+Pass-throughs to `Sync` (`holder`, `reclaim`, `listing`, `spectate`), each under the mutex. `room_object_reclaim` does nothing without a world, `room_spectate` returns false for a player that isn't connected.
 
 ##### `targets()`
 Under the mutex, returns the open channels with the format (binary or not) each player asked for. Dead (expired) weak pointers are skipped.
@@ -182,10 +191,10 @@ Called by the job after its steps. Flushes the replica, then for every seat that
 Called about every `kPingEvery`. Records the current time in `ping_times` (keeps the last `kPingsKept`). To every connected player sends the room clock plus that player's current ping (`rtt`): binary as `kPing` with two f64 (NaN when no ping yet), text as `{"event":"room.ping","time":..,"rtt":..}`. The client must answer with a pong carrying the same `time`.
 
 ##### `take_inbox()`
-(The comment above it in the source about pongs is a leftover; ignore it.) The caller must hold the mutex. It swaps the inbox out under `inbox_mutex`, and for each note: skips it if the player is not connected or is kicked; "message" goes to `events` while fewer than `kMaxEvents`; "ack" raises `seats[player].acked` (max, clamped to 32 bits); "pong" calls `take_pong`; "move" calls `sync.move`.
+(The comment above it in the source about pongs is a leftover; ignore it.) The caller must hold the mutex. It swaps the inbox out under `inbox_mutex` and clears `inbox_of`, and for each note: skips it if the player is not connected or is kicked; "message" goes to `events` when `takes_message` says so; "ack" raises `seats[player].acked` (max, clamped to 32 bits); "pong" calls `take_pong`; "move" calls `sync.move`.
 
 ##### `sync_step()`
-Runs after the tick. Under the mutex: returns at once when sync is idle and nobody waits for a greeting. Otherwise it computes `seconds` since the last sync step (clamped 0..0.25), runs `sync.step(world, now, seconds, pings, lowest_pings)`, decides whether this round is a "full" round (`kSyncFullEvery` passed), and for each binary player asks `sync.view(...)` and queues: `sync.spawned` and `sync.despawned` events, `sync.authority` events for objects that player sees, and the state packets. Owners also get `sync.correction` events. Sync works in binary only; text players get nothing. It then calls `sync.sent()`, clears `sync_greet`, and for each cheat report pushes a "cheat" event so the room's Luau code hears it (and decides what a cheat costs). Returns the reports. Sends happen after the lock.
+Runs after the tick. Under the mutex: returns at once when sync is idle and nobody waits for a greeting. Otherwise it computes `seconds` since the last sync step (clamped 0..0.25), runs `sync.step(world, now, seconds, pings, lowest_pings)`, decides whether this round is a "full" round (`kSyncFullEvery` passed), and for each binary player asks `sync.view(...)` and queues: `sync.spawned` and `sync.despawned` events, `sync.authority` events for objects that player sees, and the state packets. Owners also get `sync.correction` events. Sync works in binary only; text players get nothing. It then calls `sync.sent()`, clears `sync_greet`, and for each cheat report pushes a "cheat" event (`kMaxEvents` of them wait at most) so the room's Luau code hears it (and decides what a cheat costs). Returns the reports. Sends happen after the lock.
 
 ##### `take_pong(player, time, came)`
 Caller holds the mutex. A pong is accepted only if `time` is one of the last `ping_times`, and `0 <= came - time <= kMaxPing`. Then it marks the player `heard`, updates `lowest_pings` (min), and `pings` (first sample as is, then an exponential average with factor `kPingSmoothing`).
@@ -208,26 +217,27 @@ Milliseconds of the steady clock.
 Memory billing. Swaps `metered_at` to now (atomic `exchange`, so a regular count and the last count of a room never count the same moment twice) and adds `memory * elapsed_ms / 1000` byte-seconds: for a remote room into `beat_byte_seconds`, otherwise into `usage::meter().add_loop_memory(game, ...)`. Called by `collect_beats`, `meter_memory`, `finish`.
 
 ##### `tell_waits(room)`
-Takes and zeroes `waited_calls` and `waited_micros`; if there were calls, adds a log line (if fewer than `kMaxWaitingLogs` are waiting) saying how many calls waited for the home server of the game, and how long. The text also explains which calls wait (first read of a key, increments, versions, onlyIfAbsent, storage, rooms). Called by `collect_beats` and by `finish` for remote rooms.
+Takes and zeroes `waited_calls` and `waited_micros`; if there were calls, adds a log line (if fewer than `kMaxWaitingLogsOfGame` are waiting) saying how many calls waited for the home server of the game, and how long. The text also explains which calls wait (first read of a key, increments, versions, onlyIfAbsent, storage, rooms). Called by `collect_beats` and by `finish` for remote rooms.
 
 ##### `ends_mutex`, `ends`
 Map from home name to a list of JSON "end records" of remote rooms that finished here. `collect_beats` empties it; `return_beat` refills it.
 
 ##### `class Host`
-The scheduler. One global instance through `host()`. Members: `pool_` (a `core::ThreadPool` of `kThreads` threads, queue size `kQueue`, per-lane limit `kQueue/4`, per-group limit `kQueue/2`, `kThreadsOfGame` threads for one lane), `held_` (a `core::Allowance`: the time the rooms of a game hold the threads), `slow_told_` (when the log last said that the rooms of a game take more, under `log_mutex_`), `timer_` (a `jthread` running `schedule`), `queue_` (a multimap from due time to room), `rooms_` (id to room), `tickets_`, the log lists and their mutex, `own_` (rooms with their own thread), `max_own_` (= max(2, hardware threads)).
+The scheduler. One global instance through `host()`. Members: `pool_` (a `core::ThreadPool` of `kThreads` threads, queue size `kQueue`, per-lane limit `kQueue/4`, per-group limit `kQueue/2`, `kThreadsOfGame` threads for one lane), `held_` (a `core::Allowance`: the time the rooms of a game hold the threads), `slow_told_` (when the log last said that the rooms of a game take more, under `log_mutex_`), `timer_` (a `jthread` running `schedule`), `queue_` (a multimap from due time to room), `rooms_` (id to room) under `rooms_mutex_`, a shared mutex, because the network threads look rooms up all the time and must not wait behind the scheduler; `tickets_`, `ticket_of_` (room and player to its ticket) and `given_` (tickets by the end of their time) under `tickets_mutex_`; the log lists with what each game has in them (`logs_of_`, `cheats_of_`) and their mutex, `own_` (rooms with their own thread), `max_own_` (= max(2, hardware threads)).
 
 - `Host()` builds the pool and starts the timer thread.
-- `start(room)`: under `mutex_`, registers the room in `rooms_`; erases finished `Own` entries (this joins their threads); if `room->rate >= kOwnThreadRate` and there are fewer than `max_own_` own threads, starts an own thread running `run_own`; otherwise puts the room in the queue due now and wakes the timer. Called by `open` and `start_remote`.
+- `start(room)`: registers the room in `rooms_`, then under `mutex_`: erases finished `Own` entries (this joins their threads); if `room->rate >= kOwnThreadRate` and there are fewer than `max_own_` own threads, starts an own thread running `run_own`; otherwise puts the room in the queue due now and wakes the timer. Called by `open` and `start_remote`.
 - `find(id)`: the room or null. Used everywhere.
 - `of_game(game_id)`: rooms of one game (no caller found in this file; unclear if used elsewhere, it is a private-namespace class so probably unused).
 - `remote(home*)`: counts unfinished remote rooms, of one home or (null) of all. Used by `start_remote` for the limits.
 - `all()`: copy of every room pointer. Used by `collect_beats`, `take_bytes`, `running`, `stop_all`, `meter_memory`.
-- `give_ticket(room, player)`: makes a 24-byte random token (`auth::random_token(24)`), erases expired tickets (no sweeper thread: old ones go when a new one is made), stores a ticket valid `kTicketLife`, returns the token.
-- `take_ticket(ticket)`: finds it, returns nothing if missing or expired, else erases it (one use) and returns it. This is the one-use guarantee. Tickets are per server, in memory: a restart loses them.
-- `cheat(room, report)`: called by the job for each sync report. If the template has `kick_suspicion` and the report's suspicion reaches it, and `room_kick` works, it logs "kicked ..." and keeps a cheat report with `kicked = true`, and returns. Otherwise it writes at most one log line and one cheat report per second per player.
-- `keep_cheat(room, report, kicked)`: builds a `logs::Line` whose message is a JSON text (room, player, object, kind, by, suspicion rounded to 2 decimals, kicked). A remote room puts it in `beat_cheats` (under the room mutex, up to `kMaxWaitingLogs`); a local room puts it in `cheats_` (under `log_mutex_`).
+- `give_ticket(room, player)`: makes a 24-byte random token (`auth::random_token(24)`), erases the expired ones at the front of `given_` (no sweeper thread: old ones go when a new one is made), stores a ticket valid `kTicketLife`, returns the token. A player has one ticket for a room, a new one takes the place of the one before.
+- `take_ticket(ticket)`: finds it, returns nothing if missing or expired, else erases it (one use) and returns it. This is the one-use guarantee. Tickets are per server, in memory: a restart loses them. Private `forget_ticket(ticket)` takes one out of `tickets_` and `ticket_of_`.
+- `cheat(room, report)`: called by the job for each sync report. If the template has `kick_suspicion` and the report's suspicion reaches it, and `room_kick` works, it logs "kicked ..." and keeps a cheat report with `kicked = true`, and returns. Otherwise it keeps at most one cheat report per second per player for the panel and writes a log line for it. The line counts for the `kLogsInSecond` of the room (`log_lines`), the report doesn't; a room without a tick opens the window of a second here.
+- `tell_unknown(room)`: a line in the log for each prefab a player made, or wanted to make, that the template says nothing about (`Sync::take_unknown`), once in the life of the room. It says whether players can't make it or only its speed is checked.
+- `keep_cheat(room, report, kicked)`: builds a `logs::Line` whose message is a JSON text (room, player, object, kind, by, suspicion rounded to 2 decimals, kicked). A remote room puts it in `beat_cheats` (under the room mutex, up to `kMaxWaitingLogsOfGame`); a local room puts it in `cheats_` (under `log_mutex_`, with the same limits as `log`).
 - `take_cheats()`, `take_logs()`: swap out the lists. Used by `flush_logs`.
-- `log(room, failed, message)`: remote room: into `beat_logs`; local: into `logs_`. Both drop lines past `kMaxWaitingLogs` (2000).
+- `log(room, failed, message)`: remote room: into `beat_logs`; local: into `logs_`. A room drops lines past `kMaxWaitingLogsOfGame` (1000) in `beat_logs`, a game has as many in `logs_` and all games together `kMaxWaitingLogs` (10000): one game can't push the lines of others out.
 - `counts()`: copies the rooms under the lock, then counts rooms and players per game. Used by `counts_here`.
 - private `struct Own { room, thread }`: a room and its dedicated `jthread`.
 - private `ends_now(room)`: is there something the room ends for: it was closed, its lifetime is over, or the server takes a new release and the deadline passed or nobody is in the room.
@@ -265,13 +275,13 @@ The job of the pool. Asks `held_` whether the rooms of the game still have time 
 The job of one step of a room. Wrapped in a CPU meter scope `usage::cpu::Scope(game_id)`, and in `try/catch`: any exception ends the room as "error: <what>".
 
 1. First run: builds the `RoomWorld` from `world_shapes` (and adds its moving objects to sync as server objects), the `History` (with the rate), the `LoopMachine` from the bytecode. If the machine has an error: logs it, finishes the room with "error: ...", returns. Otherwise sets `quiet = !has("tick")`, sets memory, starts the meter, logs "opened", and runs the "start" step with `kStartBudget`.
-2. Under the mutex: `take_inbox`; walk `connected`: a player whose channel expired, or who answered pings before but is silent for `kSilentFor` (10 s) ("lost"), gets removed with a "leave" event and all its state forgotten; lost players are collected in `silent` and their sessions dropped. Takes up to `kEventsInStep` (256) events from the queue. If someone is connected, resets `empty_since`.
-3. Runs the events one by one (only if the code has that hook), each with `kEventBudget`, but stops after `kEventsTime` (20 ms) (the first one always runs). Events that did not fit go back to the front of the queue in order. This stops a flood from holding a pool thread.
+2. Under the mutex: `take_inbox`; walk `connected`: a player whose channel expired, or who answered pings before but is silent for `kSilentFor` (10 s) ("lost"), gets removed with `gone`; lost players are collected in `silent` and their sessions dropped. Takes up to `kEventsInStep` (256) events from the queue. If someone is connected, resets `empty_since`.
+3. Runs the events one by one (only if the code has that hook), each with `kEventBudget`, but stops after `kEventsTime` (20 ms) (the first one always runs). Events that did not fit go back to the front of the queue in order, and into its counts. This stops a flood from holding a pool thread.
 4. If any join or leave ran and the room is local, updates `rooms.players` in the database. A database that fails here only gets a line in stderr, the next player that comes or goes writes the count again.
 5. Decides if it must close, in this order: `closing` set (reason as set), lifetime reached ("lifetime"), empty too long ("empty"), server updating and the deadline passed or the room has been empty for the update's `empty_close` ("update"). If so: runs "stop" (budget `kStartBudget`) if the code has it, `finish`, returns.
 6. Pings the players if `kPingEvery` has passed.
 7. `history->begin(now)` starts a frame. If the code has "tick": computes the seconds since the last tick and runs it with a budget of half a tick period, at most `kMaxTickBudget` (50 ms).
-8. `sync_step()` and `cheat()` for each report; `sync_state()`.
+8. `sync_step()` and `cheat()` for each report; `tell_unknown()`; `sync_state()`.
 9. Recomputes `quiet`: a room without tick but with synced objects steps often (not quiet), else quiet.
 10. `busy = false` at the end (also after `finish`).
 
@@ -306,7 +316,7 @@ Gives the id of a new room when the game has a place for it, an empty text when 
 ##### `open(database, game_id, template_name, options)`
 Opens a room and returns its id or an error code (string). Steps:
 
-1. Read the template by name, with the owner's plan, the connection settings, the world hash of the live version, `kick_suspicion` and `interest_radius`. Errors: `template_not_found`, `template_not_published` (no live version).
+1. Read the template by name, with the owner's plan, the connection settings, the world hash of the live version, `kick_suspicion`, `interest_radius` and `sync_objects`. Errors: `template_not_found`, `template_not_published` (no live version).
 2. Region: `options.region` or the first of `regions_of`; if not among them: `region_not_allowed`.
 3. Open-room limit: `plan.max_rooms`, times the number of regions for a game with extra regions. Counts rows `open` in `rooms` for the game. Error `too_many_rooms`. Asked here so that nothing slow starts for a room that has no place, and again in step 9.
 4. Lifetime: `options.lifetime_seconds` or the template's; must be 10..`kMaxLifetimeSeconds` (24 h), else `invalid_lifetime`.
@@ -314,15 +324,15 @@ Opens a room and returns its id or an error code (string). Steps:
 6. `place(...)`; errors pass through.
 7. If this server runs it: compile through `compiled` (null gives `template_not_published`); load the world with `worlds::shared(game, hash)` (failure gives `world_unavailable`, also when the worlds of the open rooms of the game take 256 MB on this server; the reason is in the log).
 8. Rate = min(template rate, `plan.max_room_tick_rate`).
-9. `take_place(...)` counts again and gives the id (none: `too_many_rooms`), so many opens at once can't go over the plan. INSERT the room row with that id and `closes_at = now() + lifetime`, and the invited players into `room_players`.
+9. `take_place(...)` counts again and gives the id (none: `too_many_rooms`), so many opens at once can't go over the plan. In one transaction: INSERT the room row with that id and `closes_at = now() + lifetime`, and the invited players into `room_players`, so the players of a match find their room at the same moment.
 10. Look up the plugin access of the game (`players::find_access_by_id(..., "plugins")`); none gives `template_not_found`. (The row is already inserted at this point, and it is not closed on this error. Unclear if that leaves an orphan open record; the code does not close it.)
-11. If another node: reads the source and sends a spec JSON (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, `budgetMs` (`plan.room_budget_ms`), connection, and optionally world hash, kickSuspicion, interestRadius) to `/api/network/rooms/start` with a timeout of 10 s (60 s with a world, because the other server fetches and builds it). When a run of code opens the room (`options.give_up`), the wait ends with the run, but it is half a second at least. On failure it closes the row with reason "the server of the region refused it" and returns the other server's error text or `region_unavailable`. The bytecode never travels; the other server compiles the source itself.
-12. Local: build the `Room`, fill it (including `sync.set_interest` and `budget_ms` of the plan), `host().start`.
+11. If another node: reads the source and sends a spec JSON (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, `budgetMs` (`plan.room_budget_ms`), connection, `syncObjects`, and optionally world hash, kickSuspicion, interestRadius) to `/api/network/rooms/start` with a timeout of 10 s (60 s with a world, because the other server fetches and builds it). When a run of code opens the room (`options.give_up`), the wait ends with the run, but it is half a second at least. On failure it closes the row with reason "the server of the region refused it" and returns the other server's error text or `region_unavailable`. The bytecode never travels; the other server compiles the source itself.
+12. Local: build the `Room`, fill it (including `sync.set_interest`, `sync.set_prefabs` and `budget_ms` of the plan), `host().start`.
 
 Side effects: database writes; maybe a network call. Callers: `routes.cpp` (panel and client), `matching.cpp`, Luau `rooms.open` in `vm.cpp`.
 
 ##### `start_remote(spec, home)`
-The other side of `open`, run on the server that gets the room. Limits first: `server_full` if this home already has `kMaxRemoteRoomsOfHome` rooms here or all homes have `kMaxRemoteRooms`. Then compiles the source through `plugins::compiled` (key `source <SHA-256 of the source>`), error `template_not_published` if it does not compile. Builds the `Room` with every field read defensively from the JSON (rate clamped 1..128, players 1..1000, lifetime 10..24 h, `budgetMs` 100..`kMostBudget` and `kRemoteBudget` when the home doesn't say it, defaults for the connection). Sets `remote_room = true` and `home`. `kickSuspicion` is accepted only between 0 and 1 (exclusive), `interestRadius` between 1 and 10000. Validates: id and game must be UUIDs and the room id must not already exist here, else `invalid_request`. The world hash must be 64 hex characters (else `invalid_request`); the world is fetched from the home by `network::fetch_world` only if not already cached (failure gives `world_unavailable`). It builds a small `access` (game, module "plugins", connection fields) because every data call goes to the home. Adds `emptyClose` and the allowed players, then `host().start`. Caller: `network.cpp` handler of `/api/network/rooms/start`. Note: the id and the game id are checked only after other work (compile, etc.); the check of an existing room is not atomic with `start`, so two simultaneous starts with one id are possible in theory.
+The other side of `open`, run on the server that gets the room. Limits first: `server_full` if this home already has `kMaxRemoteRoomsOfHome` rooms here or all homes have `kMaxRemoteRooms`. Then compiles the source through `plugins::compiled` (key `source <SHA-256 of the source>`), error `template_not_published` if it does not compile. Builds the `Room` with every field read defensively from the JSON (rate clamped 1..128, players 1..1000, lifetime 10..24 h, `budgetMs` 100..`kMostBudget` and `kRemoteBudget` when the home doesn't say it, defaults for the connection). Sets `remote_room = true` and `home`. `kickSuspicion` is accepted only between 0 and 1 (exclusive), `interestRadius` between 1 and 10000, `syncObjects` goes through `read_prefabs`. Validates: id and game must be UUIDs and the room id must not already exist here, else `invalid_request`. The world hash must be 64 hex characters (else `invalid_request`); the world is fetched from the home by `network::fetch_world` only if not already cached (failure gives `world_unavailable`). It builds a small `access` (game, module "plugins", connection fields) because every data call goes to the home. Adds `emptyClose` and the allowed players, then `host().start`. Caller: `network.cpp` handler of `/api/network/rooms/start`. Note: the id and the game id are checked only after other work (compile, etc.); the check of an existing room is not atomic with `start`, so two simultaneous starts with one id are possible in theory.
 
 ##### `close_here(room_id, reason)`
 If the room runs here, calls `close(room->game_id, room_id, reason)`. Called by the network handlers when a home asks.
@@ -364,7 +374,7 @@ Number of rooms in memory here. Used for the "updating" state.
 For shutdown: sets `closing` with reason "the server stopped" on every room, then sleeps in 20 ms steps until all rooms are gone or `at_most` passes, and prints how many ended. The rooms end on their own threads (running "stop" with the usual budget).
 
 ##### `join(game_id, room_id, player_id)`
-Gives a player a socket ticket. Not here: looks at the database; if the room is on another node asks it (`/api/network/rooms/join`) and returns that node's ticket, the node's address and its WebTransport info (if that call fails it returns the other node's `error` text, or `room_unavailable` when there is none); if the row says it is on this node but it is not in memory: `room_not_found`. Here: checks game, finished, closing (`room_not_found`), `allowed` (`not_invited`) and size (`room_full`, a player already connected may reconnect). The ticket comes from `give_ticket` and the WebTransport info from `webtransport::info()`. Note: the check is not a reservation; two players can pass at the same time and hello decides.
+Gives a player a socket ticket. Not here: looks at the database; if the room is on another node asks it (`/api/network/rooms/join`) and returns that node's ticket, the node's address and its WebTransport info (if that call fails it returns the other node's `error` text, or `room_unavailable` when there is none); if the row says it is on this node but it is not in memory: `room_not_found`. Here: checks game, finished, closing (`room_not_found`), `allowed` (`not_invited`) size (`room_full`, a player already connected may reconnect) and a kick in the last `kKickedFor` (`kicked`; one that is longer ago is forgotten, the player may come back). The ticket comes from `give_ticket` and the WebTransport info from `webtransport::info()`. Note: the check is not a reservation; two players can pass at the same time and hello counts again.
 
 ##### `describe(game_id, room_id)`
 JSON text for a client: id, template, region, tick rate, players, max players, `closesIn` seconds, `url` (empty for this server, else the address of the node), `connection` settings (with defaults when the template row is gone). Empty when the room is not open.
@@ -389,13 +399,13 @@ The slow path for a move (when it came through the pool): finds the room, under 
 ##### `answer(socket_game, channel, type, data, binary, datagrams)`
 The main handler of what a player says. Returns `{status, body}` JSON. Steps: room not found or finished: 404 `room_not_found`. Under the mutex: kicked: 403 `kicked`. Then by `type`:
 
-- `hello`: puts the channel in `connected`, calls `greet`, resets the seat (format, `acked = 0`, fresh viewer, `viewer.reliable = !datagrams`), forgets the old pong time, queues a "join" event only if this is a new player (not a reconnect), marks the player in `sync_greet` so it gets every object, and returns 200 with the room id and the list of connected players.
+- `hello`: 409 `room_full` when the room filled since the ticket was given (a player already connected may reconnect). Else puts the channel in `connected`, calls `greet`, resets the seat (format, `acked = 0`, fresh viewer, `viewer.reliable = !datagrams`), forgets the old pong time, queues a "join" with `tell` only if this is a new player (not a reconnect), marks the player in `sync_greet` so it gets every object, and returns 200 with the room id and the list of connected players.
 - Before hello, anything else gives 409 `say_hello_first`.
 - `ack`: raises `acked` from `data.seq` (unsigned). 200.
 - `pong`: `take_pong(player, data.time, now)`. 200.
-- `message`: data must exist, be `data::storable` and not bigger than `data::kMaxValueSize`; else 400 `invalid_message`. If `events` already has `kMaxEvents`: 429 `room_busy`. Else queues a "message" event and returns 202.
-- `leave`: removes the player from connected, seats, heard, sync; queues "leave"; 200. (It does not add to `kicked`.)
-- `sync.spawn`: only for binary seats (400 `sync_needs_binary`); calls `sync.spawn(player, data)`; returns the object id or the error text from sync.
+- `message`: data must exist, be `data::storable` and not bigger than `data::kMaxValueSize`; else 400 `invalid_message`. When `takes_message` says no: 429 `room_busy`. Else `add_message` and 202.
+- `leave`: `gone(player)`; 200. (It does not add to `kicked`.)
+- `sync.spawn`: only for binary seats (400 `sync_needs_binary`); calls `sync.spawn(player, data, now)`; returns the object id or the error text from sync.
 - `sync.list`: every object visible to this player (`sync.everything(player)`), for a client that saw an unknown object in a snapshot (a UDP event may be lost, a call is retried).
 - `sync.despawn`: needs an integer `object` >= 0 (clamped to 32 bits); 200 if `sync.despawn` accepted it else 404 `object_not_found`.
 - anything else: 404 `unknown_type`.
@@ -412,7 +422,7 @@ Pool path for WebSocket messages. Binary goes to `binary_answer`. Text: parses J
 Network-thread version of the upgrade: nothing (so the normal path runs) when there is no `ticket` query value; otherwise the same as `socket_accept`. In `main.cpp` the generic player accept is used when the ticket is empty, so this one is about speed.
 
 ##### `socket_quick(socket_game, message, binary)`
-Network-thread fast path (no thread pool) for inputs, acks, pongs and moves. Return values: nothing (`nullopt`) means "this needs the pool" (a hello, a call, a leave, any other type, a player that did not greet or was kicked, a bad packet); an empty string means "handled, no answer"; a text means "send this reply". It builds a `Note`: binary reads the kind (input, move, ack, pong; stamps `came` for moves and pongs); text accepts only types message, ack, pong, and a text message must have `data`. For a message it checks the JSON is valid, `storable` and within `kMaxValueSize` (400 `invalid_message` if not). Then finds the room (404 `room_not_found`), and under `inbox_mutex`: refuses if the player is not in `greeted` (back to the pool), refuses with 429 `room_busy` when the inbox has `2 * kMaxEvents`, else pushes the note. Counts received bytes. A text note with an id gets an immediate reply (202 for a message, 200 for others). The room takes the note at its next step.
+Network-thread fast path (no thread pool) for inputs, acks, pongs and moves. Return values: nothing (`nullopt`) means "this needs the pool" (a hello, a call, a leave, any other type, a player that did not greet or was kicked, a bad packet); an empty string means "handled, no answer"; a text means "send this reply". It builds a `Note`: binary reads the kind (input, move, ack, pong; stamps `came` for moves and pongs); text accepts only types message, ack, pong, and a text message must have `data`. For a message it checks the JSON is valid, `storable` and within `kMaxValueSize` (400 `invalid_message` if not). Then finds the room (404 `room_not_found`), and under `inbox_mutex`: refuses if the player is not in `greeted` (back to the pool), refuses with 429 `room_busy` when `kNotesOfPlayer` notes or `kInboxOfPlayer` bytes of this player wait or the inbox has `kMaxNotes`, else pushes the note and counts it in `inbox_of`. Counts received bytes. A text note with an id gets an immediate reply (202 for a message, 200 for others). The room takes the note at its next step.
 
 ##### `socket_refusal(message, binary)`
 When the server has no room to queue a message, answers `busy` (status 503) to a call that has an id (binary: a `kCall` packet gets a `kReply` with 503; text: any object with an `id`). Everything else gets an empty string.
@@ -427,7 +437,7 @@ TCP/UDP path. A first byte of 0x80 or more means the binary format; otherwise JS
 Takes the room out of `room:<room>:<player>` (`socket_target`) and returns the `game_id` of that room; an id that is no socket of a room comes back as it is, and a room that is gone gives its own id. The calls of all players of a room stand in line as the game of the room with it. Callers: `Sockets::counts_for` of the HTTP server (`main.cpp`) and the room sessions of `webtransport/server.cpp`.
 
 ##### `socket_closed(socket_game)`
-True when the socket must close: the room is gone or finished, or the player is kicked. (For a malformed `socket_game` it also returns true.) Caller: `main.cpp` and the WebTransport server, which poll it.
+True when the socket must close: the room is gone or finished, or the player is kicked and hasn't come back (`out`, under `inbox_mutex`: the network threads ask this for every socket and don't wait for a step). (For a malformed `socket_game` it also returns true.) Caller: `main.cpp` and the WebTransport server, which poll it.
 
 ##### `meter_memory()`
 Does `meter_room` for every room. Called by the ticker in `main.cpp`.
@@ -450,8 +460,11 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 | `kQueue` | 4096 | Pool queue size; one game may use a quarter, the games of one home half |
 | `kMaxRemoteRooms` | 10000 | Rooms this server runs for other homes, all together |
 | `kMaxRemoteRoomsOfHome` | 5000 | Same, for one home |
-| `kMaxEvents` | 1024 | Events waiting in a room; above this messages are dropped / refused with `room_busy` |
-| inbox limit | 2 x `kMaxEvents` | The inbox of the quick path; above this `room_busy` |
+| `kMaxEvents` / `kMaxMessageBytes` | 1024 / 8 MiB | Messages waiting in a room; above this they are dropped / refused with `room_busy` |
+| `kLeastMessages` | 16 | Messages of one player at least, else its share of `kMaxEvents` |
+| `kNotesOfPlayer` / `kInboxOfPlayer` | 512 / 512 KiB | Notes of one player in the inbox of the quick path, the bytes of its inputs; above this `room_busy` |
+| `kMaxNotes` | 65536 | Notes of all players in it |
+| `kKickedFor` | 3 s | Before a kicked player may join again |
 | `kEventsInStep` | 256 | Events taken before one tick |
 | `kEventsTime` | 20 ms | Event running stops after this time per step |
 | `kMaxStrikes` | 5 | Crashes in a row before the room ends |
@@ -460,7 +473,7 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 | `kStartBudget` | 100000 us | Budget of the start and stop steps |
 | `kQuietCheck` | 250 ms | Longest wait of a room without tick |
 | `kTicketLife` | 60 s | Life of a socket ticket (one use) |
-| `kMaxWaitingLogs` | 2000 | Waiting log lines (and cheat lines) per list |
+| `kMaxWaitingLogs` / `kMaxWaitingLogsOfGame` | 10000 / 1000 | Waiting log lines (and cheat lines) per list, of all games and of one |
 | `kLogsInSecond` | 20 | Log lines per room per second |
 | `kOwnThreadRate` | 128 | A room with this rate or higher may get its own thread |
 | `max_own_` | max(2, hardware threads) | Most own threads |
@@ -488,12 +501,12 @@ Stores the session table pointer. Called when routes are added (`routes.cpp`).
 
 ## Things that bite
 
-- **Locks.** `Room::mutex` guards most of the state. `inbox_mutex` guards only `inbox` and `greeted`. Sending to a channel is done after releasing the room lock (collect first, send later); keep it so. `take_inbox` and `take_pong` need the caller to hold `mutex` (no check). `greet` takes `inbox_mutex` while the caller may hold `mutex`: always take them in that order (mutex then inbox_mutex), never the reverse.
+- **Locks.** `Room::mutex` guards most of the state. `inbox_mutex` guards only `inbox`, `inbox_of`, `greeted` and `out`. `rooms_mutex_`, `tickets_mutex_` and `mutex_` of the host are never held together or with a lock of a room. Sending to a channel is done after releasing the room lock (collect first, send later); keep it so. `take_inbox` and `take_pong` need the caller to hold `mutex` (no check). `greet` takes `inbox_mutex` while the caller may hold `mutex`: always take them in that order (mutex then inbox_mutex), never the reverse.
 - **`busy` means one job at a time.** `work` assumes only one thread touches the "job-only" members (`machine`, `world`, `history`, `replica`). Do not touch them from other threads. `quiet` is atomic only because the scheduler reads it.
 - **Member order in `Room`.** `world` is declared before `machine` so the machine (which uses the world) is destroyed first.
 - **Late ticks are dropped.** There is no catch-up in `schedule` or `run_own`. A slow room loses ticks, and so do the other rooms of its game when they together take more than `budget_ms`.
 - **A step is one transaction.** Data changes of Luau only become visible (and realtime changes only go out) at the commit after the step.
-- **Kicked players.** The comment on `kicked` says "they can join again", but in this file nothing ever removes a player from `kicked`: `answer` returns 403 `kicked` for that player for the life of the room, and `socket_closed` stays true (unclear if a rejoin is handled somewhere else; I found no such code here).
+- **Kicked players.** `answer` returns 403 `kicked` until `join` gives the player a new ticket, `kKickedFor` after the kick at the soonest. `kicked` (under the mutex) and `out` (under `inbox_mutex`) say the same thing to different threads: change both.
 - **Close is two steps.** `close`, `room_close`, a crash or `stop_all` only set `closing`; the room really ends in its next `work`. A room that never runs again (for example the pool refuses jobs) never ends.
 - **Tickets live in memory of one server.** Join on a remote node gives a ticket from that node; the ticket is useless on another.
 - **Remote rooms never send data to the home directly.** Usage, logs and ends travel in beats. If `return_beat` is not called after a failed send, usage and ends are lost.

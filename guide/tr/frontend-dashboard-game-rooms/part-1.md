@@ -27,6 +27,7 @@ Bölümde iki sayfa vardır. Liste sayfası (`rooms/page.tsx` + `room-list.tsx`)
       Go back    -> POST .../templates/rollback
       Delete     -> POST .../templates/delete
       <ConnectionSettings> and <WorldSettings> -> POST .../templates/save (partial body, instant)
+      <SyncedObjects>                           -> the same with syncObjects, from its own Save objects
 ```
 
 Taslak (draft) ile yayın (publish) farkı: kaydetmek yalnızca bir taslak saklar. Yayınlamak numaralı bir sürümü canlıya alır; yeni odalar onu kullanır, açık odalar eski kodlarıyla çalışmaya devam eder. `liveVersion === null` hiç yayınlanmadığı anlamına gelir ("Draft" olarak gösterilir).
@@ -118,7 +119,7 @@ Mount olunca `/api/game/rooms/cheats?id=...` adresini bir kez çeker (yoklama yo
 ### `rooms/[templateId]/template-editor.tsx` — IDE benzeri şablon ekranı (client)
 
 #### `Template` ve `Settings` (tipler)
-`Template` = `RoomTemplate` artı `source`, `graph` (Kumi grafiği, şekli bilinmiyor), `versions` (`{version, createdAt}` listesi), `world`, `kickSuspicion`, `interestRadius`. `Settings`, yan panelin düzenlediği ve kodla birlikte kaydettiği şeydir: `tickRate`, `maxPlayers`, `lifetimeMinutes`, `emptyClose`, `matchSize`, `matchWait`, `playersOpen`.
+`Template` = `RoomTemplate` artı `source`, `graph` (Kumi grafiği, şekli bilinmiyor), `versions` (`{version, createdAt}` listesi), `world`, `kickSuspicion`, `interestRadius`, `syncObjects`. `Settings`, yan panelin düzenlediği ve kodla birlikte kaydettiği şeydir: `tickRate`, `maxPlayers`, `lifetimeMinutes`, `emptyClose`, `matchSize`, `matchWait`, `playersOpen`.
 
 #### `problems` (sabit)
 Hata kodu mesajları: `invalid_tick_rate`, `tick_rate_over_plan`, `invalid_max_players` (1 ile 1000), `invalid_lifetime` (10 saniye ile bir gün), `invalid_empty_close`, `invalid_match_size` (1 ile 1000), `invalid_match_wait` (0 ile 600 sn), `template_not_published`, `too_many_rooms`.
@@ -141,7 +142,7 @@ Veriyi state'te (`item`, `plan`, `rates`, `settings`, `start`, `notice`, `proble
 - `openRoom()`: şablon adıyla `/api/game/rooms/open` adresine gönderir (doğrudan gönderdiğine, `post` üzerinden geçmediğine dikkat). Başarı, kullanıcıya Rooms sayfasına bakmasını söyler.
 - `remove()`: onayı kapatır, `templates/delete` gönderir ve başarıda listeye `router.push` yapar.
 
-Çizim: yüklenene kadar null döndürür. Solda: bir çubuk (geri bağlantısı, canlıysa yeşil noktalı `name.luau`, "Not saved yet" veya bildirimi gösteren bir durum satırı, Save draft, Publish) ve `ScriptArea` (ortak kod editörü, `kind="room"`; `onChange`'i metni ve grafiği ref'lerde tutar ve değişti diye işaretler). Bir Kumi grafiği çizildiğinde `lightConsole` sınıfı kullanılır. Sağ taraftaki kartlar: **Room** (tick çipleri `plan.maxTickRate` üstünde devre dışı, en fazla oyuncu, ömür dakikası, boşken kapanma onay kutusu varsayılan 30 sn ve saniye alanı, açıklayıcı ipucu, yayınlanana kadar devre dışı "Open a room" düğmesi), **Connection** (`ConnectionSettings`'i gömer, hemen kaydedilir), `WorldSettings`, **Matching** (eşleşme boyutu, en uzun bekleme, oyuncular oda açabilir), **From Luau** (`ansekai.rooms.create`, `rooms.add`, `rooms.current()`, `rooms.join(id)` hakkında ipucu), **Versions** (Live etiketi veya Go back olan liste) ve `ConfirmDialog`'lu **Delete**. Sayı girişleri NaN olursa 1'e döner (matchWait 0'a döner). Room ve Matching kartlarında değiştirilen ayarlar yalnızca Save draft veya Publish ile kaydedilir; Connection ve World kartları hemen kaydeder.
+Çizim: yüklenene kadar null döndürür. Solda: bir çubuk (geri bağlantısı, canlıysa yeşil noktalı `name.luau`, "Not saved yet" veya bildirimi gösteren bir durum satırı, Save draft, Publish) ve `ScriptArea` (ortak kod editörü, `kind="room"`; `onChange`'i metni ve grafiği ref'lerde tutar ve değişti diye işaretler). Bir Kumi grafiği çizildiğinde `lightConsole` sınıfı kullanılır. Sağ taraftaki kartlar: **Room** (tick çipleri `plan.maxTickRate` üstünde devre dışı, en fazla oyuncu, ömür dakikası, boşken kapanma onay kutusu varsayılan 30 sn ve saniye alanı, açıklayıcı ipucu, yayınlanana kadar devre dışı "Open a room" düğmesi), **Connection** (`ConnectionSettings`'i gömer, hemen kaydedilir), `WorldSettings`, `SyncedObjects`, **Matching** (eşleşme boyutu, en uzun bekleme, oyuncular oda açabilir), **From Luau** (`ansekai.rooms.create`, `rooms.add`, `rooms.current()`, `rooms.join(id)` hakkında ipucu), **Versions** (Live etiketi veya Go back olan liste) ve `ConfirmDialog`'lu **Delete**. Sayı girişleri NaN olursa 1'e döner (matchWait 0'a döner). Room ve Matching kartlarında değiştirilen ayarlar yalnızca Save draft veya Publish ile kaydedilir; Connection ve World kartları hemen, Synced objects kendi düğmesiyle kaydeder.
 
 ### `rooms/[templateId]/connection-settings.tsx` — bağlantı diyaloğu
 
@@ -171,7 +172,24 @@ Mount olunca `/api/game/worlds?id=` adresinden dünyaları yükler. `World` tipi
 - `save(change)`: `worldId`, `kickSuspicion` veya `interestRadius` ile (yalnızca değişen alan) `templates/save` POST eder. Başarısızlıkta "It couldn't be saved." gösterir. Başarıda seçilen dünyayı hesaplar ve `onSaved`'i çağırır. Not: farklı bir dünya seçildiğinde `liveVersion` null olur (yalnızca aynı dünya için korunur).
 - İpuçları durumu anlatır: dünya yok (hareketler kontrol edilmez), henüz yayınlanmamış, canlı sürüm en sonuncudan eski veya tamamen canlı (sunucu, senkronize edilen bir nesnenin her hareketini ona karşı kontrol eder).
 - Kick onay kutusu (açılınca varsayılan 0.9) ve 0.05 ile 0.99 arası bir sayı; yalnızca 0 ile 1 arasında kesinlikle (strictly) yer alan değerler kaydedilir. Onay kutusu yalnızca bir dünya ayarlıysa görünür.
-- Interest radius onay kutusu (varsayılan 50; kick onay kutusunun aksine dünya olmasa bile görünür) ve 1 ile 10000 arası metre; aralık dışı değerler kaydedilmez. Yarıçap içindeki nesneler oyuncunun ekranında oluşturulur, daha uzaktakiler kaldırılır.
+- Interest radius onay kutusu (varsayılan 50; kick onay kutusunun aksine dünya olmasa bile görünür) ve 1 ile 10000 arası metre; aralık dışı değerler kaydedilmez. Yarıçap içindeki nesneler oyuncunun ekranında oluşturulur, daha uzaktakiler kaldırılır; ipucu, nesnesi olmayan bir oyuncunun hiçbir şey görmediğini söyler ve `ansekai.room.spectate`'i anar.
+
+### `rooms/[templateId]/synced-objects.tsx` — sunucunun senkronlanan her prefab'ı neyle denetlediği (client)
+
+#### `SyncObject` (dışa aktarılan tip)
+Tek bir kayıt: `prefab` ve söylediği kadarıyla `shape` (`kind`, `radius`, `height`, `size`), `center`, `maxSpeed`, `step`, `skin`. Backend'in `syncObjects`'i ile aynı JSON.
+
+#### `kinds`, `most` (sabitler)
+Seçim kutusunun şekilleri (kapsül, kutu, küre) ve en fazla 64 kayıt.
+
+#### `SyncedObjects({ gameId, templateId, objects, onSaved })`
+**Synced objects** kartı. Listenin bir taslağını (`draft`) ve hangi kaydın açık olduğunu tutar. **Add**, ayakları üstünde duran 6 m/s'lik bir kapsül ekler ve açar. Taslak kaydedilmiş olandan farklıysa **Save objects** ve **Undo** görünür. `save()` adları kırpar, boş olanı ve iki kez geçeni reddeder ve bütün listeyi `syncObjects` olarak `templates/save`'e gönderir; aralıkları backend yeniden denetler. Yeni odalar onu yayın olmadan alır. İpucu, bir kayıt olduğunda her prefab'ın bir kayda ihtiyaç duyduğunu söyler.
+
+#### `Entry` (özel)
+Tek bir prefab: adını, şeklini ve hızını gösteren, alanlarını açan bir satır. Hangi boyut alanlarının göründüğü şekle bağlıdır.
+
+#### `NumberInput`, `NumberField`, `VectorField` (özel)
+Bir sayı için metin alanı. Yazılan olduğu gibi kalır (`0.4`'e giderken `0.`, virgül nokta sayılır), yalnızca aralıktaki bir sayı `onChange` ile ilerler ve alandan çıkınca son geçerli olan görünür. `VectorField` x, y ve z için bunlardan üç tanesidir.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -186,12 +204,13 @@ Mount olunca `/api/game/worlds?id=` adresinden dünyaları yükler. `World` tipi
 | eşleşme boyutu / bekleme | 1 ile 1000 / 0 ile 600 sn | eşleştirme |
 | kick şüphesi | 0.05 ile 0.99, varsayılan 0.9 | 0 ile 1 |
 | ilgi yarıçapı | 1 ile 10000 m, varsayılan 50 | |
+| senkronlanan nesneler | 64 prefab | yarıçap, yükseklik ve boyut 20 m'ye, hız 0.1 ile 1000 m/s, basamak 2'ye, skin 0.5'e kadar |
 | açılan oda verisi | JSON, en fazla 12 KB | `invalid_data` |
 | plan sınırları | `maxTickRate`, `maxRooms` | `RoomPlan`'dan; sınırın üstündeki çipler devre dışı; yedek olarak 128 kullanılır |
 
 ## Tuzaklar
 
-- Room ve Matching kartlarının değerleri yalnızca Save draft veya Publish ile kaydedilir; Connection ve World kısmi gövdelerle hemen kaydeder. İkisi de aynı `templates/save` rotasına gider, bu yüzden sunucu kısmi gövdeleri kabul etmelidir.
+- Room ve Matching kartlarının değerleri yalnızca Save draft veya Publish ile kaydedilir; Connection ve World hemen, Synced objects kendi düğmesiyle, hepsi kısmi gövdelerle kaydeder. Hepsi aynı `templates/save` rotasına gider, bu yüzden sunucu kısmi gövdeleri kabul etmelidir.
 - `ConnectionSettings` kaydetmeleri bir promise zinciriyle sıraya dizer; bunu koruyun, yoksa hızlı tıklamalar yarışır (race).
 - Publish önce kaydeder; kaydetme başarısız olursa hiçbir şey yayınlanmaz.
 - `TemplateEditor` `templateId` ile anahtarlanmıştır (keyed); key'i kaldırırsanız eski state şablonlar arasında sızar.

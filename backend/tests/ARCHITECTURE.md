@@ -470,9 +470,11 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `e2e/sync.py`
 
-- `test_sync`: Proves the main sync path with players Alice, Bob and Carol: Only player authority is accepted at first (`invalid_authority` for `"server"`); a bad shape gives `invalid_object`.
+- `test_sync`: Proves the main sync path with players Alice, Bob and Carol: Only player authority is accepted at first (`invalid_authority` for `"server"`); the shape and the speed come from the template, not from the client.
 - `test_world_objects`: Proves server-owned objects: A mesh object is refused at upload ("can't move"); two objects with one key are refused ("key a is the key of another object").
 - `test_interest`: Proves interest radius (`interestRadius`): a template that only sends what is near a player.
+- `test_sync_cheats`: What a changed client can't do: go faster with many small moves, travel by making its hero again, fill the room with events, take a full place, hold a ball after it was kicked.
+- `test_sync_places`: Where a player may make an object: hops within one step stop at a wall, a runner throws as it likes, and a template without prefabs only checks the speed.
 - `test_sync_calls`: Proves the room code can read synced objects: `ansekai.room.sync.objects(player)`, `.objects()` (all), `.position(player)` (returns nil for nobody or a player with nothing), `first.prefab`, `first.owner`, `first.rotation.y` (read in radians; a quarter turn gives pi/2).
 - `test_web_sync`: Runs the Web SDK in Node through `e2e/sdk_sync.mjs`. Skipped (prints a line) if `node` or the built `SDKs/web/dist/index.js` is missing.
 

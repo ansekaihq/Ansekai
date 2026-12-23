@@ -253,6 +253,9 @@ Akış: paylaşılan gerçek zamanlı yolu `rooms` olan bir oyun, TLS anahtar de
 Neyi kanıtlar: odalar C API üzerinden her bağlantı kipinde, ML-KEM çeşidiyle çalışır ve düz HTTP üzerindeki bir UDP odası websocket'e geri düşer (fallback).
 Akış: plan `live`; tek bir Luau betiği (join `players/<id>` değerini `hp=100` ve bir vektörle ayarlar; `hit` mesajı hp'yi düşürür, `at` mesajı `ansekai.room.send` ile geri yansıtır, `done` odayı kapatır). Altı şablonu oluşturur, yayımlar ve oyunculara açar: `native_duel` (boyut 1, websocket), `native_pair` (boyut 2, bekleme 600, websocket), `native_duel_tcp`, `native_duel_udp`, `native_duel_kem` (udp, `aes_256_gcm_siv`, `ml_kem_768`), `native_duel_wt` (webtransport). Sonra `ansekai_rooms` programını yedi kez çalıştırır (HTTP üzerinde websocket, TLS üzerinde websocket, tcp, udp, KEM'li udp, webtransport ve `("-", "websocket", "native_duel_udp")` ile düz HTTP üzerinde bir udp odası); her biri için zaman aşımı 180 sn.
 
+#### `SYNC_OBJECTS`
+SDK testlerinin şablonlarının, oyuncularının yaptığı nesneler hakkında söyledikleri (`Hero`, `Crate` ve Godot sahneleri), `syncObjects` için.
+
 #### `test_native_sync()`
 Neyi kanıtlar: C API üzerinden senkronlanan nesneler: bir kahraman (hero) bir duvara yürür ve içinden geçer, başka bir oyuncu bunu anlık görüntülerden çizer; websocket, webtransport ve udp üzerinde ve %25 paket kaybıyla UDP üzerinde.
 Akış: `worlds.arena(5)` yükler (yakın yüzü x 4,5'te olan duvar; (belirsiz: tam geometri `worlds.py` içindedir)). Her kip için `sync_<mode>` şablonunu (tick hızı 32) oluşturur, dünyayı bağlar, yayımlar, bir oda açar ve `ansekai_sync url key room emailA emailB password ...` çalıştırır. `BUILT` içinde `libansekai_netfault.so` varsa, onun `LD_PRELOAD` ile yüklendiği ve `ANSEKAI_TEST_UDP_LOSS=0.25` verildiği bir UDP odası daha çalıştırır; böylece doğma (spawn), düzeltme (correction) ve yok olma (despawn) mesajlarının her biri kaybolabilir ve başka bir yoldan ulaşmalıdır.

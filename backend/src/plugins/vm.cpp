@@ -755,6 +755,13 @@ namespace
         return 1;
     }
 
+    int room_spectate(lua_State *state)
+    {
+        lua_pushboolean(state, room_of(state).room_spectate(text_argument(state, 1), lua_isnoneornil(state, 2) || lua_toboolean(state, 2)) ? 1 : 0);
+
+        return 1;
+    }
+
     int room_time(lua_State *state)
     {
         lua_pushnumber(state, room_of(state).room_time());
@@ -1559,6 +1566,7 @@ namespace
             add_function(state, "send", room_send);
             add_function(state, "broadcast", room_broadcast);
             add_function(state, "kick", room_kick);
+            add_function(state, "spectate", room_spectate);
             add_function(state, "close", room_close);
             add_function(state, "time", room_time);
             add_function(state, "ping", room_ping);

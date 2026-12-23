@@ -14,6 +14,11 @@ from harness import *  # noqa: F401,F403
 # Built with: cmake -S SDKs/native -B SDKs/native/build -G Ninja && ninja -C SDKs/native/build
 BUILT = os.environ.get("ANSEKAI_E2E_NATIVE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../SDKs/native/build"))
 
+# What the templates of the SDK tests say about the objects their players make, the server checks them with it
+SYNC_OBJECTS = [{"prefab": "Hero", "center": [0, 0.9, 0], "maxSpeed": 8}, {"prefab": "res://test/hero.tscn", "center": [0, 0.9, 0], "maxSpeed": 6},
+                {"prefab": "Crate", "shape": {"kind": "box", "size": [1, 1, 1]}, "center": [0, 0.5, 0]},
+                {"prefab": "res://cube.tscn", "shape": {"kind": "box", "size": [1, 1, 1]}, "center": [0, 0.5, 0], "maxSpeed": 11}]
+
 PICKED_PORT = str(PORT + 60)  # An openssl s_server that shows which groups a client asks for
 
 
@@ -163,7 +168,7 @@ def test_native_sync():
     for mode, url, extra in (("websocket", BASE, ()), ("webtransport", secure, (certificate, "webtransport")), ("udp", secure, (certificate, "udp"))):
         status, made = panel("templates/create", {"name": f"sync_{mode}", "tickRate": 32, "connection": {"mode": mode}})
         check(status == 201, f"a template over {mode}, got {status} {made}")
-        check(panel("templates/save", {"templateId": made["id"], "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": made["id"]})[0] == 200,
+        check(panel("templates/save", {"templateId": made["id"], "worldId": world["id"], "syncObjects": [{"prefab": "Hero", "center": [0, 0.9, 0], "maxSpeed": 8}]})[0] == 200 and panel("templates/publish", {"templateId": made["id"]})[0] == 200,
               f"its world, {mode}")
         room = panel("open", {"template": f"sync_{mode}"})[1]["id"]
         done = subprocess.run([sync, url, game_key, room, f"native.sync.a.{mode}@example.com", f"native.sync.b.{mode}@example.com", "a good password",
@@ -450,7 +455,7 @@ end)
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "godot_sync", "source": source, "tickRate": 32}, cookie=owner)
     check(status == 201, f"template godot_sync, got {status} {text}")
     sync_template = json.loads(text)["id"]
-    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True, "syncObjects": SYNC_OBJECTS}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "godot_sync with its world")
     ball_world = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
         [{"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}}],
@@ -458,7 +463,7 @@ end)
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "godot_objects", "source": source, "tickRate": 32}, cookie=owner)
     check(status == 201, f"template godot_objects, got {status} {text}")
     objects_template = json.loads(text)["id"]
-    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True, "syncObjects": SYNC_OBJECTS}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": objects_template}, cookie=owner)[0] == 200, "godot_objects with its ball")
     status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "godot export", "scopes": ["read", "write"]}, cookie=owner)
     check(status in (200, 201), f"a deploy key for the exporter of Godot, got {status} {text}")
@@ -490,7 +495,7 @@ end)
         return run.stdout
 
     arena = re.search(r"world ([0-9a-f-]{36})", party("export", BASE, game_id, json.loads(text)["secret"])).group(1)
-    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": json.loads(made)["id"], "worldId": arena}, cookie=owner)[0] == 200 and
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": json.loads(made)["id"], "worldId": arena, "syncObjects": SYNC_OBJECTS}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": json.loads(made)["id"]}, cookie=owner)[0] == 200, "cubes with the arena")
     party("play", BASE, game_key)
 
@@ -564,7 +569,7 @@ end)
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "unity_sync", "source": room_source, "tickRate": 32}, cookie=owner)
     check(status == 201, f"template unity_sync, got {status} {text}")
     sync_template = json.loads(text)["id"]
-    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": sync_template, "worldId": world["id"], "playersOpen": True, "syncObjects": SYNC_OBJECTS}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": sync_template}, cookie=owner)[0] == 200, "unity_sync with its world")
     # A world with a ball of the server on its floor, a touch hands it to the player
     ball_world = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
@@ -573,7 +578,7 @@ end)
     status, _, text = call("POST", "/api/game/rooms/templates/create", {"gameId": game_id, "name": "unity_objects", "source": room_source, "tickRate": 32}, cookie=owner)
     check(status == 201, f"template unity_objects, got {status} {text}")
     objects_template = json.loads(text)["id"]
-    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True}, cookie=owner)[0] == 200 and
+    check(call("POST", "/api/game/rooms/templates/save", {"gameId": game_id, "templateId": objects_template, "worldId": ball_world["id"], "playersOpen": True, "syncObjects": SYNC_OBJECTS}, cookie=owner)[0] == 200 and
           call("POST", "/api/game/rooms/templates/publish", {"gameId": game_id, "templateId": objects_template}, cookie=owner)[0] == 200, "unity_objects with its ball")
     status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game_id, "name": "unity export", "scopes": ["read", "write"]}, cookie=owner)
     check(status in (200, 201), f"a deploy key for the exporter, got {status} {text}")

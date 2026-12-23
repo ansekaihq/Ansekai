@@ -1,12 +1,17 @@
 #include "ansekai/rooms/matching.hpp"
 
+#include "ansekai/core/thread_pool.hpp"
 #include "ansekai/rooms/rooms.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -20,6 +25,12 @@ using Clock = std::chrono::steady_clock;
  * Constants
  */
 constexpr std::chrono::minutes kGiveUp(2); // A player that waited this long without a room leaves the line, the SDK asks again
+constexpr std::size_t kMaxInLine = 5000;   // Players that wait for one template in one region
+constexpr std::size_t kMaxOfGame = 10000;  // and in all lines of a game
+constexpr int kOpensOfLine = 4;            // Rooms of one line that open at once
+constexpr std::chrono::seconds kRest(2);   // A line whose game has no place for a room tries again after this
+constexpr unsigned kOpeners = 16;
+constexpr unsigned kOpenersOfGame = 2; // One for each region, a slow region doesn't hold up the others of its game
 
 namespace
 {
@@ -32,9 +43,30 @@ namespace
     // A line is the players of one game waiting for one template in one region
     using LineKey = std::tuple<std::string, std::string, std::string>;
 
+    struct Line
+    {
+        std::deque<Waiting> waiting; // The first came first
+        int opening = 0;             // Groups of it whose room opens now
+        Clock::time_point rests_until{};
+    };
+
+    // Players whose room opens
+    struct Group
+    {
+        LineKey key;
+        std::vector<Waiting> players;
+    };
+
     std::mutex mutex;
-    std::map<LineKey, std::vector<Waiting>> lines;
-    std::map<std::pair<std::string, std::string>, LineKey> waiting_players; // Game and player to the line it waits in
+    std::map<LineKey, Line> lines;
+    // The line a player waits in and since when: one that left and came back while a room opened for it is another one in line
+    struct Place
+    {
+        LineKey key;
+        Clock::time_point since;
+    };
+
+    std::map<std::pair<std::string, std::string>, Place> waiting_players; // By game and player
 
     void remove_player(const std::string &game_id, const std::string &player_id)
     {
@@ -45,19 +77,107 @@ namespace
             return;
         }
 
-        auto line = lines.find(found->second);
+        auto line = lines.find(found->second.key);
 
         if (line != lines.end())
         {
-            std::erase_if(line->second, [&player_id](const Waiting &waiting) { return waiting.player == player_id; });
+            std::erase_if(line->second.waiting, [&player_id](const Waiting &waiting) { return waiting.player == player_id; });
 
-            if (line->second.empty())
+            if (line->second.waiting.empty() && line->second.opening == 0)
             {
                 lines.erase(line);
             }
         }
 
         waiting_players.erase(found);
+    }
+
+    // Players of a game that wait, the lock is held
+    std::size_t of_game(const std::string &game_id)
+    {
+        std::size_t players = 0;
+
+        for (auto line = lines.lower_bound({game_id, "", ""}); line != lines.end() && std::get<0>(line->first) == game_id; ++line)
+        {
+            players += line->second.waiting.size();
+        }
+
+        return players;
+    }
+
+    // The room of a group is open, or it isn't: then its players are in front of their line again, unless they left it meanwhile
+    void finish(const Group &group, bool opened, bool again)
+    {
+        std::scoped_lock lock(mutex);
+        auto &[game_id, template_name, region] = group.key;
+        Line &line = lines[group.key];
+
+        line.opening--;
+        line.rests_until = !opened && again ? Clock::now() + kRest : line.rests_until;
+
+        for (auto entry = group.players.rbegin(); entry != group.players.rend(); ++entry)
+        {
+            auto found = waiting_players.find({game_id, entry->player});
+
+            if (found == waiting_players.end() || found->second.key != group.key || found->second.since != entry->since)
+            {
+                continue;
+            }
+
+            if (!opened && again)
+            {
+                line.waiting.insert(std::ranges::upper_bound(line.waiting, entry->since, {}, &Waiting::since), *entry);
+            }
+            else
+            {
+                waiting_players.erase(found);
+            }
+        }
+    }
+
+    void open_for(const Group &group)
+    {
+        auto &[game_id, template_name, region] = group.key;
+        bool again = false;
+        bool opened = false;
+
+        try
+        {
+            ansekai::rooms::Options options;
+
+            for (const Waiting &entry : group.players)
+            {
+                options.players.push_back(entry.player);
+            }
+
+            options.region = region;
+
+            auto room = ansekai::rooms::open(ansekai::db::thread_connection(), game_id, template_name, options);
+
+            opened = room.has_value();
+
+            // A server that didn't answer, a region that updates or a full plan can change soon, the players keep their places until they give up
+            again = !opened && (room.error() == "region_unavailable" || room.error() == "region_updating" || room.error() == "too_many_rooms");
+
+            if (!opened && !again)
+            {
+                std::cerr << "matching couldn't open a room: " << room.error() << std::endl;
+            }
+        }
+        catch (const std::exception &error)
+        {
+            again = true;
+            std::cerr << "matching couldn't open a room: " << error.what() << std::endl;
+        }
+
+        finish(group, opened, again);
+    }
+
+    ansekai::core::ThreadPool &openers()
+    {
+        static ansekai::core::ThreadPool pool(kOpeners, {.queue = 4096, .lane = 256, .group = 0, .running = kOpenersOfGame, .lane_running = 1});
+
+        return pool;
     }
 } // namespace
 
@@ -93,14 +213,22 @@ std::expected<std::string, std::string> ansekai::rooms::matching::enter(Database
     LineKey key = {game_id, template_name, chosen};
     auto found = waiting_players.find({game_id, player_id});
 
-    if (found != waiting_players.end() && found->second == key)
+    if (found != waiting_players.end() && found->second.key == key)
     {
         return chosen;
     }
 
+    // A crowd that waits for a full game costs everyone, the SDK asks again in a while
+    if (auto line = lines.find(key); (line != lines.end() && line->second.waiting.size() >= kMaxInLine) || of_game(game_id) >= kMaxOfGame)
+    {
+        return std::unexpected("line_full");
+    }
+
     remove_player(game_id, player_id);
-    lines[key].push_back({player_id, Clock::now()});
-    waiting_players[{game_id, player_id}] = key;
+    auto now = Clock::now();
+
+    lines[key].waiting.push_back({player_id, now});
+    waiting_players[{game_id, player_id}] = {key, now};
 
     return chosen;
 }
@@ -133,23 +261,22 @@ bool ansekai::rooms::matching::waiting(const std::string &game_id, const std::st
  */
 void ansekai::rooms::matching::run(Database &database)
 {
-    struct Group
+    struct Wanted
     {
-        LineKey key;
-        std::vector<Waiting> players;
+        std::size_t size = 0;
+        std::chrono::seconds wait{0};
     };
 
-    std::vector<Group> ready;
+    std::set<std::pair<std::string, std::string>> templates;
 
     {
         std::scoped_lock lock(mutex);
 
         for (auto line = lines.begin(); line != lines.end();)
         {
-            auto &[game_id, template_name, region] = line->first;
-            auto &waiting = line->second;
+            const std::string &game_id = std::get<0>(line->first);
 
-            std::erase_if(waiting, [&](const Waiting &entry)
+            std::erase_if(line->second.waiting, [&](const Waiting &entry)
             {
                 bool old = Clock::now() - entry.since > kGiveUp;
 
@@ -161,89 +288,77 @@ void ansekai::rooms::matching::run(Database &database)
                 return old;
             });
 
-            if (waiting.empty())
+            if (line->second.waiting.empty() && line->second.opening == 0)
             {
                 line = lines.erase(line);
                 continue;
             }
 
-            auto rows = database.query("SELECT match_size, match_wait FROM room_templates WHERE game_id = $1 AND name = $2 AND live_version IS NOT NULL", {game_id, template_name});
+            templates.emplace(game_id, std::get<1>(line->first));
+            ++line;
+        }
+    }
+
+    // The database is asked without the lock, players come and leave meanwhile
+    std::map<std::pair<std::string, std::string>, std::optional<Wanted>> wanted;
+
+    for (const auto &key : templates)
+    {
+        auto rows = database.query("SELECT match_size, match_wait FROM room_templates WHERE game_id = $1 AND name = $2 AND live_version IS NOT NULL", {key.first, key.second});
+
+        wanted[key] = rows.empty() ? std::nullopt : std::optional(Wanted{std::stoul(*rows.front()[0]), std::chrono::seconds(std::stoll(*rows.front()[1]))});
+    }
+
+    std::vector<Group> ready;
+
+    {
+        std::scoped_lock lock(mutex);
+
+        for (auto &[key, line] : lines)
+        {
+            auto &[game_id, template_name, region] = key;
+            auto found = wanted.find({game_id, template_name});
+
+            // A line that came a moment ago has its turn in the next round
+            if (found == wanted.end())
+            {
+                continue;
+            }
 
             // The template went away or was taken back to a draft, its line is over
-            if (rows.empty())
+            if (!found->second)
             {
-                for (const Waiting &entry : waiting)
+                for (const Waiting &entry : line.waiting)
                 {
                     waiting_players.erase({game_id, entry.player});
                 }
 
-                line = lines.erase(line);
+                line.waiting.clear();
                 continue;
             }
 
-            std::size_t size = std::stoul(*rows.front()[0]);
-            auto wait = std::chrono::seconds(std::stoll(*rows.front()[1]));
-
-            // Full rooms first, then the rest when the first of them waited long enough
-            while (waiting.size() >= size || (!waiting.empty() && Clock::now() - waiting.front().since >= wait))
+            // Full rooms first, then the rest when the first of them waited long enough; a few at once, and none for a moment after one found no place
+            while (line.opening < kOpensOfLine && Clock::now() >= line.rests_until &&
+                   (line.waiting.size() >= found->second->size || (!line.waiting.empty() && Clock::now() - line.waiting.front().since >= found->second->wait)))
             {
-                std::size_t taken = std::min(size, waiting.size());
-                Group group{line->first, {}};
+                auto taken = static_cast<std::ptrdiff_t>(std::min(found->second->size, line.waiting.size()));
+                Group group{key, {line.waiting.begin(), line.waiting.begin() + taken}};
 
-                for (std::size_t index = 0; index < taken; index++)
-                {
-                    group.players.push_back(waiting[index]);
-                    waiting_players.erase({game_id, waiting[index].player});
-                }
-
-                waiting.erase(waiting.begin(), waiting.begin() + static_cast<std::ptrdiff_t>(taken));
+                line.waiting.erase(line.waiting.begin(), line.waiting.begin() + taken);
+                line.opening++;
                 ready.push_back(std::move(group));
             }
-
-            line = waiting.empty() ? lines.erase(line) : std::next(line);
         }
     }
 
-    // Opening can call another server, the line isn't held for that
-    for (const Group &group : ready)
+    // A room may open on a server that answers late: a game takes two of the threads for that at most, no beat of a room waits for it
+    for (Group &group : ready)
     {
-        auto &[game_id, template_name, region] = group.key;
-        ansekai::rooms::Options options;
+        auto shared = std::make_shared<Group>(std::move(group));
 
-        for (const Waiting &entry : group.players)
+        if (!openers().submit({std::get<0>(shared->key) + " " + std::get<2>(shared->key), std::get<0>(shared->key)}, [shared] { open_for(*shared); }))
         {
-            options.players.push_back(entry.player);
-        }
-
-        options.region = region;
-
-        auto opened = open(database, game_id, template_name, options);
-
-        if (opened)
-        {
-            continue;
-        }
-
-        // A server that didn't answer, a region that updates or a full plan can change soon, the players keep their places until they give up
-        if (opened.error() == "region_unavailable" || opened.error() == "region_updating" || opened.error() == "too_many_rooms")
-        {
-            std::scoped_lock lock(mutex);
-            auto &line = lines[group.key];
-
-            for (const Waiting &entry : group.players)
-            {
-                if (!waiting_players.contains({game_id, entry.player}))
-                {
-                    line.insert(line.begin(), entry);
-                    waiting_players[{game_id, entry.player}] = group.key;
-                }
-            }
-
-            std::ranges::sort(line, [](const Waiting &first, const Waiting &second) { return first.since < second.since; });
-        }
-        else
-        {
-            std::cerr << "matching couldn't open a room: " << opened.error() << std::endl;
+            finish(*shared, false, true);
         }
     }
 }

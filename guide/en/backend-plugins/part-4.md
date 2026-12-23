@@ -188,6 +188,9 @@ Reads a message with `message_argument` and adds to the step counters: one messa
 #### `room_kick(state)`
 `ansekai.room.kick(player)`. Returns whether the room kicked it.
 
+#### `room_spectate(state)`
+`ansekai.room.spectate(player, on?)`. Lets a player see every synced object of a room with an interest radius, `false` takes it back (without `on` it is true). Returns whether the player is there.
+
 #### `room_time(state)`
 `ansekai.room.time()`. Room clock, seconds since 1970.
 
@@ -294,7 +297,7 @@ Returns true when another handler holds the Player Data turn, and this state is 
 For a remote room: replaces each of `get`, `list`, `set`, `delete`, `increment` on the table at the top of the stack with a wrapper made from `kTurnWrapper` (compiled once, in a function-local static). The wrapper yields `kTurnMarker` while `busy()` is true, then calls the real function. Reason: when one handler waits for Player Data at the home, other handlers must not read or write in between, or they could miss its write.
 
 #### `open_machine(context)`
-Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. Each subtable is made read-only by hand because the sandbox only locks the first level.
+Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. Each subtable is made read-only by hand because the sandbox only locks the first level.
 
 #### `struct Machine`
 A tiny guard that calls `lua_close` in its destructor, so the machine is closed whatever happens (exceptions included). Used by `inspect` and `run`.

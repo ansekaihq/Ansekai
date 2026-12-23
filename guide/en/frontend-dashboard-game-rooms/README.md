@@ -26,6 +26,7 @@ The module is front end only. It shows rooms, edits templates, and shows cheat r
 | `rooms/[templateId]/template-editor.tsx` | code editor plus side cards: save, publish, roll back, delete | [part-1](part-1.md#roomstemplateidtemplate-editortsx--the-ide-like-template-screen-client) |
 | `rooms/[templateId]/connection-settings.tsx` | connection mode, delivery, encryption dialog | [part-1](part-1.md#roomstemplateidconnection-settingstsx--connection-dialog) |
 | `rooms/[templateId]/world-settings.tsx` | world choice, kick suspicion, interest radius | [part-1](part-1.md#roomstemplateidworld-settingstsx--world-kick-and-interest-settings) |
+| `rooms/[templateId]/synced-objects.tsx` | the shape and the speed of each synced prefab | [part-1](part-1.md#roomstemplateidsynced-objectstsx--what-the-server-checks-each-synced-prefab-with-client) |
 
 The whole detail lives in [part-1.md](part-1.md). Design view: [ARCHITECTURE.md](../../../frontend/src/app/dashboard/games/%5BgameId%5D/rooms/ARCHITECTURE.md).
 
@@ -33,7 +34,7 @@ The whole detail lives in [part-1.md](part-1.md). Design view: [ARCHITECTURE.md]
 
 - **Draft versus publish.** Save stores a draft. Publish makes a numbered version live. New rooms use it; open rooms keep their old code. `liveVersion === null` means never published.
 - **Polling.** The list refreshes every 2 seconds (`refreshMs`). Cheat reports load once.
-- **Instant versus saved-with-code settings.** Connection and World cards save at once. Room and Matching cards save with Save draft or Publish.
+- **Instant versus saved-with-code settings.** Connection and World cards save at once, Synced objects has a button of its own. Room and Matching cards save with Save draft or Publish.
 - **Error codes.** The backend answers with codes. Each page maps them to text in a `problems` table.
 - **Plan limits.** `RoomPlan` caps tick rate and open rooms.
 
@@ -44,5 +45,5 @@ The whole detail lives in [part-1.md](part-1.md). Design view: [ARCHITECTURE.md]
 3. `rooms/page.tsx`, then `room-list.tsx`.
 4. `cheat-list.tsx`.
 5. `[templateId]/page.tsx`, then `template-editor.tsx`.
-6. `connection-settings.tsx` and `world-settings.tsx`.
+6. `connection-settings.tsx`, `world-settings.tsx` and `synced-objects.tsx`.
 7. The "Things that bite" section of [part-1.md](part-1.md#things-that-bite).

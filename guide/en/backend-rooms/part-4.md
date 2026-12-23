@@ -7,7 +7,7 @@ This part has three files of `Ansekai/backend/src/rooms/`. Together they are the
 First, some words. **Ansekai** is the game backend (the whole project). A **game** is one customer game that runs on it. A **room** is one live session of a game (for example one match of 8 players). A **template** is the recipe of a room: a Luau script (Luau is the small scripting language the project uses; **Kumi** is the visual way of making such scripts, saved as a "graph") plus numbers such as tick rate and max players. A **tick** is one step of a room's loop; the **tick rate** is how many per second. A **plugin** is customer Luau code that runs on the server. **main** is the central server with the database; a **node** is an extra server in another region; the **home** of a game is the server that keeps that game's data. A **world** is a level exported from Unity/Godot (walls, doors, balls) that the server can run physics on. **Sync** is the feature that makes objects look the same on every client. **Tsunagi** is the io_uring network engine under the HTTP server.
 
 1. `routes.cpp` holds the HTTP side of rooms. It has two groups of routes: the **panel** routes (the website admin tab for a game owner: list rooms, create/save/publish/rollback/delete templates, open and close rooms, choose regions, see cheat reports), and the **client** routes (what the game SDK calls: join a room, ask which room I am in, enter the matching line, cancel, create, list, list regions). It validates input, reads and writes the database, and calls the real work in `rooms.cpp` (`open`, `join`, `close`, `describe`) and `matching.cpp`.
-2. `sync.cpp` is the class `Sync`: the object-sync engine of one room. Players spawn objects (a character, a ball) and send their moves. The server does not trust the moves. It checks each move for speed, teleporting, walking through walls, standing inside walls and floating, and sends a correction when a rule is broken. It also gives "server objects" of the world (a ball, a door) to the player that touches them, and takes them back. It builds the snapshot packets each player receives.
+2. `sync.cpp` is the class `Sync`: the object-sync engine of one room. Players spawn objects (a character, a ball) and send their moves. The server does not trust the moves, and the template of the room, not the client, says how big and how fast each prefab is. It checks each move for speed, teleporting, walking through walls, standing inside walls and floating, and sends a correction when a rule is broken. It also gives "server objects" of the world (a ball, a door) to the player that touches them, and takes them back. It builds the snapshot packets each player receives.
 3. `watch.cpp` is a small push service. Servers that keep copies of a game's data (Realtime Database paths, Player Data, Cache keys) say "I keep a copy of this topic". When the home changes that data, `watch` collects the changes and sends them to those servers every 20 ms, instead of the servers asking all the time.
 
 ## How it works from start to finish
@@ -65,6 +65,7 @@ Error answers use `error_response(status, code)`: the code is a short string lik
 - `kMaxTemplatesInGame` = 50: templates per game.
 - `kKeptVersions` = 30: how many published versions are kept (older are deleted on publish).
 - `kRecentRooms` = 20: how many closed rooms the panel list shows.
+- `kMaxSyncObjects` = 64 KiB: the text of what a template says about its synced prefabs.
 
 #### `class Draft` (inherits `ansekai::plugins::RoomLink`)
 
@@ -142,7 +143,7 @@ Returns cheat reports of the game. Each log line of type "cheat" holds a JSON me
 
 #### `panel_detail(request)` — GET `/api/game/room-template`
 
-Query `id` (game) and `templateId`. 404 `template_not_found` if the game or template is not found. Returns one template with `source`, the Kumi `graph` (via `kumi::graph_json`), `savedIsLive` (true when the saved source equals the source of the live version; lets tools like the CLI publish only what changed), `versions` list (version, createdAt, kumi = has a graph), the bound `world` (id, name, version, liveVersion or null), `kickSuspicion`, `interestRadius`, plus `tickRates` and `plan`. The world's `liveVersion` is the world version that the live template version opens with; a newer world version only reaches rooms with the next publish.
+Query `id` (game) and `templateId`. 404 `template_not_found` if the game or template is not found. Returns one template with `source`, the Kumi `graph` (via `kumi::graph_json`), `savedIsLive` (true when the saved source equals the source of the live version; lets tools like the CLI publish only what changed), `versions` list (version, createdAt, kumi = has a graph), the bound `world` (id, name, version, liveVersion or null), `kickSuspicion`, `interestRadius`, `syncObjects`, plus `tickRates` and `plan`. The world's `liveVersion` is the world version that the live template version opens with; a newer world version only reaches rooms with the next publish.
 
 #### `struct PanelCall`
 
@@ -158,10 +159,11 @@ Makes a template. Checks: name length at most 64 and `data::valid_key(name)` (el
 
 #### `panel_save(request)` — POST `/api/game/rooms/templates/save`
 
-Saves code and numbers together. Loads the stored settings, caps the tick rate to the plan (a plan that went down does not block saving code, only asking for a higher rate is refused), applies `read_settings`, uses the new `source` if given or the old one, checks size and graph. Then three optional fields, each its own UPDATE before the main one:
+Saves code and numbers together. Loads the stored settings, caps the tick rate to the plan (a plan that went down does not block saving code, only asking for a higher rate is refused), applies `read_settings`, uses the new `source` if given or the old one, checks size and graph. Then four optional fields, each its own UPDATE before the main one:
 
 - `kickSuspicion`: null or a number strictly between 0 and 1 (else `invalid_kick_suspicion`). A player whose suspicion passes this is kicked by the room; null kicks nobody.
 - `interestRadius`: null or 1 to 10000 meters (else `invalid_interest_radius`). Null sends every object to everyone.
+- `syncObjects`: the list of `rooms::read_prefabs`, the shape and the speed of each synced prefab. Only the fields a room reads are kept, the text is at most `kMaxSyncObjects` (else `invalid_sync_objects`). It is on the template and not on a version: new rooms take it without a publish.
 - `worldId`: null removes the world; a string must be a UUID of a world of the same game (404 `world_not_found`).
 
 Then one UPDATE of all columns; the graph is only replaced if the request had one (`graph.present`). `updated_at` is set. Important: these updates are not wrapped in one transaction, so an error after `kickSuspicion` was written leaves that part saved. Rooms that are already open keep what they started with (the code is in memory). Saving does not publish; publish is separate.
@@ -190,7 +192,7 @@ Deletes the template row (versions go by the database, unclear: assumed by forei
 
 #### `open_status(code)`
 
-Maps an error code of `rooms::open` or matching to an HTTP status: `template_not_found` and `player_not_found` 404; `too_many_rooms`, `region_not_allowed`, `players_cant_open` 403; `template_not_published` 409; `region_unavailable`, `region_updating` 503; anything else 400.
+Maps an error code of `rooms::open` or matching to an HTTP status: `template_not_found` and `player_not_found` 404; `too_many_rooms`, `region_not_allowed`, `players_cant_open` 403; `template_not_published` 409; `line_full` 429; `region_unavailable`, `region_updating` 503; anything else 400.
 
 #### `panel_open(request)` — POST `/api/game/rooms/open`
 
@@ -250,7 +252,7 @@ Called from `main.cpp`. First calls `watch_sessions(sessions)` (hooks the sessio
 
 ### `Ansekai/backend/src/rooms/sync.cpp` — the object-sync engine with anti-cheat (`class Sync`)
 
-The header is `include/ansekai/rooms/sync.hpp`. One `Sync` belongs to one room. Only the job that holds the room touches it, under the room's lock, so the class has no locks of its own. Callers are all in `rooms.cpp`: `spawn`, `despawn`, `move`, `forget`, `everything` from client messages; `step`, `view`, `sent`, `sees`, `holder`, `reclaim`, `listing`, `idle`, `add_world`, `set_interest` (`Sync::suspicion` has no caller in the code; the kick rule in rooms.cpp uses the `suspicion` field of each `Report`) from the room loop and the room's Luau API.
+The header is `include/ansekai/rooms/sync.hpp`. One `Sync` belongs to one room. Only the job that holds the room touches it, under the room's lock, so the class has no locks of its own. Callers are all in `rooms.cpp`: `spawn`, `despawn`, `move`, `forget`, `everything` from client messages; `step`, `view`, `sent`, `sees`, `holder`, `reclaim`, `listing`, `idle`, `add_world`, `set_interest`, `set_prefabs`, `take_unknown`, `spectate` (`Sync::suspicion` has no caller in the code; the kick rule in rooms.cpp uses the `suspicion` field of each `Report`) from the room loop and the room's Luau API.
 
 Two kinds of objects exist. A **player object** is spawned by a player, owned by it, moved by it (`authority = "player"`). A **server object** (`server = true`) comes from the world (a ball, a door); the server moves it with physics, unless a player is "holding" it, meaning the player touched it and now sends its moves, which are checked like any player's.
 
@@ -260,24 +262,26 @@ Every accepted state has an **epoch** and a **seq**. When a move breaks a rule, 
 
 In the cpp:
 
-- `kTimeSlack` 0.25 s: how much later a move may arrive than the one before (network jitter).
 - `kCorrectAgain` 0.5 s: minimum wait before a correction is sent again to a client still moving from the refused place.
 - `kFarewellSeconds` 5: full snapshots keep going this long after the last object went (its despawn may have been lost).
-- `kDistanceSlack` 0.25 m: extra distance a move may go past its speed limit.
+- `kDistanceSlack` 0.25 m: how far an object may be past its speed; the next moves pay it back.
 - `kSpeedSlack` 1.1: plus 10 percent of the speed.
 - `kTeleport` 3.0: a move this many times past its limit (plus 1 m) is called a "teleport", not "speed".
 - `kFadeSeconds` 30: suspicion fades with this time constant.
-- `kMaxPrefab` 128: longest prefab name. `kMaxData` 1024: biggest `data` JSON text of an object. `kMaxSize` 20: biggest shape size/radius. `kMaxCoordinate` 100000: biggest coordinate.
+- `kMaxPrefab` 128: longest prefab name. `kMaxData` 1024: biggest `data` JSON text of an object. `kMaxSize` 20: biggest shape size/radius. `kMaxCoordinate` 100000: biggest coordinate. `kMaxSpeed` 1000: biggest `maxSpeed` of a prefab.
+- `kMaxMakers` 2000: players whose last place is kept. `kMaxUnknown` 64: prefabs without rules the developer hears of, their names come from clients.
 
-In the header (`ansekai::rooms`): `kMaxObjectsOfPlayer` 8, `kMaxObjects` 256, `kMovesInStep` 8 (moves of one object taken per step; more wait), `kMaxSnapshotSize` 1000 bytes (fits a WebTransport datagram), `kTouchMargin` 0.1 m, `kHoldSeconds` 1.0, `kTakeAfter` 0.25, `kTakeBelow` 2 m/s, `kHeldSpeed` 30 m/s, `kSettled` 0.2, `kWallRtt` 0.3, `kAirMost` 2.0, `kHoldRest` 1.0, `kGravity` 9.81, `kFloatSlack` 0.3, `kKickUp` 10, `kPullNear` 0.5, `kPullMost` 1.0, `kPullFade` 0.5. Their meanings are in the table below.
+In the header (`ansekai::rooms`): `kMaxObjectsOfPlayer` 8, `kMaxObjects` 256, `kMovesInStep` 8 (moves of one object taken per step; more wait), `kMaxPrefabs` 64 (of a template), `kSpawnsAtOnce` 16 and `kSpawnsInSecond` 2, `kRelocateAfter` 5 s, `kNearOwn` 5 m, `kMaxSources` 4, `kTimeAhead` 0.25 s, `kTimeSaved` 2 s, `kMaxSnapshotSize` 1000 bytes (fits a WebTransport datagram), `kTouchMargin` 0.1 m, `kHoldSeconds` 1.0, `kTakeAfter` 0.25, `kTakeBelow` 2 m/s, `kHeldSpeed` 30 m/s, `kSettled` 0.2, `kWallRtt` 0.3, `kAirMost` 2.0, `kHoldRest` 1.0, `kGravity` 9.81, `kFloatSlack` 0.3, `kKickUp` 10, `kPullNear` 0.5, `kPullMost` 1.0, `kPullFade` 0.5. Their meanings are in the table below.
 
-#### Header types: `Move`, `Report`, `SyncOutput`, `View`, `Sync::Object`, `Sync::Suspicion`
+#### Header types: `Move`, `Report`, `Prefab`, `SyncOutput`, `View`, `Sync::Object`, `Sync::Maker`, `Sync::Suspicion`
 
 - `Move`: one move from the binary packet 0x85: object id, epoch, seq, client `time`, position (3 floats), rotation (quaternion, 4 floats), velocity, and `came` (when the server received it).
 - `Report`: a broken rule: player, object, `kind` (speed, teleport, wall, inside, float), `by` (meters past the limit), `suspicion` (0 to 1 after this report).
+- `Prefab`: what the room checks an object with: `shape`, `center`, `max_speed`, `step`, `skin`. It comes from the template by the name of the prefab; missing fields are those of a capsule of 0.4 by 1 m at 10 m/s. A template that names some prefabs names them all, players can't make another. Of a template that names none only that speed is checked (`Object::ruled` is false): nobody said how big its objects are or where their places are on them, so a wall in the way proves nothing.
 - `SyncOutput`: what a step leaves to send: `owner_events` (corrections to one player), `spawned` and `despawned` (to everyone), `authority` (who holds server objects now), `reports`.
 - `View`: what one player gets: `spawned`, `despawned`, `packets` (snapshot bytes).
-- `Object`: all per-object state (owner, key, index in the world, flags, shape, position, rotation, velocity, accepted time/seq/epoch, last correction, the queue `waiting`, plus bookkeeping for holding: `touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_*`, `pull`, `pull_from`, `moved_at`, `changed`).
+- `Object`: all per-object state (owner, key, index in the world, flags, its `rules` (a `Prefab`) and `ruled` (the template names it), `made_at` (when it was made or a player got hold of it), `from` (the `Source`s it may have come from, each a `place` and what the time of the object would be then, until the next step checks the ways), position, rotation, velocity, accepted seq/epoch, the clock of its moves `time` and `came` with the seconds it has left, `claimed` and `passed`, last correction, the queue `waiting`, plus bookkeeping for holding: `touched_at`, `air_since`, `last_holder`, `rest_player`, `rest_until`, `lift_*`, `pull`, `pull_from`, `step_from` and `went` (how fast it really goes), `moved_at`, `changed`).
+- `Maker`: how a player made objects lately: `spawns` it has left, `relocations` it has left, the time `at` of the last one, and the place `last`, the time `gone_at` and the time left `passed` of the last object that went.
 - `Suspicion`: `score` and the time `at` of the last update.
 
 #### `plus(first, second)` (private helper)
@@ -300,29 +304,59 @@ Reads an array of exactly `Count` floats, each finite and with absolute value at
 
 Builds the shape the server uses to test a move. It is smaller by the **skin** (so just touching a wall is not a hit) and lifted by the **step** (so stairs are not hits). For a capsule: lift is half of the smaller of step and the capsule height; radius minus skin (at least 0.01); half-height minus lift. For a box: lift is half of the smaller of step and the box half-height (y); x and z half-extents lose the skin, y loses lift and skin (each at least 0.01). For a sphere: radius minus skin. It writes the lift into the `lift` out parameter and returns the changed copy.
 
+#### `slower(velocity, most)` (private helper)
+
+A velocity no longer than `most`, in the same direction. A client may say any velocity with a move, so what is kept of it is cut to the limit of the object.
+
 #### `vector_json(value)` (private helper)
 
 3 floats to a JSON array.
 
-#### `Sync::spawn(player, data)`
+#### `read_prefabs(list)` (public)
+
+Reads what a template says about its prefabs: `[{"prefab", "shape": {"kind", "radius", "height", "size"}, "center", "maxSpeed", "step", "skin"}]`. Gives a map from the name to a `Prefab`, or nothing when one entry can't be: no list, more than `kMaxPrefabs`, a name that is missing, empty, longer than 128 or there twice, an unknown kind, `radius` or a side of `size` below 0.01, a value past its range (`radius`, `height`, `size` and `center` 20, `maxSpeed` 0.1 to 1000, `step` 2, `skin` 0.5). Missing fields take the defaults of `Prefab`. Called by `panel_save` to check, and by `rooms::open` and `start_remote` for the room.
+
+#### `Sync::set_prefabs(prefabs)`
+
+Keeps the rules of the template, once when the room opens.
+
+#### `Sync::take_unknown()`
+
+The names of prefabs that players made since the last call and that have no entry, each once in the life of the room (`kMaxUnknown` at most). `Host::tell_unknown` writes them to the log.
+
+#### `Sync::names_prefabs()` (const)
+
+Whether the template names any prefab. Then players make no others.
+
+#### `Sync::time_left(object, now)` (private, static)
+
+The seconds of movement an object has now, `kTimeSaved` at most. What went by since its last move, or since it was made, is added to `passed` and the clock moves on, so it counts once.
+
+#### `Sync::remember_place(object, now)` (private)
+
+Notes in the `Maker` of the owner where an object that goes now was and how much time it had left. One whose own way wasn't checked yet (`from` isn't empty) changes nothing, the place before it stays the last one. With `kMaxMakers` players kept, those that did nothing for a minute go first.
+
+#### `Sync::spawn(player, data, now)`
 
 A player makes an object. Returns the new object id or an error string.
 
 - `data` must be an object (`invalid_object`). `authority` may only be "player" (else `invalid_authority`; server-moved player objects are not implemented here).
 - At most 8 objects per player (`too_many_objects`) and 256 per room (`room_full_of_objects`).
-- Reads the `shape` object: `kind` capsule (default), sphere or box; `radius` (0.01 to 20, default 0.4), `height` (0 to 20, default 1), `size` (default 1,1,1; each at least 0.01), `center`. Then `maxSpeed` (0 to 1000, 0 means no speed check), `step` (0 to 2, default 0.3), `skin` (0 to 0.5, default 0.08), `position` and `rotation` (|each| up to 2; default identity). Any bad value gives `invalid_object`.
-- `prefab` string at most 128 chars, `data` must be storable JSON with dump at most 1024 bytes.
-- Fills the `Object`, stores half-height and half-extents (user gives full size). Adds its description to `spawned_` (sent to all at the next step) and returns the id (`next_++`).
+- Reads `position` and `rotation` (each value up to 2; default identity), `prefab` (a string of at most 128 characters) and `data` (storable JSON of at most 1024 bytes). Any bad value gives `invalid_object`.
+- The rules (`Prefab`) come from the template by the name of the prefab. A shape or a speed the client sends counts for nothing. A name without an entry is noted for `take_unknown`. It is `unknown_prefab` when the template names others, and with a template that names none only its speed is checked.
+- `kSpawnsAtOnce` objects at once and then `kSpawnsInSecond`, above it `too_many_spawns`.
+- The place: the way from an object of the player within `kNearOwn`, or from the place its last one went from, counts like a move. `from` collects those it could have come from in the time they have left (`time_left`), `kMaxSources` at most, the nearest object first and the last place at the end; an object whose own way wasn't checked yet is none of them. The new object carries the cost: it starts with what is left of the time of the first one, `kTimeAhead` at most, and the one beside it keeps its own. So a runner throws as it likes, and a hop from one object to the next pays, the next one starts from the new object. With no such place it takes one of the `relocations`, 8 at first and then one in `kRelocateAfter`; without one it is `too_soon`.
+- Notes `made_at`, adds the id to `spawned_` (told at the next step) and returns it (`next_++`).
 
 Called by the `sync.spawn` message in rooms.cpp.
 
-#### `Sync::despawn(player, object)`
+#### `Sync::despawn(player, object, now)`
 
-Removes an object the player owns. Returns false if it does not exist, belongs to someone else, or is a server object. Otherwise erases it and queues its id in `despawned_`.
+Removes an object the player owns. Returns false if it does not exist, belongs to someone else, or is a server object. Otherwise remembers its place, erases it and queues its id in `despawned_`. One that was made since the last step is only taken out of `spawned_`: nobody heard of it.
 
-#### `Sync::forget(player)`
+#### `Sync::forget(player, now)`
 
-The player left. Erases its `seen_` set. For each object it owns: a server object it was holding goes into `released_` (the next step gives it back to the server); a normal object is erased and queued in `despawned_`.
+The player left or was kicked. Erases its `seen_` set and takes it out of the spectators. For each object it owns: a server object it was holding goes into `released_` (the next step gives it back to the server); a normal object is erased, its place remembered and its id queued in `despawned_`, unless nobody heard of it yet.
 
 #### `Sync::move(player, move)`
 
@@ -332,13 +366,28 @@ Queue a move. Ignored if the object does not exist or the owner is not this play
 
 Judges one move. Returns a `Report` or nothing (the move is fine).
 
-1. Time: the time the client claims (`move.time - object.time`) versus the time the server saw pass (`came` difference plus `kTimeSlack` plus half of the round trip, where the round trip is first capped at 0.5 s). The smaller is used, so a client cannot claim more time than it had.
-2. Speed: limit is `kHeldSpeed` for a held server object, else the object's `max_speed` (0 means none). Allowed distance is `speed * seconds * 1.1 + 0.25`. Over it gives "teleport" if more than `allowed * 3 + 1`, otherwise "speed", with `by` = excess.
-3. If there is no world, the move is accepted.
-4. Otherwise it takes the list of `walls` (doors that stood still long enough for this player's round trip). For a held **server object**: a cast of its own shape from the old to the new position; a hit strictly inside the path is "wall". Then a tiny upward cast at the new position; already inside deeper than the skin is "inside". Then the **float** check: since the last touch, an object that is not kinematic can only be as high as a ball thrown up at the last touch with gravity (`lift_from.y + lift_speed*t - 0.5*g*t*t + kFloatSlack`). If it is higher and has nothing under it (a 6 cm down cast finds nothing), it is "float". The time `t` is reduced by round trip and 0.1 s to be fair to the client.
-5. For a **player object**: shape from `checked_shape`, moved by center and lift. A cast from old to new place: a hit with fraction strictly between 0 and 1 is "wall" (fraction 0 means the old place already touched, so only the end counts). Then the end check: deeper than skin is "inside".
+1. Time and speed: `check_speed`, a report from it is the answer.
+2. If there is no world, the move is accepted.
+3. Otherwise it takes the list of `walls` (doors that stood still long enough for this player's round trip). For a held **server object**: a cast of its own shape from the old to the new position; a hit strictly inside the path is "wall". Then a tiny upward cast at the new position; already inside deeper than the skin is "inside". Then the **float** check: since the last touch, an object that is not kinematic can only be as high as a ball thrown up at the last touch with gravity (`lift_from.y + lift_speed*t - 0.5*g*t*t + kFloatSlack`). If it is higher and has nothing under it (a 6 cm down cast finds nothing), it is "float". The time `t` is reduced by round trip and 0.1 s to be fair to the client.
+4. For a **player object** whose prefab the template names (`ruled`): `check_way`.
 
 Edge cases: `float` check is skipped when `lift_at` is 0 (never touched).
+
+#### `Sync::check_way(object, from, to, rotation, world, wall_rtt, now)` (const)
+
+Is a wall in the way of an object of a player, or its end inside of one. Shape from `checked_shape` with the rules of its prefab, moved by center and lift. A cast from one place to the other: a hit with fraction strictly between 0 and 1 is "wall" (fraction 0 means the start already touched, so only the end counts). Then the end check: deeper than skin is "inside". Used for a move and by `arrive`.
+
+#### `Sync::check_speed(object, move, went)` (const)
+
+Did the object have the time to go this far. Two accounts in seconds go along with it, and a move needs both: `claimed`, the time its client says went by (`move.time`), and `passed`, the time that really did (`move.came`). Every move adds what went by since the one before, a time that goes back adds nothing (with its first ping a client learns the clock of the room). A move that passes takes `went / speed` from both, and what it doesn't use stays for the next ones. Before a move adds to it, `claimed` keeps at most `kTimeAhead`; `passed` holds at most `kTimeSaved`, so after a pause of the network the moves that come together have the time of the pause. The limit is `kHeldSpeed` for a held server object, else the `max_speed` of its rules, ten percent more. A move may take `kDistanceSlack` more than there is, the next ones pay it back: many small moves go no further than one long one. Over it gives "teleport" when the way is more than three times what was allowed and a meter, else "speed", with `by` the meters past it.
+
+#### `Sync::refuse(object, seq, now, output)` (private)
+
+The owner goes back to the last accepted place and drops what it sent after: epoch++, seq set, velocity zero, queue cleared, the correction JSON (object, epoch, seq, position, rotation, velocity) kept in the object and pushed to `owner_events`.
+
+#### `Sync::arrive(object, world, now, output)` (private)
+
+The ways to a new object that was made near other places of its player, checked at the first step after it with `check_way`; the world is only touched there. The first source in `from` with a free way is where it came from, and it goes on with the time that was left there. With a wall in all of them it takes one of the free `relocations` when there is one. Otherwise the object stands at the first source, with a report, 0.35 of suspicion and a correction. Without a world, or with a template that names no prefabs, nothing is checked.
 
 #### `Sync::blame(report, weight, now)`
 
@@ -352,23 +401,23 @@ Called once when a room with a world opens. Each world object (up to `kMaxObject
 
 The heart. One call per tick. `pings` is each player's round trip, `lowest` the lowest round trip each had (used for doors so a fake high ping buys no time).
 
-1. Moves `spawned_`, `despawned_` and `reclaimed_` into the output (`std::exchange` empties them).
+1. For each id in `spawned_`: `arrive` when it came from a place near it (`from` isn't empty), then its description goes into the output. Moves `despawned_` and `reclaimed_` into the output (`std::exchange` empties them).
 2. If there is a world: bodies of despawned objects leave the world (`drop_player`); objects in `released_` (holder left) are taken back with `take_back`.
 3. If the last object just went, remember `emptied_at_`.
-4. For each object that a player moves (skip server objects with no owner): take up to 8 waiting moves. For each: if its epoch is older than the object's and a correction exists, resend the correction at most every `max(0.5 s, 2*ping)` (a UDP push is not repeated, so a lost correction must be resent). Skip moves with another epoch or a `seq` not newer. The first move starts the object's clock. Call `check`. If fine: accept (position, rotation, velocity, time, came, seq, `changed = true`) and for held server objects tell the world with `hold`. If a rule is broken: weight is 0.5 teleport, 0.35 wall, 0.25 inside or float, else `0.05 + 0.15*min(by,1)`; `blame`; epoch++; seq set; velocity zero; queue cleared; build the correction JSON (object, epoch, seq, last accepted position, rotation, velocity); push to `owner_events` and `reports`; stop taking moves of this object this step.
+4. For each object that a player moves (skip server objects with no owner): take up to 8 waiting moves. For each: if its epoch is older than the object's and a correction exists, resend the correction at most every `max(0.5 s, 2*ping)` (a UDP push is not repeated, so a lost correction must be resent). Skip moves with another epoch or a `seq` not newer. The clock of an object runs from `made_at`: the way of its first move had the time since then, whatever the client says. Call `check`. If fine: accept (position, rotation, velocity cut by `slower`, seq, `changed = true`) and for held server objects tell the world with `hold`. If a rule is broken: weight is 0.5 teleport, 0.35 wall, 0.25 inside or float, else `0.05 + 0.15*min(by,1)`; `blame`; `refuse`; push to `reports`; stop taking moves of this object this step.
 5. No world: return now.
 6. Put each player object's body into the world (`put_player`), step physics by `seconds`, then read back each ownerless server object's state; if position, rotation or velocity changed beyond small thresholds, update it, set `moved_at` and `changed`.
-7. Holding logic for non-kinematic server objects:
+7. Holding logic for non-kinematic server objects. First `went`, how fast it really moved since the step before, whatever its client says:
    - If held: if nothing is under it for more than `kAirMost` (2 s), the server takes it back and the holder rests for `kHoldRest` (so a ball glued to a body falls). Also track `pull`: how far the object came toward the holder's body horizontally; it fades by `kPullFade` per second; above `kPullMost` the server takes it back (a ball glued to the feet).
    - Find touchers: player bodies within `kTouchMargin` of the object (not the resting one).
    - Ownerless: the first toucher gets it (`give`).
-   - Held: if the holder still touches, refresh `touched_at` and the lift data; else if someone else touches and the holder has not touched for `kTakeAfter` and the object is slower than `kTakeBelow`, give it to the other; else after `kHoldSeconds` without touch, the server takes it back.
+   - Held: if the holder still touches, refresh `touched_at` and the lift data; else if someone else touches and the holder has not touched for `kTakeAfter` and the object is slower than `kTakeBelow`, by its velocity or by `went`, give it to the other; else after `kHoldSeconds` without touch, the server takes it back.
 
 Returns the `SyncOutput`.
 
 #### `Sync::give(object, player, now, output, world)`
 
-A player starts holding a server object. Remembers the previous holder, sets the owner, resets air/pull/lift data, epoch++, seq/time/came to 0, clears correction and queue, calls `world.hold`, and pushes an authority message.
+A player starts holding a server object. Remembers the previous holder, sets the owner, resets air/pull/lift data, epoch++, seq/time/came to 0, `made_at` to now with `kTimeAhead` of time, clears correction and queue, calls `world.hold`, and pushes an authority message.
 
 #### `Sync::take_back(object, output, world)`
 
@@ -380,7 +429,7 @@ The room's Luau code moved a world object, so any holder lets go at once ("the c
 
 #### `Sync::sees(viewer, id)` (const)
 
-True if the object exists and the viewer owns it, was its last holder (so it hears that it let go), or has it in its `seen_` set. Used before sending authority messages.
+True if the object exists and the viewer owns it, held it until this step (`last_holder`, so it hears that it let go; `sent` clears it), or has it in its `seen_` set. Used before sending authority messages.
 
 #### `Sync::authority_json(object)` (const)
 
@@ -398,13 +447,17 @@ The owner of the server object with this editor key. Empty if the server moves i
 
 Sets the interest radius; negative becomes 0. 0 means everyone sees everything. Called when a room opens (from the template's `interest_radius`) and when the spec says so.
 
+#### `Sync::spectate(player, on)`
+
+Lets a player see every object of a room with an interest radius, or takes that back. The code of the room calls it through `ansekai.room.spectate`, `forget` takes a player that leaves out.
+
 #### `Sync::visible(viewer)` (const)
 
-The set of object ids a player should see. Every object but its own. With an interest radius and at least one own object, only objects within the radius of one of its own objects; an object it already saw gets a 10 percent wider reach (hysteresis so an object on the edge does not flicker). A player with no object sees all.
+The set of object ids a player should see. Every object but its own. With an interest radius, only objects within the radius of one of its own objects, and all of them for a spectator; an object it already saw gets a 10 percent wider reach (hysteresis so an object on the edge does not flicker). A player whose objects went sees what is around the place of the last one (`Maker::last`), one that never had an object sees nothing.
 
 #### `Sync::view(viewer, greeted, output, now, full)`
 
-Builds what one player gets after a step. If `greeted` (it just said hello) it gets a spawn for every visible object. Otherwise it gets the spawns of the step that it can see, plus spawns for objects that newly came near (not in `seen_`). `despawned` starts as the output's list, plus objects that left the view (not shown, not held, still existing). Then `seen_` is replaced by the new shown set plus held ones. Packets come from `snapshot` (full when `full` or `greeted`). Note: `objects_.at(id)` is used, which would throw if an id is not in the map; ids come from `visible`, which only lists existing ones.
+Builds what one player gets after a step. If `greeted` (it just said hello) it gets a spawn for every visible object. Otherwise it gets the spawns of the step that it can see, plus spawns for objects that newly came near (not in `seen_`). `despawned` has those of the output that it had seen, plus objects that left the view (not shown, not held, still existing). Then `seen_` is replaced by the new shown set plus held ones. Packets come from `snapshot` (full when `full` or `greeted`). Note: `objects_.at(id)` is used, which would throw if an id is not in the map; ids come from `visible`, which only lists existing ones.
 
 #### `Sync::listing(owner)` (const)
 
@@ -420,7 +473,7 @@ Builds binary packets. Each packet: byte `replica::kSync`, f64 `now`, byte full 
 
 #### `Sync::sent()`
 
-Clears `changed` on all objects after all snapshots went out.
+Clears `changed` and `last_holder` on all objects after all snapshots went out.
 
 #### `Sync::suspicion(player, now)` (const)
 
@@ -494,12 +547,18 @@ The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition
 | matchWait range | 0 to 600 s | How long matching waits |
 | kickSuspicion | (0,1) or null | Suspicion that kicks a player |
 | interestRadius | 1 to 10000 m or null | How far a player sees synced objects |
+| syncObjects | 64 prefabs, 64 KiB | The shape and the speed of each synced prefab |
 | rooms listed to players | 50 | Limit in `list_rooms` |
 | `kMaxObjectsOfPlayer` | 8 | Objects per player |
 | `kMaxObjects` | 256 | Objects per room |
 | `kMovesInStep` | 8 | Moves taken per object per step |
 | `kMaxSnapshotSize` | 1000 bytes | Packet size limit (one datagram) |
-| `kTimeSlack` | 0.25 s | Allowed jitter between moves |
+| `kTimeAhead` | 0.25 s | Movement a client may be ahead, once and not with every move |
+| `kTimeSaved` | 2 s | The most time that counts after a pause of the network |
+| `kSpawnsAtOnce` / `kSpawnsInSecond` | 16 / 2 | Objects a player makes |
+| `kRelocateAfter` / `kNearOwn` | 5 s / 5 m | An object far from the others and the last place, and what counts as near: the way there takes time and no wall may be in it |
+| `kMaxSources` | 4 | Places a new object may have come from, one free way is enough |
+| `kMaxPrefabs` / `kMaxUnknown` | 64 / 64 | Prefabs of a template, names without an entry that are told |
 | `kCorrectAgain` | 0.5 s | Minimum time before a correction is resent |
 | `kDistanceSlack` / `kSpeedSlack` | 0.25 m / 1.1 | Slack on the speed limit |
 | `kTeleport` | 3.0 | Excess factor for a teleport |
@@ -523,7 +582,7 @@ The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition
 
 - `Sync` has no lock. Only touch it under the room lock, from the room's job. Never call it from an HTTP thread.
 - `ANSEKAI_TEMPLATE_COLUMNS` and `template_json` must keep the same column order. `panel_detail` appends `source` and `graph::text` as columns 15 and 16 after them.
-- `panel_save` makes several separate UPDATEs (`kickSuspicion`, `interestRadius`, `worldId`, then the main one) without a transaction. A failure in the middle leaves a partial save.
+- `panel_save` makes several separate UPDATEs (`kickSuspicion`, `interestRadius`, `syncObjects`, `worldId`, then the main one) without a transaction. A failure in the middle leaves a partial save.
 - `put_live` must keep the dry run in a `Draft`: it protects against code that crashes on load. Publish is where the world is frozen into the version (id, version, hash); a world with no version gives 409 `world_empty`.
 - Rollback to a version whose world version was deleted gives 409 `world_gone`.
 - Panel routes must answer 404 `game_not_found` for games the user does not own, never 403, so ids are not revealed.
@@ -540,6 +599,6 @@ The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition
 
 1. **Add a new client room method** (for example `rooms.leave`): write a handler `static`-style in the anonymous namespace of `routes.cpp` (signature like `join_room(access, player, params)`), add an `if (method == "rooms.leave")` branch in `client_call`, and add one `add_client_route(router, "POST", "/api/rooms/leave", ...)` line calling `http_call(request, "rooms.leave")` in `add_routes`. If the real work belongs in rooms.cpp, add the function to `rooms.hpp` and call it. Add its error codes to `open_status` if they need a non-400 status.
 2. **Add a new template setting** (for example a number): add a column by a new migration (never edit an old one), add it to `ANSEKAI_TEMPLATE_COLUMNS` (at the end of the 15 and shift `panel_detail` indexes 15 and 16), to `template_json`, to `Settings`, to `read_settings`, to the INSERT in `panel_create` and the SELECT/UPDATE in `panel_save`. Then have `rooms.cpp` read it when it opens a room.
-3. **Add a new cheat rule to the anti-cheat**: add the check in `Sync::check` and return a `Report` with a new `kind`; choose its weight in the `weight` expression in `Sync::step`; update the comment of `Report::kind` in `sync.hpp`. Add any constant to `sync.hpp` (and to the table above).
-4. **Add a field to a synced object** (for example a color): read and validate it in `Sync::spawn`, store it in `Object` (`sync.hpp`), and add it to `spawned_json` (and to `listing` if Luau should read it). Keep the size limits.
+3. **Add a new cheat rule to the anti-cheat**: add the check in `Sync::check` (or `Sync::check_speed` for time and speed) and return a `Report` with a new `kind`; choose its weight in the `weight` expression in `Sync::step`; update the comment of `Report::kind` in `sync.hpp`. Add any constant to `sync.hpp` (and to the table above).
+4. **Add a field to a synced object** (for example a color): read and validate it in `Sync::spawn`, store it in `Object` (`sync.hpp`), and add it to `spawned_json` (and to `listing` if Luau should read it). Keep the size limits. Something the server checks with belongs into `Prefab` and `read_prefabs` instead, a client must not decide it.
 5. **Watch a new kind of data**: add a function in `watch.cpp` like `cache_changed` (build the JSON with a `kind`, call `tell` with a matcher for your topic string), declare it in `watch.hpp`, call it from the module that changes the data (after commit if it uses transactions, via `realtime::after_commit`), and make `network.cpp` call `watch::want` with your topic string when members read it. The member side must also understand the new `kind` (unclear: member side is not in these files).

@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 170 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 171 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 170, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 171, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -215,6 +215,12 @@ Docs. `configuration`: `ANSEKAI_ADDRESS_LIMIT` and `ANSEKAI_SOCKET_QUIET`. `conn
 
 Docs. `plugins`: 256 rpcs and 64 timers of a plugin, how long a run and one of its calls may take. `loops`: the waits of all loops of a game, ten times their code time in a second. `rooms`: the time all rooms of a game share on a server, and that their ticks come late when they take more.
 
+### `171_sync_objects.sql` — the template says what a synced prefab is
+
+`room_templates.sync_objects` (JSONB, not null, `[]`): the shape, the center, the speed, the step and the skin a room checks each prefab with, read by `rooms::read_prefabs`. It came from the client that made the object before.
+
+Docs. `sync`: a section "What the template says", how time, speed, interest and the number of objects are counted, that a template with entries needs one for every prefab, and that one without any only checks the speed. Every page with `ansekai.room.kick`: that a kicked player waits a few seconds, and `ansekai.room.spectate`. `rooms`, `web-sdk`, `native-sdk`, `unity-sdk`, `godot-sdk`: where the shape and the speed are set now. `errors`: `kicked`, `line_full`, `too_many_spawns`, `too_soon`, `unknown_prefab`.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -239,7 +245,7 @@ Docs. `plugins`: 256 rpcs and 64 timers of a plugin, how long a run and one of i
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `171_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `172_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

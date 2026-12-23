@@ -16,7 +16,7 @@ A **room** is one live match of a game, for example one round for 8 players. It 
 - **Network**: signed calls between servers. Ansekai runs on many servers. The **main** is the server that knows the whole network, a **node** is any other server, together they are **members**. Every game has a **home**: the member that owns the game's database data. A room may run on another member (a **remote room**, chosen by **region**, to be near players). This is `network.cpp`.
 - **Remote data**: a remote room must not wait for a trip to the home on every `ansekai.data.get`. `remote_data.cpp` keeps copies, holds player data under a lease and batches writes.
 - **Watch**: the home pushes "this changed" to members that keep copies. This is `watch.cpp`.
-- **Sync**: the optional object sync of a room (players spawn objects, the server checks their moves against the **world**, a level file with walls, doors and balls, to stop cheating). This is `sync.cpp`.
+- **Sync**: the optional object sync of a room (players spawn objects, the server checks their moves against the **world** with the shape and the speed the template names for each prefab, a level file with walls, doors and balls, to stop cheating). This is `sync.cpp`.
 
 ## Where it sits
 
@@ -47,7 +47,7 @@ All calls were found by grep in the source. Other servers call this module over 
 | `include/ansekai/rooms/remote_data.hpp` | `Answer`, `call`, `take`, `apply`, `changed`, `report`, `flush_all`, `run` | [part 1](part-1.md#backendincludeansekairoomsremote_datahpp--api-of-the-data-copies-of-a-remote-room) |
 | `include/ansekai/rooms/watch.hpp` | `want`, `stamp`, `changed`, `data_changed`, `cache_changed`, `run` | [part 1](part-1.md#backendincludeansekairoomswatchhpp--api-of-what-changed-messages-from-the-home) |
 | `include/ansekai/rooms/rooms.hpp` | constants, `Connection`, `Options`, `open`, `close`, `join`, `describe`, `socket_*`, `client_call`, `add_routes` and more | [part 1](part-1.md#backendincludeansekairoomsroomshpp--the-central-api-of-rooms) |
-| `include/ansekai/rooms/sync.hpp` | `Move`, `Report`, `SyncOutput`, `View`, `class Sync`, anti-cheat constants | [part 1](part-1.md#backendincludeansekairoomssynchpp--objects-every-client-sees-the-same-with-anti-cheat) |
+| `include/ansekai/rooms/sync.hpp` | `Move`, `Report`, `Prefab`, `read_prefabs`, `SyncOutput`, `View`, `class Sync`, anti-cheat constants | [part 1](part-1.md#backendincludeansekairoomssynchpp--objects-every-client-sees-the-same-with-anti-cheat) |
 | `src/rooms/matching.cpp` | the waiting lines, `kGiveUp`, `matching::*` | [part 1](part-1.md#backendsrcroomsmatchingcpp--the-waiting-line-implementation) |
 | `src/rooms/network.cpp` | member calls, signatures, all `/api/network/...` handlers, beats, world pieces | [part 1](part-1.md#backendsrcroomsnetworkcpp--signed-calls-between-members-and-their-handlers) |
 | `src/rooms/remote_data.cpp` | copies, held data, trips to the home, leases | [part 2](part-2.md#ansekaibackendsrcroomsremote_datacpp--copies-held-data-and-trips-to-the-home) |

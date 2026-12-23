@@ -470,9 +470,11 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `e2e/sync.py`
 
-- `test_sync`: Ana sync yolunu Alice, Bob ve Carol oyuncularıyla kanıtlar: Başta yalnızca oyuncu yetkisi (player authority) kabul edilir (`"server"` için `invalid_authority`); kötü bir şekil `invalid_object` verir.
+- `test_sync`: Ana sync yolunu Alice, Bob ve Carol oyuncularıyla kanıtlar: Başta yalnızca oyuncu yetkisi (player authority) kabul edilir (`"server"` için `invalid_authority`); şekil ve hız istemciden değil şablondan gelir.
 - `test_world_objects`: Sunucu sahipli nesneleri kanıtlar: Bir mesh nesnesi yüklemede reddedilir ("can't move"); aynı anahtarlı iki nesne reddedilir ("key a is the key of another object").
 - `test_interest`: İlgi yarıçapını (`interestRadius`) kanıtlar: yalnızca bir oyuncunun yakınındakini gönderen bir şablon.
+- `test_sync_cheats`: Değiştirilmiş bir istemcinin yapamadıkları: çok sayıda küçük hareketle hızlanmak, kahramanını yeniden yaparak yolculuk etmek, odayı olaylarla doldurmak, dolu bir yeri almak, atıldıktan sonra topu tutmak.
+- `test_sync_places`: Bir oyuncunun nerede nesne yapabileceği: tek adım içindeki sıçramalar duvarda durur, koşan biri istediği gibi atar, prefab'sız bir şablon yalnızca hızı denetler.
 - `test_sync_calls`: Oda kodunun senkronize nesneleri okuyabildiğini kanıtlar: `ansekai.room.sync.objects(player)`, `.objects()` (hepsi), `.position(player)` (kimse için ya da hiçbir şeyi olmayan oyuncu için nil döndürür), `first.prefab`, `first.owner`, `first.rotation.y` (radyan olarak okunur; çeyrek tur pi/2 verir).
 - `test_web_sync`: Web SDK'sını Node içinde `e2e/sdk_sync.mjs` üzerinden çalıştırır. `node` ya da derlenmiş `SDKs/web/dist/index.js` yoksa atlanır (bir satır yazdırır).
 

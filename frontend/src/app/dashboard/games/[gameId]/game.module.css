@@ -2440,6 +2440,93 @@ a.pluginCard:hover {
   outline: none;
 }
 
+/* The synced objects of a template, a line for each that opens to its fields */
+.syncObject {
+  margin-top: 0.6rem;
+  border-radius: 1rem;
+  background: var(--page);
+}
+
+.syncName {
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 0;
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.syncName strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+
+.syncName span {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.syncFields {
+  padding: 0 0.9rem 0.9rem;
+}
+
+.syncFields .roomField input,
+.syncText input {
+  background: var(--card);
+}
+
+.syncText {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.7rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.syncText input {
+  width: 100%;
+  height: 2.4rem;
+  padding: 0 0.8rem;
+  border: 2px solid transparent;
+  border-radius: 0.85rem;
+  color: inherit;
+  font: inherit;
+}
+
+.syncText input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+
+.syncVector {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.syncFields .syncVector input {
+  width: 3.6rem;
+  padding: 0 0.5rem;
+}
+
+.syncFields .dangerButton {
+  margin-top: 0.9rem;
+  background: var(--card);
+}
+
+.syncActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+}
+
 .roomCheck {
   display: flex;
   align-items: center;

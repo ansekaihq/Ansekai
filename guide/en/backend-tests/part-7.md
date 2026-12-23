@@ -21,7 +21,7 @@ test_usage (usage)                       (early, on its own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
-test_sync, test_world_objects, test_interest, test_sync_calls, test_web_sync   (sync)
+test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_calls, test_web_sync   (sync)
 ```
 
 Each test makes fresh accounts with `new_account`, gives a plan with `give_plan`, creates a game with `create_game`, and calls the server with `call(method, path, body, cookie=..., extra={headers})`. These helpers (`call`, `check`, `new_account`, `sql`, `sql_count`, `main_sql`, `code_mails`, `mail_to`, ...) come from `harness.py` / `clients.py`, which are other parts of this module. `check(condition, message)` fails the run with the message.
@@ -43,6 +43,9 @@ Fuzzers run separately, only when clang and `ANSEKAI_FUZZ` are on (see `fuzz/CMa
 ### `Ansekai/backend/tests/e2e/sync.py` — tests of synced objects (moves, cheating, server-owned objects, interest, SDK)
 
 Imports `worlds` (for world files), `Socket` from `clients`, and the wire helpers. Everything here needs a plan with live rooms (`give_plan(owner, "live")`).
+
+#### `rules(speed, prefab, center, **shape)`
+What a template says about a prefab, for `syncObjects`: a capsule on its feet when nothing else is said.
 
 #### `class Player`
 A fake game client that speaks the binary room format like the native SDK. It wraps a `Socket(None, ticket=ticket)` opened with a room ticket. It keeps `calls` (request counter), `events` (list of `(name, data)`), `snapshots` (list of `{object: (position, rotation, velocity)}`), `fulls` (the object count of every full snapshot) and `seq` (move counter). Used only by the tests of this file.
@@ -76,7 +79,8 @@ Builds a world file: a floor with its top at y 0, a wall across x at 5 (near fac
 
 #### `test_sync()`
 Proves the main sync path with players Alice, Bob and Carol:
-- Only player authority is accepted at first (`invalid_authority` for `"server"`); a bad shape gives `invalid_object`.
+- Only player authority is accepted at first (`invalid_authority` for `"server"`).
+- The rules come from the template: Alice sends a tiny shape and 1000 m/s with her hero and is checked with those of the template all the same. Lists the server can't check (an unknown shape, no speed, a name twice or missing, 65 prefabs) are `invalid_sync_objects`, and the template keeps the ones it had.
 - Spawning a hero tells others with `sync.spawned` including prefab and data.
 - A fair walk (4.5 m/s) is neither corrected nor reported; Bob sees the position in snapshots.
 - Sliding along a wall and climbing a 0.2 m step are fair.
@@ -114,8 +118,28 @@ Proves interest radius (`interestRadius`): a template that only sends what is ne
 - 0.5 m is refused (`invalid_interest_radius`); 20 is kept.
 - Players 25 m apart do not hear of each other, get no snapshots and see no list entry.
 - When Bob walks within about 10 m both hear `sync.spawned`; when he goes back to 25 m, `sync.despawned` arrives and the list loses her.
+- A player that never had an object sees none, in events and in the list, until the code of the room calls `ansekai.room.spectate` for it; then it hears of every one.
 - Authority events about a ball go only to players near it: Dave far away never hears that Carol took the ball.
 Inner helpers `player`, `panel`, `enter`, `tick`.
+
+#### `test_sync_cheats()`
+What a changed client can't do, in a room of 8 ticks for three players whose heroes go 6 m/s:
+- Many small moves that each claim half a second go no further together than the time that went by allows, and the ones past it are corrected.
+- Taking the hero away and making it again far away works a few times and is `too_soon` then; near its last place it always works. 40 heroes in a row: at least 20 are `too_many_spawns`, and Bob never hears that an object is gone he hadn't heard of.
+- 2000 hellos and leaves and 3000 messages at once from Alice: Bob's message is taken and answered, and the code hears of fewer than 200 joins and leaves.
+- Two tickets for the last place: the second hello is 409 `room_full`. A new ticket makes the one before invalid (401).
+- Carol holds the ball and is kicked: her hero is gone, the server has the ball again, `join` says `kicked`, and three seconds later she is back.
+- A prefab the template doesn't name is `unknown_prefab` three times and in the log of the room once.
+- Bob's client has a clock twenty seconds ahead at first and then the right one: the walk of his hero is never corrected.
+- A hero beside a hero, then the first one goes, again and again for five seconds: together no faster than walking, next to the free ones.
+Inner helpers `player`, `panel`, `ticket`, `enter`.
+
+#### `test_sync_places()`
+Where a player may make an object, in rooms of 8 ticks, so that a few calls land between two steps:
+- The free places are used up and the hero stands before a wall. A second hero behind it and a third beside that, or made after the first two went, all before the next step: the third stands before the wall.
+- A hero at full speed throws a crate ahead of it every 0.6 seconds for six seconds: none is refused and the hero is never corrected.
+- In a room whose template names no prefab any name walks on the floor, and a jump of 25 m is corrected.
+Inner helpers `player`, `panel`, `open_room`, `enter`.
 
 #### `test_sync_calls()`
 Proves the room code can read synced objects: `ansekai.room.sync.objects(player)`, `.objects()` (all), `.position(player)` (returns nil for nobody or a player with nothing), `first.prefab`, `first.owner`, `first.rotation.y` (read in radians; a quarter turn gives pi/2). Checks the empty room first, then after Alice spawns and moves 1.5 m along x. Inner helper `ask()` sends a `message` call and waits up to 2 s for a `room.message` event.

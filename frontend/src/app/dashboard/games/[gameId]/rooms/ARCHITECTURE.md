@@ -11,12 +11,13 @@ rooms/page.tsx (server) --getGame--> RoomList (client)
 rooms/[templateId]/page.tsx (server) --> TemplateEditor (client)
                                       |-- ConnectionSettings
                                       |-- WorldSettings
+                                      |-- SyncedObjects
                                       '-- uses room-state.tsx
 ```
 
 - Server pages only read `params` (a promise) and render a client component inside `Suspense`. `rooms/page.tsx` also calls `getGame` and redirects to `/dashboard` if the game is missing.
 - `room-state.tsx` is pure: types and formatting functions, no React.
-- Children (`ConnectionSettings`, `WorldSettings`) get the value from the editor and tell it about a saved change through `onSaved`.
+- Children (`ConnectionSettings`, `WorldSettings`, `SyncedObjects`) get the value from the editor and tell it about a saved change through `onSaved`.
 - `modeLabels` is exported from `connection-settings.tsx` and used by `room-list.tsx`.
 
 ## Main data flows
@@ -34,6 +35,7 @@ Save draft: POST templates/save {source, graph, settings}
 Publish   : save --ok--> POST templates/publish --> reload GET /api/game/room-template
 code_error -> show answer.message
 Connection / World card: POST templates/save with a partial body (instant)
+Synced objects card: the same with syncObjects, from its own Save objects
 ```
 
 ## State and where it lives

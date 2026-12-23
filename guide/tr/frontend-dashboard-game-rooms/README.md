@@ -26,6 +26,7 @@ Modül sadece ön yüzdür. Odaları gösterir, şablonları düzenler, hile rap
 | `rooms/[templateId]/template-editor.tsx` | kod editörü ve yan kartlar: kaydet, yayınla, geri al, sil | [part-1](part-1.md#roomstemplateidtemplate-editortsx--ide-benzeri-şablon-ekranı-client) |
 | `rooms/[templateId]/connection-settings.tsx` | bağlantı modu, teslimat, şifreleme diyaloğu | [part-1](part-1.md#roomstemplateidconnection-settingstsx--bağlantı-diyaloğu) |
 | `rooms/[templateId]/world-settings.tsx` | dünya seçimi, atma şüphesi, ilgi yarıçapı | [part-1](part-1.md#roomstemplateidworld-settingstsx--dünya-atma-ve-ilgi-ayarları) |
+| `rooms/[templateId]/synced-objects.tsx` | senkronlanan her prefab'ın şekli ve hızı | [part-1](part-1.md#roomstemplateidsynced-objectstsx--sunucunun-senkronlanan-her-prefabı-neyle-denetlediği-client) |
 
 Tüm ayrıntı [part-1.md](part-1.md) içindedir. Tasarım görünümü: [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/games/%5BgameId%5D/rooms/ARCHITECTURE.tr.md).
 
@@ -33,7 +34,7 @@ Tüm ayrıntı [part-1.md](part-1.md) içindedir. Tasarım görünümü: [ARCHIT
 
 - **Taslak ve yayın.** Kaydet taslağı saklar. Yayınla, numaralı bir sürümü canlı yapar. Yeni odalar onu kullanır; açık odalar eski kodla devam eder. `liveVersion === null` hiç yayınlanmadı demektir.
 - **Yoklama.** Liste 2 saniyede bir yenilenir (`refreshMs`). Hile raporları bir kez yüklenir.
-- **Anında ve kodla kaydedilen ayarlar.** Connection ve World kartları hemen kaydeder. Room ve Matching kartları Save draft veya Publish ile kaydedilir.
+- **Anında ve kodla kaydedilen ayarlar.** Connection ve World kartları hemen kaydeder, Synced objects'in kendi düğmesi vardır. Room ve Matching kartları Save draft veya Publish ile kaydedilir.
 - **Hata kodları.** Backend kod döner. Her sayfa bunları `problems` tablosunda metne çevirir.
 - **Plan sınırları.** `RoomPlan`, tick hızını ve açık oda sayısını sınırlar.
 
@@ -44,5 +45,5 @@ Tüm ayrıntı [part-1.md](part-1.md) içindedir. Tasarım görünümü: [ARCHIT
 3. `rooms/page.tsx`, sonra `room-list.tsx`.
 4. `cheat-list.tsx`.
 5. `[templateId]/page.tsx`, sonra `template-editor.tsx`.
-6. `connection-settings.tsx` ve `world-settings.tsx`.
+6. `connection-settings.tsx`, `world-settings.tsx` ve `synced-objects.tsx`.
 7. [part-1.md](part-1.md#tuzaklar) içindeki "Tuzaklar" bölümü.

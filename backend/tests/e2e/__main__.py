@@ -158,6 +158,8 @@ PLAN = [
     Step(sync, sync.test_sync),
     Step(sync, sync.test_world_objects),
     Step(sync, sync.test_interest),
+    Step(sync, sync.test_sync_cheats),
+    Step(sync, sync.test_sync_places),
     Step(sync, sync.test_sync_calls),
     Step(sync, sync.test_web_sync),
     Step(security, security.test_account_steps),

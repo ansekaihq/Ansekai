@@ -14,6 +14,11 @@ from harness import *  # noqa: F401,F403
 from wire import wire_read, wire_read_text, wire_read_varint, wire_text, wire_value, wire_varint
 
 
+def rules(speed, prefab="Hero", center=(0, 0.9, 0), **shape):
+    """What a template says about a prefab: the shape and the speed the server checks its objects with, a capsule on its feet when nothing else is said."""
+    return {"prefab": prefab, "shape": {"kind": "capsule", "radius": 0.4, "height": 1, **shape}, "center": list(center), "maxSpeed": speed}
+
+
 class Player:
     """A player of a room on the binary format, like the native SDK speaks it."""
 
@@ -145,7 +150,7 @@ ansekai.on("cheat", function(ctx, player, report)
 end)
 """})
     template = made["id"]
-    check(panel("templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200, "a template with the course")
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": [rules(6)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200, "a template with the course")
     status, body = panel("open", {"template": "course"})
     room = body["id"]
 
@@ -158,10 +163,15 @@ end)
     alice = enter(alice_key)
     bob = enter(bob_key)
 
-    capsule = {"prefab": "Hero", "data": {"name": "Alice"}, "shape": {"kind": "capsule", "radius": 0.4, "height": 1, "center": [0, 0.9, 0]},
-               "maxSpeed": 6, "position": [0, 0, 0]}
+    # The template says how fast and how big a hero is, what a client says about it counts for nothing
+    capsule = {"prefab": "Hero", "data": {"name": "Alice"}, "shape": {"kind": "sphere", "radius": 0.01, "center": [0, 15, 0]}, "maxSpeed": 1000, "position": [0, 0, 0]}
     check(alice.call("sync.spawn", {**capsule, "authority": "server"}) == (400, {"error": "invalid_authority"}), "only a player authority comes in the first part")
-    check(alice.call("sync.spawn", {**capsule, "shape": {"kind": "teapot"}})[1] == {"error": "invalid_object"}, "a shape the server can check")
+
+    for wrong in ([{"prefab": "Hero", "shape": {"kind": "teapot"}}], [rules(0)], [rules(6), rules(8)], [{"shape": {}}], "Hero", [rules(6, prefab=f"p{index}") for index in range(65)]):
+        check(panel("templates/save", {"templateId": template, "syncObjects": wrong})[1].get("error") == "invalid_sync_objects", f"rules the server can check, not {str(wrong)[:80]}")
+
+    kept = json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={template}", cookie=owner)[2])["template"]["syncObjects"]
+    check(kept == [rules(6)], f"the template keeps the ones it had, got {kept}")
     status, reply = alice.call("sync.spawn", capsule)
     hero = reply.get("object")
     check(status == 200 and hero, f"alice makes her hero, got {status} {reply}")
@@ -256,6 +266,7 @@ end)
 
     # A player takes away one of its objects, only its own
     status, spare = alice.call("sync.spawn", {**capsule, "position": [0, 0, -3]})
+    bob.listen(0.4)
     check(bob.call("sync.despawn", {"object": spare["object"]}) == (404, {"error": "object_not_found"}), "nobody else takes it away")
     check(alice.call("sync.despawn", {"object": spare["object"]}) == (200, {}), "its owner does")
     bob.listen(0.4)
@@ -397,7 +408,7 @@ ansekai.on("cheat", function(ctx, player, report)
 end)
 """})
     template = made["id"]
-    check(panel("templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": [rules(8)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
           "a template with the playground")
     room = panel("open", {"template": "playground"})[1]["id"]
     status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=alice_key)
@@ -638,6 +649,343 @@ end)
     check(read("cheat/float") is not None, "the code of the room hears that the ball floated")
 
 
+def test_sync_cheats():
+    """What a changed client can't do: go faster with many small moves, travel by making its hero again, fill the room with events or hold a ball after
+    it was kicked."""
+    owner = new_account("hacks.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for hacks")
+    game_id = json.loads(create_game(owner, "Hacks Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for hacks")
+
+    def player(name):
+        session = json.loads(call("POST", "/api/players/register", {"email": f"hacks.{name}@example.com", "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    world = worlds.upload_world(owner, game_id, playground(), "Field")["world"]
+    template = panel("templates/create", {"name": "hacks", "tickRate": 8, "maxPlayers": 3, "source": """
+ansekai.on("message", function(ctx, player, message)
+  if message.kind == "kick" then ansekai.room.kick(message.player) end
+  if message.kind == "say" then ansekai.room.send(player, { said = message.text }) end
+end)
+ansekai.on("join", function(ctx, player) ansekai.room.broadcast({ joined = player }) end)
+ansekai.on("leave", function(ctx, player) ansekai.room.broadcast({ left = player }) end)
+"""})[1]["id"]
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": [rules(6)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+          "a template for hacks")
+    room = panel("open", {"template": "hacks"})[1]["id"]
+
+    def ticket(who):
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=who)
+        return json.loads(text).get("ticket"), json.loads(text).get("error")
+
+    def enter(who):
+        joined = Player(ticket(who)[0])
+        check(joined.call("hello")[0] == 200, "a player says hello")
+        return joined
+
+    alice_key, alice_id = player("alice")
+    bob_key, bob_id = player("bob")
+    carol_key, carol_id = player("carol")
+    dave_key, dave_id = player("dave")
+    alice = enter(alice_key)
+    bob = enter(bob_key)
+
+    # Far from the ball. Eight moves in every step that each claim half a second: together they go no further than the time that really went by
+    hero = alice.call("sync.spawn", {"prefab": "Hero", "position": [20, 0, 15], "maxSpeed": 1000})[1]["object"]
+    clock = started = time.time()
+    epoch = 0
+    z = 15.0
+    alice.move(hero, 0, (20, 0, z), clock)
+
+    while time.time() - started < 3:
+        for _ in range(4):
+            clock += 0.5
+            z -= 0.7
+            alice.move(hero, epoch, (20, 0, z), clock)
+
+        alice.listen(1 / 16)
+
+        for correction in alice.events_named("sync.correction"):
+            if correction["epoch"] > epoch:
+                epoch = correction["epoch"]
+                z = correction["position"][2]
+
+    bob.listen(0.3)
+    went = 15 - bob.last_seen(hero)[2]
+    check(went < 6 * 1.1 * (time.time() - started + 0.5) + 1, f"many moves at once go no further than one player can, {went:.1f} m in {time.time() - started:.1f} s at 6 m/s")
+    check(epoch > 0, "and the ones past it were taken back")
+
+    # Taking the hero away and making it again is no way to travel: a few times anywhere, then it takes a while
+    far = 0
+    place = [20, 0, 20]
+    last = hero
+
+    for _ in range(12):
+        check(alice.call("sync.despawn", {"object": last})[0] == 200, "the hero goes")
+        status, reply = alice.call("sync.spawn", {"prefab": "Hero", "position": place})
+
+        if status != 200:
+            break
+
+        last = reply["object"]
+        far += 1
+        place = [-value for value in place]
+
+    check(reply == {"error": "too_soon"} and 1 <= far <= 8, f"a hero comes back somewhere else after a death, but not all the time, got {far} times and {status} {reply}")
+    place = [-value for value in place]
+    status, reply = alice.call("sync.spawn", {"prefab": "Hero", "position": [place[0], 0, place[2] + 0.5]})
+    check(status == 200, f"near the last place it does, got {status} {reply}")
+    near = reply["object"]
+    time.sleep(2)  # The flood below starts with every spawn it may have
+
+    # A flood of objects that come and go ends, and nobody hears of the ones that were gone before the room stepped
+    refused = 0
+
+    for _ in range(40):
+        status, reply = alice.call("sync.spawn", {"prefab": "Hero", "position": place})
+        refused += reply == {"error": "too_many_spawns"}
+
+        if status == 200:
+            alice.call("sync.despawn", {"object": reply["object"]})
+
+    check(refused >= 20, f"a flood of objects is refused, got {refused} of 40")
+    bob.listen(0.4)
+    gone = [item["object"] for item in bob.events_named("sync.despawned")]
+    known = {item["object"] for item in bob.events_named("sync.spawned")}
+    check(set(gone) <= known, f"bob only hears that objects are gone he heard of, got {set(gone) - known}")
+
+    # Hello and leave as fast as the socket takes them: the code hears of a few, and bob's messages still get through
+    flood = b"".join(alice.sock.frame(2, bytes([0x81]) + wire_varint(100000 + index) + wire_text("hello" if index % 2 else "leave") + wire_value(None)) for index in range(2000))
+    flood += b"".join(alice.sock.frame(2, bytes([0x83]) + wire_value({"kind": "noise", "n": index})) for index in range(3000))
+    alice.sock.socket.sendall(flood)
+    bob.events.clear()
+    check(bob.call("message", {"kind": "say", "text": "hi"})[0] == 202, "bob's message is taken next to the flood")
+    heard = False
+    ending = time.time() + 6
+
+    while time.time() < ending and not heard:
+        bob.listen(0.1)
+        heard = any(item.get("said") == "hi" for item in bob.events_named("room.message"))
+
+    check(heard, "and the code answers it")
+    joins = [item for item in bob.events_named("room.message") if "joined" in item or "left" in item]
+    check(len(joins) < 200, f"the code hears of a few of the thousand joins, got {len(joins)}")
+
+    # Two tickets for the last place: only one gets it
+    carol_ticket = ticket(carol_key)[0]
+    dave_ticket = ticket(dave_key)[0]
+    check(carol_ticket and dave_ticket, "both get a ticket while there is a place")
+    old_ticket = ticket(dave_key)[0]
+    dave_ticket, old_ticket = old_ticket, dave_ticket
+    check(Socket(None, ticket=old_ticket).status == 401, "a new ticket takes the place of the one before")
+
+    if alice.call("hello")[0] != 200:
+        alice = enter(alice_key)
+
+    carol = Player(carol_ticket)
+    dave = Player(dave_ticket)
+    check(carol.call("hello")[0] == 200, "carol takes the last place")
+    check(dave.call("hello") == (409, {"error": "room_full"}), "dave finds the room full")
+
+    # A ball a player holds is free again once that player is kicked, its hero is gone, and a moment later it may come back
+    runner = carol.call("sync.spawn", {"prefab": "Hero", "position": [-3, 0, 0]})[1]["object"]
+    carol.listen(0.5)
+    ball = next(item["object"] for item in carol.events_named("sync.spawned") if item.get("key") == "ball")
+    clock = time.time()
+    x = -3.0
+
+    for frame in range(1, 90):
+        x = min(x + 4 / 30, -0.2)
+        carol.move(runner, 0, (x, 0, 0), clock + frame / 30)
+        carol.listen(1 / 30)
+
+        if any(item["object"] == ball and item["owner"] == carol_id for item in carol.events_named("sync.authority")):
+            break
+
+    check(any(item["object"] == ball and item["owner"] == carol_id for item in carol.events_named("sync.authority")), f"carol holds the ball, got {carol.events_named('sync.authority')}")
+    bob.call("message", {"kind": "kick", "player": carol_id})
+    bob.listen(1)
+    check(runner in [item["object"] for item in bob.events_named("sync.despawned")], "a kicked player takes its hero along")
+    check(bob.events_named("sync.authority") and bob.events_named("sync.authority")[-1]["owner"] is None, f"and the server has the ball again, got {bob.events_named('sync.authority')}")
+    check(ticket(carol_key) == (None, "kicked"), "she waits a moment")
+    time.sleep(3)
+    carol = enter(carol_key)
+    check(carol.call("sync.list")[0] == 200, "then she is back")
+
+    # A template that names its prefabs names them all, the developer hears once of one it forgot
+    for _ in range(3):
+        status, reply = bob.call("sync.spawn", {"prefab": "Ghost", "position": [0, 0, 10]})
+        check(reply == {"error": "unknown_prefab"}, f"a name the template doesn't have is no way around its rules, got {status} {reply}")
+
+    status, reply = bob.call("sync.spawn", {"prefab": "Hero", "position": [0, 0, 10]})
+    check(status == 200, f"a hero of bob, got {status} {reply}")
+    ghost = reply["object"]
+
+    # The clock of a client is anywhere until the first ping of the room tells it the time: twenty seconds ahead first, then the right one
+    clock = time.time() + 20
+
+    for frame in range(1, 16):
+        bob.move(ghost, 0, (0.1 * frame, 0, 10), clock + frame / 30)
+        bob.listen(1 / 30)
+
+    clock = time.time()
+
+    for frame in range(1, 46):
+        bob.move(ghost, 0, (1.5 + 0.1 * frame, 0, 10), clock + frame / 30)
+        bob.listen(1 / 30)
+
+    bob.listen(0.3)
+    check(bob.events_named("sync.correction") == [], f"a fair walk with a clock that was ahead isn't taken back, got {bob.events_named('sync.correction')}")
+
+    # A hero beside a hero, then the first one goes, again and again: that is a way like any other and takes its time
+    bob.call("sync.despawn", {"object": ghost})
+    status, reply = bob.call("sync.spawn", {"prefab": "Hero", "position": [6, 0, 10]})
+    check(status == 200, f"a hero where the ghost was, got {status} {reply}")
+    last = reply["object"]
+    at = begin = 6.0
+    started = time.time()
+    refused = 0
+
+    while time.time() - started < 5:
+        status, reply = bob.call("sync.spawn", {"prefab": "Hero", "position": [at - 4.5, 0, 10]})
+
+        if status == 200:
+            bob.call("sync.despawn", {"object": last})
+            last = reply["object"]
+            at -= 4.5
+        else:
+            refused += 1
+            bob.listen(0.1)
+
+    took = time.time() - started
+    # Eight times anywhere are free for each player and one in five seconds after that, the rest is as fast as a hero walks
+    check(refused > 0 and begin - at <= 9 * 4.5 + 6 * 1.1 * (took + 1) + 1, f"a new hero beside the last one is no faster than walking, {begin - at:.1f} m in {took:.1f} s, {refused} refused")
+    ending = time.time() + 6
+    lines = []
+
+    while time.time() < ending and not lines:
+        time.sleep(0.3)
+        lines = [line for line in json.loads(call("GET", f"/api/game/rooms?id={game_id}", cookie=owner)[2])["logs"] if "Ghost" in line["message"]]
+
+    check(len(lines) == 1, f"the log names the prefab without rules, got {lines}")
+    check(near is not None, "every part ran")
+
+
+def test_sync_places():
+    """Where a player may make an object: a hop is a way like any other and stops at a wall, a runner throws as it likes, and what a template without
+    prefabs checks."""
+    owner = new_account("places.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for places")
+    game_id = json.loads(create_game(owner, "Places Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "method for places")
+
+    def player(name):
+        session = json.loads(call("POST", "/api/players/register", {"email": f"places.{name}@example.com", "password": "a good password"}, extra=key)[2])
+        return {**key, "Authorization": f"Bearer {session['token']}"}
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    world = worlds.upload_world(owner, game_id, course(), "Places")["world"]
+
+    def open_room(name, prefabs):
+        # Eight steps a second, a few calls right after each other land between two of them
+        template = panel("templates/create", {"name": name, "tickRate": 8, "source": "ansekai.on('join', function() end)"})[1]["id"]
+        check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": prefabs})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+              f"the template {name}")
+        return panel("open", {"template": name})[1]["id"]
+
+    def enter(room, who):
+        joined = Player(json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])["ticket"])
+        check(joined.call("hello")[0] == 200, "a player says hello")
+        return joined
+
+    alice_key, bob_key = player("alice"), player("bob")
+    named = open_room("named", [rules(6), rules(10, prefab="Crate", center=(0, 0.6, 0))])
+    alice = enter(named, alice_key)
+    bob = enter(named, bob_key)
+
+    # The free places go first, the last hero stands before the wall
+    places = [[-20, 0, 20], [3, 0, 0]]
+    hero = None
+
+    for index in range(8):
+        if hero is not None:
+            alice.call("sync.despawn", {"object": hero})
+
+        status, reply = alice.call("sync.spawn", {"prefab": "Hero", "position": places[index % 2]})
+        check(status == 200, f"a free place, got {status} {reply}")
+        hero = reply["object"]
+
+    # A second hero behind the wall and a third one beside that, before the room looks at any of them: neither the third one nor one made after the others
+    # went starts from a place nobody checked
+    for late in (False, True):
+        time.sleep(1)
+        second = alice.call("sync.spawn", {"prefab": "Hero", "position": [7, 0, 0]})[1].get("object")
+        check(second is not None, "a hero behind the wall is only checked with the next step")
+        third = None
+
+        if not late:
+            third = alice.call("sync.spawn", {"prefab": "Hero", "position": [7.2, 0, 0]})[1].get("object")
+
+        alice.call("sync.despawn", {"object": hero})
+        alice.call("sync.despawn", {"object": second})
+
+        if late:
+            third = alice.call("sync.spawn", {"prefab": "Hero", "position": [7.2, 0, 0]})[1].get("object")
+
+        check(third is not None, "and the third one")
+        bob.listen(0.5)
+        stands = bob.last_seen(third) or next((item["position"] for item in bob.call("sync.list")[1]["objects"] if item["object"] == third), None)
+        check(stands is not None and stands[0] < 4.5, f"two hops at once don't go through a wall, the hero stands at {stands}")
+        hero = third
+
+    # A hero at full speed throws a crate ahead of it every 0.6 seconds, none of them is too soon and the hero is never taken back
+    runner = bob.call("sync.spawn", {"prefab": "Hero", "position": [-2, 0, -20]})[1]["object"]
+    clock = time.time()
+    crates = []
+    answers = []
+
+    for frame in range(1, 181):
+        bob.move(runner, 0, (-2, 0, -20 + 0.2 * frame), clock + frame / 30, velocity=(0, 0, 6))
+
+        if frame % 18 == 0:
+            answers.append(bob.call("sync.spawn", {"prefab": "Crate", "position": [-2, 0, -20 + 0.2 * frame + 1.5]}))
+
+            if answers[-1][0] == 200:
+                crates.append(answers[-1][1]["object"])
+
+            if len(crates) > 4:
+                bob.call("sync.despawn", {"object": crates.pop(0)})
+
+        bob.listen(max(clock + frame / 30 - time.time(), 0))
+
+    check(all(status == 200 for status, _ in answers), f"a runner throws what it likes, got {answers}")
+    check(bob.events_named("sync.correction") == [], f"and is never taken back, got {bob.events_named('sync.correction')[:2]}")
+
+    # A template that names nothing: the room knows neither the shape nor where the feet are, so only the speed counts and the floor is no wall
+    bare = enter(open_room("bare", []), alice_key)
+    status, reply = bare.call("sync.spawn", {"prefab": "Anything", "position": [0, 0, 10]})
+    check(status == 200, f"an object without rules, got {status} {reply}")
+    clock = time.time()
+
+    for frame in range(1, 31):
+        bare.move(reply["object"], 0, (0.1 * frame, 0, 10), clock + frame / 30)
+        bare.listen(1 / 30)
+
+    check(bare.events_named("sync.correction") == [], "it walks")
+    bare.move(reply["object"], 0, (28, 0, 10), time.time())
+    bare.listen(0.4)
+    check(len(bare.events_named("sync.correction")) > 0, "and jumps nowhere")
+
+
 def test_interest():
     """A template with an interest radius: each player hears only of the objects near its own, one that comes near is made on its screen and one
     that goes away is taken away."""
@@ -656,9 +1004,13 @@ def test_interest():
         return status, json.loads(text) if text else {}
 
     world = worlds.upload_world(owner, game_id, course(), "Course")["world"]
-    template = panel("templates/create", {"name": "far", "tickRate": 32})[1]["id"]
+    template = panel("templates/create", {"name": "far", "tickRate": 32, "source": """
+ansekai.on("message", function(ctx, player, message)
+  if message.kind == "watch" then ansekai.room.spectate(player, true) end
+end)
+"""})[1]["id"]
     check(panel("templates/save", {"templateId": template, "interestRadius": 0.5})[1].get("error") == "invalid_interest_radius", "half a meter is no radius")
-    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "interestRadius": 20})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+    check(panel("templates/save", {"templateId": template, "worldId": world["id"], "interestRadius": 20, "syncObjects": [rules(8)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
           "a template that sends what is within 20 m")
     check(json.loads(call("GET", f"/api/game/room-template?id={game_id}&templateId={template}", cookie=owner)[2])["template"]["interestRadius"] == 20, "the template keeps it")
     room = panel("open", {"template": "far"})[1]["id"]
@@ -671,6 +1023,7 @@ def test_interest():
 
     alice = enter(player("interest.alice@example.com"))
     bob = enter(player("interest.bob@example.com"))
+    watcher = enter(player("interest.watcher@example.com"))
     shape = {"kind": "capsule", "radius": 0.4, "height": 1, "center": [0, 0.9, 0]}
     hers = alice.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [0, 0, 15]})[1]["object"]
     his = bob.call("sync.spawn", {"prefab": "Hero", "shape": shape, "maxSpeed": 8, "position": [0, 0, -10]})[1]["object"]
@@ -688,6 +1041,13 @@ def test_interest():
 
     for _ in range(45):
         tick()
+
+    # Someone who only watches from the door sees nothing, until the code of the room lets it
+    watcher.listen(0.3)
+    check(not watcher.events_named("sync.spawned") and watcher.call("sync.list")[1]["objects"] == [], f"a player without an object sees none, got {watcher.events}")
+    check(watcher.call("message", {"kind": "watch"})[0] == 202, "it asks to watch")
+    watcher.listen(0.5)
+    check({item["object"] for item in watcher.events_named("sync.spawned")} == {hers, his}, f"the code lets it see every object, got {watcher.events}")
 
     # 25 m apart: neither hears of the other, nor gets it in a snapshot or a list
     check(not [item for item in bob.events_named("sync.spawned") if item["object"] == hers], "bob doesn't hear of alice far away")
@@ -722,7 +1082,7 @@ def test_interest():
     # Who holds a ball goes only to those near it: bob far away doesn't hear that alice took it
     field = worlds.upload_world(owner, game_id, playground(), "Field")["world"]
     template = panel("templates/create", {"name": "far_ball", "tickRate": 32})[1]["id"]
-    check(panel("templates/save", {"templateId": template, "worldId": field["id"], "interestRadius": 8})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+    check(panel("templates/save", {"templateId": template, "worldId": field["id"], "interestRadius": 8, "syncObjects": [rules(8)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
           "a template with a ball and an interest")
     room = panel("open", {"template": "far_ball"})[1]["id"]
     alice = enter(player("interest.carol@example.com"))
@@ -847,7 +1207,7 @@ def test_web_sync():
 
     for name, world in (("web_wall", wall), ("web_ball", ball)):
         template = panel("templates/create", {"name": name, "tickRate": 32})[1]["id"]
-        check(panel("templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
+        check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": [rules(8)]})[0] == 200 and panel("templates/publish", {"templateId": template})[0] == 200,
               f"{name} with its world")
         rooms.append(panel("open", {"template": name})[1]["id"])
 

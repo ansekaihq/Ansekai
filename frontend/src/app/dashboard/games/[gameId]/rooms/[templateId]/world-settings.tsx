@@ -147,7 +147,7 @@ export function WorldSettings({
       )}
 
       {interestRadius !== null && (
-        <p className={styles.hint}>An object that comes this near is made on the screen of a player, one that goes further away is taken away. Less to send, and no player sees what is behind the walls far from it.</p>
+        <p className={styles.hint}>An object that comes this near is made on the screen of a player, one that goes further away is taken away. Less to send, and no player sees what is behind the walls far from it. A player without an object sees nothing, the code of the room lets one watch with ansekai.room.spectate.</p>
       )}
 
       {problem && <p className={styles.error}>{problem}</p>}

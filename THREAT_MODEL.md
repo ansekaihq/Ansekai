@@ -325,28 +325,32 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 ### What rooms trust
 
 - **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat (plus 10 s) times a limit; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
-- **Tickets** are one use, 60 s; **a kicked player stays kicked** for the life of the room (`kicked` set).
+- **Tickets** are one use, 60 s, one for a player and a room; the place of a player counts again at hello (`room_full`). **A kicked player** is out with its objects at once and may join again after 3 s (`kKickedFor`), its old sockets are closed by then.
 - **Template code** is compiled and dry-run in a `Draft` room before it goes live; Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 events waiting, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes.
+- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 messages and 8 MB waiting, of which one player has its share (1024 / players, 16 at least), 512 moves and inputs of a player before a step, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes, 5,000 players wait in a line and 10,000 in a game.
 
 ### Sync and anti-cheat (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 
 Two kinds of synced objects: **player objects** (owned and moved by a player) and **server objects** (from the world, moved by physics, or held by a player who touched them).
 
+**Who decides about shape and speed**: the owner of the game, in the template of the room (`sync_objects`, the **Synced objects** card), one entry for each prefab. A client only names the prefab of its object; a shape, a speed, a step or a skin it sends counts for nothing. Once the card has an entry, a prefab without one is refused (`unknown_prefab`), so a made up name is no way around the rules. A template without entries checks the speed, 10 m/s. The log of the room names what is missing.
+
 Every accepted state has an **epoch** and **seq**. `Sync::check` returns a `Report` or nothing:
 
-1. **Time**: the move may claim only `min(claimed, arrived)` seconds, where `arrived` = server arrival difference + `kTimeSlack` 0.25 s + half of the (capped) round trip. A client cannot claim more time than it had.
-2. **Speed**: allowed distance = max speed x seconds x 1.1 + 0.25 m; beyond that is `speed`, beyond 3x plus 1 m is `teleport`. Held server objects use `kHeldSpeed` 30 m/s.
+1. **Time** (`check_speed`): each object has two accounts of seconds, what its client says went by and what the server saw go by, and a move takes from both. The jitter of the network (`kTimeAhead` 0.25 s) is given once and not with every move, so many small moves go no further than one long one; after a pause of the network at most `kTimeSaved` 2 s count.
+2. **Speed**: the way must fit in that time at the max speed of the prefab, ten percent more, and 0.25 m that the next moves pay back; beyond that is `speed`, beyond 3x plus 1 m is `teleport`. Held server objects use `kHeldSpeed` 30 m/s.
 3. **Wall**: a Jolt shape cast (`RoomWorld::cast`, `CastShape` box, sphere, capsule; for held objects `cast_object`) along the path; a hit before the end (fraction between 0 and 1) is `wall`.
 4. **Inside**: a cast at the end point; depth over the skin is `inside`.
 5. **Float** (held objects): the object may not stay higher than a ball thrown at the last touch would, unless something is under it.
 6. Doors that did not move for `min(rtt, kWallRtt) + kSettled` count as walls; a door that just moved does not (the client view is a round trip behind).
 
+**Making objects** (`Sync::spawn`): 16 at once and then 2 a second. Near another object of the player, or near where its last one went, the way there counts like a move: the new object has what is left of the time of the one it came from, and with a wall in every way it stands where it came from (`arrive`). A place whose own way wasn't checked yet is no start for another. Anywhere else is free for the first 8 and then once in 5 s. One that comes and goes between two steps is told to nobody.
+
 On a broken rule the **epoch goes up**, the server sends a **correction** with the last good place (this is the rollback), and moves of the old epoch are ignored until the client confirms the new epoch. Each report adds to a **suspicion score** per player that decays with `kFadeSeconds` 30 s; a template may set `kick_suspicion` (0 to 1) so a player with more is kicked (they can rejoin). Reports are logged and stored for the owner's cheat report (`/api/game/rooms/cheats`), where e-mails are shown only to a person, not to a deploy key.
 
-**Holding rules** (`give`, `take_back`, `reclaim`): a free server object is `give`n to the first player touching it within `kTouchMargin` 0.1 m; a holder is checked with the same rules as any player. The server `take_back`s it when: the holder did not touch for `kHoldSeconds` 1 s; nothing is under it for `kAirMost` 2 s (the holder rests `kHoldRest`); the object was pulled toward the holder's body more than `kPullMost` 1 m (a ball glued to the feet); or the holder left. Another toucher may get it only if the holder has not touched for `kTakeAfter` 0.25 s and the object is slower than `kTakeBelow` 2 m/s. `give` and `take_back` both bump the epoch and reset seq, so the client must follow the authority message. `reclaim` is called when the room's Luau code moves a world object: any holder lets go at once ("the code wins").
+**Holding rules** (`give`, `take_back`, `reclaim`): a free server object is `give`n to the first player touching it within `kTouchMargin` 0.1 m; a holder is checked with the same rules as any player. The server `take_back`s it when: the holder did not touch for `kHoldSeconds` 1 s; nothing is under it for `kAirMost` 2 s (the holder rests `kHoldRest`); the object was pulled toward the holder's body more than `kPullMost` 1 m (a ball glued to the feet); or the holder left. Another toucher may get it only if the holder has not touched for `kTakeAfter` 0.25 s and the object is slower than `kTakeBelow` 2 m/s, by what it says or by how far it really went. The speed an object goes on with when it is let go is at most 33 m/s, whatever the client said. `give` and `take_back` both bump the epoch and reset seq, so the client must follow the authority message. `reclaim` is called when the room's Luau code moves a world object: any holder lets go at once ("the code wins").
 
-Input caps: 8 objects per player, 256 per room, 8 moves per object per step, snapshot 1000 bytes, `kMaxData` 1024 bytes of data, `kMaxCoordinate` 100000, shape size at most 20, prefab name 128.
+Input caps: 8 objects per player, 256 per room, 8 moves per object per step, snapshot 1000 bytes, `kMaxData` 1024 bytes of data, `kMaxCoordinate` 100000, shape size at most 20, prefab name 128, 64 prefabs of a template.
 
 ### Worlds
 
@@ -356,11 +360,15 @@ Uploaded scene files (`AWLD`): the exporter is not trusted. Upload needs a ticke
 |---|---|---|
 | S | Move another player's object | moves apply to owned or held objects; owner is the session player |
 | T | Speed, teleport, fly, noclip | checks 1-5 above, correction and epoch |
-| T | Speed hack with fake clock | `min(claimed, arrived)` seconds |
+| T | Speed hack with fake clock | a move needs the time its client claims and the time that really went by, over all moves of the object |
+| T | A client that names its own shape or speed | both come from the template of the room, and it names every prefab players can make |
+| T | Travel by taking an object away and making it again | the way there takes the time of a move and no wall may be in it, anywhere else is rare: `too_soon` and `too_many_spawns` |
 | T | Glue a ball to the feet or throw it into a wall | pull limit, air limit, `inside` and `float` checks, hold time limits |
-| R | Cheater denies | cheat reports with kind, meters, suspicion, kicked flag in the panel |
-| I | Hidden objects leak | `set_interest` radius sends only nearby objects |
+| R | Cheater denies | cheat reports with kind, meters, suspicion, kicked flag in the panel, kept whatever the code of the room logs |
+| I | Hidden objects leak | `set_interest` radius sends only nearby objects; a player that never had one gets none, unless the code of the room lets it watch (`spectate`) |
 | D | Many objects or moves | caps listed above; step cut at 0.25 s |
+| D | A player that floods its room | its own share of the messages and of the moves; a join and a leave nobody heard cancel out |
+| D | A game that fills the logs or the lines of matching | 1,000 waiting lines of a game, lines about cheats count for the 20 a second of a room; `line_full`; rooms of a match open on threads of their own, 2 of 16 for one game |
 | D | Huge world upload, or a small file that names the same data thousands of times | size limits, totals counted before the data is read, the bytes reserved, parse/build before store, 4 uploads at once and one of a game, 120 an hour |
 | D | Rooms that fill the memory with worlds | 256 MB of shapes per game and a total per server, versions no room holds go first (`worlds/shapes.cpp` `keep`) |
 | E | Room Luau writes world objects while a player holds it | `reclaim` makes the code win |

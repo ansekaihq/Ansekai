@@ -114,27 +114,51 @@ Positions don't go through `room.state`: that is JSON made for game data, with i
 
 | What | Way | Holds |
 | --- | --- | --- |
-| call `sync.spawn` | client → room, reliable | `prefab`, `data` (JSON up to 1 KB), `shape` (`kind` capsule, sphere or box, `radius`, `height` of the straight part, `size`, `center` from the place of the object), `maxSpeed`, `step`, `skin`, `position`, `rotation`; the reply is `{ object }` |
+| call `sync.spawn` | client → room, reliable | `prefab`, `data` (JSON up to 1 KB), `position`, `rotation`; the reply is `{ object }`. SDKs still send a `shape`, `maxSpeed`, `step` and `skin` for servers up to 1.18, here they count for nothing |
 | call `sync.despawn` | client → room, reliable | `{ object }` of its own |
 | `0x85` move | client → room, like an input | varint object, varint epoch, varint seq, f64 time of the room, then position, rotation (x, y, z, w) and velocity as `f32` |
-| event `sync.spawned` | room → everyone, reliable | `object`, `owner`, `prefab`, `data`, `position`, `rotation`; a player that says hello gets every object there is |
-| event `sync.despawned` | room → everyone, reliable | `{ object }`, also when its owner left |
+| event `sync.spawned` | room → everyone, reliable | `object`, `owner`, `prefab`, `data`, `position`, `rotation`; a player that says hello gets every object it sees |
+| event `sync.despawned` | room → those who had it, reliable | `{ object }`, also when its owner left or was kicked |
 | `0x95` snapshot | room → everyone, like the state | f64 time, byte full, varint total of a full one, varint count, then for each object varint object and ten `f32`: position, rotation, velocity |
-| call `sync.list` | client → room, reliable | Every object there is as `objects`, for a client that saw one it was never told of |
+| call `sync.list` | client → room, reliable | Every object the player sees as `objects`, for a client that saw one it was never told of |
 | event `sync.correction` | room → owner, reliable | `object`, `epoch`, `seq` it answers, `position`, `rotation`, `velocity` |
 
 A snapshot has the objects that moved since the last one and never those of the player it goes to; once a second it has all of them, so one lost in a datagram doesn't stay lost. A snapshot fits a datagram, more objects go in more packets. A player has at most 8 objects, a room 256.
 
 Over UDP a push of the room is sent once and may get lost, so no event is the only way to learn something. A full snapshot says how many objects there are in all its parts: a client that got every part drops the objects the room doesn't have, their despawn got lost. A client that sees an object it was never told of asks `sync.list`. And moves of an older epoch that keep coming half a second after a correction, or two round trips of the player, bring the same correction again, a client keeps sending its place every frame even when it stands still. The end to end tests run a client over UDP that loses a quarter of what it receives.
 
+### What the template says
+
+A client only names the prefab of its object. What the room checks it with is in the template of the room, `room_templates.sync_objects`, one entry for each prefab:
+
+```json
+{ "prefab": "Hero", "shape": { "kind": "capsule", "radius": 0.4, "height": 1 }, "center": [0, 0.9, 0], "maxSpeed": 6, "step": 0.3, "skin": 0.08 }
+```
+
+| Field | Means |
+| --- | --- |
+| `prefab` | The name the SDK sends: the prefab in Unity, the path of the scene in Godot, `prefab` of the call. Up to 128 characters, each once |
+| `shape` | `kind` capsule, sphere or box, with `radius`, `height` of the straight part of a capsule, `size` of a box, up to 20 m |
+| `center` | Of the shape, from the place of the object. A character whose place is at its feet has it at half its height |
+| `maxSpeed` | Meters a second, 0.1 to 1000. There is no object without a speed |
+| `step`, `skin` | Stairs as high as the step are no wall, a wall as close as the skin is no hit. Up to 2 and 0.5 m |
+
+It is written in the **Synced objects** card of the template, up to 64 entries, and a room takes it when it opens, without a publish; a room on another server gets it with its spec. A field that isn't there is the one of a capsule of 0.4 by 1 m around the place of the object that goes 10 m/s.
+
+Once the template has an entry it needs one for every prefab, `unknown_prefab` is the answer for the others: a made up name is no way around the rules. Of a template without entries the room knows neither the shapes nor where the places of the objects are on them, so it only checks the speed, 10 m/s, and no walls. The log of the room names each prefab without an entry once.
+
+### Making an object
+
+A player makes 16 objects at once and then 2 a second, above it the answer is `too_many_spawns`. Near another object of the player, within 5 m, or near the place where its last one went, the way there counts like a move. The new object goes on with what is left of the time of the one it came from, a quarter of a second at most, while the one beside it keeps its own: a runner throws as it likes, and hops from one new object to the next go no faster than a walk. At the next tick the ways from up to four such places are cast against the world like the way of a move, one free way is enough. With a wall in all of them the new object stands at the nearest one and its owner gets a correction. An object whose own way wasn't checked yet is no such place. Anywhere else is free for the first 8 and then once in 5 seconds, `too_soon` is the answer before, and a way that takes too long or has a wall in it takes one of these while there is one: taking an object away and making it again somewhere else is no way to travel. An object that comes and goes between two ticks is told to nobody.
+
 ### Checking a move
 
 The server keeps for every object of a player the last state it accepted, and checks the moves of the object at the next tick of the room, at most 8 of them in one tick. A move goes through, in this order:
 
 1. **Epoch and order**: a move of an older epoch was made before the client took the last correction, from a place that was refused, and is dropped without a word. So is one whose seq isn't newer.
-2. **Time**: the time a move may claim since the last accepted one is at most the time between their arrivals, plus 250 ms and half the round trip of the player. A client can't save up time to jump with.
-3. **Speed**: the distance must fit in `maxSpeed` for that time, ten percent more and 25 cm. More than three times that and a meter is a **teleport**, less is **speed**. An object without a speed has no speed check.
-4. **Path**: Jolt casts the shape of the object from the accepted place to the new one against the world. The shape is cast smaller by its `skin` (8 cm unless set) and, for a capsule or a box, lifted by its `step` (30 cm unless set), so touching a wall, a slope and stairs never count. A hit on the way is **wall**.
+2. **Time**: the clock of an object runs from the moment it was made, or a player got hold of it. It has two accounts of seconds, the time its client says went by (`time` of the moves) and the time the server saw go by between their arrivals. Each move adds to both and takes what its way needs from both. The first keeps at most 250 ms, the second 2 s: the jitter of the network is there once and not with every move, so many small moves go no further than one long one, and the moves that come together after a pause of the network have the time of the pause. The time a client says may go back, it learns the clock of the room with the first ping.
+3. **Speed**: the way must fit in that time at the `maxSpeed` of the prefab, ten percent more. 25 cm more are lent and paid back by the next moves. More than three times what was allowed and a meter is a **teleport**, less is **speed**. An object of the world that a player holds goes 30 m/s.
+4. **Path**, when the template names its prefabs: Jolt casts the shape of the object from the accepted place to the new one against the world. The shape of the prefab is cast smaller by its `skin` and, for a capsule or a box, lifted by its `step`, so touching a wall, a slope and stairs never count. A hit on the way is **wall**.
 5. **Inside**: at the new place the same shape must not sit deeper in the world than its skin, or it is **inside**.
 
 A move that passes becomes the accepted state and goes to the others. One that fails doesn't: the object takes the next epoch, its owner gets a correction with the last accepted state, and the moves still on their way are dropped as old.
@@ -144,7 +168,7 @@ A move that passes becomes the accepted state and goes to the others. One that f
 | Risk | What answers it |
 | --- | --- |
 | The owner waits for the server | It doesn't, a player object moves at once on its own client, the check runs behind it |
-| A late or lost move looks like a jump | The time and the margin come from the measured ping and its jitter, a lost packet only makes the next move longer and its time says so |
+| A late or lost move looks like a jump | A lost packet only makes the next move longer and its time says so, 250 ms are there for moves that come in a bunch, and up to 2 s after a pause |
 | A correction comes a round trip late | The client puts the object at the corrected state and drops the moves it sent after the one the correction answers, they were made from a place that was refused |
 | Others jitter | Others are drawn at the render time of the room, 100 ms behind, with the timeline of the SDK, like today |
 | A slow client floods the room | Moves are kept to the tick rate, more than one move of an object in a tick keeps the newest |
@@ -158,8 +182,8 @@ Every failed check adds to a **suspicion** of the player: a teleport 0.5, a wall
 | Where it goes | |
 | --- | --- |
 | The code of the room | `ansekai.on("cheat", function(ctx, player, report) end)`, `report` has `object`, `kind`, `by` in meters and `suspicion` |
-| The logs of the room | A line for each report, at most one a second for each player |
-| The template | `kickSuspicion`, between 0 and 1: a player that reaches it is kicked like with `room.kick`, nobody is kicked without it |
+| The logs of the room | A line for each report, at most one a second for each player, they count for the 20 lines a second of the room. The reports of the panel don't |
+| The template | `kickSuspicion`, between 0 and 1: a player that reaches it is kicked like with `room.kick`, nobody is kicked without it. A kicked player's objects go with it, what it held is free again, and it may join again after 3 seconds |
 
 What the check finds: walking through walls, standing inside them, speed and teleports. It doesn't find aim, seeing through walls while every position goes to everyone, flying where the developer didn't give a fall speed, or values the client keeps like health. Part 3 sends each player only what is near it.
 
@@ -201,7 +225,7 @@ The code of the room reaches them by key, `ansekai.room.world:object("Door")`:
 
 ### A player that pushes
 
-A ball drawn 100 ms behind the room reacts late to the player that runs into it. So a player that touches an object of the server gets it for that time: the room sends `sync.authority` with the owner and a new epoch, the client of that player moves it with its own physics and sends its moves, and the room checks them like the moves of any object of a player, walls and speed included. A second after the last touch, or when another player takes it while it is slow, it goes back to the server, which goes on from the last state it accepted, with its velocity.
+A ball drawn 100 ms behind the room reacts late to the player that runs into it. So a player that touches an object of the server gets it for that time: the room sends `sync.authority` with the owner and a new epoch, the client of that player moves it with its own physics and sends its moves, and the room checks them like the moves of any object of a player, walls and speed included. A second after the last touch, or when another player takes it while it is slow, it goes back to the server, which goes on from the last state it accepted, with its velocity, 33 m/s at most. How slow it is comes from how far it really went, not only from the velocity its client says.
 
 | Event | Holds |
 | --- | --- |
@@ -229,11 +253,11 @@ A move is cast against the kinematic objects of the world too, like doors and li
 
 ### Cheat reports
 
-Every report of a room is a line of the logs with the source `cheat`: `{room, player, object, kind, by, suspicion, kicked}`. It goes to ScyllaDB with the other logs of the game, or to `cheat_logs` without it, and is kept 30 days. A room on another server keeps its reports with its beat under `cheats` and the main server writes them, a kick always and the others at most once a second for each player. `GET /api/game/rooms/cheats?id=` gives the reports and the emails of the players, the **Cheats** card of the Rooms page groups them by player with the most suspicious first.
+Every report of a room is a line of the logs with the source `cheat`: `{room, player, object, kind, by, suspicion, kicked}`. It goes to ScyllaDB with the other logs of the game, or to `cheat_logs` without it, and is kept 30 days. A room on another server keeps its reports with its beat under `cheats` and the main server writes them, a kick always and the others at most once a second for each player. One game has 1,000 of them between two writes. `GET /api/game/rooms/cheats?id=` gives the reports and the emails of the players, the **Cheats** card of the Rooms page groups them by player with the most suspicious first.
 
 ### Interest
 
-A template may have `interest_radius` in meters. A player then gets only the objects within it of one of its own: a snapshot leaves the others out, an object that comes near is spawned for that player with its place even when it didn't move, and one that goes further than a tenth past the radius is despawned. `Sync` keeps what each player saw, so an object on the edge doesn't come and go. A player with no object of its own sees everything, and `sync.list` gives a player what it would see.
+A template may have `interest_radius` in meters. A player then gets only the objects within it of one of its own: a snapshot leaves the others out, an object that comes near is spawned for that player with its place even when it didn't move, and one that goes further than a tenth past the radius is despawned. `Sync` keeps what each player saw, so an object on the edge doesn't come and go. A player whose objects went, like after a death, sees what is around the place of the last one, and one that never had an object sees nothing: the code of the room lets someone who only watches see everything with `ansekai.room.spectate(player, true)`. `sync.list` gives a player what it would see.
 
 ### The Web SDK
 

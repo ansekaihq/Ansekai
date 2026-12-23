@@ -188,6 +188,9 @@ Bir mesajı `message_argument` ile okur ve adım sayaçlarına ekler: bir mesaj 
 #### `room_kick(state)`
 `ansekai.room.kick(player)`. Odanın oyuncuyu atıp atmadığını döndürür.
 
+#### `room_spectate(state)`
+`ansekai.room.spectate(player, on?)`. Bir oyuncunun, ilgi yarıçapı olan bir odanın senkronlanan her nesnesini görmesini sağlar, `false` bunu geri alır (`on` verilmezse true'dur). Oyuncunun orada olup olmadığını döndürür.
+
 #### `room_time(state)`
 `ansekai.room.time()`. Oda saati, 1970'ten beri geçen saniye.
 
@@ -294,7 +297,7 @@ Player Data sırasını başka bir handler tutuyorsa ve bu state bekleyebilen te
 Uzak bir oda için: yığının tepesindeki tabloda `get`, `list`, `set`, `delete`, `increment` fonksiyonlarının her birini `kTurnWrapper`'dan yapılmış bir sarmalayıcıyla değiştirir (bir kez derlenir, fonksiyon yerel bir static içinde). Sarmalayıcı, `busy()` true olduğu sürece `kTurnMarker` yield eder, sonra gerçek fonksiyonu çağırır. Neden: bir handler home'da Player Data'yı beklerken, diğer handler'lar araya girip okuma veya yazma yapmamalıdır; yoksa onun yazmasını kaçırabilirler.
 
 #### `open_machine(context)`
-Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
+Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
 
 #### `struct Machine`
 Yıkıcısında `lua_close` çağıran küçük bir koruyucudur; böylece makine ne olursa olsun (istisnalar dahil) kapatılır. `inspect` ve `run` tarafından kullanılır.

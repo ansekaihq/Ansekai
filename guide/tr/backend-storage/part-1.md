@@ -241,7 +241,7 @@ SDK'nın gördüğü JSON. Dosya anahtarları: `id`, `name`, `contentType`, `siz
 `kReadPiece` = 256 KiB (sokete her okumada giden bayt), `kDefaultPageSize` = 50, `kMaxPageSize` = 100, `kMaxSettingFileSize` = 5.000.000.000 (panelin kaydedeceği en büyük `maxFileSize`).
 
 #### `write_failure(error)` (özel)
-Bir Kura yazma hatasını bir cevaba çevirir: `TooLarge` 413 `file_too_large` verir; değilse `disk_full()` ise 507 `disk_full`; yoksa 500 `storage_failed`.
+Bir Kura yazma hatasını bir cevaba çevirir: `TooLarge` 413 `file_too_large` verir; değilse Kura'nın `NoSpace` hatası ya da `disk_full()` 507 `disk_full` verir; yoksa 500 `storage_failed`.
 
 #### `named(response, access)` (özel)
 `X-Ansekai-Files` header'ını ekler (bu oyunun dosya baytlarının nereye gitmesini istediği, `file_road(access)`'ten gelir) ve `players::name_protocol`'ü çalıştırır. Bir oyun istemcisine verilen her cevap buradan geçer.

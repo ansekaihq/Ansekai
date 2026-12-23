@@ -177,6 +177,12 @@ namespace ansekai::plugins
             return nlohmann::json::array();
         }
 
+        // Let a player see every synced object of a room with an interest radius, false when the player isn't there
+        virtual bool room_spectate(const std::string &, bool)
+        {
+            return false;
+        }
+
         // A room on another server than its game reaches the data of the game through the home of the game
         virtual bool remote() const
         {

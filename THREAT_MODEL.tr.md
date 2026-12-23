@@ -325,28 +325,32 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 ### Odalar neye güvenir
 
 - **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre (artı 10 sn) çarpı bir limitle kısar; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
-- **Biletler** tek kullanımlık, 60 sn; **atılan oyuncu** odanın ömrü boyunca atılmış kalır (`kicked` kümesi).
+- **Biletler** tek kullanımlık, 60 sn, bir oyuncu ve oda için bir tane; oyuncunun yeri hello'da yeniden sayılır (`room_full`). **Atılan oyuncu** nesneleriyle birlikte hemen çıkar ve 3 sn sonra yeniden katılabilir (`kKickedFor`), eski soketleri o zamana kadar kapanmıştır.
 - **Şablon kodu** canlıya çıkmadan önce bir `Draft` odada derlenir ve deneme çalıştırılır; Luau plugin sandbox'ında zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen olay, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer.
+- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen mesaj ve 8 MB, bir oyuncu bundan payını alır (1024 / oyuncular, en az 16), bir adımdan önce bir oyuncudan 512 hareket ve girdi, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer, bir sırada 5.000, bir oyunda 10.000 oyuncu bekler.
 
 ### Sync ve hile koruması (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 
 İki tür senkron nesne: **oyuncu nesneleri** (oyuncunun sahip olduğu ve hareket ettirdiği) ve **sunucu nesneleri** (world'den gelen, fizikle hareket eden veya dokunan oyuncunun tuttuğu).
 
+**Şekle ve hıza kim karar verir**: oyunun sahibi, odanın şablonunda (`sync_objects`, **Synced objects** kartı), her prefab için bir kayıtla. İstemci yalnızca nesnesinin prefab'ının adını söyler; gönderdiği şekil, hız, basamak ya da skin hiçbir şey ifade etmez. Kartta bir kayıt olduğunda kaydı olmayan bir prefab reddedilir (`unknown_prefab`), yani uydurma bir ad kuralların etrafından dolaşmaz. Kaydı olmayan bir şablon hızı denetler, 10 m/s. Odanın logu eksik olanı anar.
+
 Her kabul edilen durumun bir **epoch**'u ve **seq**'i vardır. `Sync::check` bir `Report` veya hiçbir şey döndürür:
 
-1. **Zaman**: hareket yalnız `min(iddia edilen, ulaşan)` saniyeyi talep edebilir; `ulaşan` = sunucuya varış farkı + `kTimeSlack` 0,25 sn + (kısıtlı) gidiş-dönüşün yarısı. İstemci sahip olduğundan fazla zaman iddia edemez.
-2. **Hız**: izin verilen mesafe = azami hız x saniye x 1,1 + 0,25 m; ötesi `speed`, 3 katı artı 1 m'nin ötesi `teleport`. Tutulan sunucu nesneleri `kHeldSpeed` 30 m/s kullanır.
+1. **Zaman** (`check_speed`): her nesnenin iki saniye hesabı vardır, istemcisinin geçtiğini söylediği ve sunucunun geçtiğini gördüğü; bir hareket ikisinden de alır. Ağın titreşimi (`kTimeAhead` 0,25 sn) her harekette değil bir kez verilir, bu yüzden çok sayıda küçük hareket tek bir uzun hareketten uzağa gitmez; ağın duraklamasından sonra en fazla `kTimeSaved` 2 sn sayılır.
+2. **Hız**: yol, prefab'ın azami hızında, yüzde on fazlasıyla ve sonraki hareketlerin geri ödediği 0,25 m ile bu zamana sığmalıdır; ötesi `speed`, 3 katı artı 1 m'nin ötesi `teleport`. Tutulan sunucu nesneleri `kHeldSpeed` 30 m/s kullanır.
 3. **Duvar**: yol boyunca Jolt şekil taraması (`RoomWorld::cast`, `CastShape` kutu, küre, kapsül; tutulan nesneler için `cast_object`); sondan önce bir çarpma (fraction 0 ile 1 arası) `wall`.
 4. **İçinde**: bitiş noktasında tarama; deri (skin) payından derin olması `inside`.
 5. **Süzülme** (tutulan nesneler): nesne, son dokunuşta fırlatılmış bir topun çıkabileceği yüksekten yüksekte kalamaz, altında bir şey yoksa.
 6. `min(rtt, kWallRtt) + kSettled` kadar kımıldamamış kapılar duvar sayılır; yeni hareket etmiş kapı sayılmaz (istemci görüşü bir gidiş-dönüş geridir).
 
+**Nesne yapmak** (`Sync::spawn`): aynı anda 16, sonra saniyede 2. Oyuncunun başka bir nesnesinin yakınında ya da sonuncusunun gittiği yerin yakınında, oradaki yol bir hareket gibi sayılır: yeni nesne, geldiği nesnenin zamanından kalana sahiptir ve her yolda bir duvar varsa geldiği yerde durur (`arrive`). Kendi yolu henüz denetlenmemiş bir yer bir başkasının başlangıcı olamaz. Başka her yer ilk 8 için serbesttir, sonra 5 sn'de bir. İki adım arasında gelip giden bir nesne kimseye söylenmez.
+
 Kural ihlalinde **epoch artar**, sunucu son iyi yerle bir **düzeltme** gönderir (geri alma budur) ve eski epoch'un hareketleri, istemci yeni epoch'u onaylayana kadar yok sayılır. Her rapor, oyuncu başına `kFadeSeconds` 30 sn ile sönümlenen bir **şüphe puanına** eklenir; şablon `kick_suspicion` (0 ile 1) ayarlayabilir, daha fazlası olan oyuncu atılır (yeniden katılabilir). Raporlar loglanır ve sahibin hile raporu için saklanır (`/api/game/rooms/cheats`); e-postalar orada yalnız insana gösterilir, deploy anahtarına değil.
 
-**Tutma kuralları** (`give`, `take_back`, `reclaim`): serbest bir sunucu nesnesi, `kTouchMargin` 0,1 m içinde ona dokunan ilk oyuncuya `give` edilir; tutan, herhangi bir oyuncu gibi aynı kurallarla kontrol edilir. Sunucu şu durumlarda `take_back` yapar: tutan `kHoldSeconds` 1 sn dokunmadı; altında `kAirMost` 2 sn hiçbir şey yok (tutan `kHoldRest` dinlenir); nesne tutanın gövdesine `kPullMost` 1 m'den fazla çekildi (ayağa yapışmış top); veya tutan ayrıldı. Başka bir dokunan, ancak tutan `kTakeAfter` 0,25 sn dokunmadıysa ve nesne `kTakeBelow` 2 m/s'den yavaşsa alabilir. `give` ve `take_back` ikisi de epoch'u artırır ve seq'i sıfırlar, yani istemci yetki mesajını izlemelidir. `reclaim`, odanın Luau kodu bir world nesnesini hareket ettirince çağrılır: tutan hemen bırakır ("kod kazanır").
+**Tutma kuralları** (`give`, `take_back`, `reclaim`): serbest bir sunucu nesnesi, `kTouchMargin` 0,1 m içinde ona dokunan ilk oyuncuya `give` edilir; tutan, herhangi bir oyuncu gibi aynı kurallarla kontrol edilir. Sunucu şu durumlarda `take_back` yapar: tutan `kHoldSeconds` 1 sn dokunmadı; altında `kAirMost` 2 sn hiçbir şey yok (tutan `kHoldRest` dinlenir); nesne tutanın gövdesine `kPullMost` 1 m'den fazla çekildi (ayağa yapışmış top); veya tutan ayrıldı. Başka bir dokunan, ancak tutan `kTakeAfter` 0,25 sn dokunmadıysa ve nesne, söylediğine ya da gerçekte ne kadar gittiğine göre `kTakeBelow` 2 m/s'den yavaşsa alabilir. Bırakılan bir nesne, istemci ne demiş olursa olsun en fazla 33 m/s ile devam eder. `give` ve `take_back` ikisi de epoch'u artırır ve seq'i sıfırlar, yani istemci yetki mesajını izlemelidir. `reclaim`, odanın Luau kodu bir world nesnesini hareket ettirince çağrılır: tutan hemen bırakır ("kod kazanır").
 
-Girdi sınırları: oyuncu başına 8 nesne, oda başına 256, adım başına nesne başına 8 hareket, snapshot 1000 bayt, `kMaxData` 1024 bayt veri, `kMaxCoordinate` 100000, şekil boyutu en fazla 20, prefab adı 128.
+Girdi sınırları: oyuncu başına 8 nesne, oda başına 256, adım başına nesne başına 8 hareket, snapshot 1000 bayt, `kMaxData` 1024 bayt veri, `kMaxCoordinate` 100000, şekil boyutu en fazla 20, prefab adı 128, bir şablonun 64 prefab'ı.
 
 ### World'ler
 
@@ -356,11 +360,15 @@ Yüklenen sahne dosyaları (`AWLD`): dışa aktarıcıya güvenilmez. Yükleme, 
 |---|---|---|
 | S | Başka oyuncunun nesnesini hareket ettirme | hareketler sahip olunan veya tutulan nesnelere uygulanır; sahip oturum oyuncusudur |
 | T | Hız, ışınlanma, uçma, noclip | yukarıdaki 1-5 kontroller, düzeltme ve epoch |
-| T | Sahte saatle hız hilesi | `min(iddia, ulaşan)` saniye |
+| T | Sahte saatle hız hilesi | bir hareket, nesnenin bütün hareketleri boyunca, istemcisinin iddia ettiği zamana ve gerçekten geçen zamana ihtiyaç duyar |
+| T | Kendi şeklini ya da hızını söyleyen istemci | ikisi de odanın şablonundan gelir ve şablon oyuncuların yapabildiği her prefab'ı anar |
+| T | Nesneyi kaldırıp yeniden yaparak yolculuk | oradaki yol bir hareketin zamanını alır ve içinde duvar olamaz, başka bir yer nadirdir: `too_soon` ve `too_many_spawns` |
 | T | Topu ayağa yapıştırma veya duvara fırlatma | çekme limiti, hava limiti, `inside` ve `float` kontrolleri, tutma süresi limitleri |
-| R | Hileci inkâr eder | panelde tür, metre, şüphe, atıldı bayrağı içeren hile raporları |
-| I | Gizli nesneler sızar | `set_interest` yarıçapı yalnız yakın nesneleri gönderir |
+| R | Hileci inkâr eder | panelde tür, metre, şüphe, atıldı bayrağı içeren hile raporları; odanın kodu ne loglarsa loglasın saklanır |
+| I | Gizli nesneler sızar | `set_interest` yarıçapı yalnız yakın nesneleri gönderir; hiç nesnesi olmamış bir oyuncu, odanın kodu izlemesine izin vermedikçe (`spectate`) hiçbirini almaz |
 | D | Çok sayıda nesne veya hareket | yukarıdaki sınırlar; adım 0,25 sn'de kesilir |
+| D | Odasını taşıran bir oyuncu | mesajlardan ve hareketlerden kendi payı; kimsenin duymadığı bir join ve leave birbirini götürür |
+| D | Logları ya da eşleşme sıralarını dolduran bir oyun | bir oyundan 1.000 bekleyen satır, hilelerin satırları odanın saniyedeki 20 satırına sayılır; `line_full`; eşleşmelerin odaları kendi thread'lerinde açılır, 16'sından 2'si bir oyuna |
 | D | Dev world yükleme ya da aynı veriyi binlerce kez adlandıran küçük bir dosya | boyut sınırları, veri okunmadan önce sayılan toplamlar, ayrılan baytlar, saklamadan önce ayrıştırma/kurma, aynı anda 4 ve bir oyunun 1 yüklemesi, saatte 120 |
 | D | Belleği world'lerle dolduran odalar | oyun başına 256 MB şekil ve sunucu başına bir toplam, hiçbir odanın tutmadığı sürümler önce gider (`worlds/shapes.cpp` `keep`) |
 | E | Oyuncu tutarken oda Luau'su world nesnesi yazar | `reclaim` kodun kazanmasını sağlar |

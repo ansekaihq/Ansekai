@@ -33,7 +33,7 @@ Kelimeler: **Ansekai** oyun backend'idir. **Tsunagi**, HTTP sunucusunun altında
 
 - `rooms.cpp` merkezdir. Diğerleri yardımcı ya da kenardır.
 - `routes.cpp` hiçbir odayı çalıştırmaz. Doğrular, veritabanını okur ve yazar, `rooms::open`, `join`, `close`, `describe` ve `matching::*` fonksiyonlarını çağırır.
-- `matching.cpp` sadece oyuncuları ve sıraları bilir. Kilidini bıraktıktan sonra `rooms::open` çağırır.
+- `matching.cpp` sadece oyuncuları ve sıraları bilir. `rooms::open`'ı kilidi olmadan, kendi thread'lerinde çağırır.
 - `network.cpp` thread döngüsü `network::run`'ın (matching, beat'ler, kayıp oda kontrolü) ve üyeler arası bütün handler'ların sahibidir.
 - `remote_data.cpp` sadece uzak oda için oda sunucusunda kullanılır. `watch.cpp` sadece home'da kullanılır.
 - `sync.cpp` geri kalanı bilmez. `rooms.cpp` onu sürer.
@@ -94,6 +94,7 @@ Sync (oda kilidi altında):
 
 ```
 sync.spawn / sync.move -> object.waiting
+Sync::spawn: prefab'ın şeklini ve hızını şablon söyler; oyuncunun başka bir yerinin yakınında yol bir hareket gibi sayılır
 Sync::step: her hareketi kontrol et -> kabul et, ya da blame + epoch++ + düzeltme (owner_events, reports)
             world fiziği, sunucu nesnelerinin give / take_back'i
 Sync::view her oyuncu için -> spawned, despawned, snapshot paketleri;  Sync::sent changed bayraklarını temizler
@@ -112,7 +113,7 @@ Sync::view her oyuncu için -> spawned, despawned, snapshot paketleri;  Sync::se
 | Derlenmiş Luau kodu (`plugins::compiled`, plugin ve loop'larla tek önbellek), her oyunun thread'lerdeki zamanı (`Host::held_`) | bellek | evet |
 | World dosyası | home'dan hash ile 8 MiB'lık parçalarla alınır; `worlds` kodu saklar (unclear: tam yeri bu modülün dışında) | hayır |
 
-Tabloları `backend/migrations` içindeki migration'lar yapar: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`. Adında "room" geçen diğerleri çoğunlukla dokümantasyon sayfası ekler. Eski bir migration'ı asla değiştirme: sıradaki numarayı yaz.
+Tabloları `backend/migrations` içindeki migration'lar yapar: `037_rooms.sql`, `038_room_logs.sql`, `039_room_connections.sql`, `040_room_network.sql`, `041_room_invites.sql`, `051_room_webtransport.sql`, `121_extra_regions.sql`, `146_room_ended_heard.sql`, `150_worlds.sql`, `151_room_worlds.sql`, `152_kick_suspicion.sql`, `156_cheat_logs.sql`, `157_interest_radius.sql`, `171_sync_objects.sql`. Adında "room" geçen diğerleri çoğunlukla dokümantasyon sayfası ekler. Eski bir migration'ı asla değiştirme: sıradaki numarayı yaz.
 
 ## 4. Thread'ler ve kilitler
 
@@ -129,9 +130,9 @@ Kilitler (dıştan içe):
 - `Room::mutex`, sonra `Room::inbox_mutex` (asla tersi değil). Kanallara gönderme oda kilidi bırakıldıktan sonra yapılır.
 - `remote_data`: `games_mutex`, sonra `Game::mutex`; `Game::trip` (aynı anda tek yolculuk) `Game::mutex`'ten önce alınır ve ağ çağrısı `Game::mutex` altında asla çalışmaz.
 - `take_place`'in 64 mutex'i vardır; oyuna hash ile biri düşer ve veritabanındaki tek bir sayım boyunca tutulur. `placed_mutex` son 90 sn'de verilen yerleri korur. Veritabanında kilit yoktur: oda açan bir plugin oyunun diğer open'larını bekletmez.
-- `matching`'in tek bir mutex'i vardır; `run` içinde veritabanı sorgusu sırasında tutulur ama `rooms::open` sırasında tutulmaz.
+- `matching`'in tek bir mutex'i vardır; ne bir veritabanı sorgusu ne de `rooms::open` sırasında tutulur; `rooms::open` 16 thread'lik bir havuzda, bir oyun için 2, her bölgesi için bir thread'de çalışır.
 - `watch`'ın tek bir global mutex'i vardır; `tell` bunun altında bütün üyeleri gezer, ağ çağrıları kilit bırakıldıktan sonra yapılır.
-- `Host`'ta `mutex_`, `log_mutex_` (panel için loglar ve hileler), `ends_mutex` (biten uzak odalar), `drops_mutex` (kaldırılacak oturumlar) vardır. (unclear: `Host::mutex_` ile `Room::mutex` arasındaki sıra; kod bunları ayrı bloklarda alıyor.)
+- `Host`'ta `mutex_` (odaların saati), `rooms_mutex_` (paylaşımlı, bir odayı aramak için), `tickets_mutex_`, `log_mutex_` (panel için loglar ve hileler), `ends_mutex` (biten uzak odalar), `drops_mutex` (kaldırılacak oturumlar) vardır. (unclear: `Host::mutex_` ile `Room::mutex` arasındaki sıra; kod bunları ayrı bloklarda alıyor.)
 - `Sync`'in kilidi yoktur. Sadece oda kilidi altında, odanın işi tarafından kullanılır.
 - Bir odanın `busy` bayrağı vardır: aynı anda tek iş onu çalıştırır, bu yüzden sadece işe ait üyeler (`machine`, `world`, `history`, `replica`) kilit istemez.
 - curl handle'ları thread'e özeldir (thread-local).
@@ -156,7 +157,7 @@ Kilitler (dıştan içe):
 - **Home, oda sunucusuna ancak bir noktaya kadar güvenir.** Beat sayıları son beat'ten beri geçen süreye (artı 10 sn) bir sınır çarpılarak kısılır, loglar 1000 satır ve satır başına 2000 karakterle sınırlıdır, hile metni bir JSON nesnesi olmalıdır. `home_beat` sadece açık olan ve o üyede çalışan odaları günceller. `home_batch` sadece o oyunun açık odası olan (ya da son 10 dakikada kapanmış) üyeyi, `kModules` içindeki modülleri ve `kReadCalls` içindeki okumaları kabul eder.
 - **Panel rotaları** kullanıcının sahibi olmadığı oyunlar için 404 `game_not_found` verir, asla 403 vermez. Hile raporlarındaki e-postalar sadece bir insana gösterilir (`Authorization` başlığı yok).
 - **İstemci rotaları** geçerli bir oyun anahtarı ve giriş yapmış bir oyuncu (`session_player`) ister. TLS isteyen odalar 403 `tls_required` verir.
-- **Oyuncu girdisine güvenilmez**: JSON `text_field` ya da tip kontrolleriyle okunur; hareketler `Sync::check` ile kontrol edilir (zaman, hız, ışınlanma, duvar, içeride, havada kalma); sayıların üst sınırı vardır (`kMaxData` 1024, `kMaxCoordinate` 100000...). Atılan oyuncu odanın ömrü boyunca atılmış kalır.
+- **Oyuncu girdisine güvenilmez**: JSON `text_field` ya da tip kontrolleriyle okunur; hareketler `Sync::check` ile kontrol edilir (zaman, hız, ışınlanma, duvar, içeride, havada kalma); sayıların üst sınırı vardır (`kMaxData` 1024, `kMaxCoordinate` 100000...). Senkronlanan bir nesnenin şekli ve hızı şablondan (`sync_objects`) gelir, asla bir istemciden değil. Bir prefab andığında oyuncular başkasını yapamaz; hiçbirini anmayan bir şablonda yalnızca hız denetlenir. Atılan bir oyuncu 3 saniye sonra yeniden katılabilir.
 - **Şablon kodu** yayına girmeden önce derlenir ve bir `Draft` odada deneme çalıştırılır (`put_live`). Luau, plugin kum havuzunda zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`); çok bekleyen bir veritabanı ifadesini `plugins::step_limits` bitirir.
 - **Biletler** tek kullanımlık, 60 sn, ve onları üreten sunucunun belleğindedir.
 
@@ -169,22 +170,22 @@ Kilitler (dıştan içe):
 | Oda ömrü | 10 sn ile 86400 sn, varsayılan 3600 |
 | Bir oyunun odalarının bir sunucudaki thread zamanı | plana göre saniyede 500, 2000 ya da 4000 ms, iş ve beklemeler birlikte |
 | Bir sunucudaki uzak oda | 10000, bir home için 5000 |
-| Odada bekleyen olay | 1024; inbox 2048; tick başına 256 olay; adım başına 20 ms olay |
-| Log satırı | oda başına saniyede 20, bekleyen 2000 |
-| Sync nesneleri | oyuncu başına 8, oda başına 256, adım başına nesne başına 8 hareket, snapshot 1000 bayt |
+| Odada bekleyen mesaj | 1024 ve 8 MiB, bir oyuncu bundan payını alır; inbox bir oyuncudan 512, toplam 65536 not; tick başına 256 olay; adım başına 20 ms olay |
+| Log satırı | oda başına saniyede 20, bir oyundan 1000 ve hepsinden 10000 bekleyen |
+| Sync nesneleri | oyuncu başına 8, oda başına 256, aynı anda 16 ve sonra saniyede 2 üretim, bir şablonun 64 prefab'ı, adım başına nesne başına 8 hareket, snapshot 1000 bayt |
 | Remote data kopyaları | oyun başına 4096, 10000 bekleyen yazma, yolculuk başına 512, 256.000.000 bayt tutulan |
-| Matching | sırada en çok 120 sn bekleme; şablon `match_size` ve `match_wait` (0 ile 600 sn) belirler |
+| Matching | sırada en çok 120 sn bekleme; bir sırada 5000, bir oyunda 10000 oyuncu; şablon `match_size` ve `match_wait` (0 ile 600 sn) belirler |
 | Watch | üye ve oyun başına 4096 bekleyen değişiklik, her 20 ms'de itme |
 | World parçası | çağrı başına 8 MiB, parça başına 20 sn |
 | Beat | her saniye; 30 sn sonra kayıp |
 
-Sıcak noktalar: bir adım sırasında oda kilidi, veritabanı sorgusu sırasında tek matching mutex'i ve `Host` liste taramaları (unclear: kodda ölçülmemiş).
+Sıcak noktalar: bir adım sırasında oda kilidi ve `Host` liste taramaları (unclear: kodda ölçülmemiş).
 
 ## 8. Nasıl test edilir
 
 - `backend/tests/rooms_test.cpp` (CMake hedefi `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `history_looks_back`. Rooms sınıflarını doğrudan değil, odaların kullandığı plugins modülündeki wire biçimini, `replica`'yı ve `history`'yi test eder.
 - `backend/tests/e2e/rooms.py`: `test_rooms` (şablonlar, katılma, biletler, matching, bölgeler, link'ler), `test_room_fairness`, `test_limit_races` (çok istek aynı anda geldiğinde açık odalar ve şablonlar), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
-- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
+- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (uzak odalar), `test_holds` (tutulan veri), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: diğerlerinin yanında `test_silent_player`.
@@ -200,7 +201,7 @@ Sıcak noktalar: bir adım sırasında oda kilidi, veritabanı sorgusu sırasın
 5. **Oyuncunun söyleyebileceği yeni şey**: `answer` içinde yeni `type` dalı (`rooms.cpp`); hızlı olacaksa `binary_answer` ve `socket_quick` de.
 6. **Yeni şablon ayarı**: migration (yeni numara), `ANSEKAI_TEMPLATE_COLUMNS`, `template_json`, `Settings`, `read_settings`, `panel_create`, `panel_save`, `open` içindeki SELECT, `spec` JSON'u ve `start_remote`.
 7. **Yeni istemci metodu**: `routes.cpp` içinde handler, `client_call` içinde dal, `add_routes` içinde bir `add_client_route` satırı, gerekiyorsa `open_status` içinde kod.
-8. **Yeni hile kuralı**: `Sync::check` içinde yeni `kind` ile kontrol, `Sync::step` içinde ağırlık, `sync.hpp` içinde sabit.
+8. **Yeni hile kuralı**: `Sync::check` (zaman ve hız için `Sync::check_speed`) içinde yeni `kind` ile kontrol, `Sync::step` içinde ağırlık, `sync.hpp` içinde sabit.
 9. **Yeni kapanış nedeni**: `Host::work` içindeki kapanış kararına bir dal.
-10. **Matching kuralı**: `matching::run`'ın 1. aşamasını değiştir; yeni tekrar denenebilir hata 2. aşamadaki `if`'e girer.
+10. **Matching kuralı**: `matching::run`'ın üçüncü adımını değiştir; geçebilecek yeni bir hata `open_for`'un `again`'ine girer.
 11. **Her zaman**: `CHANGELOG.md` içinde Unreleased altına bir satır ekle, eski migration'ı asla değiştirme.

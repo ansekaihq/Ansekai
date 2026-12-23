@@ -21,7 +21,7 @@ test_usage (usage)                       (early, on its own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
-test_sync, test_world_objects, test_interest, test_sync_calls, test_web_sync   (sync)
+test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_calls, test_web_sync   (sync)
 ```
 
 Her test `new_account` ile yeni hesaplar açar, `give_plan` ile plan verir, `create_game` ile oyun oluşturur ve sunucuyu `call(method, path, body, cookie=..., extra={headers})` ile çağırır. Bu yardımcılar (`call`, `check`, `new_account`, `sql`, `sql_count`, `main_sql`, `code_mails`, `mail_to`, ...) bu modülün diğer bölümleri olan `harness.py` / `clients.py` dosyalarından gelir. `check(condition, message)` koşul sağlanmazsa çalıştırmayı mesajla birlikte başarısız kılar.
@@ -43,6 +43,9 @@ Fuzzer'lar ayrı çalışır; yalnızca clang ve `ANSEKAI_FUZZ` açıkken çalı
 ### `Ansekai/backend/tests/e2e/sync.py` — senkronize nesnelerin testleri (hareketler, hile, sunucu sahipli nesneler, ilgi alanı, SDK)
 
 `worlds` (world dosyaları için), `clients` içinden `Socket` ve wire yardımcılarını içe aktarır. Buradaki her şey canlı odalı bir plan gerektirir (`give_plan(owner, "live")`).
+
+#### `rules(speed, prefab, center, **shape)`
+Bir şablonun bir prefab hakkında söylediği, `syncObjects` için: başka bir şey söylenmezse ayakları üstünde duran bir kapsül.
 
 #### `class Player`
 Yerel SDK gibi ikili oda biçimini konuşan sahte bir oyun istemcisi. Bir oda biletiyle (ticket) açılan `Socket(None, ticket=ticket)` sarar. `calls` (istek sayacı), `events` (`(name, data)` listesi), `snapshots` (`{object: (position, rotation, velocity)}` listesi), `fulls` (her tam snapshot'taki nesne sayısı) ve `seq` (hareket sayacı) alanlarını tutar. Yalnızca bu dosyadaki testler kullanır.
@@ -76,7 +79,8 @@ Bir world dosyası kurar: üst yüzü y 0'da olan bir zemin, x 5'te x ekseni boy
 
 #### `test_sync()`
 Ana sync yolunu Alice, Bob ve Carol oyuncularıyla kanıtlar:
-- Başta yalnızca oyuncu yetkisi (player authority) kabul edilir (`"server"` için `invalid_authority`); kötü bir şekil `invalid_object` verir.
+- Başta yalnızca oyuncu yetkisi (player authority) kabul edilir (`"server"` için `invalid_authority`).
+- Kurallar şablondan gelir: Alice kahramanıyla minicik bir şekil ve 1000 m/s gönderir, yine de şablonunkilerle denetlenir. Sunucunun denetleyemeyeceği listeler (bilinmeyen bir şekil, hızsız, iki kez geçen ya da eksik bir ad, 65 prefab) `invalid_sync_objects`'tir ve şablon eskilerini korur.
 - Bir kahraman (hero) oluşturmak (spawn) diğerlerine prefab ve veriyle birlikte `sync.spawned` ile bildirilir.
 - Adil bir yürüyüş (4.5 m/s) ne düzeltilir ne raporlanır; Bob konumu snapshot'larda görür.
 - Duvar boyunca kaymak ve 0.2 m'lik bir basamağa tırmanmak adildir.
@@ -114,8 +118,28 @@ Sunucu sahipli nesneleri kanıtlar:
 - 0.5 m reddedilir (`invalid_interest_radius`); 20 korunur.
 - 25 m arayla duran oyuncular birbirini duymaz, snapshot almaz ve listede girdi görmez.
 - Bob yaklaşık 10 m içine yürüdüğünde ikisi de `sync.spawned` duyar; 25 m'ye geri gittiğinde `sync.despawned` gelir ve liste onu kaybeder.
+- Hiç nesnesi olmamış bir oyuncu, odanın kodu onun için `ansekai.room.spectate` çağırana kadar ne olaylarda ne listede bir nesne görür; sonra hepsini duyar.
 - Bir top hakkındaki yetki olayları yalnızca ona yakın oyunculara gider: uzaktaki Dave, Carol'un topu aldığını hiç duymaz.
 İç yardımcılar `player`, `panel`, `enter`, `tick`.
+
+#### `test_sync_cheats()`
+Değiştirilmiş bir istemcinin yapamadıkları; saniyede 8 tick'lik, üç oyunculu, kahramanları 6 m/s giden bir odada:
+- Her biri yarım saniye iddia eden çok sayıda küçük hareket birlikte geçen zamanın izin verdiğinden uzağa gitmez, ötesindekiler düzeltilir.
+- Kahramanı kaldırıp uzakta yeniden yapmak birkaç kez çalışır, sonra `too_soon` olur; son yerinin yakınında her zaman çalışır. Art arda 40 kahraman: en az 20'si `too_many_spawns` alır ve Bob, duymadığı bir nesnenin gittiğini hiç duymaz.
+- Alice'ten aynı anda 2000 hello ve leave ile 3000 mesaj: Bob'un mesajı alınır ve cevaplanır, kod 200'den az join ve leave duyar.
+- Son yer için iki bilet: ikinci hello 409 `room_full` olur. Yeni bir bilet öncekini geçersiz kılar (401).
+- Carol topu tutarken atılır: kahramanı gider, top yeniden sunucunundur, `join` `kicked` der ve üç saniye sonra geri gelir.
+- Şablonun anmadığı bir prefab üç kez `unknown_prefab` olur ve odanın logunda bir kez geçer.
+- Bob'un istemcisinin saati önce yirmi saniye ileride, sonra doğrudur: kahramanının yürüyüşü hiç düzeltilmez.
+- Bir kahramanın yanına bir kahraman, sonra ilki gider, beş saniye boyunca tekrar tekrar: serbest olanların dışında birlikte yürümekten hızlı değildir.
+İç yardımcılar `player`, `panel`, `ticket`, `enter`.
+
+#### `test_sync_places()`
+Bir oyuncunun nerede nesne yapabileceği; birkaç çağrı iki adımın arasına düşsün diye 8 tick'lik odalarda:
+- Serbest yerler kullanılır ve kahraman bir duvarın önünde durur. Duvarın arkasında ikinci bir kahraman ve onun yanında ya da ilk ikisi gittikten sonra yapılan üçüncüsü, hepsi sonraki adımdan önce: üçüncüsü duvarın önünde durur.
+- Tam hızda koşan bir kahraman altı saniye boyunca her 0,6 saniyede bir önüne bir sandık atar: hiçbiri reddedilmez ve kahraman hiç düzeltilmez.
+- Şablonu hiçbir prefab anmayan bir odada her ad zeminde yürür, 25 m'lik bir sıçrama düzeltilir.
+İç yardımcılar `player`, `panel`, `open_room`, `enter`.
 
 #### `test_sync_calls()`
 Oda kodunun senkronize nesneleri okuyabildiğini kanıtlar: `ansekai.room.sync.objects(player)`, `.objects()` (hepsi), `.position(player)` (kimse için ya da hiçbir şeyi olmayan oyuncu için nil döndürür), `first.prefab`, `first.owner`, `first.rotation.y` (radyan olarak okunur; çeyrek tur pi/2 verir). Önce boş odayı, sonra Alice oluşturup x boyunca 1.5 m hareket ettikten sonrasını kontrol eder. İç yardımcı `ask()` bir `message` çağrısı gönderir ve bir `room.message` olayı için 2 sn'ye kadar bekler.

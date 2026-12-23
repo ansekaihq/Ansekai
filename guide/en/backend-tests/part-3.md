@@ -253,6 +253,9 @@ Flow: game with shared realtime path `rooms`, the `data` module on a websocket w
 Proves: rooms work through the C API on every connection mode, with ML-KEM variant, and a UDP room over plain HTTP falls back to the websocket.
 Flow: plan `live`; one Luau script (join sets `players/<id>` with `hp=100` and a vector; message `hit` lowers hp, `at` echoes back with `ansekai.room.send`, `done` closes the room). Creates, publishes and opens-to-players six templates: `native_duel` (size 1, websocket), `native_pair` (size 2, wait 600, websocket), `native_duel_tcp`, `native_duel_udp`, `native_duel_kem` (udp, `aes_256_gcm_siv`, `ml_kem_768`), `native_duel_wt` (webtransport). Then runs `ansekai_rooms` seven times (websocket on HTTP, websocket over TLS, tcp, udp, udp with KEM, webtransport, and a udp room over plain HTTP with `("-", "websocket", "native_duel_udp")`), timeout 180 s each.
 
+#### `SYNC_OBJECTS`
+What the templates of the SDK tests say about the objects their players make (`Hero`, `Crate` and the scenes of Godot), for `syncObjects`.
+
 #### `test_native_sync()`
 Proves: synced objects through the C API: a hero walks to a wall and through it, another player draws it from snapshots, on websocket, webtransport and udp, and over UDP with 25% packet loss.
 Flow: uploads `worlds.arena(5)` (wall with its near face at x 4.5; (unclear: exact geometry is in `worlds.py`)). For each mode creates template `sync_<mode>` (tick rate 32), attaches the world, publishes, opens a room, runs `ansekai_sync url key room emailA emailB password ...`. If `libansekai_netfault.so` exists in `BUILT`, runs another UDP room with `LD_PRELOAD` of it and `ANSEKAI_TEST_UDP_LOSS=0.25`, so spawn, correction and despawn each may be lost and must arrive another way.

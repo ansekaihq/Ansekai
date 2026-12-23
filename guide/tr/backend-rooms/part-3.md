@@ -93,7 +93,7 @@ Aşağıda "mutex altında" denen her yer, başka bir kilit anılmadıkça `Room
 
 #### Sabitler (dosyanın başı)
 
-Hepsi, sona yakın tabloda değerleriyle listelenmiştir. Kaynak sırasına göre kısa notlar: `kThreads` ve `kQueue` thread havuzunun boyutunu belirler, `kThreadsOfGame` bir oyunun ondan aynı anda aldığıdır; `kMaxRemoteRooms` ve `kMaxRemoteRoomsOfHome`, bu sunucunun başka home'lar için çalıştırdığı odaları sınırlar; `kMaxEvents`, `kEventsInStep`, `kEventsTime` bir odanın kaç oyuncu olayı alacağını sınırlar; `kMaxStrikes` bir odayı öldüren art arda çökme sayısıdır; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` Luau adımlarının zaman bütçeleridir; `kQuietCheck`, tick'siz bir odanın oyuncularına ne sıklıkla baktığıdır; `kTicketLife` soket biletinin ömrüdür; `kMaxWaitingLogs` ve `kLogsInSecond` log satırlarını sınırlar; `kOwnThreadRate` ve `kSpin` kendi thread'i olan odalar içindir; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` ping sistemidir; `kSyncFullEvery`, sync'in ne sıklıkla tam anlık görüntü (snapshot) gönderdiğidir; `kRemoteBudget` ve `kMostBudget` uzak odaların thread'lerdeki zamanıdır, `kTellSlowEvery` logun bir oyunun zamanını aştığını ne sıklıkla söylediği, `kQuietTurn` bir odanın öne geçmeden önce ne kadar sıra almadan durabileceğidir.
+Hepsi, sona yakın tabloda değerleriyle listelenmiştir. Kaynak sırasına göre kısa notlar: `kThreads` ve `kQueue` thread havuzunun boyutunu belirler, `kThreadsOfGame` bir oyunun ondan aynı anda aldığıdır; `kMaxRemoteRooms` ve `kMaxRemoteRoomsOfHome`, bu sunucunun başka home'lar için çalıştırdığı odaları sınırlar; `kMaxEvents`, `kLeastMessages`, `kMaxMessageBytes`, `kNotesOfPlayer`, `kInboxOfPlayer`, `kMaxNotes`, `kEventsInStep`, `kEventsTime` bir odanın, bütün olarak ve tek oyuncudan, kaç oyuncu olayı alacağını sınırlar; `kKickedFor` atılan bir oyuncunun ne kadar beklediğidir; `kMaxStrikes` bir odayı öldüren art arda çökme sayısıdır; `kMaxTickBudget`, `kEventBudget`, `kStartBudget` Luau adımlarının zaman bütçeleridir; `kQuietCheck`, tick'siz bir odanın oyuncularına ne sıklıkla baktığıdır; `kTicketLife` soket biletinin ömrüdür; `kMaxWaitingLogs`, `kMaxWaitingLogsOfGame` ve `kLogsInSecond` log satırlarını sınırlar; `kOwnThreadRate` ve `kSpin` kendi thread'i olan odalar içindir; `kPingEvery`, `kPingsKept`, `kSilentFor`, `kMaxPing`, `kPingSmoothing` ping sistemidir; `kSyncFullEvery`, sync'in ne sıklıkla tam anlık görüntü (snapshot) gönderdiğidir; `kRemoteBudget` ve `kMostBudget` uzak odaların thread'lerdeki zamanıdır, `kTellSlowEvery` logun bir oyunun zamanını aştığını ne sıklıkla söylediği, `kQuietTurn` bir odanın öne geçmeden önce ne kadar sıra almadan durabileceğidir.
 
 #### Adsız namespace, bölüm 1
 
@@ -129,9 +129,9 @@ Yalnızca iş verileri (yalnızca `busy` bayrağını tutan iş dokunur): `world
 
 Bayraklar: `busy` (şu an bu odayı bir iş çalıştırıyor), `finished` (oda bitti), `quiet` (kodun tick'i yok; iş tarafından ayarlanır, zamanlayıcı tarafından okunur), `memory` ve `metered_at` (bellek faturalama için).
 
-Kilitler: `mutex` (oda kilidi) ve `inbox_mutex` (yalnızca inbox ve `greeted` için ikinci bir kilit). Inbox'ın kendi kilidi vardır; böylece ona ekleme yapan ağ thread'leri odanın bir adımının arkasında hiç beklemez.
+Kilitler: `mutex` (oda kilidi) ve `inbox_mutex` (yalnızca `inbox`, `inbox_of`, `greeted` ve `out` için ikinci bir kilit). Bunların kendi kilidi vardır; böylece ağ thread'leri odanın bir adımının arkasında hiç beklemez. `inbox_of` her oyuncudan ne beklediğini sayar (`Waits`: not ve bayt), `out` soketleri kapanan atılmış oyuncuları tutar.
 
-Mutex altındaki durum: `allowed` (boş olması, oyunun her oyuncusunun katılabileceği anlamına gelir), `connected` (oyuncu id'sinden `weak_ptr<Channel>`'a; weak olması kapanan bir soketin kendiliğinden geçersiz olması içindir), `kicked`, `events`, `empty_since`, `closing`, `close_reason`, `close_result` (JSON metni, varsayılan "null"), `pings`, `lowest_pings`, `heard`, `ping_times`, `seats`, `sync`, `sync_greet`, `sync_full_at`, `sync_stepped_at`, `kick_suspicion`.
+Mutex altındaki durum: `allowed` (boş olması, oyunun her oyuncusunun katılabileceği anlamına gelir), `connected` (oyuncu id'sinden `weak_ptr<Channel>`'a; weak olması kapanan bir soketin kendiliğinden geçersiz olması içindir), `kicked` (oyuncudan ne zamana), `events` ve içinde bekleyenlerin sayıları (`messages`, `message_bytes`, `messages_of`, `cheats_waiting`), `empty_since`, `closing`, `close_reason`, `close_result` (JSON metni, varsayılan "null"), `pings`, `lowest_pings`, `heard`, `ping_times`, `seats`, `sync`, `sync_greet`, `sync_full_at`, `sync_stepped_at`, `kick_suspicion`.
 
 ##### `Room::count_bytes(sent, received)`
 `sent_bytes` ve `received_bytes` değerlerine ekler; uzak odada ayrıca `beat_sent` ve `beat_received` değerlerine de ekler. `deliver` ve mesaj işleyicileri tarafından çağrılır.
@@ -158,7 +158,16 @@ Bir oyuncuya `text` (zaten JSON) ile `room.message` gönderir. Kanalı kilit alt
 Aynı mesajı herkese gönderir. İkili ve metin sürümünü en fazla birer kez (tembel olarak) üretir ve yeniden kullanır. `targets()` kullanır.
 
 ##### `room_kick(player)`
-Oyuncuyu `connected`, `seats`, `heard` içinden çıkarır, `kicked` içine ekler, `greet(false)` çağırır, bir "leave" olayı kuyruğa koyar, sonra (kilidin dışında) `room.kicked` gönderir ve oturum düşürmeyi planlar. Oyuncu bağlı değilse false döndürür. Çağıranlar: arayüz üzerinden Luau ve şüphe çok yükseldiğinde `Host::cheat`.
+Oyuncuyu ve zamanı `kicked` içine yazar, `gone` çağırır ve ağ thread'leri için `out` içine yazar, sonra (kilidin dışında) `room.kicked` gönderir ve oturum düşürmeyi planlar. Oyuncu bağlı değilse false döndürür. `join`, `kKickedFor` sonra oyuncuyu yeniden içeri alır. Çağıranlar: arayüz üzerinden Luau ve şüphe çok yükseldiğinde `Host::cheat`.
+
+##### `gone(player)`
+Dışarıda olan bir oyuncunun geride bıraktığı her şey: `connected`, `seats`, `heard`, `pings`, `lowest_pings`, `sync_greet` ve senkronlanan nesneleri (`sync.forget`, tuttuğu şey sunucuya döner), `greet(false)` ve kod için bir "leave". Atma, ayrılma ve kopan bağlantı kullanır. Mutex'i çağıran tutar.
+
+##### `tell(phase, player)`
+Bir "join" ya da "leave" kuyruğa koyar. Aynısı art arda iki kez gelirse bir kez söylenir; bir leave, aralarında oyuncudan bir şey gelmediyse hâlâ bekleyen join'i geri alır: kod onu hiç duymamıştır. Böylece hızla girip çıkan bir oyuncunun bunlardan en fazla iki tanesi bekler.
+
+##### `takes_message(player, size)`, `add_message(player, text)`, `took(event)`
+Mesajların payı. Bir oda toplamda `kMaxEvents` mesaj ve `kMaxMessageBytes` tutar, bir oyuncu bunların `kMaxEvents / (oyuncular + 1)` tanesini, en az `kLeastMessages` tane alır: taşıran biri kendi mesajlarının arkasında bekler, diğerleri yine yer bulur. Join, leave ve hileler sayılmaz. `add_message` bir mesajı kuyruğa koyar ve sayar, `took` bir adımın aldığı olayı sayımdan düşer. Mutex'i çağıran tutar.
 
 ##### `room_close(result)`
 Luau'dan: zaten kapanmıyorsa, `closing`'i "code" nedeni ve sonuç JSON'u ile ayarlar. Gerçek kapanma `work` içinde olur.
@@ -169,8 +178,8 @@ Luau'dan: zaten kapanmıyorsa, `closing`'i "code" nedeni ve sonuç JSON'u ile ay
 ##### `room_history()`, `room_state()`, `room_world()`
 Luau tarafı için `history`, `replica` ve `world`'e ham pointer döndürür (history, gecikme telafisi (lag compensation) tarzı geri sarma içindir, `replica` oyunculara çoğaltılan durumdur, `world` ışın/şekil atışları (cast) içindir). Template'in dünyası yoksa `room_world()` null'dır.
 
-##### `room_object_holder(key)`, `room_object_reclaim(index)`, `room_synced(owner)`
-`Sync`'e geçiş fonksiyonlarıdır (`holder`, `reclaim`, `listing`); her biri mutex altındadır. `room_object_reclaim` dünya yoksa hiçbir şey yapmaz.
+##### `room_object_holder(key)`, `room_object_reclaim(index)`, `room_synced(owner)`, `room_spectate(player, on)`
+`Sync`'e geçiş fonksiyonlarıdır (`holder`, `reclaim`, `listing`, `spectate`); her biri mutex altındadır. `room_object_reclaim` dünya yoksa hiçbir şey yapmaz, `room_spectate` bağlı olmayan bir oyuncu için false döndürür.
 
 ##### `targets()`
 Mutex altında, açık kanalları ve her oyuncunun istediği biçimi (ikili ya da değil) döndürür. Ölü (süresi dolmuş) weak pointer'lar atlanır.
@@ -182,10 +191,10 @@ Mutex altında, açık kanalları ve her oyuncunun istediği biçimi (ikili ya d
 Yaklaşık her `kPingEvery` sürede çağrılır. Güncel zamanı `ping_times` içine kaydeder (son `kPingsKept` tanesini tutar). Bağlı her oyuncuya oda saatini ve o oyuncunun güncel ping'ini (`rtt`) gönderir: ikili olarak iki f64 ile `kPing` (henüz ping yoksa NaN), metin olarak `{"event":"room.ping","time":..,"rtt":..}`. İstemci aynı `time` değerini taşıyan bir pong ile yanıt vermelidir.
 
 ##### `take_inbox()`
-(Kaynakta üstündeki pong'lar hakkındaki yorum artık geçerli olmayan bir kalıntıdır; yok sayın.) Çağıran mutex'i tutmalıdır. Inbox'ı `inbox_mutex` altında dışarı takas eder ve her not için: oyuncu bağlı değilse ya da atılmışsa atlar; "message", `kMaxEvents`'ten az olduğu sürece `events` içine gider; "ack", `seats[player].acked` değerini yükseltir (maksimum, 32 bite kırpılarak); "pong", `take_pong` çağırır; "move", `sync.move` çağırır.
+(Kaynakta üstündeki pong'lar hakkındaki yorum artık geçerli olmayan bir kalıntıdır; yok sayın.) Çağıran mutex'i tutmalıdır. Inbox'ı `inbox_mutex` altında dışarı takas eder, `inbox_of`'u temizler ve her not için: oyuncu bağlı değilse ya da atılmışsa atlar; "message", `takes_message` izin verirse `events` içine gider; "ack", `seats[player].acked` değerini yükseltir (maksimum, 32 bite kırpılarak); "pong", `take_pong` çağırır; "move", `sync.move` çağırır.
 
 ##### `sync_step()`
-Tick'ten sonra çalışır. Mutex altında: sync boştaysa ve kimse bir karşılama (greeting) beklemiyorsa hemen döner. Aksi halde son sync adımından bu yana geçen `seconds`'ı hesaplar (0..0.25'e kırpılır), `sync.step(world, now, seconds, pings, lowest_pings)` çalıştırır, bu turun "tam" tur olup olmadığına karar verir (`kSyncFullEvery` geçti mi) ve her ikili oyuncu için `sync.view(...)` ister ve kuyruğa koyar: `sync.spawned` ve `sync.despawned` olayları, o oyuncunun gördüğü nesneler için `sync.authority` olayları ve durum paketleri. Sahipler ayrıca `sync.correction` olayları alır. Sync yalnızca ikili modda çalışır; metin oyuncuları hiçbir şey almaz. Sonra `sync.sent()` çağırır, `sync_greet`'i temizler ve her hile raporu için bir "cheat" olayı iter; böylece odanın Luau kodu bunu duyar (ve bir hilenin neye mal olacağına karar verir). Raporları döndürür. Gönderimler kilitten sonra yapılır.
+Tick'ten sonra çalışır. Mutex altında: sync boştaysa ve kimse bir karşılama (greeting) beklemiyorsa hemen döner. Aksi halde son sync adımından bu yana geçen `seconds`'ı hesaplar (0..0.25'e kırpılır), `sync.step(world, now, seconds, pings, lowest_pings)` çalıştırır, bu turun "tam" tur olup olmadığına karar verir (`kSyncFullEvery` geçti mi) ve her ikili oyuncu için `sync.view(...)` ister ve kuyruğa koyar: `sync.spawned` ve `sync.despawned` olayları, o oyuncunun gördüğü nesneler için `sync.authority` olayları ve durum paketleri. Sahipler ayrıca `sync.correction` olayları alır. Sync yalnızca ikili modda çalışır; metin oyuncuları hiçbir şey almaz. Sonra `sync.sent()` çağırır, `sync_greet`'i temizler ve her hile raporu için bir "cheat" olayı iter (en fazla `kMaxEvents` tanesi bekler); böylece odanın Luau kodu bunu duyar (ve bir hilenin neye mal olacağına karar verir). Raporları döndürür. Gönderimler kilitten sonra yapılır.
 
 ##### `take_pong(player, time, came)`
 Çağıran mutex'i tutar. Bir pong yalnızca `time`, son `ping_times` değerlerinden biriyse ve `0 <= came - time <= kMaxPing` ise kabul edilir. Sonra oyuncuyu `heard` olarak işaretler, `lowest_pings`'i (min) ve `pings`'i günceller (ilk örnek olduğu gibi, sonra `kPingSmoothing` çarpanıyla üstel ortalama).
@@ -208,26 +217,27 @@ Steady clock'un milisaniyesi.
 Bellek faturalama. `metered_at`'i şimdiye takas eder (atomik `exchange`, böylece düzenli bir sayım ile bir odanın son sayımı aynı anı hiç iki kez saymaz) ve `memory * elapsed_ms / 1000` bayt-saniye ekler: uzak odada `beat_byte_seconds` içine, aksi halde `usage::meter().add_loop_memory(game, ...)` içine. `collect_beats`, `meter_memory`, `finish` tarafından çağrılır.
 
 ##### `tell_waits(room)`
-`waited_calls` ve `waited_micros`'u alıp sıfırlar; çağrı varsa, oyunun home sunucusunu kaç çağrının beklediğini ve ne kadar süre beklediğini söyleyen bir log satırı ekler (`kMaxWaitingLogs`'tan az satır bekliyorsa). Metin ayrıca hangi çağrıların beklediğini açıklar (bir anahtarın ilk okunuşu, artırmalar (increment), sürümler, onlyIfAbsent, depolama, odalar). `collect_beats` tarafından ve uzak odalar için `finish` tarafından çağrılır.
+`waited_calls` ve `waited_micros`'u alıp sıfırlar; çağrı varsa, oyunun home sunucusunu kaç çağrının beklediğini ve ne kadar süre beklediğini söyleyen bir log satırı ekler (`kMaxWaitingLogsOfGame`'den az satır bekliyorsa). Metin ayrıca hangi çağrıların beklediğini açıklar (bir anahtarın ilk okunuşu, artırmalar (increment), sürümler, onlyIfAbsent, depolama, odalar). `collect_beats` tarafından ve uzak odalar için `finish` tarafından çağrılır.
 
 ##### `ends_mutex`, `ends`
 Home adından, burada biten uzak odaların JSON "end kayıtları" listesine bir harita. `collect_beats` bunu boşaltır; `return_beat` yeniden doldurur.
 
 ##### `class Host`
-Zamanlayıcı (scheduler). `host()` üzerinden tek bir global örnek. Üyeler: `pool_` (`kThreads` thread'li, kuyruk boyutu `kQueue`, şerit (lane) başına sınırı `kQueue/4`, grup başına sınırı `kQueue/2`, bir şeride `kThreadsOfGame` thread veren bir `core::ThreadPool`), `held_` (bir `core::Allowance`: bir oyunun odalarının thread'leri tuttuğu zaman), `slow_told_` (logun, bir oyunun odalarının fazlasını aldığını en son ne zaman söylediği, `log_mutex_` altında), `timer_` (`schedule` çalıştıran bir `jthread`), `queue_` (vade zamanından odaya bir multimap), `rooms_` (id'den odaya), `tickets_`, log listeleri ve mutex'leri, `own_` (kendi thread'i olan odalar), `max_own_` (= max(2, donanım thread'leri)).
+Zamanlayıcı (scheduler). `host()` üzerinden tek bir global örnek. Üyeler: `pool_` (`kThreads` thread'li, kuyruk boyutu `kQueue`, şerit (lane) başına sınırı `kQueue/4`, grup başına sınırı `kQueue/2`, bir şeride `kThreadsOfGame` thread veren bir `core::ThreadPool`), `held_` (bir `core::Allowance`: bir oyunun odalarının thread'leri tuttuğu zaman), `slow_told_` (logun, bir oyunun odalarının fazlasını aldığını en son ne zaman söylediği, `log_mutex_` altında), `timer_` (`schedule` çalıştıran bir `jthread`), `queue_` (vade zamanından odaya bir multimap), `rooms_` (id'den odaya), ağ thread'leri odaları sürekli aradığı ve zamanlayıcının arkasında beklememesi gerektiği için paylaşımlı bir mutex olan `rooms_mutex_` altında; `tickets_`, `ticket_of_` (oda ve oyuncudan biletine) ve `given_` (bitiş zamanına göre biletler) `tickets_mutex_` altında; log listeleri, her oyunun içlerinde ne kadarı olduğu (`logs_of_`, `cheats_of_`) ve mutex'leri, `own_` (kendi thread'i olan odalar), `max_own_` (= max(2, donanım thread'leri)).
 
 - `Host()` havuzu kurar ve zamanlayıcı thread'ini başlatır.
-- `start(room)`: `mutex_` altında odayı `rooms_` içine kaydeder; biten `Own` kayıtlarını siler (bu, thread'lerini join eder); `room->rate >= kOwnThreadRate` ise ve `max_own_`'dan az kendi thread'i varsa, `run_own` çalıştıran bir kendi thread'i başlatır; aksi halde odayı şimdi vadesi gelmiş olarak kuyruğa koyar ve zamanlayıcıyı uyandırır. `open` ve `start_remote` tarafından çağrılır.
+- `start(room)`: odayı `rooms_` içine kaydeder, sonra `mutex_` altında: biten `Own` kayıtlarını siler (bu, thread'lerini join eder); `room->rate >= kOwnThreadRate` ise ve `max_own_`'dan az kendi thread'i varsa, `run_own` çalıştıran bir kendi thread'i başlatır; aksi halde odayı şimdi vadesi gelmiş olarak kuyruğa koyar ve zamanlayıcıyı uyandırır. `open` ve `start_remote` tarafından çağrılır.
 - `find(id)`: oda ya da null. Her yerde kullanılır.
 - `of_game(game_id)`: bir oyunun odaları (bu dosyada çağıran bulunamadı; başka yerde kullanılıp kullanılmadığı belirsiz, özel namespace içindeki bir sınıf olduğundan muhtemelen kullanılmıyor).
 - `remote(home*)`: bitmemiş uzak odaları sayar; tek bir home'un ya da (null ise) hepsinin. Sınırlar için `start_remote` tarafından kullanılır.
 - `all()`: her oda pointer'ının bir kopyası. `collect_beats`, `take_bytes`, `running`, `stop_all`, `meter_memory` tarafından kullanılır.
-- `give_ticket(room, player)`: 24 baytlık rastgele bir belirteç üretir (`auth::random_token(24)`), süresi dolmuş biletleri siler (süpürücü thread yok: eskiler yenisi üretilirken gider), `kTicketLife` süreyle geçerli bir bilet saklar, belirteci döndürür.
-- `take_ticket(ticket)`: bileti bulur, yoksa ya da süresi dolmuşsa hiçbir şey döndürmez, değilse siler (tek kullanım) ve döndürür. Tek kullanım garantisi budur. Biletler sunucu başınadır ve bellektedir: yeniden başlatma onları kaybeder.
-- `cheat(room, report)`: iş tarafından her sync raporu için çağrılır. Template'in `kick_suspicion` değeri varsa ve raporun şüphesi ona ulaşıyorsa ve `room_kick` işe yarıyorsa, "kicked ..." loglar, `kicked = true` olan bir hile raporu saklar ve döner. Aksi halde oyuncu başına saniyede en fazla bir log satırı ve bir hile raporu yazar.
-- `keep_cheat(room, report, kicked)`: mesajı bir JSON metni olan bir `logs::Line` üretir (room, player, object, kind, by, 2 ondalığa yuvarlanmış suspicion, kicked). Uzak oda onu `beat_cheats` içine koyar (oda mutex'i altında, `kMaxWaitingLogs`'a kadar); yerel oda onu `cheats_` içine koyar (`log_mutex_` altında).
+- `give_ticket(room, player)`: 24 baytlık rastgele bir belirteç üretir (`auth::random_token(24)`), `given_`'in başındaki süresi dolmuş biletleri siler (süpürücü thread yok: eskiler yenisi üretilirken gider), `kTicketLife` süreyle geçerli bir bilet saklar, belirteci döndürür. Bir oyuncunun bir oda için tek bileti vardır, yenisi öncekinin yerini alır.
+- `take_ticket(ticket)`: bileti bulur, yoksa ya da süresi dolmuşsa hiçbir şey döndürmez, değilse siler (tek kullanım) ve döndürür. Tek kullanım garantisi budur. Biletler sunucu başınadır ve bellektedir: yeniden başlatma onları kaybeder. Özel `forget_ticket(ticket)` bir bileti `tickets_` ve `ticket_of_` içinden çıkarır.
+- `cheat(room, report)`: iş tarafından her sync raporu için çağrılır. Template'in `kick_suspicion` değeri varsa ve raporun şüphesi ona ulaşıyorsa ve `room_kick` işe yarıyorsa, "kicked ..." loglar, `kicked = true` olan bir hile raporu saklar ve döner. Aksi halde panel için oyuncu başına saniyede en fazla bir hile raporu saklar ve onun için bir log satırı yazar. Satır odanın `kLogsInSecond`'ına sayılır (`log_lines`), rapor sayılmaz; tick'i olmayan bir oda bir saniyelik pencereyi burada açar.
+- `tell_unknown(room)`: bir oyuncunun ürettiği ya da üretmek istediği ve şablonun hakkında bir şey söylemediği her prefab için loga bir satır (`Sync::take_unknown`), odanın ömründe bir kez. Satır, oyuncuların onu yapamadığını ya da yalnızca hızının denetlendiğini söyler.
+- `keep_cheat(room, report, kicked)`: mesajı bir JSON metni olan bir `logs::Line` üretir (room, player, object, kind, by, 2 ondalığa yuvarlanmış suspicion, kicked). Uzak oda onu `beat_cheats` içine koyar (oda mutex'i altında, `kMaxWaitingLogsOfGame`'e kadar); yerel oda onu `cheats_` içine koyar (`log_mutex_` altında, `log` ile aynı sınırlarla).
 - `take_cheats()`, `take_logs()`: listeleri dışarı takas eder. `flush_logs` tarafından kullanılır.
-- `log(room, failed, message)`: uzak oda: `beat_logs` içine; yerel: `logs_` içine. İkisi de `kMaxWaitingLogs` (2000) ötesindeki satırları atar.
+- `log(room, failed, message)`: uzak oda: `beat_logs` içine; yerel: `logs_` içine. Bir oda `beat_logs` içinde `kMaxWaitingLogsOfGame` (1000) ötesindeki satırları atar, bir oyun `logs_` içinde o kadar, bütün oyunlar birlikte `kMaxWaitingLogs` (10000) satır tutar: bir oyun diğerlerinin satırlarını dışarı itemez.
 - `counts()`: odaları kilit altında kopyalar, sonra oyun başına oda ve oyuncuları sayar. `counts_here` tarafından kullanılır.
 - özel `struct Own { room, thread }`: bir oda ve ona ayrılmış `jthread`.
 - özel `ends_now(room)`: odanın biteceği bir şey var mı: kapatıldı, ömrü doldu ya da sunucu yeni bir sürüm alıyor ve son tarih geçti ya da odada kimse yok.
@@ -265,13 +275,13 @@ Havuzun işi. Oyunun odalarının paylaşılan thread'lerde hâlâ zamanı olup 
 Bir odanın tek adımının işi. Bir CPU ölçer kapsamı `usage::cpu::Scope(game_id)` ile ve `try/catch` içinde sarılıdır: her istisna odayı "error: <what>" olarak bitirir.
 
 1. İlk çalışma: `world_shapes`'ten `RoomWorld`'ü kurar (ve hareketli nesnelerini sunucu nesneleri olarak sync'e ekler), `History`'yi (hızla birlikte), bytecode'dan `LoopMachine`'i kurar. Machine'in hatası varsa: loglar, odayı "error: ..." ile bitirir, döner. Aksi halde `quiet = !has("tick")` ayarlar, belleği ayarlar, ölçeri başlatır, "opened" loglar ve "start" adımını `kStartBudget` ile çalıştırır.
-2. Mutex altında: `take_inbox`; `connected` üzerinde gezer: kanalı süresi dolmuş olan ya da daha önce ping'lere yanıt verip `kSilentFor` (10 s) boyunca sessiz kalan ("lost") bir oyuncu, bir "leave" olayıyla çıkarılır ve tüm durumu unutulur; kayıp oyuncular `silent` içinde toplanır ve oturumları düşürülür. Kuyruktan en fazla `kEventsInStep` (256) olay alır. Birisi bağlıysa `empty_since`'i sıfırlar.
-3. Olayları tek tek çalıştırır (yalnızca kodda o kanca varsa), her biri `kEventBudget` ile, ama adım başına `kEventsTime` (20 ms) sonra durur (ilki her zaman çalışır). Sığmayan olaylar sırayla kuyruğun önüne geri döner. Bu, bir taşkının havuz thread'ini tutmasını engeller.
+2. Mutex altında: `take_inbox`; `connected` üzerinde gezer: kanalı süresi dolmuş olan ya da daha önce ping'lere yanıt verip `kSilentFor` (10 s) boyunca sessiz kalan ("lost") bir oyuncu, `gone` ile çıkarılır; kayıp oyuncular `silent` içinde toplanır ve oturumları düşürülür. Kuyruktan en fazla `kEventsInStep` (256) olay alır. Birisi bağlıysa `empty_since`'i sıfırlar.
+3. Olayları tek tek çalıştırır (yalnızca kodda o kanca varsa), her biri `kEventBudget` ile, ama adım başına `kEventsTime` (20 ms) sonra durur (ilki her zaman çalışır). Sığmayan olaylar sırayla kuyruğun önüne ve sayılarına geri döner. Bu, bir taşkının havuz thread'ini tutmasını engeller.
 4. Bir join ya da leave çalıştıysa ve oda yerelse, veritabanında `rooms.players`'ı günceller. Burada hata veren bir veritabanı yalnızca stderr'e bir satır yazdırır, gelen ya da giden sonraki oyuncu sayıyı yeniden yazar.
 5. Kapanması gerekip gerekmediğine şu sırayla karar verir: `closing` ayarlı (neden ayarlandığı gibi), ömür doldu ("lifetime"), çok uzun süre boş ("empty"), sunucu güncelleniyor ve son tarih geçti ya da oda güncellemenin `empty_close` süresi boyunca boş kaldı ("update"). Öyleyse: kodda varsa "stop" çalıştırır (bütçe `kStartBudget`), `finish`, döner.
 6. `kPingEvery` geçtiyse oyunculara ping atar.
 7. `history->begin(now)` bir kare (frame) başlatır. Kodda "tick" varsa: son tick'ten bu yana geçen saniyeyi hesaplar ve onu yarım tick periyodu bütçesiyle, en fazla `kMaxTickBudget` (50 ms) olacak şekilde çalıştırır.
-8. `sync_step()` ve her rapor için `cheat()`; `sync_state()`.
+8. `sync_step()` ve her rapor için `cheat()`; `tell_unknown()`; `sync_state()`.
 9. `quiet`'i yeniden hesaplar: tick'i olmayan ama senkronlanan nesneleri olan bir oda sık sık adım atar (quiet değil), aksi halde quiet.
 10. Sonunda `busy = false` (`finish`'ten sonra da).
 
@@ -306,7 +316,7 @@ Oyunun yeri varsa yeni bir odanın id'sini, yoksa boş metin verir. Bir oyunun b
 ##### `open(database, game_id, template_name, options)`
 Bir oda açar ve id'sini ya da bir hata kodunu (string) döndürür. Adımlar:
 
-1. Template'i ada göre okur; sahibin planı, bağlantı ayarları, canlı sürümün dünya hash'i, `kick_suspicion` ve `interest_radius` ile birlikte. Hatalar: `template_not_found`, `template_not_published` (canlı sürüm yok).
+1. Template'i ada göre okur; sahibin planı, bağlantı ayarları, canlı sürümün dünya hash'i, `kick_suspicion`, `interest_radius` ve `sync_objects` ile birlikte. Hatalar: `template_not_found`, `template_not_published` (canlı sürüm yok).
 2. Bölge: `options.region` ya da `regions_of`'un ilki; aralarında değilse: `region_not_allowed`.
 3. Açık oda sınırı: `plan.max_rooms`, ekstra bölgeleri olan bir oyun için bölge sayısıyla çarpılır. Oyun için `rooms` içindeki `open` satırlarını sayar. Hata `too_many_rooms`. Yeri olmayan bir oda için yavaş bir şey başlamasın diye burada, bir kez de 9. adımda sorulur.
 4. Ömür: `options.lifetime_seconds` ya da template'inki; 10..`kMaxLifetimeSeconds` (24 saat) olmalı, aksi halde `invalid_lifetime`.
@@ -314,15 +324,15 @@ Bir oda açar ve id'sini ya da bir hata kodunu (string) döndürür. Adımlar:
 6. `place(...)`; hatalar olduğu gibi geçer.
 7. Bu sunucu çalıştırıyorsa: `compiled` ile derler (null `template_not_published` verir); dünyayı `worlds::shared(game, hash)` ile yükler (başarısızlık `world_unavailable` verir, oyunun açık odalarının dünyaları bu sunucuda 256 MB tutuyorsa da; nedeni logdadır).
 8. Hız = min(template hızı, `plan.max_room_tick_rate`).
-9. `take_place(...)` yeniden sayar ve id'yi verir (yer yoksa `too_many_rooms`); böylece aynı anda gelen çok sayıda open planı aşamaz. Oda satırını bu id ve `closes_at = now() + lifetime` ile INSERT eder, davet edilen oyuncuları `room_players` içine ekler.
+9. `take_place(...)` yeniden sayar ve id'yi verir (yer yoksa `too_many_rooms`); böylece aynı anda gelen çok sayıda open planı aşamaz. Tek bir transaction içinde oda satırını bu id ve `closes_at = now() + lifetime` ile INSERT eder ve davet edilen oyuncuları `room_players` içine ekler; böylece bir eşleşmenin oyuncuları odalarını aynı anda bulur.
 10. Oyunun plugin erişimini arar (`players::find_access_by_id(..., "plugins")`); yoksa `template_not_found` verir. (Satır bu noktada zaten eklenmiştir ve bu hatada kapatılmaz. Bunun yetim bir açık kayıt bırakıp bırakmadığı belirsiz; kod onu kapatmaz.)
-11. Başka bir düğümse: kaynağı okur ve `/api/network/rooms/start` adresine bir spec JSON'u (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, `budgetMs` (`plan.room_budget_ms`), connection ve isteğe bağlı olarak world hash, kickSuspicion, interestRadius) 10 s zaman aşımıyla gönderir (dünya varsa 60 s, çünkü diğer sunucu onu getirir ve kurar). Odayı bir kod çalıştırması açıyorsa (`options.give_up`), bekleme çalıştırmayla biter, ama en az yarım saniyedir. Başarısızlıkta satırı "the server of the region refused it" nedeniyle kapatır ve diğer sunucunun hata metnini ya da `region_unavailable` döndürür. Bytecode asla yolculuk etmez; diğer sunucu kaynağı kendisi derler.
-12. Yerel: `Room`'u kurar, doldurur (`sync.set_interest` ve planın `budget_ms` değeri dahil), `host().start`.
+11. Başka bir düğümse: kaynağı okur ve `/api/network/rooms/start` adresine bir spec JSON'u (id, game, template, source, region, tickRate, maxPlayers, emptyClose, lifetime, data, players, `budgetMs` (`plan.room_budget_ms`), connection, `syncObjects` ve isteğe bağlı olarak world hash, kickSuspicion, interestRadius) 10 s zaman aşımıyla gönderir (dünya varsa 60 s, çünkü diğer sunucu onu getirir ve kurar). Odayı bir kod çalıştırması açıyorsa (`options.give_up`), bekleme çalıştırmayla biter, ama en az yarım saniyedir. Başarısızlıkta satırı "the server of the region refused it" nedeniyle kapatır ve diğer sunucunun hata metnini ya da `region_unavailable` döndürür. Bytecode asla yolculuk etmez; diğer sunucu kaynağı kendisi derler.
+12. Yerel: `Room`'u kurar, doldurur (`sync.set_interest`, `sync.set_prefabs` ve planın `budget_ms` değeri dahil), `host().start`.
 
 Yan etkiler: veritabanı yazmaları; belki bir ağ çağrısı. Çağıranlar: `routes.cpp` (panel ve istemci), `matching.cpp`, `vm.cpp` içindeki Luau `rooms.open`.
 
 ##### `start_remote(spec, home)`
-`open`'ın öbür tarafı; odayı alan sunucuda çalışır. Önce sınırlar: bu home'un burada zaten `kMaxRemoteRoomsOfHome` odası varsa ya da tüm home'ların `kMaxRemoteRooms` odası varsa `server_full`. Sonra kaynağı `plugins::compiled` ile derler (anahtar `source <kaynağın SHA-256'sı>`), derlenmezse `template_not_published` hatası. `Room`'u kurar; her alan JSON'dan savunmacı biçimde okunur (hız 1..128'e kırpılır, oyuncular 1..1000, ömür 10..24 saat, `budgetMs` 100..`kMostBudget`, home söylemezse `kRemoteBudget`, bağlantı için varsayılanlar). `remote_room = true` ve `home` ayarlar. `kickSuspicion` yalnızca 0 ile 1 arasında (açık aralık) kabul edilir, `interestRadius` 1 ile 10000 arasında. Doğrular: id ve game UUID olmalı ve oda id'si burada zaten var olmamalı, aksi halde `invalid_request`. Dünya hash'i 64 onaltılık karakter olmalı (aksi halde `invalid_request`); dünya, yalnızca daha önce önbellekte değilse `network::fetch_world` ile home'dan getirilir (başarısızlık `world_unavailable` verir). Küçük bir `access` kurar (game, "plugins" modülü, bağlantı alanları), çünkü her veri çağrısı home'a gider. `emptyClose` ve izin verilen oyuncuları ekler, sonra `host().start`. Çağıran: `/api/network/rooms/start` için `network.cpp` işleyicisi. Not: id ve game id'si diğer işlerden (derleme vb.) sonra kontrol edilir; var olan oda kontrolü `start` ile atomik değildir, bu yüzden aynı id'yle iki eşzamanlı başlatma kuramsal olarak mümkündür.
+`open`'ın öbür tarafı; odayı alan sunucuda çalışır. Önce sınırlar: bu home'un burada zaten `kMaxRemoteRoomsOfHome` odası varsa ya da tüm home'ların `kMaxRemoteRooms` odası varsa `server_full`. Sonra kaynağı `plugins::compiled` ile derler (anahtar `source <kaynağın SHA-256'sı>`), derlenmezse `template_not_published` hatası. `Room`'u kurar; her alan JSON'dan savunmacı biçimde okunur (hız 1..128'e kırpılır, oyuncular 1..1000, ömür 10..24 saat, `budgetMs` 100..`kMostBudget`, home söylemezse `kRemoteBudget`, bağlantı için varsayılanlar). `remote_room = true` ve `home` ayarlar. `kickSuspicion` yalnızca 0 ile 1 arasında (açık aralık) kabul edilir, `interestRadius` 1 ile 10000 arasında, `syncObjects` `read_prefabs`'ten geçer. Doğrular: id ve game UUID olmalı ve oda id'si burada zaten var olmamalı, aksi halde `invalid_request`. Dünya hash'i 64 onaltılık karakter olmalı (aksi halde `invalid_request`); dünya, yalnızca daha önce önbellekte değilse `network::fetch_world` ile home'dan getirilir (başarısızlık `world_unavailable` verir). Küçük bir `access` kurar (game, "plugins" modülü, bağlantı alanları), çünkü her veri çağrısı home'a gider. `emptyClose` ve izin verilen oyuncuları ekler, sonra `host().start`. Çağıran: `/api/network/rooms/start` için `network.cpp` işleyicisi. Not: id ve game id'si diğer işlerden (derleme vb.) sonra kontrol edilir; var olan oda kontrolü `start` ile atomik değildir, bu yüzden aynı id'yle iki eşzamanlı başlatma kuramsal olarak mümkündür.
 
 ##### `close_here(room_id, reason)`
 Oda burada çalışıyorsa `close(room->game_id, room_id, reason)` çağırır. Bir home istediğinde ağ işleyicileri tarafından çağrılır.
@@ -364,7 +374,7 @@ Burada bellekteki oda sayısı. "updating" durumu için kullanılır.
 Kapatma (shutdown) için: her odada `closing`'i "the server stopped" nedeniyle ayarlar, sonra tüm odalar gidene ya da `at_most` geçene kadar 20 ms'lik adımlarla uyur ve kaçının bittiğini yazdırır. Odalar kendi thread'lerinde biter (olağan bütçeyle "stop" çalıştırarak).
 
 ##### `join(game_id, room_id, player_id)`
-Bir oyuncuya soket bileti verir. Burada değilse: veritabanına bakar; oda başka bir düğümdeyse ona sorar (`/api/network/rooms/join`) ve o düğümün biletini, düğümün adresini ve WebTransport bilgisini döndürür (bu çağrı başarısız olursa diğer düğümün `error` metnini, ya da yoksa `room_unavailable` döndürür); satır bu düğümde olduğunu söylüyor ama bellekte değilse: `room_not_found`. Buradaysa: oyunu, bitmiş olmayı, closing'i (`room_not_found`), `allowed`'ı (`not_invited`) ve boyutu (`room_full`, zaten bağlı bir oyuncu yeniden bağlanabilir) kontrol eder. Bilet `give_ticket`'ten, WebTransport bilgisi `webtransport::info()`'dan gelir. Not: kontrol bir rezervasyon değildir; iki oyuncu aynı anda geçebilir ve hello karar verir.
+Bir oyuncuya soket bileti verir. Burada değilse: veritabanına bakar; oda başka bir düğümdeyse ona sorar (`/api/network/rooms/join`) ve o düğümün biletini, düğümün adresini ve WebTransport bilgisini döndürür (bu çağrı başarısız olursa diğer düğümün `error` metnini, ya da yoksa `room_unavailable` döndürür); satır bu düğümde olduğunu söylüyor ama bellekte değilse: `room_not_found`. Buradaysa: oyunu, bitmiş olmayı, closing'i (`room_not_found`), `allowed`'ı (`not_invited`) boyutu (`room_full`, zaten bağlı bir oyuncu yeniden bağlanabilir) ve son `kKickedFor` içindeki bir atmayı (`kicked`; daha eskisi unutulur, oyuncu geri gelebilir) kontrol eder. Bilet `give_ticket`'ten, WebTransport bilgisi `webtransport::info()`'dan gelir. Not: kontrol bir rezervasyon değildir; iki oyuncu aynı anda geçebilir, hello yeniden sayar.
 
 ##### `describe(game_id, room_id)`
 Bir istemci için JSON metni: id, template, region, tick rate, players, max players, `closesIn` saniye, `url` (bu sunucu için boş, aksi halde düğümün adresi), `connection` ayarları (template satırı gittiğinde varsayılanlarla). Oda açık değilse boş.
@@ -389,13 +399,13 @@ Bir hareket için yavaş yol (havuz üzerinden geldiğinde): odayı bulur, mutex
 ##### `answer(socket_game, channel, type, data, binary, datagrams)`
 Bir oyuncunun söylediği şeyin ana işleyicisi. `{status, body}` JSON'u döndürür. Adımlar: oda bulunamadı ya da bitti: 404 `room_not_found`. Mutex altında: atılmış: 403 `kicked`. Sonra `type`'a göre:
 
-- `hello`: kanalı `connected` içine koyar, `greet` çağırır, seat'i sıfırlar (biçim, `acked = 0`, taze viewer, `viewer.reliable = !datagrams`), eski pong zamanını unutur, yalnızca bu yeni bir oyuncuysa (yeniden bağlanma değilse) bir "join" olayı kuyruğa koyar, oyuncuyu `sync_greet` içinde işaretler ki her nesneyi alsın ve oda id'si ile bağlı oyuncuların listesiyle 200 döndürür.
+- `hello`: bilet verildikten sonra oda dolduysa 409 `room_full` (zaten bağlı bir oyuncu yeniden bağlanabilir). Değilse kanalı `connected` içine koyar, `greet` çağırır, seat'i sıfırlar (biçim, `acked = 0`, taze viewer, `viewer.reliable = !datagrams`), eski pong zamanını unutur, yalnızca bu yeni bir oyuncuysa (yeniden bağlanma değilse) `tell` ile bir "join" kuyruğa koyar, oyuncuyu `sync_greet` içinde işaretler ki her nesneyi alsın ve oda id'si ile bağlı oyuncuların listesiyle 200 döndürür.
 - Hello'dan önce, başka her şey 409 `say_hello_first` verir.
 - `ack`: `acked`'i `data.seq`'ten yükseltir (işaretsiz). 200.
 - `pong`: `take_pong(player, data.time, now)`. 200.
-- `message`: data var olmalı, `data::storable` olmalı ve `data::kMaxValueSize`'dan büyük olmamalı; aksi halde 400 `invalid_message`. `events` zaten `kMaxEvents` tane içeriyorsa: 429 `room_busy`. Aksi halde bir "message" olayı kuyruğa koyar ve 202 döndürür.
-- `leave`: oyuncuyu connected, seats, heard, sync içinden çıkarır; "leave" kuyruğa koyar; 200. (`kicked`'e eklemez.)
-- `sync.spawn`: yalnızca ikili seat'ler için (400 `sync_needs_binary`); `sync.spawn(player, data)` çağırır; nesne id'sini ya da sync'ten gelen hata metnini döndürür.
+- `message`: data var olmalı, `data::storable` olmalı ve `data::kMaxValueSize`'dan büyük olmamalı; aksi halde 400 `invalid_message`. `takes_message` hayır derse: 429 `room_busy`. Aksi halde `add_message` ve 202.
+- `leave`: `gone(player)`; 200. (`kicked`'e eklemez.)
+- `sync.spawn`: yalnızca ikili seat'ler için (400 `sync_needs_binary`); `sync.spawn(player, data, now)` çağırır; nesne id'sini ya da sync'ten gelen hata metnini döndürür.
 - `sync.list`: bu oyuncuya görünen her nesne (`sync.everything(player)`), bir snapshot içinde bilinmeyen bir nesne gören istemci için (bir UDP olayı kaybolabilir, bir çağrı yeniden denenir).
 - `sync.despawn`: tamsayı bir `object` >= 0 gerekir (32 bite kırpılır); `sync.despawn` kabul ettiyse 200, aksi halde 404 `object_not_found`.
 - başka her şey: 404 `unknown_type`.
@@ -412,7 +422,7 @@ WebSocket mesajları için havuz yolu. İkili, `binary_answer`'a gider. Metin: J
 Yükseltmenin ağ thread'i sürümü: `ticket` sorgu değeri yoksa hiçbir şey (böylece normal yol çalışır); aksi halde `socket_accept` ile aynı. `main.cpp` içinde bilet boşken genel oyuncu kabulü kullanılır, yani bu hız içindir.
 
 ##### `socket_quick(socket_game, message, binary)`
-Girdiler, ack'ler, pong'lar ve hareketler için ağ thread'i hızlı yolu (thread havuzu yok). Dönüş değerleri: hiçbir şey (`nullopt`) "bunun havuza ihtiyacı var" demektir (bir hello, bir call, bir leave, başka herhangi bir tür, karşılanmamış ya da atılmış bir oyuncu, hatalı bir paket); boş bir string "işlendi, yanıt yok" demektir; bir metin "bu yanıtı gönder" demektir. Bir `Note` üretir: ikili türü okur (input, move, ack, pong; hareketler ve pong'lar için `came` damgalar); metin yalnızca message, ack, pong türlerini kabul eder ve bir metin mesajının `data`'sı olmalıdır. Bir message için JSON'un geçerli, `storable` ve `kMaxValueSize` içinde olduğunu kontrol eder (değilse 400 `invalid_message`). Sonra odayı bulur (404 `room_not_found`) ve `inbox_mutex` altında: oyuncu `greeted` içinde değilse reddeder (havuza geri), inbox `2 * kMaxEvents` tane içeriyorsa 429 `room_busy` ile reddeder, aksi halde notu iter. Alınan baytları sayar. Id'li bir metin notu hemen yanıt alır (message için 202, diğerleri için 200). Oda notu sonraki adımında alır.
+Girdiler, ack'ler, pong'lar ve hareketler için ağ thread'i hızlı yolu (thread havuzu yok). Dönüş değerleri: hiçbir şey (`nullopt`) "bunun havuza ihtiyacı var" demektir (bir hello, bir call, bir leave, başka herhangi bir tür, karşılanmamış ya da atılmış bir oyuncu, hatalı bir paket); boş bir string "işlendi, yanıt yok" demektir; bir metin "bu yanıtı gönder" demektir. Bir `Note` üretir: ikili türü okur (input, move, ack, pong; hareketler ve pong'lar için `came` damgalar); metin yalnızca message, ack, pong türlerini kabul eder ve bir metin mesajının `data`'sı olmalıdır. Bir message için JSON'un geçerli, `storable` ve `kMaxValueSize` içinde olduğunu kontrol eder (değilse 400 `invalid_message`). Sonra odayı bulur (404 `room_not_found`) ve `inbox_mutex` altında: oyuncu `greeted` içinde değilse reddeder (havuza geri), bu oyuncunun `kNotesOfPlayer` notu ya da `kInboxOfPlayer` baytı bekliyorsa ya da inbox'ta `kMaxNotes` varsa 429 `room_busy` ile reddeder, aksi halde notu iter ve `inbox_of` içinde sayar. Alınan baytları sayar. Id'li bir metin notu hemen yanıt alır (message için 202, diğerleri için 200). Oda notu sonraki adımında alır.
 
 ##### `socket_refusal(message, binary)`
 Sunucunun bir mesajı kuyruğa koyacak yeri olmadığında, id'li bir çağrıya `busy` (durum 503) ile yanıt verir (ikili: bir `kCall` paketi 503'lü bir `kReply` alır; metin: `id`'si olan herhangi bir nesne). Geri kalan her şey boş string alır.
@@ -427,7 +437,7 @@ TCP/UDP yolu. 0x80 ya da daha büyük bir ilk bayt ikili biçim demektir; aksi h
 `room:<oda>:<oyuncu>` içinden odayı alır (`socket_target`) ve o odanın `game_id`'sini döndürür; bir odanın soketi olmayan id olduğu gibi döner, gitmiş bir oda kendi id'sini verir. Bir odanın bütün oyuncularının çağrıları bununla odanın oyunu olarak sıraya girer. Çağıranlar: HTTP sunucusunun `Sockets::counts_for`'u (`main.cpp`) ve `webtransport/server.cpp`'nin oda oturumları.
 
 ##### `socket_closed(socket_game)`
-Soketin kapanması gerekiyorsa true: oda gitti ya da bitti, ya da oyuncu atıldı. (Hatalı biçimli bir `socket_game` için de true döndürür.) Çağıran: `main.cpp` ve bunu yoklayan (poll) WebTransport sunucusu.
+Soketin kapanması gerekiyorsa true: oda gitti ya da bitti, ya da oyuncu atıldı ve geri dönmedi (`out`, `inbox_mutex` altında: ağ thread'leri bunu her soket için sorar ve bir adımı beklemez). (Hatalı biçimli bir `socket_game` için de true döndürür.) Çağıran: `main.cpp` ve bunu yoklayan (poll) WebTransport sunucusu.
 
 ##### `meter_memory()`
 Her oda için `meter_room` yapar. `main.cpp` içindeki ticker tarafından çağrılır.
@@ -450,8 +460,11 @@ Oturum tablosu pointer'ını saklar. Route'lar eklendiğinde çağrılır (`rout
 | `kQueue` | 4096 | Havuz kuyruk boyutu; bir oyun dörtte birini, bir home'un oyunları yarısını kullanabilir |
 | `kMaxRemoteRooms` | 10000 | Bu sunucunun diğer home'lar için çalıştırdığı odalar, hepsi birlikte |
 | `kMaxRemoteRoomsOfHome` | 5000 | Aynısı, tek bir home için |
-| `kMaxEvents` | 1024 | Bir odada bekleyen olaylar; bunun üstünde mesajlar atılır / `room_busy` ile reddedilir |
-| inbox limit | 2 x `kMaxEvents` | Hızlı yolun inbox'ı; bunun üstünde `room_busy` |
+| `kMaxEvents` / `kMaxMessageBytes` | 1024 / 8 MiB | Bir odada bekleyen mesajlar; bunun üstünde atılır / `room_busy` ile reddedilir |
+| `kLeastMessages` | 16 | Bir oyuncunun en az mesajı, yoksa `kMaxEvents`'ten payı |
+| `kNotesOfPlayer` / `kInboxOfPlayer` | 512 / 512 KiB | Bir oyuncunun hızlı yolun inbox'ındaki notları, girdilerinin baytı; bunun üstünde `room_busy` |
+| `kMaxNotes` | 65536 | Bütün oyuncuların oradaki notları |
+| `kKickedFor` | 3 s | Atılan bir oyuncunun yeniden katılabilmesinden önce |
 | `kEventsInStep` | 256 | Bir tick'ten önce alınan olaylar |
 | `kEventsTime` | 20 ms | Olay çalıştırma, adım başına bu süreden sonra durur |
 | `kMaxStrikes` | 5 | Oda bitmeden önce art arda çökme |
@@ -460,7 +473,7 @@ Oturum tablosu pointer'ını saklar. Route'lar eklendiğinde çağrılır (`rout
 | `kStartBudget` | 100000 us | start ve stop adımlarının bütçesi |
 | `kQuietCheck` | 250 ms | Tick'siz bir odanın en uzun beklemesi |
 | `kTicketLife` | 60 s | Bir soket biletinin ömrü (tek kullanım) |
-| `kMaxWaitingLogs` | 2000 | Liste başına bekleyen log satırları (ve hile satırları) |
+| `kMaxWaitingLogs` / `kMaxWaitingLogsOfGame` | 10000 / 1000 | Liste başına bekleyen log satırları (ve hile satırları), bütün oyunların ve birinin |
 | `kLogsInSecond` | 20 | Oda başına saniyede log satırı |
 | `kOwnThreadRate` | 128 | Bu hızda ya da daha yüksek hızdaki bir oda kendi thread'ini alabilir |
 | `max_own_` | max(2, donanım thread'leri) | En çok kendi thread'i |
@@ -488,12 +501,12 @@ Oturum tablosu pointer'ını saklar. Route'lar eklendiğinde çağrılır (`rout
 
 ## Isıran şeyler
 
-- **Kilitler.** `Room::mutex` durumun çoğunu korur. `inbox_mutex` yalnızca `inbox` ve `greeted`'ı korur. Bir kanala gönderim, oda kilidi bırakıldıktan sonra yapılır (önce topla, sonra gönder); böyle kalmalı. `take_inbox` ve `take_pong`, çağıranın `mutex`'i tutmasını gerektirir (kontrol yok). `greet`, çağıran `mutex`'i tutuyor olabilirken `inbox_mutex` alır: kilitleri her zaman bu sırayla alın (mutex sonra inbox_mutex), asla tersini değil.
+- **Kilitler.** `Room::mutex` durumun çoğunu korur. `inbox_mutex` yalnızca `inbox`, `inbox_of`, `greeted` ve `out`'u korur. Host'un `rooms_mutex_`, `tickets_mutex_` ve `mutex_`'i asla birlikte ya da bir odanın kilidiyle tutulmaz. Bir kanala gönderim, oda kilidi bırakıldıktan sonra yapılır (önce topla, sonra gönder); böyle kalmalı. `take_inbox` ve `take_pong`, çağıranın `mutex`'i tutmasını gerektirir (kontrol yok). `greet`, çağıran `mutex`'i tutuyor olabilirken `inbox_mutex` alır: kilitleri her zaman bu sırayla alın (mutex sonra inbox_mutex), asla tersini değil.
 - **`busy` aynı anda tek iş demektir.** `work`, "yalnızca iş" üyelerine (`machine`, `world`, `history`, `replica`) yalnızca bir thread'in dokunduğunu varsayar. Onlara başka thread'lerden dokunmayın. `quiet` yalnızca zamanlayıcı onu okuduğu için atomiktir.
 - **`Room` içindeki üye sırası.** `world`, `machine`'den önce bildirilmiştir; böylece machine (dünyayı kullanan) önce yok edilir.
 - **Geç kalan tick'ler atılır.** `schedule` ya da `run_own` içinde yetişme yoktur. Yavaş bir oda tick kaybeder; birlikte `budget_ms`'yi aştıklarında oyununun diğer odaları da kaybeder.
 - **Bir adım bir transaction'dır.** Luau'nun veri değişiklikleri yalnızca adımdan sonraki commit'te görünür olur (ve realtime değişiklikleri yalnızca o zaman çıkar).
-- **Atılan oyuncular.** `kicked` üzerindeki yorum "tekrar katılabilirler" der, ama bu dosyada hiçbir şey bir oyuncuyu `kicked` içinden çıkarmaz: `answer` o oyuncu için odanın ömrü boyunca 403 `kicked` döndürür ve `socket_closed` true kalır (yeniden katılımın başka yerde işlenip işlenmediği belirsiz; burada böyle bir kod bulamadım).
+- **Atılan oyuncular.** `join` oyuncuya yeni bir bilet verene kadar, en erken atmadan `kKickedFor` sonra, `answer` 403 `kicked` döndürür. `kicked` (mutex altında) ve `out` (`inbox_mutex` altında) aynı şeyi farklı thread'lere söyler: ikisini de değiştirin.
 - **Kapanış iki adımdır.** `close`, `room_close`, bir çökme ya da `stop_all` yalnızca `closing`'i ayarlar; oda gerçekten sonraki `work`'ünde biter. Bir daha hiç çalışmayan bir oda (örneğin havuz işleri reddettiğinde) asla bitmez.
 - **Biletler tek bir sunucunun belleğinde yaşar.** Uzak bir düğümde join, o düğümden bir bilet verir; bilet başka bir sunucuda işe yaramaz.
 - **Uzak odalar home'a asla doğrudan veri göndermez.** Kullanım, loglar ve bitişler beat'lerle yolculuk eder. Başarısız bir gönderimden sonra `return_beat` çağrılmazsa, kullanım ve bitişler kaybolur.
