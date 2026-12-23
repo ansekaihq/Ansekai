@@ -220,6 +220,24 @@ def test_main_crash(admin, path):
     sock.socket.close()
 
 
+def test_main_restart_keeps_regions(admin, path):
+    # An update restarts the main: its other servers didn't go anywhere, no outage of their region may open while gossip hears them again
+    network = Network(admin, path, "restart.regions@example.com", ["Europe"])
+
+    try:
+        network.open("Europe")
+        since = main_sql("SELECT now()")
+        restart_main()
+
+        # A minute of the status is a second in the tests, a few of them pass
+        time.sleep(4)
+        opened = main_sql(f"SELECT count(*) FROM incidents WHERE cause = 'region_down' AND region = 'Europe' AND started_at > '{since}'")
+        check(opened == "0", f"a restart of the main opens no outage of a region whose server is up, got {opened}")
+        check(network.open("Europe"), "rooms open there at once")
+    finally:
+        network.stop()
+
+
 SILENT_PROXY_PORT = 4129  # One player reaches the main through here and goes silent
 
 

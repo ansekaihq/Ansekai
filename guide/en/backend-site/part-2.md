@@ -475,7 +475,7 @@ GET to the heartbeat URL with 5-second timeout; the answer is ignored. An outsid
 
 #### `check(database, down_for, minute)`
 
-One minute of work. Reads `status_checked_at`; if older than 3 minutes (`kGapToCount * minute`) it calls `count_gap` for this server's region. For each region from `rooms::network::regions`: `up` is `healthy > 0`; adds one `checked` (and one `down` if not up) to today's `status_days`. If up: `down_for[name] = 0` and closes an open `region_down` incident. If down: the first down minute opens a hidden incident (only if none open); at `kDownToOpen` minutes the incident is un-hidden so the status page shows it. Finally `status_checked_at = now()`. `down_for` is a map kept in the loop's memory only (lost at restart; the incident rows stay).
+One minute of work. Reads `status_checked_at`; if older than 3 minutes (`kGapToCount * minute`) it calls `count_gap` for this server's region. First it collects the regions of members that `gossip::health()` doesn't list yet (a main that just started reads its members on a worker): such a region that isn't up is skipped this minute, it is unknown and not down, so a restart of the main opens no outage. For each region from `rooms::network::regions`: `up` is `healthy > 0`; adds one `checked` (and one `down` if not up) to today's `status_days`. If up: `down_for[name] = 0` and closes an open `region_down` incident. If down: the first down minute opens a hidden incident (only if none open); at `kDownToOpen` minutes the incident is un-hidden so the status page shows it. Finally `status_checked_at = now()`. `down_for` is a map kept in the loop's memory only (lost at restart; the incident rows stay).
 
 #### `incident_json(row)` and `kIncidentColumns`
 

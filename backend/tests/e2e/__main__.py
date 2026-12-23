@@ -176,6 +176,7 @@ PLAN = [
     Step(faults, faults.test_database_outage, needs="admin"),
     Step(faults, faults.test_scylla_outage, needs="admin"),
     Step(faults, faults.test_silent_player, needs="admin"),
+    Step(faults, faults.test_main_restart_keeps_regions, needs="admin"),
     Step(faults, faults.test_start_waits_for_database),
     Step(faults, faults.test_file_limit),
     Step(fuzz, fuzz.test_network_fuzz, needs="admin", named=True),

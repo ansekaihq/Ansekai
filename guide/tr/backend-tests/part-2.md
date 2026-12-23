@@ -24,7 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
-  Step faults.test_database_outage, test_scylla_outage, test_silent_player,
+  Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
@@ -262,6 +262,9 @@ Bir oyuncunun main'e ulaştığı port.
 
 #### `test_silent_player(admin, path)`
 `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Oyuncu bir thread içinde `room.ping`'e `pong` ile cevap verir; hang'den sonra oda koltuğu 20 sn içinde boşaltır (oyuncular 2'den 1'e düşer), diğer oyuncu oynamaya devam eder, sessiz olan yeniden katılabilir. Proxy `finally` içinde kapatılır.
+
+#### `test_main_restart_keeps_regions(admin, path)`
+Europe'da bir node, orada bir oda, sonra `restart_main()`. Dört saniye sonra (testlerde dört durum dakikası) yeniden başlatmadan sonra Europe için hiç `region_down` olayı açılmamıştır ve orada hemen oda açılır. Düzeltmeden önce yeni main'in ilk durum kontrolü, gossip üyelerini okumadan çalışıyor ve bir olay açıyordu.
 
 #### `cpu_seconds(pid)`
 `/proc/<pid>/stat` içindeki user+system tick'lerini okur ve `SC_CLK_TCK`'e böler.

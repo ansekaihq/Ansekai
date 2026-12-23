@@ -24,7 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
-  Step faults.test_database_outage, test_scylla_outage, test_silent_player,
+  Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
@@ -262,6 +262,9 @@ The port through which one player reaches main.
 
 #### `test_silent_player(admin, path)`
 A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on, the silent one can join again. The proxy is closed in `finally`.
+
+#### `test_main_restart_keeps_regions(admin, path)`
+A node in Europe, a room there, then `restart_main()`. Four seconds later (four status minutes in the tests) no `region_down` incident of Europe was opened after the restart, and a room opens there at once. Before the fix the first status check of the new main ran before gossip had read its members and opened one.
 
 #### `cpu_seconds(pid)`
 Reads `/proc/<pid>/stat` user+system ticks and divides by `SC_CLK_TCK`.

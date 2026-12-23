@@ -1,6 +1,7 @@
 #include "ansekai/site/site.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/network/gossip.hpp"
 #include "ansekai/rooms/network.hpp"
 
 #include <curl/curl.h>
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string_view>
 
 /**
@@ -110,10 +112,27 @@ namespace
             count_gap(database, settings->region, *last.front()[0], minute);
         }
 
+        // A main that just started reads its members while it starts, a region whose servers gossip hasn't heard of yet isn't down, it is unknown
+        auto health = ansekai::network::gossip::health();
+        std::set<std::string> unheard;
+
+        for (const auto &row : database.query("SELECT name, region FROM network_members WHERE region <> '' AND name <> $1", {settings->node_name}))
+        {
+            if (!health.contains(*row[0]))
+            {
+                unheard.insert(*row[1]);
+            }
+        }
+
         for (const json &region : ansekai::rooms::network::regions(database))
         {
             std::string name = region.value("name", "");
             bool up = region.value("healthy", 0) > 0;
+
+            if (!up && unheard.contains(name))
+            {
+                continue;
+            }
 
             database.query("INSERT INTO status_days (region, day, checked, down) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1, $2) "
                            "ON CONFLICT (region, day) DO UPDATE SET checked = status_days.checked + 1, down = status_days.down + EXCLUDED.down",
