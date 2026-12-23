@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.0
 
 - Status: a restart of the main, like an update with `install.sh --release`, opened an outage of every region of its other servers. Its first check ran before gossip had read its members; a region gossip hasn't heard of yet is unknown now, not down.
 - Login: the step of the authenticator code says where the code comes from, shows how many seconds the code on the phone has left, takes it in six boxes and goes on by itself after the sixth digit. A recovery code has its own switch on the card.

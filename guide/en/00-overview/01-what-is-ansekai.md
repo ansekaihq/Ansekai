@@ -27,7 +27,7 @@ It is two big programs plus helpers:
 1. **The server**, written in C++. It listens for game clients (the games on phones and computers) and does the work. Folder: `Ansekai/backend`.
 2. **The panel and the site**, written with Next.js (a tool for building web sites with React). The panel is the web page where a game maker creates games and changes settings. Folder: `Ansekai/frontend`.
 
-It runs for real at ansekai.dev, and "anyone may run it on their own servers" (README). The version in the code at the time of writing is 1.17.0 (`project(ansekai VERSION 1.17.0 ...)` in `backend/CMakeLists.txt`).
+It runs for real at ansekai.dev, and "anyone may run it on their own servers" (README). The version in the code at the time of writing is 1.18.0 (`project(ansekai VERSION 1.18.0 ...)` in `backend/CMakeLists.txt`).
 
 ## Who are the people around it?
 

@@ -58,7 +58,7 @@ Who uses it: Next reads it at build time (`next build`) and at start. In product
 
 ### `package.json` — name, version, scripts and dependencies
 
-Plain manifest, private package named `frontend`, version `1.17.0` (the main repo version; keep it in step when releasing).
+Plain manifest, private package named `frontend`, version `1.18.0` (the main repo version; keep it in step when releasing).
 
 #### Scripts
 - `dev`: `node server.mjs --dev`. Runs our own server in development mode (not `next dev`), so the header stamping applies.
