@@ -394,6 +394,7 @@ Makes a `UdpLink` and replaces its socket with one bound to a given local source
 | `DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT` | 4117, 4118 | Fault proxies in front of PostgreSQL and ScyllaDB |
 | `SCYLLA_PORT` | 9142 (env `E2E_SCYLLA_PORT`) | Dev ScyllaDB container port |
 | `E2E_NO_SCYLLA` | env | Without ScyllaDB the server keeps logs and usage itself; network tests need it |
+| `SLOWER` | env `E2E_SLOWER`, default 1 | A server built with a sanitizer runs a few times slower, a time it must keep grows by this; `backend-ci.sh` sets 3 for TSan and ASan |
 | `E2E_ONLY` | env | Pick a test by name |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Status counts every second in tests |
 | `ANSEKAI_ADMIN_SECOND_STEP` | false | The test admin signs in without a second step |

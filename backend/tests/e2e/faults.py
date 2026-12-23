@@ -284,8 +284,7 @@ def test_silent_player(admin, path):
         print(f"    the seat of the silent player was free after {time.monotonic() - started:.1f} s")
 
         before = network.counted(room, other)
-        time.sleep(1)
-        check(network.counted(room, other) > before + 20, "the other player played on meanwhile")
+        wait(lambda: network.counted(room, other) > before + 20, "the other player played on meanwhile", seconds=5)
 
         # The player comes back on a line that works and plays on in the same room
         back = network.join(room, silent_who)
@@ -344,7 +343,9 @@ def test_file_limit():
     # A server out of file descriptors, from a flood of connections: it waits instead of spinning and takes connections again once they close
     import socket
 
-    node, url = start_node(1)
+    # UBSan needs a descriptor to check the type of an object, this server goes without its vptr check
+    suppressions = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ubsan-no-descriptors.supp")
+    node, url = start_node(1, UBSAN_OPTIONS=f"{os.environ.get('UBSAN_OPTIONS', '')} suppressions={suppressions}")
     port = int(url.rsplit(":", 1)[1])
 
     try:

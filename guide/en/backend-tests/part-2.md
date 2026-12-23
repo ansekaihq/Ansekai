@@ -261,7 +261,7 @@ SIGKILL main during a room, restart it with `server_environment`; admins hear "s
 The port through which one player reaches main.
 
 #### `test_silent_player(admin, path)`
-A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on, the silent one can join again. The proxy is closed in `finally`.
+A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on (20 more ticks counted within 5 s, a busy machine may count slower), the silent one can join again. The proxy is closed in `finally`.
 
 #### `test_main_restart_keeps_regions(admin, path)`
 A node in Europe, a room there, then `restart_main()`. Four seconds later (four status minutes in the tests) no `region_down` incident of Europe was opened after the restart, and a room opens there at once. Before the fix the first status check of the new main ran before gossip had read its members and opened one.
@@ -276,7 +276,7 @@ Database port of a server that starts before PostgreSQL is back.
 Starts a node whose database proxy is `down`: after 3 s it is still alive (it waits); when `up` it starts. Then with `down` again and `ANSEKAI_DATABASE_WAIT=2`, a fake `NOTIFY_SOCKET` and `WATCHDOG_USEC`, the binary must exit non-zero within 20 s with "startup failed" in stderr (no hang on the watchdog).
 
 #### `test_file_limit()`
-Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes.
+Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes. Its node runs with `ubsan-no-descriptors.supp`: UBSan opens a pipe to check the type of an object, with every descriptor in use it can't and reports a wrong type for every object it checks the first time, so the vptr check is off for this one server.
 
 #### `restart_main(wrap=None, **values)`
 Terminates main, restarts it (optionally inside a wrapper command like `unshare`) with extra env values, updates `server_process`, waits for the port, then waits until `/api/health` answers (workers are ready later than the loop).
@@ -382,6 +382,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 | `WORKERS` | 12 | fuzz threads |
 | `FUZZ_SECONDS` / `FUZZ_OUT` / `FUZZ_SEED` | 300 / temp dir / time | fuzz env settings |
 | `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, unset, temp dir | env settings of the harness |
+| `E2E_SLOWER` | 1 (3 in the sanitizer modes of `backend-ci.sh`) | `SLOWER` of the harness: a time a server must keep grows by it, a sanitizer makes the server a few times slower |
 | Rate rule | max 10 rules per module | `test_limits` checks 11 rules gives 400 |
 | `exclusiveIn` | max 30 days (2592000 s) | longer gives 400 |
 | Text length | 5000 chars is too long (413) | content text limit seen in `test_content` |

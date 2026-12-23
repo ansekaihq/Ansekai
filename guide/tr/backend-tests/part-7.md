@@ -245,6 +245,18 @@ Sayıları ikili veri bloğu için little-endian float32 / uint32 bayt olarak pa
 #### `every_shape()`
 `(bodies, data)` döndürür: yedi gövde, her şekilden bir tane (box, sphere, capsule, cylinder, convex hull, mesh, heightfield) ve hull noktalarını, mesh köşelerini (vertex) ve indekslerini ve 4x4 yükseklik ızgarasını tutan veri bloğu; ofsetler hesaplanır.
 
+#### `watch_trash()`
+`storage_trash` üzerine, oraya vadesi hemen gelmiş olarak giren her nesneyi `e2e_trashed` tablosuna yazan bir trigger koyar. Sunucunun süpürmesi böyle bir nesneyi bir an sonra, belki test çöpe bakmadan önce alır.
+
+#### `unwatch_trash()`
+Trigger'ı, fonksiyonunu ve tabloyu kaldırır.
+
+#### `trashed(prefix)`
+`watch_trash()`'ten beri önekin altındaki kaç farklı nesnenin çöpe girdiği, dize olarak.
+
+#### `swept(prefix)`
+Önekin altında `storage_trash`'te hiçbir nesne kalmayana, yani süpürme onu Kura'dan alana kadar 30 sn'ye kadar bekler. Hiçbiri kalmadıysa True.
+
 #### `test_worlds()`
 World depolamasını ve yüklemeyi kanıtlar:
 - Başta boş liste; sınır `worlds` 20'dir; yalnızca sahibi onları görür. Panelde bir world oluşturmak (`engine == "panel"`, kilitli değil, sürüm 0); adlar benzersizdir (`name_taken`); kötü adlar (boş, baştaki boşluk, eğik çizgi, 65 karakter, `<script>`) `invalid_name` verir; yabancılar 404 alır.
@@ -255,7 +267,7 @@ World depolamasını ve yüklemeyi kanıtlar:
 - Panel kendi world'ünü sonraki sürümler olarak kaydedebilir (`/api/game/worlds/save`, dosya base64 olarak); bozuk dosya sürüm olmaz; bir şekilde eksik alanlar çökme değil `invalid_world` verir; şekil türü olmayan nesneler de öyle; yabancılar 404 alır.
 - Her şekille dışa aktarım: sürüm 1, `locked` true, 7 gövde, 2 üçgen, boyut baytlara eşit; aynı baytlar yeniden gönderilirse 200 `unchanged` verir; panel bir dışa aktarımın üzerine kaydedemez (`world_locked`); değişmiş bir sahne sürüm 2 olur; sürüm listesi en yeniyi önce ve source ile gösterir; her sürümün dosyası bayt bayt aynıdır; bilinmeyen sürüm 404.
 - Yazma kapsamlı bir dağıtım anahtarı bilet alır ve yükleyebilir; salt okunur anahtar bilet alamaz (401) ama world'leri listeleyebilir.
-- Yeniden adlandırma (`name_taken` mümkün), silme (yalnızca sahibi) ve world'ün iki dosyası da süpürme (sweep) için `storage_trash` içinde bekler.
+- Yeniden adlandırma (`name_taken` mümkün), silme (yalnızca sahibi) ve world'ün iki dosyası da vadesi hemen gelmiş olarak `storage_trash`'e girer, süpürme (sweep) onları alır. Sunucunun süpürmesi onları test bakmadan önce alabilir; bu yüzden `watch_trash()` `storage_trash` üzerine, vadesi gelen her nesneyi `e2e_trashed` tablosuna yazan bir trigger koyar. `trashed(prefix)` onları sayar, `swept(prefix)` çöpte hiçbiri kalmayana kadar 30 sn'ye kadar bekler. `unwatch_trash()` trigger'ı kaldırır.
 İç yardımcılar `panel`, `ticket`, `upload`, `worlds`, `refused`, `save`, `file`.
 
 #### `upload_world(cookie, game_id, file, name)`
@@ -271,7 +283,7 @@ Bir zemini (üst yüzü y 0'da) ve `wall_x` konumunda x ekseni boyunca bir duvar
 - Taslak world'ü ve `liveVersion` değerini adlandırır; yayınlamak sürüm 1'i korur. Yeni bir dışa aktarım (duvar 8'de) şablon yeniden yayınlanana kadar odaları kımıldatmaz (yeni odalar hâlâ 4.5 görür, yayınladıktan sonra 7.5).
 - Bir world sayfası onu kullanan şablonları listeler; kullanımdayken silmek şablon adlarıyla `409 world_in_use` verir.
 - Başka bir world'e geçtikten sonra ilki silinebilir; world'ü gitmiş bir şablon sürümüne geri dönmek `world_gone` verir; world'süz bir sürüm çalışır.
-- Temizleme (purge): bir oyunu silmek ve `deleted_at` değerini 61 gün yaşlandırmak, temizleme işinin `purged_at` ayarlamasına, `worlds`, `world_versions` ve `cheat_logs` kayıtlarını kaldırmasına yol açar; dosyalar `storage_trash` içinde bekler. Test 30 sn'ye kadar bekler.
+- Temizleme (purge): bir oyunu silmek ve `deleted_at` değerini 61 gün yaşlandırmak, temizleme işinin `purged_at` ayarlamasına, `worlds`, `world_versions` ve `cheat_logs` kayıtlarını kaldırmasına yol açar; dosyalar `storage_trash`'e girer (`watch_trash()` ile görülür) ve süpürme onları alır. Test her biri için 30 sn'ye kadar bekler.
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — fuzzer'lar nasıl derlenir
 

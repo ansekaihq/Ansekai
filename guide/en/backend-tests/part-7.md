@@ -245,6 +245,18 @@ Pack numbers as little-endian float32 / uint32 bytes for the binary data block.
 #### `every_shape()`
 Returns `(bodies, data)`: seven bodies, one of each shape (box, sphere, capsule, cylinder, convex hull, mesh, heightfield) and the data block holding their hull points, mesh vertices and indices, and a 4x4 height grid, with the offsets computed.
 
+#### `watch_trash()`
+Puts a trigger on `storage_trash` that writes every object put there due now into a table `e2e_trashed`. The sweep of the server takes such an object a moment later, maybe before a test looks at the trash.
+
+#### `unwatch_trash()`
+Drops the trigger, its function and the table.
+
+#### `trashed(prefix)`
+How many different objects under the prefix went to the trash since `watch_trash()`, as a string.
+
+#### `swept(prefix)`
+Waits up to 30 s until no object under the prefix is left in `storage_trash`, so the sweep took it out of Kura. True when none is left.
+
 #### `test_worlds()`
 Proves the world storage and upload:
 - Empty list at start; limit `worlds` is 20; only the owner sees them. Creating a world in the panel (`engine == "panel"`, not locked, version 0); names unique (`name_taken`); bad names (empty, leading space, slash, 65 chars, `<script>`) give `invalid_name`; strangers get 404.
@@ -255,7 +267,7 @@ Proves the world storage and upload:
 - The panel can save its own world as next versions (`/api/game/worlds/save`, file as base64); a broken file is no version; fields missing from a shape give `invalid_world`, not a crash; objects without a shape type likewise; strangers get 404.
 - Export with every shape: version 1, `locked` true, 7 bodies, 2 triangles, size equals bytes; the same bytes again give 200 `unchanged`; the panel cannot save over an export (`world_locked`); a changed scene is version 2; the versions list shows newest first with source; each version's file is byte exact; unknown version 404.
 - A deploy key with write scope gets a ticket and can upload; a read-only key gets no ticket (401) but can list worlds.
-- Rename (`name_taken` possible), delete (owner only), and both files of the world wait in `storage_trash` for the sweep.
+- Rename (`name_taken` possible), delete (owner only), and both files of the world go to `storage_trash` due now and the sweep takes them. The sweep of the server may take them before the test looks, so `watch_trash()` puts a trigger on `storage_trash` that writes every object due now into a table `e2e_trashed`; `trashed(prefix)` counts them and `swept(prefix)` waits up to 30 s until none is left in the trash. `unwatch_trash()` drops the trigger.
 Inner helpers `panel`, `ticket`, `upload`, `worlds`, `refused`, `save`, `file`.
 
 #### `upload_world(cookie, game_id, file, name)`
@@ -271,7 +283,7 @@ Proves templates and worlds together:
 - The draft names the world and `liveVersion`; publishing keeps version 1. A new export (wall at 8) does not move rooms until the template is published again (new rooms still see 4.5, after publishing 7.5).
 - A world page lists the templates that use it; deleting it while in use gives `409 world_in_use` with template names.
 - After switching to another world, the first can be deleted; rolling back to a template version whose world is gone gives `world_gone`; a version without a world works.
-- Purge: deleting a game and aging `deleted_at` 61 days makes the purge job set `purged_at`, remove `worlds`, `world_versions`, and `cheat_logs`, while the files wait in `storage_trash`. The test waits up to 30 s.
+- Purge: deleting a game and aging `deleted_at` 61 days makes the purge job set `purged_at`, remove `worlds`, `world_versions`, and `cheat_logs`, while the files go to `storage_trash` (seen with `watch_trash()`) and the sweep takes them. The test waits up to 30 s for each.
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — how the fuzzers are built
 

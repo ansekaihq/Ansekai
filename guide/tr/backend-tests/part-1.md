@@ -394,6 +394,7 @@ Bir `UdpLink` yapar ve soketini, sunucuya bağlanmadan önce verilen yerel kayna
 | `DATABASE_PROXY_PORT`, `SCYLLA_PROXY_PORT` | 4117, 4118 | PostgreSQL ve ScyllaDB önündeki hata proxy'leri |
 | `SCYLLA_PORT` | 9142 (env `E2E_SCYLLA_PORT`) | Geliştirme ScyllaDB konteyneri portu |
 | `E2E_NO_SCYLLA` | env | ScyllaDB olmadan sunucu logları ve kullanımı kendisi tutar; ağ testleri ona ihtiyaç duyar |
+| `SLOWER` | env `E2E_SLOWER`, varsayılan 1 | Sanitizer ile derlenmiş sunucu birkaç kat yavaş çalışır, tutması gereken süre bununla çarpılır; `backend-ci.sh` TSan ve ASan için 3 verir |
 | `E2E_ONLY` | env | Bir testi adıyla seçer |
 | `ANSEKAI_STATUS_MINUTE` | 1 | Durum testlerde her saniye sayar |
 | `ANSEKAI_ADMIN_SECOND_STEP` | false | Test admini ikinci adımsız girer |

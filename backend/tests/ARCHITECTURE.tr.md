@@ -100,7 +100,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus ve bulgular | `corpus/...` klasörleri ve `findings/` (CI) | corpus CI cache'inde gece gece büyür |
 | Python `__pycache__` | `e2e/__pycache__` | derleme artığı, kaynak değil |
 
-Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
+Çalıştırıcının anahtarları (ortam değişkenleri): `E2E_ONLY` (tek test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (bir sunucunun tutması gereken süre bununla çarpılır, sanitizer'larda 3), `ANSEKAI_E2E_CHROMIUM` (WebTransport için gerçek tarayıcı, `NODE_PATH` içinde playwright-core ister). İsteğe bağlı parçalar kendini atlar: `aioquic` yoksa WebTransport, `SDKs/native/build/ansekai_smoke` yoksa native SDK testleri, ScyllaDB yoksa ScyllaDB testleri.
 
 ## 4. Thread'ler ve kilitler
 
@@ -109,7 +109,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 - **`FaultProxy`**'nin bir accept thread'i ve her bağlantı çifti için bir `pump` thread'i vardır; hepsi `mode` ve `connections`'ı koruyan bir `lock` altındadır. `set("down")` her çiftin iki ucunu da bu kilit altında kapatır.
 - **Alt süreçler**: main sunucu, node'lar (`start_node`), Node.js betikleri, `psql`, `openssl`, `docker exec`. Node'lar `nodes` içinde izlenir, böylece `stop_nodes` `finally` içinde bitirebilir.
 - **Thread'li birim testleri**: `realtime_test::test_hub_threads` (dört thread, her biri 2000 tur, `Hub` üzerinde), `thread_pool_test` (`lanes_take_turns`, `lane_limit`, `std::promise`/`std::future` kapıları kullanır), `limits_test::a_flood_keeps_blocks` (`Limiter` üzerinde büyük bir sel). ThreadSanitizer ve AddressSanitizer'ın izlediği yerler bunlardır.
-- **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü ve libuv'yi yok sayar (`tsan.supp`).
+- **Sanitizer derlemeleri** (`backend-ci.sh`'in `tsan`, `asan` modları) aynı e2e planını koşar. TSan, Cassandra sürücüsünü ve libuv'yi yok sayar (`tsan.supp`). `backend-ci.sh` onlar için `E2E_SLOWER=3` verir.
 
 ## 5. Nasıl bozulur, nasıl toparlanır
 
@@ -161,7 +161,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 **Fuzzer ekleme.** `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)` ile `fuzz/my_fuzz.cpp` yazın, `check.hpp`'yi include edin ve `FUZZ_CHECK` kullanın; `fuzz/CMakeLists.txt` içine `ansekai_add_fuzzer(my_fuzz)` ekleyin; adını `backend-ci.sh`'teki (fuzz modu) `cmake --build ... --target` listesine ekleyin. Girdi anahtar kelimeler içeriyorsa `fuzz/seeds/` altına tohumlar ve bir `.dict` ekleyin.
 
-**Bastırma ekleme.** Sadece üçüncü taraf kod için ve nedenini söyleyen bir yorumla: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` vb.).
+**Bastırma ekleme.** Sadece üçüncü taraf kod için ve nedenini söyleyen bir yorumla: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` vb.). Tek istisna `ubsan-no-descriptors.supp`, yalnızca `test_file_limit`'in sunucusu için: her descriptor kullanımdayken UBSan bir tipi kontrol edemez ve her birini yanlış bildirir.
 
 **Port ya da sabit değiştirme.** Portlar `harness.py` içindedir; çalıştırıcı ve `start_node` oradan okur. Tek yerde değiştirin ve diğer takımlarda düz yazılmış sayıları arayın (bazı testler 4100 ile 4223 aralığındaki portları adıyla anar, örneğin `latency.py` node portlarında `tc netem` kullanır).
 
@@ -254,9 +254,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_database_outage`: PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503 `database_unavailable` alır; `/api/health`, `failing` içinde `database` listeleyerek 503 verir; adminler Discord'da "Problem: PostgreSQL doesn't answer" mesajını duyar; sunucu yaşar.
 - `test_scylla_outage`: ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
 - `test_main_crash`: Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla ...
-- `test_silent_player`: `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi).
+- `test_silent_player`: `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Diğer oyuncu oynamaya devam eder (5 sn içinde 20 tick daha).
 - `test_start_waits_for_database`: Veritabanı proxy'si `down` olan bir node başlatır: 3 sn sonra hâlâ yaşıyordur (bekler); `up` olunca başlar.
-- `test_file_limit`: Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar.
+- `test_file_limit`: Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar. Node'u UBSan'ın vptr kontrolü olmadan çalışır (`ubsan-no-descriptors.supp`), o kontrolün pipe'ı için bir descriptor gerekir.
 - `test_disk_full`: Kullanıcı isim alanları (user namespaces) gerekir: `unshare -Urm ... mount tmpfs` başarısız olursa atlanır.
 
 [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2efaultspy--sunucu-çalışırken-veritabanları-disk-descriptorlar-ve-süreçler-arızalanır)

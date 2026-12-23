@@ -8,7 +8,7 @@
 2. **Uçtan uca testler, "e2e"** (Python, `e2e/` içinde). Çalıştırıcı `e2e/__main__.py` gerçek `ansekai` programını gerçek bir PostgreSQL veritabanıyla (ağ kullanımı için bir ScyllaDB konteyneriyle) başlatır, sahte dış servisleri (sahte Google, sahte Paddle, sahte mail sunucusu, sahte Discord/Telegram, sahte GitHub/mağaza/AWS) açar, sonra sunucuyla gerçek bir istemci gibi HTTP, WebSocket, TCP, UDP ve QUIC üzerinden konuşur. Küçük Node betikleri (`*.mjs`) Web SDK'yı oynar. Bir kontrol başarısız olursa çalışma `FAILED in <test>: <ad>` yazar ve 1 koduyla çıkar.
 3. **Fuzzer'lar** (libFuzzer ile C++, `fuzz/` içinde). Fuzzer, bir ayrıştırıcıya ya da Luau sandbox'ına rastgele bayt verir; çökme, sızıntı ya da kural ihlali olmadığını kontrol eder. Sadece clang ve `ANSEKAI_FUZZ=ON` ile derlenir.
 
-Bir de üç küçük bastırma dosyası var (`lsan.supp`, `tsan.supp`, `ubsan.supp`). Sanitizer'lara hangi bilinen üçüncü taraf bulgularını yok sayacaklarını söyler.
+Bir de küçük bastırma dosyaları var (`lsan.supp`, `tsan.supp`, `ubsan.supp`). Sanitizer'lara hangi bilinen üçüncü taraf bulgularını yok sayacaklarını söyler. `ubsan-no-descriptors.supp` ise yalnızca descriptor'ları bilerek tüketen `test_file_limit` sunucusu içindir.
 
 Bu modülde geçen kelimeler (etrafta aramayasın diye kısaca):
 
@@ -109,7 +109,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `rooms_test.cpp` | wire formatı, oda durumu replica'sı, vuruş kontrolü geçmişi | [part 8](part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi) |
 | `thread_pool_test.cpp` | şeritli adil thread pool | [part 8](part-8.md#ansekaibackendteststhread_pool_testcpp--şeritli-adil-thread-pool) |
 | `tokens_test.cpp` | oyuncu token'ları (JWT ve PASETO) | [part 8](part-8.md#ansekaibackendteststokens_testcpp--oyuncu-tokenları-jwt-ve-paseto) |
-| `lsan.supp`, `tsan.supp`, `ubsan.supp` | Sanitizer bastırma listeleri (sızıntı, thread, tanımsız davranış); `backend-ci.sh` okur | (part dosyası yok: çok küçükler, dosyalara bakın; [ARCHITECTURE.tr](../../../backend/tests/ARCHITECTURE.tr.md) içinde özetlenmiştir) |
+| `lsan.supp`, `tsan.supp`, `ubsan.supp`, `ubsan-no-descriptors.supp` | Sanitizer bastırma listeleri (sızıntı, thread, tanımsız davranış); `backend-ci.sh` okur, sonuncusunu yalnızca `test_file_limit` | (part dosyası yok: çok küçükler, dosyalara bakın; [ARCHITECTURE.tr](../../../backend/tests/ARCHITECTURE.tr.md) içinde özetlenmiştir) |
 
 Her test fonksiyonunun ne kanıtladığını gösteren tek satırlık liste için [ARCHITECTURE.tr.md](../../../backend/tests/ARCHITECTURE.tr.md#test-kataloğu) sonuna bakın.
 

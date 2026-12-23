@@ -81,6 +81,9 @@ SCYLLA_KEYSPACE = "ansekai_test"
 WITH_SCYLLA = not os.environ.get("E2E_NO_SCYLLA")  # Without it a server keeps logs and usage for itself, the network tests need it
 
 
+SLOWER = float(os.environ.get("E2E_SLOWER", "1"))  # A server built with a sanitizer runs a few times slower, a time it must keep grows by this
+
+
 BASE = f"http://127.0.0.1:{PORT}"
 
 

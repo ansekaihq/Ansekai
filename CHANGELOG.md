@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one.
+
 ## 1.18.0
 
 - Status: a restart of the main, like an update with `install.sh --release`, opened an outage of every region of its other servers. Its first check ran before gossip had read its members; a region gossip hasn't heard of yet is unknown now, not down.

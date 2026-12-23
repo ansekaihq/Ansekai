@@ -1,0 +1,6 @@
+# Only for a server with every descriptor in use (test_file_limit). UBSan opens a pipe to read an object before it says its
+# type is wrong, without a descriptor it can't and calls the type of every object it meets the first time wrong
+vptr:*
+
+# The same as ubsan.supp
+float-cast-overflow:*/luau-src/Ast/src/Parser.cpp

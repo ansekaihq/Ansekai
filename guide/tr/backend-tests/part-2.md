@@ -261,7 +261,7 @@ Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden
 Bir oyuncunun main'e ulaştığı port.
 
 #### `test_silent_player(admin, path)`
-`hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Oyuncu bir thread içinde `room.ping`'e `pong` ile cevap verir; hang'den sonra oda koltuğu 20 sn içinde boşaltır (oyuncular 2'den 1'e düşer), diğer oyuncu oynamaya devam eder, sessiz olan yeniden katılabilir. Proxy `finally` içinde kapatılır.
+`hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Oyuncu bir thread içinde `room.ping`'e `pong` ile cevap verir; hang'den sonra oda koltuğu 20 sn içinde boşaltır (oyuncular 2'den 1'e düşer), diğer oyuncu oynamaya devam eder (5 sn içinde 20 tick daha sayılır, meşgul bir makine daha yavaş sayabilir), sessiz olan yeniden katılabilir. Proxy `finally` içinde kapatılır.
 
 #### `test_main_restart_keeps_regions(admin, path)`
 Europe'da bir node, orada bir oda, sonra `restart_main()`. Dört saniye sonra (testlerde dört durum dakikası) yeniden başlatmadan sonra Europe için hiç `region_down` olayı açılmamıştır ve orada hemen oda açılır. Düzeltmeden önce yeni main'in ilk durum kontrolü, gossip üyelerini okumadan çalışıyor ve bir olay açıyordu.
@@ -276,7 +276,7 @@ PostgreSQL geri gelmeden önce başlayan bir sunucunun veritabanı portu.
 Veritabanı proxy'si `down` olan bir node başlatır: 3 sn sonra hâlâ yaşıyordur (bekler); `up` olunca başlar. Sonra yine `down` ile ve `ANSEKAI_DATABASE_WAIT=2`, sahte bir `NOTIFY_SOCKET` ve `WATCHDOG_USEC` ile, ikili dosya 20 sn içinde sıfırdan farklı kodla ve stderr'de "startup failed" ile çıkmalıdır (watchdog'da takılma yok).
 
 #### `test_file_limit()`
-Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar.
+Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar. Node'u `ubsan-no-descriptors.supp` ile çalışır: UBSan bir nesnenin tipini kontrol etmek için bir pipe açar; her descriptor kullanımdayken açamaz ve ilk kez kontrol ettiği her nesne için yanlış tip bildirir. Bu yüzden vptr kontrolü yalnızca bu sunucuda kapalıdır.
 
 #### `restart_main(wrap=None, **values)`
 Main'i sonlandırır, ek env değerleriyle yeniden başlatır (isteğe bağlı olarak `unshare` gibi bir sarmalayıcı komutun içinde), `server_process`'i günceller, portu bekler, sonra `/api/health` cevap verene kadar bekler (worker'lar döngüden daha geç hazır olur).
@@ -382,6 +382,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 | `WORKERS` | 12 | fuzz thread'leri |
 | `FUZZ_SECONDS` / `FUZZ_OUT` / `FUZZ_SEED` | 300 / geçici klasör / zaman | fuzz env ayarları |
 | `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_NO_SCYLLA`, `E2E_STACKS` | 9142, ansekai-scylla-dev, ayarsız, geçici klasör | harness'ın env ayarları |
+| `E2E_SLOWER` | 1 (`backend-ci.sh`'in sanitizer modlarında 3) | harness'ın `SLOWER`'ı: bir sunucunun tutması gereken süre bununla çarpılır, sanitizer sunucuyu birkaç kat yavaşlatır |
 | Rate kuralı | modül başına en fazla 10 kural | `test_limits` 11 kuralın 400 verdiğini kontrol eder |
 | `exclusiveIn` | en fazla 30 gün (2592000 sn) | daha uzunu 400 verir |
 | Metin uzunluğu | 5000 karakter çok uzundur (413) | `test_content` içinde görülen content metin limiti |

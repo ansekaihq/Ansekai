@@ -203,6 +203,8 @@ export TSAN_OPTIONS="suppressions=$BACKEND/tests/tsan.supp log_path=$WORK/findin
 export ASAN_OPTIONS="detect_leaks=1 halt_on_error=0"
 export LSAN_OPTIONS="suppressions=$BACKEND/tests/lsan.supp"
 export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1 halt_on_error=0"
+# The sanitizers slow the server down, a test that must stop in time gives it this many times longer
+[[ "$mode" == "e2e" ]] || export E2E_SLOWER=3
 
 cd "$BACKEND"
 "$KEEP/venv/bin/python" tests/e2e "$build/ansekai" 2>&1 | tee "$WORK/e2e.log"

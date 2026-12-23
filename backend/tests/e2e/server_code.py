@@ -926,7 +926,7 @@ end, { public = true })
     status, body, _ = pile(100)
     check(status == 200 and 0 < body["result"] <= 200, f"a hundred circles on one spot touch in two hundred pairs at most, got {status} {body}")
     status, body, spent = pile(4000)
-    check(spent < 1 and (status == 200 or body["error"] in ("plugin_timeout", "plugin_out_of_memory")), f"four thousand stop at once, took {spent} seconds, got {status} {body}")
+    check(spent < SLOWER and (status == 200 or body["error"] in ("plugin_timeout", "plugin_out_of_memory")), f"four thousand stop at once, took {spent} seconds, got {status} {body}")
 
     # A loop keeps its world between ticks, and its memory counts
     loop = install("loops", "falling", """

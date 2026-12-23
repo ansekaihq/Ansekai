@@ -100,7 +100,7 @@ libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
 | Fuzz corpus and findings | `corpus/...` folders and `findings/` (CI) | corpus grows night by night in CI cache |
 | Python `__pycache__` | `e2e/__pycache__` | build artefact, not source |
 
-Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
+Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E2E_SCYLLA_PORT`, `E2E_SCYLLA_CONTAINER`, `E2E_STACKS`, `E2E_SLOWER` (a time a server must keep grows by it, 3 under the sanitizers), `ANSEKAI_E2E_CHROMIUM` (a real browser for WebTransport, needs playwright-core in `NODE_PATH`). Optional pieces skip themselves: WebTransport without `aioquic`, native SDK tests without `SDKs/native/build/ansekai_smoke`, the ScyllaDB tests without ScyllaDB.
 
 ## 4. Threads and locks
 
@@ -109,7 +109,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_NO_SCYLLA`, `E
 - **`FaultProxy`** has one accept thread and one `pump` thread per connection pair, all under a `lock` that guards `mode` and `connections`. `set("down")` closes both sides of every pair under that lock.
 - **Child processes**: the main server, nodes (`start_node`), Node.js scripts, `psql`, `openssl`, `docker exec`. Nodes are tracked in `nodes` so `stop_nodes` can end them in `finally`.
 - **Unit tests with threads**: `realtime_test::test_hub_threads` (four threads, 2000 rounds each, on the `Hub`), `thread_pool_test` (`lanes_take_turns`, `lane_limit` use `std::promise`/`std::future` gates), `limits_test::a_flood_keeps_blocks` (a large flood on the `Limiter`). These are what ThreadSanitizer and AddressSanitizer watch.
-- **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver and libuv (`tsan.supp`).
+- **Sanitizer builds** (`tsan`, `asan` modes of `backend-ci.sh`) run the same e2e plan. TSan ignores the Cassandra driver and libuv (`tsan.supp`). `backend-ci.sh` sets `E2E_SLOWER=3` for them.
 
 ## 5. How it fails and recovers
 
@@ -161,7 +161,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 **Add a fuzzer.** Create `fuzz/my_fuzz.cpp` with `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`, include `check.hpp` and use `FUZZ_CHECK`; add `ansekai_add_fuzzer(my_fuzz)` in `fuzz/CMakeLists.txt`; add its name to the `cmake --build ... --target` list in `backend-ci.sh` (fuzz mode). Add seeds under `fuzz/seeds/` and a `.dict` if the input has keywords.
 
-**Add a suppression.** Only for third-party code, with a comment saying why: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` etc.).
+**Add a suppression.** Only for third-party code, with a comment saying why: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` etc.). The one exception is `ubsan-no-descriptors.supp`, only for the server of `test_file_limit`: with every descriptor in use UBSan can't check a type and reports every one as wrong.
 
 **Change a port or a constant.** Ports live in `harness.py`; the runner and `start_node` read them. Change them in one place and grep the other suites for literal numbers (some tests name ports in the 4100 to 4223 range, for example `latency.py` uses `tc netem` on the ports of nodes).
 
@@ -254,9 +254,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_database_outage`: PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavailable` in under 2 s; `/api/health` gives 503 listing `database` in `failing`; admins hear "Problem: PostgreSQL doesn't answer" on Discord; the server lives.
 - `test_scylla_outage`: Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
 - `test_main_crash`: SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new ...
-- `test_silent_player`: A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on, the silent one can join again.
+- `test_silent_player`: A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on (20 more ticks within 5 s), the silent one can join again.
 - `test_start_waits_for_database`: Starts a node whose database proxy is `down`: after 3 s it is still alive (it waits); when `up` it starts.
-- `test_file_limit`: Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes.
+- `test_file_limit`: Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes. Its node runs without the vptr check of UBSan (`ubsan-no-descriptors.supp`), which needs a descriptor for its pipe.
 - `test_disk_full`: Needs user namespaces: skipped when `unshare -Urm ... mount tmpfs` fails. Restarts main on a 4 MB tmpfs for storage and cache, uploads 512 KiB then 64 KiB files until refused.
 
 [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2efaultspy--the-databases-disk-descriptors-and-processes-fail-while-the-server-runs)

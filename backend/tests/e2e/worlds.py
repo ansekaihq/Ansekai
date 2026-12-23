@@ -77,6 +77,32 @@ def every_shape():
     return bodies, data
 
 
+def watch_trash():
+    """Writes down every object that is put in the trash due now: the sweep of the server may take it a moment later, before a test looks."""
+    sql(DATABASE, "CREATE TABLE IF NOT EXISTS e2e_trashed (object text); "
+                  "CREATE OR REPLACE FUNCTION e2e_trashed() RETURNS trigger AS $$ BEGIN IF NEW.due_at <= now() THEN INSERT INTO e2e_trashed VALUES (NEW.object); END IF; RETURN NULL; END; $$ LANGUAGE plpgsql; "
+                  "CREATE OR REPLACE TRIGGER e2e_trashed AFTER INSERT OR UPDATE ON storage_trash FOR EACH ROW EXECUTE FUNCTION e2e_trashed()")
+
+
+def unwatch_trash():
+    sql(DATABASE, "DROP TRIGGER IF EXISTS e2e_trashed ON storage_trash; DROP FUNCTION IF EXISTS e2e_trashed(); DROP TABLE IF EXISTS e2e_trashed")
+
+
+def trashed(prefix):
+    """How many objects under the prefix went to the trash since watch_trash()."""
+    return sql(DATABASE, f"SELECT count(DISTINCT object) FROM e2e_trashed WHERE object LIKE '{prefix}%'")
+
+
+def swept(prefix):
+    """Waits until the sweep took every object under the prefix out of the trash, and out of Kura with it."""
+    ending = time.time() + 30
+
+    while time.time() < ending and sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE '{prefix}%'") != "0":
+        time.sleep(0.3)
+
+    return sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE '{prefix}%'") == "0"
+
+
 def test_worlds():
     owner = new_account("worlds.owner@example.com")
     stranger = new_account("worlds.stranger@example.com")
@@ -256,9 +282,12 @@ def test_worlds():
     check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Sketch"})[1].get("error") == "name_taken", "a rename to a taken name")
     check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Arena 2"})[0] == 200, "a new name")
     check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]}, cookie=stranger)[0] == 404, "nobody else deletes it")
+    watch_trash()
     check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]})[0] == 200, "the owner does")
-    gone = sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/{game_id}/%' AND due_at <= now()")
-    check(gone == "2", f"both of its files wait for the sweep, got {gone}")
+    gone = trashed(f"worlds/{game_id}/")
+    check(gone == "2", f"both of its files go to the trash, got {gone}")
+    check(swept(f"worlds/{game_id}/"), "and the sweep takes them from Kura")
+    unwatch_trash()
     check([item["name"] for item in worlds()["worlds"]] == ["From CI", "Sketch"], "the others stay")
 
 
@@ -369,6 +398,7 @@ end)
     check(panel("templates/rollback", {"templateId": template, "version": 1})[0] == 200 and played("duel") == {"world": False}, "one without a world does")
 
     # A deleted game takes its worlds, their files and its cheat reports along when it is purged, like its players and saves
+    watch_trash()
     sql(DATABASE, f"INSERT INTO cheat_logs (game_id, template_name, message) VALUES ('{game_id}', 'duel', '{{\"player\":\"someone\"}}')")
     name = json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["name"]
     check(call("POST", "/api/game/delete", {"gameId": game_id, "name": name}, cookie=owner)[0] == 200, "the game of the worlds is deleted")
@@ -381,5 +411,7 @@ end)
     check(sql(DATABASE, f"SELECT purged_at IS NOT NULL FROM games WHERE id = '{game_id}'") == "t", "it is purged after 60 days")
     check(sql(DATABASE, f"SELECT count(*) FROM worlds WHERE game_id = '{game_id}'") == "0" and sql(DATABASE, f"SELECT count(*) FROM world_versions WHERE game_id = '{game_id}'") == "0",
           "its worlds are gone")
-    check(sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object LIKE 'worlds/{game_id}/%'") != "0", "their files wait for the sweep")
+    check(trashed(f"worlds/{game_id}/") != "0", "their files go to the trash")
+    check(swept(f"worlds/{game_id}/"), "and the sweep takes them from Kura")
+    unwatch_trash()
     check(sql(DATABASE, f"SELECT count(*) FROM cheat_logs WHERE game_id = '{game_id}'") == "0", "and its cheat reports are gone")

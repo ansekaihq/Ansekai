@@ -8,7 +8,7 @@
 2. **End-to-end tests, "e2e"** (Python, in `e2e/`). The runner `e2e/__main__.py` starts the real `ansekai` binary against a real PostgreSQL database (and a ScyllaDB container for network usage), starts fake outside services (fake Google, fake Paddle, fake mail server, fake Discord/Telegram, fake GitHub/stores/AWS), and then talks to the server over HTTP, WebSocket, TCP, UDP and QUIC like a real client. Small Node scripts (`*.mjs`) play the Web SDK. If one check fails, the run prints `FAILED in <test>: <name>` and exits with code 1.
 3. **Fuzzers** (C++ with libFuzzer, in `fuzz/`). A fuzzer feeds random bytes to a parser or to the Luau sandbox and checks that nothing crashes, leaks or breaks a rule. They build only with clang and `ANSEKAI_FUZZ=ON`.
 
-Plus three small suppression files (`lsan.supp`, `tsan.supp`, `ubsan.supp`) that tell the sanitizers which known third-party findings to ignore.
+Plus small suppression files (`lsan.supp`, `tsan.supp`, `ubsan.supp`) that tell the sanitizers which known third-party findings to ignore, and `ubsan-no-descriptors.supp` for the one server of `test_file_limit` that runs out of descriptors on purpose.
 
 Words used in this module (short, so you do not have to look around):
 
@@ -109,7 +109,7 @@ Each row links to the part file that explains every function of that file. The p
 | `rooms_test.cpp` | wire format, room state replica, hit-check history | [part 8](part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history) |
 | `thread_pool_test.cpp` | fair thread pool with lanes | [part 8](part-8.md#ansekaibackendteststhread_pool_testcpp--fair-thread-pool-with-lanes) |
 | `tokens_test.cpp` | player tokens (JWT and PASETO) | [part 8](part-8.md#ansekaibackendteststokens_testcpp--player-tokens-jwt-and-paseto) |
-| `lsan.supp`, `tsan.supp`, `ubsan.supp` | Sanitizer suppression lists (leak, thread, undefined behaviour), read by `backend-ci.sh` | (no part file: tiny, see the files; they are summarised in [ARCHITECTURE](../../../backend/tests/ARCHITECTURE.md)) |
+| `lsan.supp`, `tsan.supp`, `ubsan.supp`, `ubsan-no-descriptors.supp` | Sanitizer suppression lists (leak, thread, undefined behaviour), read by `backend-ci.sh`; the last one only by `test_file_limit` | (no part file: tiny, see the files; they are summarised in [ARCHITECTURE](../../../backend/tests/ARCHITECTURE.md)) |
 
 For a list of every test function with one line about what it proves, see the end of [ARCHITECTURE.md](../../../backend/tests/ARCHITECTURE.md#test-catalog).
 
