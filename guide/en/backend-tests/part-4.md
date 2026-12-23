@@ -65,7 +65,7 @@ This file has 15 test functions and 5 small helpers. It imports a lot (crypto, s
 The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`). It is called once from `__main__.py`. It has inner helpers `network`, `join`, `setup`, `late_pending`, `rejoin`, `statuses`, `wait_until`, `ask_key`, `remote_down`, `region_outage`, `n9_status`. Each claim, in order:
 
 - The setup made a network key of shape `ansekai-net:<12 hex>:<48 hex>`; the main is the first member (role main, status alive); the network page is admin-only (wrong admin path gives 404).
-- Joining (`POST /api/network/join`): a wrong key gives 403, a non-key gives 403, a bad name gives 400, the main's own name gives 409. A node that supports only formats 5 to 6 gets 426 `protocol_unsupported`. An `X-Ansekai-Protocol: 9` header gets 426. The network page shows software "1.16.1", format 2 and protocol `[2, 2]` for the main (note: the version number is written in the test, so a version bump breaks it).
+- Joining (`POST /api/network/join`): a wrong key gives 403, a non-key gives 403, a bad name gives 400, the main's own name gives 409. A node that supports only formats 5 to 6 gets 426 `protocol_unsupported`. An `X-Ansekai-Protocol: 9` header gets 426. The network page shows software "1.17.0", format 2 and protocol `[2, 2]` for the main (note: the version number is written in the test, so a version bump breaks it).
 - A node started with `ANSEKAI_INSECURE_NETWORK=false` refuses a seed over plain HTTP (`insecure_seed`) and a name that is an IP (`insecure_name`).
 - A normal node: `/api/setup` from an outside client address gives 404 (setup is local only); bad key text gives `invalid_key`; an unreachable seed gives `seed_unreachable`; `<b>` as region gives `invalid_region`; a wrong key gives `wrong_key`; a good setup gives 201 with the member list; a second setup gives 404.
 - A node has no site: `/api/site` says `role: node`; `/api/games` and `/api/auth/login` give 404; the player login route exists (401 for a bad key).
@@ -160,7 +160,7 @@ Proves deleting a game. Helpers `create` (makes a game and turns email/password 
 
 #### `test_holds(admin, path, node, node_url)`
 
-Proves admin holds (suspend, ban) on accounts. Returns the node (it may restart). Claims: the admin list `/api/admin/users` counts accounts/games/held; search works; non-admins get 404; the admin cannot hold itself (`cannot_hold_admin`). A connected game client socket is cut within seconds when its owner is suspended (`closed_soon`); player login gives `game_stopped`; the panel still opens but a change gives 403 `account_suspended`; `/api/auth/me` shows the hold. Lifting restarts games. A ban signs the account out, sign in gives 403 `account_banned`. A hold whose `status_until` passed counts as none on both databases. While the home is down, cancelling the plan and suspending are remembered by the main and delivered after restart (the node plan becomes `solo`). `/api/admin/observe` shows software "1.16.1", Scylla connected with `lastShared`, every member with call counts, and purged games and accounts.
+Proves admin holds (suspend, ban) on accounts. Returns the node (it may restart). Claims: the admin list `/api/admin/users` counts accounts/games/held; search works; non-admins get 404; the admin cannot hold itself (`cannot_hold_admin`). A connected game client socket is cut within seconds when its owner is suspended (`closed_soon`); player login gives `game_stopped`; the panel still opens but a change gives 403 `account_suspended`; `/api/auth/me` shows the hold. Lifting restarts games. A ban signs the account out, sign in gives 403 `account_banned`. A hold whose `status_until` passed counts as none on both databases. While the home is down, cancelling the plan and suspending are remembered by the main and delivered after restart (the node plan becomes `solo`). `/api/admin/observe` shows software "1.17.0", Scylla connected with `lastShared`, every member with call counts, and purged games and accounts.
 
 #### `test_releases(admin, path)`
 
@@ -189,7 +189,7 @@ Proves the automatic rollout of a signed release across nodes. Helpers `rollout`
 
 ## Things that bite
 
-- The test checks the literal version "1.16.1" (`test_network`, `test_holds`). A version bump fails these until the test is changed.
+- The test checks the literal version "1.17.0" (`test_network`, `test_holds`). A version bump fails these until the test is changed.
 - Order matters: `test_network` calls the other tests itself and passes the node back and forth; `test_holds` and `test_updates` return a node that may be a new process. Always use the returned node.
 - A comment in `__main__.py` says the metrics step must run before the network tests, because they leave members that new games could go to.
 - Many waits depend on gossip speed; a slow machine needs larger time limits.
@@ -203,7 +203,7 @@ Proves the automatic rollout of a signed release across nodes. Helpers `rollout`
 - To add a test of a new member route: write a function in `network.py`, build the call with `member_call(base, path, body, member, signer)`, and use `member_private(NODE_DATABASES[0])` as the signer. Call it from `test_network` at the right point (where members are alive).
 - To add a gossip attack: use `gossip_packet(message, packet_format, signer)` and send it with a UDP socket to `("127.0.0.1", GOSSIP_PORT)` inside `test_gossip_attacks`.
 - To add a new step to the run: add `Step(network, network.test_x, needs="admin")` in `__main__.py` after `test_rollouts`.
-- To update the version check after a release: change the "1.16.1" strings in `test_network` and `test_holds`.
+- To update the version check after a release: change the "1.17.0" strings in `test_network` and `test_holds`.
 
 ### `Ansekai/backend/tests/e2e/oauth.py` — OAuth 2.1 and the MCP server
 

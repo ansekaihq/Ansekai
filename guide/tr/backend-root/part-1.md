@@ -53,12 +53,12 @@ Durma: sinyal iş parçacığı uyanır, odaları durdurur, ticker'ı durdurur, 
 
 ### `backend/CMakeLists.txt` — derleme tarifi
 
-`ansekai` adında, sürümü 1.16.1 olan, yalnızca C++ dilinde tek bir CMake projesi. İçinde fonksiyon yoktur; adımlardan oluşan bir listedir. Her adım aşağıda kaynak sırasıyla anlatılmıştır.
+`ansekai` adında, sürümü 1.17.0 olan, yalnızca C++ dilinde tek bir CMake projesi. İçinde fonksiyon yoktur; adımlardan oluşan bir listedir. Her adım aşağıda kaynak sırasıyla anlatılmıştır.
 
 #### `cmake_minimum_required(VERSION 3.25)`
 İlk satır. 3.25'ten eski CMake projeyi yapılandırmayı reddeder.
 
-#### `project(ansekai VERSION 1.16.1 LANGUAGES CXX)`
+#### `project(ansekai VERSION 1.17.0 LANGUAGES CXX)`
 Projeyi adlandırır ve `PROJECT_VERSION` değerini belirler. Bu numara daha sonra koda `ANSEKAI_VERSION` makrosu olarak geçirilir. `network/protocol.cpp` içinde (üyelerin birbirine söylediği yazılım metni, bazen sonuna " · release N" eklenir) ve `mcp/mcp.cpp` içinde (MCP istemcilerine gönderilen `serverInfo` sürümü) kullanılır. Yeni bir sürüm çıkarmak için bu tek satırı değiştirirsiniz.
 
 #### `CMAKE_EXPORT_COMPILE_COMMANDS ON`
@@ -235,7 +235,7 @@ Adım adım:
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.16.1 | Derlemeye gömülen sürüm metni |
+| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.17.0 | Derlemeye gömülen sürüm metni |
 | `ANSEKAI_SOURCE_DIR` | backend klasörünün yolu | `.env`, `migrations`, `cql`, `mail`, varsayılan `storage`/`cache` nerede durur |
 | `TSUNAGI_DIR` | `../../Tsunagi` | Tsunagi kaynak yolu, değiştirilebilir |
 | `KURA_DIR` | `../../Kura` | Kura kaynak yolu, değiştirilebilir |

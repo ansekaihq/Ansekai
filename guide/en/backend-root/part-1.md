@@ -53,12 +53,12 @@ Stop: the signal thread wakes, stops rooms, stops the ticker, writes waiting num
 
 ### `backend/CMakeLists.txt` — the build recipe
 
-One CMake project called `ansekai`, version 1.16.1, language C++ only. It has no functions; it is a list of steps. Each step is described below in source order.
+One CMake project called `ansekai`, version 1.17.0, language C++ only. It has no functions; it is a list of steps. Each step is described below in source order.
 
 #### `cmake_minimum_required(VERSION 3.25)`
 The first line. CMake older than 3.25 refuses to configure the project.
 
-#### `project(ansekai VERSION 1.16.1 LANGUAGES CXX)`
+#### `project(ansekai VERSION 1.17.0 LANGUAGES CXX)`
 Names the project and sets `PROJECT_VERSION`. This number is later passed to the code as the macro `ANSEKAI_VERSION`. It is used in `network/protocol.cpp` (the software text members tell each other, sometimes followed by " · release N") and in `mcp/mcp.cpp` (the `serverInfo` version sent to MCP clients). To release a new version you change this one line.
 
 #### `CMAKE_EXPORT_COMPILE_COMMANDS ON`
@@ -235,7 +235,7 @@ Step by step:
 
 | Name | Value | Meaning |
 |---|---|---|
-| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.16.1 | Version string baked into the build |
+| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.17.0 | Version string baked into the build |
 | `ANSEKAI_SOURCE_DIR` | backend folder path | Where `.env`, `migrations`, `cql`, `mail`, default `storage`/`cache` live |
 | `TSUNAGI_DIR` | `../../Tsunagi` | Tsunagi source path, overridable |
 | `KURA_DIR` | `../../Kura` | Kura source path, overridable |

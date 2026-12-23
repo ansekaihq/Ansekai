@@ -27,7 +27,7 @@ README'den: "Bir oyun backend'i ve onu işletmek için bir web paneli."
 1. **Sunucu**, C++ ile yazılmış. Oyun istemcilerini (telefonlardaki ve bilgisayarlardaki oyunlar) dinler ve işi yapar. Klasör: `Ansekai/backend`.
 2. **Panel ve site**, Next.js ile yazılmış (React ile web sitesi yapma aracı). Panel, oyun yapanın oyun oluşturup ayar değiştirdiği web sayfasıdır. Klasör: `Ansekai/frontend`.
 
-Gerçekten ansekai.dev adresinde çalışır ve "herkes kendi sunucularında çalıştırabilir" (README). Yazıldığı sırada koddaki sürüm 1.16.1'dir (`backend/CMakeLists.txt` içinde `project(ansekai VERSION 1.16.1 ...)`).
+Gerçekten ansekai.dev adresinde çalışır ve "herkes kendi sunucularında çalıştırabilir" (README). Yazıldığı sırada koddaki sürüm 1.17.0'dir (`backend/CMakeLists.txt` içinde `project(ansekai VERSION 1.17.0 ...)`).
 
 ## Çevresindeki insanlar kimler?
 
