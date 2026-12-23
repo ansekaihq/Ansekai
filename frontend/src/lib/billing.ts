@@ -24,7 +24,7 @@ export type Offers = Partial<Record<PlanId, Partial<Record<Interval, Offer>>>>;
 export type UsageCharge = {
   at: string;
   cents: number;
-  status: "charged" | "waiting" | "failed" | "uncollectible";
+  status: "charged" | "waiting" | "failed" | "uncollectible" | "unsure"; // Unsure: on its way to Paddle, or without an answer yet
   reason: "week" | "cancel" | "end";
   months: Record<string, number>;
   refundedCents: number; // Refunds and chargebacks of it in Paddle
@@ -40,6 +40,9 @@ export type Overage = {
   limit: number; // Of the account, never under the games together
   gamesLimit: number;
   chargeable: boolean; // A paid subscription runs, without one the limits allow nothing
+  unpaid: number; // Charges the card refused and chargebacks, nothing above the plan while there is one
+  takenBack: number; // The part of it that went back through the bank, a card can't pay that again
+  asking: boolean; // Paddle didn't answer a charge of it yet
   games: { id: string; name: string; limit: number }[];
 };
 

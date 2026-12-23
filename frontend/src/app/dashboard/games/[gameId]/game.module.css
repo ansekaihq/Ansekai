@@ -2518,6 +2518,7 @@ a.pluginCard:hover {
 .syncFields .dangerButton {
   margin-top: 0.9rem;
   background: var(--card);
+  color: #c2334d;
 }
 
 .syncActions {

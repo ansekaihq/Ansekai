@@ -107,6 +107,7 @@ PLAN = [
     Step(usage, usage.test_usage),
     Step(billing, billing.test_billing),
     Step(billing, billing.test_billing_fixes),
+    Step(billing, billing.test_overage_escapes),
     Step(billing, billing.test_balance),
     Step(billing, billing.test_solo_balance),
     Step(server_code, server_code.test_plugins),

@@ -43,6 +43,7 @@ Harcama limiti:
 ```
 girdi ya da hızlı tutar -> save(cents) -> POST /api/billing/limit | /game-limit
   -> body.overage yerel durumun yerine geçer | hata kodu -> mesaj
+Try again (overage.unpaid > overage.takenBack) -> retry() -> POST /api/billing/retry -> body.overage
 ```
 
 Yasal sayfa: server component; `lib` içinden `getSite()`, `siteOrigin()`, `legalText(...)` okur.
@@ -51,7 +52,7 @@ Yasal sayfa: server component; `lib` içinden `getSite()`, `siteOrigin()`, `lega
 
 - Yalnızca bellek (React state, ref): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` ref'leri (`closed`, `stuck`, `pointer`).
 - Tarayıcı depolaması: `localStorage` anahtarı `ansekai-cookie-notice` (çerez bildirimi görüldü). `lib/return-to` kaydedilen dönüş adresini tutar (anahtar `ansekai-return`); `ReturnAfterSignIn` onu tüketir.
-- Veritabanı: burada yok. Harcama limitini iki billing rotasının arkasındaki backend saklar.
+- Veritabanı: burada yok. Harcama limitini billing rotalarının arkasındaki backend saklar.
 - Dosyalar: yok.
 - GPU: küre buffer'ları ve renderer; `ParticleStage` içindeki `stop` ile serbest bırakılır.
 
@@ -86,7 +87,7 @@ Tek tarayıcı iş parçacığı, kilit yok. Zamanlayıcılar (iris ve çerez bi
 
 ## Testler
 
-Bu bileşenleri kapsayan test dosyası yok. Frontend `npm test` yalnızca `src/lib/kumi/*.test.ts` çalıştırır. `SpendLimit` arkasındaki billing rotaları `backend/tests/e2e/billing.py` içinde sınanır (`/limit`, `/game-limit`). Bileşenler lint ve elle kontrolle denenir.
+Bu bileşenleri kapsayan test dosyası yok. Frontend `npm test` yalnızca `src/lib/kumi/*.test.ts` çalıştırır. `SpendLimit` arkasındaki billing rotaları `backend/tests/e2e/billing.py` içinde sınanır (`/limit`, `/game-limit`, `/retry`). Bileşenler lint ve elle kontrolle denenir.
 
 ## Nasıl eklenir ya da değiştirilir
 

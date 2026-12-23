@@ -36,7 +36,7 @@ All details are in [part-1.md](part-1.md).
 
 | File | What it holds | Link |
 |---|---|---|
-| `billing/spend-limit.tsx` | `SpendLimit`, `kAccountSteps`, `kGameSteps`, `problems`, `save` | [billing](part-1.md#billing) |
+| `billing/spend-limit.tsx` | `SpendLimit`, `kAccountSteps`, `kGameSteps`, `problems`, `save`, `retry` | [billing](part-1.md#billing) |
 | `billing/spend-limit.module.css` | card, badge, usage bar styles | [billing](part-1.md#billing) |
 | `legal/cookie-notice.tsx` | `CookieNotice`, `seenKey`, `close` | [legal](part-1.md#legal) |
 | `legal/legal-links.tsx` | `LegalLinks` | [legal](part-1.md#legal) |

@@ -13,6 +13,8 @@ const kGameSteps = [0, 500, 1000, 2500];
 const problems: Record<string, string> = {
   limit_below_games: "Your games allow more than that together, lower their limits first.",
   invalid_limit: "Type an amount in dollars, up to $100,000.",
+  rate_limited: "That was tried a few times already, wait an hour.",
+  not_subscribed: "No subscription runs that takes the charge, pick a plan first.",
 };
 
 // How far above the credit of the plan the account, or one game inside it, may go in a month
@@ -69,6 +71,36 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
     setPending(false);
   }
 
+  // The card works again: what it refused is charged once more
+  async function retry() {
+    setPending(true);
+    setMessage(null);
+
+    try {
+      const response = await fetch("/api/billing/retry", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const body = (await response.json().catch(() => ({}))) as { overage?: Overage; error?: string };
+
+      if (response.ok && body.overage) {
+        setOverage(body.overage);
+        const { unpaid, takenBack, asking } = body.overage;
+
+        if (asking) {
+          setMessage({ text: "Paddle didn't answer yet. We look again in ten minutes, you don't need to do anything.", problem: false });
+        } else if (unpaid > takenBack) {
+          setMessage({ text: "The card refused it again.", problem: true });
+        } else {
+          setMessage({ text: takenBack > 0 ? "Paid, only the payment your bank took back is open now." : "Paid, use above the plan goes on.", problem: false });
+        }
+      } else {
+        setMessage({ text: problems[body.error ?? ""] ?? "Couldn't try that. Try again.", problem: true });
+      }
+    } catch {
+      setMessage({ text: "Can't reach the server. Check your connection.", problem: true });
+    }
+
+    setPending(false);
+  }
+
   // The bar runs from nothing to the credit and on to the limit, what was used fills it
   const scale = Math.max(overage.credit + overage.limit, overage.used, 1);
   const included = Math.min(overage.used, overage.credit);
@@ -114,7 +146,24 @@ export function SpendLimit({ initial, gameId }: { initial: Overage; gameId?: str
         </div>
       )}
 
-      {overage.reached && (
+      {overage.takenBack > 0 && (
+        <p className={styles.notice} role="alert">
+          {centsText(overage.takenBack)} went back to you through your bank, so games stop at what the plan includes until the bank gives it back. Write to us if that was a mistake.
+        </p>
+      )}
+
+      {overage.unpaid > overage.takenBack && (
+        <div className={styles.notice} role="alert">
+          <p>
+            {centsText(overage.unpaid - overage.takenBack)} of use above the plan isn&apos;t paid, so games stop at what the plan includes. Check the card under <Link href="/dashboard/plans">Plans</Link>, then try again.
+          </p>
+          <button type="button" className={styles.save} disabled={pending} onClick={() => void retry()}>
+            {pending ? "Trying" : "Try again"}
+          </button>
+        </div>
+      )}
+
+      {overage.reached && overage.unpaid === 0 && (
         <p className={styles.notice} role="alert">
           The limit is reached. Plugins, loops, rooms, the Realtime Database, the cache and file downloads wait until next month or a higher limit. Sign in and Player Data go on.
         </p>

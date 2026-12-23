@@ -49,7 +49,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
   const guessed = useSyncExternalStore(subscribeNever, guessCountry, () => "");
   const [totals, setTotals] = useState<{ currency: string; today: CheckoutTotals; recurring: CheckoutTotals | null } | null>(null);
   const waiting = useRef(false);
-  const buyer = useRef<{ customerId: string; priceId: string; userId: string } | null>(null);
+  const buyer = useRef<{ customerId: string; priceId: string; userId: string; proof: string } | null>(null);
 
   // The totals with the tax of the country, Paddle counts them and the summary shows them
   useEffect(
@@ -98,7 +98,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
 
     try {
       const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const answer = (await response.json().catch(() => ({}))) as { error?: string; message?: string; customerId?: string; priceId?: string; userId?: string };
+      const answer = (await response.json().catch(() => ({}))) as { error?: string; message?: string; customerId?: string; priceId?: string; userId?: string; proof?: string };
 
       if (!response.ok) {
         setProblem(
@@ -137,7 +137,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
         return;
       }
 
-      buyer.current = { customerId: answer.customerId, priceId: answer.priceId, userId: answer.userId };
+      buyer.current = { customerId: answer.customerId, priceId: answer.priceId, userId: answer.userId, proof: answer.proof ?? "" };
     }
 
     try {
@@ -146,7 +146,8 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
       paddle.Checkout.open({
         items: [{ priceId: buyer.current.priceId, quantity: 1 }],
         customer: { id: buyer.current.customerId, address: { countryCode } },
-        customData: { user_id: buyer.current.userId },
+        // The webhook takes a new subscription only with this proof, the server made it for this customer and this account
+        customData: { user_id: buyer.current.userId, proof: buyer.current.proof },
         settings: {
           displayMode: "inline",
           frameTarget: frame,

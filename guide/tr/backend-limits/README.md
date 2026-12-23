@@ -34,7 +34,7 @@ oyun sahibi limitleri kaydeder (games/routes.cpp -> games/modules.cpp: set_modul
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` ve `webtransport/server.cpp` yalnızca `source_of`'u sorar. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
+Onu kim çağırır: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `billing/billing.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` ve `webtransport/server.cpp` yalnızca `source_of`'u sorar. O ne çağırır: sadece C kütüphanesi (`inet_pton`, `inet_ntop`) ve nlohmann json. Başka bir Ansekai modülünü çağırmaz.
 
 ## Dosyalar
 

@@ -227,6 +227,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_revenue`: The admin revenue page. `GET /api/admin/revenue` without the admin header is 404; with it, environment `sandbox`.
 - `test_payment_attacks`: Hostile requests on money. Inner `billing(cookie, route, body, extra, content_type)`.
 - `test_billing_fixes`: Regression tests for fixed money bugs. Inner helpers: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (SQL insert/add to `plugin_usage` for this or an earlier month), `charges(user_id)` (count of `overage_charges` whose `transaction_id` ...
+- `test_overage_escapes`: What was used above the plan is paid, and only a checkout of this server gives a plan: a limit that goes down, a card that refuses, `/retry`, a payment the bank took back, the last day, checkouts from elsewhere, the limit of calls.
 - `test_trials`: Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`.
 - `test_prices`: Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 

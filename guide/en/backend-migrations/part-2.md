@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 171 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 172 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 171, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 172, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -221,6 +221,12 @@ Docs. `plugins`: 256 rpcs and 64 timers of a plugin, how long a run and one of i
 
 Docs. `sync`: a section "What the template says", how time, speed, interest and the number of objects are counted, that a template with entries needs one for every prefab, and that one without any only checks the speed. Every page with `ansekai.room.kick`: that a kicked player waits a few seconds, and `ansekai.room.spectate`. `rooms`, `web-sdk`, `native-sdk`, `unity-sdk`, `godot-sdk`: where the shape and the speed are set now. `errors`: `kicked`, `line_full`, `too_many_spawns`, `too_soon`, `unknown_prefab`.
 
+### `172_billing_floors.sql` — what was used under a higher limit stays owed
+
+New table `overage_floors` (`user_id`, `month` as `YYYY-MM`, `cents` >= 0, primary key on user and month, goes with the user): what an account used above its plan in a month under a limit it lowered later. `keep_used` in `billing.cpp` writes it when a limit goes down, `used_above` reads it.
+
+Docs. `plans-and-billing`: a section "When a card is refused", how often a charge is tried, that use above the plan stops after the second refusal, where the open amount and **Try again** are, that a payment taken back through the bank stops it until the bank gives it back, and that a lower limit holds only what comes after it.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -245,7 +251,7 @@ Docs. `sync`: a section "What the template says", how time, speed, interest and 
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `172_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `173_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).

@@ -35,8 +35,8 @@ Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` wi
    | POST /api/billing/checkout |                          |
    |--------------------------->| read_choice (checks)     |
    |                            | customer_of --POST /customers--> 
-   |<-- {customerId, priceId} --|                          |
-   | opens Paddle.js, user pays ------------------------->|
+   |<- {customerId, priceId, proof} |                      |
+   | opens Paddle.js with the proof, user pays ----------->|
    |                            |<-- POST /api/billing/paddle (webhook)
    |                            | signed_by_paddle? (else 401)
    |                            | BEGIN
@@ -46,22 +46,26 @@ Callers from outside: `main.cpp` (`configure`, `add_routes`, a `std::jthread` wi
    |                            | refresh_rules, end_second_trial, notices, announce
 ```
 
-The subscription is not created by the checkout route. The webhook places it by Paddle customer, whatever the browser says.
+The subscription is not created by the checkout route. The webhook places a new one by its Paddle customer, and only when its custom data carries the `proof` of `checkout` (an HMAC over the account and the customer) and its price is sold now or was until a day ago. One that fails this gives nobody a plan, and the admin gets an alert. A subscription that is known already stays with its account.
 
 ### Weekly overage charge (main thread `run`)
 
 ```
  run (every 5 s) -> run_once -> charge_usage
-    owed():  month_range, plan_of_month, owed_for_month   (money.cpp)
+    owed():  used_above (month_range, plan_of_month, owed_for_month, overage_floors) minus what was charged
     pay_from_balance (pay_oldest_first) -> balance_entries kind 'use'
     add_charge   -> row in overage_charges (user row locked, nothing sent)
-    send_charge  -> POST /subscriptions/{id}/charge
+    send_charge  -> takes the row ('unsure'), then POST /subscriptions/{id}/charge
         charge_outcome(status): Charged -> 'charged'
                                 Refused -> 'failed' (retry, max 6)
-                                Unknown -> 'unsure' (never resent blindly)
+                                Unknown -> stays 'unsure' (never resent blindly)
+    refresh_rules: refused twice -> nothing above the plan until it is paid
     later: webhook transaction.completed -> take_transaction matches the row by subscription + amount
            settle_unsure lists Paddle transactions to resolve 'unsure'
+           POST /api/billing/retry -> retry_charges sends refused charges again (the developer fixed the card)
 ```
+
+On the last day before a cancel the last charge is made, and from then on nothing above the plan is allowed. An account that lowers its limit keeps owing what it used under the higher one: `keep_used` writes it to `overage_floors` first.
 
 ### Top-up (prepaid balance)
 
@@ -91,14 +95,15 @@ The subscription is not created by the checkout route. The webhook places it by 
 | Subscriptions, customers | `billing_subscriptions`, `billing_customers` | per environment |
 | Webhook events seen, replays | `billing_events`, `billing_replays` | idempotency |
 | Charges and weekly schedule | `overage_charges`, `overage_weeks`, `overage_notices` | statuses: waiting, charged, failed, unsure, uncollectible |
+| What a month used above the plan under a limit lowered later | `overage_floors` | one row per account and month, only grows |
 | Balance | `balance_topups`, `balance_entries` | entry kinds `topup`, `use`, `refund`; unique `source` |
 | Money seen at Paddle | `billing_transactions`, `billing_adjustments` | revenue page, refunds |
 | Gifts, plan history, spend samples | `plan_gifts`, `plan_history`, `spend_samples` | samples hourly, kept 40 days |
 | Admin settings | `site_settings` (`payments_enabled`, `paddle_environment`, `prices`, `trials`, notes) | read through `site::settings()` |
-| Process memory | `settings` (timings, two `Account`s), the Paddle price cache (`offers`), two atomics, `Endpoint` globals in `paddle.cpp` | lost on restart; rebuilt |
+| Process memory | `settings` (timings, two `Account`s), the Paddle price cache (`offers`), the call counter of `may_call`, two atomics, `Endpoint` globals in `paddle.cpp` | lost on restart; rebuilt |
 | Files | none | env file read at start by `core::Config` |
 
-The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql` and `120_balance.sql` (and later ones; (unclear: the full list of migrations that touch billing tables)).
+The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql` and `172_billing_floors.sql` (and others in between; (unclear: the full list of migrations that touch billing tables)).
 
 ## Threads and locks
 
@@ -107,7 +112,8 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - The database lock that matters is `SELECT ... FOR UPDATE` on the user row. Money functions lock the user row first (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, the limit routes). Nested `Transaction` objects become savepoints. Keep that order to avoid deadlock.
 - `offers_mutex` guards the Paddle price cache. `current_offers` holds it during its HTTP calls, so other callers wait.
 - `refused_webhooks` and `refusals_checked_at` are `std::atomic`. A compare-and-swap makes only one thread ask Paddle about waiting notifications.
-- `paid_topups` is `thread_local`: filled in a webhook transaction, read after commit.
+- `paid_topups` and `left_subscription` are `thread_local`: filled inside a transaction, read after commit.
+- One charge has one sender: `send_charge` takes the row with an UPDATE that only finds it `waiting` or `failed`, so the loop, a cancel and **Try again** never send the same one twice.
 - The `Endpoint` globals in `paddle.cpp` and `settings` in `billing.cpp` have no lock. They are written once at start by `configure`.
 
 ## How it fails and recovers
@@ -115,8 +121,10 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - **Webhook handler throws**: the transaction rolls back, including the "event seen" row. The response is not 2xx, so Paddle sends it again. Nothing is half done.
 - **Webhook arrives twice or out of order**: `billing_events` (once), upserts guarded by `updated_at`, unique `source` in `balance_entries`.
 - **Lost webhooks**: `check_overdue` asks Paddle about subscriptions whose period ended; `replay_failed` asks Paddle to replay failed notifications (max 5 per notification, then alert).
-- **Charge with no answer**: `Unknown` becomes `unsure`; `settle_unsure` lists the subscription's transactions after 10 minutes and sets `charged` or `failed`.
-- **Failed charge**: retried after waiting `attempts` hours, up to `kMaxChargeAttempts` (6), then the admin gets an alert.
+- **Charge with no answer, or a server that died while it asked**: the charge stays `unsure`; `settle_unsure` lists the subscription's transactions after 10 minutes and sets `charged` or `failed`.
+- **Failed charge**: retried after waiting `attempts` hours, up to `kMaxChargeAttempts` (6), then the admin gets an alert. After `kPausesAfter` (2) refusals the use above the plan stops until it is paid. A charge that waits for an answer of Paddle isn't paid yet.
+- **Payment taken back through the bank**: stops the use above the plan at once, until the bank gives it back. No card pays that one.
+- **Second trial that can't be ended**: a card that is refused loses the subscription at once; on any other answer the admin gets an alert and `end_second_trials` tries again every hour.
 - **Paddle down for prices**: the price cache keeps the old offers and retries after a minute.
 - **Exceptions in `run`**: each part has its own try/catch, it is logged, the loop goes on. `refresh_everyone` is retried until it works once.
 - **`cancel_plan` partial failure**: earlier Paddle cancels stay canceled; the function returns `PaddleFailed` and nothing else changes.
@@ -127,7 +135,8 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 - **Trusted**: the env file, the admin (admin routes answer 404 to anyone else), the database.
 - **Not trusted**: every webhook body. `signed_by_paddle` checks an HMAC-SHA256 over `ts:rawbody` with a constant-time compare and a 300 s time window, both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin.
 - **Not trusted**: browser input. Each route checks sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stops floors), terms accepted, and ownership of the game.
-- **Rate limit**: `kTopupsPerHour` = 10 top-up attempts per account.
+- **Not trusted**: what the browser gives Paddle. The custom data and the price of a checkout are written by the browser, so a new subscription is placed only with the proof of `checkout`, compared in constant time, and only on a price that is sold.
+- **Rate limits** per account and hour: 10 top-ups (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`), 3 tries again of refused charges (`kRetriesPerHour`). They count before Paddle is asked.
 - Paddle JSON fields are read with `text` and `amount_of`, which never throw on odd shapes. A Paddle price not known to us is skipped.
 - The Paddle API key and webhook secret are never logged. Switching payments or prices mails the admin.
 - Card data never reaches Ansekai.
@@ -136,14 +145,14 @@ The tables were created by `backend/migrations/078_billing.sql`, `083_overage_li
 
 - Paddle calls are blocking, up to 20 s. Never call them on a network or tick thread.
 - The Paddle price cache lasts `kOffersFor` (10 min). Under its mutex, a slow Paddle slows all price readers.
-- `check_overdue` handles at most 100 subscriptions per pass. `replay_failed` reads 200 notifications per pass.
+- `check_overdue` and `end_second_trials` handle at most 100 subscriptions per pass. `replay_failed` reads 200 notifications per pass.
 - Passes: usage pass every `billing_usage_seconds` (600), check pass every `billing_check_seconds` (3600), overage every `billing_week_seconds` (604800).
 - (unclear: any load numbers; none are measured in this module.)
 
 ## How it is tested
 
 - `backend/tests/billing_test.cpp`: unit tests of `money.cpp`: `owed_months`, `plans_of_months`, `ranges`, `balances`, `outcomes`, called from `main`. See [tests ARCHITECTURE](../../tests/ARCHITECTURE.md).
-- `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_trials`, `test_prices`.
+- `backend/tests/e2e/billing.py`: end to end against a fake Paddle (`paddle_api_url`) with signed webhooks: `test_billing`, `test_plan_ends`, `test_balance`, `test_solo_balance`, `test_revenue`, `test_payment_attacks`, `test_billing_fixes`, `test_overage_escapes`, `test_trials`, `test_prices`.
 - `backend/tests/e2e/website.py` and `alerts.py` also touch the billing routes.
 
 ## How to add or change

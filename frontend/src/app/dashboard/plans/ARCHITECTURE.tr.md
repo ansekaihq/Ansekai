@@ -23,8 +23,8 @@ Ansekai, çok oyunculu oyunlar için bir backend'dir. Bu klasör, müşteri pane
 ```
 PlanPicker linki --> checkout/page.tsx kontrolleri --> CheckoutForm
  kullanıcı şartları işaretler --> POST /api/billing/checkout {plan, interval, acceptTerms}
-                  <-- {customerId, priceId, userId}  (buyer ref'inde tutulur)
- loadPaddle --> Paddle.Checkout.open (inline, customData.user_id)
+                  <-- {customerId, priceId, userId, proof}  (buyer ref'inde tutulur)
+ loadPaddle --> Paddle.Checkout.open (inline, customData.user_id ve proof)
  Paddle olayları: checkout.loaded/updated --> totals (vergi) Order kutusunda görünür
                   checkout.completed --> paid=true --> her 1500 ms GET /api/billing yoklaması
  Paddle --webhook--> backend planı açar

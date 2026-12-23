@@ -87,7 +87,7 @@ Edge cases: `interval` state can show "Yearly" even if only some plans sell year
 ### `Ansekai/frontend/src/app/dashboard/plans/subscription-card.tsx` — the subscription box (client component)
 
 #### `chargeWords` (constant)
-Maps a usage charge status to a sentence: `charged` "Charged", `waiting` "Waiting for the payment to go through", `failed` "Couldn't charge, tried again soon", `uncollectible` "Not charged".
+Maps a usage charge status to a sentence: `charged` "Charged", `waiting` "Waiting for the payment to go through", `failed` "Couldn't charge, tried again soon", `uncollectible` "Not charged", `unsure` "On its way to Paddle".
 
 #### `reasonWords` (constant)
 Maps the charge reason: `week` "Weekly", `cancel` "Before the cancel", `end` "Before the subscription ended".
@@ -151,7 +151,7 @@ Names for the legal links: terms "Terms of Service", privacy "Privacy Policy", r
 #### `CheckoutForm(props)`
 Main component. Derived values: `free` (plan is solo), `up` (price higher than current), `offers`, `offer` for this plan and interval.
 
-State and refs: `pending`, `opened` (Paddle frame opened), `paid`, `problem`, `accepted` (terms box), `guessed` (country from the browser language via `useSyncExternalStore(subscribeNever, guessCountry, () => "")`; the server snapshot is empty so hydration matches), `totals` (currency, today totals, recurring totals from Paddle), `waiting` ref (polling started, stops double start), `buyer` ref (customer id, price id and user id returned by the backend, kept so ticking again does not create another customer).
+State and refs: `pending`, `opened` (Paddle frame opened), `paid`, `problem`, `accepted` (terms box), `guessed` (country from the browser language via `useSyncExternalStore(subscribeNever, guessCountry, () => "")`; the server snapshot is empty so hydration matches), `totals` (currency, today totals, recurring totals from Paddle), `waiting` ref (polling started, stops double start), `buyer` ref (customer id, price id, user id and proof returned by the backend, kept so ticking again does not create another customer).
 
 ##### First `useEffect` (totals)
 Subscribes with `onPaddleEvent`. On `checkout.loaded` or `checkout.updated` with `data.totals`, stores currency (default "USD"), today's totals and recurring totals. Returns the unsubscribe function. These totals include the tax, which Paddle counts for the buyer's country.
@@ -163,7 +163,7 @@ On `checkout.completed` (once, guarded by `waiting`): sets `paid`, then `look()`
 POSTs JSON. Sets `pending`, clears `problem`. On a non-OK answer maps `error` codes to messages: `too_many_games` (uses `gameCount` and the plan name), `too_much_data`, `already_subscribed`, `email_required` (Paddle needs an email for invoices; the admin adds it on the Setup page of the admin side), else `message` or "Something went wrong. Try again.". Returns the parsed answer on success and `null` on failure (and clears `pending` on failure only; on success the caller decides).
 
 ##### `openCheckout(countryCode)` (inner)
-Does nothing if billing is off or no country. If `buyer` is empty, calls `send("/api/billing/checkout", { plan, interval, acceptTerms: true })` and needs `customerId`, `priceId` and `userId` back. Then `loadPaddle(environment, clientToken)` and `paddle.Checkout.open` with the one price, the customer, the country, `customData: { user_id }` (so the webhook knows the account), and settings: inline display in the `frame` target, initial height 450, transparent style, light theme, `one-page` variant, no logout, no discount box. Sets `opened`. On a thrown error shows that Paddle did not load and to check that `cdn.paddle.com` is not blocked. Ends with `setPending(false)`. The card goes to Paddle only.
+Does nothing if billing is off or no country. If `buyer` is empty, calls `send("/api/billing/checkout", { plan, interval, acceptTerms: true })` and needs `customerId`, `priceId` and `userId` back, with the `proof` of the checkout. Then `loadPaddle(environment, clientToken)` and `paddle.Checkout.open` with the one price, the customer, the country, `customData: { user_id, proof }` (the webhook takes a new subscription only with this proof, the server made it for this customer and this account), and settings: inline display in the `frame` target, initial height 450, transparent style, light theme, `one-page` variant, no logout, no discount box. Sets `opened`. On a thrown error shows that Paddle did not load and to check that `cdn.paddle.com` is not blocked. Ends with `setPending(false)`. The card goes to Paddle only.
 
 ##### `accept(event)` (inner)
 Handler of the terms checkbox. Stores the state; when ticked, and not already opened or pending, opens the checkout at once with `guessed || "US"`. The backend keeps the acceptance (`acceptTerms: true` is sent). Once `opened`, the box is disabled so it cannot be unticked.

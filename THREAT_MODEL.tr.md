@@ -220,7 +220,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
-| `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | `kTopupsPerHour` 10 |
+| `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
 | `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
 | `/api/plan-requests` | sahip | giriş | site sınırı |
@@ -416,11 +416,11 @@ Kura'nın kendisi ayrı bir repodur (`../Kura`); bu dosya iç yapısını kapsam
 
 Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdurmalar, webhook'lar, admin anahtarı (`backend/src/billing/billing.cpp`).
 
-- **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Bizce bilinmeyen Paddle fiyatı atlanır; JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
-- **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`).
+- **Webhook'lar** (`POST /api/billing/paddle`): `signed_by_paddle`, `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı karşılaştırma, iki yönde 300 sn pencere kontrol eder. Diğer ortamın olayları `{ignored}` döner. Art arda 5 reddedişten sonra faturalama Paddle'a sorar ve admini uyarabilir. Bizce bilinmeyen Paddle fiyatı atlanır. Yeni bir abonelik yalnızca müşterisi burada oluşturulmuşsa, custom data'sı checkout'un proof'unu (hesap ve müşteri üzerinde bir HMAC, sabit zamanlı karşılaştırma) taşıyorsa ve fiyatı satıştaysa plan verir; başka her abonelik bırakılır ve admin uyarı alır. JSON alanları `text` ve `amount_of` ile okunur, tuhaf şekillerde asla hata atmaz.
+- **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`) ve reddedilen bir tahsilat için 3 yeniden deneme (`kRetriesPerHour`); Paddle'a sorulmadan önce sayılır.
 - **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeleri veya fiyatları değiştirmek admine posta atar. Kart verisi Ansekai'ye hiç ulaşmaz.
 - **Admin**: ödemeler, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404).
-- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı).
+- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`).
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -429,6 +429,9 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 | R | Ücrete itiraz | Paddle satıcı kaydıdır (merchant of record); harcama satırları tutulur |
 | I | Kart veya token sızıntısı | kart verisi yok, sır loglanmaz |
 | D | Webhook seli | imza kontrolü ucuzdur ve ilk çalışır |
+| S | Uydurma müşteri ya da hesap taşıyan abonelik | checkout proof'u, burada oluşturulmuş müşteri, satıştaki fiyat; yoksa plan yok |
+| R | Ödenmeyen plan üstü kullanım | iki ret ya da bir chargeback sonrası durur, düşürülen limitler için tabanlar, hesap başına bir deneme |
+| D | Tek hesabın Paddle çağrılarını tüketmesi | Paddle'a sorulmadan önce hesap başına saatlik limitler |
 | E | Ücretsiz planı yükseltme | admin hediyeleri ve plan değişimi admin route'larıdır; `POST /api/plan` sahip route'udur |
 | E | Ödemelerin yanlışlıkla açılması | anahtar değişimi admine posta atar |
 

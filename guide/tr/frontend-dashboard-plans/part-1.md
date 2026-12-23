@@ -87,7 +87,7 @@ Sınır durumlar: `interval` state'i, yalnızca bazı planlar yıllık satsa bil
 ### `Ansekai/frontend/src/app/dashboard/plans/subscription-card.tsx` — abonelik kutusu (istemci bileşeni)
 
 #### `chargeWords` (sabit)
-Bir kullanım ücreti (usage charge) durumunu cümleye eşler: `charged` "Charged", `waiting` "Waiting for the payment to go through", `failed` "Couldn't charge, tried again soon", `uncollectible` "Not charged".
+Bir kullanım ücreti (usage charge) durumunu cümleye eşler: `charged` "Charged", `waiting` "Waiting for the payment to go through", `failed` "Couldn't charge, tried again soon", `uncollectible` "Not charged", `unsure` "On its way to Paddle".
 
 #### `reasonWords` (sabit)
 Ücret nedenini eşler: `week` "Weekly", `cancel` "Before the cancel", `end` "Before the subscription ended".
@@ -151,7 +151,7 @@ Yasal bağlantıların adları: terms "Terms of Service", privacy "Privacy Polic
 #### `CheckoutForm(props)`
 Ana bileşen. Türetilmiş değerler: `free` (plan solo), `up` (fiyat mevcuttan yüksek), `offers`, bu plan ve aralık için `offer`.
 
-State ve ref'ler: `pending`, `opened` (Paddle çerçevesi açıldı), `paid`, `problem`, `accepted` (şartlar kutusu), `guessed` (tarayıcı dilinden tahmin edilen ülke, `useSyncExternalStore(subscribeNever, guessCountry, () => "")` ile; hydration eşleşsin diye sunucu snapshot'ı boştur), `totals` (para birimi, bugünkü toplamlar, tekrarlayan toplamlar; Paddle'dan), `waiting` ref'i (polling başladı, ikinci başlamayı engeller), `buyer` ref'i (backend'in döndürdüğü müşteri id'si, fiyat id'si ve kullanıcı id'si; kutuyu tekrar işaretlemek yeni bir müşteri oluşturmasın diye tutulur).
+State ve ref'ler: `pending`, `opened` (Paddle çerçevesi açıldı), `paid`, `problem`, `accepted` (şartlar kutusu), `guessed` (tarayıcı dilinden tahmin edilen ülke, `useSyncExternalStore(subscribeNever, guessCountry, () => "")` ile; hydration eşleşsin diye sunucu snapshot'ı boştur), `totals` (para birimi, bugünkü toplamlar, tekrarlayan toplamlar; Paddle'dan), `waiting` ref'i (polling başladı, ikinci başlamayı engeller), `buyer` ref'i (backend'in döndürdüğü müşteri id'si, fiyat id'si, kullanıcı id'si ve proof; kutuyu tekrar işaretlemek yeni bir müşteri oluşturmasın diye tutulur).
 
 ##### İlk `useEffect` (toplamlar)
 `onPaddleEvent` ile abone olur. `data.totals` içeren `checkout.loaded` veya `checkout.updated` olayında para birimini (varsayılan "USD"), bugünkü toplamları ve tekrarlayan toplamları saklar. Abonelikten çıkma fonksiyonunu döndürür. Bu toplamlar, Paddle'ın alıcının ülkesi için hesapladığı vergiyi içerir.
@@ -163,7 +163,7 @@ State ve ref'ler: `pending`, `opened` (Paddle çerçevesi açıldı), `paid`, `p
 JSON POST eder. `pending` ayarlar, `problem` temizler. OK olmayan bir cevapta `error` kodlarını mesajlara eşler: `too_many_games` (`gameCount` ve plan adını kullanır), `too_much_data`, `already_subscribed`, `email_required` (Paddle'ın faturalar için bir e-postaya ihtiyacı var; admin bunu admin tarafındaki Setup sayfasında ekler), aksi halde `message` veya "Something went wrong. Try again.". Başarıda ayrıştırılmış cevabı, başarısızlıkta `null` döndürür (`pending` yalnızca başarısızlıkta temizlenir; başarıda çağıran karar verir).
 
 ##### `openCheckout(countryCode)` (iç)
-Ödeme kapalıysa veya ülke yoksa hiçbir şey yapmaz. `buyer` boşsa `send("/api/billing/checkout", { plan, interval, acceptTerms: true })` çağırır ve geri `customerId`, `priceId` ve `userId` bekler. Sonra `loadPaddle(environment, clientToken)` ve tek fiyat, müşteri, ülke, `customData: { user_id }` (webhook hesabı bilsin diye) ve şu ayarlarla `paddle.Checkout.open` çağrılır: `frame` hedefinde satır içi gösterim, başlangıç yüksekliği 450, saydam stil, açık tema, `one-page` varyantı, çıkış (logout) yok, indirim kutusu yok. `opened` ayarlanır. Bir hata fırlatılırsa Paddle'ın yüklenmediğini ve `cdn.paddle.com` adresinin engellenmediğinin kontrol edilmesini söyleyen bir mesaj gösterir. `setPending(false)` ile biter. Kart yalnızca Paddle'a gider.
+Ödeme kapalıysa veya ülke yoksa hiçbir şey yapmaz. `buyer` boşsa `send("/api/billing/checkout", { plan, interval, acceptTerms: true })` çağırır ve geri `customerId`, `priceId` ve `userId` bekler; yanında checkout'un `proof` değeri gelir. Sonra `loadPaddle(environment, clientToken)` ve tek fiyat, müşteri, ülke, `customData: { user_id, proof }` (webhook yeni bir aboneliği yalnızca bu proof ile alır, sunucu onu bu müşteri ve bu hesap için üretti) ve şu ayarlarla `paddle.Checkout.open` çağrılır: `frame` hedefinde satır içi gösterim, başlangıç yüksekliği 450, saydam stil, açık tema, `one-page` varyantı, çıkış (logout) yok, indirim kutusu yok. `opened` ayarlanır. Bir hata fırlatılırsa Paddle'ın yüklenmediğini ve `cdn.paddle.com` adresinin engellenmediğinin kontrol edilmesini söyleyen bir mesaj gösterir. `setPending(false)` ile biter. Kart yalnızca Paddle'a gider.
 
 ##### `accept(event)` (iç)
 Şartlar onay kutusunun işleyicisi. Durumu saklar; işaretlenince ve zaten açık veya beklemede değilse, ödemeyi hemen `guessed || "US"` ile açar. Kabulü backend saklar (`acceptTerms: true` gönderilir). `opened` olduktan sonra kutu devre dışı bırakılır, böylece işaret kaldırılamaz.

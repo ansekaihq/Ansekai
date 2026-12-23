@@ -33,11 +33,11 @@ start of server (main.cpp)
 
 buying a plan (browser + Paddle.js)
   GET  /api/billing            state(): prices, subscription, charges, balance, overage
-  POST /api/billing/checkout   checkout(): make Paddle customer, answer {customerId, priceId}
-  browser opens Paddle checkout (Paddle.js) -> user pays
+  POST /api/billing/checkout   checkout(): make Paddle customer, answer {customerId, priceId, userId, proof, trial}
+  browser opens Paddle checkout (Paddle.js) with user id and proof in custom data -> user pays
   Paddle --POST /api/billing/paddle--> webhook()
         verify signature -> insert billing_events (once)
-        subscription.*     -> store_subscription -> settle_account -> users.plan
+        subscription.*     -> store_subscription (a new one shows its proof) -> settle_account -> users.plan
         transaction.completed -> take_transaction (-> keep_transaction, take_topup)
         adjustment.*       -> take_adjustment (refunds, chargebacks)
         COMMIT, then refresh_rules, end_second_trial, notices, announce
@@ -45,6 +45,7 @@ buying a plan (browser + Paddle.js)
 money above the plan
   limits (set_account_limit / set_game_limit) -> refresh_rules -> rules_for -> users.spend_rules -> homes
   every week:  charge_usage -> add_charge -> pay_from_balance -> send_charge -> Paddle /charge
+  refused twice: unpaid_of().cents > 0 -> rules_for allows nothing above the plan -> POST /api/billing/retry -> send_charge
   Solo, every usage pass (10 min by default): charge_solo -> pay_from_balance
 
 safety nets (run -> run_once)
@@ -52,6 +53,7 @@ safety nets (run -> run_once)
   period ended, no news      -> check_overdue asks Paddle
   failed webhooks            -> replay_failed
   unsure charges             -> settle_unsure
+  second trial still running -> end_second_trials
 ```
 
 "Önce yanıtla, sonra yerleştir" deseni her yerde karşımıza çıkar: bir olayın veritabanı değişikliklerini TEK bir transaction içinde yap, commit et ve ancak ondan sonra yavaş işleri yap (Paddle çağrıları, mailler, home'lara itmeler). `take_answer`, `webhook` ve `cancel_plan` bu yüzden "transaction bloğu, ardından bir takip çağrıları listesi" gibi görünür.
@@ -74,6 +76,10 @@ Genel sabitler (hepsi daha sonraki tabloda da var):
 - `kMinTopup` = 500, `kMaxTopup` = 1,000,000. Tek bir top-up için izin verilen aralık.
 - `kTopupsPerHour` = 10. Hesap başına saatlik top-up denemesi sınırı (rate limit).
 - `kMaxChargeAttempts` = 6. Başarısız bir tahsilatın kaç kez denendiği.
+- `kPausesAfter` = 2. Bir tahsilat bu kadar reddedilince plan üstü kullanım, ödenene kadar durur. Tek bir ret hiçbir şeyi değiştirmez, bir kart arada bir başarısız olur.
+- `kCallsPerHour` = 20. Bir hesabın saatte checkout'a yapabildiği çağrı sayısı; müşteri sayfaları için de aynı sayı geçerlidir. Her biri Paddle'a bir çağrıdır ve Paddle'ın sınırı bütün hesaplar için ortaktır.
+- `kRetriesPerHour` = 3. Bir geliştiricinin reddedilen bir tahsilatı saatte kaç kez yeniden gönderebildiği.
+- `kOldPriceFor` = 24 saat. Admin fiyatı değiştirmeden önce açılmış bir checkout bu süre boyunca yine düzgün biter.
 - `kPaymentsNoteMax` = 500. "Ödemeler kapalı" notunun uzunluğu.
 - `kOffersFor` = 10 dakika. Paddle fiyatlarının ne kadar süre önbellekte (cache) tutulduğu.
 - `kRunEvery` = 5 saniye. Billing thread'inin tik aralığı.
@@ -84,7 +90,7 @@ Makrolar:
 - `ANSEKAI_SUBSCRIPTION_COLUMNS`. Bir aboneliği okumak için SQL sütun listesi; bütün tarihler ISO UTC metni olarak biçimlendirilir (`YYYY-MM-DDTHH:MM:SSZ`). `paid_plan` yalnızca `paid_until > now()` iken döner. Sütunların sırası `running_subscription` içindeki `Subscription` yapıcısıyla eşleşmelidir.
 
 #### `struct Price`
-Satılabilen tek bir Paddle fiyatı. Alanlar: `plan`, `interval` (`month` veya `year`), `id` (Paddle fiyat kimliği, `pri_` ile başlar), `again` (aynı fiyatın ücretsiz deneme OLMADAN hali; zaten aboneliği olmuş bir hesap için kullanılır; yoksa boş). `prices_from`, `parse_prices` ve `set_prices` tarafından oluşturulur.
+Satılabilen tek bir Paddle fiyatı. Alanlar: `plan`, `interval` (`month` veya `year`), `id` (Paddle fiyat kimliği, `pri_` ile başlar), `again` (aynı fiyatın ücretsiz deneme OLMADAN hali; zaten aboneliği olmuş bir hesap için kullanılır; yoksa boş), `replaced_at` (adminin onu satmayı bıraktığı an, 1970'ten beri saniye; satılan bir fiyatta ve bu bilgi tutulmadan önce değiştirilmiş olanlarda 0). `prices_from`, `parse_prices` ve `set_prices` tarafından oluşturulur.
 
 #### `struct Account`
 Tek bir Paddle ortamının ayarları: `environment` ("sandbox" veya "production"), `client_token` (Paddle.js'in ihtiyaç duyduğu genel token), `webhook_secret`, `usage_product` (aşım ve bakiye satırlarının altında satıldığı Paddle ürününün kimliği), `env_prices` (env dosyasındaki fiyatlar, admin fiyat seçene kadar kullanılır) ve `keys` (bir API anahtarı VE bir webhook secret varsa true; fiyatlar ayrıca kontrol edilir, bkz. `configured`).
@@ -116,9 +122,6 @@ Null olabilen bir veritabanı değerini metne çevirir, null `""` olur.
 #### `nullable(const std::string &)` -> `db::Value`
 Ters yön: boş bir metin SQL NULL olur. İsteğe bağlı zaman damgalarını yazmak için kullanılır.
 
-#### `is_uuid(std::string_view)` -> bool
-Ucuz bir kontrol: onaltılık rakamlardan ve tirelerden oluşan 36 karakter. Tirelerin yerlerini kontrol etmez. Bir aboneliğin `custom_data` içinde taşıdığı `user_id` üzerinde kullanılır.
-
 #### `rank(const std::string &plan)` -> int
 Bir planın aylık doları, planları karşılaştırmak için kullanılır. Bilinmeyen plan -1 verir (her planın altında). Ücretsiz `solo` 0'dır. Birçok kontrol "ücretli plan değil" demek için `rank(plan) <= 0` kullanır.
 
@@ -126,10 +129,10 @@ Bir planın aylık doları, planları karşılaştırmak için kullanılır. Bil
 İlk harfi büyütür ("studio" -> "Studio"). Mailler ve fatura metni için.
 
 #### `prices_from(const json &list)` -> `vector<Price>`
-Fiyat nesnelerinden oluşan bir JSON dizisini okur (site ayarlarında tutulan biçim). Plan, interval veya `pri_` kimliği olmayan girdiler sessizce atılır. Dizi olmayan bir değer boş liste verir.
+Fiyat nesnelerinden oluşan bir JSON dizisini okur (site ayarlarında tutulan biçim), tam sayıysa `replacedAt` ile birlikte. Plan, interval veya `pri_` kimliği olmayan girdiler sessizce atılır. Dizi olmayan bir değer boş liste verir.
 
 #### `prices_json(const vector<Price> &)` -> json
-Ters yön: ayarlara kaydetmek için `{plan, interval, id, again}` nesnelerinden oluşan liste.
+Ters yön: ayarlara kaydetmek için `{plan, interval, id, again}` nesnelerinden oluşan liste. Değiştirilmiş bir fiyatta `replacedAt` da vardır.
 
 #### `picked_prices(const std::string &environment)` -> json
 `site::settings()->prices` değerini (bir JSON metin sütunu) okur ve o ortamın nesnesini (`{"sell": [...], "old": [...]}`) döndürür; admin hiçbir şey seçmediyse null. Ayrıştırma hataları null verir (exception yok).
@@ -145,6 +148,12 @@ Bir ortam, anahtarları VE en az bir fiyatı varsa satış yapabilir.
 
 #### `price_of(plan, interval)` -> `optional<Price>`
 Bir plan ve interval için satılan fiyatı bulur. Checkout tarafından kullanılır (`read_choice`).
+
+#### `now_seconds()` -> int64
+Şu an, 1970'ten beri saniye olarak. `still_sold` ve `set_prices` kullanır.
+
+#### `still_sold(const Price &)` -> bool
+Fiyat şu anda satılıyorsa ya da `kOldPriceFor`'dan daha kısa süre önce değiştirildiyse true. Tarayıcı Paddle'a ne verirse versin, yeni bir aboneliği yalnızca böyle bir fiyat başlatır. Zaten bilinen bir abonelik, çalıştığı sürece fiyatını korur. `store_subscription` kullanır.
 
 #### `price_by_id(const std::string &id)` -> `optional<Price>`
 Bir fiyatı Paddle kimliğiyle bulur; satılan fiyatlarda VE `old` fiyatlarda (adminin değiştirdiği fiyatlar) arar. `id` veya `again` ile eşleşir. Neden: değiştirilmiş bir fiyat üzerinde çalışmakta olan bir aboneliğin webhook tarafından hâlâ anlaşılması gerekir. `store_subscription` ve `end_second_trial` kullanır.
@@ -183,10 +192,16 @@ Hiçbir şey değişmediyse hiçbir şey döndürmez. Çağıran bir Transaction
 #### `announce(database, changed)`
 Bir plan değişikliği commit edildikten sonra: her `(user, plan)` için `games::enforce_game_limit` çalıştırır (yeni planın oyun limitini aşan oyunları kilitler ya da plan büyüdüyse kilidi açar), `loops::apply_plan` (loop'lar yeni limitleri alır), `network::homes::push_user` (home sunucularına haber verir) ve `kPlanChanged` mailini gönderir. Sıra önemlidir: oyunlar, home'lar hesaptan haberdar olmadan ÖNCE kilitlenir. Asla transaction içinde çağırmayın (mail ve ağ işi var).
 
+#### `checkout_proof(user_id, customer)` -> string
+Çalışan ortamın webhook secret'ı ile `checkout:<kullanıcı id>:<müşteri id>` üzerinde HMAC-SHA256 (`auth::hmac_sha256_hex`). Şunu söyler: bu Paddle müşterisini bu hesaba bu sunucu verdi. `checkout` onu yanıtlar, tarayıcı Paddle'ın custom data'sına koyar, `store_subscription` karşılaştırır.
+
+#### `left_subscription` (thread_local) ve `tell_left()`
+`store_subscription`, yeni bir aboneliği neden bıraktığını buraya yazar. Bir transaction içinde çalıştığı için admin bunu ancak sonra duyar: `tell_left` metni boşaltır ve "A subscription came that belongs to nobody" uyarısını gönderir. `take_answer` ve `webhook`, commit'lerinden sonra çağırır.
+
 #### `store_subscription(database, subscription)` -> `optional<string>`
 Paddle'dan gelen bir abonelik nesnesini `billing_subscriptions` tablosuna kaydeder ve sahip hesabın kimliğini döndürür.
 - id, status, customer, `updated_at` değerlerini okur ve fiyatı `items[].price.id` üzerinden `price_by_id` ile bulur. Fiyatı bizimkilerden biri olmayan bir abonelik loglanır ve atlanır (hiçbir şey döndürmez).
-- Sahibi bulur: önce `billing_customers` ile (bu sunucunun oluşturduğu müşteriler). Bulunamazsa, gerçek bir uuid ve gerçek bir kullanıcıysa `custom_data.user_id` kullanır ve ardından o müşteriyi kaydeder.
+- Sahibi bulur. Zaten bilinen bir abonelik hesabında kalır. YENİ bir abonelik üç şey ister: müşterisi `billing_customers` içinde olmalı (bu sunucu onu bir hesap için oluşturmuş), `custom_data.proof` o hesap ve müşterinin `checkout_proof` değerine eşit olmalı (`same_text` ile sabit zamanda karşılaştırılır) ve fiyatı `still_sold` olmalı. Biri eksikse abonelik bırakılır: loglanır, nedeni admin için `left_subscription`'a yazılır ve kimse ondan plan almaz.
 - `cancel_at` yalnızca `scheduled_change.action == "cancel"` iken ayarlanır.
 - Insert bir UPSERT'tür ve `WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at` koşulu vardır: ESKİ bir kopya yeni olanın üzerine asla yazmaz (webhook'lar sırasız gelebilir). Bu durumda hiçbir şey dönmez (RETURNING boş) ve fonksiyon hiçbir şey döndürmez.
 - `was_past_due` hatırlanır: yeni durum `past_due` ise ya da abonelik past due olduktan sonra iyi durumlardan çıkıyorsa true.
@@ -203,16 +218,19 @@ Daha sonra tanımlanır.
 Aşağıda tanımlanır.
 
 #### `take_answer(database, subscription)`
-Paddle'ın YANITLADIĞI (webhook olmayan) bir abonelik JSON'unu kullanır: tek bir transaction içinde `store_subscription` ve `settle_account`; commit'ten sonra `refresh_rules`, `announce` ve `end_second_trial`. Çağıranlar: `cancel`, `cancel_plan`, `end_second_trial`, `check_overdue`.
+Paddle'ın YANITLADIĞI (webhook olmayan) bir abonelik JSON'unu kullanır: tek bir transaction içinde `store_subscription` ve `settle_account`; commit'ten sonra `tell_left`, `refresh_rules`, `announce` ve `end_second_trial`. Çağıranlar: `cancel`, `cancel_plan`, `end_second_trial`, `end_second_trials`, `check_overdue`.
 
 #### `end_second_trial(database, user_id, subscription)`
-Deneme yalnızca bir hesabın İLK aboneliği içindir (ve yalnızca admin o planın denemesini açtıysa). Bir abonelik `trialing` ise ama hesabın daha önce başka aboneliği olmuşsa (ya da planın denemesi kapalıysa), Paddle'a `POST /subscriptions/{id}/activate` denir; bu denemeyi bitirir ve hemen tahsilat yapar. 2xx ve deneme olmayan bir durum gelirse yanıt `take_answer` ile saklanır. Aksi halde `GET /subscriptions/{id}` sorar ve hâlâ trialing ise admini uyarır (`alerts::tell`). Özyinelemeye dikkat: `take_answer` -> `end_second_trial`; saklanan durum artık `trialing` olmadığı için durur.
+Deneme yalnızca bir hesabın İLK aboneliği içindir (ve yalnızca admin o planın denemesini açtıysa). Bir abonelik `trialing` ise ama hesabın daha önce başka aboneliği olmuşsa (ya da planın denemesi kapalıysa), Paddle'a `POST /subscriptions/{id}/activate` denir; bu denemeyi bitirir ve hemen tahsilat yapar. 2xx ve deneme olmayan bir durum gelirse yanıt `take_answer` ile saklanır. Aksi halde `GET /subscriptions/{id}` sorar; abonelik artık denemede değilse başka bir olay daha hızlı davranmıştır ve yapılacak bir şey kalmaz. Hâlâ denemedeyse ve Paddle'ın kodu `subscription_payment_declined` ise, abonelik hemen iptal edilir (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) ve yanıt saklanır: ödeyemeyen bir kart ikinci bir deneme almaz. Başka her hayır alıcının suçu değildir: admin uyarılır (`alerts::tell`) ve `end_second_trials` yeniden dener. Özyinelemeye dikkat: `take_answer` -> `end_second_trial`; saklanan durum artık `trialing` olmadığı için durur.
 
 #### `percent_encode(std::string_view)` -> string
 URL yüzde-kodlaması (harfleri, rakamları ve `- _ . ~` karakterlerini korur). Müşteri aramasında e-posta için kullanılır.
 
 #### `customer_of(database, user)` -> `optional<string>`
-Bir hesabın Paddle müşteri kimliğini alır, ilk seferde bir tane oluşturur. `billing_customers` içine bakar (ortam başına). Yoksa e-posta, ad ve `custom_data.user_id` ile `POST /customers` yapar. 409 gelirse (Paddle e-postayı zaten biliyor) `GET /customers?email=...` yapar ve ilkini alır. Başarısızlıkta hiçbir şey döndürmez. `ON CONFLICT DO NOTHING` ile ekler, sonra geri okur; böylece iki paralel istek tek bir müşteri üzerinde anlaşır. Çağıranlar: `topup`, `checkout`.
+Bir hesabın Paddle müşteri kimliğini alır, ilk seferde bir tane oluşturur. `billing_customers` içine bakar (ortam başına). Yoksa e-posta, ad ve `custom_data.user_id` ile `POST /customers` yapar. 409 gelirse (Paddle e-postayı zaten biliyor) `GET /customers?email=...` yapar ve ilkini alır. Başarısızlıkta hiçbir şey döndürmez. `ON CONFLICT DO NOTHING` ile ekler, sonra geri okur; böylece iki paralel istek tek bir müşteri üzerinde anlaşır. Burada zaten başka bir hesaba ait olan bir müşteri o hesapta kalır: o zaman hiçbir şey dönmez ve admin "An account can't pay" uyarısını alır. Çağıranlar: `topup`, `checkout`.
+
+#### `may_call(user_id, what, per_hour)` -> bool
+Bir hesabın Paddle'a ulaşan çağrılarını, bellekteki tek bir `limits::Limiter` ile, türüne göre (`topup`, `checkout`, `portal`, `retry`) bir saat üzerinden sayar. Sayıya ulaşılınca false döner. Paddle'ın çağrı sınırı bütün sunucu için tektir ve haftalık tahsilatlar da ona muhtaçtır. Paddle'a sorulmadan önce sayar; böylece aynı anda gelen çok sayıda istek hep birlikte geçemez.
 
 #### `paddle_failed(const paddle::Answer &)` -> Response
 `{"error":"paddle_error","message": paddle::problem(answer)}` ile HTTP 502.
@@ -229,8 +247,14 @@ Paddle'dan gelen önbellekteki fiyat listesi. `offers_mutex` kilidini HTTP çağ
 #### `public_offers(const Request &)` -> Response
 Açılış sayfası için `GET /api/billing/offers` rotası. Hesap gerekmez. Ödemeler kapalıyken `{enabled:false}`, aksi halde `{enabled:true, intervals, offers}` yanıtlar; burada `intervals` planı interval listesine eşler.
 
+#### `struct Unpaid`
+Bir hesabın planının üstünde kullanıp ödemediği: `cents` (tamamı), `taken_back` (banka üzerinden geri dönen kısmı, onu bir kart yeniden ödeyemez), `asking` (Paddle tahsilatlardan birine henüz yanıt vermedi, ödenmiş olabilir).
+
+#### `unpaid_of(database, user_id)` -> `Unpaid`
+Bunu çalışan ortamda toplar: `uncollectible` olan ya da en az `kPausesAfter` denemeyle `failed` veya `unsure` olan `overage_charges` satırları ile `billing_adjustments` içindeki geri alınmamış chargeback'ler. Yeniden gönderilen bir tahsilat, Paddle ödendiğini söyleyene kadar sayılır. `cents` 0'ın üstünde olduğu sürece `rules_for` planın üstünde hiçbir şeye izin vermez. `overage_json` ve `rules_for` kullanır.
+
 #### `overage_json(database, user_id)` -> json
-Panelin aşım hakkında gösterdiği: `credit`, `used`, `overage`, `reached` (`usage::standing_of`'tan), `limit` (hesap limiti), `gamesLimit` (oyun limitlerinin toplamı), `chargeable` (`active` olan çalışan bir abonelik) ve `games` (her canlı oyun için id, ad, limit).
+Panelin aşım hakkında gösterdiği: `credit`, `used`, `overage`, `reached` (`usage::standing_of`'tan), `limit` (hesap limiti), `gamesLimit` (oyun limitlerinin toplamı), `chargeable` (`active` olan çalışan bir abonelik), `unpaid`, `takenBack` ve `asking` (`unpaid_of`'tan) ve `games` (her canlı oyun için id, ad, limit).
 
 #### `kMaxLimitCents` = 10,000,000
 Tek bir aşım limitinin üst sınırı (yorum yüz bin dolar diyor).
@@ -238,11 +262,11 @@ Tek bir aşım limitinin üst sınırı (yorum yüz bin dolar diyor).
 #### `read_cents(const json &body, const char *name)` -> `optional<int64_t>`
 Bir tam sayı alanı okur ve 0..`kMaxLimitCents` aralığında olduğunu kontrol eder. Aksi halde (ondalık sayılar veya metinler için de) hiçbir şey döndürmez.
 
-#### `refresh_rules`, `add_charge`, `send_charge`, `last_month_cents`, `curve_of` için önceden bildirimler
+#### `refresh_rules`, `add_charge`, `send_charge`, `last_month_cents`, `curve_of`, `keep_used` için önceden bildirimler
 Yalnızca önceki fonksiyonlar sonrakileri çağırabilsin diye. (`refresh_rules` aşağıda bir kez daha bildirilir; zararsız.)
 
 #### `set_account_limit(const Request &)` -> Response
-`POST /api/billing/limit` rotası, gövde `{cents}`. Hesabın aşım limitini ayarlar. Bir transaction içinde kullanıcı satırını kilitler, oyun limitlerini toplar ve yeni limit oyunların toplamından düşükse 409 `limit_below_games` ile reddeder (`games` ile birlikte). Limiti yazar, commit eder, sonra `refresh_rules`. `{overage: ...}` yanıtlar. Hatalar: 401, 404 `payments_off`, 400 `invalid_limit` (tam sayı olmayan veya aralık dışı `cents` için de). Not: 401 ve `payments_off` kontrolleri content type kontrolünden önce gelir.
+`POST /api/billing/limit` rotası, gövde `{cents}`. Hesabın aşım limitini ayarlar. Bir transaction içinde kullanıcı satırını kilitler, oyun limitlerini toplar ve yeni limit oyunların toplamından düşükse 409 `limit_below_games` ile reddeder (`games` ile birlikte). Düşen bir limit önce `keep_used` çağırır; böylece daha yüksek limit altında kullanılan borç olarak kalır. Limiti yazar, commit eder, sonra `refresh_rules`. `{overage: ...}` yanıtlar. Hatalar: 401, 404 `payments_off`, 400 `invalid_limit` (tam sayı olmayan veya aralık dışı `cents` için de). Not: 401 ve `payments_off` kontrolleri content type kontrolünden önce gelir.
 
 #### `set_game_limit(const Request &)` -> Response
 `POST /api/billing/game-limit` rotası, gövde `{gameId, cents}`. Silinmemiş bir oyunun limitini yalnızca SAHİBİ ayarlayabilir (aksi halde 404 `game_not_found`). Hesap satırı kilitlenir; diğer oyunların limitleri artı yenisi hesap limitini aşıyorsa 409 `limit_above_account` yanıtlar (`account` ve `left` ile). Hatalar: 401, 404 `payments_off`, 400 `invalid_limit` (kötü `cents` veya 36 karakter olmayan `gameId`). Kural: oyunlar toplamda hesap limitini asla geçmez. Sonra `refresh_rules` ve `{overage}`.
@@ -254,7 +278,7 @@ Hesabın bu ortamdaki `balance_entries.cents` toplamı. Kullanım bakiyeyi aşt�
 Panel için: güncel `cents`, durdurma eşikleri (`stopRegionsCents`, `stopGameCents`), sunulan `amounts`, `minCents`, `maxCents` ve son 20 ödenmiş `topups` (`at`, `cents`, `refundedCents`).
 
 #### `topup(const Request &)` -> Response
-`POST /api/billing/topup` rotası, gövde `{cents, terms...}`. Bir top-up başlatır. Sırayla kontroller: ödemeler kapalı (404), gövde JSON (400), giriş yapılmış (401), tutar `kMinTopup..kMaxTopup` içinde (400 `invalid_amount`), şartlar kabul edilmiş (400 `terms_required`), hesabın e-postası var (409 `email_required`), `usage_product` ayarlı (503 `balance_unavailable`), son bir saatte `kTopupsPerHour`'dan az top-up (429 `too_many_topups`), sonra `customer_of` (başarısızlıkta 502). Tek bir özel satırla bir Paddle transaction oluşturur (`POST /transactions`, USD, `custom_data` `{user_id, kind:"balance"}`), bir `balance_topups` satırı ekler (`pending`), şartların kabulünü kaydeder ve `{transactionId, customerId}` yanıtlar. Tarayıcı o transaction üzerinde Paddle'ın checkout'unu açar. Para bakiyeye ancak daha sonra, webhook ödendiğini söylediğinde konur (`take_topup`).
+`POST /api/billing/topup` rotası, gövde `{cents, terms...}`. Bir top-up başlatır. Sırayla kontroller: ödemeler kapalı (404), gövde JSON (400), giriş yapılmış (401), tutar `kMinTopup..kMaxTopup` içinde (400 `invalid_amount`), şartlar kabul edilmiş (400 `terms_required`), hesabın e-postası var (409 `email_required`), `usage_product` ayarlı (503 `balance_unavailable`), son bir saatte `kTopupsPerHour`'dan az top-up; hem tabloda hem `may_call` ile sayılır (429 `too_many_topups`), sonra `customer_of` (başarısızlıkta 502). Tek bir özel satırla bir Paddle transaction oluşturur (`POST /transactions`, USD, `custom_data` `{user_id, kind:"balance"}`), bir `balance_topups` satırı ekler (`pending`), şartların kabulünü kaydeder ve `{transactionId, customerId}` yanıtlar. Tarayıcı o transaction üzerinde Paddle'ın checkout'unu açar. Para bakiyeye ancak daha sonra, webhook ödendiğini söylediğinde konur (`take_topup`).
 
 #### `set_extra_regions(const Request &)` -> Response
 `POST /api/billing/extra-regions` rotası, gövde `{gameId, on}`. Solo oyunlar için: her bölgede oda açar (ücretsiz olanların üstündeki bölgeler çarpanla sayılır). Ödemelerin açık olması, geçerli gövde, giriş yapılmış olması gerekir; oyun kullanıcıya ait olmalı (404 `game_not_found`), plan `solo` olmalı (aksi halde 409 `has_plan`) ve AÇMAK için bakiyenin `stop_regions_cents` üstünde olması gerekir (409 `balance_low`), yoksa bölgeler hemen dururdu. `games.extra_regions` yazar, `refresh_rules`, `{extraRegions}` yanıtlar.
@@ -269,13 +293,16 @@ Panel için: güncel `cents`, durdurma eşikleri (`stopRegionsCents`, `stopGameC
 `GET /api/billing` rotası. Faturalama sayfasının ana verisi. Giriş yapılmamışsa 401. Ödemeler kapalıyken `{enabled:false, note}` yanıtlar. Aksi halde: `environment`, `clientToken`, `intervals`, `offers` (`trialUsed` ise deneme kaldırılmış), `trialUsed`, güncel `subscription`, son 20 `charges` (`reason`, `months`, `refundedCents` ve `fromBalance` dahil; `fromBalance`, bakiyeden ödenip ödenmediğidir), `overage`, `balance`.
 
 #### `checkout(const Request &)` -> Response
-`POST /api/billing/checkout` rotası, gövde `{plan, interval, terms...}`. İlk abonelik akışı. `read_choice` sonrasında: bir abonelik çalışıyorsa 409 `already_subscribed`, e-posta yoksa 409 `email_required` ile reddeder. Paddle müşterisini oluşturur (`customer_of`), kabulü kaydeder ve `{customerId, priceId, userId, trial}` yanıtlar. Deneme uygulanmıyorsa ve varsa `priceId`, `again` fiyatıdır (denemesiz). Sonra tarayıcı Paddle.js'i açar. Abonelik burada OLUŞTURULMAZ: webhook, tarayıcı ne derse desin onu müşteriye göre yerleştirir. Yine de bir deneme açılmışsa `end_second_trial` bunu düzeltir.
+`POST /api/billing/checkout` rotası, gövde `{plan, interval, terms...}`. İlk abonelik akışı. `read_choice` sonrasında: bir abonelik çalışıyorsa 409 `already_subscribed`, e-posta yoksa 409 `email_required`, bir saatte `kCallsPerHour` çağrıdan sonra 429 `rate_limited` ile reddeder. Paddle müşterisini oluşturur (`customer_of`), kabulü kaydeder ve `{customerId, priceId, userId, proof, trial}` yanıtlar. Deneme uygulanmıyorsa ve varsa `priceId`, `again` fiyatıdır (denemesiz). `proof`, `checkout_proof` değeridir. Sonra tarayıcı, custom data içinde kullanıcı kimliği ve proof ile Paddle.js'i açar. Abonelik burada OLUŞTURULMAZ: webhook onu müşterisine göre ve yalnızca bu proof ile yerleştirir. Yine de bir deneme açılmışsa `end_second_trial` bunu düzeltir.
+
+#### `retry_charges(const Request &)` -> Response
+`POST /api/billing/retry` rotası, paneldeki **Try again** düğmesi: kart yeniden çalışıyor, o yüzden reddettiği tutar şimdi bir kez daha çekilir. Giriş yoksa 401, 404 `payments_off`, çalışan abonelik `active` değilse 409 `not_subscribed`, bir saatte `kRetriesPerHour` çağrıdan sonra 429 `rate_limited`. Hesabın her `failed` ve `uncollectible` tahsilatı `failed` olur ve `send_charge`'a gider. Başarısız olan en çok `kPausesAfter` denemeyi korur, böylece denemelerini geri alır; tahsil edilemeyen tam o kadarını alır, böylece Paddle ödendiğini söyleyene kadar ödenmemiş kalır. Sonra `refresh_rules`. `{overage: ...}` yanıtlar; içindeki `unpaid`, `takenBack` ve `asking`, panele sonucun ne olduğunu söyler.
 
 #### `cancel(const Request &, bool stop)` -> Response
 `POST /api/billing/cancel` (stop=true) ve `/api/billing/resume` (stop=false) rotaları. Çalışan bir abonelik gerekir (409 `not_subscribed`). Durdururken, önce planın üstünde borçlu olunanı tahsil etmeye çalışır (`add_charge`, sonra `send_charge`), çünkü bir abonelik şimdi kesinlikle bir tahsilat alır; buradaki başarısızlık iptali durdurmaz. Sonra Paddle: `next_billing_period` sonunda iptal ya da devam ettirmek için `scheduled_change: null` ile `PATCH`. 200 dışı -> 502. Yanıt `take_answer` üzerinden geçer. Aboneliği şu anki haliyle döndürür (hemen bittiyse null).
 
 #### `portal(const Request &)` -> Response
-`POST /api/billing/portal` rotası. Faturalar ve kart değişikliği için bir Paddle müşteri portalı oturumu oluşturur (bağlantılar kısa süre yaşar). Hesapta müşteri yoksa 409 `not_subscribed`. `{url, paymentUrl}` yanıtlar; `paymentUrl` çalışan aboneliğin ödeme yöntemini güncelleme bağlantısıdır, yoksa boş.
+`POST /api/billing/portal` rotası. Faturalar ve kart değişikliği için bir Paddle müşteri portalı oturumu oluşturur (bağlantılar kısa süre yaşar). Hesapta müşteri yoksa 409 `not_subscribed`, bir saatte `kCallsPerHour` çağrıdan sonra 429 `rate_limited`. `{url, paymentUrl}` yanıtlar; `paymentUrl` çalışan aboneliğin ödeme yöntemini güncelleme bağlantısıdır, yoksa boş.
 
 #### `amount_of(const json &totals, const char *name)` -> int64
 Metin olarak gelen bir tutarı okur. Yalnızca rakamlar ve `-` kabul edilir, başka her şey 0 verir.
@@ -309,16 +336,19 @@ Bir iade veya chargeback sonrası: `paid` bir top-up'ın `balance_topups.refunde
 4. İyi bir imza sayacı sıfırlar ve o uyarıyı temizler.
 5. `event_id`, `event_type`, `occurred_at` ve nesne `data` gerekir, yoksa 400 `invalid_event`.
 6. TEK bir transaction içinde: `INSERT INTO billing_events ... ON CONFLICT DO NOTHING RETURNING` ile `fresh` belirlenir (her olay bir kez işlenir). Taze `subscription.*` -> `store_subscription` + `settle_account`; `transaction.completed` -> `take_transaction`; `adjustment.*` -> `take_adjustment`. Commit.
-7. Commit'ten sonra: bir abonelik sahibi için `refresh_rules`; `end_second_trial` (yalnızca `subscription.*` olayları için); ödenen top-up'lar için bildirimler ("$x bakiyenize eklendi"); sonra bu transaction ya da adjustment tarafından dokunulan her top-up için kullanıcısının `refresh_rules` çağrısı; `announce(changed)`.
+7. Commit'ten sonra: `tell_left`; bir abonelik sahibi için `refresh_rules`; `end_second_trial` (yalnızca `subscription.*` olayları için); ödenen top-up'lar için bildirimler ("$x bakiyenize eklendi"); sonra bu transaction ile bir top-up'ı, tahsilatı ya da adjustment'ı olan her hesap için `refresh_rules`; `announce(changed)`.
 8. `{}` yanıtla.
 Herhangi bir şey exception fırlatırsa transaction geri alınır, hata 2xx olmayan bir yanıta dönüşür ve Paddle olayı yeniden gönderir, böylece hiçbir şey yarım kalmaz. Not: olay aynı transaction içinde görüldü olarak kaydedilir, bu yüzden geri alma onu da unutturur.
+
+#### `on_last_day(database, subscription_id)` -> bool
+Aboneliğin iptaline bir günden az kaldıysa (ya da iptal geçtiyse) true. `charge_usage` son tahsilatı o gün yapar; bu yüzden `rules_for` o andan sonra planın üstünde hiçbir şeye izin vermez.
 
 #### `rules_for(database, user_id)` -> json
 Harcama kurallarını oluşturur.
 - Böyle bir kullanıcı yoksa: `{}`.
 - Ödemeler kapalıysa, plan bilinmiyorsa veya `unlimited` ise: `{"enforced": false}`.
 - **Solo**: `{enforced, credit, account, hard, games, multiplier, extraRegions}`. `taken` = bu ayın bakiye tahsilatlarının şimdiden aldığı miktar (`transaction_id LIKE 'balance:%'` olan `overage_charges`, güncel ay için `months` JSON'undan toplanır). `allowed` = taken + (balance - stop_game), en az 0 ek; `hard` = taken + max(balance, 0). Her canlı oyun `allowed` alır. `extraRegions`, oyunları YALNIZCA bakiye bölge durdurma eşiğinin üstündeyken listeler. `multiplier`, herhangi bir oyunun ek bölgeleri varsa `usage::region_multiplier(regions)`, yoksa 1.0.
-- **Ücretli planlar**: çalışan abonelik `active` ise (tahsil edilebilir), hesap ve oyunlar limitlerini alır; değilse 0 (karttan tahsil edilemeyen bir durumda krediyi aşan hiçbir şeye izin yok: abonelik yok, deneme ya da past due).
+- **Ücretli planlar**: çalışan abonelik `active` ise, `on_last_day` değilse ve `unpaid_of` bir şey bulmuyorsa hesap ve oyunlar limitlerini alır; değilse 0. Yani karttan tahsilat yapılamazken (abonelik yok, deneme ya da past due), daha önce kullanılan bir şey ödenmemişken ve iptalden önceki son tahsilattan sonra krediyi aşan hiçbir şeye izin yoktur.
 
 #### `refresh_everyone(database)`
 Canlı bir oyunun her sahibi için `refresh_rules`. Ödemeler açılıp kapatıldığında veya taşındığında ve `run` tarafından başlangıçta bir kez kullanılır.
@@ -326,8 +356,14 @@ Canlı bir oyunun her sahibi için `refresh_rules`. Ödemeler açılıp kapatıl
 #### `open_months(database)` -> `vector<string>`
 Güncel ay ve ondan önceki iki ay, `YYYY-MM` biçiminde, en eskiden başlayarak.
 
+#### `used_above(database, user_id)` -> `map<month, cents>`
+Hesabın açık ay başına planının üstünde kullandığı miktar, tahsil edilenler düşülmeden önce. Her ay için: hesabın o ayda sahip olduğu planları bulur (`plan_history`) ve `money::plan_of_month` ile birini seçer (yani Live'da geçen ve sonra Solo'ya taşınan bir ay Live'ın kredisini korur); `unlimited`/bilinmeyenleri atlar; `used` değerini `usage::month_spend` ile alır (dolardan cent'e `llround` ile); sonra `money::owed_for_month(used, included, limit, 0)`. Limit, hesabın aşım limiti ile o ayın `overage_floors` içindeki tabanından büyük olanıdır. Solo çok büyük bir limit alır (yalnızca bakiyeden öder). `keep_used` ve `owed` kullanır.
+
+#### `keep_used(database, user_id)`
+`set_account_limit`, daha düşük bir limit yazılmadan önce kullanıcı satırının kilidi altında çağırır. Her açık ayın şu ana kadar planın üstünde kullandığını `overage_floors`'a yazar (`GREATEST` büyük olanı korur). Böylece daha düşük bir limit yalnızca kendisinden sonrasını tutar; öncesinde kullanılan, bir sonraki tahsilat ne zaman gelirse gelsin borç olarak kalır.
+
 #### `owed(database, user_id)` -> `map<month, cents>`
-Hesabın planının üstünde, açık ay başına borçlu olduğu miktar. Her ay için: hesabın o ayda sahip olduğu planları bulur (`plan_history`) ve `money::plan_of_month` ile birini seçer (yani Live'da geçen ve sonra Solo'ya taşınan bir ay Live'ın kredisini korur); `unlimited`/bilinmeyenleri atlar; Solo'ya çok büyük bir limit verir (yalnızca bakiyeden öder); `used` değerini `usage::month_spend` ile alır (dolardan cent'e `llround` ile); sonra `money::owed_for_month(used, included, limit, already_charged)`. Pozitif tutarlar döndürülür. Daha önce tahsil edilen tutarlar `overage_charges` tablosunun `months` JSON'undan gelir (hesabın bütün tahsilatları üzerinden toplanır, sorgu ortama göre filtrelemez).
+Hesabın açık ay başına planının üstünde hâlâ borçlu olduğu miktar: `used_above` eksi daha önce tahsil edilen. Yalnızca pozitif tutarlar döndürülür. Daha önce tahsil edilen tutarlar `overage_charges` tablosunun `months` JSON'undan gelir (hesabın bütün tahsilatları üzerinden toplanır, sorgu ortama göre filtrelemez).
 
 #### `pay_from_balance(database, user_id, reason)` -> `map<month, cents>`
 Borçlu olunan kullanımı önce bakiyeden öder. Bir transaction içinde: kullanıcıyı kilitler, `owed` hesaplar, `money::pay_oldest_first(months, balance)` çalıştırır (önce en eski aylar). Bir şey ödendiyse: `status='charged'` ve ayrıntısı "paid from the balance" olan bir `overage_charges` satırı ekler, `transaction_id = "balance:<id>"` yapar (böylece bir Paddle transaction'ıyla asla eşleşmez), sonra en eski top-up'lardan harcar: `use` türünde `balance_entries` ekler (source `use:<charge>:<topup>`), her top-up'ın hâlâ sahip olduğu miktarla sınırlı (cents - refunded + uses). Hiçbir top-up'a ait olmayan bir artık (örneğin kazanılan bir chargeback) `use:<charge>` kaynaklı tek bir kayıt olur. Commit eder ve HÂLÂ borçlu olunanı döndürür. Çağıranlar: `add_charge`, `charge_solo`.
@@ -339,10 +375,12 @@ Bakiyeden sonra hâlâ borçlu olunan için kart tahsilat satırını oluşturur
 Bir tahsilatı Paddle'a gönderir. Kurallar:
 - Çalışan abonelik yok: `uncollectible` olarak işaretle, false.
 - Abonelik `past_due`: hiçbir şey yapma, false (kartın çalışmasını bekle).
-- `usage_product` yok: `failed` olarak işaretle, attempts = max.
+- `usage_product` yok: en az bir denemeyle `failed` olarak işaretle, false. Reddedilen bir tahsilat gibi bir saat bekler ama ret sayılmaz: adminin bir ayarı eksiktir.
 - Ay başına bir fatura satırı oluşturur: "Use above the Studio plan in March 2026", USD, `tax_mode account_setting`.
-- `sent_at` ayarlar, `effective_from: immediately` ile `POST /subscriptions/{id}/charge`.
-- `money::charge_outcome(status)`: `Charged`, `Refused`, `Unknown`. `Unknown`, `unsure` olarak işaretler (Paddle'ın idempotency anahtarı yoktur, bu yüzden transaction'lar olup olmadığını gösterene kadar yeniden gönderilmez). Aksi halde `charged` ya da `failed` olarak işaretler, attempts +1.
+- Tahsilatı sahiplenir: bir UPDATE, yalnızca `waiting` ya da `failed` iken onu `sent_at` ve abonelik kimliğiyle `unsure` yapar. Hiçbir satır değişmediyse tahsilat başka bir gönderendedir: false. Böylece bir tahsilatı tek bir gönderen gönderir ve ortada ölen bir sunucu onu iki kez gönderilmiş değil, `unsure` bırakır.
+- `effective_from: immediately` ile `POST /subscriptions/{id}/charge`.
+- `money::charge_outcome(status)`: `Charged`, `Refused`, `Unknown`. `Unknown` onu `unsure` bırakır (Paddle'ın idempotency anahtarı yoktur, bu yüzden transaction'lar olup olmadığını gösterene kadar yeniden gönderilmez). Aksi halde `charged` ya da `failed` olarak işaretler. Üçü de bir deneme sayılır.
+- Net bir yanıttan sonra `refresh_rules`: ikinci ret plan üstü kullanımı durdurur, bir ödeme onu yeniden açar.
 - Son başarısız denemede (`kMaxChargeAttempts`) admini uyarır.
 Tahsil edildiyse true döner.
 
@@ -365,13 +403,16 @@ Eğrinin şimdiki değeri: ayın ne kadarının geçtiği (veritabanı saatinden
 Bu ortamda bakiye kaydı olan veya active/past_due aboneliği olan her hesap için, hesabın duymak istediğini söylediği şeyleri bildirir (`site::notify`): bakiye düşük (`kBalanceLow`), bölgeler durdu (`kRegionsStopped`, bölge durdurma eşiğinde veya altında ek bölgeli Solo), oyun durdu (`kGameStopped`, `standing.reached` olduğunda), eğriden daha hızlı harcama (`kSpendFast`, used >= 100 ve şu anki eğrinin üstünde). Her biri `tell` ve `clear` edilir, böylece bir kez söylenir ve ancak temizlendikten sonra yeniden söylenir. Ayrıca saatlik bir `spend_samples` satırı saklar (son bir saatte yoksa) ve 40 günden eski örnekleri siler.
 
 #### `settle_unsure(database)`
-En az 10 dakikadır `unsure` olan tahsilatlar için: aboneliğin transaction'larını Paddle'dan listeler. Biri gönderim zamanından (eksi bir dakika) sonra oluşturulmuş bir `subscription_charge` ise, aynı subtotal'a sahipse ve başka bir tahsilat tarafından kullanılmıyorsa, tahsilat onunla `charged` olur. Hiçbiri yoksa tahsilat `failed` olur ("tekrar gider"); yeniden denemenin düzgün beklemesi için `updated_at` her deneme başına bir saat geriye itilir. Paddle'a sorulamazsa (200 değil) bekler.
+En az 10 dakikadır `unsure` olan tahsilatlar için: aboneliğin transaction'larını Paddle'dan listeler. Biri gönderim zamanından (eksi bir dakika) sonra oluşturulmuş bir `subscription_charge` ise, aynı subtotal'a sahipse ve başka bir tahsilat tarafından kullanılmıyorsa, tahsilat onunla `charged` olur. Hiçbiri yoksa tahsilat `failed` olur ("tekrar gider"); yeniden denemenin düzgün beklemesi için `updated_at` her deneme başına bir saat geriye itilir. Paddle'a sorulamazsa (200 değil) bekler. En sonda, sonuçlandırdığı her hesap için `refresh_rules`.
 
 #### `charge_usage(database)`
-Haftalık aşım tahsilatı. Haftası gelmiş active/past_due abonelikleri bulur (`overage_weeks.next_at` null, geçmiş ya da iptalden önceki son gün). Her biri için: ilk görüş değilse (`next_at` null ilk kez demektir: yalnızca zamanlar), `end` nedeniyle (iptalden önceki son bakış) ya da `week` nedeniyle `add_charge`, sonra `send_charge`. Bir sonraki zamanı yazar (`now + settings.week`); iptalden önceki son bakıştan sonra, iki kez tahsilat yapılmasın diye bir sonraki zamanı iptalin ötesine taşır. Sonra `settle_unsure` ve ardından, `attempts` saat bekledikten sonra, attempts değeri maksimumun altında olan `waiting`/`failed` tahsilatları yeniden dener.
+Haftalık aşım tahsilatı. Haftası gelmiş active/past_due abonelikleri bulur (`overage_weeks.next_at` null, geçmiş ya da iptalden önceki son gün). Her biri için: iptalden önceki son bakışta önce `refresh_rules`, böylece son tahsilattan sonra planın üstünde bir şey kullanılmaz. İlk görüş değilse (`next_at` null ilk kez demektir: yalnızca zamanlar), `end` nedeniyle (iptalden önceki son bakış) ya da `week` nedeniyle `add_charge`, sonra `send_charge`. Bir sonraki zamanı yazar (`now + settings.week`); iptalden önceki son bakıştan sonra, iki kez tahsilat yapılmasın diye bir sonraki zamanı iptalin ötesine taşır. Sonra `settle_unsure` ve ardından, `attempts` saat bekledikten sonra, attempts değeri maksimumun altında olan `waiting`/`failed` tahsilatları yeniden dener.
 
 #### `check_overdue(database)`
 Kaybolan webhook'lar için bir güvenlik ağı. Dönemi bir günden uzun süre önce bitmiş ya da iptali bir saat önce geçmiş ve son 6 saatte kontrol edilmemiş çalışan abonelikler için (çalıştırma başına en fazla 100): `GET /subscriptions/{id}`, `checked_at` ayarla ve `take_answer` yap.
+
+#### `end_second_trials(database)`
+Hesabının bu ortamda başka bir aboneliği olduğu halde hâlâ `trialing` olan abonelikler (çalıştırma başına en fazla 100): `GET /subscriptions/{id}` ve `take_answer`; bu da `end_second_trial`'ı yeniden çağırır. Olay geldiğinde Paddle'ın ya da bu sunucunun ulaşılamaz olduğu zamanlar içindir.
 
 #### `replay_failed(database)`
 Paddle'dan başarısız bildirimleri ister (`GET /notifications?status=failed&per_page=200`) ve onları yeniden oynatır (`POST /notifications/{id}/replay`). Yalnızca `subscription.*`, `transaction.completed`, `adjustment.*` türündeki gerçek olayları (`origin == "event"`) yeniden oynatır; zaten `billing_events` içinde olan olayları atlar; bildirim başına en fazla `kMaxReplays` = 5 kez (`billing_replays` içinde sayılır). 5'ten sonra loglar ve admini uyarır.
@@ -380,7 +421,7 @@ Paddle'dan başarısız bildirimleri ister (`GET /notifications?status=failed&pe
 `ends_at` süresi geçmiş ve `ended` olmayan hediyesi olan hesaplar için: hesap başına bir transaction hediyeleri bitmiş olarak işaretler ve `settle_account` çalıştırır. Sonra değişenler için `announce` ve `refresh_limits`.
 
 #### `run_once(database, next_usage, next_check)`
-Billing döngüsünün bir geçişi: (1) `paid_until` süresi geçen hesaplar `paid_plan`/`paid_until` değerlerini kaybeder ve yeniden yerleştirilir (settle), sonra `announce`; (2) `next_usage` vakti geldiğinde (her `usage_every`): `charge_usage`, `charge_solo`, `check_notices`; (3) `next_check` vakti geldiğinde (her `check_every`): `check_overdue`, `replay_failed`.
+Billing döngüsünün bir geçişi: (1) `paid_until` süresi geçen hesaplar `paid_plan`/`paid_until` değerlerini kaybeder ve yeniden yerleştirilir (settle), sonra `announce`; (2) `next_usage` vakti geldiğinde (her `usage_every`): `charge_usage`, `charge_solo`, `check_notices`; (3) `next_check` vakti geldiğinde (her `check_every`): `check_overdue`, `end_second_trials`, `replay_failed`.
 
 #### Admin bölümü (ikinci anonim namespace)
 
@@ -415,7 +456,7 @@ Bir Paddle fiyatını `{id, name, cents, currency, interval, frequency, trial}` 
 `GET /api/admin/payments/prices?environment=sandbox|production` rotası. Her yer için şu an neyin satıldığını (`id`, `again`), `fromEnv` değerini (fiyatlar env dosyasından geliyorsa true) ve ortamın anahtarları varsa `available` değerini gösterir: her 1 ayda veya 1 yılda faturalanan aktif yinelenen Paddle fiyatları. Anahtarlar yoksa `keys:false` yanıtlar. Kötü bir `environment` sorgusu 400 `invalid_environment` verir. Paddle başarısızlığı 502 verir.
 
 #### `set_prices(request, admin, body)`
-Gövde `{environment, sell: [{plan, interval, id, again}] | null}`. Null, env dosyası fiyatlarına geri döner. Dizi olmayan ya da boş bir `sell` 400 `invalid_prices` verir; kötü bir ortam 400 `invalid_environment`; eksik admin e-postası 409 `admin_email_required`; anahtarsız bir ortam 409 `payments_not_configured`. Admin e-postası ve anahtarları olan yapılandırılmış bir ortam gerekir. Doğrulama: yerler geçerli olmalı ve tekrar etmemeli; kimlikler `pri_` ile başlamalı; `again`, `id`'den farklı olmalı. Her fiyat Paddle'da canlı kontrol edilir: aktif, aynı interval, frequency 1 (400 `price_not_sold`); `again` fiyatının denemesi olmamalı ve aynı tutar ve para birimine sahip olmalı (400 `price_not_same`). Daha önce satılan ve şimdi satılmayan fiyatlar `old` olur (tekrarsız, en yeni yer önce), böylece mevcut abonelikler planlarını korur. `site_settings.prices` içine kaydeder, yeniden yükler, teklif önbelleğini temizler (`offers_environment.clear()`), admine mail atar, loglar.
+Gövde `{environment, sell: [{plan, interval, id, again}] | null}`. Null, env dosyası fiyatlarına geri döner. Dizi olmayan ya da boş bir `sell` 400 `invalid_prices` verir; kötü bir ortam 400 `invalid_environment`; eksik admin e-postası 409 `admin_email_required`; anahtarsız bir ortam 409 `payments_not_configured`. Admin e-postası ve anahtarları olan yapılandırılmış bir ortam gerekir. Doğrulama: yerler geçerli olmalı ve tekrar etmemeli; kimlikler `pri_` ile başlamalı; `again`, `id`'den farklı olmalı. Her fiyat Paddle'da canlı kontrol edilir: aktif, aynı interval, frequency 1 (400 `price_not_sold`); `again` fiyatının denemesi olmamalı ve aynı tutar ve para birimine sahip olmalı (400 `price_not_same`). Daha önce satılan ve şimdi satılmayan fiyatlar `replacedAt` içindeki zamanla `old` olur (tekrarsız, en yeni yer önce); böylece mevcut abonelikler planlarını korur ve o anda açık olan bir checkout yine düzgün biter (`still_sold`). `site_settings.prices` içine kaydeder, yeniden yükler, teklif önbelleğini temizler (`offers_environment.clear()`), admine mail atar, loglar.
 
 #### `switch_payments(const Request &)` -> Response
 `POST /api/admin/payments` rotası. Tek rota, JSON gövdesindeki bir anahtarla seçilen birçok iş: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; `trials` -> `set_trials`; `sell` -> `set_prices`; hiçbiri değilse `environment`, sandbox ile production arasında geçiş yapar. Bir geçiş için admin e-postası ve yapılandırılmış bir hedef gerekir ve zaten o çalışıyorsa hiçbir şey yapmaz. `site_settings.paddle_environment` yazar, yeniden yükler, hiç aboneliği olmuş her hesabı yeniden yerleştirir (planlar artık yeni ortamı izler), `refresh_everyone`, `announce`, admine mail atar ve loglar. Admin olmayanlar 404 alır.
@@ -451,6 +492,7 @@ Bütün rotaları kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da Pa
 | POST | `/api/billing/cancel` | `cancel(request, true)` |
 | POST | `/api/billing/resume` | `cancel(request, false)` |
 | POST | `/api/billing/portal` | `portal` |
+| POST | `/api/billing/retry` | `retry_charges` |
 | POST | `/api/billing/topup` | `topup` |
 | POST | `/api/billing/extra-regions` | `set_extra_regions` |
 | POST | `/api/billing/stops` | `set_stops` |
@@ -476,6 +518,10 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 | `kMaxTopup` | 1,000,000 | Cent cinsinden en büyük top-up ($10,000) |
 | `kTopupsPerHour` | 10 | Hesap başına saatlik top-up denemesi |
 | `kMaxChargeAttempts` | 6 | Başarısız bir aşım tahsilatı için deneme sayısı |
+| `kPausesAfter` | 2 | Plan üstü kullanım, ödenene kadar durmadan önce bir tahsilatın kaç kez reddedildiği |
+| `kCallsPerHour` | 20 | Hesap başına saatlik checkout ve ayrıca müşteri sayfası sayısı |
+| `kRetriesPerHour` | 3 | Reddedilen tahsilatların hesap başına saatlik yeniden deneme sayısı |
+| `kOldPriceFor` | 24 sa | Değiştirilmiş bir fiyatın ne kadar süre daha abonelik başlatabildiği |
 | `kPaymentsNoteMax` | 500 | "Ödemeler kapalı" notunun en büyük uzunluğu |
 | `kOffersFor` | 10 dk | Paddle fiyatlarının önbellek süresi (Paddle başarısızlığından sonra 1 dk) |
 | `kRunEvery` | 5 sn | Billing thread'inin tiki |
@@ -502,13 +548,15 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 - **Kullanıcı satırı kilit sırası.** `add_charge` kullanıcıyı kilitler, `pay_from_balance` çağırır ve o yeniden kilitler (aynı transaction, sorun yok, savepoint olarak iç içe). İki thread kilitlenmesin (deadlock) diye her para fonksiyonunun önce kullanıcı satırını kilitlemesini koruyun.
 - **Webhook'lar sırasız ve iki kez gelir.** Idempotency (tekrar güvenliği) `billing_events` (bir kez ekle), `updated_at` ile korunan `ON CONFLICT` upsert'leri ve `balance_entries` içindeki `source` tekilliğinden gelir. Bir işleyiciyi değiştirirken bu korumaları koruyun.
 - **Diğer ortamın olayları** bilerek `{ignored}` ile yanıtlanır; bunu asla hataya çevirmeyin, yoksa Paddle sonsuza kadar yeniden dener.
-- **Paddle'ın idempotency anahtarı yoktur.** `Unknown` tahsilatların bu yüzden `unsure` olması ve körü körüne yeniden gönderilmeyip transaction'lar listelenerek (`settle_unsure`) çözülmesi bundandır.
+- **Paddle'ın idempotency anahtarı yoktur.** `Unknown` tahsilatların bu yüzden `unsure` olması ve körü körüne yeniden gönderilmeyip transaction'lar listelenerek (`settle_unsure`) çözülmesi bundandır. `send_charge`, Paddle'a sormadan önce tahsilatı `unsure` yapar; tahsilat gönderen yeni bir kod onun üzerinden geçmelidir.
+- **Custom data tek başına hiçbir şeyi kanıtlamaz.** Paddle'ın taşıdığını tarayıcı yazar. Yeni bir abonelik `checkout_proof` ile yerleştirilir; bu yüzden panelin açtığı her checkout'ta `proof` bulunsun. Yeni bir webhook secret'ı, o anda açık olan checkout'ların proof'unu geçersiz kılar.
 - **Tahsilatı tutara göre eşleştirme.** `take_transaction`, bir Paddle transaction'ını bir tahsilatla abonelik ve subtotal'a göre, en eskiden başlayarak eşleştirir. Aynı anda iki eşit tahsilat sırayla eşleşir.
 - **`balance:` transaction id'leri** bakiyeden ödenen tahsilatları işaretler. Birkaç sorgu `transaction_id LIKE 'balance:%'` kullanır (`rules_for`, `state`). Bu öneki başka bir şey için kullanmayın.
 - **`current_offers` HTTP çağrıları sırasında mutex'i tutar.** Paddle yanıtlayana kadar (saniyeler sürebilir) bütün çağıranlar bekler. `set_prices` önbelleği `offers_environment` değerini boşaltarak temizler.
 - **Fiyatlar iki yerde.** Env dosyası (`env_prices`) ve admin seçimi (`site_settings.prices`). `sell` listesi boş değilse admin değeri kazanır. Değiştirilen fiyatlar `old` içinde kalır, böylece mevcut abonelikler hâlâ çözülür (`price_by_id`); onları kaldırmak `store_subscription`'ın o abonelikleri atlamasına yol açar.
 - **Admin rotaları admin olmayanlara 404 döndürür**, bilerek (yolu gizlemek için).
-- **Kurallar varsayılan olarak "hiçbir şeye izin verme"dir.** `active` abonelik olmadan ücretli bir planın kuralları hesap ve oyun limitlerini 0 yapar.
+- **Kurallar varsayılan olarak "hiçbir şeye izin verme"dir.** `active` abonelik olmadan, ödenmemiş bir şey varken (`unpaid_of`) ya da iptalden önceki son günde ücretli bir planın kuralları hesap ve oyun limitlerini 0 yapar.
+- **Limiti düşürmek borcu azaltmaz.** `overage_floors`, düşürmeden önce kullanılanı tutar. Bir hesabın `overage_limit_cents` değerini düşüren yeni bir kod önce `keep_used` çağırmalıdır.
 - **`run` yalnızca main'de çalışır.** Node'lar asla tahsilat yapmaz.
 - **Solo'nun kartı yoktur.** Krediyi aşan bütün Solo harcaması bakiyeden gelir; `owed` ona çok büyük bir limit verir, çünkü `rules_for` onu zaten durdurur.
 - **Para her yerde cent'tir; Paddle'dan gelen metinler** `amount_of` üzerinden geçer (rakam olmayan metin hata değil, 0 olur). Veritabanı değerleri üzerinde `std::stoll` geçerli sayıları varsayar.
@@ -520,7 +568,7 @@ Billing thread'i (`main.cpp` içinde bir `std::jthread` olarak başlatılır). D
 
 1. **Yeni bir webhook olay türü eklemek.** `webhook` içinde `subscription.`, `transaction.completed`, `adjustment.` yanına, anonim namespace içindeki yeni bir `take_xxx(database, event["data"])` fonksiyonunu çağıran bir dal ekleyin (`webhook`'un üstüne yazın). Aynı Transaction içinde ve idempotent tutun (`ON CONFLICT` kullanın). Kayıp olaylar yeniden oynatılabilsin diye aynı türü `replay_failed` içindeki `wanted` listesine ekleyin. Olay commit'ten sonra bir takip işi gerektiriyorsa, `transaction.commit()` bloğundan sonra ekleyin.
 2. **Yeni bir ücretli plan ya da interval eklemek.** Planların kendisi `ansekai::auth` içinde yaşar (plans.hpp). Burada: planı `price_places` içindeki döngüye ve `set_trials`/`parse_prices` içindeki `choosable_plan` ve `rank` ile kontrol edilen listeye ekleyin; `settle_account` ve `rules_for` zaten `rank` ve `find_plan` üzerinden çalışır. Sonra fiyatları env'de (`ANSEKAI_PADDLE_PRICES`) veya admin panelinde ayarlayın.
-3. **Bir limiti değiştirmek (top-up aralığı, deneme sayısı, alt sınırlar).** Dosyanın başındaki sabitleri düzenleyin (`kMinTopup`, `kMaxTopup`, `kTopupsPerHour`, `kMaxChargeAttempts`, `kMinimumCents`, `kMaxLimitCents`). Durdurma eşikleri için `set_stops` içindeki sayıları değiştirin. Panel bu sayıları gösteriyorsa, `balance_json` `minCents`/`maxCents` verir, yani panel onu takip eder. Haftalık dönem ve geçişler için `billing_week_seconds`, `billing_usage_seconds`, `billing_check_seconds` config değerlerini kullanın (`configure` içinde okunur).
+3. **Bir limiti değiştirmek (top-up aralığı, deneme sayısı, alt sınırlar).** Dosyanın başındaki sabitleri düzenleyin (`kMinTopup`, `kMaxTopup`, `kTopupsPerHour`, `kCallsPerHour`, `kRetriesPerHour`, `kMaxChargeAttempts`, `kPausesAfter`, `kMinimumCents`, `kMaxLimitCents`). Durdurma eşikleri için `set_stops` içindeki sayıları değiştirin. Panel bu sayıları gösteriyorsa, `balance_json` `minCents`/`maxCents` verir, yani panel onu takip eder. Haftalık dönem ve geçişler için `billing_week_seconds`, `billing_usage_seconds`, `billing_check_seconds` config değerlerini kullanın (`configure` içinde okunur).
 4. **Yeni bir admin ödeme ayarı eklemek.** YENİ bir migration'a sütun ekleyin (eskisini asla düzenlemeyin), `open_plan_requests` gibi doğrulayan, `UPDATE site_settings` yapan, `site::load` çağıran ve `admin_payments` döndüren bir işleyici ekleyin; `switch_payments` içinde `environment` yedeğinden önce bir anahtar testi ekleyin ve değeri `admin_payments` içinde gösterin.
 5. **Yeni bir rota eklemek.** İşleyiciyi anonim namespace içine yazın (`auth::request_user`, `billing::enabled()`, `auth::is_json` kontrol edin, `db::thread_connection()` kullanın), sonra `add_routes` içinde `RouteMode::Blocking` ile kaydedin. Para değişiklikleri: bir Transaction içinde kullanıcı kilidini alın, commit edin, sonra `refresh_rules`.
 6. **Geliştiriciler için yeni bir bildirim eklemek.** `site::notify` içine (başka modül) bir tür ekleyin, sonra `check_notices` içinde koşul sağlandığında `notify::tell(...)`, sağlanmadığında `notify::clear(...)` çağırın; böylece her dönemde bir kez söylenir.

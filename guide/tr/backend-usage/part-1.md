@@ -342,7 +342,7 @@ Bir hesabın bir ayda kullandığı doları hesaplar.
 - Yerel okuma boyunca `hold_flush()` tutar.
 - Hesabın her oyununu (silinmişler de) o ay için kapalı ay join'leriyle okur. `spend.games[game]` değerini `costs_of(game, 0).total()` ile doldurur (dahil çalıştırma yok, aşımı paylaştırmak için).
 - Çarpan en fazla 1 ise: toplam `costs_of(used + remote_month(...), included_runs)` olur.
-- Çarpan 1'in üstündeyse: "ücretsiz" bölgelerin kümesini kurar: bu sunucunun kendi bölgesi, artı her oyunun ilk `room_regions` girdisi ve home node'unun bölgesi. `network_members` içinde bölgesi ücretsiz olmayan node'lar `paid` olur. Ücretli node'ların kullanımı `extra` içinde toplanır ve çarpanla ücretlendirilir; `spend.extra` bu kısmı tutar, `total` taban artı extra'dır.
+- Çarpan 1'in üstündeyse: "ücretsiz" bölgelerin kümesini kurar: bu sunucunun kendi bölgesi, artı her oyunun ilk `room_regions` girdisi ve home node'unun bölgesi. Canlı bir oyun sayılır; silinmiş bir oyun da, bu ayda ya da daha sonra silindiyse ve en az 7 gün yaşadıysa sayılır. `network_members` içinde bölgesi ücretsiz olmayan node'lar `paid` olur. Ücretli node'ların kullanımı `extra` içinde toplanır ve çarpanla ücretlendirilir; `spend.extra` bu kısmı tutar, `total` taban artı extra'dır.
 - `check_limits`, `standing_of` ve `billing/billing.cpp` tarafından çağrılır.
 
 #### `bool fits_plan(Database &, game_id, old_bytes, new_bytes)`

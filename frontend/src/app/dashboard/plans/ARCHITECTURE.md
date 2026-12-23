@@ -23,8 +23,8 @@ Buy a paid plan:
 ```
 PlanPicker link --> checkout/page.tsx checks --> CheckoutForm
  user ticks terms --> POST /api/billing/checkout {plan, interval, acceptTerms}
-                  <-- {customerId, priceId, userId}  (kept in the buyer ref)
- loadPaddle --> Paddle.Checkout.open (inline, customData.user_id)
+                  <-- {customerId, priceId, userId, proof}  (kept in the buyer ref)
+ loadPaddle --> Paddle.Checkout.open (inline, customData.user_id and proof)
  Paddle events: checkout.loaded/updated --> totals (tax) shown in Order box
                 checkout.completed --> paid=true --> poll GET /api/billing every 1500 ms
  Paddle --webhook--> backend sets plan

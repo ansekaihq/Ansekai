@@ -230,7 +230,7 @@ Paddle is the payment provider (merchant of record). In Ansekai a developer acco
 - `AMOUNTS`: cents Paddle sells those for as strings: 4900, 49000, 29900, 299000. Comment: Studio by the month comes with two free weeks.
 - `OTHER_PRICES`: extra prices the admin can pick from: a twin of Studio month without a trial (`pri_studio_month_again`), a cheaper Studio (`pri_studio_month_new`, 3900) and its twin (`pri_studio_month_new_again`), an archived one, and one that does not renew (interval `None`). Tuple shape (amount, interval, status).
 - `USAGE_PRODUCT = "pro_usage"`: the product id charges of use go under.
-- `paddle`: the in-memory state of the fake: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (ordered list like `("charge", sub_id)`), `charge_answer` (`"ok"`, `"lost"` or `"broken"`), `charged` (transactions Paddle "made").
+- `paddle`: the in-memory state of the fake: `customers`, `transactions`, `subscriptions`, `patches`, `charges`, `portals`, `notifications`, `replays`, `calls` (ordered list like `("charge", sub_id)`), `charge_answer` (`"ok"`, `"refused"`, `"lost"` or `"broken"`), `charged` (transactions Paddle "made"), `refusing` (ids of subscriptions whose card refuses to end a trial).
 - `KEYS`: the two bearer keys the fake accepts (sandbox and production test keys).
 - `ids`: an `itertools.count(1)` for making ids.
 
@@ -243,8 +243,11 @@ Server environment for payments: sandbox mode, API URL to the fake, API key, web
 #### `stamp(moment=None)`
 Formats a time as an ISO UTC string with microseconds and `Z`, like Paddle does.
 
-#### `subscription(sub_id, customer, price, status="active", scheduled=None, user=None)`
-Builds a Paddle subscription JSON: id, status, customer, times, a 30-day billing period (none when `canceled`), `scheduled_change`, one active item with the price id, and `custom_data` with a `user_id` when given.
+#### `carried(customer)`
+What the checkout of an account carries: the user id and the proof that the server gives for this customer (HMAC-SHA256 with `WEBHOOK_SECRET` over `checkout:<user>:<customer>`). The account comes from `billing_customers`. Used by `subscription` and by the tests of the checkout.
+
+#### `subscription(sub_id, customer, price, status="active", scheduled=None)`
+Builds a Paddle subscription JSON: id, status, customer, times, a 30-day billing period (none when `canceled`), `scheduled_change`, one active item with the price id, and the `custom_data` of `carried(customer)`.
 
 #### `class FakePaddle(http.server.BaseHTTPRequestHandler)`
 The fake Paddle API server.
@@ -252,7 +255,7 @@ The fake Paddle API server.
 - `answer(status, data)`: sends JSON as `{"data":..,"meta":{..}}` for success or `{"error":..}` for status 400 and above.
 - `body()`: reads the JSON request body (`null` if empty).
 - `do_GET`: `/customers?email=` finds customers by email; `/subscriptions/<id>` returns a stored one; `/notifications?status=` lists stored notifications with that status; `/transactions?subscription_id=` lists `charged` transactions of one subscription (a charge whose answer was lost is among them); `/prices/<id>` and `/prices?status=`; anything else 404.
-- `do_POST`: first checks the `Authorization` is one of `KEYS` and `Paddle-Version` is `1`, else 403. Then: `/customers` (409 if the email exists, else makes `ctm_...`), `/transactions` (makes a `draft` transaction and stores it), `/subscriptions/<id>/cancel` (records the call; `effective_from: immediately` cancels now, otherwise sets a scheduled cancel at period end), `/notifications/<id>/replay` (records, and 0.2 s later sends the same event again to the webhook with the same `event_id` through a `threading.Timer`, answer 202), `/subscriptions/<id>/charge` (records, stores the charge, and unless `charge_answer` is `broken` records a transaction in `charged`; `lost` and `broken` answer 502, otherwise 200), `/subscriptions/<id>/activate` (ends a trial: status becomes `active`), `/customers/<id>/portal-sessions` (returns fake portal urls), else 404.
+- `do_POST`: first checks the `Authorization` is one of `KEYS` and `Paddle-Version` is `1`, else 403. Then: `/customers` (409 if the email exists, else makes `ctm_...`), `/transactions` (makes a `draft` transaction and stores it), `/subscriptions/<id>/cancel` (records the call; `effective_from: immediately` cancels now, otherwise sets a scheduled cancel at period end), `/notifications/<id>/replay` (records, and 0.2 s later sends the same event again to the webhook with the same `event_id` through a `threading.Timer`, answer 202), `/subscriptions/<id>/charge` (records and stores the charge; `refused` answers 400 `subscription_payment_declined`; unless `charge_answer` is `broken` it records a transaction in `charged`; `lost` and `broken` answer 502, otherwise 200), `/subscriptions/<id>/activate` (ends a trial: status becomes `active`, or 400 `subscription_payment_declined` for a subscription in `refusing`), `/customers/<id>/portal-sessions` (returns fake portal urls), else 404.
 - `do_PATCH`: changes a subscription (items, scheduled change), records the patch in `paddle["patches"]`.
 
 #### `start_paddle()`
@@ -270,7 +273,7 @@ Polls a function every 0.2 s; on timeout calls `check(False, what)` which fails 
 #### `test_billing()`
 The big one. Uses `billing(path, body, cookie)` (an inner helper for `/api/billing...`).
 1. State: `GET /api/billing` shows payments enabled, environment `sandbox`, the client token, intervals per plan, no subscription, and `offers` with price, currency and trial taken from Paddle (Studio month has the 14-day trial, Live year none). Without a cookie it is 401. `GET /api/billing/offers` is public (the landing page uses it) and has no `clientToken`.
-2. Checkout: free plan `solo` is refused (400), an interval with no Paddle price (`week`) is refused, missing terms gives `terms_required`. A good one returns a `customerId`, `priceId`, `userId`; a `terms_acceptances` row (kind `purchase`, detail `studio:month`) is kept; the fake Paddle has a customer with the account email and no draft transaction is left. A second checkout keeps the same customer.
+2. Checkout: free plan `solo` is refused (400), an interval with no Paddle price (`week`) is refused, missing terms gives `terms_required`. A good one returns a `customerId`, `priceId`, `userId` and a `proof` that matches `carried`; a `terms_acceptances` row (kind `purchase`, detail `studio:month`) is kept; the fake Paddle has a customer with the account email and no draft transaction is left. A second checkout keeps the same customer.
 3. Webhook trust: wrong secret gives 401, a signature an hour old gives 401, plan unchanged. A signed `subscription.created` gives the plan `studio`, the event is kept in `billing_events` once; the same `event_id` again still answers 200 (idempotent).
 4. Rules of a running subscription: the panel shows it; a second checkout for the same account gives 409; `POST /api/plan` to change plan gives 409 (a plan paid through Paddle does not change around it); `/change` gives 404; buying again for a year gives `already_subscribed`; an older `subscription.updated` (a day old, other price) that comes late is ignored.
 5. Cancel and resume: `/cancel` sets `cancelAt` and keeps the plan; a new plan checkout still says `already_subscribed`; `/resume` clears it and the fake got a PATCH with `scheduled_change: None`. `/portal` returns the Paddle portal `url` and `paymentUrl`.
@@ -314,10 +317,20 @@ Hostile requests on money. Inner `billing(cookie, route, body, extra, content_ty
 
 #### `test_billing_fixes()`
 Regression tests for fixed money bugs. Inner helpers: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (SQL insert/add to `plugin_usage` for this or an earlier month), `charges(user_id)` (count of `overage_charges` whose `transaction_id` does not start with `balance:`), `me(cookie)` (user id).
-- Trial only once: a first Studio checkout has `trial` true and price `pri_studio_month`. After a first trial subscription is canceled, the next checkout uses `pri_studio_month_again` (no trial, `trial` false) and the panel offer shows `trial` None. A subscription opened by hand with the trial price while trialing is activated at once (`("activate", sub)` in the fake calls) and becomes `active`.
+- Trial only once: a first Studio checkout has `trial` true and price `pri_studio_month`. After a first trial subscription is canceled, the next checkout uses `pri_studio_month_again` (no trial, `trial` false) and the panel offer shows `trial` None. A subscription opened by hand with the trial price while trialing is activated at once (`("activate", sub)` in the fake calls) and becomes `active`. A second trial whose card refuses the payment is canceled at once and leaves the account on `solo`.
 - Race: four cancels at the same moment (threads) charge the overage once (one `overage_charges` row, one `("charge", sub_race)` call).
 - Plan of the month: an account on Live last month (via a `plan_history` row) and Studio now, with 200 million runs last month (38 dollars on Studio, 18 above credit; 20 dollars on Live, inside its credit of 75), gets no charge; `plan_history` keeps `studio` as the latest row.
 - Lost answers: with `charge_answer = "lost"` the charge row becomes `unsure` and is not sent again (one charge call after 5 s). After the row's `updated_at` is moved 11 minutes back, the server asks Paddle's transactions, finds it, and marks it `charged` with a `txn_` id, still one charge call. Then with `broken` (Paddle failed before charging) the next charge is `unsure`; after the 11 minute move and answer `ok`, the server sends it again and two charges exist in the fake, each once. The `finally` resets `charge_answer` to `ok`.
+
+#### `test_overage_escapes()`
+What was used above the plan is paid, and only a checkout of this server gives a plan. Inner helpers: `billing(cookie, path, body)`, `subscribe(cookie, sub_id, plan)`, `me(cookie)`, `runs(game, count)`, `rules(user)` (the `spend_rules` of the account), `wait_a_week(user)` (moves the weekly look an hour ahead).
+- A lower limit: an account uses 30 dollars of runs under a high limit, then both limits go to 0 and more runs come. The weekly charge is exactly what was owed when the limit went down.
+- A card that refuses (`charge_answer = "refused"`): after one refusal the rules stay as they are; after the second (`updated_at` moved 2 hours back) the account may use nothing above its plan and the panel shows `unpaid`. `/retry` with the same card changes nothing; with a good card `unpaid` is 0 and the limit works again. The `finally` resets `charge_answer`.
+- An account with an `uncollectible` charge (`bounced`) gets nothing above its plan. `/retry` with a card that refuses leaves it so, and with a Paddle that says nothing (`broken`) `asking` is true and the rules stay closed. When the server asks Paddle 11 minutes later, the charge goes again and the limit works.
+- The bank: an `adjustment.created` with `chargeback` for a paid charge closes the rules at once, `/retry` can't pay it (`unpaid` equals `takenBack`), and a `chargeback_reverse` opens them again.
+- The last day: with `cancel_at` 20 hours ahead the rules allow nothing above the plan.
+- Checkouts this server didn't open: a subscription with a customer of another account, with an unknown customer, or with the proof of another customer is answered 200 but not kept, and no plan changes. The account whose customer was named can still buy.
+- Limit of calls: 25 checkouts in a row give at least five 429.
 
 #### `test_trials(admin, path)`
 Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`. Only paid plans and booleans are accepted (400 for `solo` or `"no"`); a developer gets 404. Turning Studio trials off: the landing offer shows no trial, a first checkout gives `trial` false and the price `pri_studio_month_again`, and a trialing subscription that starts anyway gets activated at once. `finally` turns it on again; the offer has a trial again.

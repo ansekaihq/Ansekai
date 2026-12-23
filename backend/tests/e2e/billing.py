@@ -33,7 +33,7 @@ USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
 paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
-          "charge_answer": "ok", "charged": []}
+          "charge_answer": "ok", "charged": [], "refusing": set()}
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
 
@@ -64,7 +64,13 @@ def stamp(moment=None):
     return (moment or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def subscription(sub_id, customer, price, status="active", scheduled=None, user=None):
+# What the checkout of an account carries: the server gives it the proof that this customer is of this account
+def carried(customer):
+    user = main_sql(f"SELECT user_id FROM billing_customers WHERE customer_id = '{customer}'")
+    return {"user_id": user, "proof": hmac.new(WEBHOOK_SECRET.encode(), f"checkout:{user}:{customer}".encode(), hashlib.sha256).hexdigest()}
+
+
+def subscription(sub_id, customer, price, status="active", scheduled=None):
     now = datetime.now(timezone.utc)
 
     return {
@@ -76,7 +82,7 @@ def subscription(sub_id, customer, price, status="active", scheduled=None, user=
         "current_billing_period": None if status == "canceled" else {"starts_at": stamp(now), "ends_at": stamp(now + timedelta(days=30))},
         "scheduled_change": scheduled,
         "items": [{"status": "active", "quantity": 1, "recurring": True, "price": {"id": price}}],
-        "custom_data": {"user_id": user} if user else None,
+        "custom_data": carried(customer),
     }
 
 
@@ -165,6 +171,9 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             paddle["calls"].append(("charge", path.split("/")[2]))
             paddle["charges"].append({"subscription": path.split("/")[2], **body})
 
+            if paddle["charge_answer"] == "refused":
+                return self.answer(400, {"type": "request_error", "code": "subscription_payment_declined", "detail": "the card refused it"})
+
             # lost: Paddle charged and the answer never came, broken: Paddle failed before it charged
             if paddle["charge_answer"] != "broken":
                 cents = sum(int(item["price"]["unit_price"]["amount"]) for item in body["items"])
@@ -180,6 +189,10 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         if path.startswith("/subscriptions/") and path.endswith("/activate"):
             paddle["calls"].append(("activate", path.split("/")[2]))
             sub = paddle["subscriptions"][path.split("/")[2]]
+
+            if sub["id"] in paddle["refusing"]:
+                return self.answer(400, {"type": "request_error", "code": "subscription_payment_declined", "detail": "the card refused it"})
+
             sub.update(status="active", updated_at=stamp())
             return self.answer(200, sub)
 
@@ -268,6 +281,7 @@ def test_billing():
     user_id = json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["id"]
     customer = made["customerId"]
     check(status == 200 and made["priceId"] == "pri_studio_month" and made["userId"] == user_id, f"a checkout gives Paddle.js the customer and the price, got {status} {made}")
+    check({"user_id": user_id, "proof": made["proof"]} == carried(customer), "and the proof that they belong together")
     check(paddle["customers"][customer] == "billing.owner@example.com" and not paddle["transactions"], "the customer of Paddle has the email of the account, no draft is left in Paddle")
     check(billing("/checkout", {"plan": "live", "interval": "year", "acceptTerms": True})[1]["customerId"] == customer, "a second checkout keeps the customer")
 
@@ -829,6 +843,129 @@ def test_billing_fixes():
         check(len([item for item in paddle["charged"] if item["subscription_id"] == "sub_lostcharge"]) == 2, "and each charge happened once")
     finally:
         paddle["charge_answer"] = "ok"
+
+    # A second trial whose payment the card refuses gives no plan, it ends at once
+    paddle["refusing"].add("sub_trial_three")
+    send_event("subscription.canceled", dict(paddle["subscriptions"]["sub_trial_two"], status="canceled", current_billing_period=None, updated_at=stamp()))
+    subscribe(trier, "sub_trial_three", status="trialing")
+    wait_until(lambda: main_sql("SELECT status FROM billing_subscriptions WHERE id = 'sub_trial_three'") == "canceled", "a second trial nobody pays for ends")
+    check(plan_of(trier) == "solo", "and leaves no plan behind")
+
+
+def test_overage_escapes():
+    """Ways around paying for use above the plan: a limit taken down before the charge, a card that refuses, a checkout made up by hand, games that are gone."""
+    def billing(cookie, path="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + path, body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def subscribe(cookie, sub_id, plan="studio"):
+        customer = billing(cookie, "/checkout", {"plan": plan, "interval": "month", "acceptTerms": True})[1]["customerId"]
+        paddle["subscriptions"][sub_id] = subscription(sub_id, customer, f"pri_{plan}_month")
+        check(send_event("subscription.created", paddle["subscriptions"][sub_id]) == 200 and plan_of(cookie) == plan, f"{sub_id} is placed")
+        return customer
+
+    def me(cookie):
+        return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+
+    def runs(game, count):
+        main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, {count}) "
+                 f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    def rules(user):
+        return json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{user}'"))
+
+    def wait_a_week(user):
+        main_sql(f"INSERT INTO overage_weeks (user_id, next_at) VALUES ('{user}', now() + interval '1 hour') ON CONFLICT (user_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+
+    # The limit goes to nothing a moment before the weekly charge: what was used under it is charged anyway, and no more than that
+    dodger = new_account("escape.dodger@example.com")
+    game = json.loads(create_game(dodger, "Dodge Game")[2])["game"]["id"]
+    customer = subscribe(dodger, "sub_dodger")
+    dodger_id = me(dodger)
+    wait_a_week(dodger_id)
+    check(billing(dodger, "/limit", {"cents": 100000})[0] == 200 and billing(dodger, "/game-limit", {"gameId": game, "cents": 100000})[0] == 200, "use above the plan is allowed")
+    runs(game, 160000000)  # 30 dollars of runs above the ten million of the plan, its credit is 20
+    owed = billing(dodger)[1]["overage"]["overage"]
+    check(owed > 500, f"it used something above its plan, got {owed}")
+    check(billing(dodger, "/game-limit", {"gameId": game, "cents": 0})[0] == 200 and billing(dodger, "/limit", {"cents": 0})[0] == 200, "then the limits go to nothing")
+    runs(game, 100000000)
+    main_sql(f"UPDATE overage_weeks SET next_at = now() WHERE user_id = '{dodger_id}'")
+    wait_until(lambda: main_sql(f"SELECT status FROM overage_charges WHERE user_id = '{dodger_id}'") == "charged", "the week is charged")
+    charged = int(main_sql(f"SELECT cents FROM overage_charges WHERE user_id = '{dodger_id}'"))
+    check(charged == owed, f"what was used under the limit is charged and nothing after it, got {charged} of {owed}")
+
+    # A card that refuses twice: the use above the plan stops until the charge is paid
+    wait_a_week(dodger_id)
+    check(billing(dodger, "/limit", {"cents": 100000})[0] == 200 and rules(dodger_id)["account"] == 100000, "the limit is up again")
+    paddle["charge_answer"] = "refused"
+
+    try:
+        main_sql(f"UPDATE overage_weeks SET next_at = now() WHERE user_id = '{dodger_id}'")
+        wait_until(lambda: main_sql(f"SELECT attempts FROM overage_charges WHERE user_id = '{dodger_id}' AND status = 'failed'") == "1", "the card refuses the charge")
+        check(rules(dodger_id)["account"] == 100000, "one refusal stops nothing")
+        main_sql(f"UPDATE overage_charges SET updated_at = now() - interval '2 hours' WHERE user_id = '{dodger_id}' AND status = 'failed'")
+        wait_until(lambda: main_sql(f"SELECT attempts FROM overage_charges WHERE user_id = '{dodger_id}' AND status = 'failed'") == "2", "and again")
+        wait_until(lambda: rules(dodger_id)["account"] == 0, "then nothing above the plan is left")
+        overage = billing(dodger)[1]["overage"]
+        check(overage["unpaid"] > 0 and overage["limit"] == 100000, f"the panel says what is open, got {overage}")
+        check(billing(dodger, "/retry", {})[1]["overage"]["unpaid"] > 0, "a try with the same card changes nothing")
+    finally:
+        paddle["charge_answer"] = "ok"
+
+    status, body = billing(dodger, "/retry", {})
+    check(status == 200 and body["overage"]["unpaid"] == 0 and rules(dodger_id)["account"] == 100000, f"with a good card it goes on, got {status} {body}")
+
+    # One that found no subscription counts like two refusals once there is one again: a card that refuses it opens nothing, and neither does a Paddle
+    # that says nothing
+    bounced = new_account("escape.bounced@example.com")
+    bounced_customer = subscribe(bounced, "sub_bounced")
+    bounced_id = me(bounced)
+    wait_a_week(bounced_id)
+    main_sql(f"INSERT INTO overage_charges (user_id, environment, months, cents, reason, status) VALUES ('{bounced_id}', 'sandbox', '{{\"2026-12\": 900}}', 900, 'week', 'uncollectible')")
+    check(billing(bounced, "/limit", {"cents": 100000})[0] == 200 and rules(bounced_id)["account"] == 0, "an account that owes gets nothing above its plan")
+    paddle["charge_answer"] = "refused"
+
+    try:
+        overage = billing(bounced, "/retry", {})[1]["overage"]
+        check(overage["unpaid"] > 0 and not overage["asking"] and rules(bounced_id)["account"] == 0, f"a refusal is no payment, got {overage}")
+        paddle["charge_answer"] = "broken"
+        overage = billing(bounced, "/retry", {})[1]["overage"]
+        check(overage["unpaid"] > 0 and overage["asking"] and rules(bounced_id)["account"] == 0, f"nor is silence, got {overage}")
+    finally:
+        paddle["charge_answer"] = "ok"
+
+    main_sql(f"UPDATE overage_charges SET updated_at = now() - interval '11 minutes' WHERE user_id = '{bounced_id}' AND status = 'unsure'")
+    wait_until(lambda: rules(bounced_id)["account"] == 100000, "Paddle is asked, the charge goes again and with it the use above the plan")
+
+    # A payment taken back through the bank stops the use above the plan at once, no card pays that one, and the bank gives it back
+    main_sql(f"UPDATE overage_charges SET transaction_id = 'txn_escape_bank' WHERE user_id = '{bounced_id}'")
+    bank = {"id": "adj_escape_taken", "action": "chargeback", "status": "approved", "transaction_id": "txn_escape_bank", "customer_id": bounced_customer, "created_at": stamp(),
+            "totals": {"subtotal": "900", "currency_code": "USD"}}
+    check(send_event("adjustment.created", bank) == 200 and rules(bounced_id)["account"] == 0, "the bank took a payment back")
+    overage = billing(bounced, "/retry", {})[1]["overage"]
+    check(overage["unpaid"] == overage["takenBack"] == 900, f"a card can't pay it, got {overage}")
+    check(send_event("adjustment.created", {**bank, "id": "adj_escape_given", "action": "chargeback_reverse"}) == 200 and rules(bounced_id)["account"] == 100000, "and gave it back")
+
+    # The last day of a subscription: it is charged once more and nothing above the plan comes after that
+    main_sql(f"UPDATE billing_subscriptions SET cancel_at = now() + interval '20 hours' WHERE id = 'sub_dodger'")
+    wait_until(lambda: rules(dodger_id)["account"] == 0, "the last day has no use above the plan")
+
+    # A checkout made up in the browser: the customer of someone else, or nobody's, gives no plan to anyone
+    victim = new_account("escape.victim@example.com")
+    victim_customer = billing(victim, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+    thief = new_account("escape.thief@example.com")
+
+    for name, by, custom in (("sub_made_up", victim_customer, {"user_id": me(thief)}), ("sub_nobody", "ctm_nobody", {"user_id": me(thief)}),
+                             ("sub_other_proof", victim_customer, carried(customer))):
+        paddle["subscriptions"][name] = dict(subscription(name, by, "pri_studio_month"), custom_data=custom)
+        check(send_event("subscription.created", paddle["subscriptions"][name]) == 200, "the event is taken")
+        check(main_sql(f"SELECT count(*) FROM billing_subscriptions WHERE id = '{name}'") == "0" and plan_of(thief) == "solo" and plan_of(victim) == "solo", f"{name} belongs to nobody")
+
+    check(billing(victim, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[0] == 200, "and the victim can still buy")
+
+    # An account has so many calls to Paddle in an hour
+    statuses = [billing(victim, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[0] for _ in range(25)]
+    check(statuses.count(429) >= 5, f"checkouts have a limit, got {statuses}")
 
 
 def test_trials(admin, path):

@@ -104,6 +104,7 @@ HTTP route'larını kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da 
 | POST | `/api/billing/cancel` | `cancel(request, true)` |
 | POST | `/api/billing/resume` | `cancel(request, false)` |
 | POST | `/api/billing/portal` | `portal` |
+| POST | `/api/billing/retry` | `retry_charges` |
 | POST | `/api/billing/topup` | `topup` |
 | POST | `/api/billing/extra-regions` | `set_extra_regions` |
 | POST | `/api/billing/stops` | `set_stops` |

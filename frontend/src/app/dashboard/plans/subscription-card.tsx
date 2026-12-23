@@ -12,6 +12,7 @@ const chargeWords: Record<UsageCharge["status"], string> = {
   waiting: "Waiting for the payment to go through",
   failed: "Couldn't charge, tried again soon",
   uncollectible: "Not charged",
+  unsure: "On its way to Paddle",
 };
 
 const reasonWords: Record<UsageCharge["reason"], string> = {

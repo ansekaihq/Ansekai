@@ -43,6 +43,7 @@ Spending limit:
 ```
 input or quick amount -> save(cents) -> POST /api/billing/limit | /game-limit
   -> body.overage replaces local state | error code -> message
+Try again (overage.unpaid > overage.takenBack) -> retry() -> POST /api/billing/retry -> body.overage
 ```
 
 Legal page: server component, reads `getSite()`, `siteOrigin()`, `legalText(...)` from `lib`.
@@ -51,7 +52,7 @@ Legal page: server component, reads `getSite()`, `siteOrigin()`, `legalText(...)
 
 - Memory only (React state, refs): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` refs (`closed`, `stuck`, `pointer`).
 - Browser storage: `localStorage` key `ansekai-cookie-notice` (cookie notice seen). `lib/return-to` keeps the saved return address (key `ansekai-return`); `ReturnAfterSignIn` consumes it.
-- Database: none here. The spending limit is stored by the backend behind the two billing routes.
+- Database: none here. The spending limit is stored by the backend behind the billing routes.
 - Files: none.
 - GPU: the globe buffers and renderer, freed in `ParticleStage` `stop`.
 
@@ -86,7 +87,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 
 ## Tests
 
-No test file covers these components. The frontend `npm test` runs only `src/lib/kumi/*.test.ts`. The billing routes behind `SpendLimit` are exercised in `backend/tests/e2e/billing.py` (`/limit`, `/game-limit`). Components are checked by lint and by hand.
+No test file covers these components. The frontend `npm test` runs only `src/lib/kumi/*.test.ts`. The billing routes behind `SpendLimit` are exercised in `backend/tests/e2e/billing.py` (`/limit`, `/game-limit`, `/retry`). Components are checked by lint and by hand.
 
 ## How to add or change
 

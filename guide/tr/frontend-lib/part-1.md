@@ -113,10 +113,10 @@ Backend'in tuttuğu haliyle bir Paddle aboneliği: `id`, `status` (`"active" | "
 `Offer` = Paddle'ın bir planı şu anda sattığı şey: `cents`, `currency` ve isteğe bağlı bir `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). Backend bunu Paddle'dan okur, böylece site ödeme ekranından farklı bir fiyat göstermez. `Offers` = plan -> interval -> `Offer` şeklinde kısmi bir harita.
 
 #### `type UsageCharge`
-Planın kredisinin üstündeki kullanım; her hafta ve iptalden önce tahsil edilir. Alanlar: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible"`), `reason` (`"week" | "cancel" | "end"`), `months` (bunun ne kadarının hangi aya ait olduğu), `refundedCents` (Paddle'daki iadeler ve itirazlı ödeme iadeleri, chargeback), `fromBalance` (karttan değil bakiyeden ödendi).
+Planın kredisinin üstündeki kullanım; her hafta ve iptalden önce tahsil edilir. Alanlar: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible" | "unsure"`), `reason` (`"week" | "cancel" | "end"`), `months` (bunun ne kadarının hangi aya ait olduğu), `refundedCents` (Paddle'daki iadeler ve itirazlı ödeme iadeleri, chargeback), `fromBalance` (karttan değil bakiyeden ödendi).
 
 #### `type Overage`
-Hesabın bu ay nerede durduğu, cent cinsinden: `credit` (planın ödediği), `used`, `overage`, `reached`, `limit` (hesabın limiti, asla oyunların toplamının altında olmaz), `gamesLimit`, `chargeable` (ücretli bir abonelik çalışıyor; abonelik yoksa limitler hiçbir şeye izin vermez), `games` (oyun başına `{id, name, limit}`).
+Hesabın bu ay nerede durduğu, cent cinsinden: `credit` (planın ödediği), `used`, `overage`, `reached`, `limit` (hesabın limiti, asla oyunların toplamının altında olmaz), `gamesLimit`, `chargeable` (ücretli bir abonelik çalışıyor; abonelik yoksa limitler hiçbir şeye izin vermez), `unpaid` (kartın reddettiği tahsilatlar ve chargeback'ler; 0'dan büyükken planın üstünde hiçbir şey yok), `takenBack` (bunun banka üzerinden geri dönen kısmı), `asking` (Paddle bunun bir tahsilatına henüz yanıt vermedi), `games` (oyun başına `{id, name, limit}`).
 
 #### `centsText(cents)`
 `money(cents / 100)`. Örnek: `centsText(1250)` `"$12.50"` verir. `components/billing/spend-limit.tsx` içinde kullanılır.

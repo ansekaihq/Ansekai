@@ -58,12 +58,12 @@ Hesap için hızlı tutar düğmeleri, sent cinsinden: 0, 1000, 2500, 5000, 1000
 Tek bir oyun için hızlı tutarlar, sent cinsinden: 0, 500, 1000, 2500. Hesabın geriye bıraktığından büyük olanlar elenir.
 
 #### `problems`
-Hata kodundan kullanıcı mesajına giden bir eşlemedir (map). `limit_below_games` ("önce onların limitlerini düşürün") ve `invalid_limit` ("Dolar cinsinden bir tutar yazın, en fazla 100.000 $"). `save` tarafından kullanılır. `limit_above_account` kodu bu eşlemede yoktur, çünkü mesajı bir sayı gerektirir; bu yüzden `save` onu elle kurar.
+Hata kodundan kullanıcı mesajına giden bir eşlemedir (map). `limit_below_games` ("önce onların limitlerini düşürün") ve `invalid_limit` ("Dolar cinsinden bir tutar yazın, en fazla 100.000 $") `save` içindir; `rate_limited` ("bir saat bekleyin") ve `not_subscribed` ("önce bir plan seçin") `retry` içindir. `limit_above_account` kodu bu eşlemede yoktur, çünkü mesajı bir sayı gerektirir; bu yüzden `save` onu elle kurar.
 
 #### `SpendLimit({ initial, gameId })`
-Parametreler: `initial` bir `Overage` nesnesidir (tipi `lib/billing.ts` içinde: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `games[]`; tüm para değerleri sent cinsindendir). `gameId` isteğe bağlıdır. Kartı döndürür; `gameId` verilmiş ama `overage.games` içinde bulunamamışsa `null` döndürür.
+Parametreler: `initial` bir `Overage` nesnesidir (tipi `lib/billing.ts` içinde: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `unpaid`, `takenBack`, `asking`, `games[]`; tüm para değerleri sent cinsindendir). `gameId` isteğe bağlıdır. Kartı döndürür; `gameId` verilmiş ama `overage.games` içinde bulunamamışsa `null` döndürür.
 
-State: `overage` (yerel bir kopya, her başarılı kayıttan sonra değiştirilir), `text` (girdi alanındaki metin, dolar cinsinden, `current / 100` ile başlar), `pending` (bir kayıt sürüyor), `message` (bir not ya da hata satırı).
+State: `overage` (yerel bir kopya, her başarılı kayıttan ya da yeniden denemeden sonra değiştirilir), `text` (girdi alanındaki metin, dolar cinsinden, `current / 100` ile başlar), `pending` (bir kayıt ya da yeniden deneme sürüyor), `message` (bir not ya da hata satırı).
 
 Türetilen değerler:
 - `game`: varsa `gameId` için olan kayıt.
@@ -77,7 +77,9 @@ Hook notu: tüm `useState` çağrıları erken `return null` satırından önce 
 
 Çubuk hesabı: `scale = max(credit + limit, used, 1)`; `included = min(used, credit)`; `above = max(used - credit, 0)`. Çubuğun iki dolgusu (dahil olan, plan üstü) ve kredi konumunda ince bir işareti vardır. Ekran okuyucular için `role="meter"` taşır. Kullanım bloğu yalnızca hesap için çizilir, oyun için çizilmez.
 
-`overage.reached` true olduğunda bir uyarı, eklentilerin (plugin), döngülerin (loop), odaların (room), Realtime Database'in, önbelleğin ve dosya indirmelerinin gelecek aya ya da daha yüksek bir limite kadar beklediğini, oturum açma ve Player Data'nın ise devam ettiğini söyler. (Plugin, loop, room: Ansekai sunucu özellikleri; Realtime Database: oyun başına bir veri deposu.)
+`overage.takenBack` 0'ın üstündeyken bir bildirim, banka üzerinden ne kadarının geri döndüğünü ve banka geri verene kadar oyunların planın içerdiği yerde durduğunu söyler. Düğmesi yoktur, onu bir kart ödeyemez. Ödenmemiş tutar bundan fazlaysa (`unpaid > takenBack`) ikinci bir bildirim, plan üstü kullanımın ne kadarının ödenmediğini söyler; kartı kontrol etmek için `/dashboard/plans` bağlantısı ve `retry` çağıran bir **Try again** düğmesi vardır.
+
+`overage.reached` true olduğunda ve ödenmemiş bir şey yokken bir uyarı, eklentilerin (plugin), döngülerin (loop), odaların (room), Realtime Database'in, önbelleğin ve dosya indirmelerinin gelecek aya ya da daha yüksek bir limite kadar beklediğini, oturum açma ve Player Data'nın ise devam ettiğini söyler. (Plugin, loop, room: Ansekai sunucu özellikleri; Realtime Database: oyun başına bir veri deposu.)
 
 Form `save(typed)` ile gönderilir. Kaydet düğmesi, `pending` iken, `chargeable` değilken ya da `typed === current` iken devre dışıdır. Girdi alanı `chargeable` değilse devre dışıdır. Hızlı tutar düğmeleri doğrudan `save(cents)` çağırır. Bir oyun için, `left > 0` ve `left` adımlardan biri değilse ek bir "All X" düğmesi görünür.
 
@@ -85,6 +87,9 @@ Alt satır, varsa `message` değerini gösterir; yoksa duruma göre bir yardım 
 
 #### `save(cents)` (iç fonksiyon)
 `cents` `null` ise (geçersiz girdi) `invalid_limit` mesajını gösterir ve durur. Aksi halde girdi metnini ayarlar, `pending` yapar, mesajı temizler, ardından `{ gameId, cents }` ile `/api/billing/game-limit` adresine ya da `{ cents }` ile `/api/billing/limit` adresine JSON olarak POST eder. `response.ok` ve `body.overage` varsa state'i değiştirir ve "Saved." gösterir. `limit_above_account` hatasında hesabın ne kadar bıraktığını söyler (`body.left`). Diğer hatalarda `problems` ya da "Couldn't save that. Try again." kullanılır. Ağ hatasında "Can't reach the server. Check your connection." gösterilir. Her zaman `pending` false olarak biter. Yan etki: limiti saklayan backend'e tek bir ağ çağrısı. Gerçek hakem sunucudur; istemci kontrolleri yalnızca kolaylık içindir.
+
+#### `retry()` (iç fonksiyon)
+Kart yeniden çalışıyor, o yüzden reddettiği tutar bir kez daha çekilir. `pending` yapar, mesajı temizler ve `/api/billing/retry` adresine `{}` POST eder. Başarıda `overage` yerine yanıtı koyar ve ona bakar: `asking` ise "Paddle didn't answer yet. We look again in ten minutes, you don't need to do anything."; `unpaid > takenBack` ise "The card refused it again."; aksi halde ödenmiştir, "Paid, use above the plan goes on." ya da `takenBack` 0'ın üstündeyken "Paid, only the payment your bank took back is open now." gösterir. Diğer hatalarda `problems` ya da "Couldn't try that. Try again." kullanılır. Ağ hatası `save` içindeki gibi söylenir.
 
 ### `Ansekai/frontend/src/components/billing/spend-limit.module.css`
 Harcama limiti kartını biçimlendirir: başlık ve durum rozeti renkleri, iki dolgulu ve kredi işaretli kullanım çubuğu, açıklama (legend), düzenleme formu ve hızlı tutar düğmeleri, bildirimler ve oyun listesi.

@@ -227,6 +227,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_revenue`: Admin gelir sayfası. Admin başlığı olmadan `GET /api/admin/revenue` 404'tür; başlıkla ortam `sandbox`'tır.
 - `test_payment_attacks`: Para üzerinde düşmanca istekler. İç `billing(cookie, route, body, extra, content_type)`.
 - `test_billing_fixes`: Düzeltilmiş para hataları için gerileme (regression) testleri. İç yardımcılar: `billing(cookie, ...)`, `subscribe(cookie, sub_id, plan, status, price)`, `runs(game, count, months_back)` (bu ay veya daha önceki bir ay için `plugin_usage` içine SQL insert/ekleme), `charges(user_id)` (`transaction_id` ...
+- `test_overage_escapes`: Planın üstünde kullanılan ödenir ve yalnızca bu sunucunun bir checkout'u plan verir: düşen bir limit, reddeden bir kart, `/retry`, bankanın geri aldığı bir ödeme, son gün, başka yerden gelen checkout'lar, çağrı sınırı.
 - `test_trials`: Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır.
 - `test_prices`: Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 

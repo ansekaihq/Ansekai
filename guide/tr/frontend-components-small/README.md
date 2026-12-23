@@ -36,7 +36,7 @@ Tüm ayrıntılar [part-1.md](part-1.md) içindedir.
 
 | Dosya | Ne içerir | Bağlantı |
 |---|---|---|
-| `billing/spend-limit.tsx` | `SpendLimit`, `kAccountSteps`, `kGameSteps`, `problems`, `save` | [billing](part-1.md#billing) |
+| `billing/spend-limit.tsx` | `SpendLimit`, `kAccountSteps`, `kGameSteps`, `problems`, `save`, `retry` | [billing](part-1.md#billing) |
 | `billing/spend-limit.module.css` | kart, rozet, kullanım çubuğu stilleri | [billing](part-1.md#billing) |
 | `legal/cookie-notice.tsx` | `CookieNotice`, `seenKey`, `close` | [legal](part-1.md#legal) |
 | `legal/legal-links.tsx` | `LegalLinks` | [legal](part-1.md#legal) |

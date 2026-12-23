@@ -66,7 +66,9 @@ Her bölümde ayrıca "Ayarlar, sabitler ve limitler" (bütün sayılar), "Isır
 - **Her webhook bir kez alınır.** `billing_events` tablosu olay kimliklerini tutar. Upsert'ler `updated_at` ile korunur. Bakiye kayıtlarında benzersiz `source` vardır.
 - **`settle_account`**, bir hesabın hangi planda olması gerektiğini çalışan aboneliklerinden ve gift'lerinden bulur.
 - **Harcama kuralları** (`rules_for`, `refresh_rules`) `users.spend_rules` içine yazılır, oyun sunucuları bunu okur.
-- **Aşım tahsilatının hayatı**: `add_charge` bir satır yazar, `send_charge` Paddle'a sorar, `charge_outcome` Charged, Refused ya da Unknown der. Unknown `unsure` olur ve sonra `settle_unsure` çözer, çünkü Paddle'da idempotency anahtarı yoktur.
+- **Aşım tahsilatının hayatı**: `add_charge` bir satır yazar, `send_charge` Paddle'a sorar, `charge_outcome` Charged, Refused ya da Unknown der. Unknown `unsure` olur ve sonra `settle_unsure` çözer, çünkü Paddle'da idempotency anahtarı yoktur. İki retten sonra plan üstü kullanım, ödenene kadar durur (`unpaid_of`); geliştirici isteyince `retry_charges` tahsilatı yeniden gönderir.
+- **Yeni bir abonelik proof gösterir.** `checkout`, tarayıcıya hesap ve Paddle müşterisi üzerinden bir HMAC verir; `store_subscription` yeni bir aboneliği yalnızca onunla yerleştirir. Proof'u olmayan bir abonelik kimseye plan vermez, admin haberdar olur.
+- **Tabanlar (floors).** `overage_floors`, bir ayın sonradan düşürülen bir limit altında planının üstünde kullandığını tutar; böylece borç olarak kalır.
 - **Sadece main faturalar.** `run` bir node üzerinde hiçbir şey yapmaz.
 
 ## Yeni gelen için okuma sırası

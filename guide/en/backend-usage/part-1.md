@@ -342,7 +342,7 @@ Computes the dollars an account used in a month.
 - Holds `hold_flush()` during the local read.
 - Reads every game of the account (deleted too) for that month using the closed-month joins. Fills `spend.games[game]` with `costs_of(game, 0).total()` (no included runs, to share the overage by).
 - Multiplier at most 1: total is `costs_of(used + remote_month(...), included_runs)`.
-- Multiplier above 1: builds the set of "free" regions: this server's own region, plus each game's first `room_regions` entry and the region of its home node. Nodes in `network_members` whose region is not free go to `paid`. The use of paid nodes is collected in `extra` and charged at the multiplier; `spend.extra` holds that part, `total` is base plus extra.
+- Multiplier above 1: builds the set of "free" regions: this server's own region, plus each game's first `room_regions` entry and the region of its home node. A live game counts, and a deleted one when it was deleted in this month or later and had lived for at least 7 days. Nodes in `network_members` whose region is not free go to `paid`. The use of paid nodes is collected in `extra` and charged at the multiplier; `spend.extra` holds that part, `total` is base plus extra.
 - Called by `check_limits`, `standing_of`, and `billing/billing.cpp`.
 
 #### `bool fits_plan(Database &, game_id, old_bytes, new_bytes)`

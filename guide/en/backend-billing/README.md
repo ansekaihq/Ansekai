@@ -66,7 +66,9 @@ Useful sections inside each part: "Settings, constants and limits" (every number
 - **Each webhook is taken once.** The table `billing_events` stores event ids; upserts are guarded by `updated_at`; balance entries have a unique `source`.
 - **`settle_account`** decides which plan an account must have from its running subscriptions and its gifts.
 - **Spend rules** (`rules_for`, `refresh_rules`) are written to `users.spend_rules` and the game servers read them.
-- **Overage charge life**: `add_charge` writes a row, `send_charge` asks Paddle, `charge_outcome` says Charged, Refused or Unknown. Unknown is `unsure` and is resolved later by `settle_unsure`, because Paddle has no idempotency keys.
+- **Overage charge life**: `add_charge` writes a row, `send_charge` asks Paddle, `charge_outcome` says Charged, Refused or Unknown. Unknown is `unsure` and is resolved later by `settle_unsure`, because Paddle has no idempotency keys. After two refusals the use above the plan stops until it is paid (`unpaid_of`); `retry_charges` sends the charge again when the developer asks for it.
+- **A new subscription shows a proof.** `checkout` gives the browser an HMAC over the account and its Paddle customer, and `store_subscription` places a new subscription only with it. One without it gives nobody a plan, the admin hears about it.
+- **Floors.** `overage_floors` keeps what a month used above its plan under a limit that was lowered later, so it stays owed.
 - **Only the main bills.** `run` does nothing on a node.
 
 ## Reading order for a newcomer

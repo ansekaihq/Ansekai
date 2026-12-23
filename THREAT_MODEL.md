@@ -220,7 +220,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
-| `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | `kTopupsPerHour` 10 |
+| `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | per account and hour: 10 top-ups, 20 checkouts, 20 customer pages, 3 tries again of a refused charge |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
 | `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
 | `/api/plan-requests` | owner | sign-in | site limit |
@@ -416,11 +416,11 @@ Kura itself is a separate repo (`../Kura`); this file does not cover its interna
 
 Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks, admin switch (`backend/src/billing/billing.cpp`).
 
-- **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A Paddle price not known to us is skipped; JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
-- **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts per hour per account (`kTopupsPerHour`).
+- **Webhooks** (`POST /api/billing/paddle`): `signed_by_paddle` checks HMAC-SHA256 over `ts:rawbody`, constant-time compare, 300 s window both ways. Events of the other environment answer `{ignored}`. After 5 refusals in a row billing asks Paddle and may alert the admin. A Paddle price not known to us is skipped. A new subscription gives a plan only when its customer was made here, its custom data carries the proof of the checkout (an HMAC over the account and the customer, compared in constant time) and its price is on sale; any other is left and the admin gets an alert. JSON fields are read with `text` and `amount_of`, which never throw on odd shapes.
+- **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`) and 3 tries again of a refused charge (`kRetriesPerHour`) per hour per account, counted before Paddle is asked.
 - **Secrets**: the Paddle API key and webhook secret are never logged; switching payments or prices mails the admin. Card data never reaches Ansekai.
 - **Admin**: payments, prices, revenue and the payments switch are admin routes (404 for anyone else).
-- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate).
+- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`).
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -429,6 +429,9 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 | R | Dispute of a charge | Paddle is the merchant of record; spend rows kept |
 | I | Card or token leakage | no card data, no secret logging |
 | D | Webhook flood | the signature check is cheap and runs first |
+| S | Subscription with a made up customer or account | proof of the checkout, customer made here, price on sale; no plan otherwise |
+| R | Use above the plan that isn't paid | stops after two refusals or a chargeback, floors for lowered limits, one trial per account |
+| D | One account uses up the calls to Paddle | limits per account and hour, before Paddle is asked |
 | E | Free plan escalation | admin gifts and plan changes are admin routes; `POST /api/plan` is an owner route |
 | E | Payments switched on by mistake | switching mails the admin |
 

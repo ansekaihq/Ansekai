@@ -58,12 +58,12 @@ Quick amount buttons for the account, in cents: 0, 1000, 2500, 5000, 10000 (Off,
 Quick amounts for one game, in cents: 0, 500, 1000, 2500. They are filtered so none is above what the account leaves.
 
 #### `problems`
-A map from error code to a user message. `limit_below_games` ("lower their limits first") and `invalid_limit` ("Type an amount in dollars, up to $100,000"). Used by `save`. The code `limit_above_account` is not in this map because its message needs a number, so `save` builds it by hand.
+A map from error code to a user message. `limit_below_games` ("lower their limits first") and `invalid_limit` ("Type an amount in dollars, up to $100,000") are for `save`, `rate_limited` ("wait an hour") and `not_subscribed` ("pick a plan first") for `retry`. The code `limit_above_account` is not in this map because its message needs a number, so `save` builds it by hand.
 
 #### `SpendLimit({ initial, gameId })`
-Parameters: `initial` is an `Overage` object (type in `lib/billing.ts`: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `games[]`, all money in cents). `gameId` is optional. Returns the card, or `null` if a `gameId` is given but not found in `overage.games`.
+Parameters: `initial` is an `Overage` object (type in `lib/billing.ts`: `credit`, `used`, `overage`, `reached`, `limit`, `gamesLimit`, `chargeable`, `unpaid`, `takenBack`, `asking`, `games[]`, all money in cents). `gameId` is optional. Returns the card, or `null` if a `gameId` is given but not found in `overage.games`.
 
-State: `overage` (a local copy, replaced after every successful save), `text` (what is in the input, in dollars, starts as `current / 100`), `pending` (a save is running), `message` (a note or error line).
+State: `overage` (a local copy, replaced after every successful save or retry), `text` (what is in the input, in dollars, starts as `current / 100`), `pending` (a save or a retry is running), `message` (a note or error line).
 
 Derived values:
 - `game`: the entry for `gameId`, if any.
@@ -77,7 +77,9 @@ Hooks note: all `useState` calls happen before the early `return null`, which ke
 
 Bar math: `scale = max(credit + limit, used, 1)`; `included = min(used, credit)`; `above = max(used - credit, 0)`. The bar has two fills (included, above the plan) and a thin marker at the credit position. It has `role="meter"` for screen readers. The usage block is only drawn for the account, not for a game.
 
-When `overage.reached` is true, an alert says plugins, loops, rooms, the Realtime Database, the cache and file downloads wait until next month or a higher limit, while sign in and Player Data continue. (Plugin, loop, room: Ansekai server features; Realtime Database: a per-game data store.)
+When `overage.takenBack` is above 0, a notice says how much went back through the bank and that games stop at what the plan includes until the bank gives it back. It has no button, a card can't pay that. When more than that is unpaid (`unpaid > takenBack`), a second notice says how much use above the plan isn't paid, with a link to `/dashboard/plans` to check the card and a **Try again** button that calls `retry`.
+
+When `overage.reached` is true and nothing is unpaid, an alert says plugins, loops, rooms, the Realtime Database, the cache and file downloads wait until next month or a higher limit, while sign in and Player Data continue. (Plugin, loop, room: Ansekai server features; Realtime Database: a per-game data store.)
 
 The form submits through `save(typed)`. The save button is disabled while pending, when not chargeable, or when `typed === current`. The input is disabled when not chargeable. Quick amount buttons call `save(cents)` directly. For a game, an extra "All X" button appears when `left > 0` and `left` is not already one of the steps.
 
@@ -85,6 +87,9 @@ The footer line shows `message` if set, else a help text depending on state: not
 
 #### `save(cents)` (inner function)
 If `cents` is `null` (invalid input) it shows the `invalid_limit` problem and stops. Otherwise it sets the input text, sets pending, clears the message, then POSTs JSON to `/api/billing/game-limit` with `{ gameId, cents }` or to `/api/billing/limit` with `{ cents }`. On `response.ok` with `body.overage` it replaces state and shows "Saved.". On error `limit_above_account` it says how much the account leaves (`body.left`). Other errors use `problems`, or "Couldn't save that. Try again.". A network failure shows "Can't reach the server. Check your connection.". Always ends with pending false. Side effect: one network call to the backend, which stores the limit. The server is the real judge; the client checks are only for comfort.
+
+#### `retry()` (inner function)
+The card works again, so what it refused is charged once more. Sets pending, clears the message and POSTs `{}` to `/api/billing/retry`. On success it replaces `overage` with the answer and reads it: `asking` shows "Paddle didn't answer yet. We look again in ten minutes, you don't need to do anything."; `unpaid > takenBack` shows "The card refused it again."; else it is paid, "Paid, use above the plan goes on.", or "Paid, only the payment your bank took back is open now." while `takenBack` is above 0. Other errors use `problems`, or "Couldn't try that. Try again.". A network failure is told like in `save`.
 
 ### `Ansekai/frontend/src/components/billing/spend-limit.module.css`
 Styles the spending limit card: header and state badge colors, the usage bar with its two fills and credit marker, legend, the editor form and quick amount buttons, notices, and the games list.

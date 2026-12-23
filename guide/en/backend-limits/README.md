@@ -34,7 +34,7 @@ game owner saves limits (games/routes.cpp -> games/modules.cpp: set_module_limit
  limits::Limiter  ->  address_allowed, counted_source, check_rule
 ```
 
-Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` and `webtransport/server.cpp` only ask `source_of`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
+Who calls it: `players/routes.cpp`, `auth/routes.cpp`, `auth/second_factor.cpp`, `site/site.cpp`, `worlds/routes.cpp`, `billing/billing.cpp`, `games/routes.cpp`; `core/places.cpp`, `http/server.cpp`, `link/` and `webtransport/server.cpp` only ask `source_of`. What it calls: only the C library (`inet_pton`, `inet_ntop`) and nlohmann json. It calls no other Ansekai module.
 
 ## Files
 

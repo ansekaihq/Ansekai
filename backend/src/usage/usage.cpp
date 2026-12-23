@@ -612,8 +612,10 @@ ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const
     std::set<std::string> paid;
     Month extra;
 
-    for (const auto &row : database.query("SELECT COALESCE(g.room_regions[1], ''), COALESCE(m.region, '') FROM games g LEFT JOIN network_members m ON m.name = g.home WHERE g.owner_id = $1",
-                                          {account}))
+    // A deleted game counts for the months it was there, one made and deleted within a week was no game and frees no region
+    for (const auto &row : database.query("SELECT COALESCE(g.room_regions[1], ''), COALESCE(m.region, '') FROM games g LEFT JOIN network_members m ON m.name = g.home WHERE g.owner_id = $1 "
+                                          "AND (g.deleted_at IS NULL OR (g.deleted_at >= to_date($2 || '-01', 'YYYY-MM-DD') AND g.deleted_at - g.created_at >= interval '7 days'))",
+                                          {account, month}))
     {
         free.insert(*row[0]);
         free.insert(*row[1]);

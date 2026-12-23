@@ -113,10 +113,10 @@ A Paddle subscription as the backend keeps it: `id`, `status` (`"active" | "tria
 `Offer` = what Paddle sells a plan for now: `cents`, `currency`, and an optional `trial` (`{interval: "day"|"week"|"month"|"year", frequency}`). The backend reads it from Paddle so the site never shows a price different from the checkout. `Offers` = a partial map plan -> interval -> `Offer`.
 
 #### `type UsageCharge`
-Use above the plan's credit, charged every week and before a cancel. Fields: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible"`), `reason` (`"week" | "cancel" | "end"`), `months` (how much of it belongs to each month), `refundedCents` (refunds and chargebacks in Paddle), `fromBalance` (paid from the balance, not the card).
+Use above the plan's credit, charged every week and before a cancel. Fields: `at`, `cents`, `status` (`"charged" | "waiting" | "failed" | "uncollectible" | "unsure"`), `reason` (`"week" | "cancel" | "end"`), `months` (how much of it belongs to each month), `refundedCents` (refunds and chargebacks in Paddle), `fromBalance` (paid from the balance, not the card).
 
 #### `type Overage`
-Where the account stands this month, in cents: `credit` (what the plan pays), `used`, `overage`, `reached`, `limit` (of the account, never under the games together), `gamesLimit`, `chargeable` (a paid subscription runs; without one the limits allow nothing), `games` (`{id, name, limit}` per game).
+Where the account stands this month, in cents: `credit` (what the plan pays), `used`, `overage`, `reached`, `limit` (of the account, never under the games together), `gamesLimit`, `chargeable` (a paid subscription runs; without one the limits allow nothing), `unpaid` (charges the card refused and chargebacks; nothing above the plan while it is more than 0), `takenBack` (the part of it that went back through the bank), `asking` (Paddle didn't answer a charge of it yet), `games` (`{id, name, limit}` per game).
 
 #### `centsText(cents)`
 `money(cents / 100)`. Example: `centsText(1250)` gives `"$12.50"`. Used by `components/billing/spend-limit.tsx`.
