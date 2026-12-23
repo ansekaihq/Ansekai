@@ -137,45 +137,45 @@ Each row: the module, what it does in one line, then its guide and architecture 
 
 ## Repo 2: the SDKs
 
-All four speak the one protocol of [SDKs/native/PROTOCOL.md](../../../SDKs/native/PROTOCOL.md).
+All four speak the one protocol of [SDKs/native/PROTOCOL.md](https://github.com/ansekaihq/Ansekai-Native/blob/main/PROTOCOL.md).
 
 | SDK | Language | What it is | Guide | Architecture |
 | --- | --- | --- | --- | --- |
-| `SDKs/native` | C++20, C API | The core of the engine SDKs. Windows, macOS, Linux, Android, iOS. Has `include/ansekai/ansekai.h`, `src/`, `examples/`, `tests/`, `third_party/` (Mozilla root certificates) | [native-core](../../../SDKs/native/guide/en/native-core/README.md), [native-tests](../../../SDKs/native/guide/en/native-tests/README.md) | [src](../../../SDKs/native/src/ARCHITECTURE.md), [tests](../../../SDKs/native/tests/ARCHITECTURE.md) |
-| `SDKs/web` | TypeScript | Browser and Node, no dependencies. `src/`, `test/`, `examples/` (basic-site, open-world, fps) | [web-src](../../../SDKs/web/guide/en/web-src/README.md), [web-tests](../../../SDKs/web/guide/en/web-tests/README.md) | [src](../../../SDKs/web/src/ARCHITECTURE.md) |
-| `SDKs/godot` | C++ (GDExtension) | The Godot plugin with the native SDK built in. `src/`, `demo/` | [godot-src](../../../SDKs/godot/guide/en/godot-src/README.md), [godot-demo](../../../SDKs/godot/guide/en/godot-demo/README.md) | [demo](../../../SDKs/godot/demo/ARCHITECTURE.md) |
+| `SDKs/native` | C++20, C API | The core of the engine SDKs. Windows, macOS, Linux, Android, iOS. Has `include/ansekai/ansekai.h`, `src/`, `examples/`, `tests/`, `third_party/` (Mozilla root certificates) | [native-core](https://github.com/ansekaihq/Ansekai-Native/blob/main/guide/en/native-core/README.md), [native-tests](https://github.com/ansekaihq/Ansekai-Native/blob/main/guide/en/native-tests/README.md) | [src](https://github.com/ansekaihq/Ansekai-Native/blob/main/src/ARCHITECTURE.md), [tests](https://github.com/ansekaihq/Ansekai-Native/blob/main/tests/ARCHITECTURE.md) |
+| `SDKs/web` | TypeScript | Browser and Node, no dependencies. `src/`, `test/`, `examples/` (basic-site, open-world, fps) | [web-src](https://github.com/ansekaihq/Ansekai-Web/blob/main/guide/en/web-src/README.md), [web-tests](https://github.com/ansekaihq/Ansekai-Web/blob/main/guide/en/web-tests/README.md) | [src](https://github.com/ansekaihq/Ansekai-Web/blob/main/src/ARCHITECTURE.md) |
+| `SDKs/godot` | C++ (GDExtension) | The Godot plugin with the native SDK built in. `src/`, `demo/` | [godot-src](https://github.com/ansekaihq/Ansekai-Godot/blob/main/guide/en/godot-src/README.md), [godot-demo](https://github.com/ansekaihq/Ansekai-Godot/blob/main/guide/en/godot-demo/README.md) | [demo](https://github.com/ansekaihq/Ansekai-Godot/blob/main/demo/ARCHITECTURE.md) |
 | `SDKs/unity` | C# | The Unity package (Unity 2021.3 and newer). `Runtime/`, `Editor/`, `Tests~/`, `WebGL~/`. `Runtime/Core` has no reference to `UnityEngine`, so it is tested outside the editor | in `SDKs/unity/Documentation~/guide` (`unity-runtime`, `unity-editor`, `unity-tests-webgl`) | |
 
 ## Repo 3: Tsunagi (`Tsunagi/`)
 
-The network and file engine. Linux, C++23, io_uring ([README](../../../../Tsunagi/README.md)).
+The network and file engine. Linux, C++23, io_uring ([README](https://github.com/ansekaihq/Tsunagi/blob/main/README.md)).
 
 | Folder | What it is |
 | --- | --- |
 | `include/tsunagi/` | Public headers: `core/` (Loop, Timer, buffers, operations), `net/` (TCP, UDP, addresses), `fs/` (files), and `tsunagi.hpp`, the one include |
-| `src/` | The implementation. [ARCHITECTURE](../../../../Tsunagi/src/ARCHITECTURE.md) |
-| `tests/` | One program per test. [ARCHITECTURE](../../../../Tsunagi/tests/ARCHITECTURE.md) |
+| `src/` | The implementation. [ARCHITECTURE](https://github.com/ansekaihq/Tsunagi/blob/main/src/ARCHITECTURE.md) |
+| `tests/` | One program per test. [ARCHITECTURE](https://github.com/ansekaihq/Tsunagi/blob/main/tests/ARCHITECTURE.md) |
 | `examples/` | `hello_http`, `multithread_http`, `udp_echo`, `udp_sockperf` |
-| `guide/` | [tsunagi-core](../../../../Tsunagi/guide/en/tsunagi-core/README.md), [tsunagi-tests](../../../../Tsunagi/guide/en/tsunagi-tests/README.md) |
+| `guide/` | [tsunagi-core](https://github.com/ansekaihq/Tsunagi/blob/main/guide/en/tsunagi-core/README.md), [tsunagi-tests](https://github.com/ansekaihq/Tsunagi/blob/main/guide/en/tsunagi-tests/README.md) |
 | `me/` | `STYLE.MD` and `COMMIT.MD`, the writing style and the commit rules of the author |
 | `automation/` | Local helper scripts of the author |
 | `build/` | Build output (not source) |
 
 ## Repo 4: Kura (`Kura/`)
 
-The object store ([README](../../../../Kura/README.md)). `include/kura/` (`store.hpp` is the public face), `src/` (`engine.cpp` is the big one; `io.cpp`, `open.cpp`, `store.cpp`, `checksum.cpp`), `tests/`, `benchmarks/` (`store_bench`), `guide/` ([kura-core](../../../../Kura/guide/en/kura-core/README.md), [kura-tests](../../../../Kura/guide/en/kura-tests/README.md)), `me/` (style and commit rules), several `build-*` folders. [ARCHITECTURE](../../../../Kura/src/ARCHITECTURE.md).
+The object store ([README](https://github.com/ansekaihq/Kura/blob/master/README.md)). `include/kura/` (`store.hpp` is the public face), `src/` (`engine.cpp` is the big one; `io.cpp`, `open.cpp`, `store.cpp`, `checksum.cpp`), `tests/`, `benchmarks/` (`store_bench`), `guide/` ([kura-core](https://github.com/ansekaihq/Kura/blob/master/guide/en/kura-core/README.md), [kura-tests](https://github.com/ansekaihq/Kura/blob/master/guide/en/kura-tests/README.md)), `me/` (style and commit rules), several `build-*` folders. [ARCHITECTURE](https://github.com/ansekaihq/Kura/blob/master/src/ARCHITECTURE.md).
 
 ## Repo 5: Docs (`Docs/`)
 
-The documentation website ([README](../../../../Docs/README.md)). Next.js on port 3001, no content of its own: it reads pages from `/api/docs` of Ansekai. `src/`, `public/`, `server.mjs`, `guide/` ([docs-site](../../../../Docs/guide/en/docs-site/README.md)), [ARCHITECTURE](../../../../Docs/src/ARCHITECTURE.md).
+The documentation website ([README](https://github.com/ansekaihq/Ansekai-Docs/blob/master/README.md)). Next.js on port 3001, no content of its own: it reads pages from `/api/docs` of Ansekai. `src/`, `public/`, `server.mjs`, `guide/` ([docs-site](https://github.com/ansekaihq/Ansekai-Docs/blob/master/guide/en/docs-site/README.md)), [ARCHITECTURE](https://github.com/ansekaihq/Ansekai-Docs/blob/master/src/ARCHITECTURE.md).
 
 ## Repo 6: Sasayaki (`Sasayaki/`)
 
-The Luau code completion model ([README](../../../../Sasayaki/README.md)). Python scripts at the top: `collect.py`, `tokenizer.py`, `prepare.py`, `train.py`, `evaluate.py`, `sample.py`, `export.py`, `common.py`. Folders: `config/` (model settings), `sources/` (which repositories to collect), `corpus/`, `data/`, `tokenizer/`, `runs/`, `dist/` (made by the scripts), `guide/` ([sasayaki](../../../../Sasayaki/guide/en/sasayaki/README.md)), [ARCHITECTURE](../../../../Sasayaki/ARCHITECTURE.md). Nothing in the Ansekai code calls it today (a search found no use), so it is a separate project for now.
+The Luau code completion model ([README](https://github.com/wyrexdev/Sasayaki/blob/main/README.md)). Python scripts at the top: `collect.py`, `tokenizer.py`, `prepare.py`, `train.py`, `evaluate.py`, `sample.py`, `export.py`, `common.py`. Folders: `config/` (model settings), `sources/` (which repositories to collect), `corpus/`, `data/`, `tokenizer/`, `runs/`, `dist/` (made by the scripts), `guide/` ([sasayaki](https://github.com/wyrexdev/Sasayaki/blob/main/guide/en/sasayaki/README.md)), [ARCHITECTURE](https://github.com/wyrexdev/Sasayaki/blob/main/ARCHITECTURE.md). Nothing in the Ansekai code calls it today (a search found no use), so it is a separate project for now.
 
 ## Repo 7: Inkpop (`Inkpop/`)
 
-The example game ([README](../../../../Inkpop/README.md)). Godot 4.7 project: `scripts/` (every screen and the look), `addons/ansekai` (the Godot plugin), `server/` (`sketch.luau` the room, `lobby.luau` the plugin), `ansekai.json` (what the CLI pushes), `design/mockup.html`, `fonts/`, `export_presets.cfg`, `guide/` ([inkpop](../../../../Inkpop/guide/en/inkpop/README.md)). [ARCHITECTURE of scripts](../../../../Inkpop/scripts/ARCHITECTURE.md).
+The example game (`Inkpop/README.md`). Godot 4.7 project: `scripts/` (every screen and the look), `addons/ansekai` (the Godot plugin), `server/` (`sketch.luau` the room, `lobby.luau` the plugin), `ansekai.json` (what the CLI pushes), `design/mockup.html`, `fonts/`, `export_presets.cfg`, `guide/` (inkpop (`Inkpop/guide/en/inkpop/README.md`)). ARCHITECTURE of scripts (`Inkpop/scripts/ARCHITECTURE.md`).
 
 ## The `GameBackend/build/` folder
 

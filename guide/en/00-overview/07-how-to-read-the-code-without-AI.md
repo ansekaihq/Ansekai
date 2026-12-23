@@ -60,9 +60,9 @@ Open Tsunagi. It is small and everything is explained in its `ARCHITECTURE.md`.
 3. `Tsunagi/src/ARCHITECTURE.md`: the words **SQE**, **CQE**, **Loop**, **Operation**, the three flows (start, accept and receive, stopping).
 4. `Tsunagi/include/tsunagi/core/loop.hpp`, then `Tsunagi/src/core/loop.cpp`.
 5. `Tsunagi/src/core/buffer.cpp` and `timer.cpp`.
-6. Then the guide: [tsunagi-core](../../../../Tsunagi/guide/en/tsunagi-core/README.md).
+6. Then the guide: [tsunagi-core](https://github.com/ansekaihq/Tsunagi/blob/main/guide/en/tsunagi-core/README.md).
 
-Then Kura: `Kura/README.md`, `Kura/include/kura/store.hpp` (the whole public API) and `Kura/src/ARCHITECTURE.md`. `Kura/src/engine.cpp` is big. Do not read it whole: read the architecture file, then only the part you want. Guide: [kura-core](../../../../Kura/guide/en/kura-core/README.md).
+Then Kura: `Kura/README.md`, `Kura/include/kura/store.hpp` (the whole public API) and `Kura/src/ARCHITECTURE.md`. `Kura/src/engine.cpp` is big. Do not read it whole: read the architecture file, then only the part you want. Guide: [kura-core](https://github.com/ansekaihq/Kura/blob/master/guide/en/kura-core/README.md).
 
 ### Stage 3: one full feature, small (about 3 hours)
 

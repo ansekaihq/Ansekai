@@ -137,45 +137,45 @@ npm'de `ansekai` (Node.js 20 ya da yenisi, bağımlılığı yok). `ansekai init
 
 ## Repo 2: SDK'lar
 
-Dördü de [SDKs/native/PROTOCOL.md](../../../SDKs/native/PROTOCOL.md) içindeki tek protokolü konuşur.
+Dördü de [SDKs/native/PROTOCOL.md](https://github.com/ansekaihq/Ansekai-Native/blob/main/PROTOCOL.md) içindeki tek protokolü konuşur.
 
 | SDK | Dil | Ne | Rehber | Mimari |
 | --- | --- | --- | --- | --- |
-| `SDKs/native` | C++20, C API | Motor SDK'larının çekirdeği. Windows, macOS, Linux, Android, iOS. `include/ansekai/ansekai.h`, `src/`, `examples/`, `tests/`, `third_party/` (Mozilla kök sertifikaları) içerir | [native-core](../../../SDKs/native/guide/tr/native-core/README.md), [native-tests](../../../SDKs/native/guide/tr/native-tests/README.md) | [src](../../../SDKs/native/src/ARCHITECTURE.tr.md), [tests](../../../SDKs/native/tests/ARCHITECTURE.tr.md) |
-| `SDKs/web` | TypeScript | Tarayıcı ve Node, bağımlılığı yok. `src/`, `test/`, `examples/` (basic-site, open-world, fps) | [web-src](../../../SDKs/web/guide/tr/web-src/README.md), [web-tests](../../../SDKs/web/guide/tr/web-tests/README.md) | [src](../../../SDKs/web/src/ARCHITECTURE.tr.md) |
-| `SDKs/godot` | C++ (GDExtension) | Native SDK'nın içine kurulu olduğu Godot eklentisi. `src/`, `demo/` | [godot-src](../../../SDKs/godot/guide/tr/godot-src/README.md), [godot-demo](../../../SDKs/godot/guide/tr/godot-demo/README.md) | [demo](../../../SDKs/godot/demo/ARCHITECTURE.tr.md) |
+| `SDKs/native` | C++20, C API | Motor SDK'larının çekirdeği. Windows, macOS, Linux, Android, iOS. `include/ansekai/ansekai.h`, `src/`, `examples/`, `tests/`, `third_party/` (Mozilla kök sertifikaları) içerir | [native-core](https://github.com/ansekaihq/Ansekai-Native/blob/main/guide/tr/native-core/README.md), [native-tests](https://github.com/ansekaihq/Ansekai-Native/blob/main/guide/tr/native-tests/README.md) | [src](https://github.com/ansekaihq/Ansekai-Native/blob/main/src/ARCHITECTURE.tr.md), [tests](https://github.com/ansekaihq/Ansekai-Native/blob/main/tests/ARCHITECTURE.tr.md) |
+| `SDKs/web` | TypeScript | Tarayıcı ve Node, bağımlılığı yok. `src/`, `test/`, `examples/` (basic-site, open-world, fps) | [web-src](https://github.com/ansekaihq/Ansekai-Web/blob/main/guide/tr/web-src/README.md), [web-tests](https://github.com/ansekaihq/Ansekai-Web/blob/main/guide/tr/web-tests/README.md) | [src](https://github.com/ansekaihq/Ansekai-Web/blob/main/src/ARCHITECTURE.tr.md) |
+| `SDKs/godot` | C++ (GDExtension) | Native SDK'nın içine kurulu olduğu Godot eklentisi. `src/`, `demo/` | [godot-src](https://github.com/ansekaihq/Ansekai-Godot/blob/main/guide/tr/godot-src/README.md), [godot-demo](https://github.com/ansekaihq/Ansekai-Godot/blob/main/guide/tr/godot-demo/README.md) | [demo](https://github.com/ansekaihq/Ansekai-Godot/blob/main/demo/ARCHITECTURE.tr.md) |
 | `SDKs/unity` | C# | Unity paketi (Unity 2021.3 ve yenisi). `Runtime/`, `Editor/`, `Tests~/`, `WebGL~/`. `Runtime/Core` `UnityEngine`'e başvurmaz, bu yüzden editörün dışında test edilir | `SDKs/unity/Documentation~/guide` içinde (`unity-runtime`, `unity-editor`, `unity-tests-webgl`) | |
 
 ## Repo 3: Tsunagi (`Tsunagi/`)
 
-Ağ ve dosya motoru. Linux, C++23, io_uring ([README](../../../../Tsunagi/README.md)).
+Ağ ve dosya motoru. Linux, C++23, io_uring ([README](https://github.com/ansekaihq/Tsunagi/blob/main/README.md)).
 
 | Klasör | Ne |
 | --- | --- |
 | `include/tsunagi/` | Herkese açık başlıklar: `core/` (Loop, Timer, tamponlar, operasyonlar), `net/` (TCP, UDP, adresler), `fs/` (dosyalar) ve tek include olan `tsunagi.hpp` |
-| `src/` | Gerçekleme. [ARCHITECTURE](../../../../Tsunagi/src/ARCHITECTURE.tr.md) |
-| `tests/` | Her test için bir program. [ARCHITECTURE](../../../../Tsunagi/tests/ARCHITECTURE.tr.md) |
+| `src/` | Gerçekleme. [ARCHITECTURE](https://github.com/ansekaihq/Tsunagi/blob/main/src/ARCHITECTURE.tr.md) |
+| `tests/` | Her test için bir program. [ARCHITECTURE](https://github.com/ansekaihq/Tsunagi/blob/main/tests/ARCHITECTURE.tr.md) |
 | `examples/` | `hello_http`, `multithread_http`, `udp_echo`, `udp_sockperf` |
-| `guide/` | [tsunagi-core](../../../../Tsunagi/guide/tr/tsunagi-core/README.md), [tsunagi-tests](../../../../Tsunagi/guide/tr/tsunagi-tests/README.md) |
+| `guide/` | [tsunagi-core](https://github.com/ansekaihq/Tsunagi/blob/main/guide/tr/tsunagi-core/README.md), [tsunagi-tests](https://github.com/ansekaihq/Tsunagi/blob/main/guide/tr/tsunagi-tests/README.md) |
 | `me/` | `STYLE.MD` ve `COMMIT.MD`, yazarın yazım stili ve commit kuralları |
 | `automation/` | Yazarın yerel yardımcı betikleri |
 | `build/` | Derleme çıktısı (kaynak değil) |
 
 ## Repo 4: Kura (`Kura/`)
 
-Nesne deposu ([README](../../../../Kura/README.md)). `include/kura/` (`store.hpp` herkese açık yüzü), `src/` (`engine.cpp` büyük olanı; `io.cpp`, `open.cpp`, `store.cpp`, `checksum.cpp`), `tests/`, `benchmarks/` (`store_bench`), `guide/` ([kura-core](../../../../Kura/guide/tr/kura-core/README.md), [kura-tests](../../../../Kura/guide/tr/kura-tests/README.md)), `me/` (stil ve commit kuralları), birkaç `build-*` klasörü. [ARCHITECTURE](../../../../Kura/src/ARCHITECTURE.tr.md).
+Nesne deposu ([README](https://github.com/ansekaihq/Kura/blob/master/README.md)). `include/kura/` (`store.hpp` herkese açık yüzü), `src/` (`engine.cpp` büyük olanı; `io.cpp`, `open.cpp`, `store.cpp`, `checksum.cpp`), `tests/`, `benchmarks/` (`store_bench`), `guide/` ([kura-core](https://github.com/ansekaihq/Kura/blob/master/guide/tr/kura-core/README.md), [kura-tests](https://github.com/ansekaihq/Kura/blob/master/guide/tr/kura-tests/README.md)), `me/` (stil ve commit kuralları), birkaç `build-*` klasörü. [ARCHITECTURE](https://github.com/ansekaihq/Kura/blob/master/src/ARCHITECTURE.tr.md).
 
 ## Repo 5: Docs (`Docs/`)
 
-Dokümantasyon web sitesi ([README](../../../../Docs/README.md)). 3001 portunda Next.js, kendi içeriği yok: sayfaları Ansekai'nin `/api/docs` adresinden okur. `src/`, `public/`, `server.mjs`, `guide/` ([docs-site](../../../../Docs/guide/tr/docs-site/README.md)), [ARCHITECTURE](../../../../Docs/src/ARCHITECTURE.tr.md).
+Dokümantasyon web sitesi ([README](https://github.com/ansekaihq/Ansekai-Docs/blob/master/README.md)). 3001 portunda Next.js, kendi içeriği yok: sayfaları Ansekai'nin `/api/docs` adresinden okur. `src/`, `public/`, `server.mjs`, `guide/` ([docs-site](https://github.com/ansekaihq/Ansekai-Docs/blob/master/guide/tr/docs-site/README.md)), [ARCHITECTURE](https://github.com/ansekaihq/Ansekai-Docs/blob/master/src/ARCHITECTURE.tr.md).
 
 ## Repo 6: Sasayaki (`Sasayaki/`)
 
-Luau kod tamamlama modeli ([README](../../../../Sasayaki/README.md)). En üstte Python betikleri: `collect.py`, `tokenizer.py`, `prepare.py`, `train.py`, `evaluate.py`, `sample.py`, `export.py`, `common.py`. Klasörler: `config/` (model ayarları), `sources/` (hangi repolar toplanacak), `corpus/`, `data/`, `tokenizer/`, `runs/`, `dist/` (betikler üretir), `guide/` ([sasayaki](../../../../Sasayaki/guide/tr/sasayaki/README.md)), [ARCHITECTURE](../../../../Sasayaki/ARCHITECTURE.tr.md). Ansekai kodunda onu çağıran bir yer yok (arama bir kullanım bulmadı), yani şimdilik ayrı bir proje.
+Luau kod tamamlama modeli ([README](https://github.com/wyrexdev/Sasayaki/blob/main/README.md)). En üstte Python betikleri: `collect.py`, `tokenizer.py`, `prepare.py`, `train.py`, `evaluate.py`, `sample.py`, `export.py`, `common.py`. Klasörler: `config/` (model ayarları), `sources/` (hangi repolar toplanacak), `corpus/`, `data/`, `tokenizer/`, `runs/`, `dist/` (betikler üretir), `guide/` ([sasayaki](https://github.com/wyrexdev/Sasayaki/blob/main/guide/tr/sasayaki/README.md)), [ARCHITECTURE](https://github.com/wyrexdev/Sasayaki/blob/main/ARCHITECTURE.tr.md). Ansekai kodunda onu çağıran bir yer yok (arama bir kullanım bulmadı), yani şimdilik ayrı bir proje.
 
 ## Repo 7: Inkpop (`Inkpop/`)
 
-Örnek oyun ([README](../../../../Inkpop/README.md)). Godot 4.7 projesi: `scripts/` (her ekran ve görünüm), `addons/ansekai` (Godot eklentisi), `server/` (`sketch.luau` oda, `lobby.luau` eklenti), `ansekai.json` (CLI'nin yolladığı), `design/mockup.html`, `fonts/`, `export_presets.cfg`, `guide/` ([inkpop](../../../../Inkpop/guide/tr/inkpop/README.md)). [scripts ARCHITECTURE](../../../../Inkpop/scripts/ARCHITECTURE.tr.md).
+Örnek oyun (`Inkpop/README.md`). Godot 4.7 projesi: `scripts/` (her ekran ve görünüm), `addons/ansekai` (Godot eklentisi), `server/` (`sketch.luau` oda, `lobby.luau` eklenti), `ansekai.json` (CLI'nin yolladığı), `design/mockup.html`, `fonts/`, `export_presets.cfg`, `guide/` (inkpop (`Inkpop/guide/tr/inkpop/README.md`)). scripts ARCHITECTURE (`Inkpop/scripts/ARCHITECTURE.tr.md`).
 
 ## `GameBackend/build/` klasörü
 

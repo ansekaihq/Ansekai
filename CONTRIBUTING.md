@@ -57,7 +57,7 @@ Every change adds one line under `## Unreleased` at the top of `CHANGELOG.md` (c
 
 ## The guide and how to update it
 
-The reading guide of this repo is in `guide/`: an entry page ([guide/README.md](guide/README.md)), one folder per module under `guide/en/<module>/` with a Turkish twin under `guide/tr/<module>/`, and an `ARCHITECTURE.md` / `ARCHITECTURE.tr.md` next to the source of each module. When you change a module, change its guide page and its architecture file in the same pull request, in both languages if you can (say so in the pull request if you write only one). Keep the plain style: what it is, who uses it, where to look, what bites. Check that every relative link still points at a file: `python3 .github/scripts/check-links.py` from the repo root does it, and the Docs workflow runs it on every pull request.
+The reading guide of this repo is in `guide/`: an entry page ([guide/README.md](guide/README.md)), one folder per module under `guide/en/<module>/` with a Turkish twin under `guide/tr/<module>/`, and an `ARCHITECTURE.md` / `ARCHITECTURE.tr.md` next to the source of each module. When you change a module, change its guide page and its architecture file in the same pull request, in both languages if you can (say so in the pull request if you write only one). Keep the plain style: what it is, who uses it, where to look, what bites. Check that every relative link still points at a file: `python3 .github/scripts/check-links.py` from the repo root does it, and the Docs workflow runs it on every pull request. Link other repos (the SDKs, Tsunagi, Kura, Docs) by their GitHub address, a relative path to them breaks in CI.
 
 ## Security
 

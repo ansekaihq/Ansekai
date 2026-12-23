@@ -7,6 +7,7 @@ import sys
 import urllib.parse
 
 LINK = re.compile(r"\]\(([^)\s]+)\)")
+NESTED = [["SDKs", name] for name in ("native", "web", "godot", "unity")]  # Repositories of their own inside this folder
 
 broken = []
 
@@ -29,7 +30,10 @@ for path in paths:
         if not target or "://" in target or target.startswith("mailto:"):
             continue
 
-        if not os.path.exists(os.path.normpath(os.path.join(root, target))):
+        resolved = os.path.normpath(os.path.join(root, target))
+
+        # The SDKs other than the CLI and the repositories beside this one aren't in a clone of it, they get a link to GitHub
+        if resolved.startswith("..") or resolved.split(os.sep)[:2] in NESTED or not os.path.exists(resolved):
             broken.append(f"{path}: {match.group(1)}")
 
 print("\n".join(broken) or "every link leads somewhere")

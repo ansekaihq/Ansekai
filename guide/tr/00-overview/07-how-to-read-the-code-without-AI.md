@@ -60,9 +60,9 @@ Tsunagi'yi aç. Küçük ve her şey `ARCHITECTURE.md`'sinde açıklanmış.
 3. `Tsunagi/src/ARCHITECTURE.md`: **SQE**, **CQE**, **Loop**, **Operation** kelimeleri, üç akış (başlatma, kabul ve alma, durdurma).
 4. `Tsunagi/include/tsunagi/core/loop.hpp`, sonra `Tsunagi/src/core/loop.cpp`.
 5. `Tsunagi/src/core/buffer.cpp` ve `timer.cpp`.
-6. Sonra rehber: [tsunagi-core](../../../../Tsunagi/guide/tr/tsunagi-core/README.md).
+6. Sonra rehber: [tsunagi-core](https://github.com/ansekaihq/Tsunagi/blob/main/guide/tr/tsunagi-core/README.md).
 
-Sonra Kura: `Kura/README.md`, `Kura/include/kura/store.hpp` (bütün herkese açık API) ve `Kura/src/ARCHITECTURE.md`. `Kura/src/engine.cpp` büyüktür. Hepsini okuma: mimari dosyayı oku, sonra sadece istediğin kısmı. Rehber: [kura-core](../../../../Kura/guide/tr/kura-core/README.md).
+Sonra Kura: `Kura/README.md`, `Kura/include/kura/store.hpp` (bütün herkese açık API) ve `Kura/src/ARCHITECTURE.md`. `Kura/src/engine.cpp` büyüktür. Hepsini okuma: mimari dosyayı oku, sonra sadece istediğin kısmı. Rehber: [kura-core](https://github.com/ansekaihq/Kura/blob/master/guide/tr/kura-core/README.md).
 
 ### Aşama 3: bir tam özellik, küçük (yaklaşık 3 saat)
 
