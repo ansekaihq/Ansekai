@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 
 import { compile as compileGraph, nodeOfError, type Compiled } from "./compile.ts";
 import type { Graph, GraphNode, Value } from "./graph.ts";
-import { nodeDefs } from "./nodes.ts";
+import { luauString, nodeDefs } from "./nodes.ts";
 
 let next = 0;
 
@@ -206,6 +206,11 @@ test("a loop without On tick is told what it needs", () => {
   const start = node("start");
 
   assert.ok(compile(graph([start], []), "loop").problems.some((problem) => problem.message === "A loop needs On tick"));
+});
+
+test("a control character before a digit stays one character", () => {
+  assert.equal(luauString("\u00012"), '"\\0012"');
+  assert.equal(luauString("\u007f9\n1\"\\"), '"\\1279\\n1\\"\\\\"');
 });
 
 test("Luau is checked when luau-compile is there", { skip: !luau && "set LUAU_COMPILE to the path of luau-compile" }, () => {});

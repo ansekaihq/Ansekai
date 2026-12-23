@@ -83,7 +83,7 @@ Her zaman aynı pinleri döndüren bir fonksiyon döndürür. Pinler hiç deği�
 Çağrı argümanlarını virgülle birleştirir. Ortadaki eksik bir argüman `nil` olur; sondaki eksik argümanlar atılır. Örnek: `["a", undefined, "c"]` `a, nil, c` verir; `["a", undefined]` `a` verir. `api`, `library`, `method`, `adder` tarafından kullanılır. Neden: Luau fonksiyonları sondaki bir nil'i ve eksik bir argümanı aynı sayar, bu yüzden onları atmak kodu kısa tutar.
 
 #### `luauString(text)` (fonksiyon, dışa aktarılır)
-Bir JS metnini tırnaklı bir Luau metin değişmezine (string literal) çevirir. `"` ve `\` karakterlerini kaçırır (escape), `\n`, `\r`, `\t` yazar ve diğer kontrol karakterlerini (32'nin altındaki kodlar ve 127) `\7` gibi onluk bir kaçışla yazar. ASCII dışı olanlar dahil geri kalan her şey olduğu gibi bırakılır. Buradaki alan tabanlı düğümler ve `compile.ts` (buradan içe aktarır) tarafından çağrılır. Sınır durumu: onluk kaçış, arkasından gelen bir rakamla karışabilir (örneğin `\7` ve ardından `1` karakteri `\71` diye okunur); (belirsiz: kod üç haneye tamamlamıyor, bu olası bir hatadır).
+Bir JS metnini tırnaklı bir Luau metin değişmezine (string literal) çevirir. `"` ve `\` karakterlerini kaçırır (escape), `\n`, `\r`, `\t` yazar ve diğer kontrol karakterlerini (32'nin altındaki kodlar ve 127) `\007` gibi üç haneli onluk bir kaçışla yazar, böylece arkasından gelen bir rakam kendi başına bir karakter kalır. ASCII dışı olanlar dahil geri kalan her şey olduğu gibi bırakılır. Buradaki alan tabanlı düğümler ve `compile.ts` (buradan içe aktarır) tarafından çağrılır.
 
 #### `text(values, id)` (fonksiyon, özel)
 Bir alanı metin olarak okur; eksik veya null bir değer boş metin olur.
@@ -252,7 +252,7 @@ Bir düğüm için `field id -> default` nesnesi döndürür, böylece yeni bir 
 - `shape: "flow"` düğümlerinin burada kod fonksiyonu yoktur; bir tane eklerseniz `compile.ts`'in onu yazmayı öğrenmesi gerekir.
 - `event.key` benzersizliği belirler: aynı anahtara sahip iki olay çakışır. Ayırt edici alanı ekleyin (`rpc:<name>` gibi).
 - `inputs(values)` / `outputs(values)` alan değerlerinin fonksiyonlarıdır; pinler görünüp kaybolabilir (Sequence, Make table). Kaybolan bir pine giden kenarlar geçersiz olur.
-- `luauString`, kontrol karakterlerini dolgusuz kısa onluk kaçışlarla yazar (girişine bakın).
+- `luauString`, kontrol karakterlerini her zaman üç haneli onluk kaçışlarla yazar (girişine bakın).
 - Info metinleri kullanıcılara gösterilir ve aranır; dürüst tutun. Job metni "en fazla 60 saniye" der ama kod bunu sınırlamaz.
 - Düğüm listesini gerçek sandbox API'siyle uyumlu tutun. Var olmayan bir fonksiyon için yazılan düğüm derlenir ama çalışma zamanında başarısız olur.
 

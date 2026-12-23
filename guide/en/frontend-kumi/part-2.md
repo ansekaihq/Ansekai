@@ -83,7 +83,7 @@ Returns a function that always returns the same pins. Used for `inputs`/`outputs
 Joins call arguments with commas. A missing argument in the middle becomes `nil`; missing arguments at the end are dropped. Example: `["a", undefined, "c"]` gives `a, nil, c`; `["a", undefined]` gives `a`. Used by `api`, `library`, `method`, `adder`. Why: Luau functions treat a trailing nil and a missing argument the same, so dropping them keeps code short.
 
 #### `luauString(text)` (function, exported)
-Turns a JS string into a quoted Luau string literal. It escapes `"` and `\`, writes `\n`, `\r`, `\t`, and writes other control characters (code below 32, and 127) as a decimal escape like `\7`. Everything else, including non-ASCII, is kept as is. Called by the field-based nodes here and by `compile.ts` (imported from here). Edge: the decimal escape could clash with a digit that follows it (for example `\7` followed by the character `1` reads as `\71`); (unclear: the code does not pad to three digits, so this is a possible bug).
+Turns a JS string into a quoted Luau string literal. It escapes `"` and `\`, writes `\n`, `\r`, `\t`, and writes other control characters (code below 32, and 127) as a decimal escape of three digits like `\007`, so a digit that follows it stays a character of its own. Everything else, including non-ASCII, is kept as is. Called by the field-based nodes here and by `compile.ts` (imported from here).
 
 #### `text(values, id)` (function, private)
 Reads a field as a string; a missing or null value becomes an empty string.
@@ -252,7 +252,7 @@ Returns an object of `field id -> default` for a node, so a new node works untou
 - `shape: "flow"` nodes have no code function here; if you add one, `compile.ts` must learn to write it.
 - `event.key` decides uniqueness: two events with the same key conflict. Include the distinguishing field (as `rpc:<name>` does).
 - `inputs(values)` / `outputs(values)` are functions of the field values; pins can appear and disappear (Sequence, Make table). Edges that point to a vanished pin become invalid.
-- `luauString` writes control characters as short decimal escapes with no padding (see its entry).
+- `luauString` writes control characters as decimal escapes, always three digits (see its entry).
 - Info texts are shown to users and also searched; keep them honest. The job text says "60 seconds at most" but the code does not cap it.
 - Keep the node list in step with the real sandbox API. A node for a function that does not exist compiles but fails at run time.
 

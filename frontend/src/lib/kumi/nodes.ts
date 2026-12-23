@@ -102,7 +102,8 @@ export function luauString(text: string): string {
     } else if (char === "\t") {
       out += "\\t";
     } else if (code < 32 || code === 127) {
-      out += `\\${code}`;
+      // Always three digits, a shorter one would take a digit that follows it along
+      out += `\\${String(code).padStart(3, "0")}`;
     } else {
       out += char;
     }

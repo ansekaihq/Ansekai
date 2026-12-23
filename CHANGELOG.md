@@ -22,6 +22,7 @@
 - Deploy: `ansekai.env` has `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`.
 - CLI: `url` in `ansekai.json` is enough only for a site you named once with `--url` or `ANSEKAI_URL`, for another one it asks. A link in the repository that leads out or nowhere is refused.
 - CI and builds: Node.js, Godot, the actions, the images, the Python of the tests and the keys of the apt repositories are named by their hashes.
+- Kumi: a control character before a digit in a text stays a character of its own in the code Kumi writes.
 - Network: a new server joins with a code the admin makes under **Add a server** on the Network page. It works once and for an hour, may be for one address only, and carries the address and the key of the main, so a server that joins trusts nobody else. The key of the network no longer lets anyone join, it only opens the releases, and the page doesn't show it anymore. `ANSEKAI_NETWORK_KEY` takes a join code now and `ANSEKAI_NETWORK_SEEDS` is gone; servers that joined already notice nothing. The admin hears of every server that joins.
 - Network: the Network page says for every server whether it reaches PostgreSQL and ScyllaDB.
 - ScyllaDB: a cluster with a login works. Its user and password go into **ScyllaDB login** on the Network page, the main keeps the password locked and hands it to every node; `ANSEKAI_SCYLLA_USER` and `ANSEKAI_SCYLLA_PASSWORD` do it for one server. `ANSEKAI_SCYLLA_CA` turns on TLS.
