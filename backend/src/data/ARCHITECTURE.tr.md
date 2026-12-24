@@ -44,7 +44,7 @@ client --POST /api/data/set--> http_call
        leases::forward(...)            nullopt (no lease)
        leases::before_access(write)    nothing to do
        Transaction
-         has_room        (locks player row FOR UPDATE, counts keys)
+         has_room        (line_up: numbers of the game, player; counts keys)
          saved_size      (old size)
          INSERT / UPSERT / UPDATE ... WHERE version = N  RETURNING
          usage::fits_plan(old, new)    false -> return StorageFull, no commit = rollback
@@ -61,9 +61,14 @@ node B (room starts)  --> rooms/network.cpp --> leases::grant
             if another node holds it: before_access(write) first;
             Transaction + lock player row; new token; read all entries;
             INSERT data_leases; keep Lease in memory; return {token, entries, space}
-node B, every few seconds --> leases::renew(keep, release)   (+30 s each)
-node B, its changes       --> leases::write_changes: per change check token, member, game,
-                              expiry, seq > last seq; then set_entry/delete_entry (WritingChanges)
+            the same node again while its lease holds: the same token, longer, with seq = newest number written
+node B, every few seconds --> leases::renew(keep, release)   (+30 s each, one that ran out goes on too)
+node B, its changes       --> leases::write_changes: per change check token, member, game;
+                              write_change: player row and numbers of the game both free?  -> look at the lease again,
+                                            seq > last seq -> set_entry/delete_entry (WritingChanges), commit
+                                            lease taken back -> only a key the home left alone since then still takes it
+                                            not free -> hold nothing, 5 ms, again in line for the numbers; after 5 s 503, the trip comes again
+                              tokens that take nothing anymore go back as `gone`, the node drops those copies
 ```
 
 Kısaca: node önce `grant` ile veriyi alır, sonra `renew` ile lease'i canlı tutar, değişikliklerini `write_changes` ile sırayla home'a yollar.
@@ -77,7 +82,8 @@ home write ------> forward() --HTTP /api/network/data/apply--> node B
 home write in a transaction, or any lease problem
           ------> before_access(): HTTP /api/network/data/take (release=true) --> node B
                       node B sends its changes on another thread; home writes them; answers
-                      seal lease (tokens in `sealed` for 120 s, player in `kept` for 1 s)
+                      lock the player row (in a transaction), then seal the lease
+                      (tokens in `sealed` for 120 s, player in `kept` for 1 s)
 home plain read  -> nothing special: reads what the home has
 ```
 
@@ -96,31 +102,33 @@ owner --> /api/game/data* --> signed-in user -> games::find_game (owner) -> play
 | Oyuncu değerleri | `player_data` tablosu (migration `012_player_data.sql`) | game, player, key başına bir satır; `version` 1'den başlar |
 | Erişim kuralları | `"data"` modülünün `game_modules.settings` JSON'u | her istekte `parse_rules` ile okunur, cache yok |
 | Depolama kullanımı | veritabanı trigger'ı `count_player_data` (migration `014_storage_usage.sql`) | `saved_size` aynı şekilde sayar |
-| Lease'ler, kalıcı | `data_leases` tablosu (migration `084_data_leases.sql`) | home yeniden başlasa da yaşar, `leases::load` yükler |
+| Lease'ler, kalıcı | `data_leases` tablosu (migration `084_data_leases.sql`) | home yeniden başlasa da yaşar, `leases::load` ilk port açılmadan yükler |
 | Lease'ler, canlı | `leases.cpp` belleği: `active`, `by_token`, `sealed`, `kept`, sayaçlar | tek `std::mutex` |
 | Thread başına bayraklar | thread-local `writing_changes`, `caller` | `WritingChanges` ve `set_caller` ayarlar |
 | Dosyalar | yok | |
 
-Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik numarası) saklanmaz. `load` sonrası boştur.
+Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik numarası) saklanmaz. `load` sonrası boştur; node saymaya devam ettiği için gönderdiği hiçbir şey eski görünmez.
 
 ## 4. Thread'ler ve kilitler
 
 - Her istek thread'i kendi veritabanı bağlantısını kullanır (`db::thread_connection()`). Panel rotaları `RouteMode::Blocking`'dir.
-- Veritabanı kilidi: `has_room`, `hold_player` ve `grant` hepsi oyuncu satırını kilitler (`SELECT 1 FROM players WHERE id = $1 FOR UPDATE`). Aynı oyuncu için iki yazım art arda çalışır. Kilit sırasını aynı tutun.
+- Veritabanı kilidi: `line_up` önce oyunun sayılarını (`game_storage`), sonra oyuncu satırını kilitler; oyuncu verisi yazan herkes onu ilk iş olarak ve hep bu sırayla çağırır, böylece bir oyunun iki transaction'ı asla birbirini beklemez. Aynı oyuncu için iki yazım art arda çalışır. `grant` yalnızca oyuncu satırını kilitler.
+- `write_change` beklerken hiçbir şey tutmaz: oyunun sayılarını tutan bir home çalışması tam bu oyuncuyu almak üzere olabilir. Önce sayılar için sıraya girer ve oyuncuyu yalnızca satırı boşken alır, yoksa ikisini de bırakıp yeniden dener.
 - Bellek kilidi: `leases.cpp` içinde tek bir `std::mutex`. Kurallar: `seal` kilit tutulurken çağrılır (ve altında bir DB sorgusu çalıştırır). `before_access` ve `forward` ağ çağrılarını kilit bırakılmış olarak yapmalıdır; çünkü node başka bir thread'de cevap verir ve home'a geri çağrı yapabilir.
-- `grant` satır kilidini bekler; bu yüzden aynı transaction'da okumuş ve yazmak üzere olan home kodu (`hold_player`) bir node tarafından geçilmez.
-- Ağ beklemeleri en çok `kMemberWait` (2 s) sürer ve çağıran thread'i bloklar.
+- `grant` satır kilidini bekler; bu yüzden aynı transaction'da okumuş ve yazmak üzere olan home kodu (`line_up`) bir node tarafından geçilmez.
+- Ağ beklemeleri en çok `kMemberWait` (2 s) sürer ve çağıran thread'i bloklar. Gossip'in ölü bildiği bir member'a sorulmaz.
 
 ## 5. Nasıl bozulur ve nasıl toparlanır
 
 - Node take'e cevap vermezse: home `std::cerr`'e uyarı yazar, `taken_without_answer` sayar, lease'i seal eder ve devam eder. Node'un gönderilmemiş son değişiklikleri kaybolur. `report()` `site::alerts::tell` ile uyarı verir.
 - Node forward'a cevap vermezse (`status == 0`): aynısı, sonra home kendisi yazar.
 - Başka bir forward hatası ya da `"answer"` yoksa: nullopt döner, lease kalır, sonra `before_access` onu geri alır.
-- Lease süresi dolar (30 s `renew` yok): yok sayılır, bir sonraki erişimde seal edilir.
-- Seal edilmiş bir lease'in geç değişiklikleri: 120 s (`kSealedFor`) boyunca sessizce atılır. Sonrasında failed listesinde `the lease is gone` olarak bildirilir.
-- Home yeniden başlar: `load`, süresi dolmamış lease'leri geri yükler; böylece home, bir room'un hâlâ tuttuğu verinin üzerine yazmaz. (Belirsiz: bundan sonra node'un değişiklik numaralarının nasıl davrandığı, `written` boş başlar.)
+- Bir sunucu ya da ağ uzakta olduğu için lease'in süresi dolar (30 s `renew` yok): node odalarına devam eder; lease, veriye başkası ihtiyaç duyana kadar, en çok bir saat (`kStaleLife`), değişiklikleri almayı sürdürür ve yenilenebilir. Home sonra node'a, diğer her lease'te olduğu gibi sorar.
+- Geri alınmış bir lease'in geç değişiklikleri: home onlardan sonra yazdı, bu yüzden dışarıda kalırlar. Odanın loguna giden failed listesinde dururlar ve bir uyarı için sayılırlar; home'un daha önce yazdığı bir değişiklik tanınır ve bildirilmez. Node, token'ı `gone` içinde duyar. Yalnız, home veriyi alırken burada beklemek zorunda kalan ve home'un dokunmadığı bir anahtardaki değişiklik yine yazılır.
+- Home yeniden başlar: `load`, bu arada süresi dolanlar dahil lease'leri geri yükler; böylece home, bir room'un hâlâ tuttuğu verinin üzerine yazmaz ve odalar bir şey kaybetmez.
+- Node yeniden başlar: eski lease'i geçerliyken aynısını en yeni değişiklik numarasıyla (`seq`) yeniden alır ve oradan saymaya devam eder. Sonrasında yeni bir tane alır.
 - Plan dolu ya da çok fazla anahtar: transaction commit edilmez, hiçbir şey yazılmaz. `StorageFull` ya da `TooManyKeys` çağırana gider.
-- `write_changes` içinde başarısız bir değişiklik tekrar denenmez: numarası yazımdan önce saklanır.
+- Şu an yazılamayan bir değişiklik (satırlar kullanımda, bir deadlock, veritabanı uzakta) yeniden denenir ya da sonraki yolculukla yeniden gelir, numarası ancak yazılınca sayılır. Reddedilen bir değişiklik loga yazılır.
 - `forwarded_write` bilinmeyen node hatalarını `TooManyKeys`'e eşler.
 - Veritabanı kesintisi: e2e hata testi kapsar (`faults.test_database_outage`); data rotalarının tam davranışı (belirsiz: burada okunmadı).
 
@@ -130,7 +138,7 @@ Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik n
 - Başka bir oyuncunun private anahtarı 403 değil 404 verir; böylece varlığı belli olmaz.
 - `Server` anahtarlarını istemciler yazamaz; pluginler ve panel yazabilir.
 - Panele yalnızca kullanıcı oturum açtıktan, oyunun sahibi olduktan (`games::find_game`) ve oyuncu o oyuna ait olduktan sonra güvenilir.
-- Lease tarafı: bir node yalnızca o oyun için kendisine verilen token altındaki veriyi değiştirebilir. `write_changes` token'ı, member'ı, oyun id'sini, süreyi ve değişiklik sırasını denetler. `grant` oyuncu id'sini ve oyuncunun oyunda olduğunu denetler. Ağ çağrısının kendisinin imzalı olup olmadığı `network` modülünde ele alınır (burada değil).
+- Lease tarafı: bir node yalnızca o oyun için kendisine verilen token altındaki veriyi değiştirebilir. `write_changes` token'ı, member'ı, oyun id'sini, lease'in açık olduğunu ya da home'un veriyi geri aldığından beri anahtara dokunmadığını ve değişiklik sırasını denetler. `grant` oyuncu id'sini ve oyuncunun oyunda olduğunu denetler. Ağ çağrısının kendisinin imzalı olup olmadığı `network` modülünde ele alınır (burada değil).
 - `storable`, PostgreSQL'in ya da yığının kaldıramayacağı `\0` ve derin iç içe geçmeyi durdurur. `valid_key` karakterleri sınırlar.
 - Tüm SQL parametre kullanır (`$1`...). Tek metin birleştirmesi sabit sütun listesi makrosudur.
 

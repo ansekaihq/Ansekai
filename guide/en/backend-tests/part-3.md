@@ -135,6 +135,18 @@ Flow: one player in a Europe room, lease held, steps above 50. SIGSTOP the node,
 #### `test_remote_move(admin, path)`
 Proves: a player who plays in Europe, then in Asia, loses no steps; data moves node to node through the home.
 Flow: two nodes (indexes 0 and 2), regions Europe and Asia. The player joins the Europe room, waits until the room counted over 100, closes the socket, after 2 s records `first` and checks the room stopped counting. Then the same in the Asia room (`second`). Finally waits until the home's `steps == first + second`.
+#### `test_home_away(admin, path)`
+Proves: the home of a game dies and comes back after more than the life of a lease, and nothing of the room on the node is lost.
+Flow: one player in a Europe room, lease held, steps above 50. The home is killed, 35 seconds go by, it starts again. The steps of that time arrive within 20 seconds; 8 seconds later the room is still open; after the player left the home has exactly the steps the room counted.
+
+#### `test_node_comes_back(admin, path)`
+Proves: a node that died starts again before its leases ran out and its first changes count like any others; a player has one name.
+Flow: the node is killed after 200 steps and started again, the home still knows the lease. A new room counts, and in the end the home has the steps from before plus those of the new room. Then a room whose code writes one key under the id of a player and under the same id in capitals: both read the same value, there is one lease, and "nobody" is no player.
+
+#### `test_remote_gift(admin, path)`
+Proves: code of the home that touches two players goes through while a room elsewhere writes one of them all the time.
+Flow: the player who gets the gifts is in a Europe room that counts steps. An rpc of the home adds to the giver and then to the taker, five times; each call has to answer 200, and the test prints how long they took. In the end `given` is 5, `coins` is 25 and the home has every step the room counted.
+
 
 ### `Ansekai/backend/tests/e2e/load.py` — room load test driver
 

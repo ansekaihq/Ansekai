@@ -46,7 +46,7 @@ Watch flow:
 ```
 data/cache/realtime code changes a value -> watch::changed / data_changed / cache_changed
       -> tell(): put the change in member.waiting for every member whose topic matches
-watch::run (every 20 ms): take all waiting changes -> network::call(member, "/api/network/rooms/changed")
+watch::run (every 20 ms): take all waiting changes -> each member on a thread of its own -> network::call(member, "/api/network/rooms/changed")
 member reads again -> network.cpp calls watch::want (renews the topic for 30 s) and watch::stamp
 ```
 
@@ -70,10 +70,6 @@ Error answers use `error_response(status, code)`: the code is a short string lik
 #### `class Draft` (inherits `ansekai::plugins::RoomLink`)
 
 A fake room. `RoomLink` is the interface that Luau code uses to talk to its room (`ansekai.room.*`). When you publish a template, the server loads the code once to see that it at least loads without error. Nothing real must be touched, so `Draft` answers everything with empty values: `room_id` returns "", `room_data` returns "null", `room_players` returns an empty list, `room_send` and `room_kick` return false, `room_broadcast` and `room_close` do nothing, `room_time` returns 0, `room_ping` returns no value. Only `room_history` returns a real `History` object (capacity 1, member `history_`), so code that uses `ansekai.history` at load time works as in a real room. Used only by `put_live`.
-
-#### `is_uuid(text)`
-
-Returns true when the text is exactly 36 characters, with dashes at positions 8, 13, 18, 23 and hex digits elsewhere. It does not check version bits. Why: ids go into SQL as parameters, but a bad id would make Postgres throw, so routes check first and answer 404 instead. Used everywhere an id comes from a client.
 
 #### `text_field(body, name)`
 
@@ -531,7 +527,7 @@ A Cache key changed. Immediate (the cache has no transaction). Message kind "cac
 
 #### `watch::run(stop)`
 
-The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition_variable_any` wait that also wakes on stop): under the mutex, for every member, move all `waiting` changes into a local list `sends`, clear them, remove expired topics, remove empty games and remove members with no topics. Then, outside the lock, for each non-empty entry call `network::call(member, "/api/network/rooms/changed", {game, changes})`. Failures are printed to stderr and ignored. Network calls are made after releasing the lock so a slow member cannot stop `tell`.
+The sender loop, started as a `jthread` in `main.cpp`. Every 20 ms (a `condition_variable_any` wait that also wakes on stop): under the mutex, for every member, move all `waiting` changes into a local list `sends`, clear them, remove expired topics, remove empty games and remove members with no topics. Then, outside the lock, each non-empty entry goes to a pool of 8 threads (`kThreads`), where one member has one thread at a time: a slow one holds up no other, and its changes stay in their order. There it goes out with `network::call(member, "/api/network/rooms/changed", {game, changes})`, cut by `network::parts` when it is long. A member that rests after calls without an answer (`network::homes::may_ask`) gets nothing meanwhile, and 64 entries wait for one at most. A change that didn't arrive is found by the next read of the copy.
 
 ## Settings, constants and limits
 

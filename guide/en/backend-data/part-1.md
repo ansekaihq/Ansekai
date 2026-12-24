@@ -74,7 +74,7 @@ Result of a write: `Done`, `VersionConflict` (someone wrote after the client rea
 
 ### `backend/include/ansekai/data/leases.hpp` — public API of the leases
 
-Namespace `ansekai::data::leases`. The top comment explains the idea: while a player plays in a room on another server than its game's home, that server holds the player's data, reads and writes it in memory with increments and versions, and sends changes home in order. The home asks for it back before it touches the data itself. Functions: `before_access`, `forward`, `grant`, `renew`, `write_changes`, `set_caller`, `load`, `report`. Details under `leases.cpp`.
+Namespace `ansekai::data::leases`. The top comment explains the idea: while a player plays in a room on another server than its game's home, that server holds the player's data, reads and writes it in memory with increments and versions, and sends changes home in order. The home asks for it back before it touches the data itself. Functions: `before_access`, `forward`, `grant`, `renew`, `write_changes`, `set_caller`, `load`, `forget_stale`, `report`. Details under `leases.cpp`.
 
 ### `backend/include/ansekai/data/routes.hpp` — public API of the HTTP routes
 
@@ -93,8 +93,11 @@ Turns one database row into an `Entry`. Takes the four columns by index and conv
 #### `access_from(name)` (private)
 Text to `Access`: `"public"` gives Public, `"server"` gives Server, anything else gives Private. So an unknown word is safe: it falls back to private.
 
+#### `line_up(database, game, player)`
+Stands in line for the data of a player inside a transaction: it locks the row of the game in `game_storage` and then the row of the player, both in one trip to the database. The numbers of the game come first because the trigger of `player_data` moves them with every write. Every writer keeps this order (writes, `before_access`, `write_change`, uploads of players), so two transactions of a game never wait for each other: code that gives coins to one player while that player saves simply has its turn before or after it.
+
 #### `has_room(database, game, player, key)` (private)
-Answers "may this key be written without passing 100 keys?". First it runs `SELECT 1 FROM players WHERE id = $1 FOR UPDATE`, which locks the player's row. This makes two requests for the same player run one after another, so they can't both take the last free place. Then it counts all keys and the keys equal to this one. True if the key already exists (an overwrite takes no new place) or the count is under `kMaxKeysPerPlayer`. Must run inside a transaction (otherwise the lock ends at once). Called by `set_entry` and `increment_entry`.
+Answers "may this key be written without passing 100 keys?". First it calls `line_up`. This makes two requests for the same player run one after another, so they can't both take the last free place. Then it counts all keys and the keys equal to this one. True if the key already exists (an overwrite takes no new place) or the count is under `kMaxKeysPerPlayer`. Must run inside a transaction (otherwise the lock ends at once). Called by `set_entry` and `increment_entry`.
 
 #### `saved_size(...)` (private)
 Gives the stored size of one key: `octet_length(key) + octet_length(value::text)`, or 0 if the key is missing. The comment says it counts "in the same way as the trigger" (the database trigger `count_player_data` in migration 014 keeps storage usage). Used as the "old size" for the plan check.
@@ -141,34 +144,37 @@ Returns the `Write` result. Side effects: database write, a notification. Caller
 Deletes a key, with an optional version check. Returns true if a row was deleted. Forwarding: sends `"delete"` with `[player, key, version-or-null]`; the answer is read as `answer.values["1"]` being true (the member's reply shape; unclear what produces `values`). Otherwise `before_access(true)` then one `DELETE ... RETURNING key` with `($4::bigint IS NULL OR version = $4::bigint)`. On success it calls `data_changed(..., nullopt)`. False means "not there or the version is old", the caller can't tell which. No plan-size check (deleting only frees space), and no explicit transaction (a single statement).
 
 #### `increment_entry(...)`
-Adds a number to a stored number in one SQL statement, so two clients can't lose each other's change. `amount` is JSON text of a number. Forward name `"increment"`. Same flow as `set_entry`: `before_access(true)`, Transaction, `has_room`, old size. The SQL inserts `to_jsonb(amount)` for a new key, or on conflict sets value to old number + amount, but only `WHERE jsonb_typeof(value) = 'number'`. If the existing value is not a number, no row comes back and the result is `NotANumber`. Then plan check, commit, notify. Edge: a missing key is created with the amount as its value.
+Adds a number to a stored number in one SQL statement, so two clients can't lose each other's change. `amount` is JSON text of a number. Forward name `"increment"`. Same flow as `set_entry`: `before_access(true)`, Transaction, `has_room`, old size. The SQL inserts `to_jsonb(amount)` for a new key, or on conflict sets value to old number + amount, but only when the old value is a number and the sum is one a double can hold (`ANSEKAI_MAX_NUMBER`, 1.7976931348623157e308): PostgreSQL would keep a bigger one, but nothing that reads JSON takes it back. Otherwise no row comes back and the result is `NotANumber`. Then plan check, commit, notify. Edge: a missing key is created with the amount as its value.
 
 ### `backend/src/data/leases.cpp` — lending a player's data to another server
 
 Keeps in-memory tables guarded by one `std::mutex`, mirrored in the table `data_leases` (migration `084_data_leases.sql`) so leases survive a restart (`load`).
 
-Constants in the file: `kLeaseLife` 30 s, `kSealedFor` 120 s, `kHomeKeeps` 1 s, `kMemberWait` 2 s.
+Constants in the file: `kLeaseLife` 30 s, `kStaleLife` 1 h, `kSealedFor` 120 s, `kHomeKeeps` 1 s, `kMemberWait` 2 s, `kChangesWait` 5 s, `kChangeRetry` 5 ms.
 
 #### `struct Lease` (private)
 One loan: `game`, `player`, `node` (the member), `token` (a random secret identifying the loan), `expires` (steady clock time), and `written` (a map key to the last change number written, so a late older change is dropped).
 
 #### Globals (private)
-`mutex`; `active` (map "game|player" to Lease); `by_token` (token to that key); `sealed` (tokens taken back, with an expiry, so late changes of a taken-back lease are silently dropped instead of reported as errors); `kept` (players the home took back lately: they are not lent again for `kHomeKeeps`). Atomic counters `granted`, `taken_back`, `taken_without_answer`, `forwarded`, `changes_written` for the report. Thread-locals `writing_changes` and `caller`.
+`mutex`; `active` (map "game|player" to Lease, both ids in small letters, so one player is one entry however the id was written); `by_token` (token to that key); `sealed` (tokens taken back, each with a time until which it is remembered with its game, player and node, what the home had written of it, and the mark of every key of the player at the end of the lease: a change that comes a second time is known, one to a key the home left alone is still written, any other one is reported as lost); `loaded_at` (the start: leases taken back before it aren't known); `kept` (players the home took back lately: they are not lent again for `kHomeKeeps`). Atomic counters `granted`, `taken_back`, `taken_without_answer`, `forwarded`, `changes_written`, `changes_lost` for the report. Thread-locals `writing_changes` and `caller`.
 
 #### `key_of(game, player)` (private)
 Builds `game + "|" + player`, the key of the maps.
 
 #### `seal(database, lease)` (private)
-Ends a lease. The caller must hold the mutex. Marks the player as `kept` for 1 s (and drops old `kept` entries), records the token in `sealed` for 120 s, removes it from `by_token`, deletes the row from `data_leases` (a database query while the mutex is held), and erases it from `active`. Finally it cleans expired `sealed` entries.
+Ends a lease. The caller must hold the mutex. Takes the marks of the keys (or reads them with `marks_of` when the caller has none), deletes the row from `data_leases` first (a database query while the mutex is held; when it throws, the memory still has the lease), marks the player as `kept` for 1 s, moves the token with its `written` numbers and the marks to `sealed` for 120 s, removes it from `by_token` and erases it from `active`. Old entries of `kept` and `sealed` are cleaned on the way.
 
-#### `hold_player(database, player)` (private)
-If we are inside a transaction (`database.transaction_depth > 0`), locks the player's row (`FOR UPDATE`). Because `grant` also waits for that row, no member can take the data between a read in the home's code and the write that follows. Outside a transaction does nothing.
+#### `marks_of(database, game, player)` (private)
+The mark of every key of the player: its version and the time of its last write.
 
 #### `class WritingChanges` (private)
 A small RAII guard that sets the thread-local `writing_changes` to true and restores the old value in the destructor. While true, `before_access` and `forward` do nothing. It is used when the lease code itself writes or reads rows (so it doesn't try to take back its own lease). Copy is deleted.
 
 #### `before_access(database, game, player, write)`
-Called by the home before it reads or writes a player's data. Skips if `writing_changes`. It only acts if `write` is true or we are inside a transaction (a plain read just takes what the home has, because the member sends changes every few ms and a call would block a thread for a whole trip). Under the lock it finds the lease: none means return; expired means `seal` and return; if the lease's node equals the thread's `caller` (the request came from that very member) return and keep the lease. Otherwise, with no lock held, it calls the member at `/api/network/data/take` with `release: true` and waits at most `kMemberWait` (2 s). The member sends its pending changes to the home on another thread and answers after the home wrote them. No answer: print a warning to `std::cerr` and count `taken_without_answer` (last changes may be lost); answer: count `taken_back`. Then it seals the lease (only if the token still matches) and calls `hold_player`. Callers: `get_entry`, `list_entries`, `set_entry`, `delete_entry`, `increment_entry`, and `grant`.
+Called by the home before it reads or writes a player's data. Skips if `writing_changes`. It only acts if `write` is true or we are inside a transaction (a plain read just takes what the home has, because the member sends changes every few ms and a call would block a thread for a whole trip). Under the lock it finds the lease: none means return, and so does one whose node equals the thread's `caller` (the request came from that very member). Otherwise, with no lock held, it asks the member at `/api/network/data/take` with `release: true`. A lease that ran out is asked for too: its member couldn't renew while this server or the network was away and went on with its rooms. With `inline: true` the member puts the changes it didn't send yet into its answer; one of a build before that sends them on a trip of its own and answers after the home wrote them. Then it stands in line for the player (in a transaction of its own when the caller has none) and calls `take_over`, which writes these changes and ends the lease. No answer: print a warning to `std::cerr` and count `taken_without_answer` (last changes may be lost); answer: count `taken_back`. The lease is sealed only when the token still matches and only after the player is locked: the row of the lease stays locked until the transaction ends, and a `grant` that got the player first would wait for it while it holds the mutex. Callers: `get_entry`, `list_entries`, `set_entry`, `delete_entry`, `increment_entry`, and `grant`.
+
+#### `ask(node, path, body)` (private)
+A call to a member that waits at most `kMemberWait`. A member that gossip knows as dead isn't asked at all, so a dead server doesn't cost two seconds for each of its players. A slow one is asked every time: it may still hold changes, and it can be slow just because the run that asks holds rows its changes wait for.
 
 #### `forward(database, game, player, name, arguments)`
 Sends one single write of the home to the member that holds the data. Returns nullopt (home must do it itself) when `writing_changes`, when in a transaction (it may read and write more, so the data is taken back instead), when no lease, an expired lease, or the holder is the caller. Else calls `/api/network/data/apply` with the name (`set`, `delete`, `increment`) and arguments, waiting 2 s. If the member did not answer at all (`error().status == 0`) it logs, counts, seals the lease, and returns nullopt, so the home writes (the member's un-sent changes are lost). If there is another error or the reply has no `"answer"`, returns nullopt and the lease stays. On success counts `forwarded` and returns the whole answer. Edge: when a non-network error happens the home then writes via `before_access`, which will take the lease back.
@@ -176,29 +182,45 @@ Sends one single write of the home to the member that holds the data. Returns nu
 #### `grant(database, game, player, member)`
 Lends the player's data to a member (the member asks over the network layer). Returns JSON `{token, entries, space}` or nullopt. Steps:
 1. Reject if the player id is not 36 chars or the player is not in that game.
-2. Under the lock: if the home took it back less than 1 s ago (`kept`), return nullopt (member must use the network for now). Find out if another member holds a live lease.
+2. Under the lock: if the home took it back less than 1 s ago (`kept`), return nullopt (member must use the network for now). Find out if another member holds a lease, also one that ran out.
 3. If another member holds it, call `before_access(..., true)` first, outside any transaction (the other member writes on another thread).
-4. Open a `Transaction` and lock the player row (`FOR UPDATE`): this waits for home code that is mid-transaction.
-5. If this same member already has a live lease: extend it (memory + `UPDATE data_leases`), return token and all entries (read under a `WritingChanges` guard). No `space` field in this case.
+4. Open a `Transaction` and lock only the player row, it writes no player data (`FOR UPDATE`): this waits for home code that is mid-transaction.
+5. If this same member already has a lease that still holds: extend it (memory + `UPDATE data_leases`), return token, all entries (read under a `WritingChanges` guard) and `seq`, the newest change number written under it. A member that started again counts on from there, from one on its changes would look like old ones. No `space` field in this case. A lease that ran out isn't given again, the member gets a new one.
 6. If another member took it while we waited, return nullopt.
 7. Make a new token with `auth::random_token(16)`. Compute `space`: the owner's account limit minus the total used (`usage::account_limit`, `account_totals(...).total()`), at least 0; it is a guess because other servers write at the same time. Read all entries.
-8. Under the lock: `INSERT ... ON CONFLICT (game_id, player_id) DO UPDATE` into `data_leases`, replace any old in-memory lease, store the new one, commit, count `granted`.
+8. Under the lock: `INSERT ... ON CONFLICT (game_id, player_id) DO UPDATE` into `data_leases`, move an older lease of the player with its numbers to `sealed`, store the new one, commit, count `granted`.
 Called by `rooms/network.cpp`. Note the new lease's `written` map is empty.
 
 #### `renew(database, member, keep, release)`
-The member calls this regularly. `release` is a list of tokens it gives up: if it is that member's lease, `seal` it. `keep` is a list of tokens it still uses: if still the member's and not expired, extend by 30 s (memory and database) and add to the returned array. Returns the tokens that are still good; the member treats the others as gone. Non-array inputs are treated as empty; non-string tokens are skipped. Whole call holds the mutex. Called by `rooms/network.cpp`.
+The member calls this regularly. `release` is a list of tokens it gives up: if it is that member's lease, `seal` it. `keep` is a list of tokens it still uses: if still the member's, extend by 30 s (memory and database) and add to the returned array. One that ran out while a server or the network was away goes on too, unless somebody else needed the data meanwhile. Returns the tokens that are still good; the member treats the others as gone. Non-array inputs are treated as empty; non-string tokens are skipped. Whole call holds the mutex. Called by `rooms/network.cpp`.
 
-#### `write_changes(database, member, game, changes)`
-Applies changes a member made under its leases. Each change is an object `{token, key, seq, op, value}`. For each: under the mutex find the lease by token. Not found: if the token was not recently sealed, add `{"key", "error": "the lease is gone"}` to the failed list; if sealed, skip silently (the home already wrote something newer). If found, it must belong to this member, to the game of this trip (`game_id`, so an old lease of another game opens nothing), not be expired, and the `seq` must be larger than the last one written for that key; otherwise skipped. Then it stores `seq` and writes under a `WritingChanges` guard: `op == "delete"` calls `delete_entry`; otherwise `set_entry` with the value text (`"null"` if absent), no version. A write that fails (storage full, too many keys) adds an item to `failed`; exceptions add their `what()`. Returns the failed array for the logs. The change number is stored before the write, so a failed write is not retried. Called by `rooms/network.cpp`.
+#### `struct Change`, `enum class Outcome`, `version_of`, `written_of` (private)
+`Change` is one change on its way into the database: `token`, `key`, `number`, `value` (empty deletes the key), `game` and `player`. `Outcome` says how a try went: `Written`, `Known` (written before), `Waits` (somebody else holds the player or the numbers of the game), `Closed` (the home took the data back), `Missing` (the player is gone), `Full`, `TooManyKeys`. `mark_of` reads the mark of a key now, empty without the key. `written_of` finds the last number written for a key, wherever its lease is by now; the caller holds the mutex.
+
+`read_change` turns the JSON of a member into a `Change`, empty when it is no object. `apply` writes the value or deletes the key under a `WritingChanges` guard, for whoever holds the rows.
+
+#### `take_over(database, lease_key, token, changes)` (private)
+The end of a lease in the transaction of the caller, who stands in line for the player. It reads the marks of the keys, writes the changes that came with the answer of the member (those with a higher number than the last one written), and seals the lease with the marks from before. The same changes come once more with the next trip of the member. What `after_commit` does decides how they are taken then: once the transaction is saved their numbers and the new marks are noted and they are `Known`; when it was undone nothing was noted, the keys still have their old marks, and they are written like any late change. A change that doesn't fit the plan is left to the trip, its room hears of it there.
+
+#### `write_change(database, change, in_line)` (private)
+Tries one change in a transaction of its own. It needs the row of the player and the row of the game in `game_storage`, the numbers every write of player data moves, and it never waits for one of them while it holds the other: a run of the home may hold the numbers and be about to take this very player, both would wait for each other. When it can't have both it holds nothing and gives `Waits`. The next tries come with `in_line`, the time that is left: they stand in line for the numbers of the game first, holding nothing, because every write of the game does and one that only looks whether they are free would never get them in a busy game.
+
+With both rows it looks at the lease again. A number that was written already is `Known`. A lease that was taken back gives `Closed`, unless the home left this key alone (its mark is still the one from the end of the lease) and nobody has a new lease of the player: then the change is still the newest value and is written, and its mark takes the place of the old one for the next late change. An exception takes the number back, so the next try or the next trip brings the change again.
+
+#### `write_changes(database, member, game, changes, gone)`
+Applies changes a member made under its leases. Each change is an object `{token, key, seq, op, value}`; fields of another type count as missing. For each: under the mutex find the lease by token, among the open ones and the ones taken back lately. The token of one that was taken back goes into `gone`. A token nobody knows adds the change to the failed list as "the lease is gone". A lease of another member or of another game than this trip's (`game_id`) opens nothing. Otherwise it tries `write_change` under a `WritingChanges` guard until the change is through, from the second try on in line and with 5 ms (`kChangeRetry`) between two of them; a deadlock and a row that took too long (`too_slow()`) are just another try. All changes of a trip together wait 5 s (`kChangesWait`), after that it throws `http::Busy`: the member gets a 503 and brings the whole trip again, what is written already is known then. A database that is away is thrown on for the same reason. A change that comes `Closed` is added as "the game took the data of the player back before this change came". A write that is refused (storage full, too many keys, the player is gone) adds an item to `failed`; other exceptions add their `what()`. Returns the failed array for the logs; the member gets `gone` and drops its copies of those players. Called by `rooms/network.cpp`.
 
 #### `set_caller(member)`
 Stores, for this thread, which member sent the request being handled (empty string for none). `network.cpp` sets it before handling and clears it after. This is how `before_access`/`forward` know that a call from the lease holder itself must not call back to that member.
 
 #### `load(database)`
-At start: reads every row of `data_leases` that has not expired and rebuilds `active` and `by_token` with the remaining seconds. Called from `main.cpp`. `written` starts empty, so change numbers restart (a member's old `seq` numbers could be dropped or accepted again; unclear how the member behaves after a home restart).
+At start, before the first port opens: deletes the rows of `data_leases` that ran out more than an hour ago, reads the others and rebuilds `active` and `by_token` with the remaining seconds. One that ran out while this server was away is loaded too: its member went on with its rooms and brings their changes now. Called from `main.cpp`. `written` starts empty; a member goes on counting its numbers, so nothing it sends looks old.
+
+#### `forget_stale(database)`
+Seals the leases nobody renewed for an hour (`kStaleLife`) after they ran out. Called once a minute from `rooms/remote_data.cpp`.
 
 #### `report()`
-Returns one log line about the leases since the last report, and resets the counters (`exchange(0)`). If any lease was taken without an answer, it also sends an alert via `site::alerts::tell`. Returns an empty string when nothing happened and no lease is active. Called from `rooms/remote_data.cpp` in a periodic loop.
+Returns one log line about the leases since the last report, and resets the counters (`exchange(0)`). If any lease was taken without an answer, it also sends an alert via `site::alerts::tell`, and another one when changes came too late to be written (`changes_lost`). Returns an empty string when nothing happened and no lease is active. Called from `rooms/remote_data.cpp` in a periodic loop.
 
 ### `backend/src/data/routes.cpp` — HTTP routes of player data
 
@@ -206,9 +228,6 @@ Constant `kMaxRules = 200`.
 
 #### `access_name(access)` (private)
 `Access` to the text `"public"`, `"server"` or `"private"`.
-
-#### `is_uuid(text)` (private)
-True if the text is 36 chars with dashes at 8, 13, 18, 23 and hex digits elsewhere. It checks shape only.
 
 #### `text_field(body, name)` (private)
 Gets a string field of a JSON object, or `""` if missing or not a string.
@@ -268,23 +287,26 @@ Registers the routes, called from `main.cpp`. Client routes (POST, through `play
 | `kMaxValueDepth` (data.cpp) | 32 | deepest nesting of a stored value |
 | `kMaxRules` (routes.cpp) | 200 | most per-key rules in one rules update |
 | `kLeaseLife` | 30 s | a lease lives this long after the last renew |
-| `kSealedFor` | 120 s | late changes of a taken-back lease are dropped silently for this long |
+| `kStaleLife` | 1 h | a lease that ran out still takes changes until somebody else needs the data, for this long at most |
+| `kSealedFor` | 120 s | a lease that was taken back is remembered this long |
 | `kHomeKeeps` | 1 s | after the home took data back, it is not lent again this soon |
 | `kMemberWait` | 2 s | most time a home request waits for a member |
+| `kChangesWait` / `kChangeRetry` | 5 s / 5 ms | how long the changes of one trip wait for rows that are taken, and the pause between two tries |
 | module settings JSON | `{"defaultAccess": ..., "keys": {...}}` | access rules stored in the `data` module of the game |
 | error codes | see `write_answer` and `run_call` | 400/401/403/404/409/413 names |
 
 ## Things that bite
 
-- `has_room` locks the player row with `FOR UPDATE`; it must be called inside the `Transaction`. `hold_player` and `grant` lock the same row on purpose. Do not take these locks in another order.
-- `before_access` must never be called with the lease mutex held: it makes a network call and the member writes on another thread. The code unlocks first. `seal` is the opposite: it must be called with the mutex held (and runs a DB query under it).
+- `line_up` has to run inside a `Transaction`, its locks end with it. The order is always the numbers of the game (`game_storage`) and then the player; a new writer of player data calls it before anything else. `grant` locks only the player and waits for no other row meanwhile. `write_change` stands in line for the numbers holding nothing and takes the player only when its row is free.
+- `before_access` must never be called with the lease mutex held: it makes a network call and the member writes on another thread. The code unlocks first. `seal` is the opposite: it must be called with the mutex held (and runs a DB query under it). `line_up` comes before `seal`, never after it.
 - `WritingChanges` must wrap any write done for a lease, or the code would ask the member to give the data back in the middle of writing its changes.
 - `set_entry`/`increment_entry` do `json::parse(value)`/`json::parse(amount)` for the forward arguments; bad JSON text throws. The route code always passes dumped JSON.
 - A `StorageFull` or other failure returns without `commit`, so the write rolls back. Keep it so.
 - `delete_entry` returning false does not say if the key was missing or the version was old.
 - Private keys of another player answer 404, not 403, on purpose; keep it so for `data.get`.
 - Server access stops clients from writing, but server-side code (plugins, panel) still writes.
-- Lost changes: if a member does not answer, the home takes the data back without its last changes. There is an alert in `report()`.
+- Lost changes: if a member does not answer, the home takes the data back without its last changes. A change that comes after the home needed the data is left out too. `report()` alerts for both, and the log of the room names the keys.
+- The ids of a game and a player go through `db::id` before they become a key of `active`. Code that adds a function here does the same.
 - `parse_rules` reads settings every call (no cache), so a rules change applies on the next request.
 - `forwarded_write` maps any unknown member error to `TooManyKeys`.
 - Never edit an old migration (`012_player_data.sql`, `014_storage_usage.sql`, `084_data_leases.sql`); add a new numbered one.

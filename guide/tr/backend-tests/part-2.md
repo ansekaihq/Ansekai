@@ -88,6 +88,9 @@ Sahte Google. `do_GET`: `/heartbeat` ile başlayan yollar `heartbeats` içine ka
 #### `class NoRedirect`
 `redirect_request` `None` döndürür, böylece yönlendirmeler takip edilmez, cevap olarak görülür.
 
+#### `raw_call(method, path, body, headers)`
+Gövdesi olduğu gibi giden bir istek; baytlar ve hiçbir JSON yazıcısının üretmeyeceği şeyler için, örneğin binlerce açık parantezli bir metin. Panelin başlıklarıyla `PORT`'a gider; durum, başlıklar ve ham gövdeyi döndürür.
+
 #### `call(method, path, body, cookie, content_type, extra, base)`
 Ana HTTP yardımcısı. `(status, headers, text)` döndürür. `body`'yi JSON'a çevirir (gövdesiz POST için boş bayt). `Content-Type`, verildiyse `Cookie`, sonra `PANEL` başlıklarını, sonra `extra`'yı ekler (böylece `extra`, `PANEL`'i ezebilir). `base == SECURE_BASE` ise HTTPS opener kullanır. Zaman aşımı 5 sn. Bir `HTTPError` normal cevap olarak döndürülür. Zaman aşımı, `RemoteDisconnected`, reset veya `URLError` durumunda `dump_stacks` çağırır ve hatayı tekrar fırlatır. Neredeyse her test kullanır.
 
@@ -378,6 +381,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `E2E_SLOT` | 0 | harness'ın `SLOT`'u: aşağıdaki her port slot başına 100 artar, veritabanları, keyspace ve anahtar dosyası numarasını alır |
+| `E2E_NODE_BINARY` | | `start_node`'un başlattığı node'lar için başka bir derleme; iki sürümün sunucularını yan yana çalıştırmak için |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, sahte Google, HTTPS, TCP, UDP, gossip, sahte SMTP, peer |
 | `PADDLE_PORT` | 4108 | sahte Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | PostgreSQL ve ScyllaDB için arıza proxy'leri |

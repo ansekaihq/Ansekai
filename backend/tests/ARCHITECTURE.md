@@ -10,12 +10,13 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-11 unit programs           e2e runner  <--------------+
+12 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
- shares_test, members_test,  |
+ shares_test, cache_test,    |
+ members_test,               |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -135,13 +136,13 @@ The tests are the place where the boundaries of the product are checked, not a b
 - `named=True` steps are long or heavy and run only on request: `fuzz` (`test_network_fuzz`), `soak` (hours of mixed traffic with leak watching), `load` (`test_room_load`, bots in `load_room.mjs` join in batches of 40), `latency` (`test_remote_latency`, uses `tc netem` on loopback ports), `stress` (`test_http_stress`, 64 clients on kept connections).
 - CI (`backend.yml`): the e2e job (timeout 120 minutes) runs on a push to `main` that touches `backend/**` or `frontend/**` and on the nightly cron `23 2 * * *`; the fuzz job (timeout 90 minutes) runs on the nightly cron and by hand; the sanitizer jobs (TSan and ASan+UBSan, timeout 180 minutes each) run on the weekly cron `41 3 * * 0` and by hand.
 - Fuzzers run `FUZZ_SECONDS` (default 300) each with `-timeout=10 -rss_limit_mb=4096 -max_len=2048`.
-- Cache memory is set to 3 MB (`ANSEKAI_CACHE_MEMORY=3`) and status and guest sweeps to 1 minute (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) so tests can fill and see things fast.
+- Cache memory is set to 3 MB (`ANSEKAI_CACHE_MEMORY=3`) and status and guest sweeps to 1 minute (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) so tests can fill and see things fast. Bytes of deleted files go with the next sweep (`ANSEKAI_KEEP_DELETED=0`) and the files are compared with the database every 5 seconds (`ANSEKAI_FILE_CHECK=5`).
 
 ## 8. How the tests themselves are tested
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
@@ -296,6 +297,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_remote_crash`: Proves: when a node dies (SIGKILL) while holding player data, a write on the home does not wait long (under 4 s), takes the data back, stores the write, and the player can continue in a room on the home.
 - `test_remote_hang`: Proves: a node that stops answering (SIGSTOP, like a broken network) cannot overwrite the home's newer write when it wakes up.
 - `test_remote_move`: Proves: a player who plays in Europe, then in Asia, loses no steps; data moves node to node through the home.
+- `test_home_away`: Proves: the home of a game dies and stays away for longer than a lease lives; its room on a node plays on, stays open, and everything it counted arrives when the home is back.
+- `test_node_comes_back`: Proves: a node that died and is back at once holds the same lease, and its first changes count like any others; one player is one player in whatever letters the code writes its id.
+- `test_remote_gift`: Proves: code of the home that writes one player and then another one who plays on a node goes through each time, and neither the gift nor a step of the room is lost.
 
 [part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures)
 
@@ -451,6 +455,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_physics`: Proves the physics API inside Luau: `ansekai.physics.world` (Jolt, 3D) and `ansekai.physics2d.world` (Box2D, 2D).
 - `test_hostile_arguments`: Proves that a game, even on a free plan, cannot crash the server by passing nasty arguments to host functions.
 - `check_waits`: Called by `test_hostile_arguments`. A run that waits for a row someone else holds ends after a second, the log says why, and the next run is fine.
+- `test_lost_transaction`: Proves that a connection to the database that breaks in the middle of a run leaves nothing of the run, whatever its code catches, and that the server goes on.
 - `test_plugin_settings`: Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`.
 - `test_deploy_keys`: Proves deploy keys: secret keys (prefix `ansekai_dk_`) a game owner makes for tools such as the CLI or CI, tied to one game, with scopes `read`, `write`, `publish`, `delete`.
 - `test_cli`: Proves the command line tool `SDKs/cli/bin/ansekai.mjs` (run with `node`) against this server.
@@ -460,7 +465,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/storage.py`
 
 - `test_storage`: Proves the files module over HTTP and the panel. Called by `PLAN` after `test_exclusive_connections`.
-- `test_file_tunnels`: Proves that file bytes can travel on a WebSocket of their own (`/api/socket/file`) and on a WebTransport stream, with the same checks as HTTP.
+- `test_file_tunnels`: Proves that file bytes can travel on a WebSocket of their own (`/api/socket/file`) and on a WebTransport stream, with the same checks as HTTP. Sizes no disk has are refused on each way, and one session moves more files than it may have streams at once.
+- `test_file_check`: Proves the comparison of the store with the database: bytes no row names go, bytes a row needs stay whatever the trash says.
 - `test_cache`: Proves the cache module: a key/value store per player (and per game with `shared`), with a memory tier and a disk tier.
 
 [part 6](../../guide/en/backend-tests/part-6.md#ansekaibackendtestse2estoragepy--tests-for-files-storage-module-and-cache)
@@ -549,6 +555,14 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--fuzzes-the-world-file-reader)
 
+### `cache_test.cpp`
+
+- `shrinks_one_game`: Proves a smaller limit takes the keys of that game nobody used for the longest and none of another game, and that `make_room` frees the oldest keys of the account.
+- `drops_games_and_players`: Proves `drop_player` takes the keys of one player and `drop_game` those of one game, in memory and on disk, and nothing else.
+- `keeps_the_part_of_an_account`: Proves that with a full memory an account keeps the part of its plan and the oldest keys of all the others go.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscache_testcpp--what-goes-when-the-cache-gets-smaller)
+
 ### `http_test.cpp`
 
 - `parses_a_whole_request`: Proves a complete GET request parses to `ParseStatus::Done` and `consumed` equals the full length.
@@ -559,6 +573,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `reads_connection_close`: Proves `Connection: Close` (capital C, any case) makes `keep_alive()` false.
 - `router_finds_handlers_and_errors`: Builds a `Router` with `/ok` (returns body `fine`) and `/bad` (throws `std::runtime_error`).
 - `writes_the_head`: Proves `response_head(response, true)` for a default response with body `abc` starts with `HTTP/1.1 200 OK`, has `Content-Length: 3`, has `Connection: keep-alive`, and ends with a blank line (`\r\n\r\n`).
+- `refuses_a_huge_body`: Proves a `Content-Length` above `kMaxBodySize` gives `TooLarge` and a size of 0, whatever a signed number would make of it.
+- `reads_json_of_a_depth`: Proves `core::parse_json` takes 64 levels and discards 65, counts no brackets inside a text, and that `core::stored_json` gives null for what can't be read.
+- `answers_a_head_without_a_body`: Proves the answer to a `HEAD` has no body, for a path that is there and one that isn't.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head)
 

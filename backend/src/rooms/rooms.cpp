@@ -3,6 +3,8 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/core/allowance.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/link/sessions.hpp"
@@ -50,6 +52,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Transaction;
@@ -950,10 +953,16 @@ namespace
         {
         }
 
-        void start(std::shared_ptr<Room> room)
+        // False once the server stops: a room that opened after the others were told would end without its stop
+        bool start(std::shared_ptr<Room> room)
         {
             {
                 std::unique_lock lock(rooms_mutex_);
+
+                if (stopping_)
+                {
+                    return false;
+                }
 
                 rooms_.insert_or_assign(room->id, room);
             }
@@ -966,11 +975,25 @@ namespace
             if (room->rate >= kOwnThreadRate && own_.size() < max_own_)
             {
                 own_.push_back({room, std::jthread([this, room](std::stop_token stop) { run_own(room, stop); })});
-                return;
+                return true;
             }
 
             queue_.emplace(Clock::now(), std::move(room));
             wake_.notify_all();
+
+            return true;
+        }
+
+        // No room starts from here on, these are the ones there are
+        std::vector<std::shared_ptr<Room>> stop()
+        {
+            {
+                std::unique_lock lock(rooms_mutex_);
+
+                stopping_ = true;
+            }
+
+            return all();
         }
 
         std::shared_ptr<Room> find(const std::string &id)
@@ -1265,6 +1288,7 @@ namespace
 
         // The network threads look rooms up all the time and never wait behind the scheduler for it
         mutable std::shared_mutex rooms_mutex_;
+        bool stopping_ = false; // The server stops, the lock above holds for it too
         std::unordered_map<std::string, std::shared_ptr<Room>> rooms_;
 
         // A ticket is gone, the lock of the tickets is held
@@ -1504,7 +1528,7 @@ namespace
     // The players hear it, the record says why, and the room is gone from this server
     void Host::finish(const std::shared_ptr<Room> &room, const std::string &reason, const std::string &result)
     {
-        json closed = {{"reason", reason}, {"result", json::parse(result, nullptr, false)}};
+        json closed = {{"reason", reason}, {"result", ansekai::core::parse_json(result)}};
         std::string text = json{{"event", "room.closed"}, {"reason", reason}, {"result", closed["result"]}}.dump();
         std::string bytes = event_bytes("room.closed", closed);
 
@@ -1529,7 +1553,7 @@ namespace
         // The home keeps the record of a room of another server, the last beat of the room carries the end
         if (room->remote_room)
         {
-            json end = {{"id", room->id}, {"reason", reason}, {"result", json::parse(result, nullptr, false)}};
+            json end = {{"id", room->id}, {"reason", reason}, {"result", ansekai::core::parse_json(result)}};
 
             tell_waits(*room);
 
@@ -1829,26 +1853,6 @@ namespace
         });
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     // room:<room>:<player>, the game of a socket of a room
     std::optional<std::pair<std::string, std::string>> socket_target(const std::string &socket_game)
     {
@@ -1932,7 +1936,7 @@ std::vector<std::string> ansekai::rooms::regions_of(Database &database, const st
         return {};
     }
 
-    json picked = json::parse(*rows.front()[0], nullptr, false);
+    json picked = ansekai::core::parse_json(*rows.front()[0]);
     auto plan = *ansekai::auth::find_plan(*rows.front()[1]);
     bool every = ansekai::usage::rules_of(database, *rows.front()[2]).extra_regions.contains(game_id);
     std::vector<std::string> regions;
@@ -2164,7 +2168,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
                      {"maxPlayers", std::stoi(*row[3])},
                      {"emptyClose", row[4] ? json(std::stoll(*row[4])) : json(nullptr)},
                      {"lifetime", lifetime},
-                     {"data", json::parse(options.data, nullptr, false)},
+                     {"data", ansekai::core::parse_json(options.data)},
                      {"players", options.players},
                      {"connection", {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
 
@@ -2184,7 +2188,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
             spec["interestRadius"] = std::stod(*row[13]);
         }
 
-        spec["syncObjects"] = json::parse(*row[14], nullptr, false);
+        spec["syncObjects"] = ansekai::core::parse_json(*row[14]);
 
         // A big world takes a while to fetch and build there, a run of the code that opens the room has only the time it has left
         std::chrono::milliseconds patience = world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60);
@@ -2200,7 +2204,9 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         {
             database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server of the region refused it', players = 0 WHERE id = $1", {id});
 
-            return std::unexpected(started.error().body.is_object() && started.error().body.contains("error") ? started.error().body["error"].get<std::string>() : "region_unavailable");
+            const json &body = started.error().body;
+
+            return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "region_unavailable");
         }
 
         return id;
@@ -2216,7 +2222,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     room->world_shapes = std::move(world_shapes);
     room->kick_suspicion = row[12] ? std::optional(std::stod(*row[12])) : std::nullopt;
     room->sync.set_interest(row[13] ? std::stof(*row[13]) : 0);
-    room->sync.set_prefabs(ansekai::rooms::read_prefabs(json::parse(*row[14], nullptr, false)).value_or(std::map<std::string, ansekai::rooms::Prefab>{}));
+    room->sync.set_prefabs(ansekai::rooms::read_prefabs(ansekai::core::parse_json(*row[14])).value_or(std::map<std::string, ansekai::rooms::Prefab>{}));
     room->data = options.data;
     room->rate = rate;
     room->budget_ms = plan.room_budget_ms;
@@ -2231,7 +2237,12 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         room->empty_close = std::chrono::seconds(std::stoll(*row[4]));
     }
 
-    host().start(std::move(room));
+    if (!host().start(std::move(room)))
+    {
+        database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server stopped', players = 0 WHERE id = $1", {id});
+
+        return std::unexpected("region_updating");
+    }
 
     return id;
 }
@@ -2334,7 +2345,10 @@ std::expected<void, std::string> ansekai::rooms::start_remote(const json &spec, 
         }
     }
 
-    host().start(std::move(room));
+    if (!host().start(std::move(room)))
+    {
+        return std::unexpected("region_updating");
+    }
 
     return {};
 }
@@ -2363,13 +2377,13 @@ bool ansekai::rooms::homed_by(const std::string &room_id, const std::string &hom
 /**
  * What the rooms here tell their homes
  */
-std::map<std::string, json> ansekai::rooms::collect_beats()
+std::map<std::string, json> ansekai::rooms::collect_beats(const std::set<std::string> &busy)
 {
     std::map<std::string, json> beats;
 
     for (const auto &room : host().all())
     {
-        if (!room->remote_room || room->finished)
+        if (!room->remote_room || room->finished || busy.contains(room->home))
         {
             continue;
         }
@@ -2405,13 +2419,22 @@ std::map<std::string, json> ansekai::rooms::collect_beats()
 
     std::scoped_lock lock(ends_mutex);
 
-    for (auto &[home, list] : std::exchange(ends, {}))
+    std::erase_if(ends, [&beats, &busy](auto &entry)
     {
+        auto &[home, list] = entry;
+
+        if (busy.contains(home))
+        {
+            return false;
+        }
+
         for (auto &end : list)
         {
             beats[home]["ended"].push_back(std::move(end));
         }
-    }
+
+        return true;
+    });
 
     return beats;
 }
@@ -2619,7 +2642,7 @@ int64_t ansekai::rooms::running()
  */
 void ansekai::rooms::stop_all(std::chrono::milliseconds at_most)
 {
-    auto rooms = host().all();
+    auto rooms = host().stop();
 
     for (const auto &room : rooms)
     {
@@ -3074,7 +3097,7 @@ std::string ansekai::rooms::socket_message(const std::string &socket_game, const
             return binary_answer(socket_game, channel, message);
         }
 
-        json body = json::parse(message, nullptr, false);
+        json body = ansekai::core::parse_json(message);
         json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
         std::string type = body.is_object() ? text_field(body, "type") : "";
         auto data = body.is_object() ? body.find("data") : body.end();
@@ -3150,7 +3173,7 @@ std::optional<std::string> ansekai::rooms::socket_quick(const std::string &socke
     }
     else
     {
-        json body = json::parse(message, nullptr, false);
+        json body = ansekai::core::parse_json(message);
         std::string type = body.is_object() ? text_field(body, "type") : "";
         auto data = body.is_object() ? body.find("data") : body.end();
 
@@ -3189,7 +3212,7 @@ std::optional<std::string> ansekai::rooms::socket_quick(const std::string &socke
     // The checks of the pool run here too, only what is wrong with the message itself gets an answer at once
     if (note.type == "message")
     {
-        json value = json::parse(note.message, nullptr, false);
+        json value = ansekai::core::parse_json(note.message);
 
         if (value.is_discarded() || !ansekai::data::storable(value) || note.message.size() > ansekai::data::kMaxValueSize)
         {
@@ -3266,7 +3289,7 @@ std::string ansekai::rooms::socket_refusal(std::string_view message, bool binary
         return writer.take();
     }
 
-    json body = json::parse(message, nullptr, false);
+    json body = ansekai::core::parse_json(message);
 
     if (!body.is_object() || !body.contains("id"))
     {
@@ -3297,7 +3320,7 @@ std::string ansekai::rooms::link_message(const std::string &socket_game, const s
             return binary_answer(socket_game, channel, message);
         }
 
-        json body = json::parse(message, nullptr, false);
+        json body = ansekai::core::parse_json(message);
         std::string type = body.is_object() ? text_field(body, "method") : "";
         auto params = body.is_object() ? body.find("params") : body.end();
         bool given = body.is_object() && params != body.end() && params->is_object() && params->contains("data");
@@ -3384,7 +3407,7 @@ Response ansekai::rooms::open_link(const core::Config &config, const Request &re
         return error_response(403, "tls_required");
     }
 
-    json body = json::parse(request.body, nullptr, false);
+    json body = ansekai::core::parse_json(request.body);
     auto ticket = host().take_ticket(body.is_object() ? text_field(body, "ticket") : "");
     auto *table = sessions.load();
 

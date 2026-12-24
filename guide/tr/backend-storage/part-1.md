@@ -204,7 +204,7 @@ id boşsa bir id seçer (`gen_random_uuid()`), `object = game_id/id/<random>` ku
 
 #### `commit_file(database, file, size, etag, settings, result)`
 Yüklemeyi tek bir transaction içinde görünür yapar.
-1. Bir sahip varsa ve bu bir replace değilse: oyuncu satırını kilitler (`FOR UPDATE`), böylece iki yükleme son hakkı birlikte alamaz; oyuncunun dosyalarını sayar, sınırdayken `TooManyFiles` döndürür.
+1. Bir sahip varsa ve bu bir replace değilse: oyuncu için sıraya girer (`data::line_up`), böylece iki yükleme son hakkı birlikte alamaz; oyuncunun dosyalarını sayar, sınırdayken `TooManyFiles` döndürür.
 2. Bir replace, `UPDATE storage_files` yapar (ad yalnızca boş değilse değişir; yeni content type, size, etag, object), id ve oyunla, varsa sahiple sınırlı olarak. Yeni bir dosya `INSERT` yapar. Satır dönmezse `NotFound` verir.
 3. Hesabın kullandığı alanı sorar (`storage_bytes + file_bytes`); veritabanı trigger'ı bu satırı zaten saymıştır. `usage::saves_fit` hayır derse `StorageFull` döndürür.
 4. Yeni bir dosya için: oyunun dosyalarını sayar, boş bir dosya da dosyadır. `kMinFilesInGame` ile `planın storage_bytes'ı / kBytesForFile` değerlerinin büyüğünden fazlası `TooManyFiles` verir. Trigger bu noktada hesabın satırını tutar, bu yüzden aynı anda gelen yüklemeler birbirini sayar.
@@ -429,7 +429,7 @@ Erişim seviyeleri: `private` (sahip ve panel), `players` (oyunun oturum açmı�
 - **Yeni bir object adı biçimi `kNamed`'e de eklenmeli.** Bilmediği bir ad adlandırılmış sayılır; süpürme trash satırını siler ve baytları sonsuza kadar tutardı.
 - **`open`'dan önce asla `store()` çağırmayın.** Null işaretçiyi dereference eder. `store()` denetlemez.
 - **Rezervasyon ömrü.** Alan, `Upload`'ın tuttuğu `Reservation`'ın destructor'ında geri verilir. Bayt sayısını başka bir yere kopyalarsanız çift serbest bırakmayın.
-- **Kilitler.** `reserved_mutex`, `has_room` sırasında tutulur (bir dosya sistemi çağrısı); kısa tutun. `commit_file` oyuncu satırını kilitler (`FOR UPDATE`); kilitlenmeleri (deadlock) önlemek için sırayı koruyun: önce players satırı, sonra files. Transaction erken dönüşlerde commit edilmez, destructor'daki rollback'e güvenir.
+- **Kilitler.** `reserved_mutex`, `has_room` sırasında tutulur (bir dosya sistemi çağrısı); kısa tutun. `commit_file` oyuncu için sıraya girer (`data::line_up`: oyunun sayıları, sonra oyuncu satırı); kilitlenmeleri (deadlock) önlemek için bu sırayı koruyun, dosyalar en son. Transaction erken dönüşlerde commit edilmez, destructor'daki rollback'e güvenir.
 - **Thread'ler.** `Upload::commit` ve tüm veritabanı işi `db::thread_connection()` ile thread pool üzerinde çalışır; Kura çağrıları loop üzerinde çalışır. `read_bytes`, `put_object`, `get_object` ve süpürme `thread_loop()` kullanır ve `wait_for` üzerinde bloke olur, bu yüzden ağ loop'unda çalışmamalıdır.
 - **Bağlantılar etag'i ve access'i taşır.** Baytları değiştirmek ya da erişimi değiştirmek eski bağlantıları bilerek geçersiz kılar.
 - **İmzalı bağlantı yine geçitten geçer.** Durdurulmuş oyunları, sınırları ya da adres kurallarını atlamaz.

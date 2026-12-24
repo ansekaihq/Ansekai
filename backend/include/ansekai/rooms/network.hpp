@@ -12,6 +12,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Rooms of a game can run on any server of the network, these are the calls between the home of the game and the server of a room
 // A call is signed with the key of gossip that every member has, so any member can call any other, not only the main
@@ -28,6 +29,12 @@ namespace ansekai::rooms::network
     // The time is for the whole call: the transport of the network and HTTP after it share it
     std::expected<nlohmann::json, Failure> call(const std::string &member, std::string_view path, const nlohmann::json &body,
                                                 std::chrono::milliseconds timeout = std::chrono::seconds(10));
+
+    // A list too long for one call in parts that fit one, in their order. A call over HTTP takes the least of all ways, so they fit that one
+    std::vector<nlohmann::json> parts(const nlohmann::json &list);
+
+    // Bytes of a list one call carries, a single entry may be bigger than what is left of it
+    inline constexpr std::size_t kMaxCallList = 400 * 1024;
 
     // The member that signed a call, empty when the signature is wrong or too old
     std::optional<std::string> caller(const http::Request &request);

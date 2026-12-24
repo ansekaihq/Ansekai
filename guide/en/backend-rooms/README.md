@@ -14,7 +14,7 @@ A **room** is one live match of a game, for example one round for 8 players. It 
 - **Routes**: the HTTP side. Panel routes for game owners (templates, open, close, regions, cheat reports) and client routes for players (join, match, create, list). This is `routes.cpp`.
 - **Matching**: a waiting line in memory that groups players into new rooms. This is `matching.cpp`.
 - **Network**: signed calls between servers. Ansekai runs on many servers. The **main** is the server that knows the whole network, a **node** is any other server, together they are **members**. Every game has a **home**: the member that owns the game's database data. A room may run on another member (a **remote room**, chosen by **region**, to be near players). This is `network.cpp`.
-- **Remote data**: a remote room must not wait for a trip to the home on every `ansekai.data.get`. `remote_data.cpp` keeps copies, holds player data under a lease and batches writes.
+- **Remote data**: a remote room must not wait for a trip to the home on every `ansekai.data.get`. `remote_data.cpp` keeps copies, holds player data under a lease and batches writes. When the home is away the rooms go on and their writes wait.
 - **Watch**: the home pushes "this changed" to members that keep copies. This is `watch.cpp`.
 - **Sync**: the optional object sync of a room (players spawn objects, the server checks their moves against the **world** with the shape and the speed the template names for each prefab, a level file with walls, doors and balls, to stop cheating). This is `sync.cpp`.
 
@@ -43,7 +43,7 @@ All calls were found by grep in the source. Other servers call this module over 
 | File | What it holds | Where to read |
 |---|---|---|
 | `include/ansekai/rooms/matching.hpp` | `matching::enter`, `leave`, `waiting`, `run` declarations | [part 1](part-1.md#backendincludeansekairoomsmatchinghpp--api-of-the-waiting-line) |
-| `include/ansekai/rooms/network.hpp` | `Failure`, `call`, `caller`, `pick`, `regions`, `address`, `run`, `fetch_world`, `send_beats_now`, `add_routes` | [part 1](part-1.md#backendincludeansekairoomsnetworkhpp--api-of-member-to-member-calls) |
+| `include/ansekai/rooms/network.hpp` | `Failure`, `call`, `caller`, `pick`, `regions`, `address`, `run`, `fetch_world`, `parts`, `kMaxCallList`, `send_beats_now`, `add_routes` | [part 1](part-1.md#backendincludeansekairoomsnetworkhpp--api-of-member-to-member-calls) |
 | `include/ansekai/rooms/remote_data.hpp` | `Answer`, `call`, `take`, `apply`, `changed`, `report`, `flush_all`, `run` | [part 1](part-1.md#backendincludeansekairoomsremote_datahpp--api-of-the-data-copies-of-a-remote-room) |
 | `include/ansekai/rooms/watch.hpp` | `want`, `stamp`, `changed`, `data_changed`, `cache_changed`, `run` | [part 1](part-1.md#backendincludeansekairoomswatchhpp--api-of-what-changed-messages-from-the-home) |
 | `include/ansekai/rooms/rooms.hpp` | constants, `Connection`, `Options`, `open`, `close`, `join`, `describe`, `socket_*`, `client_call`, `add_routes` and more | [part 1](part-1.md#backendincludeansekairoomsroomshpp--the-central-api-of-rooms) |

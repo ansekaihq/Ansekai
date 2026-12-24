@@ -505,7 +505,8 @@ def start_node(index, wait=True, **values):
                    "ANSEKAI_MEMBERS_FILE": f"{files.name}/members",
                    "ANSEKAI_UPDATE_EMPTY": "2",
                    **values}
-    process = subprocess.Popen([sys.argv[1]], env=environment)
+    # E2E_NODE_BINARY is another build for the nodes: servers of two versions run side by side for days while a release goes out
+    process = subprocess.Popen([os.environ.get("E2E_NODE_BINARY") or sys.argv[1]], env=environment)
     process.files = files
     process.environment = environment
     nodes.append(process)

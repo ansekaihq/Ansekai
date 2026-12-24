@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 
 from harness import *  # noqa: F401,F403
@@ -557,5 +558,138 @@ def test_remote_move(admin, path):
         second = network.counted(asia, player)
 
         wait(lambda: network.steps(who) == first + second, f"the home has every step of both rooms: {first} + {second}, got {network.steps(who)}")
+    finally:
+        network.stop()
+
+
+def test_home_away(admin, path):
+    # The home of a game dies and comes back after more than the life of a lease: its room on the node played on meanwhile, the players stay in it and
+    # everything it counted arrives
+    network = Network(admin, path, "away@example.com", ["Europe"])
+
+    try:
+        room = network.open("Europe")
+        player, who = network.player("away@example.com")
+        sock = network.join(room, who)
+        wait(lambda: network.leases(player) == 1 and (network.steps(who) or 0) > 50, "the node holds the data and counts")
+
+        os.kill(server_process["pid"], signal.SIGKILL)
+        server_process["process"].wait()
+        before = float(main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = 'steps'"))
+        time.sleep(35)
+        restarted = subprocess.Popen([sys.argv[1]], env=server_environment)
+        server_process["pid"] = restarted.pid
+        server_process["process"] = restarted
+        wait_for_server()
+
+        # A tick is a 64th of a second, half of the 35 seconds is far more than what a new lease could count until the look
+        wait(lambda: (network.steps(who) or 0) > before + 35 * 32, f"the steps of the time without the home arrive, before it were {before:.0f}", seconds=20)
+        time.sleep(8)
+        check(main_sql(f"SELECT open FROM rooms WHERE id = '{room}'") == "t", "the room is still open, its server gets time to tell about it")
+        sock.socket.close()
+        time.sleep(2)
+        wait(lambda: network.steps(who) == network.counted(room, player), f"every step is there, the room counted {network.counted(room, player)}, got {network.steps(who)}")
+        check(network.panel("close", {"roomId": room})[0] == 200, "the room closes")
+    finally:
+        network.stop()
+
+
+def test_node_comes_back(admin, path):
+    # A node that died starts again before its leases ran out: it holds the same lease, and its first changes count like any others
+    network = Network(admin, path, "again@example.com", ["Europe"])
+
+    try:
+        player, who = network.player("again@example.com")
+        first_sock = network.join(network.open("Europe"), who)
+        wait(lambda: network.leases(player) == 1 and (network.steps(who) or 0) > 200, "the node holds the data and counts")
+        node = network.nodes[0]
+        node["process"].kill()
+        node["process"].wait()
+        first_sock.socket.close()
+        node["process"], _ = start_node_again(node["process"], node["index"])
+        before = network.steps(who)
+        check(network.leases(player) == 1, "the home still knows the lease")
+
+        room = network.open("Europe")
+        sock = network.join(room, who)
+        wait(lambda: network.counted(room, player) > 30, "the new room counts")
+        sock.socket.close()
+        time.sleep(2)
+        wait(lambda: network.steps(who) == before + network.counted(room, player),
+             f"the first steps after the start aren't taken for old ones, before {before} and {network.counted(room, player)} in the new room, got {network.steps(who)}")
+
+        # One player is one player, in whatever letters the code writes its id
+        status, body = network.panel("templates/create", {"name": "names", "playersOpen": True, "tickRate": 16, "source": """
+ansekai.on("join", function(ctx, player)
+  local loud = string.upper(player)
+  ansekai.data.set(player, "coins", 100)
+  ansekai.data.set(loud, "coins", 7)
+  local nobody, problem = pcall(ansekai.data.get, "nobody", "coins")
+  -- Half a letter is no text the servers can send each other as it is, what comes after it still arrives
+  ansekai.realtime.set("names/cut", string.sub("\\195\\169", 1, 1))
+  ansekai.realtime.set("names/done", { quiet = ansekai.data.get(player, "coins"), loud = ansekai.data.get(loud, "coins"), nobody = nobody, problem = tostring(problem) })
+end)
+"""})
+        check(status == 201, f"a room that writes an id in two ways, got {status} {body}")
+        check(network.panel("templates/publish", {"templateId": body["id"]})[0] == 200, "it is published")
+        status, body = network.panel("open", {"template": "names", "region": "Europe"})
+        check(status == 201, f"it opens on the node, got {status} {body}")
+        names_sock = network.join(body["id"], who)
+
+        def done():
+            status, _, text = call("POST", "/api/realtime/get", {"path": "names/done"}, extra=network.key)
+            return json.loads(text)["node"]["value"] if status == 200 else None
+
+        wait(lambda: done() is not None, "the room did it")
+        check(done()["quiet"] == 7 and done()["loud"] == 7, f"both names are the same data, got {done()}")
+        check(done()["nobody"] is False and "no such player" in done()["problem"], f"what is no id is no player, got {done()}")
+        check(network.leases(player) == 1 and int(main_sql(f"SELECT count(*) FROM data_leases WHERE lower(player_id::text) = '{player}'")) == 1, "one lease for one player")
+        names_sock.socket.close()
+    finally:
+        network.stop()
+
+
+def test_remote_gift(admin, path):
+    # Code of the home writes one player and then another one who plays in a room on the node: it goes through each time, and neither the gift nor a step
+    # of the room is lost
+    network = Network(admin, path, "gift@example.com", ["Europe"])
+
+    try:
+        room = network.open("Europe")
+        giver, giver_who = network.player("gift.giver@example.com")
+        taker, taker_who = network.player("gift.taker@example.com")
+        sock = network.join(room, taker_who)
+        wait(lambda: network.leases(taker) == 1 and (network.steps(taker_who) or 0) > 50, "the node holds the data of the one who gets the gifts")
+        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": network.game, "name": "gifts", "source": """
+ansekai.rpc("gift", function(ctx, params)
+  ansekai.data.increment(ctx.player, "given", 1)
+  ansekai.data.increment(params.to, "coins", 5)
+  return true
+end)
+"""}, cookie=network.owner)[2])["id"]
+        check(call("POST", "/api/game/plugins/publish", {"gameId": network.game, "pluginId": plugin}, cookie=network.owner)[0] == 200, "code that gives coins")
+        took = []
+
+        for _ in range(5):
+            started = time.time()
+            status, _, text = call("POST", "/api/plugins/call", {"name": "gift", "params": {"to": taker}}, extra=giver_who)
+            took.append(time.time() - started)
+            check(status == 200, f"a gift goes through, got {status} {text} after {took[-1]:.1f} s")
+            time.sleep(1.5)
+
+        print(f"network: a gift to a player on another server took {', '.join(f'{one:.2f} s' for one in took)}")
+        sock.socket.close()
+        time.sleep(3)
+
+        def value(who, name):
+            status, _, text = call("POST", "/api/data/get", {"key": name}, extra=who)
+            return (json.loads(text).get("entry") or {}).get("value") if status == 200 else None
+
+        wait(lambda: value(giver_who, "given") == 5 and value(taker_who, "coins") == 25, f"every gift is there once, got {value(giver_who, 'given')} and {value(taker_who, 'coins')}")
+        lost = network.counted(room, taker) - network.steps(taker_who)
+        logs = json.loads(call("GET", f"/api/game/rooms?id={network.game}", cookie=network.owner)[2]).get("logs", [])
+        print("network: the room heard", json.dumps([line["message"] for line in logs if line.get("failed")])[:1500])
+        print(f"network: the room counted {network.counted(room, taker)} steps meanwhile, {lost} of them are missing")
+        check(lost == 0, f"and no step of the room is lost, {lost} are")
     finally:
         network.stop()

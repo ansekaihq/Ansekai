@@ -10,12 +10,13 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-11 birim programı          e2e çalıştırıcı <----------+
+12 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
- shares_test, members_test,  |
+ shares_test, cache_test,    |
+ members_test,               |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -135,13 +136,13 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 - `named=True` adımlar uzun ya da ağırdır ve sadece istenince çalışır: `fuzz` (`test_network_fuzz`), `soak` (sızıntı izlemeli saatlerce karışık trafik), `load` (`test_room_load`, `load_room.mjs` botları 40'lık gruplarla girer), `latency` (`test_remote_latency`, loopback portlarında `tc netem` kullanır), `stress` (`test_http_stress`, açık bağlantılarda 64 istemci).
 - CI (`backend.yml`): e2e işi (zaman aşımı 120 dakika) `backend/**` ya da `frontend/**` dosyalarına dokunan `main` push'unda ve gece cron'u `23 2 * * *` ile çalışır; fuzz işi (zaman aşımı 90 dakika) gece cron'unda ve elle çalışır; sanitizer işleri (TSan ve ASan+UBSan, her biri 180 dakika) haftalık cron `41 3 * * 0` ile ve elle çalışır.
 - Fuzzer'lar her biri `FUZZ_SECONDS` (varsayılan 300) süre, `-timeout=10 -rss_limit_mb=4096 -max_len=2048` ile koşar.
-- Cache belleği 3 MB (`ANSEKAI_CACHE_MEMORY=3`), durum ve misafir süpürmeleri 1 dakikaya (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) ayarlıdır; böylece testler şeyleri çabuk doldurup görebilir.
+- Cache belleği 3 MB (`ANSEKAI_CACHE_MEMORY=3`), durum ve misafir süpürmeleri 1 dakikaya (`ANSEKAI_STATUS_MINUTE=1`, `ANSEKAI_GUEST_SWEEP=1`) ayarlıdır; böylece testler şeyleri çabuk doldurup görebilir. Silinen dosyaların baytları sonraki süpürmeyle gider (`ANSEKAI_KEEP_DELETED=0`) ve dosyalar 5 saniyede bir veritabanıyla karşılaştırılır (`ANSEKAI_FILE_CHECK=5`).
 
 ## 8. Testlerin kendisi nasıl test edilir
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
@@ -296,6 +297,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_remote_crash`: Neyi kanıtlar: bir node oyuncu verisini tutarken ölürse (SIGKILL), home'a yapılan bir yazma uzun beklemez (4 sn altında), veriyi geri alır, yazmayı saklar ve oyuncu home'daki bir odada devam edebilir.
 - `test_remote_hang`: Neyi kanıtlar: cevap vermeyi bırakan bir node (SIGSTOP, bozuk bir ağ gibi), uyandığında home'un daha yeni yazmasının üzerine yazamaz.
 - `test_remote_move`: Neyi kanıtlar: önce Europe'ta sonra Asia'da oynayan bir oyuncu hiç steps kaybetmez; veri node'dan node'a home üzerinden taşınır.
+- `test_home_away`: Neyi kanıtlar: bir oyunun home'u ölür ve bir lease'in ömründen uzun süre uzak kalır; node'daki odası oynamaya devam eder, açık kalır ve home dönünce saydığı her şey ulaşır.
+- `test_node_comes_back`: Neyi kanıtlar: ölüp hemen geri gelen bir node aynı lease'i tutar ve ilk değişiklikleri diğerleri gibi sayılır; kod id'sini hangi harflerle yazarsa yazsın bir oyuncu tek oyuncudur.
+- `test_remote_gift`: Neyi kanıtlar: önce bir oyuncuyu, sonra bir node'da oynayan başka birini yazan home kodu her seferinde geçer ve ne hediye ne de odanın bir adımı kaybolur.
 
 [part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları)
 
@@ -451,6 +455,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_physics`: Luau içindeki fizik API'sini kanıtlar: `ansekai.physics.world` (Jolt, 3D) ve `ansekai.physics2d.world` (Box2D, 2D).
 - `test_hostile_arguments`: Ücretsiz bir planda bile bir oyunun, host fonksiyonlarına kötü argümanlar vererek sunucuyu çökertemeyeceğini kanıtlar.
 - `check_waits`: `test_hostile_arguments` çağırır. Başkasının tuttuğu bir satırı bekleyen çalıştırma bir saniye sonra biter, log nedenini söyler ve sonraki çalıştırma sorunsuzdur.
+- `test_lost_transaction`: Bir çalışmanın ortasında kopan bir veritabanı bağlantısının, kodu ne yakalarsa yakalasın çalışmadan hiçbir şey bırakmadığını ve sunucunun devam ettiğini kanıtlar.
 - `test_plugin_settings`: Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir.
 - `test_deploy_keys`: Deploy key'leri kanıtlar: bir oyun sahibinin CLI ya da CI gibi araçlar için yaptığı, tek bir oyuna bağlı, `read`, `write`, `publish`, `delete` kapsamlarına (scope) sahip gizli anahtarlar (ön ek `ansekai_dk_`).
 - `test_cli`: `SDKs/cli/bin/ansekai.mjs` komut satırı aracını (`node` ile çalıştırılır) bu sunucuya karşı kanıtlar.
@@ -460,7 +465,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/storage.py`
 
 - `test_storage`: Files modülünü HTTP ve panel üzerinden kanıtlar. `PLAN` tarafından `test_exclusive_connections`'tan sonra çağrılır.
-- `test_file_tunnels`: Dosya baytlarının kendi WebSocket'inde (`/api/socket/file`) ve bir WebTransport stream'inde HTTP ile aynı kontrollerle taşınabildiğini kanıtlar.
+- `test_file_tunnels`: Dosya baytlarının kendi WebSocket'inde (`/api/socket/file`) ve bir WebTransport stream'inde HTTP ile aynı kontrollerle taşınabildiğini kanıtlar. Hiçbir diskte olmayan boyutlar her yolda reddedilir ve tek oturum, aynı anda açabileceği akıştan fazla dosya taşır.
+- `test_file_check`: Deponun veritabanıyla karşılaştırılmasını kanıtlar: hiçbir satırın adlandırmadığı baytlar gider, bir satırın ihtiyaç duyduğu baytlar çöpte ne yazarsa yazsın kalır.
 - `test_cache`: Cache modülünü kanıtlar: oyuncu başına (ve `shared` ile oyun başına) bir anahtar/değer deposu, bir bellek katmanı ve bir disk katmanıyla.
 
 [part 6](../../guide/tr/backend-tests/part-6.md#ansekaibackendtestse2estoragepy--dosyalar-storage-modülü-ve-cache-testleri)
@@ -549,6 +555,14 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzworld_fuzzcpp--world-dosyası-okuyucusunu-fuzz-eder)
 
+### `cache_test.cpp`
+
+- `shrinks_one_game`: Küçülen bir limitin o oyunun en uzun süredir kullanılmayan key'lerini aldığını, başka bir oyundan hiçbirini almadığını ve `make_room`'un hesabın en eski key'lerini boşalttığını kanıtlar.
+- `drops_games_and_players`: `drop_player`'ın bir oyuncunun, `drop_game`'in bir oyunun key'lerini bellekte ve diskte aldığını, başka hiçbir şeye dokunmadığını kanıtlar.
+- `keeps_the_part_of_an_account`: Bellek doluyken bir hesabın planının payını koruduğunu ve diğerlerinin en eski key'lerinin gittiğini kanıtlar.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscache_testcpp--önbellek-küçülünce-ne-gider)
+
 ### `http_test.cpp`
 
 - `parses_a_whole_request`: Eksiksiz bir GET isteğinin `ParseStatus::Done` olarak ayrıştığını ve `consumed` değerinin tüm uzunluğa eşit olduğunu kanıtlar.
@@ -559,6 +573,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `reads_connection_close`: `Connection: Close` (büyük C, herhangi bir harf biçimi) değerinin `keep_alive()` sonucunu false yaptığını kanıtlar.
 - `router_finds_handlers_and_errors`: `/ok` (gövde olarak `fine` döndürür) ve `/bad` (`std::runtime_error` fırlatır) ile bir `Router` kurar.
 - `writes_the_head`: Gövdesi `abc` olan varsayılan bir yanıt için `response_head(response, true)` çıktısının `HTTP/1.1 200 OK` ile başladığını, `Content-Length: 3` ve `Connection: keep-alive` içerdiğini ve boş satırla (`\r\n\r\n`) bittiğini kanıtlar.
+- `refuses_a_huge_body`: `kMaxBodySize` üstündeki bir `Content-Length`'in, işaretli bir sayı ondan ne yapacak olursa olsun `TooLarge` ve 0 boyut verdiğini kanıtlar.
+- `reads_json_of_a_depth`: `core::parse_json`'un 64 seviyeyi alıp 65'i attığını, bir metnin içindeki parantezleri saymadığını ve `core::stored_json`'un okunamayan için null verdiğini kanıtlar.
+- `answers_a_head_without_a_body`: Var olan ve olmayan bir yol için, bir `HEAD`'in cevabında gövde olmadığını kanıtlar.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head)
 

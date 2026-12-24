@@ -116,7 +116,7 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 - `read_bytes`, `put_object`, `get_object` and the sweep use the thread's own loop (`thread_loop()`) and block with `wait_for`. They must not run on the network loop. `object_size` calls Kura `head` directly.
 - `reserved_mutex` guards the reservation counters. It is held while `has_room` asks the filesystem, so keep that short.
 - `Reservation` is held by `shared_ptr` inside `Upload`; the destructor gives the room back under the mutex.
-- Database locks: `commit_file` does `SELECT ... FROM players ... FOR UPDATE` first, so two uploads of one player cannot both take the last place. Keep the order: player row, then files. `make_folder` waits in line under the game (`db::line_up`) before it counts.
+- Database locks: `commit_file` calls `data::line_up` first (the numbers of the game, then the player row), so two uploads of one player cannot both take the last place. Keep the order: numbers of the game, player row, then files. `make_folder` waits in line under the game (`db::line_up`) before it counts.
 - `take_out` holds the lock of one trash row until its bytes are gone. An upload that brings the same bytes again (a world) writes its trash row first, so it waits for that lock and stores the bytes after it.
 - `Transaction` rolls back when it leaves scope without `commit()`. Early returns of `commit_file` rely on this.
 

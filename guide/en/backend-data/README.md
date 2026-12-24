@@ -68,5 +68,5 @@ Related architecture notes: [ARCHITECTURE.md](../../../backend/src/data/ARCHITEC
 2. `data.hpp`: [limits, Access, Rules, Entry, Write](part-1.md#kmaxvaluesize).
 3. `data.cpp`: start with [valid_key](part-1.md#valid_keykey), [storable](part-1.md#storablevalue-depth), then [set_entry](part-1.md#set_entry).
 4. `routes.cpp`: [run_call](part-1.md#run_callaccess-player-method-params-private), then the panel functions.
-5. `leases.cpp` last. It is the hard part: read [before_access](part-1.md#before_accessdatabase-game-player-write), then [grant](part-1.md#grantdatabase-game-player-member), then [write_changes](part-1.md#write_changesdatabase-member-game-changes).
+5. `leases.cpp` last. It is the hard part: read [before_access](part-1.md#before_accessdatabase-game-player-write), then [grant](part-1.md#grantdatabase-game-player-member), then [write_changes](part-1.md#write_changesdatabase-member-game-changes-gone).
 6. [Things that bite](part-1.md#things-that-bite) before you change anything.

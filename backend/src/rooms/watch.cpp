@@ -1,5 +1,8 @@
 #include "ansekai/rooms/watch.hpp"
 
+#include "ansekai/core/json.hpp"
+#include "ansekai/core/thread_pool.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/realtime/routes.hpp"
 #include "ansekai/rooms/network.hpp"
 
@@ -25,6 +28,7 @@ using Clock = std::chrono::steady_clock;
  */
 constexpr std::chrono::milliseconds kRound(20);
 constexpr std::chrono::seconds kWantedFor(30);   // A member reads its copies every few seconds, one that stopped is forgotten after this
+constexpr unsigned kThreads = 8;                // Members that are told at once
 constexpr std::size_t kMaxWaiting = 4096;        // Changes for one member, past this it misses some and its next read finds them
 
 namespace
@@ -115,7 +119,7 @@ int64_t ansekai::rooms::watch::stamp()
  */
 void ansekai::rooms::watch::changed(const std::string &game_id, const realtime::Change &change)
 {
-    json sent = {{"kind", "realtime"}, {"revision", change.revision}, {"path", change.path}, {"value", change.value ? json::parse(*change.value) : json(nullptr)}, {"deleted", !change.value}};
+    json sent = {{"kind", "realtime"}, {"revision", change.revision}, {"path", change.path}, {"value", change.value ? ansekai::core::stored_json(*change.value) : json(nullptr)}, {"deleted", !change.value}};
 
     tell(game_id, [&change](const std::string &topic) { return topic.starts_with("realtime ") && related(change.path, topic.substr(9)); }, sent);
 }
@@ -128,7 +132,7 @@ void ansekai::rooms::watch::data_changed(const std::string &game_id, const std::
     // After the transaction: a write that was undone never reaches a copy
     ansekai::realtime::after_commit([game_id, player, key, value]
     {
-        json sent = {{"kind", "data"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? json::parse(*value) : json(nullptr)}, {"deleted", !value}};
+        json sent = {{"kind", "data"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? ansekai::core::stored_json(*value) : json(nullptr)}, {"deleted", !value}};
 
         tell(game_id, [&player](const std::string &topic) { return topic == "data " + player; }, sent);
     });
@@ -139,7 +143,7 @@ void ansekai::rooms::watch::data_changed(const std::string &game_id, const std::
  */
 void ansekai::rooms::watch::cache_changed(const std::string &game_id, const std::string &player, const std::string &key, const std::optional<std::string> &value)
 {
-    json sent = {{"kind", "cache"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? json::parse(*value) : json(nullptr)}, {"deleted", !value}};
+    json sent = {{"kind", "cache"}, {"stamp", stamp()}, {"player", player}, {"key", key}, {"value", value ? ansekai::core::stored_json(*value) : json(nullptr)}, {"deleted", !value}};
 
     tell(game_id, [&](const std::string &topic) { return topic == "cache " + key + " " + player; }, sent);
 }
@@ -152,6 +156,7 @@ void ansekai::rooms::watch::run(std::stop_token stop)
     std::mutex wait_mutex;
     std::condition_variable_any wake;
     std::unique_lock wait_lock(wait_mutex);
+    ansekai::core::ThreadPool pool(kThreads, ansekai::core::PoolLimits{.queue = 4096, .lane = 64, .running = 1});
 
     while (!wake.wait_for(wait_lock, stop, kRound, [] { return false; }))
     {
@@ -179,22 +184,36 @@ void ansekai::rooms::watch::run(std::stop_token stop)
             }
         }
 
-        for (const auto &[member, game, changes] : sends)
+        for (auto &[member, game, changes] : sends)
         {
-            if (changes.empty())
+            if (changes.empty() || !ansekai::network::homes::may_ask(member))
             {
                 continue;
             }
 
+            // One member after the other would let a slow one hold up the rest, the changes of one member stay in their order.
             // A change that didn't arrive is found by the next read of the copy
-            try
+            static_cast<void>(pool.submit(ansekai::core::Lane{member, member}, [member, game, changes = std::move(changes)]
             {
-                static_cast<void>(ansekai::rooms::network::call(member, "/api/network/rooms/changed", {{"game", game}, {"changes", changes}}));
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "telling " << member << " of changes failed: " << error.what() << std::endl;
-            }
+                try
+                {
+                    for (const json &part : ansekai::rooms::network::parts(changes))
+                    {
+                        auto answer = ansekai::rooms::network::call(member, "/api/network/rooms/changed", {{"game", game}, {"changes", part}});
+
+                        ansekai::network::homes::asked(member, answer || answer.error().status != 0);
+
+                        if (!answer)
+                        {
+                            break;
+                        }
+                    }
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "telling " << member << " of changes failed: " << error.what() << std::endl;
+                }
+            }));
         }
     }
 }

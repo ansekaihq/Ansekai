@@ -104,6 +104,8 @@ Games don't notice any of this, they never depended on the main.
 | Games: id, name, owner, key, region, home node, deleted | Files of Storage (Kura), plugins, loops |
 | Site settings, landing page, network members | Module settings, usage counters, a copy of the account without its password |
 
+The bytes of a deleted or replaced file stay on the disk for two days (`ANSEKAI_KEEP_DELETED`, in seconds), so a backup of the database from the night before still finds them. They go earlier when the disk gets short, and 2 GB of them wait for one game at most. Once a day (`ANSEKAI_FILE_CHECK`, in seconds) a server compares its files with its database: bytes no row names go, and files whose bytes are missing are told to the admin.
+
 In short: the main knows **account → games** and **game → home**, the home keeps **everything of the game**. The main has a row for every game, also for games on other servers, but only to know its owner, key, region and home; what the game does lives on its home.
 
 | ScyllaDB, shared by every server |
@@ -119,7 +121,7 @@ The cache lives on the home of the game, like everything else of it, and nothing
 - **Memory** is the fastest. Every plan keeps a part of the memory of the server for the account (Solo 1 MB, Studio 32 MB, Live 256 MB) and `ANSEKAI_CACHE_MEMORY` is what all caches of the server share, 256 MB by default. An account above its part borrows what is free; when the server needs it back, the oldest borrowed keys of any account go first. A key inside the part of its plan is never taken. When the parts of every account together are more than the server has, a write can be refused with `cache_full`.
 - **Disk** keeps more, through Kura on io_uring in its own folder (`ANSEKAI_CACHE_PATH`, `backend/cache` by default), emptied at every start. It is part of the cloud saves: Solo 50 MB, Studio 500 MB, Live 5 GB at most, and never more than the saves have free. When Player Data or the Realtime Database need the room, the oldest disk keys of the account make it. Inside what the plan allows, every game can set a smaller limit of its own on the Cache page (`POST /api/game/cache/settings` with `maxDisk` in bytes, null for the whole plan): a full game drops its own oldest keys on disk, and a smaller limit drops them at once. Every write gets a new object, so a late delete can't hit a newer value.
 
-There is no mmap: a page that isn't in memory stops the thread until the disk answers, and the loops of the server must not wait. A key can have an end (`ttl`, 30 days at most). A key belongs to its player, or to the whole game; only server code writes keys of the whole game and players only read them. A deleted game loses its cache at once.
+There is no mmap: a page that isn't in memory stops the thread until the disk answers, and the loops of the server must not wait. A key can have an end (`ttl`, 30 days at most). A key belongs to its player, or to the whole game; only server code writes keys of the whole game and players only read them. A deleted game loses its cache at once, and a deleted player the keys that belonged to it.
 
 ## The panel and games on other nodes
 

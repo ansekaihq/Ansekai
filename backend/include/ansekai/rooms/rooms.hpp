@@ -15,6 +15,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -144,7 +145,8 @@ namespace ansekai::rooms
     bool homed_by(const std::string &room_id, const std::string &home);
 
     // What every room here tells its home since the last time, by the name of the home: players, use, logs and the rooms that ended
-    std::map<std::string, nlohmann::json> collect_beats();
+    // Homes that are busy with their last beat are left out, what their rooms did comes with the next one
+    std::map<std::string, nlohmann::json> collect_beats(const std::set<std::string> &busy = {});
 
     // Put back what a beat carried when the home didn't take it, the use and the ends must not get lost
     void return_beat(const std::string &home, const nlohmann::json &beat);

@@ -44,7 +44,7 @@ client --POST /api/data/set--> http_call
        leases::forward(...)            nullopt (no lease)
        leases::before_access(write)    nothing to do
        Transaction
-         has_room        (locks player row FOR UPDATE, counts keys)
+         has_room        (line_up: numbers of the game, player; counts keys)
          saved_size      (old size)
          INSERT / UPSERT / UPDATE ... WHERE version = N  RETURNING
          usage::fits_plan(old, new)    false -> return StorageFull, no commit = rollback
@@ -61,9 +61,14 @@ node B (room starts)  --> rooms/network.cpp --> leases::grant
             if another node holds it: before_access(write) first;
             Transaction + lock player row; new token; read all entries;
             INSERT data_leases; keep Lease in memory; return {token, entries, space}
-node B, every few seconds --> leases::renew(keep, release)   (+30 s each)
-node B, its changes       --> leases::write_changes: per change check token, member, game,
-                              expiry, seq > last seq; then set_entry/delete_entry (WritingChanges)
+            the same node again while its lease holds: the same token, longer, with seq = newest number written
+node B, every few seconds --> leases::renew(keep, release)   (+30 s each, one that ran out goes on too)
+node B, its changes       --> leases::write_changes: per change check token, member, game;
+                              write_change: player row and numbers of the game both free?  -> look at the lease again,
+                                            seq > last seq -> set_entry/delete_entry (WritingChanges), commit
+                                            lease taken back -> only a key the home left alone since then still takes it
+                                            not free -> hold nothing, 5 ms, again in line for the numbers; after 5 s 503, the trip comes again
+                              tokens that take nothing anymore go back as `gone`, the node drops those copies
 ```
 
 ### 2.3 Home touches data that a node holds
@@ -75,7 +80,8 @@ home write ------> forward() --HTTP /api/network/data/apply--> node B
 home write in a transaction, or any lease problem
           ------> before_access(): HTTP /api/network/data/take (release=true) --> node B
                       node B sends its changes on another thread; home writes them; answers
-                      seal lease (tokens in `sealed` for 120 s, player in `kept` for 1 s)
+                      lock the player row (in a transaction), then seal the lease
+                      (tokens in `sealed` for 120 s, player in `kept` for 1 s)
 home plain read  -> nothing special: reads what the home has
 ```
 
@@ -94,31 +100,33 @@ owner --> /api/game/data* --> signed-in user -> games::find_game (owner) -> play
 | Player values | table `player_data` (migration `012_player_data.sql`) | one row per game, player, key; `version` starts at 1 |
 | Access rules | `game_modules.settings` JSON of module `"data"` | read on every request by `parse_rules`, no cache |
 | Storage usage | database trigger `count_player_data` (migration `014_storage_usage.sql`) | `saved_size` counts the same way |
-| Leases, durable | table `data_leases` (migration `084_data_leases.sql`) | survive a home restart, loaded by `leases::load` |
+| Leases, durable | table `data_leases` (migration `084_data_leases.sql`) | survive a home restart, loaded by `leases::load` before the first port opens |
 | Leases, live | memory in `leases.cpp`: `active`, `by_token`, `sealed`, `kept`, counters | one `std::mutex` |
 | Per-thread flags | thread-locals `writing_changes`, `caller` | set by `WritingChanges`, `set_caller` |
 | Files | none | |
 
-The in-memory `written` map of a lease (last change number per key) is not saved. After `load` it is empty.
+The in-memory `written` map of a lease (last change number per key) is not saved. After `load` it is empty; the node goes on counting, so nothing it sends looks old.
 
 ## 4. Threads and locks
 
 - Each request thread uses its own database connection (`db::thread_connection()`). Panel routes are `RouteMode::Blocking`.
-- Database lock: `has_room`, `hold_player` and `grant` all lock the player row (`SELECT 1 FROM players WHERE id = $1 FOR UPDATE`). Two writes for one player run one after another. Keep the same lock order.
+- Database lock: `line_up` locks the numbers of the game (`game_storage`) and then the player row, every writer of player data calls it first and always in this order, so two transactions of a game never wait for each other. Two writes for one player run one after another. `grant` locks only the player row.
+- `write_change` holds nothing while it waits: a run of the home that holds the numbers of the game may be about to take this player. It stands in line for the numbers first and takes the player only when the row is free, else it lets both go and tries again.
 - Memory lock: one `std::mutex` in `leases.cpp`. Rules: `seal` is called with it held (and runs one DB query under it). `before_access` and `forward` must make their network call with it released, because the node answers on another thread and may call back into the home.
-- `grant` waits for the row lock, so home code that read and is about to write in the same transaction (`hold_player`) is not overtaken by a node.
-- Network waits are at most `kMemberWait` (2 s) and block the calling thread.
+- `grant` waits for the row lock, so home code that read and is about to write in the same transaction (`line_up`) is not overtaken by a node.
+- Network waits are at most `kMemberWait` (2 s) and block the calling thread. A member that gossip knows as dead isn't asked.
 
 ## 5. How it fails and recovers
 
 - Node does not answer on take: the home warns on `std::cerr`, counts `taken_without_answer`, seals the lease and goes on. The node's last unsent changes are lost. `report()` alerts through `site::alerts::tell`.
 - Node does not answer on forward (`status == 0`): same, then the home writes itself.
 - Other forward error or no `"answer"`: returns nullopt, the lease stays, `before_access` then takes it back.
-- Lease expires (30 s without `renew`): treated as gone, sealed on the next access.
-- Late changes of a sealed lease: dropped silently for 120 s (`kSealedFor`). After that they are reported as `the lease is gone` in the failed list.
-- Home restart: `load` restores unexpired leases so the home does not write over data a room still holds. (Unclear: how the node's change numbers behave after that, `written` starts empty.)
+- Lease runs out (30 s without `renew`), because a server or the network was away: the node goes on with its rooms, and the lease still takes its changes and can be renewed until somebody else needs the data, for an hour at most (`kStaleLife`). The home then asks the node like for any other lease.
+- Late changes of a lease that was taken back: the home wrote after them, so they are left out. They are in the failed list, which goes to the log of the room, and count for an alert; one the home had written before is known and isn't told. The node hears of the token in `gone`. Only a change that had to wait here while the home took the data, on a key the home left alone, is still written.
+- Home restart: `load` restores the leases, also those that ran out meanwhile, so the home does not write over data a room still holds and the rooms lose nothing.
+- Node restart: while the old lease holds it gets the same one again with the newest change number (`seq`) and counts on from there. After that it gets a new one.
 - Plan full or too many keys: the transaction is not committed, so nothing is written. `StorageFull` or `TooManyKeys` goes to the caller.
-- A failed change in `write_changes` is not retried: its number is stored before the write.
+- A change that can't be written now (rows in use, a deadlock, the database away) is tried again or comes again with the next trip, its number counts only once it is written. A change that is refused is told in the log.
 - `forwarded_write` maps unknown node errors to `TooManyKeys`.
 - Database outage: covered by the e2e fault test (`faults.test_database_outage`), exact data-route behavior (unclear: not read here).
 
@@ -128,7 +136,7 @@ The in-memory `written` map of a lease (last change number per key) is not saved
 - A private key of another player gives 404, not 403, so existence is not revealed.
 - `Server` keys cannot be written by clients; plugins and the panel can.
 - The panel is trusted only after the user is signed in and owns the game (`games::find_game`) and the player belongs to that game.
-- Lease side: a node can only change data under a token it was given for that game. `write_changes` checks token, member, game id, expiry and change order. `grant` checks the player id and that the player is in the game. Whether the network call itself is signed is handled in the `network` module (not here).
+- Lease side: a node can only change data under a token it was given for that game. `write_changes` checks token, member, game id, that the lease is open or the home left the key alone since it took the data back, and change order. `grant` checks the player id and that the player is in the game. Whether the network call itself is signed is handled in the `network` module (not here).
 - `storable` stops `\0` and deep nesting that PostgreSQL or the stack cannot take. `valid_key` limits characters.
 - All SQL uses parameters (`$1`...). The only string glue is the fixed column list macro.
 

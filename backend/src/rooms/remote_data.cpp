@@ -1,8 +1,10 @@
 #include "ansekai/rooms/remote_data.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/data/leases.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/site/alerts.hpp"
 
@@ -19,6 +21,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <thread>
+#include <utility>
 #include <vector>
 
 /**
@@ -39,9 +43,18 @@ constexpr std::size_t kMaxCopies = 4096;             // Copies of one game, the 
 constexpr std::size_t kMaxWaiting = 10000;           // Writes of one game that wait for the home, more means the home is far behind
 constexpr std::size_t kMaxBatch = 512;               // Calls in one trip, as many as the home takes
 constexpr std::chrono::seconds kRenewEvery(10);      // Leases of players live 30 seconds on the home, renewed long before
+constexpr std::chrono::seconds kRefusedFor(60);      // A home may refuse the writes of its rooms for this long before they are given up
+constexpr std::chrono::seconds kRefusedPause(1);     // Between two regular trips meanwhile, a home in trouble isn't asked all the time
+constexpr std::chrono::seconds kFlushFor(30);        // At the stop: systemd waits 90 seconds, the rooms and the last beats had their part before
+constexpr int64_t kFailedTrips = 3;                  // In a minute, a home that doesn't answer rests between them
+constexpr unsigned kTripThreads = 16;                // Regular trips at once,
+constexpr unsigned kTripsToHome = 3;                 // and to one home: one that is slow or gone holds up only its own games
 constexpr std::chrono::seconds kIdleLease(30);       // Data of a player no room touched for this long goes back home
 constexpr std::chrono::seconds kCooldown(1);         // After the home took the data back, the rooms reach it over the network for a while
 constexpr int64_t kMaxHeldBytes = 256 * 1000 * 1000; // Data of players this server holds for all games, more players are reached over the network
+
+constexpr const char *kNobody = "00000000-0000-0000-0000-000000000000"; // What an id that is none becomes
+constexpr const char *kNoAnswer = "the home of the game didn't answer";
 
 namespace
 {
@@ -80,6 +93,16 @@ namespace
     std::atomic<int64_t> failed_trips{0};
     std::atomic<int64_t> slowest_trip{0}; // Milliseconds
 
+    std::atomic<int64_t> given_up{0};     // Writes a home refused for too long
+
+    // A whole number of an answer, or what stands in for it
+    int64_t whole(const json &answer, const char *name, int64_t otherwise)
+    {
+        auto field = answer.find(name);
+
+        return field != answer.end() && field->is_number_integer() ? field->get<int64_t>() : otherwise;
+    }
+
     int64_t size_of(const std::string &key, const json &value)
     {
         return static_cast<int64_t>(key.size() + value.dump().size());
@@ -116,6 +139,10 @@ namespace
         std::map<std::string, Clock::time_point> revoked; // Leases the home took back before their answer arrived here, by token
         int64_t space = -1;                                // Bytes the account may still save as the home said with the last lease, -1 before one
         std::map<std::string, std::pair<int, Clock::time_point>> taken; // How often the home took the data of a player back lately
+        std::vector<std::string> releasing;                // Leases to give back, they go with the trip that carries the last writes
+        std::optional<Clock::time_point> refused_since;    // The home answers but takes no trips since then
+        Clock::time_point pause_until{};                   // The regular trips wait until then after a refusal
+        std::atomic<bool> working = false;                 // A thread makes the regular trip of this game
 
         std::mutex trip; // One trip to the home at a time, so writes arrive in their order
     };
@@ -242,7 +269,7 @@ namespace
                     continue;
                 }
 
-                json read = json::parse(key.substr(key.find(' ') + 1), nullptr, false);
+                json read = ansekai::core::parse_json(key.substr(key.find(' ') + 1));
                 std::string other = read.is_array() && !read.empty() && read[0].is_string() ? read[0].get<std::string>() : "";
 
                 if (key.starts_with("realtime.list ") && under(path, other) && copy.answer.contains("values") && copy.answer["values"].contains("1"))
@@ -301,6 +328,8 @@ namespace
         return write.module == "data" && write.name == "change";
     }
 
+    std::map<std::string, Held>::iterator drop_held(Game &game, std::map<std::string, Held>::iterator held);
+
     // One trip to the home: the changes and writes that wait, then a lease, a call that wants its answer, the copies that need reading again
     // and the leases to keep. Gives the answer of the home, an error when it didn't take the trip; writes stay in line for the next trip then
     json trip(Game &game, json extra, bool refresh)
@@ -314,15 +343,64 @@ namespace
         json writes = json::array();
         json reads = json::array();
         std::vector<std::string> read_keys;
+        std::vector<std::string> released;
         uint64_t last = 0;
         uint64_t arrived_before = 0;
+
+        // Each call that waited gets its answer, or the error of the trip
+        auto settle = [&promises, &lease_promises](const json &answers, const json &granted, const json &error)
+        {
+            for (std::size_t index = 0; index < promises.size(); index++)
+            {
+                promises[index]->set_value(answers.is_array() && index < answers.size() ? answers[index] : json{{"error", error}});
+            }
+
+            for (std::size_t index = 0; index < lease_promises.size(); index++)
+            {
+                lease_promises[index]->set_value(granted.is_array() && index < granted.size() ? granted[index] : json(nullptr));
+            }
+        };
+
+        // A home that didn't answer the last trips rests for a moment: the calls hear it at once, the writes stay in line
+        if (!ansekai::network::homes::may_ask(game.home))
+        {
+            {
+                std::scoped_lock lock(game.mutex);
+
+                for (auto &asked : std::exchange(game.asked, {}))
+                {
+                    promises.push_back(std::move(asked.answer));
+                }
+
+                for (auto &lease : std::exchange(game.leases, {}))
+                {
+                    lease_promises.push_back(std::move(lease.answer));
+                }
+            }
+
+            settle(nullptr, nullptr, kNoAnswer);
+
+            return {{"error", kNoAnswer}};
+        }
 
         {
             std::scoped_lock lock(game.mutex);
 
+            // What one trip carries: a call over HTTP, the way that is left when the others fail, takes the least
+            std::size_t bytes = 0;
+            auto fits = [&bytes](const json &entry)
+            {
+                std::size_t size = ansekai::core::text_size(entry);
+                bool first = bytes == 0;
+
+                bytes += size;
+
+                return first || bytes <= ansekai::rooms::network::kMaxCallList;
+            };
+
             for (const Write &write : game.waiting)
             {
-                if (changes.size() + writes.size() >= kMaxBatch)
+                if (changes.size() + writes.size() >= kMaxBatch || !fits(write.arguments))
                 {
                     break;
                 }
@@ -342,7 +420,7 @@ namespace
             arrived_before = game.arrived;
             game.sending_upto = std::max(game.sending_upto, last);
 
-            while (!game.asked.empty() && calls.size() < kMaxBatch)
+            while (!game.asked.empty() && calls.size() < kMaxBatch && fits(game.asked.front().call))
             {
                 calls.push_back(std::move(game.asked.front().call));
                 promises.push_back(std::move(game.asked.front().answer));
@@ -352,7 +430,16 @@ namespace
             // A lease goes only after every write made before it, the home must not see one of those after it lent the data
             bool all_writes = changes.size() + writes.size() == game.waiting.size();
 
-            while (all_writes && !game.leases.empty() && leases.size() < kMaxBatch)
+            // The other way around too: once a lease is given back the home takes no change of it
+            if (all_writes && !game.releasing.empty())
+            {
+                released = std::exchange(game.releasing, {});
+                extra["renew"]["release"] = released;
+                extra["renew"]["keep"] = extra["renew"].value("keep", json::array());
+            }
+
+            // Nor with the ones that go back: the home grants before it releases, the same lease would come here and end there
+            while (all_writes && released.empty() && !game.leases.empty() && leases.size() < kMaxBatch)
             {
                 leases.push_back(std::move(game.leases.front().call));
                 lease_promises.push_back(std::move(game.leases.front().answer));
@@ -407,6 +494,7 @@ namespace
         auto answer = ansekai::rooms::network::call(game.home, "/api/network/rooms/batch", extra);
         int64_t took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - sent_at).count();
 
+        ansekai::network::homes::asked(game.home, answer || answer.error().status != 0);
         trips++;
         failed_trips += answer ? 0 : 1;
 
@@ -414,33 +502,47 @@ namespace
         {
         }
 
-        // Each call that waited gets its answer, or the error of the trip
-        auto settle = [&promises, &lease_promises](const json &answers, const json &granted, const json &error)
-        {
-            for (std::size_t index = 0; index < promises.size(); index++)
-            {
-                promises[index]->set_value(answers.is_array() && index < answers.size() ? answers[index] : json{{"error", error}});
-            }
-
-            for (std::size_t index = 0; index < lease_promises.size(); index++)
-            {
-                lease_promises[index]->set_value(granted.is_array() && index < granted.size() ? granted[index] : json(nullptr));
-            }
-        };
-
         if (!answer)
         {
-            json error = answer.error().body.is_object() && answer.error().body.contains("error") ? answer.error().body["error"] : json("the home of the game didn't answer");
+            json error = answer.error().body.is_object() && answer.error().body.contains("error") ? answer.error().body["error"] : json(kNoAnswer);
 
             settle(nullptr, nullptr, error);
 
-            // A home that refused them will refuse them again, they are dropped; one that didn't answer, is busy or has no database now gets them next time
-            if (answer.error().status != 0 && answer.error().status != 503)
-            {
-                std::scoped_lock lock(game.mutex);
+            std::scoped_lock lock(game.mutex);
 
-                std::erase_if(game.waiting, [last](const Write &write) { return write.number <= last; });
-                game.arrived = std::max(game.arrived, last);
+            // Nobody knows whether the home heard of them, twice does no harm
+            game.releasing.insert(game.releasing.end(), released.begin(), released.end());
+
+            // One that didn't answer, is busy or has no database now gets them next time. One that refuses them may be about to change its mind: keys that are
+            // new, clocks that drifted, an error of a moment; after a while it won't, and they are given up
+            if (answer.error().status == 0 || answer.error().status == 503)
+            {
+                game.refused_since.reset();
+                game.pause_until = Clock::now() + (answer.error().status == 503 ? kRefusedPause : Clock::duration::zero());
+            }
+            else
+            {
+                game.pause_until = Clock::now() + kRefusedPause;
+
+                if (!game.refused_since)
+                {
+                    game.refused_since = Clock::now();
+                    std::cerr << "the server " << game.home << " refuses the writes of rooms of the game " << game.id << " with " << answer.error().status << ", they wait" << std::endl;
+                }
+
+                if (Clock::now() - *game.refused_since > kRefusedFor)
+                {
+                    auto dropped = std::erase_if(game.waiting, [last](const Write &write) { return write.number <= last; });
+
+                    game.arrived = std::max(game.arrived, last);
+
+                    if (dropped > 0)
+                    {
+                        std::cerr << "the server " << game.home << " refuses the writes of rooms of the game " << game.id << " with " << answer.error().status << ", " << dropped
+                                  << " of them are given up" << std::endl;
+                        given_up += static_cast<int64_t>(dropped);
+                    }
+                }
             }
 
             return {{"error", error}};
@@ -449,6 +551,19 @@ namespace
         settle(answer->value("answers", json::array()), answer->value("leases", json::array()), "the home of the game didn't answer the call");
 
         std::scoped_lock lock(game.mutex);
+
+        game.refused_since.reset();
+
+        // The home needed the data of these players itself, the copy here is an old one from now on
+        for (const json &token : answer->value("gone", json::array()))
+        {
+            auto held = std::ranges::find_if(game.held, [&token](const auto &entry) { return token == entry.second.token; });
+
+            if (held != game.held.end())
+            {
+                drop_held(game, held);
+            }
+        }
 
         std::erase_if(game.waiting, [last](const Write &write) { return write.number <= last; });
         std::erase_if(game.last_set, [last](const auto &entry) { return entry.second <= last; });
@@ -462,7 +577,7 @@ namespace
         {
             auto copy = game.copies.find(read_keys[index]);
 
-            int64_t revision = read_keys[index].starts_with("realtime.") ? answer->value("revision", int64_t(0)) : answer->value("stamp", int64_t(0));
+            int64_t revision = whole(*answer, read_keys[index].starts_with("realtime.") ? "revision" : "stamp", 0);
 
             // A change the home sent since may be newer than this read
             if (copy != game.copies.end() && copy->second.written <= std::max(last, arrived_before) && answers[index].is_object() && !answers[index].contains("error") &&
@@ -495,6 +610,33 @@ namespace
     }
 
     json run_held(Game &game, const std::string &room, const std::string &player, Held &held, const std::string &name, const json &arguments);
+
+    // A player has one name here, whatever letters its id came in: under two names its data would be held twice and the last one would win
+    json with_plain_ids(const std::string &module, const std::string &name, json arguments)
+    {
+        auto plain = [](json &id)
+        {
+            if (id.is_string())
+            {
+                id = ansekai::db::id(id.get_ref<const std::string &>());
+            }
+        };
+
+        if (module == "data" && !arguments.empty())
+        {
+            plain(arguments[0]);
+        }
+        else if (module == "cache" && (name == "get" || name == "delete") && arguments.size() > 1)
+        {
+            plain(arguments[1]);
+        }
+        else if (module == "cache" && arguments.size() > 2 && arguments[2].is_object() && arguments[2].contains("player"))
+        {
+            plain(arguments[2]["player"]);
+        }
+
+        return arguments;
+    }
 
     // A call that waits here: it goes with the next trip, which this thread makes when no other one is on its way
     // A call on data of a player that came here meanwhile is done on it instead, in the same moment it would go in line
@@ -687,7 +829,8 @@ namespace
 
             if (arguments.size() > 3 && !arguments[3].is_null())
             {
-                int64_t version = arguments[3].is_number() ? static_cast<int64_t>(arguments[3].get<double>()) : -1;
+                double named = arguments[3].is_number() ? arguments[3].get<double>() : -1;
+                int64_t version = named >= 0 && named < 9e15 ? static_cast<int64_t>(named) : -1;
 
                 if (version == 0 ? entry != held.entries.end() : entry == held.entries.end() || entry->second.second != version)
                 {
@@ -710,6 +853,11 @@ namespace
             }
 
             double sum = (entry != held.entries.end() ? entry->second.first.get<double>() : 0) + amount;
+
+            if (!std::isfinite(sum))
+            {
+                return error_of("not_a_number");
+            }
 
             value = sum == std::floor(sum) && std::abs(sum) < 9e15 ? json(static_cast<int64_t>(sum)) : json(sum);
         }
@@ -776,7 +924,7 @@ namespace
 
         json lease = future.get();
 
-        if (!lease.is_object() || !lease.contains("token"))
+        if (!lease.is_object() || !lease.contains("token") || !lease["token"].is_string())
         {
             std::scoped_lock lock(game.mutex);
 
@@ -789,6 +937,7 @@ namespace
 
         held.token = lease["token"].get<std::string>();
         held.used_at = Clock::now();
+        held.next_change = static_cast<uint64_t>(std::max<int64_t>(whole(lease, "seq", 0), 0)) + 1; // On from what the home wrote of this lease before
 
         if (lease.contains("space") && lease["space"].is_number_integer())
         {
@@ -810,11 +959,16 @@ namespace
 
         for (const json &entry : lease.value("entries", json::array()))
         {
+            if (!entry.is_object() || !entry.contains("key") || !entry["key"].is_string())
+            {
+                continue;
+            }
+
             json value = entry.contains("value") ? entry["value"] : json(nullptr);
-            std::string key = entry.value("key", "");
+            std::string key = entry["key"].get<std::string>();
 
             held.bytes += size_of(key, value);
-            held.entries[key] = {std::move(value), entry.value("version", int64_t(1))};
+            held.entries[key] = {std::move(value), whole(entry, "version", 1)};
         }
 
         std::scoped_lock lock(game.mutex);
@@ -937,8 +1091,16 @@ namespace
  * Run a call of a room on the home of its game
  */
 Answer ansekai::rooms::remote_data::call(const std::string &home, const std::string &game_id, const std::string &room_id, const std::string &module, const std::string &name,
-                                         const json &arguments, bool later)
+                                         const json &asked, bool later)
 {
+    json arguments = with_plain_ids(module, name, asked);
+
+    // The home would say the same, and the data of nobody is never held here
+    if (module == "data" && !arguments.empty() && arguments[0] == kNobody)
+    {
+        return {error_of("no such player in this game"), 0, {}};
+    }
+
     auto game = game_of(home, game_id);
 
     if (auto now = immediate(*game, room_id, module, name, arguments))
@@ -1155,8 +1317,13 @@ std::string ansekai::rooms::remote_data::report()
     int64_t failed = failed_trips.exchange(0);
     int64_t slowest = slowest_trip.exchange(0);
 
+    if (int64_t writes_lost = given_up.exchange(0); writes_lost > 0)
+    {
+        ansekai::site::alerts::tell("Writes of rooms were given up", std::to_string(writes_lost) + " writes were refused by the servers of their games for a minute, the log names them");
+    }
+
     // Trips that keep failing mean a home this server can't reach, its rooms wait for it
-    if (failed >= 5)
+    if (failed >= kFailedTrips)
     {
         ansekai::site::alerts::raise("trips home", "Rooms can't reach the servers of their games",
                                      std::format("{} of {} trips failed in a minute, rooms of those games can't save", failed, made));
@@ -1257,7 +1424,7 @@ void ansekai::rooms::remote_data::changed(const std::string &home, const std::st
                 continue;
             }
 
-            json read = json::parse(key.substr(key.find(' ') + 1), nullptr, false);
+            json read = ansekai::core::parse_json(key.substr(key.find(' ') + 1));
             std::string other = read.is_array() && !read.empty() && read[0].is_string() ? read[0].get<std::string>() : "";
 
             if (key.starts_with("realtime.get ") && other == path)
@@ -1288,7 +1455,7 @@ void ansekai::rooms::remote_data::changed(const std::string &home, const std::st
 /**
  * Give the home the data of a player
  */
-nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const std::string &game_id, const std::string &player, const std::string &token, bool release)
+nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const std::string &game_id, const std::string &player, const std::string &token, bool release, bool with_answer)
 {
     std::shared_ptr<Game> game;
 
@@ -1315,8 +1482,20 @@ nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const 
             return json::object();
         }
 
+        // The changes of the lease that wait, those already on their way too: the home writes each of them once. They wait here also when the rooms
+        // are done with the player and the lease is about to go back
+        for (const Write &write : game->waiting)
+        {
+            if (is_change(write) && write.arguments.value("token", "") == token)
+            {
+                changes.push_back(write.arguments);
+            }
+        }
+
+        bool here = held != game->held.end() && held->second.token == token;
+
         // A lease not here yet: its answer may still be on the way, it won't be used when it comes
-        if (held == game->held.end() || held->second.token != token)
+        if (!here && changes.empty())
         {
             game->revoked[token] = Clock::now() + std::chrono::minutes(1);
             std::erase_if(game->revoked, [](const auto &entry) { return entry.second < Clock::now(); });
@@ -1324,16 +1503,7 @@ nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const 
             return json::object();
         }
 
-        // The changes of the player that wait, those already on their way too: the home writes each of them once
-        for (const Write &write : game->waiting)
-        {
-            if (is_change(write) && write.arguments.value("player", "") == player)
-            {
-                changes.push_back(write.arguments);
-            }
-        }
-
-        if (release)
+        if (release && here)
         {
             drop_held(*game, held);
             // Data the home takes back again and again stays there longer each time, until it leaves it alone for a minute
@@ -1350,12 +1520,19 @@ nlohmann::json ansekai::rooms::remote_data::take(const std::string &home, const 
         return json::object();
     }
 
-    // A trip of its own, it doesn't wait for one on its way and the home writes the changes before it answers this
-    auto answer = ansekai::rooms::network::call(home, "/api/network/rooms/batch", {{"game", game_id}, {"changes", changes}, {"writes", json::array()}, {"reads", json::array()}});
-
-    if (!answer)
+    // They stay in line here too: the home knows them when they come with the next trip, unless what it did with them was undone
+    if (with_answer)
     {
-        return {{"error", "the home didn't take the changes"}};
+        return {{"changes", changes}};
+    }
+
+    // Trips of their own, they don't wait for one on its way and the home writes the changes before it answers them
+    for (const json &part : ansekai::rooms::network::parts(changes))
+    {
+        if (!ansekai::rooms::network::call(home, "/api/network/rooms/batch", {{"game", game_id}, {"changes", part}, {"writes", json::array()}, {"reads", json::array()}}))
+        {
+            return {{"error", "the home didn't take the changes"}};
+        }
     }
 
     return json::object();
@@ -1397,6 +1574,78 @@ nlohmann::json ansekai::rooms::remote_data::apply(const std::string &home, const
             {"version", entry != held->second.entries.end() ? entry->second.second : 0}};
 }
 
+namespace
+{
+    // What a game has to do now and then: writes that wait leave, copies are read again, leases are kept or given back
+    void look_after(Game &game)
+    {
+        bool refresh = false;
+        bool writes = false;
+        json extra = json::object();
+
+        {
+            std::scoped_lock game_lock(game.mutex);
+
+            refresh = !game.copies.empty() && Clock::now() - game.refreshed_at >= kFresh;
+            writes = !game.waiting.empty() || !game.asked.empty() || !game.leases.empty() || !game.releasing.empty();
+
+            // A lease lives far longer than a pause, so its renewal waits too
+            if (Clock::now() < game.pause_until)
+            {
+                return;
+            }
+
+            // Held data still in use stays here, the rest goes home after its last changes, which leave in the same trip before it
+            if (!game.held.empty() && Clock::now() - game.renewed_at >= kRenewEvery)
+            {
+                json keep = json::array();
+
+                for (auto held = game.held.begin(); held != game.held.end();)
+                {
+                    if (Clock::now() - held->second.used_at > kIdleLease)
+                    {
+                        game.releasing.push_back(held->second.token);
+                        held = drop_held(game, held);
+                        continue;
+                    }
+
+                    keep.push_back(held->second.token);
+                    ++held;
+                }
+
+                extra["renew"] = {{"keep", keep}, {"release", json::array()}};
+                game.renewed_at = Clock::now();
+            }
+
+            std::erase_if(game.cooldown, [](const auto &entry) { return entry.second < Clock::now(); });
+        }
+
+        if (!refresh && !writes && extra.empty())
+        {
+            return;
+        }
+
+        json answer = trip(game, extra, refresh);
+
+        // A lease the home didn't keep is gone, the data of that player is reached over the network again
+        // Only the leases this trip asked about: one taken while it was on its way is new
+        if (extra.contains("renew") && answer.contains("kept") && answer["kept"].is_array())
+        {
+            std::scoped_lock game_lock(game.mutex);
+            const json &kept = answer["kept"];
+            const json &asked = extra["renew"]["keep"];
+
+            for (auto held = game.held.begin(); held != game.held.end();)
+            {
+                json token = held->second.token;
+                bool lost = std::ranges::find(asked, token) != asked.end() && std::ranges::find(kept, token) == kept.end();
+
+                held = lost ? drop_held(game, held) : std::next(held);
+            }
+        }
+    }
+} // namespace
+
 /**
  * Send waiting writes and keep copies fresh
  */
@@ -1406,6 +1655,7 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
     std::condition_variable_any wake;
     std::unique_lock lock(mutex);
     auto reported = Clock::now();
+    ansekai::core::ThreadPool pool(kTripThreads, ansekai::core::PoolLimits{.queue = 65536, .running = kTripsToHome});
 
     while (!wake.wait_for(lock, stop, kRound, [] { return false; }))
     {
@@ -1416,14 +1666,23 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
         {
             reported = Clock::now();
 
-            if (auto line = report(); !line.empty())
+            try
             {
-                std::cerr << line << std::endl;
-            }
+                if (auto line = report(); !line.empty())
+                {
+                    std::cerr << line << std::endl;
+                }
 
-            if (auto line = ansekai::data::leases::report(); !line.empty())
+                ansekai::data::leases::forget_stale(ansekai::db::thread_connection());
+
+                if (auto line = ansekai::data::leases::report(); !line.empty())
+                {
+                    std::cerr << line << std::endl;
+                }
+            }
+            catch (const std::exception &error)
             {
-                std::cerr << line << std::endl;
+                std::cerr << "leases failed: " << error.what() << std::endl;
             }
         }
 
@@ -1441,7 +1700,8 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
 
                 std::scoped_lock game_lock(entry.second->mutex);
 
-                return entry.second->waiting.empty() && entry.second->copies.empty() && entry.second->held.empty() && entry.second->asked.empty();
+                return entry.second->waiting.empty() && entry.second->copies.empty() && entry.second->held.empty() && entry.second->asked.empty() &&
+                       entry.second->leases.empty() && entry.second->releasing.empty();
             });
 
             for (const auto &[id, game] : games)
@@ -1450,71 +1710,31 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
             }
         }
 
+        // The games of a home stand in line together, a trip that takes long is still the turn of its game
         for (const auto &game : known)
         {
-            try
+            if (game->working.exchange(true))
             {
-                bool refresh = false;
-                bool writes = false;
-                json extra = json::object();
-
-                {
-                    std::scoped_lock game_lock(game->mutex);
-
-                    refresh = !game->copies.empty() && Clock::now() - game->refreshed_at >= kFresh;
-                    writes = !game->waiting.empty() || !game->asked.empty();
-
-                    // Held data still in use stays here, the rest goes home after its last changes, which leave in the same trip before it
-                    if (!game->held.empty() && Clock::now() - game->renewed_at >= kRenewEvery)
-                    {
-                        json keep = json::array();
-                        json release = json::array();
-
-                        for (auto held = game->held.begin(); held != game->held.end();)
-                        {
-                            if (Clock::now() - held->second.used_at > kIdleLease)
-                            {
-                                release.push_back(held->second.token);
-                                held = drop_held(*game, held);
-                                continue;
-                            }
-
-                            keep.push_back(held->second.token);
-                            ++held;
-                        }
-
-                        extra["renew"] = {{"keep", keep}, {"release", release}};
-                        game->renewed_at = Clock::now();
-                    }
-
-                    std::erase_if(game->cooldown, [](const auto &entry) { return entry.second < Clock::now(); });
-                }
-
-                if (refresh || writes || !extra.empty())
-                {
-                    json answer = trip(*game, extra, refresh);
-
-                    // A lease the home didn't keep is gone, the data of that player is reached over the network again
-                    // Only the leases this trip asked about: one taken while it was on its way is new
-                    if (extra.contains("renew") && answer.contains("kept"))
-                    {
-                        std::scoped_lock game_lock(game->mutex);
-                        const json &kept = answer["kept"];
-                        const json &asked = extra["renew"]["keep"];
-
-                        for (auto held = game->held.begin(); held != game->held.end();)
-                        {
-                            json token = held->second.token;
-                            bool lost = std::ranges::find(asked, token) != asked.end() && std::ranges::find(kept, token) == kept.end();
-
-                            held = lost ? drop_held(*game, held) : std::next(held);
-                        }
-                    }
-                }
+                continue;
             }
-            catch (const std::exception &error)
+
+            bool queued = pool.submit(ansekai::core::Lane{game->home + "\n" + game->id, game->home}, [game]
             {
-                std::cerr << "copies of rooms failed: " << error.what() << std::endl;
+                try
+                {
+                    look_after(*game);
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "copies of rooms failed: " << error.what() << std::endl;
+                }
+
+                game->working = false;
+            });
+
+            if (!queued)
+            {
+                game->working = false;
             }
         }
     }
@@ -1525,48 +1745,86 @@ void ansekai::rooms::remote_data::run(std::stop_token stop)
  */
 void ansekai::rooms::remote_data::flush_all()
 {
-    std::vector<std::shared_ptr<Game>> known;
+    std::map<std::string, std::vector<std::shared_ptr<Game>>> homes;
+    auto until = Clock::now() + kFlushFor;
 
     {
         std::scoped_lock games_lock(games_mutex);
 
         for (const auto &[id, game] : games)
         {
-            known.push_back(game);
+            homes[game->home].push_back(game);
         }
     }
 
-    for (const auto &game : known)
+    auto give_back = [](Game &game)
     {
-        try
+        std::scoped_lock game_lock(game.mutex);
+
+        for (auto held = game.held.begin(); held != game.held.end();)
         {
-            json release = json::array();
+            game.releasing.push_back(held->second.token);
+            held = drop_held(game, held);
+        }
+    };
+    auto done = [](const std::shared_ptr<Game> &game)
+    {
+        std::scoped_lock game_lock(game->mutex);
 
+        return game->waiting.empty() && game->releasing.empty();
+    };
+
+    // Round after round over the games of a home while there is something to send. A home that doesn't take a trip, like one that starts again at this
+    // moment, is asked again a little later, and a game it refuses holds up none of the others
+    auto flush = [until, &give_back, &done](std::vector<std::shared_ptr<Game>> left)
+    {
+        for (const auto &game : left)
+        {
+            give_back(*game);
+        }
+
+        while (Clock::now() < until)
+        {
+            bool failed = false;
+
+            std::erase_if(left, done);
+
+            if (left.empty())
             {
-                std::scoped_lock game_lock(game->mutex);
+                return;
+            }
 
-                for (auto held = game->held.begin(); held != game->held.end();)
+            for (const auto &game : left)
+            {
+                try
                 {
-                    release.push_back(held->second.token);
-                    held = drop_held(*game, held);
+                    failed = trip(*game, json::object(), false).contains("error") || failed;
+                }
+                catch (const std::exception &error)
+                {
+                    failed = true;
+                    std::cerr << "the last changes of rooms didn't leave: " << error.what() << std::endl;
                 }
             }
 
-            for (int attempt = 0; attempt < 5; attempt++)
+            if (failed)
             {
-                trip(*game, attempt == 0 ? json{{"renew", {{"keep", json::array()}, {"release", release}}}} : json::object(), false);
-
-                std::scoped_lock game_lock(game->mutex);
-
-                if (game->waiting.empty())
-                {
-                    break;
-                }
+                std::this_thread::sleep_for(std::chrono::seconds(1));
             }
         }
-        catch (const std::exception &error)
+
+        std::erase_if(left, done);
+
+        for (const auto &game : left)
         {
-            std::cerr << "the last changes of rooms didn't leave: " << error.what() << std::endl;
+            std::cerr << "the server " << game->home << " didn't take the last writes of rooms of the game " << game->id << std::endl;
         }
+    };
+
+    std::vector<std::jthread> threads;
+
+    for (const auto &[home, list] : homes)
+    {
+        threads.emplace_back([&flush, &list] { flush(list); });
     }
 }

@@ -68,5 +68,5 @@ Mimari notlar: [ARCHITECTURE.tr.md](../../../backend/src/data/ARCHITECTURE.tr.md
 2. `data.hpp`: [sınırlar, Access, Rules, Entry, Write](part-1.md#kmaxvaluesize).
 3. `data.cpp`: önce [valid_key](part-1.md#valid_keykey), [storable](part-1.md#storablevalue-depth), sonra [set_entry](part-1.md#set_entry).
 4. `routes.cpp`: [run_call](part-1.md#run_callaccess-player-method-params-özel), sonra panel fonksiyonları.
-5. `leases.cpp` en sonda. Zor kısım odur: önce [before_access](part-1.md#before_accessdatabase-game-player-write), sonra [grant](part-1.md#grantdatabase-game-player-member), sonra [write_changes](part-1.md#write_changesdatabase-member-game-changes) oku.
+5. `leases.cpp` en sonda. Zor kısım odur: önce [before_access](part-1.md#before_accessdatabase-game-player-write), sonra [grant](part-1.md#grantdatabase-game-player-member), sonra [write_changes](part-1.md#write_changesdatabase-member-game-changes-gone) oku.
 6. Bir şey değiştirmeden önce [Dikkat edilecek tuzaklar](part-1.md#dikkat-edilecek-tuzaklar).

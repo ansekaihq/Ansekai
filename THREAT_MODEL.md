@@ -116,7 +116,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 - Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
-- Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
+- Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404. A member writes the data of a player only under an open lease it was given, and a home reaches only rooms that run for it, in the answer to a beat too (`homed_by`).
 - Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
 - Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
@@ -217,7 +217,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `POST /api/realtime/get,list,set,delete,sync` | player | Key (`realtime`), Token; `Server` paths look absent (404); writes need `Shared`; sealed cursors | Gate; size 4096; plan storage (403 `storage_full`) |
 | `POST /api/plugins/call` | player, or anyone for a public rpc | Key (`plugins`), `call_access`, Token for non-public rpc, then Gate | Gate; sandbox limits (section 6) |
 | `POST /api/storage/info,list,url,update,delete` | player | Key (`storage`), Token (`session_of`), ownership via `readable` / `not_your_file` | Gate; plan limits |
-| `POST /api/storage/upload` (stream) | player | Key, Token, Gate, `valid_content_type`, size vs plan | plan space, disk reservation, 1 day trash row |
+| `POST /api/storage/upload` (stream) | player | Key, Token, Gate, `valid_content_type`, size vs plan | plan space, disk reservation, a size of at most 2^48, no more bytes than it named, 12 hours, 1 day trash row |
 | `GET /api/storage/file` (stream) | signed link holder, or key plus token, or panel | HMAC link (constant time, at most 7 days) then Gate; otherwise `readable` | Gate also for links |
 | `GET /api/content` | anyone with the key | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | player | Key (`rooms`), Token (`session_player`), Gate; `tls_required` where set | matching 120 s wait; room limits (section 7) |
@@ -271,6 +271,8 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, wrong passwords refused before the hash, guard nft |
 | D | Many sessions | a game has 20000 of 200000, an address 512; one that never sends a packet goes after 30 s (`link/sessions.cpp`) |
 | D | Many connections of one address | 256 at once on each port (`ANSEKAI_ADDRESS_LIMIT`), an IPv6 /64 counts as one address, and for all of them 80% of the descriptors, half for HTTP and half for the link (`core/places.cpp`) |
+| D | JSON that goes very deep | at most 64 lists and objects inside each other, counted before the text becomes a value (`core/json.cpp`); the `id` of a call to `/mcp` is a text, a number or null |
+| D | Half a QUIC handshake, or a closed connection that still gets packets | a handshake is through within 15 s; a connection the client closed goes at once with all it holds (`webtransport/server.cpp`) |
 | D | Garbage on link ports | dropped silently; TCP frame over 16 KiB closes; silent connections closed after 30 s |
 | D | Clients that send slowly or nothing | a request whole within 30 s, an upload never silent for 60 s; a WebSocket that says nothing gets a ping after 30 s and closes after 90 s without an answer (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
 | D | Clients that ask and read nothing | 2 minutes without a byte read closes, 30 s when the answer was the last one; the downloads of a thread share 8 MB of what may wait (`limit_writes`), and the clients of a thread that hold the most go above 32 MB (`make_room` in `http/server.cpp`), over QUIC above 512 MB of all (`let_heaviest_go` in `webtransport/server.cpp`) |
@@ -394,7 +396,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 
 ### Storage (`storage/`, files in Kura, rows in PostgreSQL)
 
-- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`, due after 1 day, sweeps 200 rows per tick, compaction every 120th call).
+- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`: an upload that never ended after 1 day, a deleted file after 2 days so a backup of the database still finds it, both sooner when the disk is short of space; compaction about every 10 minutes). The sweep asks the database first and never takes bytes a row still names. Once a day the store is compared with the database.
 - Identity: game key plus token for players; `auth::request_user` plus `games::find_game` for the panel; a node checks the main's ticket; wrong home gives 421.
 - Authorization: private files of another player look like missing files (`readable`); `not_your_file` for update/delete; only own files can be replaced by clients; private files are filtered in SQL before paging so cursors leak nothing.
 - Input: `is_uuid` before any `::uuid` cast; `valid_name`, `clean_folder`, `valid_content_type`; header safety (no control characters or quotes; CR and LF refused in the tunnel).
@@ -414,7 +416,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 | T | Overwrite files | `not_your_file`; replace only of own file |
 | I | Private file via cursor or id guess | `shared_only` in SQL; 404 instead of 403; ids are UUIDs |
 | I | Script in a download | CSP sandbox, nosniff, inline types allow-list |
-| D | Disk fill | reservations, plan limits, per-file size limits, trash sweep |
+| D | Disk fill | reservations, plan limits, per-file size limits, an upload counts the bytes it brings, trash sweep; of the deleted files of one game 2 GB wait at most, and none when the disk is short of space |
 | D | Many tiny or empty files and folders | 10,000 files per game, or one per 16 KB of the plan, and 10,000 empty folders (`storage/storage.cpp`) |
 | D | Cache eviction attack | memory guarantee per account; lending rules; entry overhead |
 | D | Kura lock contention | no lock held while Kura works |

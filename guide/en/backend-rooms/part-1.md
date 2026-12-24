@@ -28,10 +28,12 @@ rooms thread: network::run  (every 250 ms)
    |        |      network::call "/api/network/rooms/start"  --signed-->  member: room_start -> rooms::start_remote
    |        v
    |     players get a ticket (rooms::join) and connect to the room's socket
-   |-- every 4th round (1 s): send_beats
-   |        collect_beats -> network::call "/api/network/rooms/beat" -> home: home_beat
-   |        the home answers {"close":[...]} -> close_here on the room server
    |-- every 20th round (5 s): rooms whose server went quiet 30 s are marked closed
+   |
+beat thread (started by network::run)
+   |-- every second, each home on a thread of its own:
+   |        collect_beats -> network::call "/api/network/rooms/beat" -> home: home_beat
+   |        the home answers {"close":[...]} -> close_here on the room server, for rooms of that home
 ```
 
 While a remote room runs, its server also calls the home for data: `/api/network/rooms/batch` (home_batch) carries writes, calls, reads, data leases; the home calls back `/api/network/rooms/changed`, `/api/network/data/take` and `/api/network/data/apply`. A world file is fetched in 8 MB pieces with `/api/network/worlds/piece`.
@@ -64,7 +66,10 @@ Declares `ansekai::rooms::network`: signing and sending calls, checking who call
 The answer of a member that said no. Fields: `status` (HTTP status; 0 means no answer at all, for example timeout or network down) and `body` (the JSON the member sent, or null). It is the error type of `call`.
 
 #### `network::call(member, path, body, timeout = 10 s)`
-Signs a call and sends it. Returns the JSON body on 2xx, else `Failure`. The timeout is for the whole call: the network transport and HTTP after it share it. Callers: `rooms.cpp` (start, join, add, close of remote rooms), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp`, and inside `network.cpp` (`is_home_of`, `send_beats`, `fetch_world`).
+Signs a call and sends it. Returns the JSON body on 2xx, else `Failure`. The timeout is for the whole call: the network transport and HTTP after it share it. Callers: `rooms.cpp` (start, join, add, close of remote rooms), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp`, and inside `network.cpp` (`is_home_of`, `send_beat`, `fetch_world`).
+
+#### `network::parts(list)` and `kMaxCallList`
+A call over HTTP carries 640 KB, the least of all ways a call can go, and it is the way that is left when the others fail. So a list of writes or changes takes at most `kMaxCallList` (400 KB) of one call. `parts` cuts a longer list into parts that fit, in their order; one entry that is bigger alone is a part of its own. Used by `remote_data::take` and `watch::run`; `remote_data::trip` counts for itself.
 
 #### `network::caller(request)`
 Returns the name of the member that signed a request, or nothing when the signature is wrong or too old, or the call was for another member or came before. Every handler in this file starts with it. Also used by `site/alerts.cpp`.
@@ -85,7 +90,7 @@ The loop of the rooms thread: matching, beats, lost rooms. Started from `main.cp
 Downloads a world file from the home, in pieces. Used by `rooms.cpp` when a room server needs the level.
 
 #### `network::send_beats_now()`
-Sends the beats immediately. `main.cpp` calls it at shutdown after `stop_all`, so homes hear that rooms ended.
+Sends the beats immediately, each home on a thread of its own, and waits for them. `main.cpp` calls it at shutdown after `stop_all`, so homes hear that rooms ended.
 
 #### `network::add_routes(router)`
 Registers the eleven member-to-member routes. Called by `routes.cpp` (inside `rooms::add_routes`).
@@ -100,8 +105,8 @@ Result of a call: `value` (`{"n": count, "values": {"1": ...}}` or `{"error": te
 #### `remote_data::call(home, game_id, room_id, module, name, arguments, later = false)`
 Runs `ansekai.<module>.<name>` of a room for its game on the home. With `later`, a call that needs a trip returns a future at once and the room code continues; it waits only in the code that made the call.
 
-#### `remote_data::take(home, game_id, player, token, release)`
-The home takes back a player's data (or only the changes made here). The changes go to the home before this returns. Called from the `take_data` route handler. Returns JSON; an `error` field means failure.
+#### `remote_data::take(home, game_id, player, token, release, with_answer)`
+The home takes back a player's data (or only the changes made here). The changes go to the home before this returns, or in `changes` of the answer for a home that writes them itself. Called from the `take_data` route handler. Returns JSON; an `error` field means failure.
 
 #### `remote_data::apply(home, game_id, player, token, name, arguments)`
 A write the home asked for, on data held here. Done here like a room call; returns the value and version of the key after it (a JSON with an `answer` field on success). Called from `apply_data`.
@@ -113,7 +118,7 @@ The home sent changes of paths this server keeps copies of, each with a revision
 Text for the log: how many copies, waiting writes and trips. Empty when nothing happened.
 
 #### `remote_data::flush_all()`
-At shutdown: sends everything waiting and gives player data back, so the home writes it before leases end. Called from `main.cpp`.
+At shutdown: sends everything waiting and gives player data back, so the home writes it before leases end; for 30 seconds at most. Called from `main.cpp`.
 
 #### `remote_data::run(stop)`
 A loop on the current thread: sends waiting writes and keeps copies fresh until stop. Started from `main.cpp` in its own `std::jthread`.
@@ -190,13 +195,13 @@ Ends a room; `result` is JSON text stored in its record. False if the room was n
 Ends every room of a game (game deleted or account held).
 
 #### `forget_lost(database)`
-Rooms live only in memory. At start, records of rooms that were open when the server stopped are marked as lost.
+Rooms live only in memory. At start, before the first port opens, records of rooms that were open when the server stopped are marked as lost.
 
 #### `running()`
 Number of rooms running on this server, including rooms of games of other servers.
 
 #### `stop_all(at_most)`
-At shutdown: each room runs its code's `stop` and tells its home, for at most the given time. Called from `main.cpp`.
+At shutdown: no room starts anymore, each room runs its code's `stop` and tells its home, for at most the given time. Called from `main.cpp`.
 
 #### `struct Entry`, `join(game_id, room_id, player_id)`
 `Entry`: `ticket`, `url` (address of the room server when not this one), `webtransport` (port and maybe cert hash, or null). `join` checks the player may join an open room and gives a ticket for its socket; error is a code (`room_not_found`, `room_full`, others like `kicked` map to 403 in `room_join`). A room on another server gives its ticket there.
@@ -208,13 +213,13 @@ JSON of an open room for a client, empty if not open.
 The other side of a remote room: this server starts a room for a game of another server, from what the home sent. Error is a code for the home. Called by `room_start`.
 
 #### `close_here(room_id, reason)`
-Closes a room of this server by id because the home asked. Called by `room_close` and `send_beats`.
+Closes a room of this server by id because the home asked. Called by `room_close` and `send_beat`.
 
 #### `homed_by(room_id, home)`
-True if a room of this server runs for a game of that home. Only the home may let players in or close it. Used by `from_home`.
+True if a room of this server runs for a game of that home. Only the home may let players in or close it. Used by `from_home` and `send_beat`.
 
-#### `collect_beats()`
-Map home name to JSON: what every room here tells its home since the last time (players, use, logs, ended rooms). Used by `send_beats`.
+#### `collect_beats(busy = {})`
+Map home name to JSON: what every room here tells its home since the last time (players, use, logs, ended rooms). Homes in `busy` are left out, they still work on their last beat; what their rooms did comes with the next one. Used by `beat` and `send_beats_now`.
 
 #### `return_beat(home, beat)`
 Puts back a beat the home did not take, so use and ends are not lost.
@@ -381,7 +386,7 @@ Four steps, the lock is only held in the first and the third.
 
 ### `backend/src/rooms/network.cpp` — signed calls between members and their handlers
 
-This file is both the client side (`call`, `fetch_world`, `send_beats`) and the server side (the route handlers) of the room protocol between members. It has constants and two Luau scripts, an anonymous namespace of helpers and handlers, and then the public functions.
+This file is both the client side (`call`, `fetch_world`, `send_beat`, `beat`) and the server side (the route handlers) of the room protocol between members. It has constants and two Luau scripts, an anonymous namespace of helpers and handlers, and then the public functions.
 
 #### Constants of the file
 See the table below. Key ones: header names, `kSignatureLife`, `kRound`, beat and lost rounds.
@@ -419,9 +424,6 @@ Remembers the members that signed a call for a receiver once. From then on nothi
 #### `handle()`
 Returns a thread-local curl handle (reset every use), so connections stay open and calls do not pay TLS each time. A handle is never shared between threads.
 
-#### `is_uuid(text)`
-True if text is 36 chars with dashes at 8, 13, 18, 23 and hex elsewhere. Used by `world_piece` to avoid a bad game id reaching the database.
-
 #### `text_field(body, name)`
 Gets a string field of JSON, or an empty string if missing or not a string. Used everywhere to read untrusted bodies safely.
 
@@ -434,11 +436,11 @@ Runs one room call through the bridge in its own transaction, with `plugins::wri
 #### `home_batch(request)` — route `/api/network/rooms/batch`
 The big one: what a member that keeps copies for rooms sends the home in one trip. Body fields: `game`, `writes`, `reads`, `changes`, `calls`, `leases`, `renew` (`renew` is an object, the rest are arrays).
 Order of work:
-1. Check caller and JSON (else 404). Check that `writes`, `reads` and `changes` are arrays of at most 512 items (else 400 `invalid_request`). `calls` and `leases` are not rejected when too big or not arrays: they are silently skipped.
+1. Check caller and JSON (else 404; `core::parse_json`, so at most 64 levels). Check that `writes`, `reads` and `changes` are arrays of at most 512 items (else 400 `invalid_request`). `calls` and `leases` are not rejected when too big or not arrays: they are silently skipped.
 2. Set the "leases caller" to the member (RAII struct `Caller`), so data the member holds does not call back to it. It is cleared at the end.
 3. The member must have an open room of the game, or one closed in the last 10 minutes (writes may still be on their way); else 404 `room_not_found`. The game's plugin access must exist (`find_access_by_id`).
 4. Start a CPU scope for the game (usage).
-5. Write `changes` first (`leases::write_changes`); failures become log lines.
+5. Write `changes` first (`leases::write_changes`); failures become log lines. Tokens of leases that take nothing anymore come back in `gone`, the member drops those copies at once.
 6. `run_all` writes in runs of 64, each run one transaction through `kReads`; if a run does not commit, each call is repeated alone with `run_one` so one bad call cannot take the others. `usable` only accepts calls with a known room (found by `template_of`, cached), a module in `kModules` and an array `arguments`. Failed writes are logged to the room's logs ("didn't reach the data of the game").
 7. `calls` (calls that wait for an answer) run next, in order, giving `answers` at their places; unusable ones keep `{"error":"room_not_found"}`. They run before leases so a call made earlier is in the data a lease lends.
 8. `leases`: `leases::grant` for each player, answers in `leases` (null when not granted).
@@ -502,11 +504,14 @@ Calls `rooms::add_player`; 404 `room_not_found` when false.
 #### `room_close(request)` — route `/api/network/rooms/close`
 Calls `rooms::close_here`; always `{}`.
 
-#### `send_beats()`
-For each home from `collect_beats`, calls `/api/network/rooms/beat`. When the call fails, `return_beat` puts the beat back. On success runs `close_here` for each `close` entry in the answer. Called by `run` and `send_beats_now`.
+#### `send_beat(home, beat)`
+Sends one beat to `/api/network/rooms/beat`. A beat the home didn't take goes back with `return_beat`. On success it closes the rooms the answer names in `close`, but only rooms that run for this home (`homed_by`). A home that rests after calls without an answer (`network::homes::may_ask`) is still told, or it would close the rooms meanwhile; the first beat that arrives ends the rest (`asked`).
+
+#### `beat(stop)`
+The loop of the beat thread. Every second (`kBeatEvery`) it collects the beats and gives each to a pool of 16 threads (`kBeatThreads`). A home whose last beat is still on its way is in `busy` and gets none meanwhile. So a home that is slow or gone holds up no other home, and matching holds up no beat: a home that hears nothing from a room for 30 seconds closes it.
 
 #### `finish(status, answer)`
-Turns a status and body text into either the parsed JSON (2xx; an empty or invalid body gives `{}`) or `Failure{status, parsed or null}`. Same for HTTP and the network transport.
+Turns a status and body text into either the parsed JSON (2xx; an empty body gives `{}`) or `Failure{status, parsed or null}`. Everybody here reads the fields of an answer, so a 2xx answer that is no JSON object is a `Failure` too, with status 502 (`kNotAnAnswer`). Same for HTTP and the network transport.
 
 #### `network::call`
 1. Builds the body text (`json::dump` with `replace` error handler so bad UTF-8 does not throw), the time, and two signatures: the old HMAC with the gossip key (only if `protocol::readable(1)`, i.e. old members are still allowed) and the Ed25519 signature with this node's private key (if it has one). For each way the call goes, `address_to` adds the receiver, a new nonce of 16 bytes and the signature over `addressed_text`: a call that failed half way may have arrived, so HTTP after the transport gets a number of its own.
@@ -524,13 +529,13 @@ Reads members of the region (not this server) with the count of open rooms of ea
 Builds one entry per region from `network_members` (rows with non-empty region) plus gossip health. Counts servers, healthy ones, and ones that are open (healthy and not updating). `probe`: for this server an empty string (the client already has its address); for others the first healthy member's address. If this server's own region is missing it is added (even a nameless one), open unless this server is updating.
 
 #### `network::send_beats_now`
-Calls `send_beats()`.
+Collects the beats and sends each on a thread of its own, then waits for all of them.
 
 #### `network::address`
 Delegates to `network::url_of`.
 
 #### `network::run`
-Loop with a `condition_variable_any` wait of `kRound` (250 ms) that wakes on stop. Each round (inside try/catch; errors go to stderr as "rooms failed: ..."): `matching::run`; every `kBeatRounds` (4) rounds `send_beats`; every `kLostRounds` (20) rounds one `UPDATE` that closes open rooms on other nodes whose `beat_at` is older than `kLostAfter` ("30 seconds"), with the reason "the server of the room stopped answering" and `players = 0`. Because `round % 4 == 0` includes round 0, a beat goes right at start.
+Starts the beat thread. Then a loop with a `condition_variable_any` wait of `kRound` (250 ms) that wakes on stop. Each round (errors go to stderr as "rooms failed: ..."): `matching::run`; every `kLostRounds` (20) rounds one `UPDATE` that closes open rooms on other nodes whose `beat_at` is older than `kLostAfter` (30 seconds), with the reason "the server of the room stopped answering" and `players = 0`. A room that never told anything has 90 seconds (`kNeverTold`), its server may still load a big world. The search for lost rooms starts only after this server listened for 30 seconds: `listening_since` is the start, or the last moment the database was away. Nobody could be heard before that, so the rooms get their time again.
 
 #### `network::fetch_world`
 Loops calling `/api/network/worlds/piece` with the current offset (20 s timeout each) until the file is whole. Rejects: a missing field, `size` bigger than `worlds::kMaxFileSize`, invalid base64, or an empty piece before the end. Returns the file or nothing; the final size must equal the told size.
@@ -561,9 +566,13 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 | `kSignatureLife` | 60 s | age of a signed call that is still good |
 | `kConnectSeconds` | 3 | HTTP connect timeout cap |
 | `kRound` | 250 ms | step of the rooms thread |
-| `kBeatRounds` | 4 | beat every second |
+| `kBeatEvery` | 1 s | time between two beats to a home |
+| `kBeatThreads` | 16 | homes that are told at once |
 | `kLostRounds` | 20 | lost-room check every five seconds |
-| `kLostAfter` | 30 seconds | a node room with no beat this long is lost |
+| `kLostAfter` | 30 seconds | a node room with no beat this long is lost, and this long the server listens before it looks |
+| `kNeverTold` | 90 seconds | the same for a room that never sent a beat |
+| `kMaxCallList` | 400 KB | a list of writes or changes in one call |
+| `kNotAnAnswer` | 502 | status of a good answer that is no JSON object |
 | `kMaxBatch` | 512 | calls per array in one batch |
 | `kWritesInRun` | 64 | writes per run/transaction |
 | `kWorldPiece` | 8 MiB | bytes of a world per call |
@@ -588,10 +597,11 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 - Matching lines live only in memory. A restart of the home empties them.
 - `network::pick` excludes this server on purpose: a room on this server does not go through `pick`.
 - Handlers are `RouteMode::Blocking` because they use `thread_connection()`; a non-blocking route would do database work on the network thread.
+- A beat may close rooms, but only rooms of the home it went to. Keep the `homed_by` check in `send_beat`.
 
 ## How to change it
 
-1. **Add a new member-to-member route.** In `network.cpp`, write a handler `Response my_route(const Request &request)` in the anonymous namespace: call `caller`, parse the body with `json::parse(request.body, nullptr, false)`, check `is_object`, read fields with `text_field`, answer with `error_response(404, "not_found")` for bad callers. Register it in `network::add_routes` with `add("/api/network/<area>/<name>", my_route)`. Call it from the other side with `network::call(member, "/api/network/<area>/<name>", body)`. If only the room's home may call it, use `from_home` or `is_home_of`.
+1. **Add a new member-to-member route.** In `network.cpp`, write a handler `Response my_route(const Request &request)` in the anonymous namespace: call `caller`, parse the body with `core::parse_json(request.body)`, check `is_object`, read fields with `text_field`, answer with `error_response(404, "not_found")` for bad callers. Register it in `network::add_routes` with `add("/api/network/<area>/<name>", my_route)`. Call it from the other side with `network::call(member, "/api/network/<area>/<name>", body)`. If only the room's home may call it, use `from_home` or `is_home_of`.
 2. **Allow one more read call to be copied on a room server.** Add its `module.name` to `kReadCalls`. In the `watch` lambda of `home_batch` add the topic text the `watch::want` must get (today: `realtime <path>`, `data <player>`, `cache <key> <player>`). Make sure the home calls the right `watch::*_changed` when that data changes, and `remote_data.cpp` can hold the copy.
 3. **Let remote rooms use a new module.** Add the module name to `kModules`. Check that `kBridge` and `kReads` find `ansekai.<module>.<name>` (they look the function up by name, so the module must be exposed to the plugin VM).
 4. **Add a new field to the beat.** Producer: `rooms::collect_beats` and `return_beat` in `rooms.cpp`. Consumer: `home_beat` in `network.cpp` (inside `take`, with `bounded`). Keep the field optional so old members still work.

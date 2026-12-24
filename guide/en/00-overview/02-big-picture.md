@@ -88,6 +88,7 @@ When you run `./backend/build/ansekai`, one process starts. It has many threads 
            gossip       (tells other servers "I am alive")
            billing, mail, alerts, metrics, status, telegram ...
            rooms, remote_data, watch   (rooms and their data copies)
+           files, cache (delete what nothing needs anymore, shrink the Kura stores)
            ticker       (every 5 seconds: save counters)
            signal       (waits for SIGTERM, then stops everything nicely)
  each of them uses its own database connection when it needs one

@@ -34,7 +34,7 @@ Words: **Ansekai** is the game backend. **Tsunagi** is the io_uring network engi
 - `rooms.cpp` is the centre. Everyone else is a helper or an edge.
 - `routes.cpp` never runs a room. It validates, reads and writes the database and calls `rooms::open`, `join`, `close`, `describe` and `matching::*`.
 - `matching.cpp` knows only players and lines. It calls `rooms::open` without its lock, on threads of its own.
-- `network.cpp` owns the thread loop `network::run` (matching, beats, lost-room check) and all member-to-member handlers.
+- `network.cpp` owns the thread loop `network::run` (matching, lost-room check), the beat thread beside it and all member-to-member handlers.
 - `remote_data.cpp` is used only by a room server for a remote room. `watch.cpp` is used only by the home.
 - `sync.cpp` has no knowledge of the rest. `rooms.cpp` drives it.
 
@@ -62,10 +62,10 @@ Remote room and its beat:
 
 ```
 room server: step counts beat_* and beat_logs
-every 1 s:   network::run -> send_beats -> collect_beats -> POST /api/network/rooms/beat
+every 1 s:   beat thread -> collect_beats -> each home on a thread of its own: send_beat -> POST /api/network/rooms/beat
 home:        home_beat: UPDATE rooms (beat_at, players), meters usage (clamped), logs, ended rooms
              answer {"close":[...]} -> room server close_here
-every 5 s:   home closes node rooms with no beat for 30 s ("lost")
+every 5 s:   home closes node rooms with no beat for 30 s ("lost"), 90 s for one that never sent a beat; only after it listened 30 s itself
 call fails:  return_beat puts the numbers back
 ```
 
@@ -77,7 +77,7 @@ ansekai.data.get(...) -> Room::call_home -> remote_data::call
    write: answer now, queue it in game.waiting, merge sets
    read or data without lease: trip -> network::call(home, /api/network/rooms/batch)
 home_batch order: changes, writes, calls, leases, renew, reads
-background (20 ms): trip(refresh); every 10 s renew leases; idle ones go home
+background (20 ms): each game on a pool: trip(refresh); every 10 s renew leases; idle ones go home after their last writes
 home -> member: /changed (copies), /data/take, /data/apply
 ```
 
@@ -86,7 +86,7 @@ Watch (home push):
 ```
 data/realtime/cache change -> watch::changed / data_changed (after commit) / cache_changed
    tell(): append to member.waiting where a topic matches
-watch::run every 20 ms: network::call(member, /api/network/rooms/changed)
+watch::run every 20 ms: each member on a thread of its own: network::call(member, /api/network/rooms/changed)
 member read -> home_batch -> watch::want (topic renewed 30 s)
 ```
 
@@ -104,11 +104,11 @@ Sync::view per player -> spawned, despawned, snapshot packets;  Sync::sent clear
 
 | State | Where | Lost on restart? |
 |---|---|---|
-| Running rooms, `Room` objects, inbox, events, sync objects | memory of the room's server (`Host`) | yes, `forget_lost` closes the records |
+| Running rooms, `Room` objects, inbox, events, sync objects | memory of the room's server (`Host`) | yes, `forget_lost` closes the records at the next start |
 | Room record, template, versions, logs, `beat_at`, `ended_heard` | database (home): `rooms`, `room_templates`, `room_template_versions`, logs | no |
 | Tickets (60 s, one use), `drops` | memory | yes |
 | Matching lines (`lines`, `waiting_players`) | memory of the home | yes, players ask again |
-| Copies, held player data, waiting writes (`games` map in `remote_data.cpp`) | memory of the room server | yes, waiting writes are lost (`flush_all` tries once at shutdown) |
+| Copies, held player data, waiting writes (`games` map in `remote_data.cpp`) | memory of the room server | yes, waiting writes are lost (`flush_all` tries for 30 seconds at shutdown) |
 | Watch topics and waiting changes | memory of the home | yes, members find changes at the next read |
 | Compiled Luau code (`plugins::compiled`, one cache with plugins and loops), time on the threads of each game (`Host::held_`) | memory | yes |
 | World file | fetched by hash from the home in 8 MiB pieces; stored by the `worlds` code (unclear: exact place is outside this module) | no |
@@ -119,7 +119,7 @@ Tables are made by migrations in `backend/migrations`: `037_rooms.sql`, `038_roo
 
 Threads:
 
-- Three `std::jthread`s started in `main.cpp`: `network::run` (every 250 ms), `remote_data::run` (every 20 ms), `watch::run` (every 20 ms).
+- Three `std::jthread`s started in `main.cpp`: `network::run` (every 250 ms), `remote_data::run` (every 20 ms), `watch::run` (every 20 ms). Each gives its calls to a pool, so a member that is slow or gone holds up only its own games: beats 16 threads, one call at a time for each home; regular trips 16 threads, 3 for one home; changes for copies 8 threads, one for each member.
 - The `Host`: one timer thread (`timer_`) decides which room is due; a `ThreadPool` of `kThreads` = 8 runs room steps (queue `kQueue` 4096, one lane per game may use a quarter and 4 threads, the games of one home half of the queue); the rooms of a game have `budget_ms` of thread time in a second, one without a turn for a second goes in front and one that ends always gets its turn; a room with rate 128 may get an own thread (`max_own_` = max(2, hardware threads)).
 - `remote_data`: a waiting pool of 8 threads (queue 1024) for reads and data calls that wait.
 - HTTP handlers of members and panel are `RouteMode::Blocking` (a worker thread, because they use `thread_connection()`).
@@ -139,14 +139,16 @@ Locks (outer to inner):
 
 ## 5. How it fails and recovers
 
-- **Server restart**: memory is gone. `forget_lost` closes the records of rooms that were open. Players reconnect and ask again.
+- **Server restart**: memory is gone. `forget_lost` closes the records of rooms that were open, before the first port opens again. From the moment the server stops no room starts (`region_updating`). Players reconnect and ask again.
 - **Room code crashes**: a strike; after `kMaxStrikes` = 5 in a row the room ends.
 - **A step waits too long for the database, or finds it or the home of the game away**: the step is lost and logged, no strike (`TickResult::waited_for_data`). `leave` and `stop` come once and have 5 s.
 - **Slow room**: ticks are dropped, no catch-up. Event running stops after `kEventsTime` = 20 ms per step. Fairness between games: one lane per game in the pool.
 - **Close is two steps**: `close` only sets `closing`; the next `work` ends the room.
 - **Remote server dies**: no beat for 30 s, the home closes the room ("the server of the room stopped answering").
+- **Home dies and comes back**: the rooms go on, their writes and changes wait in `remote_data`. The home looks for lost rooms only after it listened for 30 seconds, also after its database was away, so the rooms stay open and what they did arrives.
 - **Beat call fails**: `return_beat` puts usage and ended rooms back; the next beat sends them. Not called, they are lost.
-- **Home down**: remote data `waiting` writes grow to `kMaxWaiting` = 10000, then new writes error. A refused trip drops its writes, an unanswered trip keeps them. `flush_all` at shutdown: up to 5 trips.
+- **Home down**: remote data `waiting` writes grow to `kMaxWaiting` = 10000, then new writes error. After calls without an answer the home rests for a moment and nobody waits for it meanwhile. A trip that isn't answered or gets 503 keeps its writes; one that is refused keeps them too, pauses a second, and gives them up after a minute with a log line and an alert. `flush_all` at shutdown goes on for 30 seconds.
+- **The home needed the data of a player itself**: the answer of the next trip names the lease in `gone`, the copy here is dropped at once.
 - **Failed push** (`watch`): ignored; the next read of the copy finds the change.
 - **Matching**: `region_unavailable`, `region_updating`, `too_many_rooms` put players back in the line; another error drops them. After 2 minutes (`kGiveUp`) a player leaves the line.
 - **Batch**: a run of 64 writes that does not commit is repeated one by one, so one bad call does not take the others.
@@ -155,6 +157,7 @@ Locks (outer to inner):
 
 - **Members trust each other only through signatures.** `network::caller` checks: a member name, a gossip key, a time within 60 s, the name is not ours, then the Ed25519 signature if the member has a registered key (no fallback to the shared HMAC), else known member + readable old protocol + HMAC compared in constant time. A wrong caller gets 404 `not_found`.
 - **A home trusts a room server only so far.** Beat numbers are clamped by time since the last beat times a limit, ten seconds for late beats are there once for the life of a room, a room counts once in a beat, logs are capped at 1000 lines of 2000 characters, cheat text must be a JSON object. `home_beat` updates only rooms that are open and on that member. `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`.
+- **A room server trusts a home only for its own rooms.** Joining, adding, closing and the `close` list of a beat go through `homed_by`. An answer that is no JSON object counts as a refusal.
 - **Panel routes** answer 404 `game_not_found` for games the user does not own, never 403. Emails in cheat reports are shown only to a person (no `Authorization` header, on a node a ticket of a person).
 - **Client routes** need a valid game key and a signed-in player (`session_player`). Rooms with TLS requirements answer 403 `tls_required`.
 - **Player input is not trusted**: JSON is read with `text_field` or type checks; moves are checked by `Sync::check` (time, speed, teleport, wall, inside, float); numbers have caps (`kMaxData` 1024, `kMaxCoordinate` 100000...). The shape and the speed of a synced object come from the template (`sync_objects`), never from a client. Once it names a prefab players can't make another; of a template that names none only the speed is checked. A kicked player may join again after 3 seconds.
@@ -173,11 +176,11 @@ Locks (outer to inner):
 | Messages waiting in a room | 1024 and 8 MiB, a player has its share of them; inbox 512 notes of a player and 65536 in all; 256 events per tick; 20 ms of events per step |
 | Log lines | 20 per room per second, 1000 waiting of a game and 10000 of all |
 | Synced objects | 8 per player, 256 per room, 16 made at once and then 2 a second, 64 prefabs of a template, 8 moves per object per step, snapshot 1000 bytes |
-| Remote data copies | 4096 per game, 10000 waiting writes, 512 per trip, 256,000,000 bytes held |
+| Remote data copies | 4096 per game, 10000 waiting writes, 512 calls and 400 KB per trip, 256,000,000 bytes held |
 | Matching | wait up to 120 s in a line; 5000 players in a line and 10000 in a game; the template sets `match_size` and `match_wait` (0 to 600 s) |
 | Watch | 4096 waiting changes per member per game, push every 20 ms |
 | World piece | 8 MiB per call, 20 s per piece |
-| Beat | every second; lost after 30 s |
+| Beat | every second; lost after 30 s, after 90 s when none ever came |
 
 Hot spots: the room lock during a step and `Host` list scans (unclear: not measured in the code).
 
@@ -189,7 +192,8 @@ Hot spots: the room lock during a step and `Host` list scans (unclear: not measu
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (remote rooms), `test_holds` (held data), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: `test_silent_player` among others.
-- Also touched by `load.py`, `fuzz.py`, `soak.py`, `latency.py`, `kumi.py`, `realtime.py`, `native.py`, `billing.py` (unclear: what each checks about rooms).
+- `latency.py`: games whose rooms run on other servers. `test_home_away`: the home stays away for longer than a lease lives, its room plays on, stays open and everything it counted arrives. `test_node_comes_back`: a node that is back at once goes on counting its changes, and one player is one player in whatever letters its id is written.
+- Also touched by `load.py`, `fuzz.py`, `soak.py`, `kumi.py`, `realtime.py`, `native.py`, `billing.py` (unclear: what each checks about rooms).
 - No unit tests for `matching`, `watch`, `remote_data` or `Sync` alone.
 
 ## 9. How to add / change

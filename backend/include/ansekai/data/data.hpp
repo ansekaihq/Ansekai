@@ -59,6 +59,10 @@ namespace ansekai::data
     // Is the text a good access name
     bool known_access(std::string_view name);
 
+    // Stand in line for the data of a player inside a transaction. The numbers of the game come first, every write moves them, and the player after them:
+    // whoever takes the two the other way around waits for one that waits for it, like code that gives coins to a player who saves at that moment
+    void line_up(db::Database &database, const std::string &game_id, const std::string &player_id);
+
     // Read the rules from the settings of the module, unknown values fall back to private
     Rules parse_rules(const std::string &settings);
 

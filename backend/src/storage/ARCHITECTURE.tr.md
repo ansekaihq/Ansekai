@@ -116,7 +116,7 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 - `read_bytes`, `put_object`, `get_object` ve süpürme thread'in kendi loop'unu (`thread_loop()`) kullanır ve `wait_for` ile bekler. Ağ loop'unda çalışmamalıdır. `object_size` Kura `head`'i doğrudan çağırır.
 - `reserved_mutex` rezervasyon sayaçlarını korur. `has_room` dosya sistemine sorarken tutulur, bu yüzden kısa tut.
 - `Reservation`, `Upload` içinde `shared_ptr` ile tutulur; yıkıcı alanı mutex altında geri verir.
-- Veritabanı kilitleri: `commit_file` önce `SELECT ... FROM players ... FOR UPDATE` yapar; böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: önce oyuncu satırı, sonra dosyalar. `make_folder` saymadan önce oyunun adı altında sıraya girer (`db::line_up`).
+- Veritabanı kilitleri: `commit_file` önce `data::line_up` çağırır (oyunun sayıları, sonra oyuncu satırı); böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: oyunun sayıları, oyuncu satırı, sonra dosyalar. `make_folder` saymadan önce oyunun adı altında sıraya girer (`db::line_up`).
 - `take_out` bir trash satırının kilidini baytları gidene kadar tutar. Aynı baytları yeniden getiren bir yükleme (bir dünya) önce kendi trash satırını yazar; bu yüzden o kilidi bekler ve baytları ondan sonra saklar.
 - `Transaction`, `commit()` çağrılmadan kapsamdan çıkarsa geri alır. `commit_file`'ın erken dönüşleri buna güvenir.
 

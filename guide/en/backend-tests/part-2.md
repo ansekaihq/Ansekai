@@ -88,6 +88,9 @@ Fake Google. `do_GET`: paths starting `/heartbeat` are recorded in `heartbeats`;
 #### `class NoRedirect`
 `redirect_request` returns `None`, so redirects are seen as answers, not followed.
 
+#### `raw_call(method, path, body, headers)`
+A request with a body as it is, for bytes and for what no JSON writer makes, like a text with thousands of open brackets. Goes to `PORT` with the headers of the panel and returns status, headers and the raw body.
+
 #### `call(method, path, body, cookie, content_type, extra, base)`
 The main HTTP helper. Returns `(status, headers, text)`. JSON-encodes `body` (empty bytes for POST with no body). Adds `Content-Type`, the `Cookie` if given, then `PANEL` headers, then `extra` (so `extra` can override `PANEL`). Uses the HTTPS opener when `base == SECURE_BASE`. Timeout 5 s. An `HTTPError` is returned as a normal answer. A timeout, `RemoteDisconnected`, reset or `URLError` calls `dump_stacks` and re-raises. Used by nearly every test.
 
@@ -378,6 +381,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 | Name | Value | Meaning |
 |---|---|---|
 | `E2E_SLOT` | 0 | `SLOT` of the harness: every port below moves up by 100 per slot, databases, keyspace and key file get its number |
+| `E2E_NODE_BINARY` | | Another build for the nodes that `start_node` starts, to run servers of two versions side by side |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, fake Google, HTTPS, TCP, UDP, gossip, fake SMTP, peer |
 | `PADDLE_PORT` | 4108 | fake Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | fault proxies for PostgreSQL and ScyllaDB |

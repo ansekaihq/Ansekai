@@ -66,7 +66,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | Module | What it does | Guide | Architecture |
 | --- | --- | --- | --- |
 | `main.cpp` | Starts everything, owns the threads and the stop order | [backend-root](../backend-root/README.md) | [file](../../../backend/ARCHITECTURE.md) |
-| `core` | The base layer: config from environment, a thread pool, a watchdog, disk helpers | [backend-core](../backend-core/README.md) | [file](../../../backend/src/core/ARCHITECTURE.md) |
+| `core` | The base layer: config from environment, a thread pool, a watchdog, disk helpers, the reader of JSON, the check of ids | [backend-core](../backend-core/README.md) | [file](../../../backend/src/core/ARCHITECTURE.md) |
 | `http` | The HTTP/1.1 and WebSocket server on top of Tsunagi, the router and the gate | [backend-http](../backend-http/README.md) | [file](../../../backend/src/http/ARCHITECTURE.md) |
 | `tls` | TLS (the encryption of HTTPS) for the server | [backend-tls](../backend-tls/README.md) | [file](../../../backend/src/tls/ARCHITECTURE.md) |
 | `webtransport` | The QUIC and HTTP/3 server, for browsers and for calls between servers | [backend-webtransport](../backend-webtransport/README.md) | [file](../../../backend/src/webtransport/ARCHITECTURE.md) |

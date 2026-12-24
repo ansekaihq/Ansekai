@@ -29,8 +29,8 @@ python3 tests/e2e build/ansekai [names]
 
 Order in the default run (from `PLAN`):
 
-1. `test_plugins`, `test_deploy_keys`, then oauth tests, then `test_cli`, `test_loops`, `test_physics`, `test_hostile_arguments`.
-2. later `test_storage`, `test_file_tunnels`, `test_cache`, after `test_exclusive_connections`.
+1. `test_plugins`, `test_deploy_keys`, then oauth tests, then `test_cli`, `test_loops`, `test_physics`, `test_hostile_arguments`, `test_lost_transaction`.
+2. later `test_storage`, `test_file_tunnels`, `test_file_check`, `test_cache`, after `test_exclusive_connections`.
 3. later `test_plugin_settings`, after the content tests.
 4. `test_soak` and `test_http_stress` have `named=True`: they run only when you name them, for example `python3 tests/e2e build/ansekai soak`. `pick(names)` in `__main__.py` returns non-named steps when no name is given.
 
@@ -119,6 +119,9 @@ Check groups:
 #### `check_waits(owner)`
 Called at the end of `test_hostile_arguments`. A run that waits for a row someone else holds must end soon, say why, and leave the database usable. A plugin with `waits.add` (increments a player's `coins` inside a `pcall`) and `waits.nobody` (reads the data of "nobody"). The text that is no id is "no such player" and the run is fine. Then `psql` holds the row of the player for four seconds: the call answers 500 in under 2.5 seconds although the code caught the error. When the row is free the next call is 200, and the log of the game has a line with "took too long".
 
+#### `test_lost_transaction()`
+Proves that a run whose connection to the database breaks in the middle leaves nothing behind. A plugin has `quick` (one increment) and `slow` (a write, 40 increments each in a `pcall`, another write). Four times `psql` holds the row of the player, four runs of `slow` wait for it, and `pg_terminate_backend` ends their connections. Afterwards `turns` is 40 for every run that answered 200 and nothing for the others, the marks before and after are there only when a run was kept, and twelve runs of `quick` on the same threads work.
+
 #### `test_plugin_settings()`
 Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`. Inner helpers: `install(name, rpc)` (a public plugin with one RPC returning its own name), `rpc(name)` (returns status, headers, JSON), `module(name, cookie, **settings)` (POST `/api/game/module`, returns status), `own(plugin, value, cookie)` (POST `/api/game/plugins/settings` with `own`), `detail(plugin)`.
 
@@ -164,6 +167,10 @@ Check groups:
 
 #### `test_file_tunnels()`
 Proves that file bytes can travel on a WebSocket of their own (`/api/socket/file`) and on a WebTransport stream, with the same checks as HTTP. Inner class `FileSocket(Socket)` opens a WebSocket (optionally TLS with verification off) and has `move(head, body)`: sends a JSON head as text frame, the body in 16384 byte binary frames, reads the JSON answer, then reads `length` bytes of binary frames. `over_socket(head, body, wrap)` opens one and checks status 101. `files_road(mode, road)` sets the storage module mode and `fileRoad` and returns the `X-Ansekai-Files` response header plus what a socket call reports; `FileSocketCall(key, player)` calls `storage.list` on a `Socket` and returns its `files` field. Inside `play()` (async) a `Client(QuicConnectionProtocol)` class from aioquic with `quic_event_received` and async `move(head, body)` does the same on a WebTransport stream (head framed with a QUIC varint via `wire_quic_varint_bytes` and read back with `wire_quic_varint`).
+Sizes: 2^64-1, 2^63, 2^63-1, 2^48+1 and 2^48 give 413 over the socket and 413 or 431 over HTTP, on a WebTransport stream too; 2^64 and -1 are no size (400); a small file still goes in after them. One WebTransport session gives up 80 streams before a byte of them and 70 uploads in the middle, and then downloads 150 files one after the other, more than the 64 streams it may have at once.
+
+#### `test_file_check()`
+Proves the comparison of the store with the database. Two files are uploaded. For one a row in `storage_trash` names its bytes although the file is there, like after an answer that got lost. The row of the other one is taken away with the triggers off (`session_replication_role = replica`), like a backup that was put back. Within a minute the bytes of the second are gone (its row is put back for a moment to look), the trash is empty, and the first file still reads.
 
 Checks: upload of 3 MB + 5 bytes over a WebSocket returns 201 with size and folder; a client that sends all bytes at once before the head is checked still works (4 MB); a 64 MB flood with `maxFileSize` raised to 200 MB works (reading pauses and TCP slows the client; nothing is dropped), then the setting returns; download over TLS (`TLS_PORT`) returns the same bytes; `offset`/`length` gives 206 and `Content-Range: bytes 10-14/...`; no token is 401 `not_signed_in`; declared size 9 MB is 413 `file_too_large` before bytes; an unknown file is 404 `file_not_found`; method `delete` is `unknown_method`; a head with CRLF in `contentType` is 400 (no header injection); sending more bytes than the head said closes the socket. Road table: for `(mode, road, expected)` in `(http, auto, http)`, `(websocket, auto, websocket)`, `(webtransport, auto, webtransport)`, `(websocket, http, http)`, `(http, webtransport, webtransport)` both the HTTP header and the socket report must equal `expected`; `fileRoad: "udp"` is 400; storage refuses modes `tcp` and `udp` (400) while `data` still accepts them (200). If `node` and `SDKs/web/dist/index.js` exist, `sdk_files.mjs` runs twice (storage on websocket; storage on http with road websocket) and must print `ok`; otherwise it prints a skip message. The docs pages `web-sdk` and `native-sdk` must contain "a WebSocket of its own" and "a stream of its own". If `aioquic` is missing the function prints "skipped files over WebTransport: no aioquic" and returns; otherwise it opens a session at `/api/webtransport?key=...&module=storage` and checks upload (201), download (200, same bytes), a part (206), a too big file (413, bytes thrown away) and that the session continues after a refusal.
 

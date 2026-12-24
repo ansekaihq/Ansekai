@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers eight of them: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers ten of them: `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
@@ -14,7 +14,8 @@ Words used here. **Tsunagi** is the io_uring network engine under the server. **
 
 ```
 ctest
-  |-- http_test         -> HTTP parser, Router, response head
+  |-- cache_test        -> what goes when the cache gets smaller
+  |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- members_test      -> waits between members that end in time, certificates, headers
@@ -25,9 +26,25 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
+
+### `Ansekai/backend/tests/cache_test.cpp` — what goes when the cache gets smaller
+
+Tests `ansekai/cache/cache.hpp` with a real store in a folder of `/tmp` and a memory of 1 MB. A thread runs `cache::run`, it deletes the objects of many keys. No database: `Owner` is filled by hand.
+
+#### `owner(account, memory)`, `put(...)`, `there(...)`
+Private helpers: an account with much room on disk and the part of memory its plan would give it, a write of so many bytes, and whether a key is there.
+
+#### `shrinks_one_game()`
+Two games of one account with 1200 keys on disk each. `shrink_game` halves the first one: about 600 keys are left, a key that was read just before stays although it was written first, and the other game has all of its keys. Then `make_room` frees what is asked from the oldest keys of the account and hardly more, and says false when there isn't that much.
+
+#### `drops_games_and_players()`
+1200 keys of a game, of nobody and of two players, half in memory and half on disk. `drop_player` takes the keys of one player and leaves a key with the same name in another game; a player without keys changes nothing. `drop_game` takes the rest.
+
+#### `keeps_the_part_of_an_account()`
+20,000 keys of two accounts without a part go into a memory that holds a fraction of them. The first key of a third account with a part of its own is still there at the end, the two lost their oldest keys and about as many each.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
 
@@ -59,6 +76,15 @@ Proves `Connection: Close` (capital C, any case) makes `keep_alive()` false.
 
 #### `router_finds_handlers_and_errors()`
 Builds a `Router` with `/ok` (returns body `fine`) and `/bad` (throws `std::runtime_error`). Proves: a matching method and path calls the handler; the wrong method on a known path gives 405; an unknown path gives 404; a handler that throws gives 500 (the exception does not escape).
+
+#### `refuses_a_huge_body()`
+Proves `parse_head` gives `TooLarge` and a size of 0 for a `Content-Length` above `kMaxBodySize`, up to 2^64 and beyond it, and takes one of exactly 2^48.
+
+#### `reads_json_of_a_depth()`
+Proves `core::parse_json` takes 64 lists inside each other and discards 65, also around an object, and 300,000 without a crash. Brackets inside a text don't count, whatever backslashes stand before the quote, and 500 lists beside each other aren't deep. `core::stored_json` gives null for a number no double holds.
+
+#### `answers_a_head_without_a_body()`
+Proves the router gives an answer without a body and `Content-Length: 0` for a `HEAD`, on a path that is there (405) and on one that isn't (404).
 
 #### `writes_the_head()`
 Proves `response_head(response, true)` for a default response with body `abc` starts with `HTTP/1.1 200 OK`, has `Content-Length: 3`, has `Connection: keep-alive`, and ends with a blank line (`\r\n\r\n`).

@@ -26,8 +26,9 @@ namespace ansekai::rooms::remote_data
     Answer call(const std::string &home, const std::string &game_id, const std::string &room_id, const std::string &module, const std::string &name,
                 const nlohmann::json &arguments, bool later = false);
 
-    // The home takes back the data of a player, or only the changes the rooms here made to it: they go to the home before this returns
-    nlohmann::json take(const std::string &home, const std::string &game_id, const std::string &player, const std::string &token, bool release);
+    // The home takes back the data of a player, or only the changes the rooms here made to it: they go to the home before this returns,
+    // or in "changes" of the answer for a home that writes them itself
+    nlohmann::json take(const std::string &home, const std::string &game_id, const std::string &player, const std::string &token, bool release, bool with_answer);
 
     // A write the home was asked for, on data held here: done here like a call of a room, with the value and version of the key after it
     nlohmann::json apply(const std::string &home, const std::string &game_id, const std::string &player, const std::string &token, const std::string &name,

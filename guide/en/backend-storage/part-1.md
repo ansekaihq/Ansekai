@@ -204,7 +204,7 @@ Picks an id when empty (`gen_random_uuid()`), builds `object = game_id/id/<rando
 
 #### `commit_file(database, file, size, etag, settings, result)`
 Makes the upload visible in one transaction.
-1. If there is an owner and this is not a replace: lock the player row (`FOR UPDATE`) so two uploads cannot both take the last place, count the player's files, return `TooManyFiles` at the limit.
+1. If there is an owner and this is not a replace: stand in line for the player (`data::line_up`) so two uploads cannot both take the last place, count the player's files, return `TooManyFiles` at the limit.
 2. A replace does `UPDATE storage_files` (name only changes when non-empty, new content type, size, etag, object) restricted to the id and game, and to the owner when there is one. A new file does `INSERT`. No row returned gives `NotFound`.
 3. Asks the account's used space (`storage_bytes + file_bytes`); the database trigger already counted this row. If `usage::saves_fit` says no, returns `StorageFull`.
 4. For a new file: counts the files of the game, an empty one is a file too. More than `kMinFilesInGame` or `storage_bytes of the plan / kBytesForFile`, whichever is more, gives `TooManyFiles`. The trigger holds the row of the account by now, so uploads at once count each other.
@@ -429,7 +429,7 @@ Access levels: `private` (owner and the panel), `players` (any signed-in player 
 - **A new shape of object names needs `kNamed`.** A name it doesn't know counts as named, the sweep would drop the trash row and keep the bytes for good.
 - **Never call `store()` before `open`.** It dereferences a null pointer. `store()` doesn't check.
 - **Reservation lifetime.** The room is returned in the destructor of `Reservation`, held by the `Upload`. If you copy the bytes count elsewhere, do not double release.
-- **Locks.** `reserved_mutex` is held during `has_room` (a filesystem call); keep it short. `commit_file` locks the player row (`FOR UPDATE`); keep the order players row, then files, to avoid deadlocks. The transaction is not committed on early returns, it relies on rollback in the destructor.
+- **Locks.** `reserved_mutex` is held during `has_room` (a filesystem call); keep it short. `commit_file` stands in line for the player (`data::line_up`: the numbers of the game, then the player row); keep that order, then files, to avoid deadlocks. The transaction is not committed on early returns, it relies on rollback in the destructor.
 - **Threads.** The `Upload::commit` and all database work run on the thread pool with `db::thread_connection()`; Kura calls run on the loop. `read_bytes`, `put_object`, `get_object` and the sweep use `thread_loop()` and block on `wait_for`, so they must not run on the network loop.
 - **Links carry the etag and access.** Replacing bytes or changing access invalidates old links on purpose.
 - **A signed link still passes the gate.** It does not skip stopped games, limits or address rules.

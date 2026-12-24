@@ -2,7 +2,7 @@
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan sekizini anlatır: `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan onunu anlatır: `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
@@ -14,7 +14,8 @@ Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ mot
 
 ```
 ctest
-  |-- http_test         -> HTTP parser, Router, response head
+  |-- cache_test        -> what goes when the cache gets smaller
+  |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
   |-- members_test      -> waits between members that end in time, certificates, headers
@@ -25,9 +26,25 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
+
+### `Ansekai/backend/tests/cache_test.cpp` — önbellek küçülünce ne gider
+
+`ansekai/cache/cache.hpp`'yi `/tmp` içindeki bir klasörde gerçek bir depo ve 1 MB bellekle test eder. Bir thread `cache::run` çalıştırır, çok sayıda key'in nesnelerini o siler. Veritabanı yoktur: `Owner` elle doldurulur.
+
+#### `owner(account, memory)`, `put(...)`, `there(...)`
+Özel yardımcılar: diskte çok yeri ve planının vereceği bellek payı olan bir hesap, şu kadar baytlık bir yazma, ve bir key'in orada olup olmadığı.
+
+#### `shrinks_one_game()`
+Bir hesabın, her biri diskte 1200 key'li iki oyunu. `shrink_game` ilkini yarıya indirir: yaklaşık 600 key kalır, ilk yazılmış olsa da az önce okunan bir key durur ve öteki oyunun bütün key'leri yerindedir. Sonra `make_room` istenen kadarını hesabın en eski key'lerinden boşaltır, pek fazlasını değil, ve o kadar yoksa false der.
+
+#### `drops_games_and_players()`
+Bir oyunun, hiç kimsenin ve iki oyuncunun 1200 key'i, yarısı bellekte yarısı diskte. `drop_player` bir oyuncunun key'lerini alır ve başka bir oyundaki aynı adlı key'i bırakır; key'i olmayan bir oyuncu hiçbir şeyi değiştirmez. `drop_game` kalanını alır.
+
+#### `keeps_the_part_of_an_account()`
+Payı olmayan iki hesabın 20.000 key'i, ancak bir bölümünü tutan bir belleğe girer. Kendi payı olan üçüncü bir hesabın ilk key'i sonunda hâlâ oradadır; ikisi de en eski key'lerini ve yaklaşık aynı sayıda kaybetmiştir.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
 
@@ -59,6 +76,15 @@ Boyut sınırlarını kanıtlar. `ansekai::http::kMaxRequestSize` (16 KiB) değe
 
 #### `router_finds_handlers_and_errors()`
 `/ok` (gövde olarak `fine` döndürür) ve `/bad` (`std::runtime_error` fırlatır) ile bir `Router` kurar. Şunları kanıtlar: eşleşen metot ve yol handler'ı (işleyici) çağırır; bilinen bir yolda yanlış metot 405 verir; bilinmeyen yol 404 verir; istisna fırlatan handler 500 verir (istisna dışarı sızmaz).
+
+#### `refuses_a_huge_body()`
+`parse_head`'in, `kMaxBodySize` üstündeki bir `Content-Length` için, 2^64'e kadar ve ötesinde, `TooLarge` ve 0 boyut verdiğini, tam 2^48'i ise aldığını kanıtlar.
+
+#### `reads_json_of_a_depth()`
+`core::parse_json`'un iç içe 64 listeyi aldığını, 65'i bir nesnenin içinde de attığını ve 300.000'i çökmeden attığını kanıtlar. Bir metnin içindeki parantezler, tırnaktan önce hangi ters bölüler olursa olsun sayılmaz ve yan yana 500 liste derin değildir. `core::stored_json`, hiçbir double'ın tutamadığı bir sayı için null verir.
+
+#### `answers_a_head_without_a_body()`
+Router'ın bir `HEAD` için, var olan (405) ve olmayan (404) bir yolda, gövdesiz ve `Content-Length: 0` olan bir cevap verdiğini kanıtlar.
 
 #### `writes_the_head()`
 Gövdesi `abc` olan varsayılan bir yanıt için `response_head(response, true)` çıktısının `HTTP/1.1 200 OK` ile başladığını, `Content-Length: 3` ve `Connection: keep-alive` içerdiğini ve boş satırla (`\r\n\r\n`) bittiğini kanıtlar.

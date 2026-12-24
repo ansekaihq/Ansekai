@@ -76,10 +76,16 @@
 - Cache: a smaller limit for a game, clearing it and making room for the saves of an account no longer hold up the cache of everyone. Out of the keys on disk of a game the ones nobody used for the longest go first.
 - Cache: a deleted player takes its keys along, also those without an end.
 - Player Data: a sum that no number can hold is refused with `not_a_number` and the number from before stays. A value like that from before comes back as null and no longer closes the data of its player.
+- Player Data: the data of a player is lent once to the server of its room, in whatever letters the code writes the id, and what is no id is no player there too.
+- Player Data: code that writes several players in one run, like a gift from one to another, goes through at once also when one of them plays on another server or saves at the same moment. It waited three seconds and failed.
 - API: an id is written in small letters, one with capitals is refused.
 - API: JSON goes 64 lists and objects deep at most, a deeper body gets `invalid_request`. The `id` of a call to `/mcp` is a text, a number or null.
 - HTTP: the answer to a `HEAD` has no body.
 - Database: when the connection breaks in the middle of a run or a request nothing of it is kept, whatever the code catches, and the next one starts on a new connection.
+- Rooms: when the home of a game is away for a while, like for a restart, its rooms on other servers go on. What they wrote waits there and arrives when the home is back, and the home gives them 30 seconds to be heard before it closes one. Writes a home refuses wait for a minute too, then they are given up and the admins hear of it.
+- Rooms: a server that is slow or gone holds up only its own games. The word of the rooms to other servers, their writes and the changes for their copies go on beside it.
+- Rooms: a server that starts again counts its changes on, the first ones are no longer taken for old ones. When code of the home writes the data of a player who plays elsewhere, neither writes over the other; a change that comes too late is named in the log of the room and is an alert.
+- Rooms: a server closes only rooms of its own games on another one. No room starts while a server stops, a player who waits for a match stays in line, and the last changes have 30 seconds to leave.
 - WebTransport: a session may open 64 streams at once and no longer 64 in its whole life, a game that loads its files one by one gets all of them. A connection that closed frees what it held at once, and a handshake ends after 15 seconds.
 - Start: a server reads what its last run left before its first port opens. An error at the end of the start ends the process, systemd starts it again at once.
 

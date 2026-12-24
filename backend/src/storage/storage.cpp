@@ -4,6 +4,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/core/disk.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/data/data.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -564,7 +565,7 @@ Commit ansekai::storage::commit_file(Database &database, const NewFile &file, in
     // Locking the player puts its uploads in one line, two of them can't both take the last place
     if (owner && !file.replace)
     {
-        database.query("SELECT 1 FROM players WHERE id = $1 FOR UPDATE", {file.owner_id});
+        ansekai::data::line_up(database, file.game_id, file.owner_id);
 
         auto count = database.query("SELECT count(*) FROM storage_files WHERE game_id = $1 AND owner_id = $2", {file.game_id, file.owner_id});
 

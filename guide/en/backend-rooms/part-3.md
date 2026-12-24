@@ -20,7 +20,7 @@ What this file does:
 4. It speaks to the players over WebSocket, WebTransport and TCP/UDP "link" sessions, in JSON text or in the compact binary format.
 5. It lets a home start rooms on other servers and collects "beats" (usage, logs, ended rooms) back from them.
 
-Everything lives in memory. The `rooms` table in the home database is only the record. When the server stops, `forget_lost` closes the records of rooms that were open.
+Everything lives in memory. The `rooms` table in the home database is only the record. `forget_lost` closes the records of rooms that were open when the server stopped, at its next start and before the first port opens.
 
 ## How it works from start to finish
 
@@ -74,7 +74,7 @@ home:   open() ... network::call(.../rooms/start)        <-- spec JSON with the 
 remote: start_remote() compiles the source (cached by hash), fetches the world by hash,
         makes Room with remote_room = true, home = <home name>
 remote: every step counts usage in beat_* counters, logs go to beat_logs
-        each minute-ish: collect_beats() -> network.cpp sends them to the home
+        every second: collect_beats() -> network.cpp sends them to the homes
         if the call fails: return_beat() puts the numbers back
         when the room ends: its last data goes in ends[home] and rides the next beat
 ```
@@ -226,7 +226,8 @@ Map from home name to a list of JSON "end records" of remote rooms that finished
 The scheduler. One global instance through `host()`. Members: `pool_` (a `core::ThreadPool` of `kThreads` threads, queue size `kQueue`, per-lane limit `kQueue/4`, per-group limit `kQueue/2`, `kThreadsOfGame` threads for one lane), `held_` (a `core::Allowance`: the time the rooms of a game hold the threads), `slow_told_` (when the log last said that the rooms of a game take more, under `log_mutex_`), `timer_` (a `jthread` running `schedule`), `queue_` (a multimap from due time to room), `rooms_` (id to room) under `rooms_mutex_`, a shared mutex, because the network threads look rooms up all the time and must not wait behind the scheduler; `tickets_`, `ticket_of_` (room and player to its ticket) and `given_` (tickets by the end of their time) under `tickets_mutex_`; the log lists with what each game has in them (`logs_of_`, `cheats_of_`) and their mutex, `own_` (rooms with their own thread), `max_own_` (= max(2, hardware threads)).
 
 - `Host()` builds the pool and starts the timer thread.
-- `start(room)`: registers the room in `rooms_`, then under `mutex_`: erases finished `Own` entries (this joins their threads); if `room->rate >= kOwnThreadRate` and there are fewer than `max_own_` own threads, starts an own thread running `run_own`; otherwise puts the room in the queue due now and wakes the timer. Called by `open` and `start_remote`.
+- `start(room)`: false once the server stops (`stopping_`), a room that opened after the others were told would end without its `stop`. Otherwise registers the room in `rooms_`, then under `mutex_`: erases finished `Own` entries (this joins their threads); if `room->rate >= kOwnThreadRate` and there are fewer than `max_own_` own threads, starts an own thread running `run_own`; otherwise puts the room in the queue due now and wakes the timer. Called by `open` and `start_remote`.
+- `stop()`: from here on `start` refuses every room; returns the ones there are. Called by `stop_all`.
 - `find(id)`: the room or null. Used everywhere.
 - `of_game(game_id)`: rooms of one game (no caller found in this file; unclear if used elsewhere, it is a private-namespace class so probably unused).
 - `remote(home*)`: counts unfinished remote rooms, of one home or (null) of all. Used by `start_remote` for the limits.
@@ -266,7 +267,7 @@ One Luau step is one database transaction. The `Tick.before_data` callback takes
 - Not crashed: `strikes = 0`. A step that was lost because the database or the home of the game was slow or away, or another run held the data (`waited_for_data`): logged, no strike, the room goes on. Crashed: `OutOfMemory` closes the room at once; others close it after `kMaxStrikes` in a row. The close sets `closing` and reason "error: <text>"; the real end is in the next `work`.
 
 ##### `Host::finish(room, reason, result)`
-Ends a room. Sends `room.closed` (reason and result) to every player in the right format, schedules the session drops, does the last memory count, destroys the machine (`machine.reset()`), sets `finished`, erases it from `rooms_`, logs "closed: <reason>". For a remote room: builds an "end" JSON with id, reason, result, the leftover logs and cheats and the usage counters, and appends it to `ends[home]` (the home hears it with the next beat) and returns. For a local room: `UPDATE rooms SET open = false, closed_at = now(), close_reason, result, players = 0`; a failure is only printed to stderr. Note: `closed` JSON uses `json::parse(result, nullptr, false)`, so an invalid result text becomes "discarded"/null (unclear: how a discarded value dumps; `room_close` input should be valid JSON).
+Ends a room. Sends `room.closed` (reason and result) to every player in the right format, schedules the session drops, does the last memory count, destroys the machine (`machine.reset()`), sets `finished`, erases it from `rooms_`, logs "closed: <reason>". For a remote room: builds an "end" JSON with id, reason, result, the leftover logs and cheats and the usage counters, and appends it to `ends[home]` (the home hears it with the next beat) and returns. For a local room: `UPDATE rooms SET open = false, closed_at = now(), close_reason, result, players = 0`; a failure is only printed to stderr. The result text is JSON the server made itself; it is read with `core::parse_json`.
 
 ##### `Host::work_in_turn(room, game)`
 The job of the pool. Asks `held_` whether the rooms of the game still have time on the shared threads: `budget_ms` of thread time in a second, work and waits for the database together. Without time left this turn is skipped and the tick comes late; the log of the game says so (`tells_slow`). A room that had no turn for `kQuietTurn` (`last_turn`) has twice the line, so it goes before the busy ones, and one that starts or ends (`ends_now`) always gets its turn. Else it runs `work` and tells `held_` how long the thread was held.
@@ -289,9 +290,6 @@ The job of one step of a room. Wrapped in a CPU meter scope `usage::cpu::Scope(g
 
 ##### `compiled(database, template_id, version)`
 Returns the compiled Luau bytecode of one version of a template (null on failure) through `plugins::compiled` under the key `room <template> <version>`; `room_template_versions.source` is only read when the cache of the server doesn't have it. The key includes the version, so republishing never serves old code. Null means: no such version or it does not compile.
-
-##### `is_uuid(text)`
-True for the 36-character UUID shape (hex digits and dashes at positions 8, 13, 18, 23). Used for the ids in `open` and `start_remote`.
 
 ##### `socket_target(socket_game)`
 Splits `room:<room>:<player>` into (room, player); nothing if the prefix or the second colon is missing.
@@ -340,8 +338,8 @@ If the room runs here, calls `close(room->game_id, room_id, reason)`. Called by 
 ##### `homed_by(room_id, home)`
 True if the room runs here, is remote and its home is that name. The network handlers use it so only the home of a room may let players in or close it.
 
-##### `collect_beats()`
-For every unfinished remote room: does the memory count and `tell_waits`, and builds an entry with the id, player count, the usage counters (read and zeroed with `exchange(0)`), logs and cheats (moved out under the room mutex). Entries go to `beats[home]["rooms"]`. Then moves all `ends` into `beats[home]["ended"]`. Returns the map home name to beat JSON. Caller: `network.cpp` (the beat sender).
+##### `collect_beats(busy)`
+For every unfinished remote room whose home isn't in `busy`: does the memory count and `tell_waits`, and builds an entry with the id, player count, the usage counters (read and zeroed with `exchange(0)`), logs and cheats (moved out under the room mutex). Entries go to `beats[home]["rooms"]`. Then moves the `ends` of the same homes into `beats[home]["ended"]`. Returns the map home name to beat JSON. Caller: `network.cpp` (the beat sender).
 
 ##### `return_beat(home, beat)`
 When a beat could not be delivered: adds the usage numbers back to the rooms still open here, and puts the "ended" entries back in `ends`. The logs of a lost beat are dropped on purpose (they "are a help and can go").
@@ -365,13 +363,13 @@ Reads and zeroes every room's byte counters; returns totals plus per game (local
 Closes every open room of a game with reason "the game is stopped". Caller: `loops::stop_game`.
 
 ##### `forget_lost(database)`
-At startup: marks as closed the records of rooms that were open on this node when it stopped (reason "the server stopped"). Caller: `main.cpp`.
+At startup: marks as closed the records of rooms that were open on this node when it stopped (reason "the server stopped"). Runs before the first port opens, so a room that opens now is never one of them. Caller: `main.cpp`.
 
 ##### `running()`
 Number of rooms in memory here. Used for the "updating" state.
 
 ##### `stop_all(at_most)`
-For shutdown: sets `closing` with reason "the server stopped" on every room, then sleeps in 20 ms steps until all rooms are gone or `at_most` passes, and prints how many ended. The rooms end on their own threads (running "stop" with the usual budget).
+For shutdown: calls `Host::stop`, so no room starts anymore (`open` and `start_remote` give `region_updating`, a player who waits for a match stays in line), sets `closing` with reason "the server stopped" on every room there is, then sleeps in 20 ms steps until all rooms are gone or `at_most` passes, and prints how many ended. The rooms end on their own threads (running "stop" with the usual budget).
 
 ##### `join(game_id, room_id, player_id)`
 Gives a player a socket ticket. Not here: looks at the database; if the room is on another node asks it (`/api/network/rooms/join`) and returns that node's ticket, the node's address and its WebTransport info (if that call fails it returns the other node's `error` text, or `room_unavailable` when there is none); if the row says it is on this node but it is not in memory: `room_not_found`. Here: checks game, finished, closing (`room_not_found`), `allowed` (`not_invited`) size (`room_full`, a player already connected may reconnect) and a kick in the last `kKickedFor` (`kicked`; one that is longer ago is forgotten, the player may come back). The ticket comes from `give_ticket` and the WebTransport info from `webtransport::info()`. Note: the check is not a reservation; two players can pass at the same time and hello counts again.

@@ -53,7 +53,7 @@ namespace
     // Lock the player and count, two requests can't both take the last place
     bool has_room(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
     {
-        database.query("SELECT 1 FROM players WHERE id = $1 FOR UPDATE", {player_id});
+        ansekai::data::line_up(database, game_id, player_id);
 
         auto rows = database.query("SELECT count(*), count(*) FILTER (WHERE key = $3) FROM player_data WHERE game_id = $1 AND player_id = $2",
                                    {game_id, player_id, key});
@@ -102,6 +102,16 @@ Access Rules::access_of(const std::string &key) const
     auto rule = keys.find(key);
 
     return rule == keys.end() ? default_access : rule->second;
+}
+
+/**
+ * Stand in line for the data of a player
+ */
+void ansekai::data::line_up(Database &database, const std::string &game_id, const std::string &player_id)
+{
+    // One trip to the database for both, the ids have only letters and digits after id()
+    database.execute(std::format("SELECT 1 FROM game_storage WHERE game_id = '{}' FOR UPDATE; SELECT 1 FROM players WHERE id = '{}' FOR UPDATE", ansekai::db::id(game_id),
+                                 ansekai::db::id(player_id)));
 }
 
 /**
@@ -314,11 +324,17 @@ bool ansekai::data::delete_entry(Database &database, const std::string &game_id,
 
     ansekai::data::leases::before_access(database, game_id, player_id, true);
 
+    Transaction transaction(database);
+
+    line_up(database, game_id, player_id);
+
     Value expected = version ? Value(std::to_string(*version)) : std::nullopt;
     bool deleted = !database.query("DELETE FROM player_data WHERE game_id = $1 AND player_id = $2 AND key = $3 "
                                    "AND ($4::bigint IS NULL OR version = $4::bigint) RETURNING key",
                                    {game_id, player_id, key, expected})
                         .empty();
+
+    transaction.commit();
 
     if (deleted)
     {

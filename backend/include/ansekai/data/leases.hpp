@@ -25,17 +25,22 @@ namespace ansekai::data::leases
     std::optional<nlohmann::json> grant(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &member);
 
     // Keep the leases of a member that it still uses, give the tokens that are still good; the others it gave up
+    // One that ran out while a server or the network was away goes on, unless somebody else needed the data meanwhile
     nlohmann::json renew(db::Database &database, const std::string &member, const nlohmann::json &keep, const nlohmann::json &release);
 
-    // Write the changes a member made under its leases: each once and in order, a change of a lease that was taken back is dropped
-    // Gives the changes that couldn't be written, for the logs
-    nlohmann::json write_changes(db::Database &database, const std::string &member, const std::string &game_id, const nlohmann::json &changes);
+    // Write the changes a member made under its leases: each once and in order. A lease that ran out still takes them, only one that was taken back
+    // doesn't: the home wrote after it. Gives the changes that weren't written, for the logs; throws when the database is away, the trip comes again
+    // The tokens of leases that are gone come in the last list, the member still counts on them
+    nlohmann::json write_changes(db::Database &database, const std::string &member, const std::string &game_id, const nlohmann::json &changes, nlohmann::json &gone);
 
     // The member that sent the request this thread works on, a lease of that member needs no call back to it
     void set_caller(std::string member);
 
-    // Load the leases at start
+    // Load the leases at start, before anybody can reach the data of a player
     void load(db::Database &database);
+
+    // Forget the leases of members that weren't heard of for an hour
+    void forget_stale(db::Database &database);
 
     // What the leases did since the last report, for the log: empty when nothing happened
     std::string report();

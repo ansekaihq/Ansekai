@@ -85,7 +85,8 @@ A room in another region runs on a server of that region, the one with the fewes
 
 - The code of the room reaches Player Data, the Realtime Database, the Cache and Storage of the game through the home. Each of these calls commits on its own there, a step of a room on another server is not one transaction.
 - The server of the room tells the home every second about its players, its use and its logs, the bill counts it on the home.
-- A room whose server stays quiet for 30 seconds is closed on the home.
+- A room whose server stays quiet for 30 seconds is closed on the home. A home that was away itself listens for 30 seconds first.
+- When the home is away for a while, like for a restart, the rooms go on. What they write waits on their server and reaches the home when it is back. The data of a player that somebody else needed meanwhile keeps the newer value.
 - Members sign these calls with the key of the network.
 
 ## Matching

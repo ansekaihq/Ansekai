@@ -116,7 +116,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 
 - Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
-- Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
+- Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır. Bir üye bir oyuncunun verisini yalnız kendisine verilmiş açık bir lease ile yazar; bir home da, bir beat'in cevabında da, yalnız kendisi için çalışan odalara ulaşır (`homed_by`).
 - Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
 - Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
@@ -217,7 +217,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `POST /api/realtime/get,list,set,delete,sync` | oyuncu | Key (`realtime`), Token; `Server` yolları yok gibi görünür (404); yazma `Shared` ister; mühürlü imleçler | Gate; boyut 4096; plan depolama (403 `storage_full`) |
 | `POST /api/plugins/call` | oyuncu, açık rpc için herkes | Key (`plugins`), `call_access`, açık olmayan rpc için Token, sonra Gate | Gate; sandbox limitleri (bölüm 6) |
 | `POST /api/storage/info,list,url,update,delete` | oyuncu | Key (`storage`), Token (`session_of`), `readable` / `not_your_file` ile sahiplik | Gate; plan limitleri |
-| `POST /api/storage/upload` (akış) | oyuncu | Key, Token, Gate, `valid_content_type`, plana karşı boyut | plan alanı, disk rezervasyonu, 1 günlük çöp satırı |
+| `POST /api/storage/upload` (akış) | oyuncu | Key, Token, Gate, `valid_content_type`, plana karşı boyut | plan alanı, disk rezervasyonu, en çok 2^48 boyut, söylediğinden fazla bayt yok, 12 saat, 1 günlük çöp satırı |
 | `GET /api/storage/file` (akış) | imzalı link sahibi, veya key ile token, veya panel | HMAC link (sabit zamanlı, en fazla 7 gün) sonra Gate; aksi halde `readable` | linkler için de Gate |
 | `GET /api/content` | anahtarı olan herkes | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | oyuncu | Key (`rooms`), Token (`session_player`), Gate; ayarlıysa `tls_required` | eşleşme 120 sn bekleme; oda limitleri (bölüm 7) |
@@ -271,6 +271,8 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, yanlış parolaların özetten önce reddi, guard nft |
 | D | Çok sayıda oturum | 200000'in 20000'i bir oyunun, 512'si bir adresin; hiç paket göndermeyen 30 sn sonra gider (`link/sessions.cpp`) |
 | D | Tek adresten çok bağlantı | her portta aynı anda 256 (`ANSEKAI_ADDRESS_LIMIT`), bir IPv6 /64'ü tek adres sayılır, hepsi için dosya tanımlayıcılarının %80'i, yarısı HTTP'nin yarısı link'in (`core/places.cpp`) |
+| D | Çok derine inen JSON | iç içe en çok 64 liste ve nesne, metin değer olmadan önce sayılır (`core/json.cpp`); `/mcp`'ye giden bir çağrının `id`'si bir metin, bir sayı ya da null'dır |
+| D | Yarım bir QUIC el sıkışması ya da hâlâ paket alan kapanmış bir bağlantı | el sıkışma 15 sn içinde biter; istemcinin kapattığı bir bağlantı tuttuğu her şeyle hemen gider (`webtransport/server.cpp`) |
 | D | Link portlarına çöp | sessizce atılır; 16 KiB üstü TCP çerçevesi bağlantıyı kapatır; sessiz bağlantılar 30 sn sonra kapanır |
 | D | Yavaş gönderen ya da hiç göndermeyen istemciler | bir istek 30 sn içinde tamamlanır, bir yükleme 60 sn sessiz kalamaz; bir şey söylemeyen WebSocket 30 sn sonra ping alır, 90 sn cevapsız kalınca kapanır (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
 | D | İsteyip hiçbir şey okumayan istemciler | 2 dakika bir bayt okumayan kapanır, cevap sonuncuysa 30 sn; bir thread'in indirmelerinin bekleyen baytları 8 MB'ı paylaşır (`limit_writes`), bir thread'in istemcileri 32 MB'ı aşınca en çok tutanlar gider (`http/server.cpp` içindeki `make_room`), QUIC'te hepsi 512 MB'ı aşınca (`webtransport/server.cpp` içindeki `let_heaviest_go`) |
@@ -394,7 +396,7 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 
 ### Depolama (`storage/`, dosyalar Kura'da, satırlar PostgreSQL'de)
 
-- Bir dosya yalnız `storage_files` satırı varsa vardır; satırsız Kura anahtarı çöptür ve sonra süpürülür (`storage_trash`, 1 gün sonra, tick başına 200 satır, her 120. çağrıda sıkıştırma).
+- Bir dosya yalnız `storage_files` satırı varsa vardır; satırsız Kura anahtarı çöptür ve sonra süpürülür (`storage_trash`: hiç bitmeyen bir yükleme 1 gün sonra, silinen bir dosya veritabanı yedeği onu hâlâ bulsun diye 2 gün sonra, diskte yer azaldıysa ikisi de daha erken; yaklaşık her 10 dakikada sıkıştırma). Süpürme önce veritabanına sorar ve bir satırın hâlâ adlandırdığı baytları asla almaz. Günde bir kez depo veritabanıyla karşılaştırılır.
 - Kimlik: oyuncular için oyun anahtarı artı token; panel için `auth::request_user` artı `games::find_game`; node main'in biletini kontrol eder; yanlış home 421 verir.
 - Yetkilendirme: başka oyuncunun özel dosyaları yok gibi görünür (`readable`); güncelleme/silme için `not_your_file`; istemciler yalnız kendi dosyalarını değiştirebilir; özel dosyalar sayfalamadan önce SQL'de süzülür, imleçler hiçbir şey sızdırmaz.
 - Girdi: her `::uuid` dönüşümünden önce `is_uuid`; `valid_name`, `clean_folder`, `valid_content_type`; başlık güvenliği (kontrol karakteri veya tırnak yok; tünelde CR ve LF reddedilir).
@@ -414,7 +416,7 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 | T | Dosya üzerine yazma | `not_your_file`; yalnız kendi dosyasını değiştirme |
 | I | İmleç veya id tahminiyle özel dosya | SQL'de `shared_only`; 403 yerine 404; id'ler UUID |
 | I | İndirmede script | CSP sandbox, nosniff, satır içi tip izin listesi |
-| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, çöp süpürme |
+| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, bir yükleme getirdiği baytları sayar, çöp süpürme; bir oyunun silinen dosyalarından en çok 2 GB bekler, diskte yer azaldıysa hiçbiri |
 | D | Çok sayıda küçük ya da boş dosya ve klasör | oyun başına 10.000 dosya ya da planın her 16 KB'ı için bir, ve 10.000 boş klasör (`storage/storage.cpp`) |
 | D | Cache tahliye saldırısı | hesap başına bellek garantisi; ödünç kuralları; kayıt ek yükü |
 | D | Kura kilit çekişmesi | Kura çalışırken kilit tutulmaz |

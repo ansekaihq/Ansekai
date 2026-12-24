@@ -20,7 +20,7 @@ Bu dosyanın yaptığı işler:
 4. Oyuncularla WebSocket, WebTransport ve TCP/UDP "link" oturumları üzerinden JSON metin olarak ya da kompakt ikili (binary) biçimde konuşur.
 5. Bir home'un başka sunucularda oda başlatmasını ve onlardan "beat"leri (kullanım, loglar, biten odalar) geri toplamasını sağlar.
 
-Her şey bellekte yaşar. Home veritabanındaki `rooms` tablosu yalnızca kayıttır. Sunucu durduğunda `forget_lost`, açık olan odaların kayıtlarını kapatır.
+Her şey bellekte yaşar. Home veritabanındaki `rooms` tablosu yalnızca kayıttır. `forget_lost`, sunucu durduğunda açık olan odaların kayıtlarını bir sonraki başlangıçta ve ilk port açılmadan önce kapatır.
 
 ## Baştan sona nasıl çalışır
 
@@ -74,7 +74,7 @@ home:   open() ... network::call(.../rooms/start)        <-- spec JSON with the 
 remote: start_remote() compiles the source (cached by hash), fetches the world by hash,
         makes Room with remote_room = true, home = <home name>
 remote: every step counts usage in beat_* counters, logs go to beat_logs
-        each minute-ish: collect_beats() -> network.cpp sends them to the home
+        every second: collect_beats() -> network.cpp sends them to the homes
         if the call fails: return_beat() puts the numbers back
         when the room ends: its last data goes in ends[home] and rides the next beat
 ```
@@ -226,7 +226,8 @@ Home adından, burada biten uzak odaların JSON "end kayıtları" listesine bir 
 Zamanlayıcı (scheduler). `host()` üzerinden tek bir global örnek. Üyeler: `pool_` (`kThreads` thread'li, kuyruk boyutu `kQueue`, şerit (lane) başına sınırı `kQueue/4`, grup başına sınırı `kQueue/2`, bir şeride `kThreadsOfGame` thread veren bir `core::ThreadPool`), `held_` (bir `core::Allowance`: bir oyunun odalarının thread'leri tuttuğu zaman), `slow_told_` (logun, bir oyunun odalarının fazlasını aldığını en son ne zaman söylediği, `log_mutex_` altında), `timer_` (`schedule` çalıştıran bir `jthread`), `queue_` (vade zamanından odaya bir multimap), `rooms_` (id'den odaya), ağ thread'leri odaları sürekli aradığı ve zamanlayıcının arkasında beklememesi gerektiği için paylaşımlı bir mutex olan `rooms_mutex_` altında; `tickets_`, `ticket_of_` (oda ve oyuncudan biletine) ve `given_` (bitiş zamanına göre biletler) `tickets_mutex_` altında; log listeleri, her oyunun içlerinde ne kadarı olduğu (`logs_of_`, `cheats_of_`) ve mutex'leri, `own_` (kendi thread'i olan odalar), `max_own_` (= max(2, donanım thread'leri)).
 
 - `Host()` havuzu kurar ve zamanlayıcı thread'ini başlatır.
-- `start(room)`: odayı `rooms_` içine kaydeder, sonra `mutex_` altında: biten `Own` kayıtlarını siler (bu, thread'lerini join eder); `room->rate >= kOwnThreadRate` ise ve `max_own_`'dan az kendi thread'i varsa, `run_own` çalıştıran bir kendi thread'i başlatır; aksi halde odayı şimdi vadesi gelmiş olarak kuyruğa koyar ve zamanlayıcıyı uyandırır. `open` ve `start_remote` tarafından çağrılır.
+- `start(room)`: sunucu durmaya başladıysa (`stopping_`) false; diğerlerine haber verildikten sonra açılan bir oda `stop`'u olmadan biterdi. Yoksa odayı `rooms_` içine kaydeder, sonra `mutex_` altında: biten `Own` kayıtlarını siler (bu, thread'lerini join eder); `room->rate >= kOwnThreadRate` ise ve `max_own_`'dan az kendi thread'i varsa, `run_own` çalıştıran bir kendi thread'i başlatır; aksi halde odayı şimdi vadesi gelmiş olarak kuyruğa koyar ve zamanlayıcıyı uyandırır. `open` ve `start_remote` tarafından çağrılır.
+- `stop()`: bundan sonra `start` her odayı reddeder; var olanları döndürür. `stop_all` tarafından çağrılır.
 - `find(id)`: oda ya da null. Her yerde kullanılır.
 - `of_game(game_id)`: bir oyunun odaları (bu dosyada çağıran bulunamadı; başka yerde kullanılıp kullanılmadığı belirsiz, özel namespace içindeki bir sınıf olduğundan muhtemelen kullanılmıyor).
 - `remote(home*)`: bitmemiş uzak odaları sayar; tek bir home'un ya da (null ise) hepsinin. Sınırlar için `start_remote` tarafından kullanılır.
@@ -266,7 +267,7 @@ Bir Luau adımı, bir veritabanı transaction'ıdır. `Tick.before_data` callbac
 - Çökmediyse: `strikes = 0`. Veritabanı ya da oyunun home'u yavaş ya da uzakta olduğu için, ya da veriyi başka bir çalıştırma tuttuğu için kaybolan bir adım (`waited_for_data`): loglanır, strike sayılmaz, oda devam eder. Çöktüyse: `OutOfMemory` odayı hemen kapatır; diğerleri art arda `kMaxStrikes` kez olunca kapatır. Kapatma `closing`'i ve "error: <text>" nedenini ayarlar; gerçek son sonraki `work` içindedir.
 
 ##### `Host::finish(room, reason, result)`
-Bir odayı bitirir. Her oyuncuya doğru biçimde `room.closed` (neden ve sonuç) gönderir, oturum düşürmelerini planlar, son bellek sayımını yapar, machine'i yok eder (`machine.reset()`), `finished` ayarlar, odayı `rooms_` içinden siler, "closed: <reason>" loglar. Uzak oda için: id, neden, sonuç, kalan loglar ve hile raporları ve kullanım sayaçlarıyla bir "end" JSON'u üretir, onu `ends[home]` içine ekler (home bunu sonraki beat ile duyar) ve döner. Yerel oda için: `UPDATE rooms SET open = false, closed_at = now(), close_reason, result, players = 0`; bir başarısızlık yalnızca stderr'e yazdırılır. Not: `closed` JSON'u `json::parse(result, nullptr, false)` kullanır, yani geçersiz bir sonuç metni "discarded"/null olur (belirsiz: discarded bir değerin nasıl dökülüp yazıldığı; `room_close` girdisi geçerli JSON olmalıdır).
+Bir odayı bitirir. Her oyuncuya doğru biçimde `room.closed` (neden ve sonuç) gönderir, oturum düşürmelerini planlar, son bellek sayımını yapar, machine'i yok eder (`machine.reset()`), `finished` ayarlar, odayı `rooms_` içinden siler, "closed: <reason>" loglar. Uzak oda için: id, neden, sonuç, kalan loglar ve hile raporları ve kullanım sayaçlarıyla bir "end" JSON'u üretir, onu `ends[home]` içine ekler (home bunu sonraki beat ile duyar) ve döner. Yerel oda için: `UPDATE rooms SET open = false, closed_at = now(), close_reason, result, players = 0`; bir başarısızlık yalnızca stderr'e yazdırılır. Sonuç metni sunucunun kendi yaptığı JSON'dur; `core::parse_json` ile okunur.
 
 ##### `Host::work_in_turn(room, game)`
 Havuzun işi. Oyunun odalarının paylaşılan thread'lerde hâlâ zamanı olup olmadığını `held_`'e sorar: bir saniyede `budget_ms` thread zamanı, iş ve veritabanı beklemeleri birlikte. Zaman kalmadıysa bu sıra atlanır ve tick geç gelir; oyunun logu bunu söyler (`tells_slow`). `kQuietTurn` boyunca sıra almamış bir odanın (`last_turn`) çizgisi iki katıdır, böylece yoğun olanların önüne geçer; başlayan ya da biten (`ends_now`) bir oda her zaman sırasını alır. Değilse `work` çalıştırır ve thread'in ne kadar tutulduğunu `held_`'e söyler.
@@ -289,9 +290,6 @@ Bir odanın tek adımının işi. Bir CPU ölçer kapsamı `usage::cpu::Scope(ga
 
 ##### `compiled(database, template_id, version)`
 Bir template'in bir sürümünün derlenmiş Luau bytecode'unu döndürür (başarısızlıkta null); `plugins::compiled` üzerinden, `room <template> <sürüm>` anahtarıyla. `room_template_versions.source` yalnızca sunucunun önbelleğinde yoksa okunur. Anahtar sürümü içerir, bu yüzden yeniden yayımlama eski kodu asla sunmaz. Null şu anlama gelir: böyle bir sürüm yok ya da derlenmiyor.
-
-##### `is_uuid(text)`
-36 karakterlik UUID biçimi için true (onaltılık rakamlar ve 8, 13, 18, 23. konumlarda tireler). `open` ve `start_remote` içindeki id'ler için kullanılır.
 
 ##### `socket_target(socket_game)`
 `room:<room>:<player>` metnini (room, player) olarak böler; önek ya da ikinci iki nokta eksikse hiçbir şey döndürmez.
@@ -340,8 +338,8 @@ Oda burada çalışıyorsa `close(room->game_id, room_id, reason)` çağırır. 
 ##### `homed_by(room_id, home)`
 Oda burada çalışıyorsa, uzaksa ve home'u o adsa true. Ağ işleyicileri bunu, bir odaya yalnızca home'unun oyuncu alabilmesi ya da onu kapatabilmesi için kullanır.
 
-##### `collect_beats()`
-Bitmemiş her uzak oda için: bellek sayımını ve `tell_waits`'i yapar ve id, oyuncu sayısı, kullanım sayaçları (`exchange(0)` ile okunup sıfırlanır), loglar ve hile raporları (oda mutex'i altında dışarı taşınır) ile bir girdi üretir. Girdiler `beats[home]["rooms"]` içine gider. Sonra tüm `ends`'i `beats[home]["ended"]` içine taşır. Home adından beat JSON'una bir harita döndürür. Çağıran: `network.cpp` (beat gönderici).
+##### `collect_beats(busy)`
+Home'u `busy` içinde olmayan, bitmemiş her uzak oda için: bellek sayımını ve `tell_waits`'i yapar ve id, oyuncu sayısı, kullanım sayaçları (`exchange(0)` ile okunup sıfırlanır), loglar ve hile raporları (oda mutex'i altında dışarı taşınır) ile bir girdi üretir. Girdiler `beats[home]["rooms"]` içine gider. Sonra aynı home'ların `ends`'ini `beats[home]["ended"]` içine taşır. Home adından beat JSON'una bir harita döndürür. Çağıran: `network.cpp` (beat gönderici).
 
 ##### `return_beat(home, beat)`
 Bir beat teslim edilemediğinde: kullanım sayılarını burada hâlâ açık olan odalara geri ekler ve "ended" girdilerini `ends` içine geri koyar. Kaybolan bir beat'in logları bilerek atılır (bunlar "bir yardımdır ve gidebilir").
@@ -365,13 +363,13 @@ Her odanın bayt sayaçlarını okur ve sıfırlar; toplamları ve oyun başına
 Bir oyunun her açık odasını "the game is stopped" nedeniyle kapatır. Çağıran: `loops::stop_game`.
 
 ##### `forget_lost(database)`
-Başlangıçta: bu düğüm durduğunda açık olan odaların kayıtlarını kapalı olarak işaretler (neden "the server stopped"). Çağıran: `main.cpp`.
+Başlangıçta: bu düğüm durduğunda açık olan odaların kayıtlarını kapalı olarak işaretler (neden "the server stopped"). İlk port açılmadan önce çalışır, böylece şimdi açılan bir oda asla onlardan biri değildir. Çağıran: `main.cpp`.
 
 ##### `running()`
 Burada bellekteki oda sayısı. "updating" durumu için kullanılır.
 
 ##### `stop_all(at_most)`
-Kapatma (shutdown) için: her odada `closing`'i "the server stopped" nedeniyle ayarlar, sonra tüm odalar gidene ya da `at_most` geçene kadar 20 ms'lik adımlarla uyur ve kaçının bittiğini yazdırır. Odalar kendi thread'lerinde biter (olağan bütçeyle "stop" çalıştırarak).
+Kapatma (shutdown) için: `Host::stop`'u çağırır, böylece artık hiçbir oda başlamaz (`open` ve `start_remote` `region_updating` verir, eşleşme bekleyen bir oyuncu sırada kalır), var olan her odada `closing`'i "the server stopped" nedeniyle ayarlar, sonra tüm odalar gidene ya da `at_most` geçene kadar 20 ms'lik adımlarla uyur ve kaçının bittiğini yazdırır. Odalar kendi thread'lerinde biter (olağan bütçeyle "stop" çalıştırarak).
 
 ##### `join(game_id, room_id, player_id)`
 Bir oyuncuya soket bileti verir. Burada değilse: veritabanına bakar; oda başka bir düğümdeyse ona sorar (`/api/network/rooms/join`) ve o düğümün biletini, düğümün adresini ve WebTransport bilgisini döndürür (bu çağrı başarısız olursa diğer düğümün `error` metnini, ya da yoksa `room_unavailable` döndürür); satır bu düğümde olduğunu söylüyor ama bellekte değilse: `room_not_found`. Buradaysa: oyunu, bitmiş olmayı, closing'i (`room_not_found`), `allowed`'ı (`not_invited`) boyutu (`room_full`, zaten bağlı bir oyuncu yeniden bağlanabilir) ve son `kKickedFor` içindeki bir atmayı (`kicked`; daha eskisi unutulur, oyuncu geri gelebilir) kontrol eder. Bilet `give_ticket`'ten, WebTransport bilgisi `webtransport::info()`'dan gelir. Not: kontrol bir rezervasyon değildir; iki oyuncu aynı anda geçebilir, hello yeniden sayar.

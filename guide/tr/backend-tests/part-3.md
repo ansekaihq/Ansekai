@@ -135,6 +135,18 @@ Akış: bir Europe odasında bir oyuncu, lease tutuluyor, steps 50'nin üstünde
 #### `test_remote_move(admin, path)`
 Neyi kanıtlar: önce Europe'ta sonra Asia'da oynayan bir oyuncu hiç steps kaybetmez; veri node'dan node'a home üzerinden taşınır.
 Akış: iki node (indeks 0 ve 2), bölgeler Europe ve Asia. Oyuncu Europe odasına katılır, oda 100'den fazla sayana kadar bekler, soketi kapatır, 2 sn sonra `first` değerini kaydeder ve odanın saymayı bıraktığını denetler. Sonra aynısı Asia odasında (`second`). Son olarak home'un `steps == first + second` olmasını bekler.
+#### `test_home_away(admin, path)`
+Neyi kanıtlar: bir oyunun home'u ölür ve bir lease'in ömründen uzun süre sonra geri gelir, node'daki odadan hiçbir şey kaybolmaz.
+Akış: bir Europe odasında bir oyuncu, lease tutuluyor, steps 50'nin üstünde. Home öldürülür, 35 saniye geçer, yeniden başlar. O sürenin adımları 20 saniye içinde ulaşır; 8 saniye sonra oda hâlâ açıktır; oyuncu ayrıldıktan sonra home'da tam olarak odanın saydığı adımlar vardır.
+
+#### `test_node_comes_back(admin, path)`
+Neyi kanıtlar: ölen bir node lease'lerinin süresi dolmadan yeniden başlar ve ilk değişiklikleri diğerleri gibi sayılır; bir oyuncunun tek adı vardır.
+Akış: node 200 adımdan sonra öldürülür ve yeniden başlatılır, home lease'i hâlâ tanır. Yeni bir oda sayar ve sonunda home'da önceki adımlar artı yeni odanınkiler vardır. Sonra kodu bir anahtarı bir oyuncunun id'siyle ve aynı id'nin büyük harflisiyle yazan bir oda: ikisi de aynı değeri okur, tek lease vardır ve "nobody" bir oyuncu değildir.
+
+#### `test_remote_gift(admin, path)`
+Neyi kanıtlar: iki oyuncuya dokunan home kodu, başka yerdeki bir oda onlardan birini sürekli yazarken geçer.
+Akış: hediyeleri alan oyuncu, adım sayan bir Europe odasındadır. Home'un bir rpc'si önce verene, sonra alana ekler, beş kez; her çağrı 200 cevaplamalıdır ve test ne kadar sürdüklerini yazar. Sonunda `given` 5, `coins` 25'tir ve home'da odanın saydığı her adım vardır.
+
 
 ### `Ansekai/backend/tests/e2e/load.py` — oda yük testi sürücüsü
 

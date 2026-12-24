@@ -1,10 +1,14 @@
 #include "ansekai/rooms/network.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
+#include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/leases.hpp"
 #include "ansekai/http/collect.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/network/gossip.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
@@ -43,6 +47,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Transaction;
@@ -75,9 +80,13 @@ constexpr int kAddressedFormat = 3; // Members of this format sign every call li
 constexpr int64_t kSignatureLife = 60; // Seconds a signed call stays good, clocks of servers are close enough for this
 constexpr long kConnectSeconds = 3;
 constexpr std::chrono::milliseconds kRound(250);
-constexpr int kBeatRounds = 4;  // A beat every second
 constexpr int kLostRounds = 20; // Rooms whose server went quiet are looked for every five seconds
-constexpr const char *kLostAfter = "30 seconds";
+constexpr std::chrono::seconds kLostAfter(30);
+constexpr std::chrono::seconds kNeverTold(90); // A server may take a minute to load a big world before its room starts
+constexpr std::chrono::seconds kBeatEvery(1);
+constexpr unsigned kBeatThreads = 16;
+constexpr std::size_t kMaxBeats = 1024;
+constexpr long kNotAnAnswer = 502; // The status of an answer that is no JSON object
 
 // The code that runs a call of a room on another server here, with the rules of a plugin and in a transaction of its own
 constexpr const char *kBridge = R"(
@@ -215,26 +224,6 @@ namespace
         return curl.get();
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -295,7 +284,7 @@ namespace
     Response home_batch(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object())
         {
@@ -347,9 +336,11 @@ namespace
         std::vector<ansekai::logs::Line> lines;
 
         // Changes of data the member holds come first: the other writes of the trip were made after them
-        for (const json &failed : ansekai::data::leases::write_changes(database, *member, game, changes))
+        json gone = json::array();
+
+        for (const json &failed : ansekai::data::leases::write_changes(database, *member, game, changes, gone))
         {
-            lines.push_back({game, "rooms", true, "a change of the data of a player didn't reach the game: " + failed.dump()});
+            lines.push_back({game, "rooms", true, "a change of the data of a player didn't reach the game: " + failed.dump(-1, ' ', false, json::error_handler_t::replace)});
         }
 
         auto template_of = [&](const std::string &room)
@@ -449,6 +440,12 @@ namespace
         }
 
         json reply = json::object();
+
+        // The member drops the data of these players now and not when it renews next, what it does to its copy meanwhile would be lost
+        if (!gone.empty())
+        {
+            reply["gone"] = gone;
+        }
 
         // Calls that wait for their answers, each in a transaction of its own and in the order they were made;
         // before the leases of this trip, so a call made before one is in the data it lends
@@ -560,7 +557,7 @@ namespace
     Response changed(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object() || !body.contains("changes") || !body["changes"].is_array())
         {
@@ -576,23 +573,25 @@ namespace
     Response take_data(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object())
         {
             return error_response(404, "not_found");
         }
 
-        json answer = ansekai::rooms::remote_data::take(*member, text_field(body, "game"), text_field(body, "player"), text_field(body, "token"), body.value("release", true));
+        auto wanted = [&body](const char *name, bool otherwise) { return body.contains(name) && body[name].is_boolean() ? body[name].get<bool>() : otherwise; };
+        json answer = ansekai::rooms::remote_data::take(*member, text_field(body, "game"), text_field(body, "player"), text_field(body, "token"), wanted("release", true),
+                                                        wanted("inline", false));
 
-        return answer.contains("error") ? error_response(502, "changes_not_taken") : Response{.body = "{}"};
+        return answer.contains("error") ? error_response(502, "changes_not_taken") : Response{.body = answer.dump(-1, ' ', false, json::error_handler_t::replace)};
     }
 
     // The home of a game writes data that a room here holds: it is done here and stays here
     Response apply_data(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object() || !body.contains("arguments") || !body["arguments"].is_array())
         {
@@ -659,7 +658,7 @@ namespace
     Response home_beat(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object())
         {
@@ -706,7 +705,7 @@ namespace
             {
                 std::string message = line.is_object() ? line.value("message", std::string()) : "";
 
-                if (cheats.size() < kMaxBeatLogs && message.size() <= kMaxBeatLogSize && json::parse(message, nullptr, false).is_object())
+                if (cheats.size() < kMaxBeatLogs && message.size() <= kMaxBeatLogSize && ansekai::core::parse_json(message).is_object())
                 {
                     cheats.push_back({game, template_name, line.value("failed", false), message});
                 }
@@ -837,7 +836,7 @@ namespace
     // A member asks the main for the home of a game before it opens a room of it
     Response game_home(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::rooms::network::caller(request) || !body.is_object() || ansekai::site::settings()->role != "main")
         {
@@ -889,7 +888,7 @@ namespace
     Response world_piece(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object() || !body["offset"].is_number_unsigned())
         {
@@ -931,7 +930,7 @@ namespace
     Response room_start(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object() || !is_home_of(*member, text_field(body, "game")))
         {
@@ -953,7 +952,7 @@ namespace
 
     Response room_join(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!from_home(request, body))
         {
@@ -972,7 +971,7 @@ namespace
 
     Response room_add(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!from_home(request, body))
         {
@@ -986,7 +985,7 @@ namespace
 
     Response room_close(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!from_home(request, body))
         {
@@ -998,24 +997,87 @@ namespace
         return {.body = "{}"};
     }
 
-    // Rooms of other servers tell their homes how they are, a home that didn't take it gets it with the next beat
-    void send_beats()
+    // Rooms of another server tell their home how they are, a home that didn't take it gets it with the next beat
+    void send_beat(const std::string &home, const json &beat)
     {
-        for (auto &[home, beat] : ansekai::rooms::collect_beats())
+        bool taken = false;
+
+        try
         {
             auto answer = ansekai::rooms::network::call(home, "/api/network/rooms/beat", beat);
 
-            if (!answer)
+            // A home that rests after calls without an answer is still told: the rooms would be closed there meanwhile, and the first beat
+            // that arrives ends the rest for the data of the rooms too
+            if (answer || answer.error().status != 0)
             {
-                ansekai::rooms::return_beat(home, beat);
-                continue;
+                ansekai::network::homes::asked(home, true);
             }
 
-            for (const json &close : answer->value("close", json::array()))
+            taken = answer.has_value();
+
+            // A home closes the rooms of its own games and no others
+            for (const json &close : taken ? answer->value("close", json::array()) : json::array())
             {
-                ansekai::rooms::close_here(text_field(close, "id"), text_field(close, "reason"));
+                if (std::string room = text_field(close, "id"); ansekai::rooms::homed_by(room, home))
+                {
+                    ansekai::rooms::close_here(room, text_field(close, "reason"));
+                }
             }
         }
+        catch (const std::exception &error)
+        {
+            std::cerr << "the beat to " << home << " failed: " << error.what() << std::endl;
+        }
+
+        if (!taken)
+        {
+            ansekai::rooms::return_beat(home, beat);
+        }
+    }
+
+    // The beats go beside matching and each home has a thread of its own, so one that is slow or gone stops no other: a home that hears nothing
+    // from a room for half a minute closes it
+    void beat(std::stop_token stop)
+    {
+        std::mutex mutex;
+        std::condition_variable_any wake;
+        std::set<std::string> busy;
+        ansekai::core::ThreadPool pool(kBeatThreads, kMaxBeats);
+        std::unique_lock lock(mutex);
+
+        while (!wake.wait_for(lock, stop, kBeatEvery, [] { return false; }) && !stop.stop_requested())
+        {
+            try
+            {
+                for (auto &[home, told] : ansekai::rooms::collect_beats(busy))
+                {
+                    bool queued = pool.submit([&mutex, &busy, home, told]
+                    {
+                        send_beat(home, told);
+
+                        std::scoped_lock done(mutex);
+
+                        busy.erase(home);
+                    });
+
+                    if (queued)
+                    {
+                        busy.insert(home);
+                    }
+                    else
+                    {
+                        ansekai::rooms::return_beat(home, told);
+                    }
+                }
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "beats failed: " << error.what() << std::endl;
+            }
+        }
+
+        // The jobs of the pool end on the lock
+        lock.unlock();
     }
 } // namespace
 
@@ -1024,16 +1086,47 @@ namespace
     // The answer of a member, the same over HTTP and over the transport of the network
     std::expected<json, Failure> finish(long status, const std::string &answer)
     {
-        json parsed = json::parse(answer, nullptr, false);
+        json parsed = ansekai::core::parse_json(answer);
 
         if (status < 200 || status >= 300)
         {
             return std::unexpected(Failure{status, parsed.is_discarded() ? json(nullptr) : parsed});
         }
 
-        return parsed.is_discarded() ? json::object() : parsed;
+        // A good answer is an object, everybody here reads its fields; one without a body has none
+        if (!answer.empty() && !parsed.is_object())
+        {
+            return std::unexpected(Failure{kNotAnAnswer, nullptr});
+        }
+
+        return answer.empty() ? json::object() : parsed;
     }
 } // namespace
+
+/**
+ * A long list in parts
+ */
+std::vector<json> ansekai::rooms::network::parts(const json &list)
+{
+    std::vector<json> parts;
+    std::size_t bytes = 0;
+
+    for (const json &entry : list)
+    {
+        std::size_t size = ansekai::core::text_size(entry);
+
+        if (parts.empty() || bytes + size > kMaxCallList)
+        {
+            parts.push_back(json::array());
+            bytes = 0;
+        }
+
+        parts.back().push_back(entry);
+        bytes += size;
+    }
+
+    return parts;
+}
 
 /**
  * Sign and send a call to a member
@@ -1291,7 +1384,12 @@ json ansekai::rooms::network::regions(Database &database)
  */
 void ansekai::rooms::network::send_beats_now()
 {
-    send_beats();
+    std::vector<std::jthread> threads;
+
+    for (auto &[home, told] : ansekai::rooms::collect_beats())
+    {
+        threads.emplace_back([home, told] { send_beat(home, told); });
+    }
 }
 
 /**
@@ -1310,6 +1408,8 @@ void ansekai::rooms::network::run(std::stop_token stop)
     std::mutex mutex;
     std::condition_variable_any wake;
     std::unique_lock lock(mutex);
+    std::jthread beats([](std::stop_token beats_stop) { beat(beats_stop); });
+    auto listening_since = std::chrono::steady_clock::now(); // A beat could be written here ever since
 
     for (int64_t round = 0; !wake.wait_for(lock, stop, kRound, [] { return false; }); round++)
     {
@@ -1317,20 +1417,42 @@ void ansekai::rooms::network::run(std::stop_token stop)
         {
             auto &database = ansekai::db::thread_connection();
 
-            matching::run(database);
-
-            if (round % kBeatRounds == 0)
+            // An error of one part leaves the other its turn
+            try
             {
-                send_beats();
+                matching::run(database);
+            }
+            catch (const std::exception &error)
+            {
+                auto *problem = dynamic_cast<const DatabaseError *>(&error);
+
+                if (problem != nullptr && problem->unavailable())
+                {
+                    throw;
+                }
+
+                std::cerr << "matching failed: " << error.what() << std::endl;
             }
 
-            // A room whose server stopped telling about it is gone, its players hear nothing from it anyway
-            if (round % kLostRounds == 0)
+            // A room whose server stopped telling about it is gone, its players hear nothing from it anyway. A server that just started or had no database
+            // heard nobody meanwhile, the rooms get their time again. A room that never told is one whose server still loads its world
+            if (round % kLostRounds == 0 && std::chrono::steady_clock::now() - listening_since > kLostAfter)
             {
-                database.query(std::string("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server of the room stopped answering', players = 0 "
-                                           "WHERE open AND node <> $1 AND beat_at < now() - interval '") + kLostAfter + "'",
-                               {ansekai::site::settings()->node_name});
+                database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server of the room stopped answering', players = 0 "
+                               "WHERE open AND node <> $1 AND beat_at < now() - $2 * interval '1 second' "
+                               "AND (beat_at > created_at OR created_at < now() - $3 * interval '1 second')",
+                               {ansekai::site::settings()->node_name, std::to_string(kLostAfter.count()), std::to_string(kNeverTold.count())});
             }
+        }
+        catch (const DatabaseError &error)
+        {
+            // Without the database no beat was written either
+            if (error.unavailable())
+            {
+                listening_since = std::chrono::steady_clock::now();
+            }
+
+            std::cerr << "rooms failed: " << error.what() << std::endl;
         }
         catch (const std::exception &error)
         {

@@ -46,7 +46,7 @@ Watch akışı:
 ```
 data/cache/realtime code changes a value -> watch::changed / data_changed / cache_changed
       -> tell(): put the change in member.waiting for every member whose topic matches
-watch::run (every 20 ms): take all waiting changes -> network::call(member, "/api/network/rooms/changed")
+watch::run (every 20 ms): take all waiting changes -> each member on a thread of its own -> network::call(member, "/api/network/rooms/changed")
 member reads again -> network.cpp calls watch::want (renews the topic for 30 s) and watch::stamp
 ```
 
@@ -70,10 +70,6 @@ Hata yanıtları `error_response(status, code)` kullanır: code, panelin ve SDK'
 #### `class Draft` (`ansekai::plugins::RoomLink` sınıfından türer)
 
 Sahte bir oda. `RoomLink`, Luau kodunun odasıyla konuşmak için kullandığı arayüzdür (`ansekai.room.*`). Bir şablon yayınlanırken sunucu kodu bir kez yükleyip en azından hatasız yüklendiğine bakar. Gerçek hiçbir şeye dokunulmamalıdır, bu yüzden `Draft` her şeye boş değerlerle cevap verir: `room_id` "" döner, `room_data` "null" döner, `room_players` boş liste döner, `room_send` ve `room_kick` false döner, `room_broadcast` ve `room_close` hiçbir şey yapmaz, `room_time` 0 döner, `room_ping` değer döndürmez. Yalnızca `room_history` gerçek bir `History` nesnesi döndürür (kapasite 1, üye `history_`), böylece yükleme anında `ansekai.history` kullanan kod gerçek bir odadaki gibi çalışır. Yalnızca `put_live` tarafından kullanılır.
-
-#### `is_uuid(text)`
-
-Metin tam olarak 36 karakter ise, 8, 13, 18 ve 23. konumlarda tire, diğer yerlerde onaltılık (hex) rakamlar varsa true döner. Sürüm bitlerini denetlemez. Neden: id'ler SQL'e parametre olarak gider, ancak kötü bir id Postgres'in hata fırlatmasına yol açar; bu yüzden rotalar önce denetler ve 404 yanıtlar. Bir istemciden id geldiği her yerde kullanılır.
 
 #### `text_field(body, name)`
 
@@ -531,7 +527,7 @@ Bir Cache anahtarı değişti. Hemen yapılır (cache'in transaction'ı yoktur).
 
 #### `watch::run(stop)`
 
-Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 20 ms'de (stop'ta da uyanan bir `condition_variable_any` beklemesi): mutex altında, her üye için tüm `waiting` değişikliklerini yerel bir `sends` listesine taşır, onları temizler, süresi dolmuş konuları kaldırır, boş oyunları kaldırır ve konusu olmayan üyeleri kaldırır. Sonra, kilidin dışında, boş olmayan her girdi için `network::call(member, "/api/network/rooms/changed", {game, changes})` çağrılır. Hatalar stderr'e yazılır ve yok sayılır. Ağ çağrıları kilit bırakıldıktan sonra yapılır, böylece yavaş bir üye `tell`'i durduramaz.
+Gönderici döngü, `main.cpp` içinde bir `jthread` olarak başlatılır. Her 20 ms'de (stop'ta da uyanan bir `condition_variable_any` beklemesi): mutex altında, her üye için tüm `waiting` değişikliklerini yerel bir `sends` listesine taşır, onları temizler, süresi dolmuş konuları kaldırır, boş oyunları kaldırır ve konusu olmayan üyeleri kaldırır. Sonra, kilidin dışında, boş olmayan her girdi 8 thread'lik bir havuza (`kThreads`) gider; orada bir üyenin aynı anda tek thread'i vardır: yavaş biri diğerlerini bekletmez ve değişiklikleri sırasında kalır. Oradan `network::call(member, "/api/network/rooms/changed", {game, changes})` ile çıkar, uzunsa `network::parts` böler. Cevapsız çağrılardan sonra dinlenen bir üyeye (`network::homes::may_ask`) bu arada bir şey gitmez ve biri için en çok 64 girdi bekler. Ulaşmayan bir değişikliği kopyanın sonraki okuması bulur.
 
 ## Ayarlar, sabitler ve sınırlar
 

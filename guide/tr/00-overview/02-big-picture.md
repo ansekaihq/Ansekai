@@ -88,6 +88,7 @@ TCP ve UDP için sunucu önce güvenli bir HTTPS çağrısıyla istemciye bir gi
              gossip       (diğer sunuculara "yaşıyorum" der)
              billing, mail, alerts, metrics, status, telegram ...
              rooms, remote_data, watch   (odalar ve veri kopyaları)
+             files, cache (artık hiçbir şeyin ihtiyaç duymadığını siler, Kura depolarını küçültür)
              ticker       (5 saniyede bir: sayaçları kaydet)
              signal       (SIGTERM'i bekler, sonra her şeyi düzgünce durdurur)
  her biri gerektiğinde kendi veritabanı bağlantısını kullanır

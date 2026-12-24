@@ -14,7 +14,7 @@
 - **Routes**: HTTP tarafı. Oyun sahipleri için panel rotaları (şablonlar, aç, kapat, bölgeler, hile raporları) ve oyuncular için istemci rotaları (katıl, eşleş, oluştur, listele). Dosyası `routes.cpp`.
 - **Matching**: oyuncuları yeni odalara gruplayan, bellekte bekleme sırası. Dosyası `matching.cpp`.
 - **Network**: sunucular arası imzalı çağrılar. Ansekai birçok sunucuda çalışır. **main** bütün ağı bilen sunucudur, **node** diğer her sunucudur, birlikte **member** (üye) olurlar. Her oyunun bir **home**'u vardır: oyunun veritabanı verisinin sahibi olan üye. Bir oda başka bir üyede çalışabilir (**remote room**, uzak oda; oyunculara yakın olsun diye **region**'a (bölge) göre seçilir). Dosyası `network.cpp`.
-- **Remote data**: uzak bir oda her `ansekai.data.get` için home'a gidip gelmeyi beklememeli. `remote_data.cpp` kopyalar tutar, oyuncu verisini kiralayarak (lease) elinde tutar ve yazmaları toplu yollar.
+- **Remote data**: uzak bir oda her `ansekai.data.get` için home'a gidip gelmeyi beklememeli. `remote_data.cpp` kopyalar tutar, oyuncu verisini kiralayarak (lease) elinde tutar ve yazmaları toplu yollar. Home uzaktayken odalar devam eder, yazmaları bekler.
 - **Watch**: home, kopya tutan üyelere "şu değişti" diye iter. Dosyası `watch.cpp`.
 - **Sync**: odanın isteğe bağlı nesne eşitlemesi (oyuncular nesne yaratır, sunucu hareketlerini şablonun her prefab için söylediği şekil ve hızla **world**'e karşı kontrol eder; world duvarları, kapıları, topları olan bir seviye dosyasıdır; amaç hileyi önlemek). Dosyası `sync.cpp`.
 
@@ -43,7 +43,7 @@ Bütün çağrılar kaynakta grep ile bulundu. Diğer sunucular bu modülü `/ap
 | Dosya | Ne tutar | Nerede okunur |
 |---|---|---|
 | `include/ansekai/rooms/matching.hpp` | `matching::enter`, `leave`, `waiting`, `run` bildirimleri | [part 1](part-1.md#backendincludeansekairoomsmatchinghpp--bekleme-sırasının-apisi) |
-| `include/ansekai/rooms/network.hpp` | `Failure`, `call`, `caller`, `pick`, `regions`, `address`, `run`, `fetch_world`, `send_beats_now`, `add_routes` | [part 1](part-1.md#backendincludeansekairoomsnetworkhpp--üyeden-üyeye-çağrıların-apisi) |
+| `include/ansekai/rooms/network.hpp` | `Failure`, `call`, `caller`, `pick`, `regions`, `address`, `run`, `fetch_world`, `parts`, `kMaxCallList`, `send_beats_now`, `add_routes` | [part 1](part-1.md#backendincludeansekairoomsnetworkhpp--üyeden-üyeye-çağrıların-apisi) |
 | `include/ansekai/rooms/remote_data.hpp` | `Answer`, `call`, `take`, `apply`, `changed`, `report`, `flush_all`, `run` | [part 1](part-1.md#backendincludeansekairoomsremote_datahpp--uzak-bir-odanın-veri-kopyalarının-apisi) |
 | `include/ansekai/rooms/watch.hpp` | `want`, `stamp`, `changed`, `data_changed`, `cache_changed`, `run` | [part 1](part-1.md#backendincludeansekairoomswatchhpp--homedan-gelen-ne-değişti-mesajlarının-apisi) |
 | `include/ansekai/rooms/rooms.hpp` | sabitler, `Connection`, `Options`, `open`, `close`, `join`, `describe`, `socket_*`, `client_call`, `add_routes` ve daha fazlası | [part 1](part-1.md#backendincludeansekairoomsroomshpp--odaların-merkezi-apisi) |

@@ -28,10 +28,12 @@ rooms thread: network::run  (every 250 ms)
    |        |      network::call "/api/network/rooms/start"  --signed-->  member: room_start -> rooms::start_remote
    |        v
    |     players get a ticket (rooms::join) and connect to the room's socket
-   |-- every 4th round (1 s): send_beats
-   |        collect_beats -> network::call "/api/network/rooms/beat" -> home: home_beat
-   |        the home answers {"close":[...]} -> close_here on the room server
    |-- every 20th round (5 s): rooms whose server went quiet 30 s are marked closed
+   |
+beat thread (started by network::run)
+   |-- every second, each home on a thread of its own:
+   |        collect_beats -> network::call "/api/network/rooms/beat" -> home: home_beat
+   |        the home answers {"close":[...]} -> close_here on the room server, for rooms of that home
 ```
 
 Bir uzak oda çalışırken, sunucusu veri için home'u da arar: `/api/network/rooms/batch` (home_batch) yazmaları, çağrıları, okumaları ve veri kiralarını (lease) taşır; home da geri `/api/network/rooms/changed`, `/api/network/data/take` ve `/api/network/data/apply` adreslerini çağırır. Bir world dosyası 8 MB'lık parçalar halinde `/api/network/worlds/piece` ile alınır.
@@ -64,7 +66,10 @@ Sıraların hazır olduğu odaları, onları açan thread'lere verir. `network::
 Hayır diyen bir üyenin cevabı. Alanlar: `status` (HTTP durumu; 0 hiç cevap olmaması demektir, örneğin zaman aşımı ya da ağın kapalı olması) ve `body` (üyenin gönderdiği JSON ya da null). `call` fonksiyonunun hata tipidir.
 
 #### `network::call(member, path, body, timeout = 10 s)`
-Bir çağrıyı imzalar ve gönderir. 2xx durumunda JSON gövdesini döndürür, aksi halde `Failure`. Zaman aşımı tüm çağrı içindir: ağ taşıması (transport) ve ardından gelen HTTP bunu paylaşır. Çağıranlar: `rooms.cpp` (uzak odaların start, join, add, close işlemleri), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp` ve `network.cpp` içinde (`is_home_of`, `send_beats`, `fetch_world`).
+Bir çağrıyı imzalar ve gönderir. 2xx durumunda JSON gövdesini döndürür, aksi halde `Failure`. Zaman aşımı tüm çağrı içindir: ağ taşıması (transport) ve ardından gelen HTTP bunu paylaşır. Çağıranlar: `rooms.cpp` (uzak odaların start, join, add, close işlemleri), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp` ve `network.cpp` içinde (`is_home_of`, `send_beat`, `fetch_world`).
+
+#### `network::parts(list)` ve `kMaxCallList`
+HTTP üzerinden bir çağrı 640 KB taşır; bu, bir çağrının gidebileceği yolların en azıdır ve diğerleri başarısız olunca kalan yoldur. Bu yüzden bir yazma ya da değişiklik listesi tek çağrının en çok `kMaxCallList` (400 KB) kadarını alır. `parts` daha uzun bir listeyi sırasını koruyarak sığan parçalara böler; tek başına daha büyük olan bir öğe kendi parçasıdır. `remote_data::take` ve `watch::run` kullanır; `remote_data::trip` kendi sayar.
 
 #### `network::caller(request)`
 Bir isteği imzalayan üyenin adını döndürür; imza yanlışsa ya da çok eskiyse, çağrı başka bir üye içinse ya da daha önce geldiyse hiçbir şey döndürmez. Bu dosyadaki her handler onunla başlar. `site/alerts.cpp` tarafından da kullanılır.
@@ -85,7 +90,7 @@ Rooms thread'inin döngüsü: eşleştirme, beat'ler, kaybolan odalar. `main.cpp
 Bir world dosyasını home'dan parça parça indirir. Bir oda sunucusunun seviyeye ihtiyacı olduğunda `rooms.cpp` tarafından kullanılır.
 
 #### `network::send_beats_now()`
-Beat'leri hemen gönderir. `main.cpp` bunu kapanışta `stop_all`'dan sonra çağırır, böylece home'lar odaların bittiğini duyar.
+Beat'leri hemen, her home için ayrı bir thread'de gönderir ve onları bekler. `main.cpp` bunu kapanışta `stop_all`'dan sonra çağırır, böylece home'lar odaların bittiğini duyar.
 
 #### `network::add_routes(router)`
 On bir üyeden üyeye route'u kaydeder. `routes.cpp` tarafından çağrılır (`rooms::add_routes` içinde).
@@ -100,8 +105,8 @@ Bir çağrının sonucu: `value` (`{"n": count, "values": {"1": ...}}` ya da `{"
 #### `remote_data::call(home, game_id, room_id, module, name, arguments, later = false)`
 Bir odanın `ansekai.<module>.<name>` çağrısını, oyunu için home üzerinde çalıştırır. `later` ile, gidiş gerektiren bir çağrı hemen bir future döndürür ve oda kodu devam eder; yalnızca çağrıyı yapan kodda bekler.
 
-#### `remote_data::take(home, game_id, player, token, release)`
-Home bir oyuncunun verisini geri alır (ya da yalnızca burada yapılan değişiklikleri). Değişiklikler bu fonksiyon dönmeden önce home'a gider. `take_data` route handler'ından çağrılır. JSON döndürür; `error` alanı başarısızlık demektir.
+#### `remote_data::take(home, game_id, player, token, release, with_answer)`
+Home bir oyuncunun verisini geri alır (ya da yalnızca burada yapılan değişiklikleri). Değişiklikler bu fonksiyon dönmeden önce home'a gider ya da onları kendisi yazan bir home için cevabın `changes` alanında döner. `take_data` route handler'ından çağrılır. JSON döndürür; `error` alanı başarısızlık demektir.
 
 #### `remote_data::apply(home, game_id, player, token, name, arguments)`
 Home'un burada tutulan veriye istediği bir yazma. Burada bir oda çağrısı gibi yapılır; sonrasında anahtarın değerini ve sürümünü döndürür (başarıda `answer` alanı olan bir JSON). `apply_data` içinden çağrılır.
@@ -113,7 +118,7 @@ Home, bu sunucunun kopyalarını tuttuğu yolların değişikliklerini gönderdi
 Log için metin: kaç kopya, bekleyen yazma ve gidiş olduğu. Hiçbir şey olmadıysa boştur.
 
 #### `remote_data::flush_all()`
-Kapanışta: bekleyen her şeyi gönderir ve oyuncu verisini geri verir, böylece home onu kiralar bitmeden yazar. `main.cpp` içinden çağrılır.
+Kapanışta: bekleyen her şeyi gönderir ve oyuncu verisini geri verir, böylece home onu lease'ler bitmeden yazar; en çok 30 saniye sürer. `main.cpp` çağırır.
 
 #### `remote_data::run(stop)`
 Mevcut thread üzerinde bir döngü: stop gelene kadar bekleyen yazmaları gönderir ve kopyaları taze tutar. `main.cpp` içinden kendi `std::jthread`'inde başlatılır.
@@ -190,13 +195,13 @@ Bir odayı bitirir; `result` kaydında saklanan JSON metnidir. Oda açık değil
 Bir oyunun tüm odalarını bitirir (oyun silindi ya da hesap donduruldu).
 
 #### `forget_lost(database)`
-Odalar yalnızca bellekte yaşar. Başlangıçta, sunucu durduğunda açık olan odaların kayıtları kayıp olarak işaretlenir.
+Odalar yalnızca bellekte yaşar. Başlangıçta, ilk port açılmadan önce, sunucu durduğunda açık olan odaların kayıtları kayıp olarak işaretlenir.
 
 #### `running()`
 Bu sunucuda çalışan oda sayısı, diğer sunucuların oyunlarının odaları dahil.
 
 #### `stop_all(at_most)`
-Kapanışta: her oda kodunun `stop` fonksiyonunu çalıştırır ve home'una haber verir, en fazla verilen süre boyunca. `main.cpp` içinden çağrılır.
+Kapanışta: artık hiçbir oda başlamaz, her oda kodunun `stop`'unu çalıştırır ve home'una söyler, en çok verilen süre kadar. `main.cpp` çağırır.
 
 #### `struct Entry`, `join(game_id, room_id, player_id)`
 `Entry`: `ticket`, `url` (bu sunucu değilse oda sunucusunun adresi), `webtransport` (port ve belki sertifika hash'i, ya da null). `join`, oyuncunun açık bir odaya katılıp katılamayacağını denetler ve socket'i için bir ticket verir; hata bir koddur (`room_not_found`, `room_full`, `kicked` gibi diğerleri `room_join` içinde 403'e eşlenir). Başka bir sunucudaki bir oda, ticket'ını orada verir.
@@ -208,13 +213,13 @@ Bir istemci için açık bir odanın JSON'u, açık değilse boş.
 Uzak bir odanın öbür tarafı: bu sunucu, home'un gönderdiğine göre başka bir sunucunun oyunu için bir oda başlatır. Hata, home için bir koddur. `room_start` tarafından çağrılır.
 
 #### `close_here(room_id, reason)`
-Home istediği için, bu sunucunun bir odasını id ile kapatır. `room_close` ve `send_beats` tarafından çağrılır.
+Bu sunucunun bir odasını, home istediği için id ile kapatır. `room_close` ve `send_beat` çağırır.
 
 #### `homed_by(room_id, home)`
-Bu sunucunun bir odası o home'un bir oyunu için çalışıyorsa true. Yalnızca home oyuncu alabilir ya da odayı kapatabilir. `from_home` tarafından kullanılır.
+Bu sunucunun bir odası o home'un bir oyunu için çalışıyorsa true. Yalnızca home oyuncu alabilir ya da odayı kapatabilir. `from_home` ve `send_beat` tarafından kullanılır.
 
-#### `collect_beats()`
-Home adından JSON'a bir map: buradaki her odanın, son seferden beri home'una söylediği şey (oyuncular, kullanım, loglar, biten odalar). `send_beats` tarafından kullanılır.
+#### `collect_beats(busy = {})`
+Home adından JSON'a bir harita: buradaki her odanın son seferden beri home'una söyledikleri (oyuncular, kullanım, loglar, biten odalar). `busy` içindeki home'lar dışarıda kalır, hâlâ son beat'leriyle uğraşıyorlardır; odalarının yaptıkları sonraki beat ile gelir. `beat` ve `send_beats_now` kullanır.
 
 #### `return_beat(home, beat)`
 Home'un almadığı bir beat'i geri koyar, böylece kullanım ve bitişler kaybolmaz.
@@ -381,7 +386,7 @@ Dört adım, kilit yalnızca birincisinde ve üçüncüsünde tutulur.
 
 ### `backend/src/rooms/network.cpp` — üyeler arası imzalı çağrılar ve handler'ları
 
-Bu dosya, üyeler arasındaki oda protokolünün hem istemci tarafı (`call`, `fetch_world`, `send_beats`) hem de sunucu tarafıdır (route handler'ları). Sabitleri ve iki Luau script'i, yardımcıların ve handler'ların anonim bir namespace'i ve ardından public fonksiyonları vardır.
+Bu dosya, üyeler arasındaki oda protokolünün hem istemci tarafı (`call`, `fetch_world`, `send_beat`, `beat`) hem de sunucu tarafıdır (route handler'ları). Sabitleri ve iki Luau script'i, yardımcıların ve handler'ların anonim bir namespace'i ve ardından public fonksiyonları vardır.
 
 #### Dosyanın sabitleri
 Aşağıdaki tabloya bakın. Ana olanlar: başlık adları, `kSignatureLife`, `kRound`, beat ve kayıp turları.
@@ -419,9 +424,6 @@ Bir kez alıcı için imzalı çağrı yapmış üyeleri hatırlar. O andan sonr
 #### `handle()`
 Thread-local bir curl handle'ı döndürür (her kullanımda sıfırlanır), böylece bağlantılar açık kalır ve çağrılar her seferinde TLS ödemez. Bir handle hiçbir zaman thread'ler arasında paylaşılmaz.
 
-#### `is_uuid(text)`
-Metin 36 karakterse, 8, 13, 18, 23. konumlarda tire ve başka her yerde hex varsa true. Kötü bir oyun id'sinin veritabanına ulaşmaması için `world_piece` tarafından kullanılır.
-
 #### `text_field(body, name)`
 JSON'un bir string alanını alır; yoksa ya da string değilse boş string. Güvenilmeyen gövdeleri güvenle okumak için her yerde kullanılır.
 
@@ -434,11 +436,11 @@ Bir oda çağrısını köprü üzerinden kendi transaction'ında, `plugins::wri
 #### `home_batch(request)` — route `/api/network/rooms/batch`
 En büyüğü: odalar için kopya tutan bir üyenin home'a tek gidişte gönderdiği. Gövde alanları: `game`, `writes`, `reads`, `changes`, `calls`, `leases`, `renew` (`renew` bir nesnedir, geri kalanlar dizidir).
 İş sırası:
-1. Çağıranı ve JSON'u denetle (aksi halde 404). `writes`, `reads` ve `changes`'in en fazla 512 öğeli diziler olduğunu denetle (aksi halde 400 `invalid_request`). `calls` ve `leases` çok büyük ya da dizi değilse reddedilmez: sessizce atlanır.
+1. Çağıranı ve JSON'u denetle (aksi halde 404; `core::parse_json`, yani en çok 64 seviye). `writes`, `reads` ve `changes`'in en fazla 512 öğeli diziler olduğunu denetle (aksi halde 400 `invalid_request`). `calls` ve `leases` çok büyük ya da dizi değilse reddedilmez: sessizce atlanır.
 2. "Leases caller"ı üyeye ayarla (RAII struct `Caller`), böylece üyenin tuttuğu veri ona geri çağrı yapmaz. Sonunda temizlenir.
 3. Üyenin oyunun açık bir odası ya da son 10 dakikada kapanmış bir odası olmalıdır (yazmalar hâlâ yolda olabilir); aksi halde 404 `room_not_found`. Oyunun plugin erişimi mevcut olmalıdır (`find_access_by_id`).
 4. Oyun için bir CPU kapsamı başlat (kullanım).
-5. Önce `changes` yaz (`leases::write_changes`); başarısızlıklar log satırı olur.
+5. Önce `changes`'i yaz (`leases::write_changes`); başarısızlıklar log satırı olur. Artık hiçbir şey almayan lease'lerin token'ları `gone` içinde döner, üye o kopyaları hemen bırakır.
 6. `run_all`, yazmaları 64'lük run'lar halinde yazar, her run `kReads` ile bir transaction'dır; bir run commit olmazsa her çağrı `run_one` ile tek başına tekrarlanır, böylece tek bir kötü çağrı diğerlerini götürmez. `usable` yalnızca bilinen bir odası (`template_of` ile bulunur, önbelleğe alınır), `kModules` içinde bir modülü ve dizi olan bir `arguments`'i olan çağrıları kabul eder. Başarısız yazmalar odanın loglarına yazılır ("didn't reach the data of the game").
 7. `calls` (cevap bekleyen çağrılar) sırada sonra, sırayla çalışır ve `answers` içinde kendi yerlerine cevap verir; kullanılamayanlar `{"error":"room_not_found"}` olarak kalır. Lease'lerden önce çalışırlar, böylece daha önce yapılan bir çağrı, bir lease'in verdiği verinin içindedir.
 8. `leases`: her oyuncu için `leases::grant`, cevaplar `leases` içinde (verilmediyse null).
@@ -502,11 +504,14 @@ Bir katılma ticket'ı verir: `rooms::join` çağırır; hataları eşler: `room
 #### `room_close(request)` — route `/api/network/rooms/close`
 `rooms::close_here` çağırır; her zaman `{}`.
 
-#### `send_beats()`
-`collect_beats`'ten gelen her home için `/api/network/rooms/beat` çağırır. Çağrı başarısız olursa `return_beat` beat'i geri koyar. Başarıda, cevaptaki her `close` girdisi için `close_here` çalıştırır. `run` ve `send_beats_now` tarafından çağrılır.
+#### `send_beat(home, beat)`
+Tek bir beat'i `/api/network/rooms/beat`'e gönderir. Home'un almadığı bir beat `return_beat` ile geri konur. Başarıda cevabın `close` içinde adını verdiği odaları kapatır, ama yalnızca bu home için çalışan odaları (`homed_by`). Cevapsız çağrılardan sonra dinlenen bir home'a (`network::homes::may_ask`) yine de söylenir, yoksa bu arada odaları kapatırdı; ulaşan ilk beat dinlenmeyi bitirir (`asked`).
+
+#### `beat(stop)`
+Beat thread'inin döngüsü. Her saniye (`kBeatEvery`) beat'leri toplar ve her birini 16 thread'lik bir havuza (`kBeatThreads`) verir. Son beat'i hâlâ yolda olan bir home `busy` içindedir ve bu arada yenisini almaz. Böylece yavaş ya da gitmiş bir home başka hiçbir home'u, eşleştirme de hiçbir beat'i bekletmez: bir odadan 30 saniye hiçbir şey duymayan home onu kapatır.
 
 #### `finish(status, answer)`
-Bir durumu ve gövde metnini ya ayrıştırılmış JSON'a (2xx; boş ya da geçersiz gövde `{}` verir) ya da `Failure{status, parsed or null}` değerine çevirir. HTTP ve ağ taşıması için aynıdır.
+Bir durum kodunu ve gövde metnini ya ayrıştırılmış JSON'a (2xx; boş gövde `{}` verir) ya da `Failure{status, ayrıştırılmış ya da null}` değerine çevirir. Burada herkes bir cevabın alanlarını okur; bu yüzden JSON nesnesi olmayan bir 2xx cevabı da 502 (`kNotAnAnswer`) durumlu bir `Failure`'dır. HTTP ve ağ taşıması için aynıdır.
 
 #### `network::call`
 1. Gövde metnini (`json::dump`, kötü UTF-8 fırlatmasın diye `replace` hata işleyicisiyle), zamanı ve iki imzayı kurar: gossip anahtarıyla eski HMAC (yalnızca `protocol::readable(1)` ise, yani eski üyelere hâlâ izin veriliyorsa) ve bu node'un özel anahtarıyla Ed25519 imzası (varsa). Çağrının gittiği her yol için `address_to` alıcıyı, 16 baytlık yeni bir nonce'u ve `addressed_text` üzerindeki imzayı ekler: yarı yolda başarısız olan bir çağrı ulaşmış olabilir, bu yüzden taşımadan sonraki HTTP'nin kendi sayısı vardır.
@@ -524,13 +529,13 @@ Bölgenin üyelerini (bu sunucu hariç) her birinin açık oda sayısıyla, `joi
 `network_members`'tan (bölgesi boş olmayan satırlar) artı gossip sağlığından bölge başına bir girdi kurar. Sunucuları, sağlıklı olanları ve açık olanları (sağlıklı ve güncellenmeyen) sayar. `probe`: bu sunucu için boş string (istemci adresini zaten bilir); diğerleri için ilk sağlıklı üyenin adresi. Bu sunucunun kendi bölgesi eksikse eklenir (adsız olsa bile), bu sunucu güncelleniyorsa kapalı, değilse açık.
 
 #### `network::send_beats_now`
-`send_beats()` çağırır.
+Beat'leri toplar, her birini ayrı bir thread'de gönderir, sonra hepsini bekler.
 
 #### `network::address`
 `network::url_of`'a devreder.
 
 #### `network::run`
-`kRound` (250 ms) süreli, stop'ta uyanan bir `condition_variable_any` beklemesiyle döngü. Her turda (try/catch içinde; hatalar "rooms failed: ..." olarak stderr'e gider): `matching::run`; her `kBeatRounds` (4) turda `send_beats`; her `kLostRounds` (20) turda, `beat_at` değeri `kLostAfter` ("30 seconds")'dan eski olan diğer node'lardaki açık odaları "the server of the room stopped answering" sebebiyle ve `players = 0` ile kapatan bir `UPDATE`. `round % 4 == 0` tur 0'ı da içerdiğinden, başlangıçta hemen bir beat gider.
+Beat thread'ini başlatır. Sonra `kRound` (250 ms) süreli, stop'ta uyanan bir `condition_variable_any` beklemesiyle döner. Her turda (hatalar stderr'e "rooms failed: ..." olarak gider): `matching::run`; her `kLostRounds` (20) turda, diğer node'larda açık olup `beat_at` değeri `kLostAfter`'dan (30 saniye) eski olan odaları "the server of the room stopped answering" nedeni ve `players = 0` ile kapatan bir `UPDATE`. Hiç haber vermemiş bir odanın 90 saniyesi vardır (`kNeverTold`), sunucusu hâlâ büyük bir dünya yüklüyor olabilir. Kayıp oda araması ancak bu sunucu 30 saniye dinledikten sonra başlar: `listening_since`, başlangıç ya da veritabanının en son uzakta olduğu andır. Ondan önce kimse duyulamazdı, bu yüzden odalar sürelerini yeniden alır.
 
 #### `network::fetch_world`
 Dosya bütün olana kadar, mevcut offset ile `/api/network/worlds/piece` çağıran bir döngü (her biri için 20 sn zaman aşımı). Reddeder: eksik bir alan, `worlds::kMaxFileSize`'tan büyük bir `size`, geçersiz base64 ya da sondan önce boş bir parça. Dosyayı ya da hiçbir şeyi döndürür; son boyut söylenen boyuta eşit olmalıdır.
@@ -561,9 +566,13 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 | `kSignatureLife` | 60 sn | hâlâ geçerli olan imzalı bir çağrının yaşı |
 | `kConnectSeconds` | 3 | HTTP bağlanma zaman aşımı üst sınırı |
 | `kRound` | 250 ms | rooms thread'inin adımı |
-| `kBeatRounds` | 4 | her saniye beat |
-| `kLostRounds` | 20 | her beş saniyede kayıp oda denetimi |
-| `kLostAfter` | 30 saniye | bu kadar süredir beat atmayan bir node odası kayıp sayılır |
+| `kBeatEvery` | 1 s | bir home'a iki beat arası |
+| `kBeatThreads` | 16 | aynı anda haber verilen home sayısı |
+| `kLostRounds` | 20 | beş saniyede bir kayıp oda denetimi |
+| `kLostAfter` | 30 saniye | bu kadar beat göndermeyen node odası kayıptır; sunucu aramadan önce de bu kadar dinler |
+| `kNeverTold` | 90 saniye | hiç beat göndermemiş bir oda için aynısı |
+| `kMaxCallList` | 400 KB | tek çağrıdaki yazma ya da değişiklik listesi |
+| `kNotAnAnswer` | 502 | JSON nesnesi olmayan iyi bir cevabın durumu |
 | `kMaxBatch` | 512 | bir batch'te dizi başına çağrı |
 | `kWritesInRun` | 64 | run/transaction başına yazma |
 | `kWorldPiece` | 8 MiB | çağrı başına world baytı |
@@ -588,10 +597,11 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 - Eşleştirme sıraları yalnızca bellekte yaşar. Home'un yeniden başlatılması onları boşaltır.
 - `network::pick` bu sunucuyu bilerek dışarıda bırakır: bu sunucudaki bir oda `pick`'ten geçmez.
 - Handler'lar `thread_connection()` kullandıkları için `RouteMode::Blocking`'dir; bloklamayan bir route veritabanı işini ağ thread'inde yapardı.
+- Bir beat oda kapatabilir, ama yalnızca gittiği home'un odalarını. `send_beat` içindeki `homed_by` denetimini koruyun.
 
 ## Nasıl değiştirilir
 
-1. **Yeni bir üyeden üyeye route ekleme.** `network.cpp` içinde, anonim namespace'te bir handler `Response my_route(const Request &request)` yazın: `caller` çağırın, gövdeyi `json::parse(request.body, nullptr, false)` ile ayrıştırın, `is_object` denetleyin, alanları `text_field` ile okuyun, kötü çağıranlar için `error_response(404, "not_found")` ile cevaplayın. Onu `network::add_routes` içinde `add("/api/network/<area>/<name>", my_route)` ile kaydedin. Öbür taraftan `network::call(member, "/api/network/<area>/<name>", body)` ile çağırın. Yalnızca odanın home'u çağırabiliyorsa `from_home` ya da `is_home_of` kullanın.
+1. **Yeni bir üyeden üyeye route ekleme.** `network.cpp` içinde, anonim namespace'te bir handler `Response my_route(const Request &request)` yazın: `caller` çağırın, gövdeyi `core::parse_json(request.body)` ile ayrıştırın, `is_object` denetleyin, alanları `text_field` ile okuyun, kötü çağıranlar için `error_response(404, "not_found")` ile cevaplayın. Onu `network::add_routes` içinde `add("/api/network/<area>/<name>", my_route)` ile kaydedin. Öbür taraftan `network::call(member, "/api/network/<area>/<name>", body)` ile çağırın. Yalnızca odanın home'u çağırabiliyorsa `from_home` ya da `is_home_of` kullanın.
 2. **Bir oda sunucusunda kopyalanabilecek bir okuma çağrısı daha izin verme.** Onun `module.name` değerini `kReadCalls` içine ekleyin. `home_batch`'in `watch` lambda'sında, `watch::want`'ın alması gereken konu metnini ekleyin (bugün: `realtime <path>`, `data <player>`, `cache <key> <player>`). Home'un o veri değiştiğinde doğru `watch::*_changed` fonksiyonunu çağırdığından ve `remote_data.cpp`'nin kopyayı tutabildiğinden emin olun.
 3. **Uzak odaların yeni bir modül kullanmasına izin verme.** Modül adını `kModules` içine ekleyin. `kBridge` ve `kReads`'in `ansekai.<module>.<name>`'i bulduğunu denetleyin (fonksiyonu adıyla ararlar, bu yüzden modül plugin VM'ine açılmış olmalıdır).
 4. **Beat'e yeni bir alan ekleme.** Üretici: `rooms.cpp` içindeki `rooms::collect_beats` ve `return_beat`. Tüketici: `network.cpp` içindeki `home_beat` (`take` içinde, `bounded` ile). Alanı isteğe bağlı tutun, böylece eski üyeler çalışmaya devam eder.

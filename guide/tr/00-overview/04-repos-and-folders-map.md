@@ -66,7 +66,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | Modül | Ne yapar | Rehber | Mimari |
 | --- | --- | --- | --- |
 | `main.cpp` | Her şeyi başlatır, thread'lerin ve durdurma sırasının sahibidir | [backend-root](../backend-root/README.md) | [dosya](../../../backend/ARCHITECTURE.tr.md) |
-| `core` | Taban katman: ortam değişkenlerinden ayar, bir thread havuzu, bir watchdog, disk yardımcıları | [backend-core](../backend-core/README.md) | [dosya](../../../backend/src/core/ARCHITECTURE.tr.md) |
+| `core` | Taban katman: ortam değişkenlerinden ayar, bir thread havuzu, bir watchdog, disk yardımcıları, JSON okuyucusu, id denetimi | [backend-core](../backend-core/README.md) | [dosya](../../../backend/src/core/ARCHITECTURE.tr.md) |
 | `http` | Tsunagi üstünde HTTP/1.1 ve WebSocket sunucusu, router ve kapı | [backend-http](../backend-http/README.md) | [dosya](../../../backend/src/http/ARCHITECTURE.tr.md) |
 | `tls` | Sunucu için TLS (HTTPS'in şifrelemesi) | [backend-tls](../backend-tls/README.md) | [dosya](../../../backend/src/tls/ARCHITECTURE.tr.md) |
 | `webtransport` | Tarayıcılar ve sunucular arası çağrılar için QUIC ve HTTP/3 sunucusu | [backend-webtransport](../backend-webtransport/README.md) | [dosya](../../../backend/src/webtransport/ARCHITECTURE.tr.md) |
