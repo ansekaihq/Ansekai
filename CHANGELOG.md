@@ -61,11 +61,21 @@
 - Security: `POST /api/setup` asks for the setup code that `install.sh` prints, when `ANSEKAI_SETUP_TOKEN` is set.
 - Mail: codes go out before everything else, 4 mails at a time, and a code that ran out isn't sent any more. An address signs up 30 times an hour at most. The mail about a plan request names the account, its words stay on the admin page.
 - CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one. ThreadSanitizer leaves libcrypto alone like the Cassandra driver: OpenSSL 3 reads its shared tables without a lock, two TLS starts on two threads looked like a race.
+- Storage: the bytes of a deleted or replaced file stay on the disk for two days, also those of a deleted player or game, so a backup of the database from the night before still finds them. They go earlier when the disk gets short, and 2 GB of them wait for one game at most. `ANSEKAI_KEEP_DELETED` changes the two days, in seconds.
+- Storage: once a day a server compares its files with its database, `ANSEKAI_FILE_CHECK` changes how often, in seconds. Bytes no row names go after six days, files without their bytes are an alert to the admins: a backup that was put back shows what doesn't fit.
+- Storage: an upload brings the bytes it named and no more, and ends within 12 hours (`upload_too_slow`). The bytes of one that was refused always go.
+- Storage: deleted files, the cleanup of the store and the cache have threads of their own. Timers of plugins and the counting of usage no longer wait for them.
+- Storage: an alert says when the log of the file store is broken in the middle, like after a power cut. The server goes on with everything before that place.
+- Worlds: a world that is uploaded again just when its old file leaves the disk keeps its bytes, and an upload brings them again when they are missing.
+- Cache: a smaller limit for a game, clearing it and making room for the saves of an account no longer hold up the cache of everyone. Out of the keys on disk of a game the ones nobody used for the longest go first.
+- Cache: a deleted player takes its keys along, also those without an end.
 - Player Data: a sum that no number can hold is refused with `not_a_number` and the number from before stays. A value like that from before comes back as null and no longer closes the data of its player.
 - API: an id is written in small letters, one with capitals is refused.
 - API: JSON goes 64 lists and objects deep at most, a deeper body gets `invalid_request`. The `id` of a call to `/mcp` is a text, a number or null.
 - HTTP: the answer to a `HEAD` has no body.
 - Database: when the connection breaks in the middle of a run or a request nothing of it is kept, whatever the code catches, and the next one starts on a new connection.
+- WebTransport: a session may open 64 streams at once and no longer 64 in its whole life, a game that loads its files one by one gets all of them. A connection that closed frees what it held at once, and a handshake ends after 15 seconds.
+- Start: a server reads what its last run left before its first port opens. An error at the end of the start ends the process, systemd starts it again at once.
 
 ## 1.18.0
 

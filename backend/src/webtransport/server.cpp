@@ -1,6 +1,7 @@
 #include "ansekai/webtransport/server.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/places.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/request.hpp"
@@ -66,6 +67,7 @@ constexpr uint64_t kStreamWindow = 1 << 20;
 constexpr uint64_t kConnectionWindow = 4 << 20;
 constexpr uint64_t kMaxStreams = 64;
 constexpr std::chrono::seconds kIdleTimeout(30);
+constexpr std::chrono::seconds kHandshakeTime(15);          // A handshake that takes longer ends, packets that lead nowhere don't keep it
 constexpr std::size_t kMaxConnections = 20000;              // QUIC connections at once, a new one above this is left
 constexpr std::size_t kRetryAbove = 64;                     // Handshakes at once above this, a new client proves its address with a Retry first
 constexpr std::size_t kHandshakesPerAddress = 16;           // Handshakes of one address at once before it has to prove it
@@ -97,9 +99,10 @@ constexpr std::array<std::pair<uint64_t, uint64_t>, 11> kSettings = {{
     {0x2b603742, 1},           // ENABLE_WEBTRANSPORT of the drafts
     {0xc671706a, kMaxSessions}, // WEBTRANSPORT_MAX_SESSIONS of draft 7
     {0x14e9cd29, kMaxSessions}, // WT_MAX_SESSIONS
-    {0x2b61, kConnectionWindow}, // WT_INITIAL_MAX_DATA
-    {0x2b64, kMaxStreams},      // WT_INITIAL_MAX_STREAMS_UNI
-    {0x2b65, kMaxStreams},      // WT_INITIAL_MAX_STREAMS_BIDI
+    // These count over the whole life of a session, so they are as big as they can be: QUIC limits the bytes and streams at once
+    {0x2b61, (uint64_t{1} << 62) - 1}, // WT_INITIAL_MAX_DATA
+    {0x2b64, uint64_t{1} << 60},       // WT_INITIAL_MAX_STREAMS_UNI
+    {0x2b65, uint64_t{1} << 60},       // WT_INITIAL_MAX_STREAMS_BIDI
 }};
 
 namespace
@@ -331,7 +334,6 @@ namespace ansekai::webtransport
         std::deque<std::string> datagrams; // With their quarter stream id in front
         std::unique_ptr<tsunagi::Timer> timer;
         bool closing = false;
-        bool draining = false;
         int peer = -1; // A connection of a member and not of a browser, known with the first stream
         uint64_t id = 0;
         ngtcp2_ccerr error{};
@@ -579,7 +581,7 @@ namespace
             headers["Content-Type"] = response.content_type;
         }
 
-        json body = response.body.empty() ? json() : json::parse(response.body, nullptr, false);
+        json body = response.body.empty() ? json() : ansekai::core::parse_json(response.body);
         json head = {{"status", response.status}, {"headers", headers}, {"body", body.is_discarded() ? json() : body}};
 
         if (response.length)
@@ -1414,7 +1416,9 @@ namespace
         connection.streams[control].kind = Stream::Kind::Ignored;
         connection.streams[control].out.append(control_bytes());
 
-        nghttp3_conn_set_max_client_streams_bidi(connection.h3, ngtcp2_conn_get_streams_bidi_left(connection.conn));
+        // How many streams the client may open, it only ever grows: a bigger number here, like what the client allows this server, would end the process
+        // with the first stream that is given back
+        nghttp3_conn_set_max_client_streams_bidi(connection.h3, kMaxStreams);
 
         return nghttp3_conn_bind_control_stream(connection.h3, kFakeControlStream) == 0 && nghttp3_conn_bind_qpack_streams(connection.h3, encoder, decoder) == 0;
     }
@@ -1617,10 +1621,16 @@ namespace
         return 0;
     }
 
-    int quic_stream_close(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t rx_error, uint64_t, void *user_data, void *)
+    int quic_stream_close(ngtcp2_conn *conn, uint32_t, int64_t stream_id, uint64_t rx_error, uint64_t, void *user_data, void *)
     {
         auto &connection = *static_cast<Connection *>(user_data);
         auto found = connection.streams.find(stream_id);
+
+        // The limit is of streams at once, the other side may open another one for each that ended
+        if (ngtcp2_conn_is_local_stream(conn, stream_id) == 0)
+        {
+            ngtcp2_is_bidi_stream(stream_id) != 0 ? ngtcp2_conn_extend_max_streams_bidi(conn, 1) : ngtcp2_conn_extend_max_streams_uni(conn, 1);
+        }
 
         // The stream of a session ending ends nothing, the CONNECT does
         if (found != connection.streams.end() && found->second.kind == Stream::Kind::WebTransport)
@@ -1655,9 +1665,15 @@ namespace
         return 0;
     }
 
-    int quic_stream_reset(ngtcp2_conn *, int64_t stream_id, uint64_t, uint64_t, void *user_data, void *)
+    // The other side gave a stream up. This side has nothing to say on it either: a stream that stays open here counts among the ones at once for good
+    int quic_stream_reset(ngtcp2_conn *conn, int64_t stream_id, uint64_t, uint64_t error, void *user_data, void *)
     {
         auto &connection = *static_cast<Connection *>(user_data);
+
+        if (ngtcp2_is_bidi_stream(stream_id) != 0)
+        {
+            ngtcp2_conn_shutdown_stream_write(conn, 0, stream_id, error);
+        }
 
         if (connection.h3 != nullptr)
         {
@@ -1842,7 +1858,7 @@ namespace
     void flush(Connection &connection)
     {
         // Inside a callback of ngtcp2 nothing may be written, who called it writes after it
-        if (connection.draining || connection.reading)
+        if (connection.reading)
         {
             return;
         }
@@ -2116,19 +2132,10 @@ namespace
 
         connection.reading = false;
 
-        // The other side closed, the connection waits three PTOs for late packets and goes
-        if (result == NGTCP2_ERR_DRAINING)
-        {
-            Connection *pointer = &connection;
-
-            connection.draining = true;
-            connection.timer->after(std::chrono::nanoseconds(ngtcp2_conn_get_pto(connection.conn) * 3), [pointer] { drop(*pointer); });
-            return;
-        }
-
         if (result != 0)
         {
-            if (result == NGTCP2_ERR_DROP_CONN || result == NGTCP2_ERR_CRYPTO)
+            // The other side closed: it reads nothing anymore, so what waits for it goes at once. Its late packets find no connection and are left
+            if (result == NGTCP2_ERR_DRAINING || result == NGTCP2_ERR_DROP_CONN || result == NGTCP2_ERR_CRYPTO)
             {
                 drop(connection);
                 return;
@@ -2233,6 +2240,7 @@ namespace
         ngtcp2_settings_default(&settings);
         settings.initial_ts = now_ns();
         settings.max_tx_udp_payload_size = kMaxPacket;
+        settings.handshake_timeout = static_cast<ngtcp2_duration>(std::chrono::duration_cast<std::chrono::nanoseconds>(kHandshakeTime).count());
 
         ngtcp2_transport_params params;
 

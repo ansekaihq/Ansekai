@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -92,6 +93,9 @@ namespace ansekai::cache
     // Forget every key of a game, for a game that stopped or was deleted
     void drop_game(const std::string &game);
 
+    // Forget every key of a player, for a player that was deleted: a key without an end would stay for good
+    void drop_player(const std::string &game, const std::string &player);
+
     // What a game keeps in the cache
     Usage game_usage(const std::string &game);
 
@@ -109,6 +113,6 @@ namespace ansekai::cache
     Usage node_usage();
     int64_t memory_budget();
 
-    // Forget keys that ran out and shrink the disk store now and then, the ticker calls it
-    void sweep();
+    // Forget keys that ran out, delete what was thrown away and shrink the disk store now and then, on the current thread until the stop
+    void run(std::stop_token stop);
 } // namespace ansekai::cache

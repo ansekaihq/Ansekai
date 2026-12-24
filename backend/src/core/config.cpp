@@ -86,6 +86,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.tls_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_TLS_PORT", "4443")));
     config.status_minute_seconds = std::max(1, std::stoi(env_or("ANSEKAI_STATUS_MINUTE", "60")));
     config.metrics_minute_seconds = std::max(1, std::stoi(env_or("ANSEKAI_METRICS_MINUTE", "60")));
+    config.keep_deleted_seconds = std::max(0, std::stoi(env_or("ANSEKAI_KEEP_DELETED", "172800")));
+    config.file_check_seconds = std::max(1, std::stoi(env_or("ANSEKAI_FILE_CHECK", "86400")));
     config.guest_sweep_seconds = std::max(1, std::stoi(env_or("ANSEKAI_GUEST_SWEEP", "3600")));
     config.releases_path = env_or("ANSEKAI_RELEASES_PATH", "/opt/ansekai/releases");
     config.release_state_path = env_or("ANSEKAI_RELEASE_STATE", "/var/lib/ansekai-release");

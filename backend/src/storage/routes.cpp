@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/games.hpp"
@@ -23,6 +25,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -31,6 +34,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::http::error_response;
 using ansekai::http::Exchange;
 using ansekai::http::Request;
@@ -47,6 +51,7 @@ using ansekai::storage::Folder;
 using ansekai::storage::NewFile;
 using ansekai::storage::Settings;
 using json = nlohmann::json;
+using Clock = std::chrono::steady_clock;
 
 /**
  * Constants
@@ -86,26 +91,6 @@ namespace
         uint64_t offset = 0;
         uint64_t length = 0;
     };
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     std::string text_field(const json &body, const char *name)
     {
@@ -256,7 +241,7 @@ namespace
 
     Response http_call(const Request &request, std::string_view method)
     {
-        json params = json::parse(request.body, nullptr, false);
+        json params = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !params.is_object())
         {
@@ -395,7 +380,7 @@ namespace
     {
     public:
         Upload(StreamContext context, NewFile file, Settings settings, bool metered, std::shared_ptr<ansekai::storage::Reservation> reservation)
-            : context_(context), file_(std::move(file)), settings_(std::move(settings)), metered_(metered), reservation_(std::move(reservation))
+            : context_(context), file_(std::move(file)), settings_(std::move(settings)), metered_(metered), reservation_(std::move(reservation)), size_(reservation_->bytes)
         {
         }
 
@@ -405,6 +390,16 @@ namespace
 
             if (failure_ || !start())
             {
+                done(false);
+                return;
+            }
+
+            received_ += bytes.size();
+
+            // Its room was held for the size it named and for so long, more than that is no upload of ours anymore
+            if (received_ > size_ || Clock::now() - started_ > ansekai::storage::kMaxUploadTime)
+            {
+                failure_ = received_ > size_ ? error_response(413, "file_too_large") : error_response(408, "upload_too_slow");
                 done(false);
                 return;
             }
@@ -503,7 +498,7 @@ namespace
             // Nothing points to the new bytes, they can go with the next sweep
             try
             {
-                database.query("UPDATE storage_trash SET due_at = now() WHERE object = $1", {file_.object});
+                ansekai::storage::refuse_file(database, file_);
             }
             catch (const std::exception &)
             {
@@ -528,6 +523,9 @@ namespace
         std::string holding_; // Kura needs the bytes until its callback
         std::optional<Response> failure_;
         std::shared_ptr<ansekai::storage::Reservation> reservation_; // The room it holds until it ends
+        uint64_t size_;                                              // What it said it brings
+        uint64_t received_ = 0;
+        Clock::time_point started_ = Clock::now();
     };
 
     // Reads a file out of Kura in pieces, a reader keeps its bytes even if the file is replaced meanwhile
@@ -826,7 +824,7 @@ namespace
             return refuse(error_response(400, "invalid_access"));
         }
 
-        if (static_cast<int64_t>(body_size) > ansekai::storage::max_file_size(database, caller->game_id, caller->settings))
+        if (body_size > static_cast<uint64_t>(std::max<int64_t>(ansekai::storage::max_file_size(database, caller->game_id, caller->settings), 0)))
         {
             return refuse(error_response(413, "file_too_large"));
         }
@@ -985,7 +983,7 @@ namespace
 
     Response panel_change(const Request &request, const std::function<Response(const ansekai::games::GameDetail &, const File &, const json &)> &run)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -1012,7 +1010,7 @@ namespace
     // Folders of the panel, a path with everything inside it
     Response folder_call(const Request &request, const std::function<Response(const std::string &, const json &)> &run)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -1031,7 +1029,7 @@ namespace
 
     Response change_settings(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -1227,7 +1225,7 @@ Response ansekai::storage::server_call(const GameAccess &access, std::string_vie
 std::expected<std::shared_ptr<Exchange>, Response> ansekai::storage::open_tunnel(std::string_view head, const std::string &peer, bool secure, StreamContext context,
                                                                                 uint64_t &body_size)
 {
-    json value = json::parse(head, nullptr, false);
+    json value = ansekai::core::parse_json(head);
 
     if (!value.is_object())
     {
@@ -1272,6 +1270,11 @@ std::expected<std::shared_ptr<Exchange>, Response> ansekai::storage::open_tunnel
         if (!size)
         {
             return std::unexpected(error_response(400, "invalid_size"));
+        }
+
+        if (*size > ansekai::http::kMaxBodySize)
+        {
+            return std::unexpected(error_response(413, "file_too_large"));
         }
 
         for (const char *field : {"name", "access", "folder", "id"})

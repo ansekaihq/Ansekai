@@ -6,7 +6,7 @@ Ansekai oyunlar için bir backend'dir. Oyun geliştirici panelde bir "oyun" olu�
 
 Bir dosya aynı anda iki şeydir. **Satır** (kim, hangi ad, hangi boyut, hangi erişim) PostgreSQL tablolarında durur: `storage_files`, `storage_folders` ve `storage_trash`. **Baytlar** ise **Kura**'da durur (Kura = Ansekai nesne deposu; io_uring tabanlı ağ ve dosya motoru olan **Tsunagi** üzerine kurulmuştur). Tüm oyunlar `files` adlı tek bir Kura bucket'ını paylaşır. Bir dosyanın Kura anahtarı `<gameId>/<fileId>/<random>` biçimindedir (random kısım 16 onaltılık karakterdir) ve dosyanın `object` değeri diye anılır. Object adı kimseye gösterilmez. Bir dosyayı dosyanın tüm ömrü boyunca bulan şey dosya id'sidir (bir UUID).
 
-Bu bölümde dört dosya vardır. `storage.hpp` ve `storage.cpp` HTTP içermeyen mantığı taşır: deponun açılması, disk alanı rezervasyonları, ad ve klasör doğrulaması, veritabanı sorguları, imzalı bağlantılar ve ölü baytları silen süpürme (sweep). `routes.hpp` ve `routes.cpp` HTTP tarafını taşır: JSON çağrıları (`info`, `list`, `url`, `update`, `delete`), akışlı (streamed) yükleme ve indirme, panel rotaları ve aynı yükleme ile indirmenin WebSocket ya da WebTransport akışı üzerinden de çalışmasını sağlayan "tünel" (tunnel).
+Bu bölümde dört dosya vardır. `storage.hpp` ve `storage.cpp` HTTP içermeyen mantığı taşır: deponun açılması, disk alanı rezervasyonları, ad ve klasör doğrulaması, veritabanı sorguları, imzalı bağlantılar, ölü baytları silen süpürme (sweep) ve deponun veritabanıyla günlük karşılaştırması. `routes.hpp` ve `routes.cpp` HTTP tarafını taşır: JSON çağrıları (`info`, `list`, `url`, `update`, `delete`), akışlı (streamed) yükleme ve indirme, panel rotaları ve aynı yükleme ile indirmenin WebSocket ya da WebTransport akışı üzerinden de çalışmasını sağlayan "tünel" (tunnel).
 
 Aşağıda kullanılan terimler: **main** = merkezi Ansekai sunucusu. **node** = oyunları barındıran filonun tek bir sunucusu. **home** = bir oyunun üzerinde yaşadığı node; oyunun dosyaları kendi home'unda durur. **plugin** = bir oyun için sunucuda çalışan Luau betiği (`server_call` kullanır). **module** = bir oyunun tek bir özelliği (storage, kendi ayarlarıyla bir modüldür). **plan** = oyunun sahibi hesabın aboneliği; dosya boyutunu ve toplam alanı sınırlar. **account** = oyunların sahibi olan kullanıcı. **cloud saves** = Player Data, Realtime Database, diskteki cache ve dosyalar arasında paylaşılan, hesap genelindeki alan bütçesi. **world** = bir fizik sahnesi dosyası (world'ler de baytlarını `put_object` ile tutar). **Exchange** = HTTP katmanının akışlı bir gövde (body) için kullandığı nesne (`write`, `finish`, `read` metotları vardır).
 
@@ -16,7 +16,7 @@ Aşağıda kullanılan terimler: **main** = merkezi Ansekai sunucusu. **node** =
 startup (main.cpp)      storage::open(path)        -> opens Kura store, makes bucket "files"
                         storage::add_routes(router)
                         open_tunnel handed to the WebSocket and WebTransport servers
-ticker (main.cpp)       storage::sweep(db)         -> removes dead bytes, compacts now and then
+main.cpp (own thread)   storage::run(...)          -> removes dead bytes, compacts now and then, compares store and database
 
 UPLOAD  (HTTP POST /api/storage/upload, or a tunnel head {"method":"upload"})
   open_tunnel (tunnel only): build a fake HTTP head, run site::gate
@@ -26,11 +26,11 @@ UPLOAD  (HTTP POST /api/storage/upload, or a tunnel head {"method":"upload"})
      reserve        : hold disk + account room for the bytes
      begin_file     : pick id + object name, insert storage_trash row (due in 1 day)
      -> Upload exchange
-  Upload::write  (each piece) -> Kura writer
+  Upload::write  (each piece) -> counts bytes and time -> Kura writer
   Upload::finish -> Kura writer finishes -> thread pool -> commit_file
      commit_file (one transaction): count limit, INSERT/UPDATE storage_files,
                   storage-full check, DELETE the trash row, COMMIT
-     fail -> trash row due now, so the next sweep drops the bytes
+     fail -> refuse_file: trash row due at once, the next sweep drops the bytes
 
 DOWNLOAD (HTTP GET /api/storage/file, or a tunnel head {"method":"download"})
   open_download: find file, signed link OR key/cookie, readable?, gate, ETag, Range
@@ -40,10 +40,11 @@ JSON CALLS (POST /api/storage/info|list|url|update|delete)
   http_call -> client_call(access, "storage.xxx", params, token)
   (WebSocket etc. call client_call directly; plugins call server_call)
 
-SWEEP: rows of storage_trash with due_at <= now -> Kura remove -> delete the row
+SWEEP: rows of storage_trash that were due two days ago -> does a row still name the bytes? -> Kura remove -> delete the row
+LOOK:  once a day, the names in the store against the rows of the database, both ways
 ```
 
-Ana fikir şudur: **önce baytlar, sonra satır**. Baytlar Kura'ya yazılır ve ancak diske güvenle yerleştiklerinde `commit_file` dosyayı görünür yapar. Yazmadan önce bir `storage_trash` satırı "bir gün içinde bu baytlara kimse sahip çıkmazsa sil" der. Commit bu satırı kaldırır. Silinen ya da değiştirilen bir dosyanın object'i de çöpte (trash) kalır (bkz. "Dikkat edilmesi gerekenler" bölümü).
+Ana fikir şudur: **önce baytlar, sonra satır**. Baytlar Kura'ya yazılır ve ancak diske güvenle yerleştiklerinde `commit_file` dosyayı görünür yapar. Yazmadan önce bir `storage_trash` satırı "bir gün içinde bu baytlara kimse sahip çıkmazsa sil" der. Commit bu satırı kaldırır. Silinen ya da değiştirilen bir dosyanın object'i de çöpe (trash) gider ve orada iki gün bekler: daha önce alınmış bir veritabanı yedeği onu hâlâ adlandırır.
 
 ## Dosyalar
 
@@ -82,7 +83,7 @@ Bir yüklemenin olmak istediği şey: `id`, `game_id`, `owner_id`, `name`, `cont
 `commit_file` sonucu: `Done`, `NotFound` (artık var olmayan bir dosyanın değiştirilmesi ya da beklenmeyen bir hata), `StorageFull` (planın alanı dolu), `TooManyFiles` (oyuncu dosya sınırında ya da oyun planının dosya sınırında).
 
 #### Bildirilen fonksiyonlar
-`open`, `store`, `disk_full`, `has_room`, `Reservation` ile `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `sweep`, `file_json`, `folder_json`. Her biri aşağıda `storage.cpp` altında açıklanır.
+`open`, `store`, `disk_full`, `has_room`, `Reservation` ile `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `refuse_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `run`, `file_json`, `folder_json`. Her biri aşağıda `storage.cpp` altında açıklanır.
 
 ### `include/ansekai/storage/routes.hpp` — HTTP tarafının genel arayüzü
 
@@ -112,7 +113,12 @@ Bir plugin'in tek bir JSON çağrısını çalıştırır (`plugins/vm.cpp` içi
 - `kBytesForFile` = 16 KB: planın bulut kaydının bu kadarı için bir dosya daha; bu daha çok veriyorsa geçerlidir. Depo her dosyanın adını bellekte tutar.
 - `kMaxFoldersInGame` = 10000: panelin bir oyunda oluşturduğu boş klasörler.
 - `kSweepBatch` = 200: her süpürmede kaldırılan satır sayısı.
-- `kCompactEvery` = 120: her 120. süpürmede sıkıştırma (compaction) (`main.cpp` içindeki ticker süpürmeyi her `kTickPeriod` = 5 saniyede çalıştırır, yani yaklaşık her 10 dakikada bir sıkıştırma olur).
+- `kSweepPeriod` = 5 saniye: iki süpürme arasındaki süre.
+- `kCompactEvery` = 120: her 120. süpürmede sıkıştırma (compaction), yaklaşık her 10 dakikada bir. `kCompactInNeed` = 6: diskte yer azaldığında her 6. süpürmede.
+- `kShareEvery` = 12: her 12. süpürmede, dakikada bir, `keep_to_share` çalışır. `kMostWaitingOfGame` = 2 GB: bir oyunun silinen dosyalarından bekleyen bayt. `kMostWaiting` = 200000: baktığı silinmiş nesneler, en yenileri.
+- `kLookPage` = 1000: karşılaştırmanın bir adımda baktığı nesne ya da satır; bir adım bir süpürmeyle birlikte çalışır.
+- `kFirstLook` = 10 dakika: ilk karşılaştırma açılıştan bu kadar sonra gelir, daha kısaysa `ANSEKAI_FILE_CHECK` kadar sonra.
+- `kShortShare` = 10: ayrılan alanın üstünde diskin onda birinden azı boşsa silinen baytlar artık beklemez.
 - `kCompactBelow` = 0.5: canlı baytları yarıdan az olan bir Kura segmenti yeniden yazılır.
 - `kMaxContentTypeSize` = 127.
 - `kMaxReserve` = 512 MiB, `kReserveShare` = 20: yüklemelerin boş bıraktığı alan (512 MiB ile diskin yirmide birinden küçük olanı); çünkü Kura günlüğü (log) ve sıkıştırma buna ihtiyaç duyar.
@@ -131,7 +137,7 @@ Bir veritabanı satırını (`ANSEKAI_FILE_COLUMNS` sırasında 12 sütun) bir `
 Epoch'tan beri geçen saniye cinsinden geçerli zaman.
 
 #### `open(path)`
-Kura deposunu özel bir Tsunagi loop'unda (64 giriş) açar ve asenkron sonucu `wait_for` ile bekler. `files` bucket'ı yoksa oluşturur. Depo ya da bucket başarısız olursa `std::runtime_error` fırlatır. Sunucu başlamadan önce çalışır (`main.cpp`, yol `config.storage_path` ya da `<source>/storage` içinden gelir). Depoyu ve yolu globallerde saklar.
+Kura deposunu özel bir Tsunagi loop'unda (64 giriş) açar ve asenkron sonucu `wait_for` ile bekler. `files` bucket'ı yoksa oluşturur. Depo ya da bucket başarısız olursa `std::runtime_error` fırlatır. Sunucu başlamadan önce çalışır (`main.cpp`, yol `config.storage_path` ya da `<source>/storage` içinden gelir). Depoyu ve yolu globallerde saklar. Kura, logunun bozuk bir yerinin arkasında bütün kayıtlar bulduysa (`unread_records`) bir log satırı yazar ve adminlere söyler: depo okuyabildiğiyle devam eder, kalanı bir `.log.broken` dosyasında tutar ve sonraki açılışa kadar sıkıştırma yapmaz.
 
 #### `disk_full()`
 `has_room(0)` false ise, yani disk ayrılan alanın altındaysa true döner. routes.cpp içindeki `write_failure`, "storage_failed" ile "disk_full" arasında karar vermek için bunu kullanır.
@@ -143,7 +149,7 @@ Bir mutex, ayrılan baytların toplamı ve hesap id'sinden ayrılan baytlara bir
 Ayrılan alanı mutex altında geri verir: `bytes` değerini toplamdan (asla sıfırın altına inmeden) ve hesap girdisinden çıkarır, sıfıra inen girdiyi siler. `Upload` exchange'i rezervasyonu `shared_ptr` ile tutar, bu yüzden yükleme nasıl biterse bitsin, yükleme nesnesi öldüğünde alan serbest kalır.
 
 #### `reserve(bytes, account, account_used, account_limit, refusal)`
-Bir yükleme için alan ayırır. Mutex altında iki şeyi denetler. Önce `has_room(reserved_total + bytes)`: değilse `refusal = "disk_full"`. Sonra `account_used + reserved_of_account + bytes > account_limit`: öyleyse `refusal = "storage_full"`. İkisi de `nullptr` döndürür. Aksi halde toplamlara ekler ve bir `Reservation` döndürür. Neden var: tek başına sığan yüklemeler birlikte diski doldurabilir. `account`, bir limiti paylaşan herhangi bir addır: `open_upload` hesabı, `worlds::keep_upload` bir oyunun dünyalarını kullanır.
+Bir yükleme için alan ayırır. Mutex altında iki şeyi denetler. Önce `has_room(reserved_total + bytes)`: değilse `refusal = "disk_full"`. Sonra baytları hesapta kalanla, `account_limit - account_used` ile karşılaştırır: sığmıyorsa `refusal = "storage_full"`. İkisi de, çağıran hangi boyutu söylerse söylesin hiçbir toplam taşmayacak şekilde yazılmıştır. İkisi de `nullptr` döndürür. Aksi halde toplamlara ekler ve bir `Reservation` döndürür. Neden var: tek başına sığan yüklemeler birlikte diski doldurabilir. `account`, bir limiti paylaşan herhangi bir addır: `open_upload` hesabı, `worlds::keep_upload` bir oyunun dünyalarını kullanır.
 
 #### `has_room(bytes)`
 Deponun yolu için `std::filesystem::space` sorar. Ayrılan alan `min(512 MiB, capacity/20)`'dir. `available >= reserve` ve `available - reserve >= bytes` ise true döner. Diske sorulamazsa (hata) true döner: "yazma işlemi söyler".
@@ -203,13 +209,17 @@ Yüklemeyi tek bir transaction içinde görünür yapar.
 3. Hesabın kullandığı alanı sorar (`storage_bytes + file_bytes`); veritabanı trigger'ı bu satırı zaten saymıştır. `usage::saves_fit` hayır derse `StorageFull` döndürür.
 4. Yeni bir dosya için: oyunun dosyalarını sayar, boş bir dosya da dosyadır. `kMinFilesInGame` ile `planın storage_bytes'ı / kBytesForFile` değerlerinin büyüğünden fazlası `TooManyFiles` verir. Trigger bu noktada hesabın satırını tutar, bu yüzden aynı anda gelen yüklemeler birbirini sayar.
 5. Yeni object için trash satırını siler ve commit eder. `Done` döndürür.
-Erken dönüşler `Transaction`'ın kapsam dışına çıkınca geri alınmasına (rollback) bırakılır (commit edilmez). Çağıran bu durumda yeni baytları vadesi gelmiş olarak işaretler.
+Artık yerinde olmayan bir trash satırı, baytları süpürmenin aldığını söyler; dosya hiçbir şeyi göstermeyeceği için `NotFound` ile reddedilir.
+Erken dönüşler `Transaction`'ın kapsam dışına çıkınca geri alınmasına (rollback) bırakılır (commit edilmez). Çağıran bu durumda yeni baytları `refuse_file` ile bırakır.
+
+#### `refuse_file(database, file)`
+Dosya olamayan bir yüklemenin baytlarını bırakır. Tek bir ifade trash satırını `-infinity` vadesiyle yazar, sonraki süpürme onu alır: bu baytları hiç kimse görmedi, silinen bir dosyanınkiler gibi beklemezler. Satır gitmişse yeniden yazar; bir `storage_files` satırı nesneyi adlandırıyorsa hiçbir şey yapmaz: cevabı kaybolan bir commit dosyayı aslında yapmıştır. `Upload::commit` tarafından çağrılır.
 
 #### `update_file(database, game_id, id, name, access, folder, result)`
 `COALESCE` ile `UPDATE`: yalnızca verilen alanlar değişir; `updated_at = now()`. Satır yoksa false döndürür. Erişimi değiştirmek bağlantı imzasını değiştirir (access imzalanır).
 
 #### `delete_file(database, game_id, id)`
-Satırı siler. Bir satırın gidip gitmediğini döndürür. Baytlar bir sonraki süpürmeyle gider: bir veritabanı trigger'ı object'i `storage_trash`'e koyar (`020_storage.sql` içindeki `count_storage_files` trigger'ı, bir DELETE'te ya da object'i değiştiren bir UPDATE'te eski object'i `due_at = now()` ile `storage_trash`'e ekler; ayrıca hesabın `file_bytes` sayaçlarını da taşır).
+Satırı siler. Bir satırın gidip gitmediğini döndürür. Baytlar iki gün kalır (`ANSEKAI_KEEP_DELETED`), diskte yer azalırsa daha kısa. Bir veritabanı trigger'ı object'i `storage_trash`'e koyar (`020_storage.sql` içindeki `count_storage_files` trigger'ı, bir DELETE'te ya da object'i değiştiren bir UPDATE'te eski object'i `due_at = now()` ile `storage_trash`'e ekler; ayrıca hesabın `file_bytes` sayaçlarını da taşır).
 
 #### `sign_url(database, file, seconds)`
 Saniyeyi 1..7 gün aralığına sıkıştırır ve `/api/storage/file?id=...&expires=...&signature=...` döndürür. Bağlantıya sahip herkes süresi dolana kadar dosyayı okuyabilir.
@@ -221,16 +231,38 @@ Saniyeyi 1..7 gün aralığına sıkıştırır ve `/api/storage/file?id=...&exp
 Sunucu kodu için. 1 MiB'den büyük dosyaları reddeder. İş parçacığının kendi loop'unu (`thread_loop()`) kullanır, Kura'dan bir okuyucu alır ve bir döngüyle bir string doldurur. Herhangi bir hatada ya da kısa okumada boş döndürür. `plugins/vm.cpp` tarafından çağrılır.
 
 #### `put_object(object, bytes)`
-Baytları bucket'a çağıranın seçtiği bir adla yazar (modülün bir dosyası değil; örneğin bir world dosyası). Hata olursa stderr'e yazdırır; işe yarayıp yaramadığını döndürür. Aynı adı taşıyan bir `storage_trash` satırı onları daha sonra kaldırır. `worlds/routes.cpp` tarafından çağrılır.
+Baytları bucket'a çağıranın seçtiği bir adla yazar (modülün bir dosyası değil; örneğin bir world dosyası). Hata olursa stderr'e yazdırır; işe yarayıp yaramadığını döndürür. Aynı adı taşıyan bir `storage_trash` satırı onları daha sonra kaldırır, o sırada bir dünya sürümü onları adlandırmıyorsa. `worlds/routes.cpp` tarafından çağrılır.
 
 #### `get_object(object, max_size, range)`
 Bu tür baytları ya da bir bayt aralığını `(offset, length)` okur. Eksikse, `remaining()` değeri `max_size`'ın üzerindeyse veya disk başarısız olursa boş döner. `worlds/shapes.cpp`, `worlds/routes.cpp`, `rooms/network.cpp` tarafından çağrılır.
 
 #### `object_size(object)`
-Kura `head` ile boyut; eksikse boş. `rooms/network.cpp` tarafından çağrılır.
+Kura `head` ile boyut; eksikse boş. `rooms/network.cpp`, `worlds/routes.cpp` ve karşılaştırma tarafından çağrılır.
 
-#### `sweep(database)`
-Ticker üzerinde çalışır. Depo açık değilse döner. `due_at <= now()` olan en fazla 200 trash satırını, en eskiden başlayarak alır, her object'i Kura'dan kaldırır, sonra satırı siler. Kura'dan gelen bir `NotFound` kaldırılmış sayılır ("hiç ulaşmayan baytlar da aynı şekilde gitmiştir"). Başka bir hata yazdırılır ve döngüyü durdurur (satır bir sonraki deneme için kalır). Her 120. çağrıda ayrıca depoyu sıkıştırır (`kCompactBelow` = 0.5); bir `Busy` sonucu yok sayılır, diğer hatalar yazdırılır.
+#### `kUuid` ve `kNamed` (özel)
+Veritabanındaki bir satırın `o` nesnesini adlandırıp adlandırmadığını cevaplayan bir SQL parçası. Sunucunun yaptığı iki ad biçimini bilir: `<oyun>/<dosya>/<rastgele>` `storage_files` içinde, `worlds/<oyun>/<özet>` `world_versions` içinde aranır, ikisi de bir indeksle. Adın tamamı satırın gösterdiği ad olmalıdır; kimlikleri büyük harfle yazılmış bir ad kimsenin değildir. Başka her biçim adlandırılmış sayılır, böylece sunucunun bilmediği hiçbir şeye dokunulmaz.
+
+#### `short_of_space()` (özel)
+Boş yer, `has_room`'un ayırdığı alan ile diskin onda birinin toplamından azsa true. O zaman silinen baytlar artık beklemez ve depo daha sık sıkıştırılır: yeni dosyaların yeri eski baytlardan önce gelir.
+
+#### `take_out(database, loop, object, keep)` (özel)
+Bir nesneyi çöpten tek transaction içinde çıkarır. Vadesi hâlâ geçmişse satırı kilitler (`FOR UPDATE SKIP LOCKED`; başkasının tuttuğu satır sonraya kalır), `kNamed`'e sorar, hiçbir satır adlandırmıyorsa baytları Kura'dan siler, trash satırını siler ve commit eder. Kura'nın `NotFound` cevabı silinmiş sayılır. Satır baytlar gidene kadar kilitli kalır; aynı baytları yeniden getiren bir yükleme bekler ve onları ondan sonra saklar. Kura'nın başka bir hatası yazdırılır ve false verir, satır sonraki deneme için kalır.
+
+#### `keep_to_share(database, loop)` (özel)
+Bir oyunun silinen dosyalarından bekleyen baytları `kMostWaitingOfGame` altında tutar. Bunlar planın dışındadır; sürekli yazıp silen bir oyun diski, onunla birlikte de iki günü herkesten alırdı. Silinen nesnelerin üzerinden en yeniden başlayarak geçer, boyutlarını oyuna göre toplar ve sınırı aşanları çıkarır, yani en eskiler gider.
+
+#### `sweep(database, keep_deleted)` (özel)
+Bir tur: `due_at` değeri en az `keep_deleted` kadar önce olan en çok `kSweepBatch` trash satırı, en eskiden başlayarak, her biri `take_out` ile; deponun ilk sorununda durur. Diskte yer azaldığında `keep_deleted` 0 sayılır. Her `kShareEvery`. turda `keep_to_share` çağırır. Her `kCompactEvery`. turda (yer azaldıysa `kCompactInNeed`) depoyu sıkıştırır (`kCompactBelow` = 0.5); bir `Busy` sonucu yok sayılır, diğer hatalar yazdırılır.
+
+#### `class Look` (özel)
+Deponun veritabanıyla bir karşılaştırması, her adımda `kLookPage` kadar. İkisinden birinin geri konan yedeği ötekinden başka bir andan kalmadır, bu sınıf birbirine uymayanı bulur.
+- `step(database, keep_deleted)`: sonraki sayfaya bakar, her şeye bakıldıysa true. Önce deponun nesneleri, sonra `storage_files` satırları, sonra dünya sürümleri.
+- `objects(...)`: bir sayfa ad listeler ve hiçbir satırın adlandırmadıklarını `keep_deleted`'in iki katı sonraki vadeyle çöpe koyar. Süpürmenin beklemesiyle birlikte bu, silinen bir dosyanınkinin üç katıdır: yanlış yedeğin geri konduğunu fark etmeye zaman kalır. Sunucunun kullandığından başka harf içeren bir ada dokunulmaz.
+- `rows(...)`: bir sayfa satırın adlandırdığı her nesnenin boyutunu Kura'ya sorar. Eksik olan, bir satır onu hâlâ adlandırıyorsa sayılır.
+- `tell()`: sayıları loga yazar. Baytları olmayan dosyalar ayrıca bir uyarı olur, aynı kayıp için bir kez.
+
+#### `run(stop, keep_deleted, check_every)`
+Dosyalara bakan thread'in döngüsü; `main.cpp` onu `ANSEKAI_KEEP_DELETED` ve `ANSEKAI_FILE_CHECK` ile başlatır. Her 5 saniyede bir `sweep` ve, bir karşılaştırma sürüyorsa, onun bir adımını yapar. İlk karşılaştırma açılıştan 10 dakika sonra, sonrakiler bir öncekinin bitişinden `check_every` sonra başlar. Bir istisna yazdırılır ve sonraki tur devam eder; süren bir karşılaştırmayı bitirir, yarısı bir şey söylemez, sonraki en geç 10 dakika sonra başlar. Döngü stop token ile biter.
 
 #### `file_json(file)` ve `folder_json(folder)`
 SDK'nın gördüğü JSON. Dosya anahtarları: `id`, `name`, `contentType`, `size`, `etag`, `access`, `folder`, `ownerId` (sahip yoksa null), `createdAt`, `updatedAt`. Klasör anahtarları: `name`, `path`, `files`, `bytes`. Kura object adı asla eklenmez.
@@ -248,9 +280,6 @@ Bir Kura yazma hatasını bir cevaba çevirir: `TooLarge` 413 `file_too_large` v
 
 #### `struct Range` (özel)
 Bir bayt aralığının `offset` ve `length` değerleri.
-
-#### `is_uuid(text)` (özel)
-36 karakter, 8, 13, 18, 23. konumlarda tire, diğer yerlerde onaltılık. Her id'yi SQL'e ulaşmadan önce korur (aksi halde `::uuid` dönüşümleri hata fırlatırdı).
 
 #### `text_field(body, name)` ve `optional_text(body, name)` (özel)
 Bir JSON nesnesinin string alanını okurlar: birincisi alan eksikse ya da string değilse boş string verir; ikincisi `nullopt` verir.
@@ -295,11 +324,11 @@ Inline ile attachment arasında karar verir. `;` sonrası parametreleri atar, k�
 `Content-Disposition` kurar: `inline` ya da `attachment`, ASCII bir `filename` (ASCII olmayan baytlar `_` olur) ve RFC 5987 `filename*=UTF-8''...`.
 
 #### `class Upload : Exchange` (özel)
-Bir yüklemenin gövdesini Kura'ya alır. Üyeler: context, `NewFile`, `Settings`, `metered_`, bir Kura `ObjectWriter`, `holding_` (Kura'nın callback'ine kadar canlı tutulan baytlar), `failure_` ve `Reservation`.
-- `write(bytes, done)`: oyun için bir `cpu::Scope` açar (CPU hesabı); zaten başarısızsa ya da writer başlayamıyorsa `done(false)`. Aksi halde baytları tutar ve yazar; hatada bir `write_failure` cevabı saklar.
+Bir yüklemenin gövdesini Kura'ya alır. Üyeler: context, `NewFile`, `Settings`, `metered_`, bir Kura `ObjectWriter`, `holding_` (Kura'nın callback'ine kadar canlı tutulan baytlar), `failure_`, `Reservation`, `size_` (head'inin getireceğini söylediği), `received_` ve `started_`.
+- `write(bytes, done)`: oyun için bir `cpu::Scope` açar (CPU hesabı); zaten başarısızsa ya da writer başlayamıyorsa `done(false)`. Geleni sayar: `size_`'dan fazlası 413 `file_too_large` ile, başlangıçtan `kMaxUploadTime` sonra gelen bir parça 408 `upload_too_slow` ile biter. Aksi halde baytları tutar ve yazar; hatada bir `write_failure` cevabı saklar.
 - `finish(answer)`: başarısızsa saklanan hatayla cevap verir. Değilse writer'ı bitirir; başarıda `commit`'i thread pool'a, `game:<oyun>` grubunun `files:<oyun>` şeridine verir, böylece biten yüklemeler oyunlarının payından gider; cevabı loop'a geri gönderir, iş bir `http::Returning` tutar. Pool meşgulse `busy_response` cevaplar (trash satırı sonra temizler).
 - `start()` (özel): Kura writer'ını content type ile tembel (lazy) olarak oluşturur; oluşturamazsa bir hata saklar.
-- `commit(size, etag)` (özel, thread pool): `commit_file`'ı try/catch içinde çağırır (istisna `NotFound` sayılır). `Done` durumunda: metered ise `usage::meter().add_files(game, 0, size)`; replace için 200, yeni dosya için 201 ile `{file}` cevaplar. Aksi halde yeni object'in trash satırını hemen vadesi gelmiş yapar (elinden gelenin en iyisi, best effort) ve 403 `storage_full`, 403 `too_many_files` ya da 404 `file_not_found` cevaplar.
+- `commit(size, etag)` (özel, thread pool): `commit_file`'ı try/catch içinde çağırır (istisna `NotFound` sayılır). `Done` durumunda: metered ise `usage::meter().add_files(game, 0, size)`; replace için 200, yeni dosya için 201 ile `{file}` cevaplar. Aksi halde baytları `refuse_file` ile bırakır (elinden gelenin en iyisi, best effort) ve 403 `storage_full`, 403 `too_many_files` ya da 404 `file_not_found` cevaplar.
 
 #### `class Download : Exchange` (özel)
 Bir dosyayı Kura'dan parçalar halinde okur. Bir Kura okuyucusu, dosya bu arada değiştirilse bile baytlarını korur.
@@ -343,7 +372,7 @@ Panel klasör çağrılarının ortak çerçevesi: JSON gövde, `gameId` ile oyu
 `client_call` gibi ama oyuncu kuralları yok: `storage.list` herhangi bir `playerId` ile filtreleyebilir, her şeyi gösterir (private dahil); diğer metotlar dosyayı oyunda bulur ve `info`, `url`, `update` ya da `delete` çalıştırır.
 
 #### `storage::open_tunnel(head, peer, secure, context, body_size)`
-JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `key`, `token`, `contentType` CR ya da LF içermemelidir. `upload` için: `size` zorunludur (işaretsiz sayı, yoksa 400 `invalid_size`); `name` (her zaman), `access`, `folder`, `id` (boş değilse) değerlerini bir sorgu metnine kopyalar; `body_size`'ı ayarlar; `Content-Length` ve `Content-Type` ile sahte bir `POST /api/storage/upload` head'i kurar. `download` için: sorgu `id`; `GET /api/storage/file`; `offset` ve `length` bir `Range` header'ına dönüşür. Bilinmeyen metot 400 `unknown_method` verir. `Host: tunnel`, `X-Ansekai-Key` ve `Authorization: Bearer` ekler. Bunu `http::parse_head` ile ayrıştırır, `peer` ve `secure` değerlerini ayarlar, `site::gate` çalıştırır (aynı geçit uygulanır), sonra `open_upload` ya da `open_download`'ı çağırır. Böylece tek bir denetim kümesi her taşıma yoluna (transport) hizmet eder.
+JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `key`, `token`, `contentType` CR ya da LF içermemelidir. `upload` için: `size` zorunludur (işaretsiz sayı, yoksa 400 `invalid_size`; `http::kMaxBodySize` üstü 413 `file_too_large`); `name` (her zaman), `access`, `folder`, `id` (boş değilse) değerlerini bir sorgu metnine kopyalar; `body_size`'ı ayarlar; `Content-Length` ve `Content-Type` ile sahte bir `POST /api/storage/upload` head'i kurar. `download` için: sorgu `id`; `GET /api/storage/file`; `offset` ve `length` bir `Range` header'ına dönüşür. Bilinmeyen metot 400 `unknown_method` verir. `Host: tunnel`, `X-Ansekai-Key` ve `Authorization: Bearer` ekler. Bunu `http::parse_head` ile ayrıştırır, `peer` ve `secure` değerlerini ayarlar, `site::gate` çalıştırır (aynı geçit uygulanır), sonra `open_upload` ya da `open_download`'ı çağırır. Böylece tek bir denetim kümesi her taşıma yoluna (transport) hizmet eder.
 
 #### `storage::add_routes(router)`
 Şunları kaydeder:
@@ -370,8 +399,14 @@ JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `k
 | `kMaxFilesPerPlayer` | 10000 | en büyük `maxFilesPerPlayer` ayarı |
 | `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | bir oyunun dosyaları: 10000 ya da daha çoksa planın her 16 KB'ı için bir |
 | `kMaxFoldersInGame` | 10000 | bir oyunun boş klasörleri |
-| `kSweepBatch` | 200 | süpürme başına trash satırı |
-| `kCompactEvery` | 120 | sıkıştırmalar arası süpürme sayısı |
+| `kSweepBatch` / `kSweepPeriod` | 200 / 5 sn | süpürme başına trash satırı, süpürmeler arası süre |
+| `kCompactEvery` / `kCompactInNeed` | 120 / 6 | sıkıştırmalar arası süpürme sayısı, ve diskte yer azaldığında |
+| `kShareEvery` / `kMostWaitingOfGame` | 12 / 2 GB | her oyunun payına iki bakış arasındaki süpürme sayısı, silinen dosyalarından bekleyen bayt |
+| `kShortShare` | 10 | yer azaldı: ayrılan alanın üstünde diskin onda birinden azı boş |
+| `kLookPage` / `kFirstLook` | 1000 / 10 dk | karşılaştırmanın adım başına ad sayısı, ilk başlangıcı |
+| `kMaxUploadTime` | 12 saat | en uzun yükleme |
+| `ANSEKAI_KEEP_DELETED` | 172800 sn | silinen bir dosyanın baytlarının ne kadar kaldığı |
+| `ANSEKAI_FILE_CHECK` | 86400 sn | depo ile veritabanının ne sıklıkta karşılaştırıldığı |
 | `kCompactBelow` | 0.5 | canlı payı bunun altındaki segment yeniden yazılır |
 | `kMaxContentTypeSize` | 127 | en uzun content type |
 | `kMaxReserve` / `kReserveShare` | 512 MiB / 20 | boş tutulan alan: min(512 MiB, disk/20) |
@@ -390,15 +425,16 @@ Erişim seviyeleri: `private` (sahip ve panel), `players` (oyunun oturum açmı�
 ## Dikkat edilmesi gerekenler
 
 - **Önce baytlar, sonra satır.** Bir dosyanın görünür olduğu tek yer `commit_file`'dır. Bayt yazan yeni bir yol eklerseniz, önce bir `storage_trash` satırı eklemeli ve commit'te kaldırmalısınız.
-- **Başarısız commit'ler object'i vadesi gelmiş işaretlemeli.** `Upload::commit` başarısızlıkta `due_at = now()` ayarlar. Bu olmazsa baytlar bir gün yaşardı.
-- **`open`'dan önce asla `store()` çağırmayın.** Null işaretçiyi dereference eder. `sweep` denetler; `store()` denetlemez.
+- **Başarısız commit'ler object'i bırakmalı.** `Upload::commit` başarısızlıkta `refuse_file` çağırır. Bu olmazsa baytlar bir gün, sonra iki gün daha beklerdi.
+- **Yeni bir object adı biçimi `kNamed`'e de eklenmeli.** Bilmediği bir ad adlandırılmış sayılır; süpürme trash satırını siler ve baytları sonsuza kadar tutardı.
+- **`open`'dan önce asla `store()` çağırmayın.** Null işaretçiyi dereference eder. `store()` denetlemez.
 - **Rezervasyon ömrü.** Alan, `Upload`'ın tuttuğu `Reservation`'ın destructor'ında geri verilir. Bayt sayısını başka bir yere kopyalarsanız çift serbest bırakmayın.
 - **Kilitler.** `reserved_mutex`, `has_room` sırasında tutulur (bir dosya sistemi çağrısı); kısa tutun. `commit_file` oyuncu satırını kilitler (`FOR UPDATE`); kilitlenmeleri (deadlock) önlemek için sırayı koruyun: önce players satırı, sonra files. Transaction erken dönüşlerde commit edilmez, destructor'daki rollback'e güvenir.
-- **Thread'ler.** `Upload::commit` ve tüm veritabanı işi `db::thread_connection()` ile thread pool üzerinde çalışır; Kura çağrıları loop üzerinde çalışır. `read_bytes`, `put_object`, `get_object`, `sweep` `thread_loop()` kullanır ve `wait_for` üzerinde bloke olur, bu yüzden ağ loop'unda çalışmamalıdır.
+- **Thread'ler.** `Upload::commit` ve tüm veritabanı işi `db::thread_connection()` ile thread pool üzerinde çalışır; Kura çağrıları loop üzerinde çalışır. `read_bytes`, `put_object`, `get_object` ve süpürme `thread_loop()` kullanır ve `wait_for` üzerinde bloke olur, bu yüzden ağ loop'unda çalışmamalıdır.
 - **Bağlantılar etag'i ve access'i taşır.** Baytları değiştirmek ya da erişimi değiştirmek eski bağlantıları bilerek geçersiz kılar.
 - **İmzalı bağlantı yine geçitten geçer.** Durdurulmuş oyunları, sınırları ya da adres kurallarını atlamaz.
 - **Ölçümleme (metering).** Yalnızca oyun istemcileri ölçülür (`metered`); panel ücretsizdir. İndirme baytları parça başına, yükleme baytları commit'te eklenir.
-- **SQL'den önce UUID denetimi.** Bir istemciden gelen her id `is_uuid`'den geçer. Atlanırsa kötü bir id `::uuid` dönüşümünde hata fırlatır.
+- **SQL'den önce UUID denetimi.** Bir istemciden gelen her id `core::is_uuid`'den geçer; o, id'leri yalnız küçük harfle tanır. Atlanırsa kötü bir id `::uuid` dönüşümünde hata fırlatır.
 - **Replace sahibi korur.** Bir istemci yalnızca kendi dosyasını değiştirebilir; panel oyunun herhangi bir dosyasını değiştirebilir.
 - **Klasörler yalnızca metindir.** Bir dosyanın klasörü bir sütundur; `storage_folders` yalnızca boş klasörleri tutar. Bir klasörü taşımak önekleri `substr` ile yeniden yazar.
 - **Inline türler bir güvenlik listesidir.** `shown_inline`'a HTML ya da SVG eklemek, yüklenen betiğin site origin'inde çalışmasına izin verirdi. `Content-Security-Policy: sandbox` ikinci bir korumadır.

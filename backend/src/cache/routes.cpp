@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/players/routes.hpp"
@@ -25,6 +27,7 @@ using ansekai::cache::Owner;
 using ansekai::cache::Result;
 using ansekai::cache::Tier;
 using ansekai::cache::Write;
+using ansekai::core::is_uuid;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -40,7 +43,7 @@ namespace
     // The limit a game set for itself on disk, empty when it takes all of its plan
     std::optional<int64_t> game_disk_limit(ansekai::db::Database &database, const std::string &game_id)
     {
-        json settings = json::parse(ansekai::games::find_module(database, game_id, "cache").settings, nullptr, false);
+        json settings = ansekai::core::parse_json(ansekai::games::find_module(database, game_id, "cache").settings);
         auto limit = settings.is_object() ? settings.find("maxDisk") : settings.end();
 
         if (!settings.is_object() || limit == settings.end() || !limit->is_number_integer())
@@ -49,26 +52,6 @@ namespace
         }
 
         return limit->get<int64_t>();
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     std::string text_field(const json &body, const char *name)
@@ -81,7 +64,7 @@ namespace
     json entry_json(const Entry &entry)
     {
         return {{"key", entry.key},
-                {"value", json::parse(entry.value)},
+                {"value", ansekai::core::stored_json(entry.value)},
                 {"tier", ansekai::cache::tier_name(entry.tier)},
                 {"expiresAt", ansekai::cache::expiry_json(entry.expires_at)}};
     }
@@ -242,7 +225,7 @@ namespace
 
     Response http_call(const Request &request, std::string_view method)
     {
-        json params = json::parse(request.body, nullptr, false);
+        json params = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !params.is_object())
         {
@@ -300,7 +283,7 @@ namespace
     // Null gives it all of the plan again
     Response panel_settings(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -343,7 +326,7 @@ namespace
 
         if (settings.contains("maxDisk"))
         {
-            ansekai::cache::shrink_game(game, settings["maxDisk"].get<int64_t>());
+            ansekai::cache::shrink_game(ansekai::db::id(game), settings["maxDisk"].get<int64_t>());
         }
 
         return {.body = json{{"maxDisk", settings.contains("maxDisk") ? settings["maxDisk"] : json(nullptr)}}.dump()};
@@ -351,7 +334,7 @@ namespace
 
     Response panel_clear(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -372,7 +355,7 @@ namespace
             return error_response(404, "game_not_found");
         }
 
-        ansekai::cache::drop_game(game);
+        ansekai::cache::drop_game(ansekai::db::id(game));
 
         return {.body = "{}"};
     }

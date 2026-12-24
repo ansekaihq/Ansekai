@@ -23,7 +23,7 @@ open_upload(): checks ticket, name, engine, size  <-- save_world() base64 --+
    |  Upload::finish() -> thread pool -> keep_upload() <-+
    v
 keep_upload(): game stopped? 120 an hour? room for the bytes? -> parse() -> build() -> storage_trash row
-   -> put_object() -> transaction: world row, world_versions row, prune old
+   -> bytes there already? else put_object() -> add_version(), a transaction: world row, world_versions row, prune old
 
 Room opens (rooms.cpp)
    worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build(), keep()
@@ -186,13 +186,13 @@ Bir uint32'yi makine sırasıyla (little endian) ekler.
 Bir parçanın ve bir gövdenin JSON'unu üretir (`read_body`'nin tersi). `name` yalnızca boş değilse yazılır.
 
 #### `parse(file)`
-Sırayla denetler: boyut en fazla 32 MB; en az 12 bayt ve `AWLD` sihirli değeri; format 1'e eşit; JSON boyutu sığıyor; veri başlangıcı (başlık + 4'ün katına yuvarlanmış JSON) dosyanın içinde; JSON ayrışıyor (istisna yok: `json::parse(..., nullptr, false)`) ve en fazla 16384 elemanlı bir `bodies` dizisi var; her gövde `read_body` ile; isteğe bağlı `objects` (dizi, en fazla 256, `read_object` ile); isteğe bağlı `source` içinde yalnızca en fazla 100 baytlık `engine`, `version`, `scene` metinleri kopyalanır. İkili veri `World::data` içine kopyalanır. Yan etki: yok. Çağıranlar: `keep_upload`, `shared`.
+Sırayla denetler: boyut en fazla 32 MB; en az 12 bayt ve `AWLD` sihirli değeri; format 1'e eşit; JSON boyutu sığıyor; veri başlangıcı (başlık + 4'ün katına yuvarlanmış JSON) dosyanın içinde; JSON ayrışıyor (istisna yok: `core::parse_json`) ve en fazla 16384 elemanlı bir `bodies` dizisi var; her gövde `read_body` ile; isteğe bağlı `objects` (dizi, en fazla 256, `read_object` ile); isteğe bağlı `source` içinde yalnızca en fazla 100 baytlık `engine`, `version`, `scene` metinleri kopyalanır. İkili veri `World::data` içine kopyalanır. Yan etki: yok. Çağıranlar: `keep_upload`, `shared`.
 
 #### `write(world)`
 JSON'u üretir (`bodies`, `source` ve yalnızca varsa `objects`), sonra sihirli değeri, formatı, JSON boyutunu, JSON'u, 4'ün katına kadar sıfır dolgusunu, ardından ikili veriyi yazar. `parse(write(w))` eşit bir dünyayı geri vermelidir.
 
 #### `object_name(game_id, hash)`
-`"worlds/" + game_id + "/" + hash` döndürür.
+`"worlds/" + game_id + "/" + hash` döndürür, id küçük harfle (`db::id`); böylece çağıran ne yazmış olursa olsun her sürümün tek adı vardır.
 
 ### `Ansekai/backend/src/worlds/shapes.cpp` — Jolt şekillerini üretme ve önbelleğe alma
 
@@ -344,11 +344,11 @@ Bir biletten okunan kullanıcı kimliği ve oyun kimliği.
 #### `local_key()`, `now_seconds()`, `local_ticket(user, game)`, `read_local_ticket(ticket)`
 Oyunun home'u bu sunucu olduğunda bilet `world.<user>.<game>.<until>.<hmac>` biçimindedir ve süreç başlangıcında üretilen rastgele bir anahtarla imzalanır (süreç kadar yaşar; bir bilet yalnızca 10 dakika yaşar). Okuyucu öneki, sabit zamanlı `same_text` ile HMAC'i, biçimi ve süresinin dolmadığını denetler. Ağı olmayan bir sunucunun main anahtarı yoktur, bu yüzden bu yerel anahtarı kullanır.
 
-#### `is_uuid(text)`, `text_field(body, name)`, `valid_name(name)`, `known_engine(engine)`
-`is_uuid`: 36 karakter, 8, 13, 18, 23. konumlarda tire, diğerlerinde onaltılık (hex) karakter. `text_field`: string alan ya da boş. `valid_name`: 1 ila 64 karakter, harf, rakam, boşluk, `-`, `_`, `.`; başta ya da sonda boşluk yok. `known_engine`: `unity` veya `godot`.
+#### `text_field(body, name)`, `valid_name(name)`, `known_engine(engine)`
+`text_field`: string alan ya da boş. `valid_name`: 1 ila 64 karakter, harf, rakam, boşluk, `-`, `_`, `.`; başta ya da sonda boşluk yok. `known_engine`: `unity` veya `godot`.
 
 #### `panel_game(request, game_id)`
-Kullanıcı oturum açmışsa, kimlik bir UUID ise ve `games::find_game` bu kullanıcının oyunun bu sunucudaki sahibi olduğunu söylüyorsa oyun kimliğini döndürür; aksi halde `nullopt` (rotalar başka oyunları ele vermemek için 404 yanıtlar).
+Kullanıcı oturum açmışsa, kimlik bir UUID ise ve `games::find_game` bu kullanıcının oyunun bu sunucudaki sahibi olduğunu söylüyorsa oyun kimliğini küçük harfle döndürür; aksi halde `nullopt` (rotalar başka oyunları ele vermemek için 404 yanıtlar).
 
 #### `world_json(row)`, `kWorldColumns`, `world_query(where)`
 Satırdan JSON'a: id, name, engine, `locked` (engine `panel` değilse true: dışa aktarılmış bir dünya panelde düzenlenemez), version, updatedAt, geçerli sürümün size/bodies/triangles değerleri (yoksa null). Sorgu, `world_versions`'ı geçerli sürümde LEFT JOIN yapar.
@@ -374,8 +374,11 @@ Bir şablon dünyayı adıyla belirtiyorsa ya da canlı sürümü onunla açıl�
 #### `upload_ticket` — `POST /api/worlds/ticket {gameId}`
 Yalnızca main (bir düğüm 404 yanıtlar). Oturum açmayı (401) ve sahip olunan, silinmemiş bir oyunu (404) şart koşar, durdurulmuş olanı reddeder (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`). Home başka bir düğümse ve beklemede ya da kapalıysa: 503 `node_down`. `{url, ticket, maxSize}` yanıtlar: bu sunucu home ise `url` boştur; bilet yereldir ya da `world_upload` amacıyla `network::homes::member_ticket` tarafından verilen bir üye biletidir. Kod yorumu nedenini açıklar: bir panel bileti, oyunun home'undaki tüm rotaları açardı; yalnızca dünya yazabilen bir deploy anahtarı onu almamalıdır.
 
+#### `add_version(database, game, name, engine, object, hash, size, world)`
+Baytları depoda olan bir sürümün satırı; oyun satırını kilitleyen tek bir transaction içinde, böylece dünyalarının yüklemeleri tek sırada durur. Panel kaydetmeleri mevcut bir panel dünyası ister (409 `world_locked`); yeni bir ad, sürüm 1 ile dünyayı oluşturur (limit 20); mevcut bir panel dünyası bir dışa aktarımı reddeder (409 `world_of_the_panel`); aksi halde sürüm eski + 1'dir. En yeni sürüm aynı hash'e sahipse hiçbir şey değişmez: çöp satırı kaldırılır ve cevap `{unchanged: true}` olur. Aksi halde `world_versions` ekler, `worlds`'ü günceller ve çöp satırını kaldırır. Bu onu kilitler, buradan sonra hiçbir süpürme baytlara dokunmaz; yine de gitmişlerse cevap 500 `storage_failed` olur ve hiçbir şey saklanmaz. Son olarak `version - 30` ve altındaki sürümleri, bir şablon sürümü onlarla açılmıyorsa siler. Dünya ve sürümle 201 döndürür.
+
 #### `keep_upload(user, game, name, engine, file)`
-Çekirdek. Thread havuzunda çalışır. Bir şeye mal olmayan her şey, dosyaya bakılmadan önce gelir: oyunu bul (404), `games::refuse_stopped` (423, 403; kilitten önce alınmış bir bilet işe yaramaz), bir oyunun saatte 120 yüklemesi (`Retry-After` ile 429 `rate_limited`, `kUploadsOfGame`; panelin kayıtları da sayılır). Sonra hash. Bu hash oyun için henüz saklanmadıysa `storage::reserve`, sürüm satırını alana kadar baytların yerini tutar: boş diske (507 `disk_full`) ve oyunun 512 MB'ına (413 `worlds_full`) göre; böylece aynı anda gelen yüklemeler birbirini sayar. Ardından `parse` (mesajla 400 `invalid_world`) ve `build` (yine 400: Jolt'un üretemediği bir dosya asla bir odaya ulaşmaz). Yeni bir hash için: 1 gün sonra vadesi dolan bir `storage_trash` satırı ekle (böylece bir çökme geride hiçbir şey bırakmaz), `put_object` (500 `storage_failed`). Sonra bir transaction içinde (oyun satırı kilitli): panel kaydetmeleri mevcut bir panel dünyası ister (409 `world_locked`); yeni bir ad, sürüm 1 ile dünyayı oluşturur (limit 20); mevcut bir panel dünyası bir dışa aktarımı reddeder (409 `world_of_the_panel`); aksi halde sürüm eski + 1'dir. En yeni sürüm aynı hash'e sahipse hiçbir şey değişmez: çöp satırı kaldırılır ve cevap `{unchanged: true}` olur. Aksi halde `world_versions` ekler, `worlds`'ü günceller, çöp satırını kaldırır ve `version - 30` ve altındaki sürümleri, bir şablon sürümü onlarla açılmıyorsa siler. Dünya ve sürümle 201 döndürür.
+Çekirdek. Thread havuzunda çalışır. Bir şeye mal olmayan her şey, dosyaya bakılmadan önce gelir: oyunu bul (404), `games::refuse_stopped` (423, 403; kilitten önce alınmış bir bilet işe yaramaz), bir oyunun saatte 120 yüklemesi (`Retry-After` ile 429 `rate_limited`, `kUploadsOfGame`; panelin kayıtları da sayılır). Sonra hash. Bu hash oyun için henüz saklanmadıysa `storage::reserve`, sürüm satırını alana kadar baytların yerini tutar: boş diske (507 `disk_full`) ve oyunun 512 MB'ına (413 `worlds_full`) göre; böylece aynı anda gelen yüklemeler birbirini sayar. Ardından `parse` (mesajla 400 `invalid_world`) ve `build` (yine 400: Jolt'un üretemediği bir dosya asla bir odaya ulaşmaz). Sonra 1 gün sonra vadesi dolan `storage_trash` satırı: aradaki bir çökme geride hiçbir şey bırakmaz ve eski bir sürümün aynı baytlarını o anda çıkaran bir süpürme beklenir. Ancak ondan sonra depoya baytların gerçekten ve doğru boyutta orada olup olmadığını sorar, değilse `put_object` ile getirir (500 `storage_failed`). En son `add_version`. O reddederse çöp satırının vadesi hemen gelir (`-infinity`); başka bir sürüm baytları adlandırıyorsa süpürme onlara yine dokunmaz.
 
 #### `from_base64(text)`
 OpenSSL `EVP_DecodeBlock` ile çözer; uzunluk 4'ün katı olmalıdır; dolgu baytlarını çıkarır.
@@ -446,7 +449,7 @@ Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/fi
 - `parse` içinde fazladan bilinmeyen JSON alanları yok sayılır; bilinmeyen şekil tipleri hatadır.
 - Bir dosyanın limitleri oda açılırken yeniden denetlenir, çünkü `shared` ayrıştırır ve üretir. Bir limiti aşan saklı bir sürüm oda açmaz.
 - Dosyadan veri alan yeni bir şekil tipi `Totals` içinde bir toplam ister, yoksa birçok gövde aynı veriyi sınırsız adlandırabilir.
-- `keep_upload` içinde yükleme sırası önemlidir: önce yer ayırma ve çöp satırı, sonra `put_object`, sonra sürüm satırı ve çöp satırının kaldırılması. Bir çökmeyi güvenli yapan budur.
+- `keep_upload` içinde yükleme sırası önemlidir: önce yer ayırma ve çöp satırı, sonra depoya bakış ve `put_object`, sonra sürüm satırı ve çöp satırının kaldırılması. Bir çökmeyi güvenli yapan ve süpürmeyi yeniden gelen baytlardan uzak tutan budur.
 - Kilitler: 20 dünya limitini ve sürüm numaralarını doğru tutmak için `create_world` ve `keep_upload` içinde oyun satırı `FOR UPDATE` kilidi tutulur.
 - Migration'lar yalnızca eklemelidir (proje kuralı): `worlds`, `world_versions` tablolarını değiştirmek yeni bir migration demektir (migration'lar bu bölümde değildir).
 - `write`, sunucu rotaları ya da başka herhangi bir sunucu kodu tarafından çağrılmaz; dosyaları dışa aktarıcılar yazar ve onu yalnızca `tests/fuzz/world_fuzz.cpp` çağırır.

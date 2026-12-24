@@ -20,10 +20,11 @@ SIGTERM/SIGINT bloklanır
   -> site::load, network::start, homes::load, configure(billing, alerts, operations, metrics)
   -> scylla::start, storage::open, cache::open
   -> SessionTable, http::Server, route'lar, set_forward, set_sockets
+  -> data::leases::load, rooms::forget_lost   (ilk port açılmadan önce)
   -> link::Server + thread, isteğe bağlı webtransport, peers tcp/quic
   -> işler: usage sharing, homes, rollouts, gossip
-  -> loops::resume, data::leases::load, rooms::forget_lost
-  -> işler: billing, operations, mail, alerts, metrics, status, telegram, rooms net, remote data, watch
+  -> loops::resume
+  -> işler: billing, operations, mail, alerts, metrics, status, telegram, rooms net, remote data, watch, dosyalar, önbellek
   -> ticker thread, signal thread
   -> server.run()  (burada bloklanır)
 ```
@@ -48,7 +49,7 @@ SIGTERM -> signal thread
   -> ticker request_stop + join
   -> write_waiting() (usage, loop logları, room logları), en fazla 4 deneme, 1100 ms arayla,
      sadece DatabaseError::unavailable() ise tekrar dener
-  -> rooms::remote_data::flush_all -> site::alerts::stopping
+  -> rooms::remote_data::flush_all (en çok 30 sn) -> site::alerts::stopping
   -> varsa LSan sızıntı kontrolü -> cout.flush -> std::_Exit(0)
 ```
 
@@ -60,10 +61,10 @@ SIGTERM -> signal thread
 
 ## Thread'ler ve kilitler
 
-`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (kendi dört göndericisini başlatır), alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
+`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (kendi dört göndericisini başlatır), alerts, metrics, status, telegram, rooms, remote_data, watch, dosyalar (`storage::run`), önbellek (`cache::run`), ticker, signal. Onları `background()` saklar ve hiçbiri join edilmez. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
 
 ## Hata ve toparlanma
-
+- İlk port açılmadan önce başlangıç istisnası: `startup failed: ...` yazar, `EXIT_FAILURE` döner. Ondan sonra: `the server ends: ...` yazar ve `std::_Exit(EXIT_FAILURE)` ile çıkar, systemd hemen yeniden başlatır.
 - Başlangıç istisnası: `startup failed: ...` yazar, `EXIT_FAILURE` döner.
 - WebTransport oluşturulamazsa: loglanır, sunucu onsuz devam eder. Link, peers, gossip hataları kendi thread'inde loglanır.
 - Hata veren bir tick adımı loglanıp atlanır (`tick_step`, yalnız `std::exception` yakalar).
@@ -87,13 +88,13 @@ SIGTERM -> signal thread
 
 ## Nasıl test edilir
 
-`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
 
 ## Nasıl eklenir veya değiştirilir
 
 - Sürüm artırma: `project(ansekai VERSION ...)` satırını düzenle. Önce sor; CHANGELOG satırı ekle.
 - Route'lu yeni modül: `src/<m>/*.cpp` ve `include/ansekai/<m>/*.hpp` ekle, cmake'i yeniden çalıştır (glob), `main.cpp`'ye include et ve route bloğunda `add_routes` çağır.
-- Yeni arka plan işi: ticker'dan önce `std::stop_token` alan bir `std::jthread` ekle; ucuzsa bir `tick_step`. Durmada kaydedilecek veri tutuyorsa `write_waiting()` içine de ekle.
+- Yeni arka plan işi: ticker'dan önce `std::stop_token` alan bir `std::jthread`'i `background()`'a ver; ucuzsa bir `tick_step`. Durmada kaydedilecek veri tutuyorsa `write_waiting()` içine de ekle.
 - Yeni bağımlılık: `pkg_check_modules` veya `URL_HASH` ile sabitlenmiş `FetchContent_Declare`, sonra `target_link_libraries(ansekai_core PUBLIC ...)` içine ekle.
 - Luau yükseltme: URL ve hash'i değiştir; yama başarısız olursa iki `string(REPLACE ...)` satırını düzelt. Yalnız long çevirmesi doğrulanır, int olanı elle kontrol et.
 - `main.cpp`'yi `list(REMOVE_ITEM ...)` düzeltmeden yeniden adlandırma, yoksa testlerde iki `main` olur.

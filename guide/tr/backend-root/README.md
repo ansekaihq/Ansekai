@@ -56,7 +56,9 @@ Modülün mimarisi: [../../../backend/ARCHITECTURE.tr.md](../../../backend/ARCHI
 - `ansekai_core`, `main.cpp` hariç tüm kaynakların statik kütüphanesidir. Testler ona bağlanır.
 - Sinyaller `main()` içinde en başta bloklanır. Tek bir özel signal thread'i SIGTERM/SIGINT'i bekler.
 - Watchdog thread'i veritabanı işinden önce başlar, böylece yavaş migration "takıldı" sayılmaz.
-- 5 saniyelik bir ticker sayıları ve logları veritabanına yazar, eski verileri temizler.
+- Son çalışmanın bıraktıkları (lease'ler, onunla biten odalar) ilk port açılmadan önce okunur.
+- İlk port açıldıktan sonra bir hata süreci hemen bitirir, arka plan thread'leri asla join edilmez.
+- 5 saniyelik bir ticker sayıları ve logları veritabanına yazar, eski verileri temizler. Dosyaların ve önbelleğin kendi thread'leri vardır.
 - Durma = room'lar durur, ticker join edilir, son yazma (tekrar denemeli), uzak veri boşaltılır, sonra `std::_Exit` (destructor çalışmaz).
 - Bağımlılıklar sabitlenmiş SHA256 ile indirilir. Jolt deterministik ve yalnız SSE4.2 ile derlenir.
 

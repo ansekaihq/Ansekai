@@ -128,6 +128,7 @@ PLAN = [
     Step(connections, connections.test_exclusive_connections),
     Step(storage, storage.test_storage),
     Step(storage, storage.test_file_tunnels),
+    Step(storage, storage.test_file_check),
     Step(storage, storage.test_cache),
     Step(content, content.test_content),
     Step(content, content.test_content_module),
@@ -297,6 +298,8 @@ def main():
         "ANSEKAI_MAIL_REPLY_TO": "support@ansekai.test",
         "ANSEKAI_STATUS_MINUTE": "1",  # The status counts every second, the tests can't wait for minutes
         "ANSEKAI_GUEST_SWEEP": "1",  # Idle guests go at every tick, not once an hour
+        "ANSEKAI_KEEP_DELETED": "0",  # Bytes of deleted files go with the next sweep, not after two days
+        "ANSEKAI_FILE_CHECK": "5",  # The files are compared with the database all the time, not once a day
         **billing.environment(),  # Payments go to the Paddle of the tests
         **alerts.environment(),  # Alerts go to the Discord and the Telegram of the tests
         **operations.environment(),  # GitHub, the stores and AWS are fakes of the tests

@@ -38,8 +38,8 @@ Dışa aktarıcı --POST <home>/api/worlds/upload?name&engine, X-Ansekai-Ticket-
    keep_upload(): oyun durdu mu? 423/403 -> saatte 120? 429 -> sha256 özeti
       yeni özet? -> storage::reserve: boş disk (507), oyun baytı <= 512 MB (413)
       parse -> build (400 invalid_world)
-      yeni özet? -> storage_trash satırı (1 gün sonra) -> put_object
-      transaction (oyun satırı FOR UPDATE): dünya satırı / sürüm numarası / world_versions satırı
+      storage_trash satırı (1 gün sonra) -> baytlar bu boyutta depoda mı? yoksa put_object
+      add_version, bir transaction (oyun satırı FOR UPDATE): dünya satırı / sürüm numarası / world_versions satırı
         / çöp satırını sil / eski sürümleri buda
    -> 201 {world, version} veya {unchanged:true}
 ```
@@ -91,6 +91,7 @@ Tek migration: `150_worlds.sql`. `worlds` (oyun ve ad başına benzersiz, engine
 
 - Bozuk dosya: `parse` veya `build` hatası, 400 `invalid_world`; hiçbir şey saklanmaz.
 - Yükleme sırasında çökme: `storage_trash` satırı (1 gün sonra) `put_object`'ten önce yazıldığı için artık dosya sonra süpürülür.
+- Süpürme eski bir sürümün baytlarını çıkarırken aynı dosya yeniden gelir: yükleme çöp satırını bekler, depoya sorar ve baytları yeniden getirir. Bir sürüm baytları olmadan asla satırını almaz.
 - `put_object` başarısız: 500 `storage_failed`.
 - Oda açılırken dosya yok veya bozuk: `shared` hata döner (varsayılan "the file of the world is missing"); hatalar önbelleğe alınmaz; oda başlamaz (`world_unavailable`).
 - Şekiller çok büyük: `kMaxShapeMemory` hatası; `std::bad_alloc`, "its shapes don't fit in memory" olur.

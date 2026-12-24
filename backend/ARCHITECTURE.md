@@ -20,10 +20,11 @@ block SIGTERM/SIGINT
   -> site::load, network::start, homes::load, configure(billing, alerts, operations, metrics)
   -> scylla::start, storage::open, cache::open
   -> SessionTable, http::Server, routes, set_forward, set_sockets
+  -> data::leases::load, rooms::forget_lost   (before the first port opens)
   -> link::Server + thread, optional webtransport, peers tcp/quic
   -> jobs: usage sharing, homes, rollouts, gossip
-  -> loops::resume, data::leases::load, rooms::forget_lost
-  -> jobs: billing, operations, mail, alerts, metrics, status, telegram, rooms net, remote data, watch
+  -> loops::resume
+  -> jobs: billing, operations, mail, alerts, metrics, status, telegram, rooms net, remote data, watch, files, cache
   -> ticker thread, signal thread
   -> server.run()  (blocks)
 ```
@@ -48,7 +49,7 @@ SIGTERM -> signal thread
   -> ticker request_stop + join
   -> write_waiting() (usage, loop logs, room logs), up to 4 tries, 1100 ms apart,
      retry only when DatabaseError::unavailable()
-  -> rooms::remote_data::flush_all -> site::alerts::stopping
+  -> rooms::remote_data::flush_all (30 s at most) -> site::alerts::stopping
   -> LSan leak check if present -> cout.flush -> std::_Exit(0)
 ```
 
@@ -60,10 +61,10 @@ SIGTERM -> signal thread
 
 ## Threads and locks
 
-`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (it starts four senders of its own), alerts, metrics, status, telegram, rooms, remote_data, watch, ticker, signal. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
+`main` thread runs `server.run()`. Threads (std::jthread): watchdog, link, webtransport (if created), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (it starts four senders of its own), alerts, metrics, status, telegram, rooms, remote_data, watch, the files (`storage::run`), the cache (`cache::run`), ticker, signal. They are kept by `background()` and never joined. Threads taking `std::stop_token` end when asked; the others (link, peers, webtransport, gossip) are not stopped by token and die with `std::_Exit`. Signals are blocked in every thread except the signal thread (it uses `sigwait`). The ticker waits on a local `condition_variable_any` so it wakes at once on a stop request. The ticker is joined before the final write so the two never run together. The module has no other locks of its own. Each thread gets its own database connection through `db::thread_connection()`.
 
 ## Failure and recovery
-
+- Startup exception before the first port opens: prints `startup failed: ...`, returns `EXIT_FAILURE`. After that: prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, systemd starts it again at once.
 - Startup exception: prints `startup failed: ...`, returns `EXIT_FAILURE`.
 - WebTransport creation failure: logged, server continues without it. Link, peers, gossip errors: logged in their thread.
 - A failing tick step is logged and skipped (`tick_step`, catches only `std::exception`).
@@ -87,13 +88,13 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 
 - Bump version: edit `project(ansekai VERSION ...)`. Ask first; add a CHANGELOG line.
 - New module with routes: add `src/<m>/*.cpp` and `include/ansekai/<m>/*.hpp`, re-run cmake (glob), include in `main.cpp` and call `add_routes` in the route block.
-- New background job: add a `std::jthread` taking `std::stop_token` before the ticker; or a `tick_step` if cheap. If it holds data to save at stop, also add it to `write_waiting()`.
+- New background job: give `background()` a `std::jthread` taking `std::stop_token` before the ticker; or a `tick_step` if cheap. If it holds data to save at stop, also add it to `write_waiting()`.
 - New dependency: `pkg_check_modules` or pinned `FetchContent_Declare` with `URL_HASH`, then add to `target_link_libraries(ansekai_core PUBLIC ...)`.
 - Upgrade Luau: change URL and hash; if the patch fails, fix both `string(REPLACE ...)`. Only the long cast is verified, so check the int one by hand.
 - Do not rename `main.cpp` without fixing `list(REMOVE_ITEM ...)`, or tests get two `main`.

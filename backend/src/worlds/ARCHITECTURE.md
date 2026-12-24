@@ -38,8 +38,8 @@ Exporter --POST <home>/api/worlds/upload?name&engine, X-Ansekai-Ticket--> open_u
    keep_upload(): game stopped? 423/403 -> 120 an hour? 429 -> sha256 hash
       new hash? -> storage::reserve: free disk (507), game bytes <= 512 MB (413)
       parse -> build (400 invalid_world)
-      new hash? -> storage_trash row (due 1 day) -> put_object
-      transaction (game row FOR UPDATE): world row / version number / world_versions row
+      storage_trash row (due 1 day) -> bytes in the store with this size? else put_object
+      add_version, a transaction (game row FOR UPDATE): world row / version number / world_versions row
         / remove trash row / prune old versions
    -> 201 {world, version} or {unchanged:true}
 ```
@@ -91,6 +91,7 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 
 - Bad file: `parse` or `build` error, 400 `invalid_world`; nothing is stored.
 - Crash during upload: the `storage_trash` row (due in 1 day) exists before `put_object`, so an orphan file is swept later.
+- The same file comes again while the sweep takes the bytes of an older version out: the upload waits for the trash row, asks the store and brings the bytes again. A version never gets its row without its bytes.
 - `put_object` fails: 500 `storage_failed`.
 - Bad or missing file when a room opens: `shared` returns an error (default "the file of the world is missing"); failures are not cached; the room does not start (`world_unavailable`).
 - Shapes too big: `kMaxShapeMemory` error; `std::bad_alloc` becomes "its shapes don't fit in memory".

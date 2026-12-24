@@ -3,7 +3,9 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/core/disk.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/players/players.hpp"
+#include "ansekai/site/alerts.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include "tsunagi/tsunagi.hpp"
@@ -19,7 +21,10 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <format>
+#include <limits>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 #include <functional>
@@ -51,7 +56,15 @@ constexpr int64_t kMinFilesInGame = 10000;     // Files a game may have on every
 constexpr int64_t kBytesForFile = 16 * 1024;   // And one more for this much of the cloud saves of the plan: the store keeps the name of every file in memory
 constexpr int kMaxFoldersInGame = 10000;       // Empty folders the panel made
 constexpr int kSweepBatch = 200;
-constexpr int kCompactEvery = 120; // Sweeps, a sweep runs every few seconds
+constexpr std::chrono::seconds kSweepPeriod(5);
+constexpr int kCompactEvery = 120;     // Sweeps
+constexpr int kCompactInNeed = 6;      // Sweeps while the disk is short of space
+constexpr int kShareEvery = 12;        // Sweeps, a minute
+constexpr std::size_t kMostWaiting = 200000;                              // Deleted objects that are looked at then, the newest
+constexpr uint64_t kMostWaitingOfGame = uint64_t(2) * 1024 * 1024 * 1024; // Bytes of deleted files that wait for one game
+constexpr std::size_t kLookPage = 1000; // Objects or rows that are compared in one step, a step runs with a sweep
+constexpr std::chrono::minutes kFirstLook(10); // The first comparison comes this long after the start
+constexpr std::uintmax_t kShortShare = 10;     // A tenth of the disk above the reserve is where deleted bytes stop waiting
 constexpr double kCompactBelow = 0.5; // A segment with less live bytes than this is rewritten
 constexpr std::size_t kMaxContentTypeSize = 127;
 constexpr std::uintmax_t kMaxReserve = 512ull * 1024 * 1024; // Space uploads leave free: the log of the store and a compaction need it
@@ -126,6 +139,16 @@ void ansekai::storage::open(const std::string &path)
 
     opened_store = std::move(*store);
     opened_path = path;
+
+    // The store goes on with what it could read. It keeps the rest aside and shrinks nothing until the next start
+    if (uint64_t unread = opened_store->stats().unread_records; unread > 0)
+    {
+        std::cerr << "the log of the file store is broken in the middle, " << unread << " changes behind it were not read" << std::endl;
+        ansekai::site::alerts::tell("The log of the file store is broken in the middle",
+                                    std::format("{} changes behind the broken place were not read, their log stays in {} as .log.broken. After a power cut nobody was told that they were "
+                                                "kept; without one the disk may be failing, look at it and at the last copy of the files. Restart the server once you looked: until then the "
+                                                "space of deleted files doesn't come back", unread, path + "/log"));
+    }
 }
 
 /**
@@ -170,13 +193,14 @@ std::shared_ptr<ansekai::storage::Reservation> ansekai::storage::reserve(uint64_
     std::scoped_lock lock(reserved_mutex);
     uint64_t of_account = reserved_of.contains(account) ? reserved_of.at(account) : 0;
 
-    if (!has_room(reserved_total + bytes))
+    // A sum that runs over would look small
+    if (bytes > std::numeric_limits<int64_t>::max() - reserved_total || !has_room(reserved_total + bytes))
     {
         refusal = "disk_full";
         return nullptr;
     }
 
-    if (account_used + static_cast<int64_t>(of_account + bytes) > account_limit)
+    if (static_cast<int64_t>(of_account + bytes) > account_limit - account_used)
     {
         refusal = "storage_full";
         return nullptr;
@@ -306,7 +330,7 @@ bool ansekai::storage::valid_content_type(std::string_view type)
 Settings ansekai::storage::parse_settings(const std::string &text)
 {
     Settings settings;
-    json value = json::parse(text, nullptr, false);
+    json value = ansekai::core::parse_json(text);
 
     if (!value.is_object())
     {
@@ -521,9 +545,9 @@ NewFile ansekai::storage::begin_file(Database &database, NewFile file)
         file.id = *database.query("SELECT gen_random_uuid()::text").front()[0];
     }
 
-    file.object = file.game_id + "/" + file.id + "/" + ansekai::auth::random_token(8);
+    file.object = ansekai::db::id(file.game_id) + "/" + ansekai::db::id(file.id) + "/" + ansekai::auth::random_token(8);
 
-    // A day is longer than any upload, the commit takes the row away before that
+    // A day is longer than any upload may take, the commit takes the row away before that
     database.query("INSERT INTO storage_trash (object, due_at) VALUES ($1, now() + interval '1 day')", {file.object});
 
     return file;
@@ -592,10 +616,26 @@ Commit ansekai::storage::commit_file(Database &database, const NewFile &file, in
         }
     }
 
-    database.query("DELETE FROM storage_trash WHERE object = $1", {file.object});
+    // Without its row in the trash the bytes are gone already, the file would point to nothing
+    if (database.query("DELETE FROM storage_trash WHERE object = $1 RETURNING object", {file.object}).empty())
+    {
+        return Commit::NotFound;
+    }
+
     transaction.commit();
 
     return Commit::Done;
+}
+
+/**
+ * Give up the bytes of an upload
+ */
+void ansekai::storage::refuse_file(Database &database, const NewFile &file)
+{
+    // Nobody ever saw these bytes, they don't wait like the ones of a deleted file. A commit whose answer was lost made the file, it stays
+    database.query("INSERT INTO storage_trash (object, due_at) SELECT $1, '-infinity'::timestamptz WHERE NOT EXISTS (SELECT 1 FROM storage_files WHERE id = $2 AND object = $1) "
+                   "ON CONFLICT (object) DO UPDATE SET due_at = '-infinity'",
+                   {file.object, file.id});
 }
 
 /**
@@ -756,45 +796,271 @@ std::optional<uint64_t> ansekai::storage::object_size(const std::string &object)
     return info ? std::optional(info->size) : std::nullopt;
 }
 
-/**
- * Remove the bytes that are due and shrink the store now and then
- */
-void ansekai::storage::sweep(Database &database)
+namespace
 {
-    static int sweeps = 0;
+    // The names this server gives to bytes: a file of a game and a file of a world. Nothing else in the store is touched
+    const std::string kUuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-    if (!opened_store)
+    // Does a row name the object o, both look at an index
+    const std::string kNamed = "CASE WHEN o ~* '^" + kUuid + "/" + kUuid + "/' "
+                               "THEN EXISTS (SELECT 1 FROM storage_files f WHERE f.id = split_part(o, '/', 2)::uuid AND f.object = o) "
+                               "WHEN o ~* '^worlds/" + kUuid + "/' "
+                               "THEN EXISTS (SELECT 1 FROM world_versions v WHERE v.game_id = split_part(o, '/', 2)::uuid AND v.hash = split_part(o, '/', 3) "
+                               "AND o = 'worlds/' || v.game_id || '/' || v.hash) "
+                               "ELSE true END";
+
+    // Is the disk of the files close to where uploads are refused
+    bool short_of_space()
     {
-        return;
+        std::error_code error;
+        auto space = std::filesystem::space(opened_path, error);
+
+        return !error && space.available < std::min(kMaxReserve, space.capacity / kReserveShare) + space.capacity / kShortShare;
     }
 
-    tsunagi::Loop &loop = thread_loop();
-
-    for (const Row &row : database.query("SELECT object FROM storage_trash WHERE due_at <= now() ORDER BY due_at LIMIT $1", {std::to_string(kSweepBatch)}))
+    // Take one object out of the trash, false when the store has a problem. The row stays locked until the bytes are gone: an upload that brings
+    // the same bytes again waits for it and writes them after
+    bool take_out(Database &database, tsunagi::Loop &loop, const std::string &object, const std::string &keep)
     {
-        const std::string &object = *row[0];
-        auto removed = wait_for<void>(loop, [&](kura::DoneCallback done) { store().remove(loop, kBucket, object, std::move(done)); });
+        Transaction transaction(database);
 
-        // Bytes that never arrived are just as gone
-        if (!removed && removed.error() != kura::Error::NotFound)
+        if (database.query("SELECT 1 FROM storage_trash WHERE object = $1 AND due_at <= now() - $2 * interval '1 second' FOR UPDATE SKIP LOCKED", {object, keep}).empty())
         {
-            std::cerr << "file sweep failed: " << kura::describe(removed.error()) << std::endl;
-            break;
+            return true;
         }
 
-        database.query("DELETE FROM storage_trash WHERE object = $1 AND due_at <= now()", {object});
+        if (database.query("SELECT 1 FROM (SELECT $1::text AS o) one WHERE o ~ '/' AND " + kNamed, {object}).empty())
+        {
+            auto removed = wait_for<void>(loop, [&](kura::DoneCallback done) { ansekai::storage::store().remove(loop, ansekai::storage::kBucket, object, std::move(done)); });
+
+            // Bytes that never arrived are just as gone
+            if (!removed && removed.error() != kura::Error::NotFound)
+            {
+                std::cerr << "file sweep failed: " << kura::describe(removed.error()) << std::endl;
+                return false;
+            }
+        }
+
+        database.query("DELETE FROM storage_trash WHERE object = $1", {object});
+        transaction.commit();
+
+        return true;
     }
 
-    if (++sweeps % kCompactEvery != 0)
+    // A game that writes and deletes all the time keeps so many bytes waiting at most, the oldest go before their time: they are outside of its
+    // plan, and what it leaves lying takes the two days from everybody once the disk is short
+    void keep_to_share(Database &database, tsunagi::Loop &loop)
     {
-        return;
+        std::map<std::string, uint64_t> waiting; // By game
+
+        for (const Row &row : database.query("SELECT object FROM storage_trash WHERE due_at <= now() AND due_at > '-infinity' ORDER BY due_at DESC LIMIT $1", {std::to_string(kMostWaiting)}))
+        {
+            const std::string &object = *row[0];
+            std::string game = object.starts_with("worlds/") ? object.substr(7, 36) : object.substr(0, 36);
+            uint64_t &bytes = waiting[game];
+
+            bytes += ansekai::storage::object_size(object).value_or(0);
+
+            if (bytes > kMostWaitingOfGame && !take_out(database, loop, object, "0"))
+            {
+                return;
+            }
+        }
     }
 
-    auto compacted = wait_for<kura::CompactResult>(loop, [&](kura::Callback<kura::CompactResult> done) { store().compact(loop, kCompactBelow, std::move(done)); });
-
-    if (!compacted && compacted.error() != kura::Error::Busy)
+    // Remove the bytes that are due and shrink the store now and then
+    void sweep(Database &database, std::chrono::seconds keep_deleted)
     {
-        std::cerr << "file compaction failed: " << kura::describe(compacted.error()) << std::endl;
+        static int sweeps = 0;
+
+        tsunagi::Loop &loop = thread_loop();
+        bool in_need = short_of_space(); // Room for new files comes before old bytes, the ones deleted first go first
+        std::string keep = std::to_string(in_need ? 0 : keep_deleted.count());
+
+        for (const Row &row : database.query("SELECT object FROM storage_trash WHERE due_at <= now() - $1 * interval '1 second' ORDER BY due_at LIMIT $2",
+                                             {keep, std::to_string(kSweepBatch)}))
+        {
+            if (!take_out(database, loop, *row[0], keep))
+            {
+                break;
+            }
+        }
+
+        if (++sweeps % kShareEvery == 0 && keep_deleted.count() > 0)
+        {
+            keep_to_share(database, loop);
+        }
+
+        if (sweeps % (in_need ? kCompactInNeed : kCompactEvery) != 0)
+        {
+            return;
+        }
+
+        auto compacted = wait_for<kura::CompactResult>(loop, [&](kura::Callback<kura::CompactResult> done) { ansekai::storage::store().compact(loop, kCompactBelow, std::move(done)); });
+
+        if (!compacted && compacted.error() != kura::Error::Busy)
+        {
+            std::cerr << "file compaction failed: " << kura::describe(compacted.error()) << std::endl;
+        }
+    }
+
+    // Compares the store with the database a page at a time. A backup of one of them that was put back is from another moment than the other:
+    // bytes no row names go to the trash, and files whose bytes are gone are told to the admins
+    class Look
+    {
+    public:
+        // One page, true when the look is over
+        bool step(Database &database, std::chrono::seconds keep_deleted)
+        {
+            if (!objects_done_)
+            {
+                objects(database, keep_deleted);
+                return false;
+            }
+
+            if (!files_done_)
+            {
+                files_done_ = rows(database, "SELECT id::text, object, id::text FROM storage_files WHERE id > $1 ORDER BY id LIMIT $2", file_after_, "file ");
+                return false;
+            }
+
+            if (!rows(database, "SELECT DISTINCT game_id || '/' || hash AS name, 'worlds/' || game_id || '/' || hash, game_id::text FROM world_versions "
+                                "WHERE (game_id, hash) > (split_part($1, '/', 1)::uuid, split_part($1, '/', 2)) ORDER BY 1 LIMIT $2",
+                      world_after_, "a world of the game "))
+            {
+                return false;
+            }
+
+            tell();
+
+            return true;
+        }
+
+    private:
+        void objects(Database &database, std::chrono::seconds keep_deleted)
+        {
+            auto page = ansekai::storage::store().list(ansekai::storage::kBucket, "", after_, kLookPage);
+
+            if (!page)
+            {
+                throw std::runtime_error(std::string("the objects can't be listed: ") + kura::describe(page.error()));
+            }
+
+            std::string names;
+
+            for (const kura::ObjectInfo &object : page->objects)
+            {
+                // The names are made here of letters, digits and dashes, one that isn't was never ours
+                if (std::ranges::all_of(object.key, [](unsigned char letter) { return std::isalnum(letter) != 0 || letter == '-' || letter == '/'; }))
+                {
+                    names += (names.empty() ? "" : ",") + object.key;
+                }
+            }
+
+            // Three times as long as deleted bytes in all, time to notice that the wrong backup was put back
+            unnamed_ += static_cast<int64_t>(database.query("INSERT INTO storage_trash (object, due_at) SELECT o, now() + $2 * interval '1 second' FROM unnest($1::text[]) AS o WHERE NOT " +
+                                                                kNamed + " ON CONFLICT (object) DO NOTHING RETURNING object",
+                                                            {"{" + names + "}", std::to_string(2 * keep_deleted.count())})
+                                                 .size());
+            after_ = page->next.value_or("");
+            objects_done_ = !page->next;
+        }
+
+        // The rows after a name, true at the end
+        bool rows(Database &database, const std::string &query, std::string &after, const std::string &what)
+        {
+            auto found = database.query(query, {after, std::to_string(kLookPage)});
+
+            for (const Row &row : found)
+            {
+                after = *row[0];
+
+                // Gone with its row a moment ago isn't lost
+                if (!ansekai::storage::object_size(*row[1]) && !database.query("SELECT 1 FROM (SELECT $1::text AS o) one WHERE " + kNamed, {*row[1]}).empty() && lost_++ == 0)
+                {
+                    first_lost_ = what + *row[2];
+                }
+            }
+
+            return found.size() < kLookPage;
+        }
+
+        void tell()
+        {
+            static int64_t told = 0;
+
+            if (unnamed_ > 0)
+            {
+                std::cerr << "the store holds " << unnamed_ << " objects no row names, they go to the trash" << std::endl;
+            }
+
+            if (lost_ > 0)
+            {
+                std::cerr << "the bytes of " << lost_ << " files are not in the store, the first is " << first_lost_ << std::endl;
+            }
+
+            // The same loss is told once
+            if (lost_ > told)
+            {
+                ansekai::site::alerts::tell("Files without their bytes", std::format("The database names {} files whose bytes are not on the disk, the first is {}. "
+                                                                                    "A backup of the database that is newer than the copy of the files does this", lost_, first_lost_));
+            }
+
+            told = lost_;
+        }
+
+        bool objects_done_ = false;
+        bool files_done_ = false;
+        std::string after_;
+        std::string file_after_ = "00000000-0000-0000-0000-000000000000";
+        std::string world_after_ = "00000000-0000-0000-0000-000000000000/";
+        int64_t unnamed_ = 0;
+        int64_t lost_ = 0;
+        std::string first_lost_;
+    };
+} // namespace
+
+/**
+ * Keep the store small and in step with the database
+ */
+void ansekai::storage::run(std::stop_token stop, std::chrono::seconds keep_deleted, std::chrono::seconds check_every)
+{
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::unique_lock lock(mutex);
+    std::optional<Look> look;
+    auto next_look = std::chrono::steady_clock::now() + std::min<std::chrono::seconds>(check_every, kFirstLook);
+
+    while (!wake.wait_for(lock, stop, kSweepPeriod, [] { return false; }) && !stop.stop_requested())
+    {
+        try
+        {
+            auto &database = ansekai::db::thread_connection();
+
+            sweep(database, keep_deleted);
+
+            if (!look && std::chrono::steady_clock::now() >= next_look)
+            {
+                look.emplace();
+            }
+
+            if (look && look->step(database, keep_deleted))
+            {
+                look.reset();
+                next_look = std::chrono::steady_clock::now() + check_every;
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "looking after the files failed: " << error.what() << std::endl;
+
+            // Half a look says nothing, it starts again with the next one
+            if (look)
+            {
+                look.reset();
+                next_look = std::chrono::steady_clock::now() + std::min<std::chrono::seconds>(check_every, kFirstLook);
+            }
+        }
     }
 }
 

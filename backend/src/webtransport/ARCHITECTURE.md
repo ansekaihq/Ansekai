@@ -93,7 +93,7 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 
 ### 2.5 A new connection under load
 
-`accept_connection` ignores packets at `kMaxConnections`; above `kRetryAbove` handshakes at once, or `kHandshakesPerAddress` from one address, it sends a Retry token (bound to the address and `retry_secret`, lives `kRetryTimeout`) before keeping any state. Then the connection takes one of the `address_limit` places of its address; without one the packet is ignored.
+`accept_connection` ignores packets at `kMaxConnections`; above `kRetryAbove` handshakes at once, or `kHandshakesPerAddress` from one address, it sends a Retry token (bound to the address and `retry_secret`, lives `kRetryTimeout`) before keeping any state. Then the connection takes one of the `address_limit` places of its address; without one the packet is ignored. A handshake that isn't through after 15 seconds (`kHandshakeTime`) ends.
 
 ## 3. State and where it lives
 
@@ -119,7 +119,8 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 - **Much memory in all**: every 2 s `let_heaviest_go` adds up what is kept for all connections; above `kMaxHeld` (512 MB) the ones that hold the most close until half of it is left.
 - **Pool, lane or group full**: a call of a module or a room is dropped (client sees a timeout); a module session start answers 503; a file open answers busy; a member call answers `peers::busy_answer()`.
 - **Exceptions** in `options.files` are caught, logged and answered as 500 `internal_error`; one while a session opens answers 503, one in a call loses only its answer.
-- **Peer closed**: `read_packet` marks `draining` and drops after three PTOs; fatal errors drop at once.
+- **Peer closed**: `read_packet` drops the connection at once with everything that waited for it, like for fatal errors. Late packets find no connection and are left.
+- **Peer gives a stream up**: the side of this server ends too and the stream is forgotten. Each stream of the client that ends lets it open another one.
 - **Idle**: QUIC idle timeout `kIdleTimeout` (30 s); the 2 second check timer in `run()` also closes connections whose room ended or game stopped (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagrams are lossy by design**: above `kMaxDatagrams` queued, the oldest is dropped.
 - **Startup**: `Server::Server` throws `std::runtime_error` if the certificate cannot load or ngtcp2 cannot use OpenSSL; `main.cpp` catches it and logs `webtransport failed`. (unclear: what `UdpSocket::bind` does on a bind failure inside `run()`; it is not caught there.)
@@ -144,7 +145,7 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 | Connections at once | `kMaxConnections` 20000, `address_limit` 256 of one address |
 | Sessions per connection | `kMaxSessions` 4 |
 | Stream / connection window | 1 MiB / 4 MiB |
-| Streams a client may open | `kMaxStreams` 64 |
+| Streams a client may have open at once | `kMaxStreams` 64 |
 | Biggest player packet | 64 KiB |
 | Datagram size limit for room packets | 1100 bytes (`kMaxDatagram`) |
 | Queued datagrams | 256 |
@@ -166,6 +167,7 @@ There is no C++ unit test file for this module (`backend/tests/*_test.cpp` has n
 - `storage.py`: file bytes on a stream of WebTransport and the road choice.
 - `connections.py`: the module mode lists that include `webtransport`.
 - `content.py`: mode loop that includes `webtransport`.
+- `storage.py`: `test_file_tunnels` moves more files over one session than `kMaxStreams`, and gives streams and uploads up in the middle.
 - `security.py`: `test_protocol_limits` (Retry under many handshakes, exactly 256 connections of one address, a stranger and an old member on the port of members).
 - `webtransport_browser.cjs`: a real browser run (needs `ANSEKAI_E2E_CHROMIUM` and `playwright-core`).
 Test runner: `backend/tests/e2e/__main__.py` (see [../../tests/ARCHITECTURE.md](../../tests/ARCHITECTURE.md)).

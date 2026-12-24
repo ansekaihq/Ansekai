@@ -57,6 +57,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <iostream>
 #include <mutex>
@@ -95,6 +96,14 @@ namespace
         ansekai::usage::meter().flush(ansekai::db::thread_connection());
         ansekai::loops::flush_logs(ansekai::db::thread_connection());
         ansekai::rooms::flush_logs(ansekai::db::thread_connection());
+    }
+
+    // A thread that runs as long as the server. Nobody joins it: the server ends with std::_Exit, a stop writes what waits before that
+    std::jthread &background(std::jthread thread)
+    {
+        static auto &threads = *new std::deque<std::jthread>;
+
+        return threads.emplace_back(std::move(thread));
     }
 } // namespace
 
@@ -237,6 +246,11 @@ int main()
                             ansekai::players::game_of_key,
                             ansekai::rooms::game_of_socket});
 
+        // What the last run left in the database comes before the first port: a member that brings the changes of a player finds the lease of its room,
+        // and a room that opens now is not one of those that ended with the last run
+        ansekai::data::leases::load(ansekai::db::thread_connection());
+        ansekai::rooms::forget_lost(ansekai::db::thread_connection());
+
         ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port, .address_limit = config.address_limit},
                                    sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
                                    {
@@ -245,238 +259,253 @@ int main()
                                                                                                  : ansekai::players::link_call(game_id, transport, ip, channel, message);
                                    });
 
-        std::jthread link_thread([&link]
-        {
-            try
-            {
-                link.run();
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "link server failed: " << error.what() << std::endl;
-            }
-        });
-
-        // Rooms in browsers over WebTransport, on UDP with the certificate of TLS
-        // It listens where the other ports of game clients do, the address of the server itself can stay on this machine behind a proxy
         std::unique_ptr<ansekai::webtransport::Server> webtransport;
 
-        if (!config.tls_certificate.empty() && config.webtransport_port != 0)
+        // An error from here on ends the process at once: the threads below never end, waiting for them would leave a server that does nothing
+        try
         {
-            try
-            {
-                webtransport = std::make_unique<ansekai::webtransport::Server>(
-                    ansekai::webtransport::Options{.address = config.link_address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
-                                                   .address_limit = config.address_limit, .files = ansekai::storage::open_tunnel});
-                std::cout << "webtransport on udp " << config.link_address << ":" << config.webtransport_port << std::endl;
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "webtransport failed: " << error.what() << std::endl;
-            }
-        }
-
-        // Other members call this server over TCP and QUIC on the peer port, HTTP stays open for them too
-        std::jthread peers_tcp([&config, &server]
-        {
-            try
-            {
-                if (config.peer_port != 0)
-                {
-                    ansekai::network::peers::serve_tcp(config.gossip_address, config.peer_port, server.router());
-                }
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "calls of members over tcp failed: " << error.what() << std::endl;
-            }
-        });
-
-        std::jthread peers_quic([&config, &server]
-        {
-            try
-            {
-                if (config.peer_port != 0)
-                {
-                    ansekai::network::peers::serve_quic(config.gossip_address, config.peer_port, config.tls_certificate, config.tls_key, server.router());
-                }
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "calls of members over quic failed: " << error.what() << std::endl;
-            }
-        });
-
-        std::jthread webtransport_thread([&webtransport]
-        {
-            if (!webtransport)
-            {
-                return;
-            }
-
-            try
-            {
-                webtransport->run();
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "webtransport failed: " << error.what() << std::endl;
-            }
-        });
-
-        // Every server tells what the accounts keep on it and learns what they keep elsewhere
-        // and holds back its games that used what their overage limits allow
-        std::jthread usage_sharing([&config](std::stop_token stop) { ansekai::usage::share(stop, std::chrono::seconds(config.spend_check_seconds)); });
-
-        // The main finishes games whose home didn't answer at once
-        std::jthread network_jobs([](std::stop_token stop) { ansekai::network::homes::run(stop); });
-
-        // The main takes every release it signs to its nodes
-        std::jthread rollouts_thread([&config](std::stop_token stop) { ansekai::network::rollouts::run(stop, config); });
-
-        // Members of the network watch each other, a server that isn't in one yet waits inside
-        std::jthread gossip_thread([&config]
-        {
-            try
-            {
-                ansekai::network::gossip::run(config);
-            }
-            catch (const std::exception &error)
-            {
-                std::cerr << "gossip failed: " << error.what() << std::endl;
-            }
-        });
-
-        ansekai::loops::resume(ansekai::db::thread_connection());
-        ansekai::data::leases::load(ansekai::db::thread_connection());
-        ansekai::rooms::forget_lost(ansekai::db::thread_connection());
-
-        // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended
-        std::jthread billing_thread([](std::stop_token stop) { ansekai::billing::run(stop); });
-        std::jthread operations_thread([](std::stop_token stop) { ansekai::site::operations::run(stop); });
-
-        // Mails to accounts go out in the background, none while the mail server isn't set
-        ansekai::mail::configure(config);
-        std::jthread mail_thread([](std::stop_token stop) { ansekai::mail::run(stop); });
-
-        // Problems of the servers reach the admins, a node tells the main
-        std::jthread alerts_thread([](std::stop_token stop) { ansekai::site::alerts::run(stop); });
-
-        // A point of the graphs every minute
-        std::jthread metrics_thread([](std::stop_token stop) { ansekai::metrics::run(stop); });
-
-        // The main counts the minutes of every region for the status of the landing
-        std::jthread status_thread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); });
-
-        // The bot of the alerts links the Telegram of developers
-        std::jthread telegram_thread([](std::stop_token stop) { ansekai::site::notify::run_telegram(stop); });
-
-        // Matching, and rooms that run on other servers than their games
-        std::jthread rooms_thread([](std::stop_token stop) { ansekai::rooms::network::run(stop); });
-
-        // Rooms of games of other servers send their writes and keep their copies fresh
-        std::jthread remote_data_thread([](std::stop_token stop) { ansekai::rooms::remote_data::run(stop); });
-
-        // The homes of games tell the servers of their rooms what changed in the copies they keep
-        std::jthread watch_thread([](std::stop_token stop) { ansekai::rooms::watch::run(stop); });
-
-        // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
-        std::jthread ticker_thread([&config](std::stop_token stop)
-        {
-            std::mutex mutex;
-            std::condition_variable_any wake;
-            std::unique_lock lock(mutex);
-            std::chrono::seconds guest_sweep(config.guest_sweep_seconds);
-            auto guests_swept = std::chrono::steady_clock::now() - guest_sweep;
-
-            while (!wake.wait_for(lock, stop, kTickPeriod, [] { return false; }))
-            {
-                tick_step("jobs", [] { ansekai::plugins::run_due_jobs(); });
-                tick_step("memory", []
-                {
-                    ansekai::loops::meter_memory();
-                    ansekai::rooms::meter_memory();
-                });
-                tick_step("updating", [] { ansekai::network::updating::refresh(ansekai::rooms::running()); });
-                tick_step("usage", [] { ansekai::usage::meter().flush(ansekai::db::thread_connection()); });
-                tick_step("loop logs", [] { ansekai::loops::flush_logs(ansekai::db::thread_connection()); });
-                tick_step("room logs", [] { ansekai::rooms::flush_logs(ansekai::db::thread_connection()); });
-                tick_step("storage", [] { ansekai::storage::sweep(ansekai::db::thread_connection()); });
-                tick_step("cache", [] { ansekai::cache::sweep(); });
-
-                // Every server deletes the guests of the games it holds, the games that turned it on, and its log lines past 30 days
-                if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
-                {
-                    guests_swept = std::chrono::steady_clock::now();
-                    tick_step("guests", [] { ansekai::players::delete_idle_guests(ansekai::db::thread_connection()); });
-                    tick_step("old logs", [] { ansekai::logs::sweep(ansekai::db::thread_connection()); });
-                }
-
-                if (stop.stop_requested())
-                {
-                    break;
-                }
-            }
-        });
-
-        // systemd stops the server with SIGTERM: what waits in memory is written once more, then it goes at once
-        // A request that runs at that moment ends with its connection, the client or a proxy in front tries it again
-        std::jthread signal_thread([&ticker_thread, stop_signals]
-        {
-            int received = 0;
-
-            sigwait(&stop_signals, &received);
-            std::cerr << "stopping on " << (received == SIGTERM ? "SIGTERM" : "SIGINT") << std::endl;
-
-            // Rooms end like they would on their own: their code saves what it holds in stop, the homes hear that they ended
-            ansekai::rooms::stop_all(kRoomsStopFor);
-            ansekai::rooms::network::send_beats_now();
-
-            ticker_thread.request_stop();
-            ticker_thread.join();
-
-            // What waits goes back when a write fails, a database that blinked a moment ago gets a few more tries
-            for (int attempt = 1;; attempt++)
+            background(std::jthread([&link]
             {
                 try
                 {
-                    write_waiting();
-                    break;
+                    link.run();
                 }
-                catch (const ansekai::db::DatabaseError &error)
+                catch (const std::exception &error)
                 {
-                    if (!error.unavailable() || attempt == kLastWriteTries)
+                    std::cerr << "link server failed: " << error.what() << std::endl;
+                }
+            }));
+
+            // Rooms in browsers over WebTransport, on UDP with the certificate of TLS
+            // It listens where the other ports of game clients do, the address of the server itself can stay on this machine behind a proxy
+            if (!config.tls_certificate.empty() && config.webtransport_port != 0)
+            {
+                try
+                {
+                    webtransport = std::make_unique<ansekai::webtransport::Server>(
+                        ansekai::webtransport::Options{.address = config.link_address, .port = config.webtransport_port, .certificate = config.tls_certificate, .key = config.tls_key,
+                                                       .address_limit = config.address_limit, .files = ansekai::storage::open_tunnel});
+                    std::cout << "webtransport on udp " << config.link_address << ":" << config.webtransport_port << std::endl;
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "webtransport failed: " << error.what() << std::endl;
+                }
+            }
+
+            // Other members call this server over TCP and QUIC on the peer port, HTTP stays open for them too
+            background(std::jthread([&config, &server]
+            {
+                try
+                {
+                    if (config.peer_port != 0)
+                    {
+                        ansekai::network::peers::serve_tcp(config.gossip_address, config.peer_port, server.router());
+                    }
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "calls of members over tcp failed: " << error.what() << std::endl;
+                }
+            }));
+
+            background(std::jthread([&config, &server]
+            {
+                try
+                {
+                    if (config.peer_port != 0)
+                    {
+                        ansekai::network::peers::serve_quic(config.gossip_address, config.peer_port, config.tls_certificate, config.tls_key, server.router());
+                    }
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "calls of members over quic failed: " << error.what() << std::endl;
+                }
+            }));
+
+            background(std::jthread([&webtransport]
+            {
+                if (!webtransport)
+                {
+                    return;
+                }
+
+                try
+                {
+                    webtransport->run();
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "webtransport failed: " << error.what() << std::endl;
+                }
+            }));
+
+            // Every server tells what the accounts keep on it and learns what they keep elsewhere
+            // and holds back its games that used what their overage limits allow
+            background(std::jthread([&config](std::stop_token stop) { ansekai::usage::share(stop, std::chrono::seconds(config.spend_check_seconds)); }));
+
+            // The main finishes games whose home didn't answer at once
+            background(std::jthread([](std::stop_token stop) { ansekai::network::homes::run(stop); }));
+
+            // The main takes every release it signs to its nodes
+            background(std::jthread([&config](std::stop_token stop) { ansekai::network::rollouts::run(stop, config); }));
+
+            // Members of the network watch each other, a server that isn't in one yet waits inside
+            background(std::jthread([&config]
+            {
+                try
+                {
+                    ansekai::network::gossip::run(config);
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "gossip failed: " << error.what() << std::endl;
+                }
+            }));
+
+            ansekai::loops::resume(ansekai::db::thread_connection());
+
+            // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended
+            background(std::jthread([](std::stop_token stop) { ansekai::billing::run(stop); }));
+            background(std::jthread([](std::stop_token stop) { ansekai::site::operations::run(stop); }));
+
+            // Mails to accounts go out in the background, none while the mail server isn't set
+            ansekai::mail::configure(config);
+            background(std::jthread([](std::stop_token stop) { ansekai::mail::run(stop); }));
+
+            // Problems of the servers reach the admins, a node tells the main
+            background(std::jthread([](std::stop_token stop) { ansekai::site::alerts::run(stop); }));
+
+            // A point of the graphs every minute
+            background(std::jthread([](std::stop_token stop) { ansekai::metrics::run(stop); }));
+
+            // The main counts the minutes of every region for the status of the landing
+            background(std::jthread([&config](std::stop_token stop) { ansekai::site::run_status(stop, std::chrono::seconds(config.status_minute_seconds)); }));
+
+            // The bot of the alerts links the Telegram of developers
+            background(std::jthread([](std::stop_token stop) { ansekai::site::notify::run_telegram(stop); }));
+
+            // Matching, and rooms that run on other servers than their games
+            background(std::jthread([](std::stop_token stop) { ansekai::rooms::network::run(stop); }));
+
+            // Rooms of games of other servers send their writes and keep their copies fresh
+            background(std::jthread([](std::stop_token stop) { ansekai::rooms::remote_data::run(stop); }));
+
+            // The homes of games tell the servers of their rooms what changed in the copies they keep
+            background(std::jthread([](std::stop_token stop) { ansekai::rooms::watch::run(stop); }));
+
+            // Bytes of deleted files leave the disk, a compaction of the store holds up nothing else here
+            background(std::jthread([&config](std::stop_token stop)
+                                        { ansekai::storage::run(stop, std::chrono::seconds(config.keep_deleted_seconds), std::chrono::seconds(config.file_check_seconds)); }));
+
+            // Keys of the cache that ran out and their objects on the disk
+            background(std::jthread([](std::stop_token stop) { ansekai::cache::run(stop); }));
+
+            // Numbers of the last seconds are lost in a crash, the database doesn't pay for every message
+            auto &ticker_thread = background(std::jthread([&config](std::stop_token stop)
+            {
+                std::mutex mutex;
+                std::condition_variable_any wake;
+                std::unique_lock lock(mutex);
+                std::chrono::seconds guest_sweep(config.guest_sweep_seconds);
+                auto guests_swept = std::chrono::steady_clock::now() - guest_sweep;
+
+                while (!wake.wait_for(lock, stop, kTickPeriod, [] { return false; }))
+                {
+                    tick_step("jobs", [] { ansekai::plugins::run_due_jobs(); });
+                    tick_step("memory", []
+                    {
+                        ansekai::loops::meter_memory();
+                        ansekai::rooms::meter_memory();
+                    });
+                    tick_step("updating", [] { ansekai::network::updating::refresh(ansekai::rooms::running()); });
+                    tick_step("usage", [] { ansekai::usage::meter().flush(ansekai::db::thread_connection()); });
+                    tick_step("loop logs", [] { ansekai::loops::flush_logs(ansekai::db::thread_connection()); });
+                    tick_step("room logs", [] { ansekai::rooms::flush_logs(ansekai::db::thread_connection()); });
+
+                    // Every server deletes the guests of the games it holds, the games that turned it on, and its log lines past 30 days
+                    if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
+                    {
+                        guests_swept = std::chrono::steady_clock::now();
+                        tick_step("guests", [] { ansekai::players::delete_idle_guests(ansekai::db::thread_connection()); });
+                        tick_step("old logs", [] { ansekai::logs::sweep(ansekai::db::thread_connection()); });
+                    }
+
+                    if (stop.stop_requested())
+                    {
+                        break;
+                    }
+                }
+            }));
+
+            // systemd stops the server with SIGTERM: what waits in memory is written once more, then it goes at once
+            // A request that runs at that moment ends with its connection, the client or a proxy in front tries it again
+            background(std::jthread([&ticker_thread, stop_signals]
+            {
+                int received = 0;
+
+                sigwait(&stop_signals, &received);
+                std::cerr << "stopping on " << (received == SIGTERM ? "SIGTERM" : "SIGINT") << std::endl;
+
+                // Rooms end like they would on their own: their code saves what it holds in stop, the homes hear that they ended
+                ansekai::rooms::stop_all(kRoomsStopFor);
+                ansekai::rooms::network::send_beats_now();
+
+                ticker_thread.request_stop();
+                ticker_thread.join();
+
+                // What waits goes back when a write fails, a database that blinked a moment ago gets a few more tries
+                for (int attempt = 1;; attempt++)
+                {
+                    try
+                    {
+                        write_waiting();
+                        break;
+                    }
+                    catch (const ansekai::db::DatabaseError &error)
+                    {
+                        if (!error.unavailable() || attempt == kLastWriteTries)
+                        {
+                            std::cerr << "the last write failed: " << error.what() << std::endl;
+                            break;
+                        }
+
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+                    }
+                    catch (const std::exception &error)
                     {
                         std::cerr << "the last write failed: " << error.what() << std::endl;
                         break;
                     }
-
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
                 }
-                catch (const std::exception &error)
+
+                // Rooms of games on other servers send their last changes and give the data of their players back
+                ansekai::rooms::remote_data::flush_all();
+                ansekai::site::alerts::stopping();
+
+                // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
+                if (__lsan_do_recoverable_leak_check != nullptr)
                 {
-                    std::cerr << "the last write failed: " << error.what() << std::endl;
-                    break;
+                    __lsan_do_recoverable_leak_check();
                 }
-            }
 
-            // Rooms of games on other servers send their last changes and give the data of their players back
-            ansekai::rooms::remote_data::flush_all();
-            ansekai::site::alerts::stopping();
+                std::cout.flush();
+                std::_Exit(EXIT_SUCCESS);
+            }));
 
-            // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
-            if (__lsan_do_recoverable_leak_check != nullptr)
-            {
-                __lsan_do_recoverable_leak_check();
-            }
+            std::cout << "listening on http://" << config.address << ":" << config.port << std::endl;
 
+            server.run();
+
+            throw std::runtime_error("the server doesn't listen anymore");
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "the server ends: " << error.what() << std::endl;
             std::cout.flush();
-            std::_Exit(EXIT_SUCCESS);
-        });
-
-        std::cout << "listening on http://" << config.address << ":" << config.port << std::endl;
-
-        server.run();
+            std::_Exit(EXIT_FAILURE);
+        }
     }
     catch (const std::exception &error)
     {

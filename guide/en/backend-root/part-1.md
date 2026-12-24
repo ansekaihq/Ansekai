@@ -37,12 +37,14 @@ load site settings, start network, load homes
 configure billing/alerts/operations/metrics
 start Scylla, open storage, open cache
 create SessionTable, HTTP server, add ALL routes
-set socket callbacks (WebSocket), create link server
+set socket callbacks (WebSocket)
+load leases, forget lost rooms   (before the first port opens)
+create link server
 start threads: link, webtransport, peers tcp/quic, usage sharing, homes jobs,
                rollouts, gossip
-resume loops, load leases, forget lost rooms
+resume loops
 start threads: billing, operations, mail, alerts, metrics, status, telegram,
-               rooms network, remote data, watch, ticker
+               rooms network, remote data, watch, files, cache, ticker
 start signal thread (waits for SIGTERM/SIGINT)
 server.run()   <- blocks here, serving HTTP
 ```
@@ -138,7 +140,7 @@ Called by: only `CMakeLists.txt`, once per fresh download of Luau.
 
 ### `backend/src/main.cpp` — the program start and stop
 
-Includes headers of nearly every module, then defines three constants, one weak symbol, two helpers and `main`. Nothing else in the project calls into this file; it is the entry point.
+Includes headers of nearly every module, then defines three constants, one weak symbol, three helpers and `main`. Nothing else in the project calls into this file; it is the entry point.
 
 #### `using ansekai::http::Request` / `Response`
 Short names used by the `/api/hello` lambda and the forward and socket lambdas.
@@ -161,9 +163,12 @@ Runs one step of the ticker inside try/catch. If the step throws a `std::excepti
 #### `write_waiting()` (anonymous namespace)
 Writes what waits in memory to the database: `usage::meter().flush(...)` first (usage is what bills), then `loops::flush_logs(...)`, then `rooms::flush_logs(...)`. It uses `db::thread_connection()` (one database connection per thread). It can throw `db::DatabaseError`; the caller handles that. Called only by the signal thread at stop.
 
+#### `background(std::jthread thread)` (anonymous namespace)
+Keeps a thread that runs as long as the server and gives a reference to it. The list is never destroyed, so nobody joins these threads: the server ends with `std::_Exit`, and what has to be saved is written in the stop sequence before that. A thread that is a local variable of `main` would be joined when an error leaves its scope, and most of them never end.
+
 #### `int main()`
 
-Returns `EXIT_FAILURE` if startup throws a `std::exception` (prints `startup failed: ...`). In normal life it never returns: `server.run()` blocks, and the stop path ends with `std::_Exit(EXIT_SUCCESS)`.
+Returns `EXIT_FAILURE` if startup throws a `std::exception` before the first port opens (prints `startup failed: ...`). An error after that prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, so systemd starts the server again at once: the threads that run by then never end. In normal life it never returns: `server.run()` blocks, and the stop path ends with `std::_Exit(EXIT_SUCCESS)`.
 
 Step by step:
 
@@ -208,30 +213,32 @@ Step by step:
     9. game a socket counts for: `rooms::game_of_socket`, the messages of a room count for its game.
     So the `game_id` string doubles as a marker: the room code puts `"room:"` in front of it.
 
-13. **Link server and threads.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` is the TCP/UDP server for game clients. The callback again splits by `kSocketPrefix`: `rooms::link_message` for rooms, `players::link_call` for modules. `link_thread` runs `link.run()` and prints `link server failed` on an exception.
+13. **What the last run left.** `data::leases::load` and `rooms::forget_lost` run on the main thread before the first port opens. A member that brings the changes of a player finds the lease of its room, and a room that opens now is never one of those that ended with the last run.
 
-14. **WebTransport.** Created only if `config.tls_certificate` is non-empty and `config.webtransport_port != 0`: a `webtransport::Server` for rooms in browsers, on UDP, using the TLS certificate; it binds `config.link_address`, takes `config.address_limit` connections of one address, and its `files` callback is `storage::open_tunnel`. A failure to create it is only logged (`webtransport failed`), the server goes on without it. `webtransport_thread` runs it if it exists.
+    **Link server and threads.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` is the TCP/UDP server for game clients. The callback again splits by `kSocketPrefix`: `rooms::link_message` for rooms, `players::link_call` for modules. Its thread runs `link.run()` and prints `link server failed` on an exception. From here on every thread goes through `background`, inside a `try` that ends the process.
 
-15. **Peer threads.** If `config.peer_port != 0`, `peers_tcp` runs `network::peers::serve_tcp(gossip_address, peer_port, router)` and `peers_quic` runs `serve_quic(... certificate, key, router)`. Other members call this server on these ports; HTTP stays open for them too. Errors are logged.
+14. **WebTransport.** Created only if `config.tls_certificate` is non-empty and `config.webtransport_port != 0`: a `webtransport::Server` for rooms in browsers, on UDP, using the TLS certificate; it binds `config.link_address`, takes `config.address_limit` connections of one address, and its `files` callback is `storage::open_tunnel`. A failure to create it is only logged (`webtransport failed`), the server goes on without it. A thread runs it if it exists.
 
-16. **Background jobs (stop-token threads).** `usage_sharing` (`usage::share`, every `config.spend_check_seconds`: tell others what accounts use, learn usage elsewhere, hold back games over their overage limits), `network_jobs` (`homes::run`: the main finishes games whose home did not answer at once), `rollouts_thread` (`rollouts::run`: the main takes each signed release to its nodes), `gossip_thread` (`gossip::run`: members watch each other; a server not in a network waits inside).
+15. **Peer threads.** If `config.peer_port != 0`, one thread runs `network::peers::serve_tcp(gossip_address, peer_port, router)` and one `serve_quic(... certificate, key, router)`. Other members call this server on these ports; HTTP stays open for them too. Errors are logged.
 
-17. **Resume.** After those start: `loops::resume`, `data::leases::load`, `rooms::forget_lost`: restart loops that were running, load data leases, and forget rooms lost in a crash. These run on the main thread, after the servers started.
+16. **Background jobs (stop-token threads).** `usage::share` (every `config.spend_check_seconds`: tell others what accounts use, learn usage elsewhere, hold back games over their overage limits), `homes::run` (the main finishes games whose home did not answer at once), `rollouts::run` (the main takes each signed release to its nodes), `gossip::run` (members watch each other; a server not in a network waits inside).
 
-18. **More threads.** `billing_thread` (`billing::run`: plans paid through Paddle; the main charges use of a month that ended), `operations_thread`, then `mail::configure(config)` and `mail_thread` (mails go out in the background on four threads it starts, none while the mail server is not set), `alerts_thread`, `metrics_thread` (a graph point every minute), `status_thread` (`site::run_status`, interval `config.status_minute_seconds`: the main counts minutes of every region for the status of the landing), `telegram_thread` (Telegram bot for alerts), `rooms_thread` (`rooms::network::run`: matching, and rooms on other servers), `remote_data_thread` (`rooms::remote_data::run`: rooms of games on other servers send writes and keep copies fresh), `watch_thread` (`rooms::watch::run`: homes tell room servers what changed).
+17. **Resume.** `loops::resume` restarts the loops that were running, on the main thread.
 
-19. **Ticker thread.** Every `kTickPeriod` (5 s) it waits on a `condition_variable_any` with the stop token (so a stop request wakes it at once), then runs, each in `tick_step`: `plugins::run_due_jobs` (name "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`, `storage::sweep` (trash), `cache::sweep`. Why: numbers of the last seconds would be lost in a crash, and the database does not pay for every message. Also, every `config.guest_sweep_seconds` it runs `players::delete_idle_guests` and `logs::sweep` (log lines older than 30 days, per the comment). `guests_swept` starts at "now minus the period", so the first sweep is on the first tick.
+18. **More threads.** `billing::run` (plans paid through Paddle; the main charges use of a month that ended), `operations::run`, then `mail::configure(config)` and `mail::run` (mails go out in the background on four threads it starts, none while the mail server is not set), `alerts::run`, `metrics::run` (a graph point every minute), `site::run_status` (interval `config.status_minute_seconds`: the main counts minutes of every region for the status of the landing), `notify::run_telegram` (Telegram bot for alerts), `rooms::network::run` (matching, beats, and rooms on other servers), `rooms::remote_data::run` (rooms of games on other servers send writes and keep copies fresh), `rooms::watch::run` (homes tell room servers what changed), `storage::run` (bytes of deleted files, compaction and the comparison of the files with the database, with `config.keep_deleted_seconds` and `config.file_check_seconds`), `cache::run` (keys of the cache that ran out and their objects). The last two have threads of their own because a compaction may take long.
+
+19. **Ticker thread.** Every `kTickPeriod` (5 s) it waits on a `condition_variable_any` with the stop token (so a stop request wakes it at once), then runs, each in `tick_step`: `plugins::run_due_jobs` (name "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Why: numbers of the last seconds would be lost in a crash, and the database does not pay for every message. Also, every `config.guest_sweep_seconds` it runs `players::delete_idle_guests` and `logs::sweep` (log lines older than 30 days, per the comment). `guests_swept` starts at "now minus the period", so the first sweep is on the first tick.
 
 20. **Signal thread.** `sigwait` blocks until SIGTERM or SIGINT, prints `stopping on SIGTERM/SIGINT`, then:
     - `rooms::stop_all(kRoomsStopFor)`: rooms end as they would on their own, their code saves what it holds in `stop`, homes hear they ended.
     - `rooms::network::send_beats_now()`.
     - `ticker_thread.request_stop()` and `join()` so no tick runs at the same time as the last write.
     - Retry loop over `write_waiting()`. On `db::DatabaseError`: if it is not `unavailable()` or attempts reached `kLastWriteTries`, print `the last write failed` and give up; else sleep 1100 ms and retry. Other `std::exception` gives up at once. A comment says what waits goes back when a write fails, so a retry loses nothing.
-    - `rooms::remote_data::flush_all()` (rooms of games on other servers send their last changes and give back the data of their players), `site::alerts::stopping()`.
+    - `rooms::remote_data::flush_all()` (rooms of games on other servers send their last changes and give back the data of their players, for 30 seconds at most), `site::alerts::stopping()`.
     - If the leak check symbol exists, run `__lsan_do_recoverable_leak_check()` (done before exit since destructors will not run).
     - `std::cout.flush()` then `std::_Exit(EXIT_SUCCESS)`. The other threads still run, so the process exits without destructors. A request that runs at that moment ends with its connection; the client or a proxy retries.
 
-21. **Serve.** Prints `listening on http://<address>:<port>` and calls `server.run()`, which blocks.
+21. **Serve.** Prints `listening on http://<address>:<port>` and calls `server.run()`, which blocks. When it ever returns that is an error like any other here: the process ends.
 
 ## Settings, constants and limits
 
@@ -254,7 +261,7 @@ Step by step:
 | retry sleep | 1100 ms | Wait between those tries |
 | `kRoomsStopFor` | 20 s | Time given to rooms at stop (systemd allows 90 s) |
 | `WatchdogSec` (service file) | 60 | systemd restarts if no watchdog message in time |
-| `config.*` used | see list below | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (their defaults are in `core/config`, not read here) |
+| `config.*` used | see list below | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds`, `keep_deleted_seconds`, `file_check_seconds` (their defaults are in `core/config`, not read here) |
 
 ## Things that bite
 
@@ -262,7 +269,9 @@ Step by step:
 - `curl_global_init` must run before any thread uses curl. Do not move thread creation above it.
 - The watchdog thread starts before the database wait and migrations on purpose. If you add slow work before it, systemd (`WatchdogSec=60`) can kill the server during startup.
 - Stop order matters: rooms stop first (they save into the database), then the ticker is joined (so no tick races the final write), then the final write, then remote data flush. Do not call `write_waiting` while the ticker can still run.
-- The process leaves with `std::_Exit`, so destructors never run. Anything that must be saved has to be saved in the stop sequence. The 20 s room stop plus 4 retries (about 3 s of sleeps) stays below systemd's 90 s.
+- The process leaves with `std::_Exit`, so destructors never run. Anything that must be saved has to be saved in the stop sequence. The 20 s room stop, the beats, 4 retries (about 3 s of sleeps) and the 30 s of `remote_data::flush_all` stay below systemd's 90 s.
+- After the first port is open an error must not leave `main` by a `return`: the background threads never end. Keep new start code inside the inner `try`, or before the first port.
+- What the last run left in the database has to be read before the first port opens.
 - `tick_step` catches only `std::exception`.
 - The WebSocket callbacks split on the `"room:"` prefix of `game_id` (`rooms::kSocketPrefix`). A real game id must never start with it.
 - `main.cpp` is excluded from `ansekai_core` by name. If you rename or move it, update the `list(REMOVE_ITEM ...)` line or every test will get two `main` functions.
@@ -276,7 +285,7 @@ Step by step:
 
 - **Bump the version:** edit the `project(ansekai VERSION ...)` line in `backend/CMakeLists.txt`. `ANSEKAI_VERSION` follows by itself. (Project rule from the maintainer: ask before bumping, and add a CHANGELOG line.)
 - **Add a new module with HTTP routes:** create `src/<module>/*.cpp` and `include/ansekai/<module>/*.hpp` (the glob finds the .cpp after a re-configure), give it an `add_routes(http::Router &)` function, include the header at the top of `main.cpp` and call it in the route block with the others. If it needs settings, add a `configure(config)` call before it is used.
-- **Add a new background job:** add a `std::jthread name([](std::stop_token stop) { ansekai::mymodule::run(stop); });` in `main` next to the others, and make `run` return when the stop token fires. If it only needs to run every few seconds and is cheap, add a `tick_step("name", [] { ... });` in the ticker instead. If it holds data in memory that must reach the database at stop, also add its flush to `write_waiting()` and the ticker.
+- **Add a new background job:** add `background(std::jthread([](std::stop_token stop) { ansekai::mymodule::run(stop); }));` in `main` next to the others, and make `run` return when the stop token fires. If it only needs to run every few seconds and is cheap, add a `tick_step("name", [] { ... });` in the ticker instead. If it holds data in memory that must reach the database at stop, also add its flush to `write_waiting()` and the ticker.
 - **Add a new library dependency:** add `pkg_check_modules(X REQUIRED IMPORTED_TARGET ...)` (or a pinned `FetchContent_Declare` with `URL_HASH`) in `CMakeLists.txt` and add the target to `target_link_libraries(ansekai_core PUBLIC ...)`.
 - **Upgrade Luau:** change the URL and `URL_HASH` in `FetchContent_Declare(luau ...)`, configure, and if `luau-saturate.cmake` fails with its FATAL_ERROR, read `VM/src/lnumutils.h` of the new version and update the two `string(REPLACE ...)` patterns.
 - **Add a unit test:** add `ansekai_add_test(name name.cpp)` in `backend/tests/CMakeLists.txt`.

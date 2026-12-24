@@ -16,14 +16,14 @@ Words: Ansekai = the game backend. main = central server. node = one server of t
  plugins/vm.cpp --------------------------------+ (plugins call the store directly, using owner_of)
                                                 v
                     +-------------------- cache.cpp ----------------------+
-                    | stripes[64]  ->  mutex  ->  items / memory_order /   |
-                    |                  accounts / games / node / expiries  |
+                    | stripes[64]  ->  mutex  ->  items / orders / games / |
+                    |                  accounts / players / node / expiries|
                     +--------------+------------------------+-------------+
                                    | (no lock held)         | cache_changed
                                    v                        v
                           Kura store, bucket "cache"   rooms::watch
- main.cpp: open() at start, sweep() from the ticker.
- usage/accounts.cpp: disk_bytes(), make_room().  network/homes.cpp, games/routes.cpp: drop_game().
+ main.cpp: open() at start, run() on a thread of its own (sweep, objects that were thrown away, compact).
+ usage/accounts.cpp: disk_bytes(), make_room().  network/homes.cpp, games/routes.cpp: drop_game().  players/players.cpp: drop_player().
 ```
 
 `cache.cpp` knows nothing about HTTP. `routes.cpp` knows nothing about the tables; it only calls the public functions.
@@ -51,7 +51,9 @@ client -> http_call: JSON object + content type ok? game key ok (players::reques
 
 Read (`cache.get`): under `mutex` find (drops an expired key), `touch`. Memory returns at once. Disk: copy the object name, unlock, read the object from Kura. A miss is 404 `key_not_found`.
 
-Sweep: the ticker calls `sweep()`; it takes up to `kSweepBatch` (10000) expired items from the front of `expiries`, deletes their objects, and every `kCompactEvery` (120) calls compacts the Kura store.
+Sweep: the thread of `run()` calls `sweep()` every 5 seconds; it takes up to `kSweepBatch` (10000) expired items from the front of `expiries` and throws their objects away, and every `kCompactEvery` (120) rounds the Kura store is compacted.
+
+Many keys at once (`drop_game`, `drop_player`, `shrink_game`, `make_room`): `take_out` unlinks 500 keys (`kAtOnce`), gives the lock up, and goes on while there are more. The names of the objects go into `garbage`, the thread of `run()` deletes them.
 
 Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)`: oldest disk keys of the account go first ("cloud saves come before the cache").
 
@@ -67,12 +69,13 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 
 ## Threads and locks
 
-- Callers are many: HTTP worker threads, the plugin VM, the ticker thread. Panel routes run as `RouteMode::Blocking` because they use the database.
+- Callers are many: HTTP worker threads, the plugin VM, the ticker thread and the thread of `run()`. Panel routes run as `RouteMode::Blocking` because they use the database.
 - Two levels: one of 64 stripe mutexes (by hash of the key id) held for a whole write of that key (this makes `only_new` and `increment` atomic), then the global `mutex` for the tables.
 - Order: stripe first, then `mutex`. Never the reverse.
-- The global `mutex` is never held while Kura works. Disk objects are written before the lock and deleted after it (`unlink` only collects names in a vector; `forget` deletes them). Kura calls block the calling thread with `wait_for` on a `thread_loop`.
+- The global `mutex` is never held while Kura works. Disk objects are written before the lock and deleted after it (`unlink` only collects names in a vector; `forget` deletes up to 8 of them, more go to the thread of `run()` through `throw_away`). Kura calls block the calling thread with `wait_for` on a `thread_loop`.
 - `cache_changed` is called after `mutex` is released but while the key's stripe is still held (in `set`, `increment` and `remove`).
-- `sweep` keeps a static counter used only by the ticker thread.
+- `garbage_mutex` guards the names of objects that wait for their delete. It is never taken while `mutex` is held.
+- Each account, game and player has its own order of keys (`Orders`, `players`), so the oldest key of one of them is found at once, however many keys the others hold.
 - Each disk write gets a fresh object name, so a late delete can never hit a newer value, and an open reader stays valid when a newer write replaces the object.
 
 ## How it fails and recovers
@@ -96,15 +99,15 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 
 ## Performance limits
 
-- One global `mutex` for all tables; the work under it is small (no disk). Sweep removes at most 10000 keys per tick.
+- One global `mutex` for all tables; the work under it is small (no disk) and at most 500 keys when many go. A sweep removes at most 10000 keys.
 - Disk reads and writes block the calling thread until Kura answers.
 - 64 stripes: unrelated keys may share a stripe and wait for each other.
-- Memory eviction walks `memory_order` from the oldest and may skip many items of safe accounts (unclear: worst-case cost is not measured in the code).
+- Memory eviction asks each account for its oldest key and takes the one used the longest ago of those above their part. It costs one look per account, not per key.
 - `increment` always asks `owner_of` with `Tier::Disk`, so it does the extra disk-room computation even for memory keys.
 
 ## How it is tested
 
-- No C++ unit test file covers the cache (no cache test in `backend/tests/*_test.cpp`).
+- [`backend/tests/cache_test.cpp`](../../tests/cache_test.cpp): a smaller limit takes the oldest keys of one game only, `make_room`, `drop_game` and `drop_player`, and that an account keeps its part of a full memory.
 - End to end, in `backend/tests/e2e/`: `storage.py` ("Files and the cache": routes, limits, panel settings, socket `cache.set`, plugin `ansekai.cache.*`), `billing.py` (cache calls blocked and allowed with credit), `latency.py` and `soak.py` / `network.py` (plugin and route calls using the cache).
 
 ## How to add / change
@@ -114,4 +117,4 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 3. New write option: add a field to `Write`, parse it in `read_write`, use it in `set` or `increment`.
 4. New result: add it to `Result`, return it, map it in `result_answer`, and check `check_cache` in `plugins/vm.cpp`.
 5. Change eviction: edit `fit_memory`, `fit_disk`, `fit_game`; keep "never evict `keep`" and keep it under `mutex`.
-6. Any new code that unlinks items must call `forget(objects)` after unlocking, and must never call Kura while holding `mutex`.
+6. Any new code that unlinks items must call `forget(objects)` or `throw_away(objects)` after unlocking, and must never call Kura while holding `mutex`. Code that removes many keys goes through `take_out`.

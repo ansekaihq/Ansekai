@@ -16,14 +16,14 @@ Kelimeler: Ansekai = oyun backend'i. main = merkezi sunucu. node = filodaki tek 
  plugins/vm.cpp --------------------------------+ (plugin'ler depoyu doğrudan çağırır, owner_of ile)
                                                 v
                     +-------------------- cache.cpp ----------------------+
-                    | stripes[64]  ->  mutex  ->  items / memory_order /   |
-                    |                  accounts / games / node / expiries  |
+                    | stripes[64]  ->  mutex  ->  items / orders / games / |
+                    |                  accounts / players / node / expiries|
                     +--------------+------------------------+-------------+
                                    | (kilit tutulmaz)       | cache_changed
                                    v                        v
                           Kura deposu, bucket "cache"   rooms::watch
- main.cpp: başlangıçta open(), ticker'dan sweep().
- usage/accounts.cpp: disk_bytes(), make_room().  network/homes.cpp, games/routes.cpp: drop_game().
+ main.cpp: başlangıçta open(), kendi thread'inde run() (sweep, atılan nesneler, compact).
+ usage/accounts.cpp: disk_bytes(), make_room().  network/homes.cpp, games/routes.cpp: drop_game().  players/players.cpp: drop_player().
 ```
 
 `cache.cpp` HTTP'den habersizdir. `routes.cpp` tabloları bilmez; yalnız public fonksiyonları çağırır.
@@ -51,7 +51,9 @@ istemci -> http_call: JSON nesnesi + content type tamam mı? oyun anahtarı tama
 
 Okuma (`cache.get`): `mutex` altında find (süresi dolmuş key'i atar), `touch`. Memory hemen döner. Disk: nesne adı kopyalanır, kilit açılır, nesne Kura'dan okunur. Bulunamazsa 404 `key_not_found`.
 
-Sweep: ticker `sweep()` çağırır; `expiries` başından en çok `kSweepBatch` (10000) süresi dolmuş item alır, nesnelerini siler, her `kCompactEvery` (120) çağrıda Kura deposunu sıkıştırır.
+Sweep: `run()` thread'i her 5 saniyede bir `sweep()` çağırır; `expiries`'in önünden en çok `kSweepBatch` (10000) süresi dolmuş item alır ve nesnelerini atar, her `kCompactEvery` (120) turda Kura deposu sıkıştırılır.
+
+Çok sayıda key birden (`drop_game`, `drop_player`, `shrink_game`, `make_room`): `take_out` 500 key'i (`kAtOnce`) çıkarır, kilidi bırakır ve daha varsa devam eder. Nesne adları `garbage` içine gider, onları `run()` thread'i siler.
 
 Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, bytes)` çağırır; hesabın en eski disk key'leri önce gider ("bulut kayıtları önbellekten önce gelir").
 
@@ -67,12 +69,13 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 
 ## Thread'ler ve kilitler
 
-- Çağıranlar çoktur: HTTP işçi thread'leri, plugin VM'i, ticker thread'i. Panel rotaları veritabanı kullandığı için `RouteMode::Blocking` çalışır.
+- Çağıranlar çoktur: HTTP işçi thread'leri, plugin VM'i, ticker thread'i ve `run()` thread'i. Panel rotaları veritabanı kullandığı için `RouteMode::Blocking` çalışır.
 - İki seviye: key id'sinin hash'ine göre 64 stripe mutex'inden biri, o key'in tüm yazması boyunca tutulur (`only_new` ve `increment` bu yüzden bölünmez); sonra tablolar için global `mutex`.
 - Sıra: önce stripe, sonra `mutex`. Asla tersi değil.
-- Global `mutex`, Kura çalışırken asla tutulmaz. Disk nesneleri kilitten önce yazılır, kilitten sonra silinir (`unlink` yalnız adları bir vektöre toplar; `forget` siler). Kura çağrıları `thread_loop` üstünde `wait_for` ile çağıran thread'i bekletir.
+- Global `mutex`, Kura çalışırken asla tutulmaz. Disk nesneleri kilitten önce yazılır, kilitten sonra silinir (`unlink` yalnız adları bir vektöre toplar; `forget` en çok 8 tanesini siler, fazlası `throw_away` ile `run()` thread'ine gider). Kura çağrıları `thread_loop` üstünde `wait_for` ile çağıran thread'i bekletir.
 - `cache_changed`, `mutex` bırakıldıktan sonra ama key'in stripe kilidi hâlâ tutulurken çağrılır (`set`, `increment` ve `remove` içinde).
-- `sweep` içindeki statik sayaç yalnız ticker thread'i tarafından kullanılır.
+- `garbage_mutex`, silinmeyi bekleyen nesne adlarını korur. `mutex` tutulurken asla alınmaz.
+- Her hesabın, oyunun ve oyuncunun kendi key sırası vardır (`Orders`, `players`); böylece birinin en eski key'i, ötekiler ne kadar key tutarsa tutsun hemen bulunur.
 - Her disk yazması yeni bir nesne adı alır; geç gelen bir silme yeni değere dokunamaz, açık bir okuyucu da nesne yenisiyle değişse bile çalışmaya devam eder.
 
 ## Nasıl bozulur ve nasıl toparlanır
@@ -96,15 +99,15 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 
 ## Performans sınırları
 
-- Tüm tablolar için tek global `mutex` var; altındaki iş küçüktür (disk yok). Sweep tick başına en çok 10000 key siler.
+- Tüm tablolar için tek global `mutex` var; altındaki iş küçüktür (disk yok), çok key giderken de en çok 500 key'dir. Bir sweep en çok 10000 key siler.
 - Disk okuma ve yazma, Kura cevap verene kadar çağıran thread'i bekletir.
 - 64 stripe: ilgisiz key'ler aynı stripe'ı paylaşıp birbirini bekleyebilir.
-- Bellek tahliyesi `memory_order`'ı en eskiden yürür ve güvenli hesapların çok item'ını atlayabilir (unclear: en kötü durum maliyeti kodda ölçülmemiş).
+- Bellek tahliyesi her hesaba en eski key'ini sorar ve payını aşanlardan en uzun süre önce kullanılmış olanı alır. Maliyeti key başına değil, hesap başına bir bakıştır.
 - `increment` her zaman `owner_of`'u `Tier::Disk` ile çağırır, yani bellek key'lerinde bile ek disk odası hesabı yapar.
 
 ## Nasıl test edilir
 
-- Önbelleği kapsayan C++ birim test dosyası yok (`backend/tests/*_test.cpp` içinde cache testi yok).
+- [`backend/tests/cache_test.cpp`](../../tests/cache_test.cpp): küçülen bir limit yalnız o oyunun en eski key'lerini alır, `make_room`, `drop_game` ve `drop_player`, ve bir hesabın dolu bellekte kendi payını koruması.
 - Uçtan uca, `backend/tests/e2e/` içinde: `storage.py` ("Files and the cache": rotalar, limitler, panel ayarları, soket `cache.set`, plugin `ansekai.cache.*`), `billing.py` (kredi ile cache çağrılarının engellenmesi ve açılması), `latency.py`, `soak.py` / `network.py` (önbelleği kullanan plugin ve rota çağrıları).
 
 ## Nasıl eklenir / değiştirilir
@@ -114,4 +117,4 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 3. Yeni yazma seçeneği: `Write`'a alan ekle, `read_write`'ta ayrıştır, `set` ya da `increment` içinde kullan.
 4. Yeni sonuç: `Result`'a ekle, döndür, `result_answer`'da eşle, `plugins/vm.cpp` içindeki `check_cache`'i kontrol et.
 5. Tahliyeyi değiştirmek: `fit_memory`, `fit_disk`, `fit_game`; "`keep` asla tahliye edilmez" kuralını ve `mutex` altında olmayı koru.
-6. Item'ları `unlink` eden her yeni kod, kilitten sonra `forget(objects)` çağırmalı ve `mutex` tutarken asla Kura'yı çağırmamalı.
+6. Item'ları `unlink` eden her yeni kod, kilitten sonra `forget(objects)` ya da `throw_away(objects)` çağırmalı ve `mutex` tutarken asla Kura'yı çağırmamalı. Çok key kaldıran kod `take_out`'tan geçer.

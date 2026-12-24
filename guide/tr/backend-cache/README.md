@@ -25,9 +25,9 @@ oyuncular / SDK'lar --HTTP veya soket--> players/routes.cpp --\
 HTTP POST /api/cache/*  ------------> cache/routes.cpp -------/                                |
 Luau plugin'leri (plugins/vm.cpp) --------------------------------------------------------------+
 panel (/api/game/cache*) --> cache/routes.cpp                                                   v
-main.cpp ticker --> cache::sweep                                                  Kura deposu (disk) + bellek tabloları
+main.cpp thread --> cache::run                                                    Kura deposu (disk) + bellek tabloları
 usage/accounts.cpp --> disk_bytes, make_room       rooms::watch <-- cache_changed
-network/homes.cpp, games/routes.cpp --> drop_game
+network/homes.cpp, games/routes.cpp --> drop_game        players/players.cpp --> drop_player
 ```
 
 Çağırdıkları: Kura (`core/disk.hpp` ile), `rooms/watch.hpp` (`cache_changed`), `players/*` (oyuncuyu tanıma), `usage/*` (ölçüm, plan limitleri), `games/*` (modül ayarları), veritabanı (hesabı ve planı bulmak için).
@@ -38,7 +38,7 @@ network/homes.cpp, games/routes.cpp --> drop_game
 |---|---|---|
 | `backend/include/ansekai/cache/cache.hpp` | limitler, `Tier`, `Key`, `Entry`, `Owner`, `Write`, `Result`, `Usage`, depo fonksiyon bildirimleri | [part-1](part-1.md) (cache.hpp başlığı) |
 | `backend/include/ansekai/cache/routes.hpp` | `add_routes`, `owner_of`, `expiry_json`, `client_call` | [part-1](part-1.md) (routes.hpp başlığı) |
-| `backend/src/cache/cache.cpp` | depo: tablolar, tahliye, okuma ve yazma yolları, `open`, `sweep` | [part-1](part-1.md) (cache.cpp başlığı) |
+| `backend/src/cache/cache.cpp` | depo: tablolar, tahliye, okuma ve yazma yolları, `open`, `run` | [part-1](part-1.md) (cache.cpp başlığı) |
 | `backend/src/cache/routes.cpp` | istemci ve panel HTTP rotaları, limit sorgusu | [part-1](part-1.md) (routes.cpp başlığı) |
 
 Her şey tek bir bölüm dosyasında: [part-1.md](part-1.md). Modül tasarımı için [ARCHITECTURE.tr.md](../../../backend/src/cache/ARCHITECTURE.tr.md) dosyasına bak.
@@ -50,13 +50,14 @@ Her şey tek bir bölüm dosyasında: [part-1.md](part-1.md). Modül tasarımı 
 - **Stripe**: key hash'ine göre 64 mutex; aynı key'e yazmalar sırayla çalışır.
 - **Tahliye (eviction)**: yer bitince eski key'ler atılır. Bellekte yalnız garantisini aşan hesapların key'leri; diskte hesabın (ya da oyunun) en eskisi.
 - **Shared key**: player boş, oyun geneli. İstemci okur, yalnız sunucu kodu yazar.
-- **Sweep**: ticker süresi dolan key'leri siler, ara sıra disk deposunu sıkıştırır.
+- **Sweep**: kendi thread'i (`run`) süresi dolan key'leri siler, giden key'lerin nesnelerini siler, ara sıra disk deposunu sıkıştırır.
+- **Sıralar**: her hesabın, oyunun ve oyuncunun, son kullanılandan başlayan bir key listesi vardır. Birinin en eski key'i kendi listesinin sonundadır, ötekiler ne tutarsa tutsun.
 
 ## Yeni gelen için okuma sırası
 
 1. [part-1.md](part-1.md) başı (nedir, akış, veri yapıları).
 2. `cache.hpp` bölümü: tipler ve limitler.
 3. `routes.cpp` bölümü: çağrı nasıl girer, hangi hatalar çıkar.
-4. `cache.cpp` bölümü: `store_value`, `set`, `increment`, `sweep`.
+4. `cache.cpp` bölümü: `store_value`, `set`, `increment`, `take_out`, `run`.
 5. Bölümün sonundaki "Dikkat edilecek tuzaklar" ve "Nasıl değiştirilir".
 6. Kilitler, hatalar ve testler için [ARCHITECTURE.tr.md](../../../backend/src/cache/ARCHITECTURE.tr.md).

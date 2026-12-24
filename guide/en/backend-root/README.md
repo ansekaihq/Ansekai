@@ -56,7 +56,9 @@ Architecture of the module: [../../../backend/ARCHITECTURE.md](../../../backend/
 - `ansekai_core` is a static library of all sources except `main.cpp`. Tests link it.
 - Signals are blocked first thing in `main()`. One dedicated signal thread waits for SIGTERM/SIGINT.
 - The watchdog thread starts before database work, so slow migrations are not seen as a hang.
-- A 5 second ticker flushes numbers and logs to the database and sweeps old data.
+- What the last run left (leases, rooms that ended with it) is read before the first port opens.
+- After the first port is open an error ends the process at once, the background threads are never joined.
+- A 5 second ticker flushes numbers and logs to the database and sweeps old data. Files and cache have threads of their own.
 - Stop = rooms stop, ticker joined, last write with retries, remote data flush, then `std::_Exit` (no destructors).
 - Dependencies are downloaded with pinned SHA256 hashes. Jolt is built deterministic and SSE4.2 only.
 

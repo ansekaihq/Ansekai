@@ -1,6 +1,7 @@
 #include "ansekai/cache/cache.hpp"
 
 #include "ansekai/core/disk.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/rooms/watch.hpp"
 
 #include <nlohmann/json.hpp>
@@ -9,15 +10,18 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 /**
@@ -40,6 +44,9 @@ using json = nlohmann::json;
 constexpr std::string_view kBucket = "cache";
 constexpr std::size_t kStripes = 64;
 constexpr std::size_t kSweepBatch = 10000;
+constexpr std::size_t kInline = 8;   // Objects a call deletes itself
+constexpr std::size_t kAtOnce = 500; // Keys that go while the lock is held
+constexpr std::chrono::seconds kSweepPeriod(5);
 constexpr int kCompactEvery = 120; // Sweeps, like the store of the files
 constexpr double kCompactBelow = 0.5;
 
@@ -61,8 +68,24 @@ namespace
         std::string object; // Only on disk, every write gets a new one so a late delete never hits a newer value
         int64_t size = 0;
         int64_t expires_at = 0;
-        Order::iterator order;
+        uint64_t used = 0; // Grows with every use, it says which of two keys was used last
+        Order::iterator in_account;
+        Order::iterator in_game;
+        Order::iterator in_player; // Only for a key of a player
         Expiries::iterator expiry;
+    };
+
+    // Keys of one tier from the one used last. An account, a game and a player each have their own: whoever needs the oldest key of one of them
+    // takes it from the end, looking for it among the keys of the others would hold everyone up
+    struct Orders
+    {
+        Order memory;
+        Order disk;
+
+        Order &of(Tier tier)
+        {
+            return tier == Tier::Memory ? memory : disk;
+        }
     };
 
     struct Account
@@ -70,16 +93,23 @@ namespace
         int64_t memory = 0;
         int64_t disk = 0;
         int64_t guarantee = 0; // From the plan, the last write tells it
-        Order disk_order;      // Newest first
+        Orders orders;
     };
 
-    std::mutex mutex; // Never held while the disk works
+    struct Game
+    {
+        Usage usage;
+        Orders orders;
+    };
+
+    std::mutex mutex; // Never held while the disk works, and only for kAtOnce keys when many go
     std::unordered_map<std::string, std::unique_ptr<Item>> items;
-    Order memory_order; // Newest first, every account together
     Expiries expiries;
     std::unordered_map<std::string, Account> accounts;
-    std::unordered_map<std::string, Usage> games;
+    std::unordered_map<std::string, Game> games;
+    std::unordered_map<std::string, Order> players; // By the start of the id, with the game and the player
     Usage node;
+    uint64_t uses = 0;
     int64_t budget = 0;
 
     std::shared_ptr<kura::Store> store;
@@ -99,6 +129,14 @@ namespace
         return key.game + '\0' + key.player + '\0' + key.name;
     }
 
+    // The part of an id that names the player, empty for a key of the whole game
+    std::string player_of(const Item &item)
+    {
+        std::size_t end = item.id.size() - item.name.size();
+
+        return end > item.game.size() + 2 ? item.id.substr(0, end) : "";
+    }
+
     std::mutex &stripe_of(const std::string &id)
     {
         return stripes[std::hash<std::string>{}(id) % kStripes];
@@ -112,7 +150,7 @@ namespace
     void count(const Item &item, int64_t sign)
     {
         Account &account = accounts[item.account];
-        Usage &game = games[item.game];
+        Usage &game = games[item.game].usage;
 
         (item.tier == Tier::Memory ? account.memory : account.disk) += sign * item.size;
         (item.tier == Tier::Memory ? game.memory : game.disk) += sign * item.size;
@@ -121,16 +159,24 @@ namespace
         node.keys += sign;
     }
 
-    Order &order_of(const Item &item)
-    {
-        return item.tier == Tier::Memory ? memory_order : accounts[item.account].disk_order;
-    }
-
     // Take an item out of everything, the object of a disk item is left to the caller to delete after the lock
     void unlink(Item *item, std::vector<std::string> &objects)
     {
         count(*item, -1);
-        order_of(*item).erase(item->order);
+        accounts[item->account].orders.of(item->tier).erase(item->in_account);
+        games[item->game].orders.of(item->tier).erase(item->in_game);
+
+        if (std::string player = player_of(*item); !player.empty())
+        {
+            Order &order = players[player];
+
+            order.erase(item->in_player);
+
+            if (order.empty())
+            {
+                players.erase(player);
+            }
+        }
 
         if (item->expiry != expiries.end())
         {
@@ -142,7 +188,7 @@ namespace
             objects.push_back(item->object);
         }
 
-        if (Usage &game = games[item->game]; game.keys == 0)
+        if (games[item->game].usage.keys == 0)
         {
             games.erase(item->game);
         }
@@ -152,7 +198,7 @@ namespace
         items.erase(id);
     }
 
-    void forget(const std::vector<std::string> &objects)
+    void delete_objects(const std::vector<std::string> &objects)
     {
         if (!store)
         {
@@ -168,6 +214,37 @@ namespace
             {
                 std::cerr << "cache delete failed: " << kura::describe(removed.error()) << std::endl;
             }
+        }
+    }
+
+    // Objects of many keys at once are deleted by the thread of run(), nobody waits for the disk there
+    std::mutex garbage_mutex;
+    std::condition_variable_any garbage_there;
+    std::vector<std::string> garbage;
+
+    void throw_away(std::vector<std::string> objects)
+    {
+        if (objects.empty())
+        {
+            return;
+        }
+
+        std::lock_guard lock(garbage_mutex);
+
+        garbage.insert(garbage.end(), std::make_move_iterator(objects.begin()), std::make_move_iterator(objects.end()));
+        garbage_there.notify_all();
+    }
+
+    // The objects of what one call replaced. It deletes the few of a usual write itself, so writes never come faster than the disk deletes
+    void forget(std::vector<std::string> objects)
+    {
+        if (objects.size() > kInline)
+        {
+            throw_away(std::move(objects));
+        }
+        else
+        {
+            delete_objects(objects);
         }
     }
 
@@ -203,9 +280,20 @@ namespace
 
     void touch(Item &item)
     {
-        Order &order = order_of(item);
+        Order &in_account = accounts[item.account].orders.of(item.tier);
+        Order &in_game = games[item.game].orders.of(item.tier);
 
-        order.splice(order.begin(), order, item.order);
+        in_account.splice(in_account.begin(), in_account, item.in_account);
+        in_game.splice(in_game.begin(), in_game, item.in_game);
+        item.used = ++uses;
+    }
+
+    // The key used the longest ago, but never the one that is written now
+    Item *oldest(const Order &order, const Item *keep)
+    {
+        auto found = std::find_if(order.rbegin(), order.rend(), [keep](const Item *item) { return item != keep; });
+
+        return found == order.rend() ? nullptr : *found;
     }
 
     // Free memory for a write: only keys above the part of their account go, the oldest first
@@ -215,14 +303,13 @@ namespace
         {
             Item *victim = nullptr;
 
-            for (auto item = memory_order.rbegin(); item != memory_order.rend(); ++item)
+            for (const auto &[name, account] : accounts)
             {
-                const Account &account = accounts[(*item)->account];
+                Item *item = account.memory > account.guarantee ? oldest(account.orders.memory, keep) : nullptr;
 
-                if (*item != keep && account.memory > account.guarantee)
+                if (item != nullptr && (victim == nullptr || item->used < victim->used))
                 {
-                    victim = *item;
-                    break;
+                    victim = item;
                 }
             }
 
@@ -244,32 +331,32 @@ namespace
     {
         while (grow > 0 && account.disk + grow > cap)
         {
-            auto victim = std::find_if(account.disk_order.rbegin(), account.disk_order.rend(), [keep](const Item *item) { return item != keep; });
+            Item *victim = oldest(account.orders.disk, keep);
 
-            if (victim == account.disk_order.rend())
+            if (victim == nullptr)
             {
                 return false;
             }
 
-            unlink(*victim, objects);
+            unlink(victim, objects);
         }
 
         return true;
     }
 
     // Free disk for a write inside the game, the oldest keys of that game first
-    bool fit_game(Account &account, const std::string &game, int64_t grow, int64_t cap, const Item *keep, std::vector<std::string> &objects)
+    bool fit_game(const std::string &game, int64_t grow, int64_t cap, const Item *keep, std::vector<std::string> &objects)
     {
-        while (grow > 0 && games[game].disk + grow > cap)
+        while (grow > 0 && games[game].usage.disk + grow > cap)
         {
-            auto victim = std::find_if(account.disk_order.rbegin(), account.disk_order.rend(), [&game, keep](const Item *item) { return item != keep && item->game == game; });
+            Item *victim = oldest(games[game].orders.disk, keep);
 
-            if (victim == account.disk_order.rend())
+            if (victim == nullptr)
             {
                 return false;
             }
 
-            unlink(*victim, objects);
+            unlink(victim, objects);
         }
 
         return true;
@@ -287,10 +374,22 @@ namespace
         raw->tier = tier;
         raw->expiry = expiries.end();
 
-        Order &order = order_of(*raw);
+        auto stand = [raw](Order &order)
+        {
+            order.push_front(raw);
 
-        order.push_front(raw);
-        raw->order = order.begin();
+            return order.begin();
+        };
+
+        raw->in_account = stand(accounts[raw->account].orders.of(tier));
+        raw->in_game = stand(games[raw->game].orders.of(tier));
+        raw->used = ++uses;
+
+        if (std::string player = player_of(*raw); !player.empty())
+        {
+            raw->in_player = stand(players[player]);
+        }
+
         items.emplace(id, std::move(item));
 
         return raw;
@@ -415,7 +514,7 @@ namespace
 
             // On disk the game keeps to its own limit first, then the account to the plan and to its free cloud saves
             bool fits = tier == Tier::Memory ? fit_memory(size - old, item)
-                                             : (owner.game_disk < 0 || fit_game(account, key.game, size - old, owner.game_disk, item, objects)) &&
+                                             : (owner.game_disk < 0 || fit_game(key.game, size - old, owner.game_disk, item, objects)) &&
                                                    fit_disk(account, size - old, std::min(owner.disk, std::max<int64_t>(owner.disk_room, 0)), item, objects);
 
             if (!fits)
@@ -602,7 +701,7 @@ Result ansekai::cache::increment(const Owner &owner, const Key &key, double amou
 
     if (current)
     {
-        value = json::parse(current->value, nullptr, false);
+        value = ansekai::core::parse_json(current->value);
 
         if (!value.is_number())
         {
@@ -671,38 +770,73 @@ bool ansekai::cache::remove(const Key &key)
     return there;
 }
 
+namespace
+{
+    // Take keys out one after the other while there is a next one. Everyone else has a turn in between, and the disk works after the lock
+    void take_out(const std::function<Item *()> &next)
+    {
+        for (bool more = true; more;)
+        {
+            std::vector<std::string> objects;
+
+            {
+                std::lock_guard lock(mutex);
+
+                for (std::size_t done = 0; more && done < kAtOnce; done++)
+                {
+                    Item *item = next();
+
+                    more = item != nullptr;
+
+                    if (more)
+                    {
+                        unlink(item, objects);
+                    }
+                }
+            }
+
+            throw_away(std::move(objects));
+        }
+    }
+} // namespace
+
 /**
  * Forget every key of a game
  */
 void ansekai::cache::drop_game(const std::string &game)
 {
-    std::vector<std::string> objects;
+    int64_t left = game_usage(game).keys; // The ones it has now, a game that goes on writing doesn't keep this here
 
+    take_out([&game, &left]() -> Item *
     {
-        std::lock_guard lock(mutex);
+        auto found = games.find(game);
 
-        if (!games.contains(game))
+        if (found == games.end() || left-- <= 0)
         {
-            return;
+            return nullptr;
         }
 
-        std::vector<Item *> doomed;
+        Orders &orders = found->second.orders;
 
-        for (const auto &[id, item] : items)
-        {
-            if (item->game == game)
-            {
-                doomed.push_back(item.get());
-            }
-        }
+        Item *item = oldest(orders.memory, nullptr);
 
-        for (Item *item : doomed)
-        {
-            unlink(item, objects);
-        }
-    }
+        return item != nullptr ? item : oldest(orders.disk, nullptr);
+    });
+}
 
-    forget(objects);
+/**
+ * Forget every key of a player
+ */
+void ansekai::cache::drop_player(const std::string &game, const std::string &player)
+{
+    std::string start = id_of({game, player, ""});
+
+    take_out([&start]() -> Item *
+    {
+        auto found = players.find(start);
+
+        return found != players.end() ? found->second.back() : nullptr;
+    });
 }
 
 /**
@@ -713,7 +847,7 @@ Usage ansekai::cache::game_usage(const std::string &game)
     std::lock_guard lock(mutex);
     auto found = games.find(game);
 
-    return found != games.end() ? found->second : Usage{};
+    return found != games.end() ? found->second.usage : Usage{};
 }
 
 /**
@@ -721,37 +855,12 @@ Usage ansekai::cache::game_usage(const std::string &game)
  */
 void ansekai::cache::shrink_game(const std::string &game, int64_t disk_bytes)
 {
-    std::vector<std::string> objects;
-
+    take_out([&game, disk_bytes]() -> Item *
     {
-        std::lock_guard lock(mutex);
+        auto found = games.find(game);
 
-        while (games.contains(game) && games[game].disk > disk_bytes)
-        {
-            // The oldest of this game: every account keeps its own order, the game lives in one of them
-            Item *victim = nullptr;
-
-            for (auto &[name, account] : accounts)
-            {
-                auto found = std::find_if(account.disk_order.rbegin(), account.disk_order.rend(), [&game](const Item *item) { return item->game == game; });
-
-                if (found != account.disk_order.rend())
-                {
-                    victim = *found;
-                    break;
-                }
-            }
-
-            if (victim == nullptr)
-            {
-                break;
-            }
-
-            unlink(victim, objects);
-        }
-    }
-
-    forget(objects);
+        return found != games.end() && found->second.usage.disk > disk_bytes ? oldest(found->second.orders.disk, nullptr) : nullptr;
+    });
 }
 
 /**
@@ -770,31 +879,19 @@ int64_t ansekai::cache::disk_bytes(const std::string &account)
  */
 bool ansekai::cache::make_room(const std::string &account, int64_t bytes)
 {
-    std::vector<std::string> objects;
-    bool done;
+    int64_t freed = 0;
 
+    take_out([&account, &freed, bytes]() -> Item *
     {
-        std::lock_guard lock(mutex);
         auto found = accounts.find(account);
+        Item *item = found != accounts.end() && freed < bytes ? oldest(found->second.orders.disk, nullptr) : nullptr;
 
-        if (found == accounts.end())
-        {
-            return bytes <= 0;
-        }
+        freed += item != nullptr ? item->size : 0;
 
-        int64_t start = found->second.disk;
+        return item;
+    });
 
-        while (start - found->second.disk < bytes && !found->second.disk_order.empty())
-        {
-            unlink(found->second.disk_order.back(), objects);
-        }
-
-        done = start - found->second.disk >= bytes;
-    }
-
-    forget(objects);
-
-    return done;
+    return freed >= bytes;
 }
 
 /**
@@ -812,33 +909,27 @@ int64_t ansekai::cache::memory_budget()
     return budget;
 }
 
-/**
- * Forget keys that ran out
- */
-void ansekai::cache::sweep()
+namespace
 {
-    static int sweeps = 0;
-
-    if (!store)
+    // Keys that ran out go, a batch at a time
+    void sweep()
     {
-        return;
-    }
+        std::vector<std::string> objects;
 
-    std::vector<std::string> objects;
-
-    {
-        std::lock_guard lock(mutex);
-        int64_t now = now_ms();
-
-        for (std::size_t done = 0; done < kSweepBatch && !expiries.empty() && expiries.begin()->first <= now; done++)
         {
-            unlink(expiries.begin()->second, objects);
+            std::lock_guard lock(mutex);
+            int64_t now = now_ms();
+
+            for (std::size_t done = 0; done < kSweepBatch && !expiries.empty() && expiries.begin()->first <= now; done++)
+            {
+                unlink(expiries.begin()->second, objects);
+            }
         }
+
+        throw_away(std::move(objects));
     }
 
-    forget(objects);
-
-    if (++sweeps % kCompactEvery == 0)
+    void compact()
     {
         tsunagi::Loop &loop = thread_loop();
         auto compacted = wait_for<kura::CompactResult>(loop, [&loop](kura::Callback<kura::CompactResult> done) { store->compact(loop, kCompactBelow, std::move(done)); });
@@ -847,5 +938,46 @@ void ansekai::cache::sweep()
         {
             std::cerr << "cache compaction failed: " << kura::describe(compacted.error()) << std::endl;
         }
+    }
+} // namespace
+
+/**
+ * Look after the store on the current thread until the stop
+ */
+void ansekai::cache::run(std::stop_token stop)
+{
+    std::unique_lock lock(garbage_mutex);
+    auto swept = std::chrono::steady_clock::now();
+    int sweeps = 0;
+
+    while (!stop.stop_requested())
+    {
+        garbage_there.wait_for(lock, stop, kSweepPeriod, [] { return !garbage.empty(); });
+
+        auto objects = std::exchange(garbage, {});
+
+        lock.unlock();
+
+        try
+        {
+            delete_objects(objects);
+
+            if (store && std::chrono::steady_clock::now() - swept >= kSweepPeriod)
+            {
+                swept = std::chrono::steady_clock::now();
+                sweep();
+
+                if (++sweeps % kCompactEvery == 0)
+                {
+                    compact();
+                }
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "looking after the cache failed: " << error.what() << std::endl;
+        }
+
+        lock.lock();
     }
 }

@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/games.hpp"
@@ -30,6 +32,8 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
+using ansekai::db::Database;
 using ansekai::db::Row;
 using ansekai::db::Transaction;
 using ansekai::http::error_response;
@@ -129,26 +133,6 @@ namespace
         return Uploader{std::string(rest.substr(0, first)), std::string(rest.substr(first + 1, second - first - 1))};
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -186,7 +170,8 @@ namespace
             return std::nullopt;
         }
 
-        return game_id;
+        // The names of files are made of it, a game has one name there
+        return ansekai::db::id(game_id);
     }
 
     json world_json(const Row &row)
@@ -318,7 +303,7 @@ namespace
 
     Response create_world(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto game = body.is_object() ? panel_game(request, text_field(body, "gameId")) : std::nullopt;
         std::string name = body.is_object() ? text_field(body, "name") : "";
 
@@ -358,7 +343,7 @@ namespace
 
     Response rename_world(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto game = body.is_object() ? panel_game(request, text_field(body, "gameId")) : std::nullopt;
         std::string world_id = body.is_object() ? text_field(body, "worldId") : "";
         std::string name = body.is_object() ? text_field(body, "name") : "";
@@ -391,7 +376,7 @@ namespace
 
     Response delete_world(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto game = body.is_object() ? panel_game(request, text_field(body, "gameId")) : std::nullopt;
         std::string world_id = body.is_object() ? text_field(body, "worldId") : "";
 
@@ -439,8 +424,9 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
-        std::string game = body.is_object() ? text_field(body, "gameId") : "";
+        json body = ansekai::core::parse_json(request.body);
+        std::string named = body.is_object() ? text_field(body, "gameId") : "";
+        std::string game = ansekai::db::id(named);
         auto user = ansekai::auth::request_user(request);
 
         if (!user)
@@ -448,7 +434,7 @@ namespace
             return error_response(401, "not_signed_in");
         }
 
-        auto rows = is_uuid(game) ? ansekai::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, user->id})
+        auto rows = is_uuid(named) ? ansekai::db::thread_connection().query("SELECT home, state FROM games WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", {game, user->id})
                                   : ansekai::db::Rows{};
 
         if (rows.empty())
@@ -473,6 +459,81 @@ namespace
                              {"ticket", here ? local_ticket(user->id, game) : ansekai::network::homes::member_ticket(kUploadPurpose, user->id, game, home, kUploadTicket)},
                              {"maxSize", ansekai::worlds::kMaxFileSize}}
                             .dump()};
+    }
+
+    // The row of a version whose bytes are in the store, the lock of the game puts the uploads of its worlds in one line
+    Response add_version(Database &database, const std::string &game_id, const std::string &name, const std::string &engine, const std::string &object, const std::string &hash,
+                         std::size_t size, const ansekai::worlds::World &world)
+    {
+        Transaction transaction(database);
+
+        database.query("SELECT 1 FROM games WHERE id = $1 FOR UPDATE", {game_id});
+
+        auto rows = database.query("SELECT id, engine, version FROM worlds WHERE game_id = $1 AND name = $2", {game_id, name});
+        std::string world_id;
+        int version = 1;
+
+        // The panel saves only a world it made, the world must be there
+        if (engine == "panel" && (rows.empty() || *rows.front()[1] != "panel"))
+        {
+            return error_response(409, "world_locked");
+        }
+
+        if (rows.empty())
+        {
+            if (std::stoi(*database.query("SELECT count(*) FROM worlds WHERE game_id = $1", {game_id}).front()[0]) >= ansekai::worlds::kMaxWorlds)
+            {
+                return error_response(409, "too_many_worlds");
+            }
+
+            world_id = *database.query("INSERT INTO worlds (game_id, name, engine) VALUES ($1, $2, $3) RETURNING id", {game_id, name, engine}).front()[0];
+        }
+        else
+        {
+            // A world made in the panel is edited there, an export never writes over it
+            if (*rows.front()[1] == "panel" && engine != "panel")
+            {
+                return error_response(409, "world_of_the_panel");
+            }
+
+            world_id = *rows.front()[0];
+            version = std::stoi(*rows.front()[2]) + 1;
+
+            // The same bytes again are the version there is
+            auto newest = database.query("SELECT hash FROM world_versions WHERE world_id = $1 AND version = $2", {world_id, *rows.front()[2]});
+
+            if (!newest.empty() && *newest.front()[0] == hash)
+            {
+                database.query("DELETE FROM storage_trash WHERE object = $1 AND EXISTS (SELECT 1 FROM world_versions WHERE game_id = $2 AND hash = $3)", {object, game_id, hash});
+                transaction.commit();
+
+                auto same = database.query(world_query("w.id = $1"), {world_id});
+
+                return {.body = json{{"world", world_json(same.front())}, {"version", version - 1}, {"unchanged", true}}.dump()};
+            }
+        }
+
+        database.query("INSERT INTO world_versions (world_id, version, game_id, hash, size, bodies, triangles, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)",
+                       {world_id, std::to_string(version), game_id, hash, std::to_string(size), std::to_string(world.bodies.size()),
+                        std::to_string(world.triangles), world.source.dump()});
+        database.query("UPDATE worlds SET version = $2, engine = $3, updated_at = now() WHERE id = $1", {world_id, std::to_string(version), engine});
+        database.query("DELETE FROM storage_trash WHERE object = $1", {object});
+
+        // The row is locked now, so no sweep is at it: bytes that are here stay
+        if (!ansekai::storage::object_size(object))
+        {
+            return error_response(500, "storage_failed");
+        }
+
+        // Old versions go unless a version of a template opens with them, the trigger sends a file no version uses anymore to the trash
+        database.query("DELETE FROM world_versions w WHERE w.world_id = $1 AND w.version <= $2 AND NOT EXISTS (SELECT 1 FROM room_template_versions t "
+                       "WHERE t.world_id = w.world_id AND t.world_version = w.version)",
+                       {world_id, std::to_string(version - ansekai::worlds::kKeptVersions)});
+        transaction.commit();
+
+        auto made = database.query(world_query("w.id = $1"), {world_id});
+
+        return {.status = 201, .body = json{{"world", world_json(made.front())}, {"version", version}}.dump()};
     }
 
     // Keep a checked file as the next version of the world with that name, a new locked world when there is none
@@ -531,81 +592,26 @@ namespace
             return {.status = 400, .body = json{{"error", "invalid_world"}, {"message", built.error()}}.dump()};
         }
 
-        if (!stored)
-        {
-            // The trash takes the bytes if the version never gets its row, a crash in between leaves nothing
-            database.query("INSERT INTO storage_trash (object, due_at) VALUES ($1, now() + interval '1 day') ON CONFLICT (object) DO UPDATE SET due_at = now() + interval '1 day'",
-                           {object});
+        // The trash takes the bytes if the version never gets its row, a crash in between leaves nothing. It also keeps the sweep away from bytes
+        // that are on their way out from an older version, or waits until it took them
+        database.query("INSERT INTO storage_trash (object, due_at) VALUES ($1, now() + interval '1 day') ON CONFLICT (object) DO UPDATE SET due_at = now() + interval '1 day'",
+                       {object});
 
-            if (!ansekai::storage::put_object(object, file))
-            {
-                return error_response(500, "storage_failed");
-            }
+        // Another version may have them already, the disk says if it really does
+        if (ansekai::storage::object_size(object) != file.size() && !ansekai::storage::put_object(object, file))
+        {
+            return error_response(500, "storage_failed");
         }
 
-        Transaction transaction(database);
+        Response answer = add_version(database, game_id, name, engine, object, hash, file.size(), *world);
 
-        database.query("SELECT 1 FROM games WHERE id = $1 FOR UPDATE", {game_id});
-
-        auto rows = database.query("SELECT id, engine, version FROM worlds WHERE game_id = $1 AND name = $2", {game_id, name});
-        std::string world_id;
-        int version = 1;
-
-        // The panel saves only a world it made, the world must be there
-        if (engine == "panel" && (rows.empty() || *rows.front()[1] != "panel"))
+        // A version that was refused needs no bytes: the sweep takes them now, unless another version has them
+        if (answer.status >= 400)
         {
-            return error_response(409, "world_locked");
+            database.query("UPDATE storage_trash SET due_at = '-infinity' WHERE object = $1", {object});
         }
 
-        if (rows.empty())
-        {
-            if (std::stoi(*database.query("SELECT count(*) FROM worlds WHERE game_id = $1", {game_id}).front()[0]) >= ansekai::worlds::kMaxWorlds)
-            {
-                return error_response(409, "too_many_worlds");
-            }
-
-            world_id = *database.query("INSERT INTO worlds (game_id, name, engine) VALUES ($1, $2, $3) RETURNING id", {game_id, name, engine}).front()[0];
-        }
-        else
-        {
-            // A world made in the panel is edited there, an export never writes over it
-            if (*rows.front()[1] == "panel" && engine != "panel")
-            {
-                return error_response(409, "world_of_the_panel");
-            }
-
-            world_id = *rows.front()[0];
-            version = std::stoi(*rows.front()[2]) + 1;
-
-            // The same bytes again are the version there is
-            auto newest = database.query("SELECT hash FROM world_versions WHERE world_id = $1 AND version = $2", {world_id, *rows.front()[2]});
-
-            if (!newest.empty() && *newest.front()[0] == hash)
-            {
-                database.query("DELETE FROM storage_trash WHERE object = $1 AND EXISTS (SELECT 1 FROM world_versions WHERE game_id = $2 AND hash = $3)", {object, game_id, hash});
-                transaction.commit();
-
-                auto same = database.query(world_query("w.id = $1"), {world_id});
-
-                return {.body = json{{"world", world_json(same.front())}, {"version", version - 1}, {"unchanged", true}}.dump()};
-            }
-        }
-
-        database.query("INSERT INTO world_versions (world_id, version, game_id, hash, size, bodies, triangles, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)",
-                       {world_id, std::to_string(version), game_id, hash, std::to_string(file.size()), std::to_string(world->bodies.size()),
-                        std::to_string(world->triangles), world->source.dump()});
-        database.query("UPDATE worlds SET version = $2, engine = $3, updated_at = now() WHERE id = $1", {world_id, std::to_string(version), engine});
-        database.query("DELETE FROM storage_trash WHERE object = $1", {object});
-
-        // Old versions go unless a version of a template opens with them, the trigger sends a file no version uses anymore to the trash
-        database.query("DELETE FROM world_versions w WHERE w.world_id = $1 AND w.version <= $2 AND NOT EXISTS (SELECT 1 FROM room_template_versions t "
-                       "WHERE t.world_id = w.world_id AND t.world_version = w.version)",
-                       {world_id, std::to_string(version - ansekai::worlds::kKeptVersions)});
-        transaction.commit();
-
-        auto made = database.query(world_query("w.id = $1"), {world_id});
-
-        return {.status = 201, .body = json{{"world", world_json(made.front())}, {"version", version}}.dump()};
+        return answer;
     }
 
     std::optional<std::string> from_base64(std::string_view text)
@@ -632,7 +638,7 @@ namespace
     // The editor of the panel saves a world it made as its next version: a file of primitives, small enough to go as base64 in JSON
     Response save_world(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto game = body.is_object() ? panel_game(request, text_field(body, "gameId")) : std::nullopt;
         std::string world_id = body.is_object() ? text_field(body, "worldId") : "";
         auto user = ansekai::auth::request_user(request);

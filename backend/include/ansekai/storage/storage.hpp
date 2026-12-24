@@ -4,9 +4,11 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <utility>
 #include <string>
 #include <string_view>
@@ -27,6 +29,7 @@ namespace ansekai::storage
     inline constexpr std::size_t kMaxReadSize = 1024 * 1024; // What server code can read at once, it holds the bytes in memory
     inline constexpr int64_t kMaxUrlSeconds = 7 * 24 * 60 * 60;
     inline constexpr int64_t kDefaultUrlSeconds = 60 * 60;
+    inline constexpr std::chrono::hours kMaxUploadTime(12); // An upload ends within this, its row in the trash waits longer
 
     // What a module of a game allows, the plan has the last word on sizes
     struct Settings
@@ -160,17 +163,20 @@ namespace ansekai::storage
     // Delete a folder with every file inside it, the result is how many files went
     int64_t delete_folder(db::Database &database, const std::string &game_id, const std::string &path);
 
-    // Prepare an upload, the bytes are garbage until commit_file() unless the server goes down for a day
+    // Prepare an upload, the bytes are garbage until commit_file()
     NewFile begin_file(db::Database &database, NewFile file);
 
     // Make an upload visible, everything happens in one transaction
     Commit commit_file(db::Database &database, const NewFile &file, int64_t size, const std::string &etag, const Settings &settings, File &result);
 
+    // An upload that didn't become a file, its bytes leave with the next sweep; one that did become a file after all keeps them
+    void refuse_file(db::Database &database, const NewFile &file);
+
     // Change the name, the access or the folder of a file, false means that it isn't there
     bool update_file(db::Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,
                      const std::optional<std::string> &access, const std::optional<std::string> &folder, File &result);
 
-    // Delete a file, its bytes leave with the next sweep, false means that it isn't there
+    // Delete a file, false means that it isn't there. Its bytes stay two days for a backup that still names them, less when the disk gets short
     bool delete_file(db::Database &database, const std::string &game_id, const std::string &id);
 
     // Sign a link that reads a file until a time, anyone with the link can read it
@@ -192,8 +198,9 @@ namespace ansekai::storage
     // The size of such bytes, empty when they are missing
     std::optional<uint64_t> object_size(const std::string &object);
 
-    // Remove the bytes that are due and shrink the store now and then, it runs on the ticker
-    void sweep(db::Database &database);
+    // Removes the bytes nothing needs anymore, shrinks the store now and then and compares the files with the database once a day.
+    // It has a thread of its own, a store that is shrunk takes a while
+    void run(std::stop_token stop, std::chrono::seconds keep_deleted, std::chrono::seconds check_every);
 
     // Get a file as the SDK sees it
     nlohmann::json file_json(const File &file);

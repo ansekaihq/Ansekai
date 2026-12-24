@@ -424,6 +424,24 @@ def test_file_tunnels():
     check(answer["status"] == 401 and answer["body"]["error"] == "not_signed_in", f"an upload needs a player, got {answer}")
     answer, _ = over_socket({**upload, "size": 9000000}, b"")
     check(answer["status"] == 413 and answer["body"]["error"] == "file_too_large", f"the size is checked before the bytes, got {answer}")
+
+    # A size no disk has is too large too, whatever a signed number would make of it, and it holds no room of others
+    for size in (2 ** 64 - 1, 2 ** 63, 2 ** 63 - 1, 2 ** 48 + 1, 2 ** 48):
+        answer, _ = over_socket({**upload, "size": size}, b"x" * 1000)
+        check(answer["status"] == 413 and answer["body"]["error"] == "file_too_large", f"a size of {size}, got {answer}")
+        connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        connection.putrequest("POST", "/api/storage/upload?name=huge.bin")
+        connection.putheader("X-Ansekai-Key", game_key)
+        connection.putheader("Authorization", f"Bearer {token}")
+        connection.putheader("Content-Length", str(size))
+        connection.endheaders()
+        status = connection.getresponse().status
+        connection.close()
+        check(status in (413, 431), f"a body of {size} bytes over HTTP, got {status}")
+
+    check(over_socket({**upload, "size": 2 ** 64}, b"")[0]["status"] == 400 and over_socket({**upload, "size": -1}, b"")[0]["status"] == 400, "a size is a whole number")
+    answer, _ = over_socket({**upload, "name": "fits.bin", "size": 3}, b"abc")
+    check(answer["status"] == 201, f"a file that fits still goes in, got {answer}")
     answer, _ = over_socket({"method": "download", "key": game_key, "token": token, "id": "00000000-0000-0000-0000-000000000000"})
     check(answer["status"] == 404 and answer["body"]["error"] == "file_not_found", "a file that isn't there")
     check(over_socket({"method": "delete", "key": game_key})[0]["body"]["error"] == "unknown_method", "only uploads and downloads")
@@ -550,6 +568,14 @@ def test_file_tunnels():
             client.transmit()
             check(await asyncio.wait_for(client.status, 5) == b"200", "a session of the modules")
 
+            # Streams that end before a byte of them came, like a page that gives up at once: each is given back, and the server goes on
+            for _ in range(80):
+                stream = client._quic.get_next_available_stream_id()
+                client._quic._get_or_create_stream_for_send(stream)
+                client._quic.reset_stream(stream, 0)
+                client.transmit()
+                await asyncio.sleep(0.005)
+
             answer, _ = await client.move({**upload, "name": "quic.bin"}, data)
             check(answer["status"] == 201 and answer["body"]["file"]["size"] == len(data), f"an upload on a stream, got {answer}")
             answer, received = await client.move({"method": "download", "key": game_key, "token": token, "id": answer["body"]["file"]["id"]})
@@ -562,7 +588,63 @@ def test_file_tunnels():
             answer, _ = await client.move({**upload, "name": "after.bin", "size": 3}, b"abc")
             check(answer["status"] == 201, "the session goes on after a refusal")
 
+            # Uploads that are given up in the middle leave their streams too
+            for _ in range(70):
+                stream = client.h3.create_webtransport_stream(client.session)
+                head = json.dumps({**upload, "name": "given-up.bin"}).encode()
+                client._quic.send_stream_data(stream, b"\x00" + wire_quic_varint_bytes(len(head)) + head + b"z" * 500)
+                client.transmit()
+                await asyncio.sleep(0.02)
+                client._quic.reset_stream(stream, 0)
+                client.transmit()
+
+            answer, _ = await client.move({**upload, "size": 2 ** 64 - 1}, b"abc")
+            check(answer["status"] == 413, f"a size no disk has on a stream, got {answer}")
+
+            # The limit is of streams at once: a game that loads its files one by one gets every one of them
+            for number in range(150):
+                answer, received = await client.move({"method": "download", "key": game_key, "token": token, "id": file_id, "offset": number, "length": 1})
+                check(answer["status"] == 206 and received == data[number:number + 1], f"file {number} of one session, got {answer}")
+
     asyncio.run(play())
+
+
+def test_file_check():
+    """The store and the database are compared: bytes no row names go, bytes a row needs stay whatever the trash says."""
+    owner = new_account("check.owner@example.com")
+    game_id = json.loads(create_game(owner, "File Check")[2])["game"]["id"]
+
+    def upload(name):
+        status, _, text = raw_call("POST", f"/api/storage/upload?gameId={game_id}&name={name}", name.encode(), {"Cookie": owner, "Content-Type": "text/plain"})
+        check(status == 201, f"upload {name}, got {status} {text}")
+        return json.loads(text)["file"]["id"]
+
+    def read(file_id):
+        return raw_call("GET", f"/api/storage/file?id={file_id}", headers={"Cookie": owner})[::2]
+
+    kept, orphan = upload("kept.txt"), upload("orphan.txt")
+    kept_object, object_of = (sql(DATABASE, f"SELECT object FROM storage_files WHERE id = '{file_id}'") for file_id in (kept, orphan))
+
+    # The trash names bytes a file still needs, like after an answer of the database that got lost
+    sql(DATABASE, f"INSERT INTO storage_trash (object) VALUES ('{kept_object}')")
+
+    # A backup put back: the row of a file is gone and nothing told the trash. Its row comes back afterwards to see whether the bytes are still there
+    row = sql(DATABASE, f"SELECT row_to_json(f) FROM storage_files f WHERE id = '{orphan}'")
+    sql(DATABASE, f"SET session_replication_role = replica; DELETE FROM storage_files WHERE id = '{orphan}'")
+    ending = time.time() + 60
+
+    def gone():
+        sql(DATABASE, f"SET session_replication_role = replica; INSERT INTO storage_files SELECT * FROM json_populate_record(null::storage_files, '{row}')")
+        status, _ = read(orphan)
+        sql(DATABASE, f"SET session_replication_role = replica; DELETE FROM storage_files WHERE id = '{orphan}'")
+        return status == 404
+
+    while time.time() < ending and not gone():
+        time.sleep(1)
+
+    check(gone(), "bytes that no row names leave the store")
+    check(sql(DATABASE, f"SELECT count(*) FROM storage_trash WHERE object IN ('{kept_object}', '{object_of}')") == "0", "and the trash is empty again")
+    check(read(kept) == (200, b"kept.txt"), "a file keeps its bytes when the trash names them")
 
 
 def test_cache():

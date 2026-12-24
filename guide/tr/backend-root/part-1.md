@@ -37,12 +37,14 @@ load site settings, start network, load homes
 configure billing/alerts/operations/metrics
 start Scylla, open storage, open cache
 create SessionTable, HTTP server, add ALL routes
-set socket callbacks (WebSocket), create link server
+set socket callbacks (WebSocket)
+load leases, forget lost rooms   (before the first port opens)
+create link server
 start threads: link, webtransport, peers tcp/quic, usage sharing, homes jobs,
                rollouts, gossip
-resume loops, load leases, forget lost rooms
+resume loops
 start threads: billing, operations, mail, alerts, metrics, status, telegram,
-               rooms network, remote data, watch, ticker
+               rooms network, remote data, watch, files, cache, ticker
 start signal thread (waits for SIGTERM/SIGINT)
 server.run()   <- blocks here, serving HTTP
 ```
@@ -138,7 +140,7 @@ Kim çağırır: yalnızca `CMakeLists.txt`, Luau'nun her yeni indirilişinde bi
 
 ### `backend/src/main.cpp` — programın başlangıcı ve durması
 
-Neredeyse her modülün başlıklarını içerir (include), sonra üç sabit, bir zayıf (weak) sembol, iki yardımcı ve `main` tanımlar. Projede başka hiçbir şey bu dosyaya çağrı yapmaz; giriş noktasıdır.
+Neredeyse her modülün başlıklarını içerir (include), sonra üç sabit, bir zayıf (weak) sembol, üç yardımcı ve `main` tanımlar. Projede başka hiçbir şey bu dosyaya çağrı yapmaz; giriş noktasıdır.
 
 #### `using ansekai::http::Request` / `Response`
 `/api/hello` lambda'sı ile yönlendirme (forward) ve soket lambda'ları tarafından kullanılan kısa adlar.
@@ -161,9 +163,12 @@ Ticker'ın bir adımını try/catch içinde çalıştırır. Adım bir `std::exc
 #### `write_waiting()` (anonim isim alanı)
 Bellekte bekleyeni veritabanına yazar: önce `usage::meter().flush(...)` (faturayı kullanım belirler), sonra `loops::flush_logs(...)`, sonra `rooms::flush_logs(...)`. `db::thread_connection()` kullanır (iş parçacığı başına bir veritabanı bağlantısı). `db::DatabaseError` fırlatabilir; çağıran bunu ele alır. Yalnızca sinyal iş parçacığı durma sırasında çağırır.
 
+#### `background(std::jthread thread)` (anonim namespace)
+Sunucu yaşadıkça çalışan bir iş parçacığını saklar ve ona bir referans verir. Liste asla yok edilmez, yani bu iş parçacıklarını kimse beklemez: sunucu `std::_Exit` ile biter ve kaydedilmesi gerekenler ondan önce durma dizisinde yazılır. `main`'in yerel değişkeni olan bir iş parçacığı, bir hata onun kapsamından çıkınca beklenirdi ve çoğu hiç bitmez.
+
 #### `int main()`
 
-Başlangıç bir `std::exception` fırlatırsa `EXIT_FAILURE` döndürür (`startup failed: ...` yazar). Normal hayatta asla dönmez: `server.run()` bloklar ve durma yolu `std::_Exit(EXIT_SUCCESS)` ile biter.
+İlk port açılmadan önce başlangıç bir `std::exception` fırlatırsa `EXIT_FAILURE` döndürür (`startup failed: ...` yazar). Ondan sonraki bir hata `the server ends: ...` yazar ve `std::_Exit(EXIT_FAILURE)` ile çıkar, böylece systemd sunucuyu hemen yeniden başlatır: o ana kadar çalışmaya başlayan iş parçacıkları hiç bitmez. Normal hayatta asla dönmez: `server.run()` bloklar ve durma yolu `std::_Exit(EXIT_SUCCESS)` ile biter.
 
 Adım adım:
 
@@ -208,30 +213,32 @@ Adım adım:
     9. bir soketin sayıldığı oyun: `rooms::game_of_socket`; bir odanın mesajları oyununa sayılır.
     Yani `game_id` metni aynı zamanda bir işaret görevi görür: oda kodu önüne `"room:"` koyar.
 
-13. **Link sunucusu ve iş parçacıkları.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` oyun istemcileri için TCP/UDP sunucusudur. Geri çağrı yine `kSocketPrefix` ile ayrılır: odalar için `rooms::link_message`, modüller için `players::link_call`. `link_thread`, `link.run()` çalıştırır ve istisnada `link server failed` yazar.
+13. **Son çalışmanın bıraktıkları.** `data::leases::load` ve `rooms::forget_lost`, ilk port açılmadan önce ana iş parçacığında çalışır. Bir oyuncunun değişikliklerini getiren bir üye odasının kirasını (lease) bulur ve şimdi açılan bir oda asla son çalışmayla bitenlerden biri olmaz.
 
-14. **WebTransport.** Yalnızca `config.tls_certificate` boş değilse ve `config.webtransport_port != 0` ise oluşturulur: tarayıcılardaki odalar için UDP üzerinde, TLS sertifikasını kullanan bir `webtransport::Server`; `config.link_address` adresine bağlanır, bir adresten `config.address_limit` bağlantı alır ve `files` geri çağrısı `storage::open_tunnel` olur. Oluşturulamaması yalnızca günlüğe yazılır (`webtransport failed`), sunucu onsuz devam eder. `webtransport_thread`, varsa onu çalıştırır.
+    **Link sunucusu ve iş parçacıkları.** `link::Server link({address, tcp_port, udp_port, address_limit}, sessions, callback)` oyun istemcileri için TCP/UDP sunucusudur. Geri çağrı yine `kSocketPrefix` ile ayrılır: odalar için `rooms::link_message`, modüller için `players::link_call`. Onun iş parçacığı `link.run()` çalıştırır ve istisnada `link server failed` yazar. Buradan sonra her iş parçacığı, süreci bitiren bir `try` içinde, `background`'dan geçer.
 
-15. **Eş (peer) iş parçacıkları.** `config.peer_port != 0` ise `peers_tcp`, `network::peers::serve_tcp(gossip_address, peer_port, router)` çalıştırır ve `peers_quic`, `serve_quic(... certificate, key, router)` çalıştırır. Diğer üyeler bu sunucuyu bu portlardan çağırır; HTTP onlar için de açık kalır. Hatalar günlüğe yazılır.
+14. **WebTransport.** Yalnızca `config.tls_certificate` boş değilse ve `config.webtransport_port != 0` ise oluşturulur: tarayıcılardaki odalar için UDP üzerinde, TLS sertifikasını kullanan bir `webtransport::Server`; `config.link_address` adresine bağlanır, bir adresten `config.address_limit` bağlantı alır ve `files` geri çağrısı `storage::open_tunnel` olur. Oluşturulamaması yalnızca günlüğe yazılır (`webtransport failed`), sunucu onsuz devam eder. Bir iş parçacığı, varsa onu çalıştırır.
 
-16. **Arka plan işleri (stop-token iş parçacıkları).** `usage_sharing` (`usage::share`, her `config.spend_check_seconds` sürede: diğerlerine hesapların neyi kullandığını söyle, başka yerlerdeki kullanımı öğren, aşım sınırını geçen oyunları tut), `network_jobs` (`homes::run`: main, home'u hemen yanıt vermeyen oyunları bitirir), `rollouts_thread` (`rollouts::run`: main her imzalı sürümü node'larına taşır), `gossip_thread` (`gossip::run`: üyeler birbirini izler; bir ağda olmayan sunucu içeride bekler).
+15. **Eş (peer) iş parçacıkları.** `config.peer_port != 0` ise bir iş parçacığı `network::peers::serve_tcp(gossip_address, peer_port, router)`, bir diğeri `serve_quic(... certificate, key, router)` çalıştırır. Diğer üyeler bu sunucuyu bu portlardan çağırır; HTTP onlar için de açık kalır. Hatalar günlüğe yazılır.
 
-17. **Devam ettirme (resume).** Bunlar başladıktan sonra: `loops::resume`, `data::leases::load`, `rooms::forget_lost`: çalışmakta olan loop'ları yeniden başlat, veri kiralarını (data leases) yükle ve bir çökmede kaybolan odaları unut. Bunlar sunucular başladıktan sonra ana iş parçacığında çalışır.
+16. **Arka plan işleri (stop-token iş parçacıkları).** `usage::share` (her `config.spend_check_seconds` sürede: diğerlerine hesapların neyi kullandığını söyle, başka yerlerdeki kullanımı öğren, aşım sınırını geçen oyunları tut), `homes::run` (main, home'u hemen yanıt vermeyen oyunları bitirir), `rollouts::run` (main her imzalı sürümü node'larına taşır), `gossip::run` (üyeler birbirini izler; bir ağda olmayan sunucu içeride bekler).
 
-18. **Daha fazla iş parçacığı.** `billing_thread` (`billing::run`: Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations_thread`, sonra `mail::configure(config)` ve `mail_thread` (postalar arka planda, başlattığı dört thread'de gider, posta sunucusu ayarlanmamışsa hiç gitmez), `alerts_thread`, `metrics_thread` (her dakika bir grafik noktası), `status_thread` (`site::run_status`, aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `telegram_thread` (uyarılar için Telegram botu), `rooms_thread` (`rooms::network::run`: eşleştirme ve başka sunuculardaki odalar), `remote_data_thread` (`rooms::remote_data::run`: başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `watch_thread` (`rooms::watch::run`: home'lar oda sunucularına neyin değiştiğini söyler).
+17. **Devam ettirme (resume).** `loops::resume`, çalışmakta olan loop'ları ana iş parçacığında yeniden başlatır.
 
-19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`, `storage::sweep` (çöp), `cache::sweep`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
+18. **Daha fazla iş parçacığı.** `billing::run` (Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations::run`, sonra `mail::configure(config)` ve `mail::run` (postalar arka planda, başlattığı dört thread'de gider, posta sunucusu ayarlanmamışsa hiç gitmez), `alerts::run`, `metrics::run` (her dakika bir grafik noktası), `site::run_status` (aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `notify::run_telegram` (uyarılar için Telegram botu), `rooms::network::run` (eşleştirme, beat'ler ve başka sunuculardaki odalar), `rooms::remote_data::run` (başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `rooms::watch::run` (home'lar oda sunucularına neyin değiştiğini söyler), `storage::run` (silinen dosyaların baytları, sıkıştırma ve dosyaların veritabanıyla karşılaştırılması, `config.keep_deleted_seconds` ve `config.file_check_seconds` ile), `cache::run` (önbelleğin süresi dolan key'leri ve nesneleri). Son ikisinin kendi iş parçacıkları vardır, çünkü bir sıkıştırma uzun sürebilir.
+
+19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
 
 20. **Sinyal iş parçacığı.** `sigwait`, SIGTERM veya SIGINT gelene kadar bloklar, `stopping on SIGTERM/SIGINT` yazar, sonra:
     - `rooms::stop_all(kRoomsStopFor)`: odalar kendi kendilerine bitecekleri gibi biter, kodları tuttuklarını `stop` içinde kaydeder, home'lar bittiklerini duyar.
     - `rooms::network::send_beats_now()`.
     - `ticker_thread.request_stop()` ve `join()`, böylece hiçbir tick son yazmayla aynı anda çalışmaz.
     - `write_waiting()` üzerinde yeniden deneme döngüsü. `db::DatabaseError` durumunda: `unavailable()` değilse veya deneme sayısı `kLastWriteTries` değerine ulaştıysa `the last write failed` yazar ve vazgeçer; aksi halde 1100 ms uyur ve yeniden dener. Başka bir `std::exception` hemen vazgeçirir. Bir yorum, yazma başarısız olunca bekleyenin geri konduğunu söyler, yani yeniden deneme hiçbir şey kaybettirmez.
-    - `rooms::remote_data::flush_all()` (başka sunuculardaki oyunların odaları son değişikliklerini gönderir ve oyuncularının verisini geri verir), `site::alerts::stopping()`.
+    - `rooms::remote_data::flush_all()` (başka sunuculardaki oyunların odaları son değişikliklerini gönderir ve oyuncularının verisini geri verir, en çok 30 saniye), `site::alerts::stopping()`.
     - Sızıntı denetimi sembolü varsa `__lsan_do_recoverable_leak_check()` çalıştırılır (çıkıştan önce yapılır, çünkü yıkıcılar çalışmayacaktır).
     - `std::cout.flush()` sonra `std::_Exit(EXIT_SUCCESS)`. Diğer iş parçacıkları hâlâ çalışır, bu yüzden süreç yıkıcılar olmadan çıkar. O anda çalışan bir istek bağlantısıyla birlikte biter; istemci ya da bir vekil yeniden dener.
 
-21. **Hizmet verme.** `listening on http://<address>:<port>` yazar ve bloklayan `server.run()` çağrısını yapar.
+21. **Hizmet verme.** `listening on http://<address>:<port>` yazar ve bloklayan `server.run()` çağrısını yapar. Bir gün dönerse bu da buradaki her hata gibidir: süreç biter.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -254,7 +261,7 @@ Adım adım:
 | yeniden deneme uykusu | 1100 ms | Bu denemeler arasındaki bekleme |
 | `kRoomsStopFor` | 20 sn | Durma sırasında odalara verilen süre (systemd 90 sn'ye izin verir) |
 | `WatchdogSec` (servis dosyası) | 60 | Süresinde watchdog mesajı gelmezse systemd yeniden başlatır |
-| kullanılan `config.*` | aşağıdaki listeye bakın | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds` (varsayılanları `core/config` içindedir, burada okunmadı) |
+| kullanılan `config.*` | aşağıdaki listeye bakın | `frontend_secret`, `release_state_path`, `database_url`, `database_timeout_seconds`, `database_wait_seconds`, `storage_path`, `cache_path`, `cache_memory`, `address`, `port`, `tls_certificate`, `tls_key`, `link_address`, `tls_port`, `tcp_port`, `udp_port`, `address_limit`, `socket_quiet`, `webtransport_port`, `peer_port`, `gossip_address`, `spend_check_seconds`, `status_minute_seconds`, `guest_sweep_seconds`, `keep_deleted_seconds`, `file_check_seconds` (varsayılanları `core/config` içindedir, burada okunmadı) |
 
 ## Isıran şeyler
 
@@ -262,7 +269,9 @@ Adım adım:
 - `curl_global_init`, herhangi bir iş parçacığı curl kullanmadan önce çalışmalıdır. İş parçacığı oluşturmayı onun üstüne taşımayın.
 - Watchdog iş parçacığı bilerek veritabanı beklemesinden ve migration'lardan önce başlar. Ondan önce yavaş bir iş eklerseniz systemd (`WatchdogSec=60`) sunucuyu başlangıç sırasında öldürebilir.
 - Durma sırası önemlidir: önce odalar durur (veritabanına kaydederler), sonra ticker join edilir (hiçbir tick son yazmayla yarışmasın), sonra son yazma, sonra uzak veri boşaltma. Ticker hâlâ çalışabilirken `write_waiting` çağırmayın.
-- Süreç `std::_Exit` ile çıkar, yani yıkıcılar hiç çalışmaz. Kaydedilmesi gereken her şey durma dizisinde kaydedilmelidir. 20 sn'lik oda durdurma artı 4 yeniden deneme (yaklaşık 3 sn uyku) systemd'in 90 sn'sinin altında kalır.
+- Süreç `std::_Exit` ile çıkar, yani yıkıcılar hiç çalışmaz. Kaydedilmesi gereken her şey durma dizisinde kaydedilmelidir. 20 sn'lik oda durdurma, beat'ler, 4 yeniden deneme (yaklaşık 3 sn uyku) ve `remote_data::flush_all`'ın 30 sn'si systemd'in 90 sn'sinin altında kalır.
+- İlk port açıldıktan sonra bir hata `main`'den `return` ile çıkmamalıdır: arka plan iş parçacıkları hiç bitmez. Yeni başlangıç kodunu içteki `try` içinde ya da ilk porttan önce tutun.
+- Son çalışmanın veritabanında bıraktıkları ilk port açılmadan önce okunmalıdır.
 - `tick_step` yalnızca `std::exception` yakalar.
 - WebSocket geri çağrıları `game_id` değerinin `"room:"` önekine (`rooms::kSocketPrefix`) göre ayrılır. Gerçek bir oyun kimliği asla onunla başlamamalıdır.
 - `main.cpp`, `ansekai_core` dışında adıyla tutulur. Yeniden adlandırır veya taşırsanız `list(REMOVE_ITEM ...)` satırını güncelleyin, yoksa her testte iki `main` fonksiyonu olur.
@@ -276,7 +285,7 @@ Adım adım:
 
 - **Sürümü yükseltmek:** `backend/CMakeLists.txt` içindeki `project(ansekai VERSION ...)` satırını düzenleyin. `ANSEKAI_VERSION` kendiliğinden izler. (Bakımcının proje kuralı: yükseltmeden önce sorun ve bir CHANGELOG satırı ekleyin.)
 - **HTTP rotaları olan yeni bir modül eklemek:** `src/<module>/*.cpp` ve `include/ansekai/<module>/*.hpp` oluşturun (glob, yeniden yapılandırmadan sonra .cpp dosyasını bulur), ona bir `add_routes(http::Router &)` fonksiyonu verin, başlığı `main.cpp` başında include edin ve rota bloğunda diğerleriyle birlikte çağırın. Ayarlara ihtiyacı varsa kullanılmadan önce bir `configure(config)` çağrısı ekleyin.
-- **Yeni bir arka plan işi eklemek:** `main` içinde diğerlerinin yanına bir `std::jthread name([](std::stop_token stop) { ansekai::mymodule::run(stop); });` ekleyin ve stop token tetiklendiğinde `run` dönsün. Yalnızca birkaç saniyede bir çalışması gerekiyorsa ve ucuzsa, onun yerine ticker'a bir `tick_step("name", [] { ... });` ekleyin. Durma sırasında veritabanına ulaşması gereken veriyi bellekte tutuyorsa, flush'ını `write_waiting()` ve ticker'a da ekleyin.
+- **Yeni bir arka plan işi eklemek:** `main` içinde diğerlerinin yanına bir `background(std::jthread([](std::stop_token stop) { ansekai::mymodule::run(stop); }));` ekleyin ve stop token tetiklendiğinde `run` dönsün. Yalnızca birkaç saniyede bir çalışması gerekiyorsa ve ucuzsa, onun yerine ticker'a bir `tick_step("name", [] { ... });` ekleyin. Durma sırasında veritabanına ulaşması gereken veriyi bellekte tutuyorsa, flush'ını `write_waiting()` ve ticker'a da ekleyin.
 - **Yeni bir kütüphane bağımlılığı eklemek:** `CMakeLists.txt` içine `pkg_check_modules(X REQUIRED IMPORTED_TARGET ...)` (veya `URL_HASH` ile sabitlenmiş bir `FetchContent_Declare`) ekleyin ve hedefi `target_link_libraries(ansekai_core PUBLIC ...)` içine ekleyin.
 - **Luau'yu yükseltmek:** `FetchContent_Declare(luau ...)` içindeki URL ve `URL_HASH` değerini değiştirin, yapılandırın ve `luau-saturate.cmake` FATAL_ERROR ile başarısız olursa yeni sürümün `VM/src/lnumutils.h` dosyasını okuyup iki `string(REPLACE ...)` desenini güncelleyin.
 - **Birim testi eklemek:** `backend/tests/CMakeLists.txt` içine `ansekai_add_test(name name.cpp)` ekleyin.

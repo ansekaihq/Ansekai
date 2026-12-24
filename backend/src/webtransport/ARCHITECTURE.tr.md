@@ -93,7 +93,7 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 
 ### 2.5 Yük altında yeni bağlantı
 
-`accept_connection`, `kMaxConnections`'ta paketleri yok sayar; aynı anda `kRetryAbove` el sıkışmanın üstünde ya da tek adresten `kHandshakesPerAddress` el sıkışmada, hiçbir durum tutmadan önce bir Retry token'ı yollar (adrese ve `retry_secret`'e bağlı, `kRetryTimeout` yaşar). Sonra bağlantı, adresinin `address_limit` yerinden birini alır; yer yoksa paket yok sayılır.
+`accept_connection`, `kMaxConnections`'ta paketleri yok sayar; aynı anda `kRetryAbove` el sıkışmanın üstünde ya da tek adresten `kHandshakesPerAddress` el sıkışmada, hiçbir durum tutmadan önce bir Retry token'ı yollar (adrese ve `retry_secret`'e bağlı, `kRetryTimeout` yaşar). Sonra bağlantı, adresinin `address_limit` yerinden birini alır; yer yoksa paket yok sayılır. 15 saniyede (`kHandshakeTime`) tamamlanmayan bir el sıkışma biter.
 
 ## 3. Durum ve nerede durur
 
@@ -119,7 +119,8 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 - **Toplamda çok bellek**: `let_heaviest_go` 2 sn'de bir bütün bağlantılar için tutulanı toplar; `kMaxHeld` (512 MB) üstünde, yarısı kalana kadar en çok tutanlar kapanır.
 - **Havuz, şerit ya da grup dolu**: modülün ya da odanın çağrısı düşer (istemci zaman aşımı görür); modül oturumu başlatma 503 döner; dosya açma meşgul döner; üye çağrısı `peers::busy_answer()` döner.
 - **İstisnalar**: `options.files` içindekiler yakalanır, loglanır, 500 `internal_error` olarak cevaplanır; oturum açılırken olan 503 döner, bir çağrıdaki yalnızca cevabını kaybettirir.
-- **Karşı taraf kapattı**: `read_packet` `draining` işaretler ve üç PTO sonra düşürür; ölümcül hatalar hemen düşürür.
+- **Karşı taraf kapattı**: `read_packet` bağlantıyı, ölümcül hatalarda olduğu gibi, onu bekleyen her şeyle birlikte hemen düşürür. Geç paketler bir bağlantı bulmaz ve bırakılır.
+- **Karşı taraf bir akıştan vazgeçti**: bu sunucunun tarafı da biter ve akış unutulur. İstemcinin biten her akışı ona bir yenisini açtırır.
 - **Boşta kalma**: QUIC idle zaman aşımı `kIdleTimeout` (30 sn); `run()` içindeki 2 saniyelik kontrol zamanlayıcısı, odası bitmiş ya da oyunu durmuş bağlantıları da kapatır (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagramlar tasarım gereği kayıplıdır**: kuyrukta `kMaxDatagrams` üstü olunca en eskisi atılır.
 - **Başlangıç**: sertifika yüklenemezse ya da ngtcp2 OpenSSL'i kullanamazsa `Server::Server` `std::runtime_error` fırlatır; `main.cpp` yakalar ve `webtransport failed` loglar. (unclear: `run()` içinde `UdpSocket::bind` başarısız olursa ne olur; orada yakalanmıyor.)
@@ -144,7 +145,7 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 | Aynı anda bağlantı | `kMaxConnections` 20000, bir adresin `address_limit` 256 |
 | Bağlantı başına oturum | `kMaxSessions` 4 |
 | Akış / bağlantı penceresi | 1 MiB / 4 MiB |
-| İstemcinin açabileceği akış | `kMaxStreams` 64 |
+| İstemcinin aynı anda açık tutabileceği akış | `kMaxStreams` 64 |
 | En büyük oyuncu paketi | 64 KiB |
 | Oda paketi için datagram sınırı | 1100 bayt (`kMaxDatagram`) |
 | Kuyrukta datagram | 256 |
@@ -166,6 +167,7 @@ Bu modül için C++ birim test dosyası yok (`backend/tests/*_test.cpp` içinde 
 - `storage.py`: WebTransport akışında dosya baytları ve yol seçimi.
 - `connections.py`: `webtransport` içeren modül kipi listeleri.
 - `content.py`: `webtransport` içeren kip döngüsü.
+- `storage.py`: `test_file_tunnels` tek oturumda `kMaxStreams`'ten fazla dosya taşır, akışlardan ve yüklemelerden ortasında vazgeçer.
 - `security.py`: `test_protocol_limits` (çok el sıkışmada Retry, bir adresten tam 256 bağlantı, üye portunda bir yabancı ve eski bir üye).
 - `webtransport_browser.cjs`: gerçek tarayıcı koşusu (`ANSEKAI_E2E_CHROMIUM` ve `playwright-core` ister).
 Test koşucusu: `backend/tests/e2e/__main__.py` (bkz. [../../tests/ARCHITECTURE.tr.md](../../tests/ARCHITECTURE.tr.md)).

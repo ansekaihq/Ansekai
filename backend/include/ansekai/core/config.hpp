@@ -41,6 +41,8 @@ namespace ansekai::core
         uint16_t peer_port; // Members call this server over TCP and QUIC here, 0 leaves them HTTP only
         int status_minute_seconds; // How long a minute of the status is, the tests make it a second
         int metrics_minute_seconds; // How long a minute of the graphs is, the tests make it a second
+        int keep_deleted_seconds;   // How long the bytes of a deleted file stay on the disk, two days: a backup of the database from before still finds them
+        int file_check_seconds;     // How often the files are compared with the database, a day
         int guest_sweep_seconds;    // How often idle guests are deleted, an hour, the tests make it a second
         std::string releases_path;     // The packages of releases this server has, members take them from here
         std::string release_state_path; // What release.sh installed here: its manifest and the sequences it saw

@@ -23,7 +23,7 @@ open_upload(): checks ticket, name, engine, size  <-- save_world() base64 --+
    |  Upload::finish() -> thread pool -> keep_upload() <-+
    v
 keep_upload(): game stopped? 120 an hour? room for the bytes? -> parse() -> build() -> storage_trash row
-   -> put_object() -> transaction: world row, world_versions row, prune old
+   -> bytes there already? else put_object() -> add_version(), a transaction: world row, world_versions row, prune old
 
 Room opens (rooms.cpp)
    worlds::shared(game, hash [, fetch])  -> cache, or fetch bytes, sha256 check, parse(), build(), keep()
@@ -186,13 +186,13 @@ Appends a uint32 in machine order (little endian).
 Build the JSON of a part and of a body (the reverse of `read_body`). `name` is written only when not empty.
 
 #### `parse(file)`
-Checks in order: size at most 32 MB; at least 12 bytes and the `AWLD` magic; format equals 1; JSON size fits; the data start (header + JSON rounded up to a multiple of 4) is inside the file; the JSON parses (no exceptions: `json::parse(..., nullptr, false)`) and has a `bodies` array of at most 16384; each body via `read_body`; optional `objects` (array, at most 256, via `read_object`); optional `source` where only `engine`, `version`, `scene` strings of at most 100 bytes are copied. The binary data is copied into `World::data`. Side effects: none. Callers: `keep_upload`, `shared`.
+Checks in order: size at most 32 MB; at least 12 bytes and the `AWLD` magic; format equals 1; JSON size fits; the data start (header + JSON rounded up to a multiple of 4) is inside the file; the JSON parses (no exceptions: `core::parse_json`) and has a `bodies` array of at most 16384; each body via `read_body`; optional `objects` (array, at most 256, via `read_object`); optional `source` where only `engine`, `version`, `scene` strings of at most 100 bytes are copied. The binary data is copied into `World::data`. Side effects: none. Callers: `keep_upload`, `shared`.
 
 #### `write(world)`
 Builds the JSON (`bodies`, `source`, and `objects` only if there are some), then writes magic, format, JSON size, JSON, zero padding to a multiple of 4, then the binary data. `parse(write(w))` should give back an equal world.
 
 #### `object_name(game_id, hash)`
-Returns `"worlds/" + game_id + "/" + hash`.
+Returns `"worlds/" + game_id + "/" + hash`, the id in small letters (`db::id`), so every version has one name whatever the caller wrote.
 
 ### `Ansekai/backend/src/worlds/shapes.cpp` — build and cache the Jolt shapes
 
@@ -344,11 +344,11 @@ The user id and game id read from a ticket.
 #### `local_key()`, `now_seconds()`, `local_ticket(user, game)`, `read_local_ticket(ticket)`
 When the game's home is this server, the ticket is `world.<user>.<game>.<until>.<hmac>`, signed with a random key made at process start (it lives as long as the process; a ticket only lives 10 minutes). The reader checks the prefix, the HMAC with constant-time `same_text`, the format and that the expiry has not passed. A server without a network has no main key, so it uses this local one.
 
-#### `is_uuid(text)`, `text_field(body, name)`, `valid_name(name)`, `known_engine(engine)`
-`is_uuid`: 36 chars with dashes at 8, 13, 18, 23 and hex elsewhere. `text_field`: string field or empty. `valid_name`: 1 to 64 chars of letters, digits, space, `-`, `_`, `.`, no leading or trailing space. `known_engine`: `unity` or `godot`.
+#### `text_field(body, name)`, `valid_name(name)`, `known_engine(engine)`
+`text_field`: string field or empty. `valid_name`: 1 to 64 chars of letters, digits, space, `-`, `_`, `.`, no leading or trailing space. `known_engine`: `unity` or `godot`.
 
 #### `panel_game(request, game_id)`
-Returns the game id if the user is signed in, the id is a UUID, and `games::find_game` says this user owns the game on this server; otherwise `nullopt` (the routes answer 404 so they do not reveal other games).
+Returns the game id in small letters if the user is signed in, the id is a UUID, and `games::find_game` says this user owns the game on this server; otherwise `nullopt` (the routes answer 404 so they do not reveal other games).
 
 #### `world_json(row)`, `kWorldColumns`, `world_query(where)`
 Row to JSON: id, name, engine, `locked` (true when engine is not `panel`: an exported world cannot be edited in the panel), version, updatedAt, size/bodies/triangles of the current version (null if none). The query LEFT JOINs `world_versions` on the current version.
@@ -374,8 +374,11 @@ Refuses with 409 `world_in_use` and the list of template names when a template n
 #### `upload_ticket` — `POST /api/worlds/ticket {gameId}`
 Main only (a node answers 404). Requires sign-in (401) and an owned, not-deleted game (404), and refuses a stopped one (`games::refuse_stopped`: 423 `game_locked`, 403 `account_suspended`). If the home is another node and it is pending or down: 503 `node_down`. Answers `{url, ticket, maxSize}`: `url` is empty if this server is the home; the ticket is local or a member ticket from `network::homes::member_ticket` with purpose `world_upload`. The code comment explains why: a panel ticket would open every route of the game on its home; a deploy key that may only write worlds must not get one.
 
+#### `add_version(database, game, name, engine, object, hash, size, world)`
+The row of a version whose bytes are in the store, in one transaction that locks the game row, so the uploads of its worlds stand in one line. Panel saves need an existing panel world (409 `world_locked`); a new name creates the world (limit 20) with version 1; an existing panel world refuses an export (409 `world_of_the_panel`); otherwise version is old + 1. If the newest version has the same hash, nothing changes: the trash row is removed and the answer is `{unchanged: true}`. Otherwise it inserts `world_versions`, updates `worlds` and removes the trash row. That locks it, so no sweep is at the bytes from here on; if they are gone all the same the answer is 500 `storage_failed` and nothing is kept. Last it deletes versions at or below `version - 30` unless a template version opens with them. Returns 201 with world and version.
+
 #### `keep_upload(user, game, name, engine, file)`
-The core. Runs on the thread pool. What costs nothing comes before the file is looked at: find the game (404), `games::refuse_stopped` (423, 403; a ticket from before the lock doesn't help), 120 uploads of a game in an hour (429 `rate_limited` with `Retry-After`, `kUploadsOfGame`; saves of the panel count too). Then the hash. If this hash is not stored yet for the game, `storage::reserve` holds the bytes until the version has its row, against the free disk (507 `disk_full`) and the 512 MB of the game (413 `worlds_full`), so uploads at once count each other. Then `parse` (400 `invalid_world` with message) and `build` (400 too: a file Jolt cannot make never reaches a room). For a new hash: insert a `storage_trash` row due in 1 day (so a crash leaves nothing behind), `put_object` (500 `storage_failed`). Then in a transaction (game row locked): panel saves need an existing panel world (409 `world_locked`); a new name creates the world (limit 20) with version 1; an existing panel world refuses an export (409 `world_of_the_panel`); otherwise version is old + 1. If the newest version has the same hash, nothing changes: the trash row is removed and the answer is `{unchanged: true}`. Otherwise it inserts `world_versions`, updates `worlds`, removes the trash row, and deletes versions at or below `version - 30` unless a template version opens with them. Returns 201 with world and version.
+The core. Runs on the thread pool. What costs nothing comes before the file is looked at: find the game (404), `games::refuse_stopped` (423, 403; a ticket from before the lock doesn't help), 120 uploads of a game in an hour (429 `rate_limited` with `Retry-After`, `kUploadsOfGame`; saves of the panel count too). Then the hash. If this hash is not stored yet for the game, `storage::reserve` holds the bytes until the version has its row, against the free disk (507 `disk_full`) and the 512 MB of the game (413 `worlds_full`), so uploads at once count each other. Then `parse` (400 `invalid_world` with message) and `build` (400 too: a file Jolt cannot make never reaches a room). Then the `storage_trash` row, due in 1 day: a crash in between leaves nothing behind, and a sweep that is just taking the same bytes of an older version out is waited for. Only after that it asks the store whether the bytes are really there with the right size, and brings them with `put_object` if not (500 `storage_failed`). Last `add_version`. When that refuses, the trash row is due at once (`-infinity`); the sweep still leaves the bytes alone when another version names them.
 
 #### `from_base64(text)`
 Decodes with OpenSSL `EVP_DecodeBlock`; length must be a multiple of 4; subtracts padding bytes.
@@ -446,7 +449,7 @@ Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/f
 - In `parse`, extra unknown JSON fields are ignored; unknown shape types are an error.
 - The limits of a file are checked again when a room opens, because `shared` parses and builds. A stored version that is over a limit doesn't open rooms.
 - A new shape type that takes data from the file needs a total in `Totals`, or many bodies can name the same data without a limit.
-- Upload order matters in `keep_upload`: the reservation and the trash row first, then `put_object`, then the version row and the trash row removal. This is what makes a crash safe.
+- Upload order matters in `keep_upload`: the reservation and the trash row first, then the look at the store and `put_object`, then the version row and the trash row removal. This is what makes a crash safe, and it keeps the sweep away from bytes that come again.
 - Locks: the game row `FOR UPDATE` lock is held in `create_world` and `keep_upload` to keep the 20 worlds limit and version numbers correct.
 - Migrations are append-only (project rule): changing the `worlds`, `world_versions` tables means a new migration (the migrations are not in this part).
 - `write` is not called by the server routes or any other server code; the exporters write the files, and only `tests/fuzz/world_fuzz.cpp` calls it.
