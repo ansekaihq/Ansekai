@@ -72,18 +72,12 @@ Kaynağı bir PostgreSQL tablosuna eşler: `loop` -> `loop_logs`, `room` -> `roo
 #### `std::string_view name_column(std::string_view source)` (özel)
 Ad sütunu tabloya göre değişir: loop'lar için `loop_name`, room ve cheat'ler için `template_name`, geri kalan her şey için `plugin`. Gereklidir, çünkü eski tablolar farklı zamanlarda farklı sütun adlarıyla yapılmıştı. (`loop_logs` tablosu bu parçadaki dosyalarda oluşturulmaz; `loop_name` sütunuyla `backend/migrations/016_loops.sql` dosyasından gelir.)
 
-#### `std::size_t letter_size(std::string_view text, std::size_t index)` (özel)
-`index` konumundaki baytlara bakar ve oradaki UTF-8 harfinin kaç bayt tuttuğunu (1 ile 4) söyler; baytlar geçerli bir harf değilse 0 döner. Şunları denetler: ilk bayt örüntüsü, yeterli bayt kalıp kalmadığı, sonraki her baytın `10` bitleriyle başlayıp başlamadığı, harfin "overlong" biçimde olup olmadığı (gerekenden fazla baytla kodlanmış, `kSmallest` tablosuyla denetlenir), U+10FFFF üstünde olmadığı ve bir vekil (surrogate) olmadığı (U+D800 ile U+DFFF). Saf bir fonksiyondur, yan etkisi yoktur.
-
-#### `std::string readable(std::string_view text)` (özel)
-Her türlü baytı saklamak için güvenli hale getirir. Kod her şeyi yazdırabilir ve bir boyut sınırında kesilen mesaj yarım bir harfle bitebilir. Veritabanları yalnızca sıfır bayt içermeyen UTF-8 metni kabul eder. Tek bir kötü satır reddedilseydi, her boşaltmada yeniden denenir ve arkasındaki satırları tıkardı. Bu yüzden her geçersiz bayt ve her `\0`, Unicode yerine koyma işaretiyle (baytlar `EF BF BD`, soru işaretli elmas olarak görünür) değiştirilir. Metinde `letter_size` ile harf harf ilerler. Örnek: `"ab" 0xC3` baytları (kesik bir harf) `ab` artı bir yerine koyma işareti olur. Not: bir kötü bayt bir işaret verir, bu yüzden uzun bir çöp yığını büyür (1 bayt 3 olur).
-
 #### `std::string iso_time(int64_t milliseconds)` (özel)
 Epoch milisaniyesini `YYYY-MM-DDTHH:MM:SSZ` metnine çevirir (yalnızca saniye, milisaniyeler atılır). ScyllaDB yolunda `recent` tarafından kullanılır; orada `toTimestamp(at)` milisaniye döndürür.
 
 #### `bool ansekai::logs::write(Database &database, std::string_view source, const std::vector<Line> &given)`
 Adımlar:
-1. Satırları kopyala ve her `name` ile `message` üzerinde `readable` çalıştır.
+1. Satırları kopyala ve her `name` ile `message` üzerinde `core::readable` çalıştır ([core](../backend-core/part-1.md#ansekaibackendsrccoretextcpp--herkesin-kabul-ettiği-metin)): veritabanının reddettiği tek bir satır her boşaltmada yeniden denenir ve arkasındakileri tutardı.
 2. `ansekai::scylla::enabled()` ise: bugünün `day` değerini hesapla; her satır için `INSERT INTO game_logs (game, source, day, at, name, failed, message) VALUES (?, ?, ?, now(), ?, ?, ?)` çalıştır; `at` değerini ScyllaDB'nin `now()` fonksiyonu verir (zamana göre sıralanan, zaman tabanlı bir UUID). Oyun kimliği `ansekai::scylla::Uuid` olarak geçirilir. Herhangi bir insert değer döndürmezse (başarısız olursa) `kept` false olur, ama döngü sürer, böylece bir hata sonraki satırları durdurmaz. `kept` döndürülür. `database` argümanı bu yolda kullanılmaz.
 3. Aksi halde (PostgreSQL): tek bir insert metni kur: `INSERT INTO <table> (game_id, <namecol>, failed, message) SELECT id, $2, $3, $4 FROM games WHERE id = $1`. `games` tablosundan seçmek, silinmiş bir oyunun hiçbir şey eklememesini sağlar; böylece ölü bir oyunun satırları birikmez (ve foreign key (yabancı anahtar) hata vermez). Her satır bir `database.query` çağrısıdır; `failed` "true"/"false" metni olarak geçirilir.
 4. Bu çağrıda satır alan her oyun için bir budama sorgusu çalıştır: o oyunun, en yeniden başlayarak sıralandığında 500. ofsetteki `id` değerinden küçük `id`'li satırlarını sil. Bu, en yeni 500'ü tutar. (Bir oyunun 500 veya daha az satırı varsa alt sorgu hiçbir şey döndürmez, karşılaştırma NULL olur ve hiçbir şey silinmez.)
@@ -111,7 +105,6 @@ En yeni satırların dizisini kurar.
 | `kShownLines` | 100 | `recent` fonksiyonunun döndürdüğü en çok satır. |
 | `kDaysBack` | 30 | "Yeni" sayılan gün sayısı ve `sweep` fonksiyonunun sildiği yaş; ScyllaDB TTL'i olan 2592000 sn'ye eşittir. |
 | yerine koyma işareti | `EF BF BD` baytları | `readable` fonksiyonunun kötü baytların ve sıfır baytların yerine koyduğu şey. |
-| `kSmallest` | {0, 0, 0x80, 0x800, 0x10000} | UTF-8 uzunluğu başına izin verilen en küçük kod noktası (overlong biçimleri reddeder). |
 | kaynaklar | plugin, loop, room, cheat | `source` değerinin alabileceği değerler; diğerleri plugin tablosuna düşer. |
 
 ## Isıran şeyler
@@ -133,4 +126,4 @@ En yeni satırların dizisini kurar.
 2. **Satırların ne kadar yaşayacağını değiştirme**: `logs.cpp` içindeki `kDaysBack` değerini ve yeni bir CQL değişikliğinde `default_time_to_live` değerini değiştirin (mevcut dosya bir kez çalıştıktan sonra düzenlenmemelidir).
 3. **Panelin gösterdiği ya da bir sunucunun tuttuğu satır sayısını değiştirme**: `kShownLines` veya `kKeptLines` değerini düzenleyin. Panelin ve MCP'nin sonucu olduğu gibi kullandığını unutmayın.
 4. **Bir satıra alan ekleme** (örneğin bir seviye): `logs.hpp` içindeki `Line` yapısına ekleyin, yeni bir SQL migration'ında bir sütun ve yeni bir CQL `ALTER` ekleyin, INSERT ifadelerini, SELECT listelerini ve `recent` içinde kurulan JSON'u genişletin, sonra her çağıranda doldurun (`loops.cpp`, `plugins/routes.cpp`, `rooms/network.cpp`, `rooms/rooms.cpp`).
-5. **Daha sıkı metin temizliği**: `readable` fonksiyonunu değiştirin (örneğin kontrol karakterlerini de atmak için); çıktının `\0` içermeyen geçerli UTF-8 olması kuralını koruyun.
+5. **Daha sıkı metin temizliği**: `core/text.cpp` içindeki `readable` fonksiyonunu değiştirin, kodun hataları da ondan geçer (örneğin kontrol karakterlerini de atmak için); çıktının `\0` içermeyen geçerli UTF-8 olması kuralını koruyun.

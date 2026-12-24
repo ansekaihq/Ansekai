@@ -130,7 +130,7 @@ Yorumu not edin: sunucu yavaş bir gövdenin her parçasında başlığı yenide
 ### `backend/include/ansekai/http/response.hpp` — cevap tipi
 
 #### `struct Response`
-`status` (varsayılan 200), `content_type` (varsayılan `application/json`), `body`, `headers` (ek ad/değer çiftleri), `length` (isteğe bağlı; yalnızca bir akış rotası ayarlar, bu durumda gövde başlıktan sonra parçalar halinde gelir ve `Content-Length` bu sayıyı kullanır).
+`status` (varsayılan 200), `content_type` (varsayılan `application/json`), `body`, `headers` (ek ad/değer çiftleri), `length` (isteğe bağlı; yalnızca bir akış rotası ayarlar, bu durumda gövde başlıktan sonra parçalar halinde gelir ve `Content-Length` bu sayıyı kullanır), `unheard` (istemcinin bu cevabı duymaktansa hiçbir şey duymaması daha iyidir: sunucu hiçbir şey göndermez ve bağlantıyı açık bırakır).
 
 #### `error_response`
 Verilen durumla JSON `{"error":"<code>"}` üretir. `code` programlar içindir ve boşluk içermez. Kod, kaçışsız (escape edilmeden) metne yerleştirilir; bu yüzden tırnak içeren metin asla verilmemelidir.
@@ -178,6 +178,7 @@ Rotalar sunucu başlamadan önce eklenir ve başladıktan sonra yalnızca okunur
 - `find(request)` `const Route *` ya da null döndürür
 - `handle(request)` tüm hattı çalıştırır ve her zaman bir `Response` döndürür; bir `HEAD` isteğininkinin gövdesi yoktur
 - `set_gate(fn)`, `gate(request)`: ilk kontrol; dolu bir optional cevabın kendisidir. Bloklamamalıdır (inline rotalar için ağ iş parçacığında da çalışır).
+- `set_unheard(fn)`, `unheard(request)`: istemcisi "şimdi yer yok" cevabını gönderdiğinin sonu sanan istekler. `handle` bunlardan birine verilen 503'ü `unheard` işaretler. `rooms/network.cpp` bunu 1.18 sunucularının yolculukları için ayarlar.
 - `set_forward(fn)`: yalnızca blocking rotalar için; bir cevap döndürürse işleyici atlanır. `main.cpp` bunu ayarlar, böylece başka bir sunucuda yaşayan oyunların istekleri oraya gönderilir.
 
 ### `backend/src/http/router.cpp` — router kodu
@@ -192,7 +193,7 @@ Verilen modla bir rota ekler.
 Doğrusal tarama, ilk eşleşme kazanır. Maliyet rota sayısıyla artar (istek başına bir tarama; `serve` içinde iki kez çalışabilir).
 
 #### `Router::handle`
-İşi yapan private `answer`'ı çağırır ve bir `HEAD`'in cevabından gövdeyi çıkarır: bu method için yalnız başlık gidebilir, bir proxy gövdenin baytlarını sonraki cevabın başı sanardı. `answer` içindeki sıra: gate; rotayı bul; (blocking ise ve forward ayarlıysa) forward; işleyici. Fırlatan bir gate de yakalanır: veritabanı yoksa 503 `database_unavailable`, değilse "failed at the gate" satırı ve 500 `internal_error`. Gerisinin istisnaları: `Busy` 503 busy olur; `unavailable()` olan `db::DatabaseError` 503 `database_unavailable` olur; diğer `DatabaseError` ve her `std::exception` stderr'e `METHOD PATH failed: what` yazar ve 500 `internal_error` verir. Rota yoksa: aynı yola sahip başka methodlu bir rota varsa 405 `method_not_allowed`; yoksa 404 `not_found`. Not: Bir Stream rotasının işleyicisi boştur, bu yüzden `handle` hiçbirine çağrılmamalıdır; `serve` bunları daha önce `open_stream` fonksiyonuna gönderir (boş bir `std::function` çağırmak `bad_function_call` fırlatır, bu da 500 olur). Ayrıca `std::exception` olmayan bir fırlatma yakalanmaz.
+İşi yapan private `answer`'ı çağırır ve bir `HEAD`'in cevabından gövdeyi çıkarır: bu method için yalnız başlık gidebilir, bir proxy gövdenin baytlarını sonraki cevabın başı sanardı. `answer` içindeki sıra: gate; rotayı bul; (blocking ise ve forward ayarlıysa) forward; işleyici. Fırlatan bir gate de yakalanır: veritabanı yoksa ya da çok yavaşsa 503 `database_unavailable`, değilse "failed at the gate" satırı ve 500 `internal_error`. Gerisinin istisnaları: `Busy` 503 busy olur; `unavailable()` ya da `too_slow()` olan `db::DatabaseError` 503 `database_unavailable` olur, yavaş olan ayrıca loglanır; diğer `DatabaseError` ve her `std::exception` stderr'e `METHOD PATH failed: what` yazar ve 500 `internal_error` verir. Rota yoksa: aynı yola sahip başka methodlu bir rota varsa 405 `method_not_allowed`; yoksa 404 `not_found`. Not: Bir Stream rotasının işleyicisi boştur, bu yüzden `handle` hiçbirine çağrılmamalıdır; `serve` bunları daha önce `open_stream` fonksiyonuna gönderir (boş bir `std::function` çağırmak `bad_function_call` fırlatır, bu da 500 olur). Ayrıca `std::exception` olmayan bir fırlatma yakalanmaz.
 
 #### `Router::set_gate`, `Router::set_forward`, `Router::gate`
 Ayarlayıcılar (setter) ve gate sorgusu. Gate ayarlı değilse `gate`, `nullopt` döndürür.
@@ -311,6 +312,7 @@ Bir istemci. Ana alanlar:
 - `game_id`, `counts_for` (mesajlarının thread'lerde payını aldığı oyun), `message`, `binary`, `channel`: WebSocket durumu. `message`, henüz tam olmayan bir mesajın çerçevelerini tutar. `channel` (`realtime::hub()` içinden) yalnızca bir WebSocket için null değildir; `serve` modu anlamak için bunu kullanır.
 - `exchange`, `body_left`, `answer_left`, `feeding`, `answering`, `stream_keep_alive`: akış durumu.
 - `draining`: reddedilen bir gövde atılıyor, sonra kapanış.
+- `unheard`: isteği cevap almaz, bkz. `leave_unheard`.
 - `file_socket`, `file_head`, `file_skip`, `file_answered`, `file_in`: dosya soketi durumu.
 - boşta tarama (idle sweep) için kullanılan zaman noktaları `opened`, `heard`, `waiting_since`, `changed` (gövde atmaya, kapanmaya ya da dosya soketi olmaya başladığı an), `moved` (istemcinin kendisini bekleyen baytlardan en son aldığı ya da hiçbir şeyin beklemediği an), `took` (en son bayt aldığı an; bu, gönderdiği her şey gibi orada olduğunu söyler) ve `pinged`; `left` son bakışta bekleyen bayttır.
 - `place`: bağlantının, adresinin yerleri arasındaki yeri; nesneyle birlikte geri döner.
@@ -352,7 +354,10 @@ Bir havuz işinin nerede sıraya gireceğini seçer, bir `core::Lane` döndürü
 Oyun, açık bir WebSocket'in `connection.counts_for` alanından (bir odanın soketi odanın oyununa sayılır) ya da `sockets.game_of`'un tanıdığı, yani burada yakın zamanda kontrol edilmiş bir anahtardan bilinir: kimsenin kontrol etmediği anahtar yok sayılır, uydurma anahtarlar şerit kazandırmaz. İstek alan biçimi anahtarı `X-Ansekai-Key` başlığından ya da sorgudaki `key`'den, ziyaretçiyi `visitor`'dan alır. `run_blocking`, `open_stream`, `open_socket`, `run_socket_message` ve `open_file` kullanır.
 
 #### `run_blocking`
-Bağlantıyı `busy` işaretler, istek baytlarını kopyalar (iş çalışırken pending değişir) ve şeritte havuza bir iş gönderir. İş isteği yeniden ayrıştırır, `secure` ve `peer` değerlerini ayarlar (`visitor` üzerinden), `router.handle` çalıştırır, sonra sayaçları ve metrikleri (`metrics::request`) günceller, bir saniyeden uzun sürdüyse "slow request" loglar (bir iş parçacığı için ne kadar beklediğini ve ne kadar çalıştığını söyleyerek) ve geri post eder. Loop'ta `busy` temizlenir, `respond` çağrılır ve keep-alive ise tekrar `serve` çağrılır (daha fazla boru hattındaki istek bekliyor olabilir). İstemci bu arada ayrıldıysa hiçbir şey olmaz. Havuz reddederse (`submit` false) istemci `busy_response` alır ve bağlantı kapanır.
+Bağlantıyı `busy` işaretler, istek baytlarını kopyalar (iş çalışırken pending değişir) ve şeritte havuza bir iş gönderir. İş isteği yeniden ayrıştırır, `secure` ve `peer` değerlerini ayarlar (`visitor` üzerinden), `router.handle` çalıştırır, sonra sayaçları ve metrikleri (`metrics::request`) günceller, bir saniyeden uzun sürdüyse "slow request" loglar (bir iş parçacığı için ne kadar beklediğini ve ne kadar çalıştığını söyleyerek) ve geri post eder. Loop'ta `busy` temizlenir, `respond` çağrılır ve keep-alive ise tekrar `serve` çağrılır (daha fazla boru hattındaki istek bekliyor olabilir). İstemci bu arada ayrıldıysa hiçbir şey olmaz. Havuz reddederse (`submit` false) istemci `busy_response` alır ve bağlantı kapanır; `router.unheard` öyle diyorsa `leave_unheard` çalışır.
+
+#### `leave_unheard(worker, id)`
+Cevap almayan bir istek. Bağlantısı bir thread tutmadan `busy` ve açık kalır: istemcisi kendi süresi dolunca kendiliğinden vazgeçer ve aradaki bir proxy, bağlantı kapansa yapacağı gibi bu sunucunun yerine cevap vermez. Boşta tarama onu `kUnheardTime` (30 sn) sonra kapatır. Böyle bir rotaya gelen, HTTP için fazla uzun bir istek de gövdesi okununca aynı yoldan gider.
 
 #### `end_stream`
 Bir akış exchange'ini bitirir: exchange durumunu ve bir dosyanın yazma sınırını sıfırlar, `pace`, sonra kapatır (TLS ile close_notify, `finish_connection`) ya da bir sonraki isteğe `serve` ile geçer.
@@ -493,6 +498,7 @@ Son olarak `loop.run()`.
 | `kRequestTime` | 30 s | Başlamış bir istek bu süreye kadar tam olmalı |
 | `kIdleTime` | 5 dk | Keep-alive boşta sınırı (Caddy'nin 2 dakikasının üstünde) |
 | `kDrainTime` | 2 dk | Reddedilen bir gövdeyi okumak için en fazla süre |
+| `kUnheardTime` | 30 sn | Cevap almayan bir istek bağlantısını bu kadar tutar |
 | `kUploadQuiet` | 60 s | Sunucu okurken bu kadar sessiz kalan bir yükleme düşürülür |
 | `kReadQuiet` | 120 s | Kendisini bekleyen baytlardan bu süre hiçbirini almayan istemci düşürülür |
 | `kCloseTime` | 30 s | Biten bir bağlantı, istemcisi son baytlarından bu süre hiçbirini almazsa kapanır |
@@ -507,7 +513,7 @@ Son olarak `loop.run()`.
 - `connection.busy` cevap sırasını korur. Temizlemeyi unutursanız bağlantı takılır; çok erken temizlerseniz boru hattındaki cevaplar karışır.
 - Rotalar kilitli değildir: `run()` öncesinde ekleyin. `set_gate` bloklamamalıdır. Bekleyen bir `Inline` işleyici, o worker'ın her bağlantısını dondurur.
 - Bir `Stream` rotasının `handler` değeri yoktur. Ona yalnızca `serve` ulaşabilir (`open_stream` üzerinden).
-- `Router::handle` yalnızca `std::exception` yakalar. `Busy` ve `DatabaseError::unavailable()` 503 verir (yeniden denenebilir); diğer hatalar 500 ve bir stderr satırı verir.
+- `Router::handle` yalnızca `std::exception` yakalar. `Busy`, `DatabaseError::unavailable()` ve `too_slow()` 503 verir (yeniden denenebilir); diğer hatalar 500 ve bir stderr satırı verir.
 - `error_response` kaçış (escape) yapmaz: bir koda asla kullanıcı metni koymayın. `response_head` yalnızca başlıklardaki kontrol karakterlerini boşluğa çevirir, içeriklerine bakmaz.
 - Yalnızca listelenen `kLargeRequestPaths` büyük gövde kabul eder, o da yalnızca POST'ta. Büyük gövdeli yeni bir rota orada bir girdi gerektirir (önek eşleşmesi), yoksa 431 alır.
 - Chunked gövdeler (`Transfer-Encoding`) desteklenmez: 501.

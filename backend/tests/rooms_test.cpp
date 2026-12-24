@@ -201,7 +201,7 @@ namespace
         ANSEKAI_CHECK(client.state["score"] == 2 && client.state["time"] == 10);
 
         replica.ack(viewer, client.seq);
-        ANSEKAI_CHECK(viewer.base == client.seq && viewer.known.size() == 2);
+        ANSEKAI_CHECK(viewer.base == client.seq);
 
         replica.set("time", value_of(11));
         replica.flush();
@@ -211,6 +211,83 @@ namespace
         client.apply(next);
         ANSEKAI_CHECK(client.state["time"] == 11 && next.find("time") == std::string::npos);
         ANSEKAI_CHECK(!lost.empty());
+    }
+
+    // Keys that come and go all the time: what is remembered of them has a size, and a player that missed too much takes the whole state
+    void removals_have_a_size()
+    {
+        Replica replica;
+        Viewer late;
+        Viewer steady;
+        Client client;
+        std::string tail(150, 'k');
+
+        replica.set("stays", value_of(1));
+        replica.flush();
+        client.apply(replica.delta(late, 1.0, true));
+        (void)replica.delta(steady, 1.0, true);
+
+        // Inside one change nobody hears of them
+        for (int index = 0; index < 100000; index++)
+        {
+            replica.set("short" + std::to_string(index), value_of(index));
+            replica.remove("short" + std::to_string(index));
+        }
+
+        replica.flush();
+        ANSEKAI_CHECK(replica.memory() < 1000);
+
+        // Over many changes the oldest are forgotten
+        for (int change = 0; change < 60; change++)
+        {
+            for (int index = 0; index < 2000; index++)
+            {
+                std::string key = std::to_string(index) + tail;
+
+                change % 2 == 0 ? (void)replica.set(key, value_of(change)) : (void)replica.remove(key);
+            }
+
+            replica.flush();
+            ANSEKAI_CHECK(replica.memory() < 4 * 1024 * 1024);
+
+            // Whoever keeps up gets what changed and no more
+            json text = json::parse(replica.delta(steady, 2.0, false));
+
+            ANSEKAI_CHECK(text["full"] == false && text[change % 2 == 0 ? "set" : "removed"].size() == 2000);
+        }
+
+        json whole = json::parse(replica.delta(late, 3.0, false));
+
+        ANSEKAI_CHECK(whole["full"] == true && whole["set"].size() == 1 && whole["set"]["stays"] == 1);
+    }
+
+    // A key that came in a packet nobody acked yet and went right after it leaves the screen of the player too
+    void a_removal_reaches_a_player_before_its_ack()
+    {
+        Replica replica;
+        Viewer viewer;
+        json state = json::object();
+
+        viewer.reliable = false;
+        replica.set("base", value_of(1));
+        replica.flush();
+        (void)replica.delta(viewer, 1.0, false);
+        replica.ack(viewer, replica.current());
+
+        replica.set("ghost", value_of(2));
+        replica.flush();
+        ANSEKAI_CHECK(json::parse(replica.delta(viewer, 2.0, false))["set"].contains("ghost"));
+
+        replica.remove("ghost");
+        replica.flush();
+
+        // In both formats, and it is told until the player acks a change after it
+        std::string packet = replica.delta(viewer, 3.0, true);
+
+        ANSEKAI_CHECK(json::parse(replica.delta(viewer, 3.0, false))["removed"] == json::array({"ghost"}));
+        ANSEKAI_CHECK(packet.back() == 2 && packet[packet.size() - 2] == 1); // One removal, the key with the number 2
+        replica.ack(viewer, replica.current());
+        ANSEKAI_CHECK(replica.delta(viewer, 4.0, true).empty());
     }
 
     Shape sphere(const std::string &, float x, float y, float z, float radius, uint8_t part)
@@ -293,6 +370,8 @@ int main()
     values_round_trip();
     reliable_players_get_only_changes();
     unreliable_players_resend_until_acked();
+    removals_have_a_size();
+    a_removal_reaches_a_player_before_its_ack();
     history_looks_back();
 
     std::puts("rooms tests passed");

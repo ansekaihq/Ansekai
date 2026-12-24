@@ -144,6 +144,13 @@ namespace
 
         ANSEKAI_CHECK(pool.submit(Lane{"quiet", "home"}, [&] { quick.set_value(); }));
         ANSEKAI_CHECK(quick.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+
+        // The quiet one may be done before the second of the flood began
+        while (slow < 2)
+        {
+            std::this_thread::yield();
+        }
+
         ANSEKAI_CHECK(slow == 2);
         open.set_value();
 

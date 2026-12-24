@@ -30,6 +30,8 @@ namespace ansekai::storage
     inline constexpr int64_t kMaxUrlSeconds = 7 * 24 * 60 * 60;
     inline constexpr int64_t kDefaultUrlSeconds = 60 * 60;
     inline constexpr std::chrono::hours kMaxUploadTime(12); // An upload ends within this, its row in the trash waits longer
+    inline constexpr std::chrono::minutes kUploadGrace(5);  // After these an upload brought at least kSlowestUpload bytes for every second: the store can't
+    inline constexpr uint64_t kSlowestUpload = 16 * 1024;   // take back the space of what was deleted around its bytes before it ends
 
     // What a module of a game allows, the plan has the last word on sizes
     struct Settings
@@ -171,6 +173,9 @@ namespace ansekai::storage
 
     // An upload that didn't become a file, its bytes leave with the next sweep; one that did become a file after all keeps them
     void refuse_file(db::Database &database, const NewFile &file);
+
+    // The same without the database, for a thread that can't wait for it or while it is away: run() does it with its next sweep
+    void refuse_later(NewFile file);
 
     // Change the name, the access or the folder of a file, false means that it isn't there
     bool update_file(db::Database &database, const std::string &game_id, const std::string &id, const std::optional<std::string> &name,

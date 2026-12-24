@@ -20,7 +20,7 @@ game client --POST /api/data/set--> http_call (routes.cpp)
    -> set_entry (data.cpp)
         -> leases::forward   (nobody holds it: nullopt)
         -> leases::before_access(write=true)
-        -> Transaction: has_room, saved_size, INSERT/UPDATE
+        -> Transaction: take_place, saved_size, INSERT/UPDATE
         -> usage::fits_plan  (else StorageFull, rollback)
         -> commit, rooms::watch::data_changed
    <- JSON {"entry": {...}}
@@ -52,7 +52,7 @@ Panel akışı: oturum açmış sahip `/api/game/data*` rotalarını çağırır
 `12 * 1024` bayt. Tek bir değerin en büyük JSON metni. Yorum satırı, bir isteğin 16 KB olduğunu ve bunun isteğin geri kalanı için yer bıraktığını söyler. Rotalar, pluginler (`plugins/vm.cpp`), room'lar (`rooms/rooms.cpp`, `rooms/routes.cpp`, `rooms/remote_data.cpp`) tarafından genel bir "küçük JSON" sınırı olarak kullanılır.
 
 #### `kMaxKeysPerPlayer`
-`100`. Bir oyuncunun bir oyunda en çok 100 anahtarı olabilir. `data.cpp` içindeki `has_room` içinde denetlenir.
+`100`. Bir oyuncunun bir oyunda en çok 100 anahtarı olabilir. `data.cpp` içindeki `take_place` içinde denetlenir.
 
 #### `enum class Access`
 Bir anahtara oyun istemcisinden kimin erişebileceği. `Private` = yalnızca kendi oyuncusu. `Public` = her oyuncu okuyabilir, yalnızca sahibi olan oyuncu yazar. `Server` = kendi oyuncusu okur, hiçbir istemci yazamaz (yalnızca panel ve plugin gibi sunucu tarafı kod yazar). Panel ve sunucu kodu bunu yok sayar.
@@ -67,7 +67,7 @@ Bir oyunun erişim kuralları. Alanlar: `default_access` (başlangıçta `Privat
 Saklanan tek bir değer: `key`, `value` (metin olarak JSON), `version` (int64; struct içinde 0 ile başlar ama gerçek satırlar tablo varsayılanından dolayı 1 ile başlar), `updated_at` (`2026-12-21T10:00:00Z` gibi UTC metni).
 
 #### `enum class Write`
-Bir yazımın sonucu: `Done`, `VersionConflict` (istemci okuduktan sonra biri yazdı, ya da sürüm 0 istendi ama anahtar var), `TooManyKeys`, `NotANumber` (sayı olmayan değere increment), `StorageFull` (planın bulut kayıtları dolu).
+Bir yazımın sonucu: `Done`, `VersionConflict` (istemci okuduktan sonra biri yazdı, ya da sürüm 0 istendi ama anahtar var), `TooManyKeys`, `NotANumber` (sayı olmayan değere increment), `StorageFull` (planın bulut kayıtları dolu), `NoPlayer` (oyunun böyle bir oyuncusu yok ya da az önce silindi).
 
 #### Fonksiyon bildirimleri
 `valid_key`, `storable`, `known_access`, `parse_rules`, `get_entry`, `list_entries`, `set_entry`, `delete_entry`, `increment_entry`. `data.cpp` başlığı altında tek tek açıklanır.
@@ -94,10 +94,10 @@ Bir veritabanı satırını `Entry`'ye çevirir. Dört sütunu indekse göre al�
 Metinden `Access`'e: `"public"` Public, `"server"` Server verir, geri kalan her şey Private verir. Yani bilinmeyen bir sözcük güvenlidir: özel (private) kabul edilir.
 
 #### `line_up(database, game, player)`
-Bir transaction içinde bir oyuncunun verisi için sıraya girer: önce oyunun `game_storage` satırını, sonra oyuncunun satırını kilitler, ikisi veritabanına tek bir gidişte. Oyunun sayıları önce gelir, çünkü `player_data` trigger'ı onları her yazımda değiştirir. Yazan herkes bu sırayı korur (yazımlar, `before_access`, `write_change`, oyuncuların yüklemeleri); böylece bir oyunun iki transaction'ı asla birbirini beklemez: bir oyuncuya, o oyuncu tam kaydederken jeton veren kod sırasını ondan önce ya da sonra alır.
+Bir transaction içinde bir oyuncunun verisi için sıraya girer: önce oyunun `game_storage` satırını, sonra oyuncunun satırını kilitler, ikisi veritabanına tek bir gidişte. Oyunun böyle bir oyuncusu yoksa false; boş bir id yalnızca oyunun sayıları için sıraya girer, bir dosyanın silinmesi gibi. Oyunun sayıları önce gelir, çünkü `player_data` trigger'ı onları her yazımda değiştirir. Yazan herkes bu sırayı korur (yazımlar, `before_access`, `write_change`, yüklemeler, dosya ve oyuncu silmeleri); böylece bir oyunun iki transaction'ı asla birbirini beklemez: bir oyuncuya, o oyuncu tam kaydederken jeton veren kod sırasını ondan önce ya da sonra alır.
 
-#### `has_room(database, game, player, key)` (özel)
-"Bu anahtar 100 anahtarı aşmadan yazılabilir mi?" sorusunu yanıtlar. Önce `line_up` çağırır. Böylece aynı oyuncu için iki istek art arda çalışır ve ikisi de son boş yeri alamaz. Sonra tüm anahtarları ve bu anahtara eşit olanları sayar. Anahtar zaten varsa (üzerine yazma yeni yer almaz) ya da sayı `kMaxKeysPerPlayer` altındaysa true döner. Bir transaction içinde çalışmalıdır (yoksa kilit hemen biter). `set_entry` ve `increment_entry` çağırır.
+#### `take_place(database, game, player, key)` (özel)
+"Bu anahtar yazılabilir mi?" sorusunu yanıtlar. Önce `line_up` çağırır; artık olmayan bir oyuncu `NoPlayer` verir. Böylece aynı oyuncu için iki istek art arda çalışır ve ikisi de son boş yeri alamaz. Sonra tüm anahtarları ve bu anahtara eşit olanları sayar. `Done` yer var demektir: anahtar zaten vardır (üzerine yazma yeni yer almaz) ya da sayı `kMaxKeysPerPlayer` altındadır. Yoksa `TooManyKeys`. Bir transaction içinde çalışmalıdır (yoksa kilit hemen biter). `set_entry` ve `increment_entry` çağırır.
 
 #### `saved_size(...)` (özel)
 Bir anahtarın saklanan boyutunu verir: `octet_length(key) + octet_length(value::text)`, anahtar yoksa 0. Yorum, bunun "tetikleyici (trigger) ile aynı şekilde" saydığını söyler (depolama kullanımını tutan veritabanı trigger'ı `count_player_data`, migration 014). Plan denetimi için "eski boyut" olarak kullanılır.
@@ -133,7 +133,7 @@ Bir oyuncunun tüm anahtarlarını anahtara göre sıralı okur. Aynı `before_a
 Bir değer yazar. Parametreler: game, player, key, value (JSON metni), isteğe bağlı sürüm ve bir çıkış parametresi `entry`. Adımlar:
 1. `[player, key, value, (version)]` argüman listesini kur ve `leases::forward`'a `"set"` adıyla sor. Bir member veriyi tutuyorsa o cevap verir ve `forwarded_write` çevirir. Not: burada `json::parse(value)` çağrılır, yani `value` geçerli JSON metni olmalıdır.
 2. Aksi halde `before_access(true)`, bir lease varsa veriyi member'dan geri alır.
-3. Bir `Transaction` aç; `has_room` değilse `TooManyKeys`.
+3. Bir `Transaction` aç; `take_place`, cevabı `Done` değilse o döner.
 4. Eski boyutu oku, sonra üç SQL biçiminden biri: sürüm yok = upsert (ekle ya da güncelle, version + 1); sürüm 0 = yalnızca ekle, çakışmada hiçbir şey yapma ("anahtar var olmamalı"); sürüm N = yalnızca `version = N` olan yerde güncelle.
 5. Satır dönmezse `VersionConflict`.
 6. `usage::fits_plan(database, game, old_size, new_size)`; false = `StorageFull`. Transaction commit edilmez, geri alınır (`db/database.cpp` içindeki `Transaction` yıkıcısı (destructor), `commit` çağrılmadıysa ROLLBACK verir).
@@ -144,16 +144,19 @@ Bir değer yazar. Parametreler: game, player, key, value (JSON metni), isteğe b
 Bir anahtarı siler, isteğe bağlı sürüm denetimiyle. Bir satır silindiyse true döner. İletme (forwarding): `[player, key, version-or-null]` ile `"delete"` gönderir; cevap, `answer.values["1"]` değerinin true olması olarak okunur (member cevabının biçimi; `values`'u neyin ürettiği belirsiz). Aksi halde `before_access(true)`, sonra `($4::bigint IS NULL OR version = $4::bigint)` ile tek bir `DELETE ... RETURNING key`. Başarıda `data_changed(..., nullopt)` çağırır. False "yok ya da sürüm eski" demektir, çağıran hangisi olduğunu ayırt edemez. Plan boyutu denetimi yok (silmek yalnızca yer açar) ve açık bir transaction yok (tek bir ifade).
 
 #### `increment_entry(...)`
-Saklanan bir sayıya tek bir SQL ifadesiyle bir sayı ekler; böylece iki istemci birbirinin değişikliğini kaybetmez. `amount` bir sayının JSON metnidir. İletme adı `"increment"`. `set_entry` ile aynı akış: `before_access(true)`, Transaction, `has_room`, eski boyut. SQL, yeni bir anahtar için `to_jsonb(amount)` ekler; çakışmada değeri eski sayı + amount yapar, ama yalnızca eski değer bir sayıysa ve toplam bir double'ın tutabileceği bir sayıysa (`ANSEKAI_MAX_NUMBER`, 1.7976931348623157e308): PostgreSQL daha büyüğünü de saklardı, ama JSON okuyan hiçbir şey onu geri alamaz. Yoksa satır dönmez ve sonuç `NotANumber` olur. Sonra plan denetimi, commit, bildirim. Uç durum: eksik bir anahtar, değeri amount olarak oluşturulur.
+Saklanan bir sayıya tek bir SQL ifadesiyle bir sayı ekler; böylece iki istemci birbirinin değişikliğini kaybetmez. `amount` bir sayının JSON metnidir. İletme adı `"increment"`. `set_entry` ile aynı akış: `before_access(true)`, Transaction, `take_place`, eski boyut. SQL, yeni bir anahtar için `to_jsonb(amount)` ekler; çakışmada değeri eski sayı + amount yapar, ama yalnızca eski değer bir sayıysa ve toplam bir double'ın tutabileceği bir sayıysa (`ANSEKAI_MAX_NUMBER`, 1.7976931348623157e308): PostgreSQL daha büyüğünü de saklardı, ama JSON okuyan hiçbir şey onu geri alamaz. Yoksa satır dönmez ve sonuç `NotANumber` olur. Sonra plan denetimi, commit, bildirim. Uç durum: eksik bir anahtar, değeri amount olarak oluşturulur.
 
 ### `backend/src/data/leases.cpp` — bir oyuncunun verisini başka bir sunucuya ödünç verme
 
 Tek bir `std::mutex` ile korunan bellek içi tabloları tutar; bunlar `data_leases` tablosunda (migration `084_data_leases.sql`) yansıtılır, böylece lease'ler yeniden başlatmadan sonra da yaşar (`load`).
 
-Dosyadaki sabitler: `kLeaseLife` 30 s, `kStaleLife` 1 saat, `kSealedFor` 120 s, `kHomeKeeps` 1 s, `kMemberWait` 2 s, `kChangesWait` 5 s, `kChangeRetry` 5 ms.
+Dosyadaki sabitler: `kLeaseLife` 30 s, `kStaleLife` 1 saat, `kSealedFor` 120 s, `kHomeKeeps` 1 s, `kMemberWait` 2 s, `kChangesWait` 5 s, `kChangeRetry` 5 ms, `kManyKeys` 1000, `kHeardFor` 2 dk, `kTokensAtOnce` 1000, `kShownKey` 100.
+
+#### `class Written` (özel)
+Bir lease'in her anahtarı için yazılan son değişikliğin numarası. `of` onu verir, `knows` bir değişikliğin daha önce yazılıp yazılmadığını söyler (numarasız olan yazılmış sayılır), `write` yenisini not eder ve öncekini döndürür, `newest` bütün anahtarların en yükseğidir. Anahtar başınadır, çünkü bir member bir anahtarın yeni değişikliğini bekleyen eskisinin yerine koyar; farklı anahtarların numaraları bu yüzden sırayla gelmez. `kManyKeys` anahtarın üstünde, `kHeardFor` boyunca kimsenin sormadıklarını unutur: saatlerce yeni anahtar yapıp silen bir kod her biri için bir tane biriktirirdi ve hiçbir yolculuk o kadar uzun yolda kalmaz.
 
 #### `struct Lease` (özel)
-Tek bir ödünç: `game`, `player`, `node` (member), `token` (ödüncü tanıtan rastgele bir sır), `expires` (steady clock zamanı) ve `written` (anahtardan yazılan son değişiklik numarasına bir harita; böylece geç gelen eski bir değişiklik atılır).
+Tek bir ödünç: `game`, `player`, `node` (member), `token` (ödüncü tanıtan rastgele bir sır), `expires` (steady clock zamanı), `written` (bkz. `Written`: geç gelen eski bir değişiklik atılır) ve `start`: member'ın hangi çalışmasının onu tuttuğu; 1.18'deki bir member için ve veritabanından okunan bir lease için boştur.
 
 #### Global'ler (özel)
 `mutex`; `active` ("game|player"den Lease'e harita, iki id de küçük harfle; böylece id nasıl yazılmış olursa olsun bir oyuncu tek girdidir); `by_token` (token'dan o anahtara); `sealed` (geri alınmış token'lar; her biri ne zamana kadar hatırlandığı, oyunu, oyuncusu ve node'u, home'un ondan neleri yazdığı ve lease biterken oyuncunun her anahtarının işaretiyle: ikinci kez gelen bir değişiklik tanınır, home'un dokunmadığı bir anahtarınki yine yazılır, diğer her biri kayıp olarak bildirilir); `loaded_at` (başlangıç anı: ondan önce geri alınan lease'ler bilinmez); `kept` (home'un yakın zamanda geri aldığı oyuncular: `kHomeKeeps` boyunca yeniden ödünç verilmez). Rapor için atomik sayaçlar `granted`, `taken_back`, `taken_without_answer`, `forwarded`, `changes_written`, `changes_lost`. Thread-local'ler `writing_changes` ve `caller`.
@@ -161,8 +164,14 @@ Tek bir ödünç: `game`, `player`, `node` (member), `token` (ödüncü tanıtan
 #### `key_of(game, player)` (özel)
 `game + "|" + player` oluşturur, haritaların anahtarı.
 
-#### `seal(database, lease)` (özel)
-Bir lease'i bitirir. Çağıran mutex'i tutmalıdır. Anahtarların işaretlerini alır (çağıranda yoksa `marks_of` ile okur), `data_leases` satırını siler (mutex tutulurken bir veritabanı sorgusu; fırlatırsa bellekte lease hâlâ durur), oyuncuyu 1 s için `kept` olarak işaretler, token'ı `written` numaraları ve işaretlerle birlikte 120 s için `sealed` içine taşır, `by_token`'dan çıkarır ve `active`'den siler. `kept` ve `sealed`'in eski girdileri bu arada temizlenir.
+#### `seal(lease, marks)` (özel)
+Bir lease'i bellekte bitirir. Çağıran mutex'i tutmalıdır ve `data_leases` satırını mutex'i bıraktıktan sonra siler. Oyuncuyu 1 s için `kept` olarak işaretler, token'ı `written` numaraları ve işaretlerle birlikte 120 s için `sealed` içine taşır, `by_token`'dan çıkarır ve `active`'den siler. `kept` ve `sealed`'in eski girdileri bu arada, en çok saniyede bir temizlenir. Her oyunun her yazımı bu mutex'i bekler, bu yüzden altında hiçbir şey veritabanına sormaz.
+
+#### `list_of(tokens)` (özel)
+Token'lar bir PostgreSQL dizisi olarak. Harf ve rakamdan oluşurlar, hiçbir şeyin tırnağa ihtiyacı yoktur.
+
+#### `end_leases(database, tokens, still)` (özel)
+Birçok lease'i biner biner bitirir: bütün anahtarlarının işaretlerini tek sorguda okur, sonra mutex altında `still`'in true olduklarını seal eder, sonra satırlarını tek komutla siler. `still`, lease'in hâlâ çağıranın sandığı şey olup olmadığına yeniden bakar, o arada değişmiş olabilir. Çağıranlar: `forward`, `renew`, `forget_stale`.
 
 #### `marks_of(database, game, player)` (özel)
 Oyuncunun her anahtarının işareti: sürümü ve son yazım zamanı.
@@ -177,25 +186,25 @@ Home, bir oyuncunun verisini okumadan ya da yazmadan önce bunu çağırır. `wr
 Bir member'a en çok `kMemberWait` bekleyen bir çağrı. Gossip'in ölü bildiği bir member'a hiç sorulmaz, böylece ölü bir sunucu her oyuncusu için iki saniyeye mal olmaz. Yavaş olana her seferinde sorulur: hâlâ değişiklik tutuyor olabilir ve yavaşlığı, soran çalışmanın tuttuğu satırları onun değişikliklerinin beklemesinden gelebilir.
 
 #### `forward(database, game, player, name, arguments)`
-Home'un tek bir yazımını, veriyi tutan member'a gönderir. `writing_changes` iken, transaction içindeyken (daha çok okuyup yazabilir, bu yüzden veri bunun yerine geri alınır), lease yokken, lease süresi dolmuşken ya da tutan kişi caller ise nullopt döner (home bunu kendisi yapmalı). Aksi halde ad (`set`, `delete`, `increment`) ve argümanlarla `/api/network/data/apply` çağırır, 2 s bekler. Member hiç cevap vermediyse (`error().status == 0`) loglar, sayar, lease'i seal eder ve nullopt döner; böylece home yazar (member'ın gönderilmemiş değişiklikleri kaybolur). Başka bir hata varsa ya da cevapta `"answer"` yoksa nullopt döner ve lease kalır. Başarıda `forwarded` sayar ve tüm cevabı döndürür. Uç durum: ağ dışı bir hata olduğunda home `before_access` ile yazar, o da lease'i geri alır.
+Home'un tek bir yazımını, veriyi tutan member'a gönderir. `writing_changes` iken, transaction içindeyken (daha çok okuyup yazabilir, bu yüzden veri bunun yerine geri alınır), lease yokken, lease süresi dolmuşken ya da tutan kişi caller ise nullopt döner (home bunu kendisi yapmalı). Aksi halde ad (`set`, `delete`, `increment`) ve argümanlarla `/api/network/data/apply` çağırır, 2 s bekler. Member hiç cevap vermediyse (`error().status == 0`) loglar, sayar, lease'i bitirir (`end_leases`) ve nullopt döner; böylece home yazar (member'ın gönderilmemiş değişiklikleri kaybolur). Başka bir hata varsa ya da cevapta `"answer"` yoksa nullopt döner ve lease kalır. Başarıda `forwarded` sayar ve tüm cevabı döndürür. Uç durum: ağ dışı bir hata olduğunda home `before_access` ile yazar, o da lease'i geri alır.
 
-#### `grant(database, game, player, member)`
+#### `grant(database, game, player, member, start)`
 Oyuncunun verisini bir member'a ödünç verir (member ağ katmanı üzerinden ister). JSON `{token, entries, space}` ya da nullopt döndürür. Adımlar:
 1. Oyuncu id'si 36 karakter değilse ya da oyuncu o oyunda değilse reddet.
 2. Kilit altında: home onu 1 s'den kısa süre önce geri aldıysa (`kept`) nullopt döndürür (member şimdilik ağı kullanmalıdır). Başka bir member'ın lease'i var mı bakar, süresi dolmuş olan da sayılır.
 3. Başka bir member tutuyorsa önce, her transaction'ın dışında, `before_access(..., true)` çağırır (diğer member başka bir thread'de yazar).
 4. Bir `Transaction` aç ve yalnızca oyuncu satırını kilitle, oyuncu verisi yazmaz (`FOR UPDATE`): bu, transaction ortasındaki home kodunu bekler.
-5. Aynı member'ın hâlâ geçerli bir lease'i varsa: onu uzatır (bellek + `UPDATE data_leases`), token'ı, bütün girdileri (`WritingChanges` koruması altında okunur) ve `seq`'i, yani bu lease ile yazılan en yeni değişiklik numarasını döndürür. Yeniden başlamış bir member oradan saymaya devam eder; birden başlasa değişiklikleri eski görünürdü. Bu durumda `space` alanı yoktur. Süresi dolmuş bir lease yeniden verilmez, member yeni bir tane alır.
+5. Aynı member'ın aynı `start`'a verilmiş, hâlâ geçerli bir lease'i varsa: onu uzatır (bellek + `UPDATE data_leases`), token'ı, bütün girdileri (`WritingChanges` koruması altında okunur) ve `seq`'i, yani bu lease ile yazılan en yeni değişiklik numarasını döndürür (değişiklikler oyuncu satırını bekler, bu yüzden ikisi birbirine uyar). Bu durumda `space` alanı yoktur. Yeniden başlamış bir member yeni bir lease alır: önceki çalışmasının değişiklikleri hâlâ yolda olabilir ve onların yüksek numaraları şimdiki ilk değişiklikleri eski gösterirdi. Süresi dolmuş bir lease de yeniden verilmez.
 6. Biz beklerken başka bir member aldıysa nullopt döndür.
 7. `auth::random_token(16)` ile yeni bir token yap. `space` hesapla: sahibin hesap sınırı eksi toplam kullanılan (`usage::account_limit`, `account_totals(...).total()`), en az 0; bu bir tahmindir, çünkü diğer sunucular aynı anda yazar. Tüm girdileri oku.
-8. Kilit altında: `data_leases`'e `INSERT ... ON CONFLICT (game_id, player_id) DO UPDATE`, oyuncunun eski lease'ini numaralarıyla `sealed`'e taşı, yenisini sakla, commit et, `granted` say.
+8. `data_leases`'e `INSERT ... ON CONFLICT (game_id, player_id) DO UPDATE`. Sonra kilit altında oyuncunun eski lease'ini numaraları ve anahtarların işaretleriyle (`marks_of`, satır kilidi altında okunur) `sealed`'e taşı (böylece geç gelen bir değişikliği, o zamandan beri kimsenin yazmadığı bir anahtarda hâlâ sayılır) ve yenisini sakla. Sonra kilit olmadan commit et: oyuncu satırı o ana kadar kilitlidir, veriyi isteyen bir sonraki kişi lease'i bulur. Başarısız bir commit lease'i bellekten yeniden çıkarır. `granted` say.
 `rooms/network.cpp` çağırır. Yeni lease'in `written` haritası boştur.
 
 #### `renew(database, member, keep, release)`
-Member bunu düzenli çağırır. `release`, bıraktığı token'ların listesidir: o member'ın lease'iyse `seal` eder. `keep`, hâlâ kullandığı token'ların listesidir: hâlâ o member'ınsa 30 s uzatır (bellek ve veritabanı) ve dönen diziye ekler. Bir sunucu ya da ağ uzaktayken süresi dolan bir lease de, bu arada veriye başka kimse ihtiyaç duymadıysa devam eder. Hâlâ geçerli token'ları döndürür; member diğerlerini gitmiş sayar. Dizi olmayan girdiler boş sayılır; metin olmayan token'lar atlanır. Bütün çağrı mutex'i tutar. `rooms/network.cpp` çağırır.
+Member bunu düzenli çağırır. `release`, bıraktığı token'ların listesidir: kendi lease'lerine ait olanlar biter (`end_leases`). `keep`, hâlâ kullandığı token'ların listesidir: kendi lease'lerine ait olanlar 30 s daha yaşar ve cevapta geri gelir. Bir sunucu ya da ağ uzaktayken süresi dolan bir lease de, bu arada veriye başka kimse ihtiyaç duymadıysa devam eder. Member diğerlerini gitmiş sayar. Her token, kaç kez yazılırsa yazılsın bir kez sayılır, metin olmayan atlanır ve aramalar mutex'i biner biner alır. Satırlar yeni zamanlarını mutex olmadan tek komutta alır; birinin tuttuğu satır dışarıda kalır (`SKIP LOCKED`), onun lease'i bitmek üzeredir ve tablodaki zaman yalnızca yeniden başlatmadan sonra okunur. `rooms/network.cpp` çağırır.
 
 #### `struct Change`, `enum class Outcome`, `version_of`, `written_of` (özel)
-`Change`, veritabanına giden tek bir değişikliktir: `token`, `key`, `number`, `value` (boşsa anahtarı siler), `game` ve `player`. `Outcome` bir denemenin nasıl gittiğini söyler: `Written`, `Known` (daha önce yazılmış), `Waits` (oyuncuyu ya da oyunun sayılarını başkası tutuyor), `Closed` (home veriyi geri aldı), `Missing` (oyuncu yok), `Full`, `TooManyKeys`. `mark_of` bir anahtarın şu anki işaretini okur, anahtar yoksa boştur. `written_of`, lease'i şu an nerede olursa olsun bir anahtar için yazılan son numarayı bulur; çağıran mutex'i tutar.
+`Change`, veritabanına giden tek bir değişikliktir: `token`, `key`, `number`, `value` (boşsa anahtarı siler), `game` ve `player`. `Outcome` bir denemenin nasıl gittiğini söyler: `Written`, `Known` (daha önce yazılmış), `Waits` (oyuncuyu ya da oyunun sayılarını başkası tutuyor), `Closed` (home veriyi geri aldı), `Missing` (oyuncu yok), `Full`, `TooManyKeys`. `mark_of` bir anahtarın şu anki işaretini okur, anahtar yoksa boştur. `written_of`, şu an nerede olursa olsun bir lease'in numaralarını (`Written`) bulur; çağıran mutex'i tutar. `fits`, bir değişikliğin anahtarının iyi ve değerinin oyunun saklayabileceği bir şey olup olmadığını söyler: odalar bunu kendileri denetler, başka bir şey gönderen bir sunucu onunla bir yere varamaz.
 
 `read_change` bir member'ın JSON'ını `Change`'e çevirir, nesne değilse boştur. `apply`, satırları tutan kim olursa olsun değeri `WritingChanges` koruması altında yazar ya da anahtarı siler.
 
@@ -208,7 +217,7 @@ Tek bir değişikliği kendi transaction'ında dener. Oyuncunun satırına ve oy
 İki satırla birlikte lease'e yeniden bakar. Zaten yazılmış bir numara `Known` olur. Geri alınmış bir lease `Closed` verir; ama home bu anahtara dokunmadıysa (işareti hâlâ lease bittiğindekiyse) ve oyuncunun yeni bir lease'i yoksa değişiklik hâlâ en yeni değerdir ve yazılır, işareti de sonraki geç değişiklik için eskisinin yerini alır. Bir istisna numarayı geri alır, böylece sonraki deneme ya da sonraki yolculuk değişikliği yeniden getirir.
 
 #### `write_changes(database, member, game, changes, gone)`
-Bir member'ın lease'leriyle yaptığı değişiklikleri uygular. Her değişiklik `{token, key, seq, op, value}` nesnesidir; başka türden alanlar yok sayılır. Her biri için: mutex altında lease, açık olanlar ve yakında geri alınanlar arasında token ile bulunur. Geri alınmış olanın token'ı `gone` içine girer. Kimsenin bilmediği bir token değişikliği failed listesine "the lease is gone" diye ekler. Başka bir member'ın ya da bu yolculuktan (`game_id`) başka bir oyunun lease'i hiçbir şey açmaz. Yoksa değişiklik geçene kadar `WritingChanges` koruması altında `write_change` denenir, ikinci denemeden sonra sırada ve aralarda 5 ms (`kChangeRetry`) ile; bir deadlock ve fazla uzun süren bir satır (`too_slow()`) yalnızca bir deneme daha demektir. Bir yolculuğun bütün değişiklikleri birlikte 5 s (`kChangesWait`) bekler, sonra `http::Busy` fırlatılır: member 503 alır ve yolculuğun tamamını yeniden getirir, yazılmış olan o zaman tanınır. Uzaktaki bir veritabanı da aynı nedenle yukarı fırlatılır. `Closed` dönen bir değişiklik "the game took the data of the player back before this change came" diye eklenir. Reddedilen bir yazım (yer dolu, çok fazla anahtar, oyuncu yok) `failed`'a eklenir; diğer istisnalar `what()` metnini ekler. Loglar için failed dizisini döndürür; member `gone`'u alır ve o oyuncuların kopyalarını bırakır. `rooms/network.cpp` çağırır.
+Bir member'ın lease'leriyle yaptığı değişiklikleri uygular. Her değişiklik `{token, key, seq, op, value}` nesnesidir; başka türden alanlar yok sayılır ve uygun olmayan (`fits`) anahtarının başıyla failed listesine girer. Her biri için: mutex altında lease, açık olanlar ve yakında geri alınanlar arasında token ile bulunur. Geri alınmış olanın token'ı `gone` içine girer. Kimsenin bilmediği bir token değişikliği failed listesine "the lease is gone" diye ekler. Başka bir member'ın ya da bu yolculuktan (`game_id`) başka bir oyunun lease'i hiçbir şey açmaz. Yoksa değişiklik geçene kadar `WritingChanges` koruması altında `write_change` denenir, ikinci denemeden sonra sırada ve aralarda 5 ms (`kChangeRetry`) ile; bir deadlock ve fazla uzun süren bir satır (`too_slow()`) yalnızca bir deneme daha demektir. Bir yolculuğun bütün değişiklikleri birlikte 5 s (`kChangesWait`) bekler, sonra `http::Busy` fırlatılır: member 503 alır ve yolculuğun tamamını yeniden getirir, yazılmış olan o zaman tanınır. Uzaktaki bir veritabanı da aynı nedenle yukarı fırlatılır. `Closed` dönen bir değişiklik "the game took the data of the player back before this change came" diye eklenir. Reddedilen bir yazım (yer dolu, çok fazla anahtar, oyuncu yok) `failed`'a eklenir; diğer istisnalar `what()` metnini ekler. Loglar için failed dizisini döndürür; member `gone`'u alır ve o oyuncuların kopyalarını bırakır. `rooms/network.cpp` çağırır.
 
 #### `set_caller(member)`
 Bu thread için, işlenmekte olan isteği hangi member'ın gönderdiğini saklar (hiçbiri için boş metin). `network.cpp` işlemeden önce ayarlar ve sonra temizler. `before_access`/`forward`, lease tutanın kendisinden gelen bir çağrının o member'ı geri çağırmaması gerektiğini böyle bilir.
@@ -217,7 +226,7 @@ Bu thread için, işlenmekte olan isteği hangi member'ın gönderdiğini saklar
 Başlangıçta, ilk port açılmadan önce: süresi bir saatten uzun süre önce dolmuş `data_leases` satırlarını siler, diğerlerini okur ve `active` ile `by_token`'ı kalan saniyelerle yeniden kurar. Bu sunucu uzaktayken süresi dolan da yüklenir: member'ı odalarına devam etti ve değişikliklerini şimdi getirir. `main.cpp` çağırır. `written` boş başlar; member numaralarını saymaya devam ettiği için gönderdiği hiçbir şey eski görünmez.
 
 #### `forget_stale(database)`
-Süresi dolduktan sonra bir saat (`kStaleLife`) boyunca kimsenin yenilemediği lease'leri seal eder. `rooms/remote_data.cpp` dakikada bir çağırır.
+Süresi dolduktan sonra bir saat (`kStaleLife`) boyunca kimsenin yenilemediği lease'leri bitirir (`end_leases`). `rooms/remote_data.cpp` dakikada bir çağırır.
 
 #### `report()`
 Son rapordan beri lease'ler hakkında tek bir log satırı döndürür ve sayaçları sıfırlar (`exchange(0)`). Herhangi bir lease cevapsız geri alındıysa ayrıca `site::alerts::tell` ile bir uyarı (alert) gönderir, yazılamayacak kadar geç gelen değişiklikler (`changes_lost`) olduğunda bir tane daha. Hiçbir şey olmadıysa ve hiçbir lease aktif değilse boş metin döndürür. `rooms/remote_data.cpp` içinden periyodik bir döngüde çağrılır.
@@ -239,7 +248,7 @@ Entry'den JSON'a: `key`, `value` (ayrıştırılmış), `version`, `updatedAt`, 
 İsteğe bağlı `version` alanını okur. Yok ya da null: sorun yok, sürüm boş kalır (denetim yok). Negatif olmayan bir tam sayı olmalı, aksi halde false döner. Not: sürüm 0 geçerlidir ve "anahtar var olmamalı" demektir.
 
 #### `write_answer(result, entry, access)` (özel)
-Bir `Write` için HTTP cevabını yapar: VersionConflict 409 `version_conflict`, TooManyKeys 403 `too_many_keys`, NotANumber 409 `not_a_number`, StorageFull 403 `storage_full`, Done ise `{"entry": {...}}` gövdesini verir.
+Bir `Write` için HTTP cevabını yapar: VersionConflict 409 `version_conflict`, TooManyKeys 403 `too_many_keys`, NotANumber 409 `not_a_number`, StorageFull 403 `storage_full`, NoPlayer 404 `player_not_found`, Done ise `{"entry": {...}}` gövdesini verir.
 
 #### `run_call(access, player, method, params)` (özel)
 Oyuncu oturum açtıktan sonra bir istemci çağrısının çekirdeği. Kuralları `access.settings` içinden yükler. Bir `playerId` parametresi başka bir oyuncuyu adlandırabilir (UUID olmalı, aksi halde 400 `invalid_player`); caller ise `own` true olur.
@@ -298,7 +307,7 @@ Rotaları kaydeder, `main.cpp` içinden çağrılır. İstemci rotaları (POST, 
 ## Dikkat edilecek tuzaklar
 
 - `line_up` bir `Transaction` içinde çalışmalıdır, kilitleri onunla biter. Sıra her zaman önce oyunun sayıları (`game_storage`), sonra oyuncudur; oyuncu verisi yazan yeni bir kod onu her şeyden önce çağırır. `grant` yalnızca oyuncuyu kilitler ve bu sırada başka satır beklemez. `write_change` sayılar için hiçbir şey tutmadan sıraya girer ve oyuncuyu yalnızca satırı boşken alır.
-- `before_access` lease mutex'i tutulurken asla çağrılmamalıdır: bir ağ çağrısı yapar ve member başka bir thread'de yazar. Kod önce kilidi bırakır. `seal` tersidir: mutex tutulurken çağrılmalıdır (ve altında bir DB sorgusu çalıştırır). `line_up`, `seal`'den önce gelir, asla sonra değil.
+- `before_access` lease mutex'i tutulurken asla çağrılmamalıdır: bir ağ çağrısı yapar ve member başka bir thread'de yazar. Kod önce kilidi bırakır. `seal` tersidir: mutex tutulurken çağrılmalıdır. Mutex altında veritabanına asla sormayın, yavaş tek bir satır her oyunun oyuncu verisini bekletirdi. `line_up`, `seal`'den önce gelir, asla sonra değil.
 - `WritingChanges`, bir lease için yapılan her yazımı sarmalıdır; yoksa kod, member'ın değişikliklerini yazarken ortasında member'dan veriyi geri vermesini ister.
 - `set_entry`/`increment_entry`, iletme argümanları için `json::parse(value)`/`json::parse(amount)` yapar; hatalı JSON metni istisna fırlatır. Rota kodu her zaman dump edilmiş JSON geçirir.
 - Bir `StorageFull` ya da başka bir hata `commit` olmadan döner, yani yazım geri alınır. Böyle kalmalı.
@@ -313,7 +322,7 @@ Rotaları kaydeder, `main.cpp` içinden çağrılır. İstemci rotaları (POST, 
 
 ## Nasıl değiştirilir
 
-1. **Yeni bir istemci işlemi ekleme (örneğin `data.append`)**: SQL fonksiyonunu `data.cpp` içine ekleyin ve `data.hpp` içinde bildirin (`increment_entry`'yi kopyalayın: forward, `before_access(true)`, Transaction, `has_room`, `fits_plan`, commit, `watch::data_changed`). `routes.cpp` içindeki `run_call`'a metod dalını ve `add_routes`'a bir satır ekleyin. Bir member veriyi tutabiliyorsa, aynı adı `/api/network/data/apply` rotasının member tarafına ekleyin (rota `rooms/network.cpp` içindedir ve `rooms::remote_data::apply` çağırır) ve `forwarded_write` / dönüşte ele alın.
+1. **Yeni bir istemci işlemi ekleme (örneğin `data.append`)**: SQL fonksiyonunu `data.cpp` içine ekleyin ve `data.hpp` içinde bildirin (`increment_entry`'yi kopyalayın: forward, `before_access(true)`, Transaction, `take_place`, `fits_plan`, commit, `watch::data_changed`). `routes.cpp` içindeki `run_call`'a metod dalını ve `add_routes`'a bir satır ekleyin. Bir member veriyi tutabiliyorsa, aynı adı `/api/network/data/apply` rotasının member tarafına ekleyin (rota `rooms/network.cpp` içindedir ve `rooms::remote_data::apply` çağırır) ve `forwarded_write` / dönüşte ele alın.
 2. **Yeni bir erişim düzeyi ekleme**: `data.hpp` içindeki `Access`'e bir değer ekleyin, `access_from`, `known_access`, `access_name` içinde ele alın, sonra `run_call` içinde okuma/yazma davranışına karar verin. Panel ve site arayüzü (Data rules) yeni sözcüğü öğrenmelidir.
 3. **Bir sınırı değiştirme**: `data.hpp` içinde `kMaxValueSize` veya `kMaxKeysPerPlayer`'ı, `data.cpp` içinde `kMaxKeySize`/`kMaxValueDepth`'i ya da `routes.cpp` içinde `kMaxRules`'u düzenleyin. `kMaxValueSize` istek boyutunun (16 KB) altında kalmalıdır ve diğer modüller de onu kullanır.
 4. **Lease sürelerini değiştirme**: `leases.cpp` başındaki sabitleri düzenleyin. Member'ın `kLeaseLife`'tan daha sık yenilediğinden emin olun (member tarafı `rooms/remote_data.cpp` içindedir).

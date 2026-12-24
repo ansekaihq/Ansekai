@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a game backend: one C++ server program that gives games accounts, data, rooms, plugins, files and more. This part covers the three top-level files of the backend folder (`Ansekai/backend`): the build recipe `CMakeLists.txt`, a small patch script for the Luau library `cmake/luau-saturate.cmake`, and the program start `src/main.cpp`.
+Ansekai is a game backend: one C++ server program that gives games accounts, data, rooms, plugins, files and more. This part covers the three top-level files of the backend folder (`Ansekai/backend`): the build recipe `CMakeLists.txt`, the two patch scripts for the Luau library `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake`, the one for Box2D `cmake/box2d-pairs.cmake`, and the program start `src/main.cpp`.
 
 Some words first. **Tsunagi** is the io_uring network engine that Ansekai sits on (a sibling folder, `Tsunagi`). **Kura** is the object store (a sibling folder, `Kura`) that holds the files of the Storage module. **main** is the one server of a network that is the boss (it signs releases and owns the main database); a **node** is any other server of the network. A **home** is the server where a game lives; other servers reach that game through its home. A **room** is a live match of players. A **plugin** is a Luau script (Luau = a small safe scripting language, like Lua) that a developer uploads; a **loop** is code that runs again and again on the server. A **module** is one feature folder under `src/` (auth, rooms, storage...). A **Self packet** and the **link** server belong to the game-client transport: the "link" is the TCP/UDP server that game clients connect to.
 
@@ -18,7 +18,7 @@ Build time:
 CMakeLists.txt
   |- add Tsunagi (../../Tsunagi) and Kura (../../Kura)
   |- find system libs (OpenSSL, libpq, curl, ngtcp2/nghttp3, cassandra)
-  |- download nlohmann_json, Luau (patched by luau-saturate.cmake), Jolt, Box2D
+  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt, Box2D (patched by box2d-pairs.cmake)
   |- ansekai_core  = every src/*.cpp except main.cpp  (static library)
   |- ansekai       = main.cpp + ansekai_core          (the server program)
   |- tests/        = unit tests + e2e   (and tests/fuzz when ANSEKAI_FUZZ=ON)
@@ -96,7 +96,7 @@ All are REQUIRED, so configure fails if one is missing.
 Downloads JSON library 3.12.0 from GitHub as a tarball (`json.tar.xz`), checked with a SHA256 hash. Every download here sets `DOWNLOAD_EXTRACT_TIMESTAMP TRUE` (extracted files get the time of extraction, so a changed download triggers a rebuild). Used all over the code for JSON.
 
 #### Luau (FetchContent)
-Plugins run in Luau. Sets `LUAU_BUILD_CLI` and `LUAU_BUILD_TESTS` OFF so only the interpreter libraries are built. Version 0.746, hash-checked, `EXCLUDE_FROM_ALL` (only what is linked gets built). `PATCH_COMMAND` runs `cmake/luau-saturate.cmake` on the downloaded source (see next file). Targets used: `Luau.VM`, `Luau.Compiler`. Comment: only the interpreter is built, nothing makes machine code (no JIT).
+Plugins run in Luau. Sets `LUAU_BUILD_CLI` and `LUAU_BUILD_TESTS` OFF so only the interpreter libraries are built. Version 0.746, hash-checked, `EXCLUDE_FROM_ALL` (only what is linked gets built). `PATCH_COMMAND` runs `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` on the downloaded source (see the next two files). Targets used: `Luau.VM`, `Luau.Compiler`. Comment: only the interpreter is built, nothing makes machine code (no JIT).
 
 #### Jolt physics (FetchContent)
 3D physics for loops and plugins; single threaded inside the step of the code that asks for it. The settings:
@@ -107,7 +107,7 @@ Plugins run in Luau. Sets `LUAU_BUILD_CLI` and `LUAU_BUILD_TESTS` OFF so only th
 - After it is made available: if `TSUNAGI_SANITIZE`, the `Jolt` target gets `-fno-sanitize=vptr`. The comment explains that Jolt calls a `SimShapeFilterWrapper` on a plain `ShapeFilter` on purpose; the vptr check would flag that, and a suppression file cannot hide it (it needs a pipe to look at memory and dies without one), so the check stays out of Jolt and in our code.
 
 #### Box2D (FetchContent)
-2D physics, v3.1.1, hash-checked, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (SSE2 only, to keep old machines working), `BOX2D_SANITIZE` OFF. Then `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D keeps every world of the whole process in one array and the default 128 would be too few when each loop has a world on a busy server.
+2D physics, v3.1.1, hash-checked, `EXCLUDE_FROM_ALL`. `PATCH_COMMAND` runs `cmake/box2d-pairs.cmake`. `BOX2D_AVX2` OFF (SSE2 only, to keep old machines working), `BOX2D_SANITIZE` OFF. Then `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D keeps every world of the whole process in one array and the default 128 would be too few when each loop has a world on a busy server.
 
 #### Target `ansekai_core` (static library)
 Holds all sources except main.cpp.
@@ -138,15 +138,31 @@ Steps:
 
 Called by: only `CMakeLists.txt`, once per fresh download of Luau.
 
+### `backend/cmake/luau-time.cmake` — the library keeps the time too
+
+Code of a game stops when its time is over: Luau asks for that (the `interrupt` of its callbacks) in every loop and call of the code. Some functions of its library run long loops of their own. This script makes them ask too. It runs after `luau-saturate.cmake`, in the source directory of Luau, and a second run changes nothing.
+
+- `patch(file old new)`: puts `new` in the place of `old` in a file of Luau. It does nothing when `new` is there already and stops with a FATAL_ERROR when `old` isn't found, like after an upgrade of Luau.
+- `VM/src/lstrlib.cpp` gets `ask_time(L, work, more)`: it adds up what a loop did and calls the interrupt after every 64 KB. `max_expand` (a pattern like `x*`), `lmemfind` (`string.find` of a plain text) and `str_split` (`string.split`) call it.
+- `VM/src/ltablib.cpp`: `sort_less` (`table.sort`) calls the interrupt every 64 comparisons, and for each comparison of texts longer than 4 KB.
+
+The functions give the same results as before.
+
+### `backend/cmake/box2d-pairs.cmake` — a world that has its pairs
+
+A 2D world of the code has a limit of pairs (`allow_pair` in `src/plugins/physics2d.cpp`). Box2D asks its filter about a pair last, after it looked at every two bodies that are near each other. This script puts a question before that look into `src/broad_phase.c`: it calls the filter without shapes, and a filter that says no then ends the search. The pairs are the same as without it. It runs in the source directory of Box2D, a second run changes nothing, and it stops with a FATAL_ERROR when it doesn't find its place, like after an upgrade of Box2D.
+
 ### `backend/src/main.cpp` — the program start and stop
 
-Includes headers of nearly every module, then defines three constants, one weak symbol, three helpers and `main`. Nothing else in the project calls into this file; it is the entry point.
+Includes headers of nearly every module, then defines its constants, one weak symbol, three helpers and `main`. Nothing else in the project calls into this file; it is the entry point.
 
 #### `using ansekai::http::Request` / `Response`
 Short names used by the `/api/hello` lambda and the forward and socket lambdas.
 
 #### `kTickPeriod` (`constexpr std::chrono::seconds`, 5)
 How often the ticker thread runs its jobs.
+
+
 
 #### `kLastWriteTries` (`constexpr int`, 4)
 How many times the stop sequence tries to write waiting numbers to the database. They are one second apart (a sleep of 1100 ms in the loop).
@@ -188,7 +204,7 @@ Step by step:
 
 6. **Database.** `db::configure(url, timeout)`, then `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL may restart at the same time, for example after its own update, so the start waits instead of failing), then `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` applies the SQL files of `backend/migrations` that didn't run yet. On a server from a release they ran before the switch and there is nothing left to do.
 
-7. **Loading state.** `site::load` (site settings), `network::start(conn, config)` (join/identify the network), `network::homes::load` (which game lives on which server), then `configure` calls for `billing`, `site::alerts`, `site::operations`, `metrics`, and `site::alerts::started()`.
+7. **Loading state.** `site::load` (site settings), `network::start(conn, config)` (join/identify the network), `network::homes::load` (which game lives on which server), then `configure` calls for `billing`, `site::alerts`, `site::operations`, `metrics`, and `site::alerts::started()`. Then `core::crashes::watch` reads whose code ran when the server died before, from the file `<storage path>.crashes`, prints a line for each game and tells the admins, each death once; code the server died with twice in a day doesn't run again.
 
 8. **ScyllaDB.** `scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")`: usage and logs of the whole network. The comment says a server keeps starting while the cluster is away.
 
@@ -231,7 +247,7 @@ Step by step:
 
 18. **More threads.** `billing::run` (plans paid through Paddle; the main charges use of a month that ended), `operations::run`, then `mail::configure(config)` and `mail::run` (mails go out in the background on four threads it starts, none while the mail server is not set), `alerts::run`, `metrics::run` (a graph point every minute), `site::run_status` (interval `config.status_minute_seconds`: the main counts minutes of every region for the status of the landing), `notify::run_telegram` (Telegram bot for alerts), `rooms::network::run` (matching, beats, and rooms on other servers), `rooms::remote_data::run` (rooms of games on other servers send writes and keep copies fresh), `rooms::watch::run` (homes tell room servers what changed), `storage::run` (bytes of deleted files, compaction and the comparison of the files with the database, with `config.keep_deleted_seconds` and `config.file_check_seconds`), `cache::run` (keys of the cache that ran out and their objects). The last two have threads of their own because a compaction may take long.
 
-19. **Ticker thread.** Every `kTickPeriod` (5 s) it waits on a `condition_variable_any` with the stop token (so a stop request wakes it at once), then runs, each in `tick_step`: `plugins::run_due_jobs` (name "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Why: numbers of the last seconds would be lost in a crash, and the database does not pay for every message. Also, every `config.guest_sweep_seconds` it runs `players::delete_idle_guests` and `logs::sweep` (log lines older than 30 days, per the comment). `guests_swept` starts at "now minus the period", so the first sweep is on the first tick.
+19. **Ticker thread.** Every `kTickPeriod` (5 s) it waits on a `condition_variable_any` with the stop token (so a stop request wakes it at once), then runs, each in `tick_step`: `plugins::run_due_jobs` (name "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), an alert while the cache is too small for the plans of its accounts (`cache::keeps_promises`, "cache"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Why: numbers of the last seconds would be lost in a crash, and the database does not pay for every message. Also, every `config.guest_sweep_seconds` it runs `players::delete_idle_guests` and `logs::sweep` (log lines older than 30 days, per the comment). `guests_swept` starts at "now minus the period", so the first sweep is on the first tick.
 
 20. **Signal thread.** `sigwait` blocks until SIGTERM or SIGINT, prints `stopping on SIGTERM/SIGINT`, then:
     - `rooms::stop_all(kRoomsStopFor)`: rooms end as they would on their own, their code saves what it holds in `stop`, homes hear they ended.
@@ -291,5 +307,5 @@ Step by step:
 - **Add a new module with HTTP routes:** create `src/<module>/*.cpp` and `include/ansekai/<module>/*.hpp` (the glob finds the .cpp after a re-configure), give it an `add_routes(http::Router &)` function, include the header at the top of `main.cpp` and call it in the route block with the others. If it needs settings, add a `configure(config)` call before it is used.
 - **Add a new background job:** add `background(std::jthread([](std::stop_token stop) { ansekai::mymodule::run(stop); }));` in `main` next to the others, and make `run` return when the stop token fires. If it only needs to run every few seconds and is cheap, add a `tick_step("name", [] { ... });` in the ticker instead. If it holds data in memory that must reach the database at stop, also add its flush to `write_waiting()` and the ticker.
 - **Add a new library dependency:** add `pkg_check_modules(X REQUIRED IMPORTED_TARGET ...)` (or a pinned `FetchContent_Declare` with `URL_HASH`) in `CMakeLists.txt` and add the target to `target_link_libraries(ansekai_core PUBLIC ...)`.
-- **Upgrade Luau:** change the URL and `URL_HASH` in `FetchContent_Declare(luau ...)`, configure, and if `luau-saturate.cmake` fails with its FATAL_ERROR, read `VM/src/lnumutils.h` of the new version and update the two `string(REPLACE ...)` patterns.
+- **Upgrade Luau:** change the URL and `URL_HASH` in `FetchContent_Declare(luau ...)`, configure, and if `luau-saturate.cmake` fails with its FATAL_ERROR, read `VM/src/lnumutils.h` of the new version and update the two `string(REPLACE ...)` patterns. `luau-time.cmake` stops too when it doesn't find a place it changes and prints the lines it searched for. Look at the libraries of the new version for other functions with long loops that never ask for the time; `code_test.cpp` tries the ones that are patched.
 - **Add a unit test:** add `ansekai_add_test(name name.cpp)` in `backend/tests/CMakeLists.txt`.

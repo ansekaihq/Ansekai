@@ -67,18 +67,19 @@ Logs: `Host::log` -> `logs_` (max 2000) -> periodic `flush_logs` -> `logs::write
 ## Threads and locks
 
 - Timer thread (`std::jthread`, runs `schedule`), pool threads (4, `kThreads`, queue 1024; one game has 2 of them and 128 waiting steps), and API threads (panel handlers).
-- `mutex_` guards `queue_` and `running_`. `budget_mutex_` guards `budgets_`. `log_mutex_` guards `logs_`. `held_` has a mutex of its own. No code holds two of them at once; `live()` releases `mutex_` before taking `budget_mutex_`.
+- `mutex_` guards `queue_` and `running_`. `budget_mutex_` guards `budgets_`. `log_mutex_` guards `logs_`. `held_` has a mutex of its own. `turn_of` gives each loop one of 64 mutexes for the changes of its owner and of itself, it is taken before `mutex_`. No other code holds two of them at once; `live()` releases `mutex_` before taking `budget_mutex_`.
 - `Instance::busy` is the real lock for `machine`, `strikes`, `started`, `log_lines`: only the pool job that won `busy.exchange(true)` touches them. Other fields are atomics.
 - Panel handlers use `thread_connection()`, one DB connection per thread. Blocking routes run where blocking is allowed.
 
 ## How it fails and recovers
 
 - A script `fail` is not a crash. Timeout, error or a refused commit is a crash: one strike, reset on the next good step. A step that waited too long for the database (`plugins::step_limits`) or found it away is lost and logged without a strike (`TickResult::waited_for_data`), a step that never reaches data doesn't notice. A loop that couldn't start for that reason tries again at its next tick.
-- `OutOfMemory` or 5 strikes (`kMaxStrikes`): `give_up` writes `running = false` and `last_error`, so a restart does not bring it back.
+- `OutOfMemory` or 5 strikes (`kMaxStrikes`): `give_up` writes `running = false` and `last_error`, so a restart does not bring it back. It writes nothing when another version runs by then.
+- The server dies while the code of a loop runs: the start brings the loop back. The second time the machine refuses the code (`core::crashes`), `give_up` stops the loop and its error says why.
 - An exception in `work`: `give_up`. A build error of the machine: `give_up`.
 - Pool full: tick skipped. Over budget, or no time left on the threads: tick skipped. Server behind: missed ticks are dropped, not caught up.
 - Restart: `resume` relaunches loops with `running` and a `live_version`, except stopped games/accounts.
-- Plan lowered: `apply_plan` stops extra loops (oldest kept) and lowers rates.
+- Plan lowered: `apply_plan` stops extra loops (oldest kept), lowers rates and drops the keys of the cache on disk that are above the new plan.
 - Log write fails: lines go back to `logs_` (bounded, extra lines dropped).
 - A failed DB write in `give_up` is only printed to `std::cerr`.
 

@@ -3,6 +3,7 @@
 
 #include <libpq-fe.h>
 #include <poll.h>
+#include <sys/socket.h>
 
 #include <algorithm>
 #include <atomic>
@@ -30,8 +31,11 @@ using Value = ansekai::db::Value;
 constexpr const char *kUniqueViolation = "23505";
 constexpr const char *kStatementTimeout = "57014"; // query_canceled
 constexpr const char *kLockTimeout = "55P03";      // lock_not_available
+constexpr const char *kDeadlock = "40P01";         // deadlock_detected
 constexpr const char *kFailedTransaction = "25P02"; // in_failed_sql_transaction
 constexpr const char *kUnavailable = "08006"; // connection_failure, also when PostgreSQL stopped answering
+constexpr std::chrono::milliseconds kLeastMargin(200); // PostgreSQL ends a statement this long before the server gives up on the connection, a tenth
+constexpr std::chrono::milliseconds kMostMargin(3000);  // of the time in between
 constexpr std::chrono::seconds kAwayFor(1); // After a failure every thread is told at once for this long, then one tries again
 
 namespace
@@ -100,6 +104,11 @@ bool DatabaseError::too_slow() const
     return state_ == kStatementTimeout || state_ == kLockTimeout;
 }
 
+bool DatabaseError::deadlock() const
+{
+    return state_ == kDeadlock;
+}
+
 Database::Database(const std::string &url) : url_(url)
 {
     connect();
@@ -122,6 +131,19 @@ void Database::connect()
         went_away();
 
         throw DatabaseError(message, kUnavailable);
+    }
+
+    // A statement that is only slow ends there and not here: what doesn't answer here counts as away, for every thread
+    try
+    {
+        execute(std::format("SET statement_timeout = {}", (g_timeout - std::clamp(g_timeout / 10, kLeastMargin, kMostMargin)).count()));
+    }
+    catch (const DatabaseError &)
+    {
+        PQfinish(std::exchange(connection_, nullptr));
+        broken_ = true;
+
+        throw;
     }
 }
 
@@ -186,10 +208,18 @@ std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)
 
     auto lost = [this](const char *why)
     {
+        std::string message = PQstatus(connection_) == CONNECTION_OK ? why : PQerrorMessage(connection_);
+
         broken_ = true;
         went_away();
 
-        return DatabaseError(PQstatus(connection_) == CONNECTION_OK ? why : PQerrorMessage(connection_), kUnavailable);
+        // This thread may not use the database again for a long time, PostgreSQL would keep the transaction open until then and the rows it holds with it
+        if (int socket = PQsocket(connection_); socket >= 0)
+        {
+            ::shutdown(socket, SHUT_RDWR);
+        }
+
+        return DatabaseError(message, kUnavailable);
     };
 
     auto wait = [&](short events)
@@ -430,8 +460,12 @@ Transaction::Transaction(Database &database, Limits limits) : database_(database
 {
     if (depth_ == 0 && limits.statement.count() + limits.lock.count() > 0)
     {
-        // Set for this transaction alone, they go with it
-        database_.execute(std::format("BEGIN; SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}", limits.statement.count(), limits.lock.count()));
+        // Set for this transaction alone, they go with it. One that isn't given stays what the connection has, zero would be no limit at all
+        std::string begin = "BEGIN";
+
+        begin += limits.statement.count() > 0 ? std::format("; SET LOCAL statement_timeout = {}", limits.statement.count()) : "";
+        begin += limits.lock.count() > 0 ? std::format("; SET LOCAL lock_timeout = {}", limits.lock.count()) : "";
+        database_.execute(begin);
     }
     else
     {

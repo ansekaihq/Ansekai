@@ -44,7 +44,7 @@ check broken_ / "away" flag  ->  PQsendQueryParams (non-blocking send)
   -> turn the LAST result into Rows of optional<string>
 ```
 
-The connection is in non-blocking mode and every wait is a `poll()` with a deadline. That is how the timeout works. If the deadline passes, the connection is marked `broken_` and the whole process enters a short "away" state (see below).
+The connection is in non-blocking mode and every wait is a `poll()` with a deadline. That is how the timeout works. PostgreSQL has the same limit a little earlier (`statement_timeout`, set when the connection is made), so a statement that is only slow ends there and the connection goes on. If the deadline passes all the same, PostgreSQL doesn't answer at all: the connection is marked `broken_` and the whole process enters a short "away" state (see below).
 
 ## Files
 
@@ -59,7 +59,8 @@ A failed query. `what()` is the PostgreSQL message. It also keeps the SQLSTATE. 
 - `state()`: returns the SQLSTATE string. It can be empty (when libpq gave no SQLSTATE field).
 - `unique_violation()`: true if the state is exactly `23505` (constant `kUniqueViolation`). Use it to turn "this name already exists" into a normal answer instead of a 500.
 - `unavailable()`: true if the state starts with `08` (PostgreSQL class "connection exception"). So "database down or not answering" is separated from "your statement is wrong". The router uses it to answer differently when the database is away.
-- `too_slow()`: true if the state is `57014` (`query_canceled`) or `55P03` (`lock_not_available`): the statement passed the `Limits` of its transaction. The connection stays good, the transaction can only be rolled back.
+- `too_slow()`: true if the state is `57014` (`query_canceled`) or `55P03` (`lock_not_available`): the statement passed the `Limits` of its transaction, or the time any statement has. The connection stays good, the transaction can only be rolled back.
+- `deadlock()`: true if the state is `40P01`: PostgreSQL ended this transaction because two of them waited for each other. The same work goes through when it runs again.
 
 #### `using Value = std::optional<std::string>`
 One cell. `std::nullopt` means SQL NULL. Everything is text: numbers come back as strings and you convert them yourself. As a parameter, `nullopt` is sent as NULL.
@@ -80,7 +81,7 @@ One live connection. It blocks while waiting, so never use it on a network threa
 - private `connect()`, `transaction_failed()` and `results(timeout)`, `url_`, `connection_` (the `pg_conn *`), `broken_` (set once the connection is known dead). `Transaction` is a friend, it reads and sets them.
 
 #### `struct Limits`
-How long the statements of a transaction may take (`statement`) and wait for a row that someone else holds (`lock`), in milliseconds. PostgreSQL ends a statement that takes longer and the transaction with it, the connection stays good. Zero is no limit.
+How long the statements of a transaction may take (`statement`) and wait for a row that someone else holds (`lock`), in milliseconds. PostgreSQL ends a statement that takes longer and the transaction with it, the connection stays good. Zero keeps what the connection has, the time any statement has.
 
 #### `class Transaction`
 RAII guard (the object does the cleanup in its destructor). Not copyable. Members: the `Database &`, `depth_` (the depth when it was created) and `finished_`. Used in many places in `src/` (about 57 lines mention `Transaction `).
@@ -91,6 +92,9 @@ RAII guard (the object does the cleanup in its destructor). Not copyable. Member
 
 #### `std::string id(std::string_view text)`
 The text of an id for a comparison with a column of ids, in small letters like the database writes it, so code that goes on with the result finds the same id in a map or a lease. A text that is no id becomes the empty id (all zeros), which no row has: it finds nothing, where the text itself would stop the statement with an error. Comparing with the column itself, not with `id::text`, lets the index of the ids find the row.
+
+#### `again_on_deadlock(work)`
+Runs work that is a transaction of its own, and up to two times more when `deadlock()` says that it met another one in the opposite order.
 
 #### `void line_up(Database &database, const std::string &name)`
 Waits in line under a name until the open transaction ends. What counts and then adds does it alone, so two at once can't both take the last place.
@@ -112,7 +116,9 @@ At the top it makes aliases (`Database`, `DatabaseError`, `Transaction`, `Rows`,
 
 #### Constants
 - `kUniqueViolation = "23505"`: SQLSTATE of unique violation.
-- `kStatementTimeout = "57014"`, `kLockTimeout = "55P03"`: SQLSTATEs of `query_canceled` and `lock_not_available`, what PostgreSQL says when a statement passes the limits of its transaction.
+- `kStatementTimeout = "57014"`, `kLockTimeout = "55P03"`: SQLSTATEs of `query_canceled` and `lock_not_available`, what PostgreSQL says when a statement passes the limits of its transaction or the time any statement has.
+- `kDeadlock = "40P01"`: SQLSTATE of `deadlock_detected`.
+- `kLeastMargin = 200 ms`, `kMostMargin = 3 s`: PostgreSQL ends a statement this long before the server gives up on the connection, a tenth of the timeout in between.
 - `kUnavailable = "08006"`: SQLSTATE `connection_failure`. The module uses it for every error it makes itself when the connection is lost, times out, or is "away".
 - `kAwayFor = 1 second`: how long all threads fail fast after a failure (see `went_away`).
 
@@ -134,11 +140,11 @@ Private helper. If now is before `g_away_until`, throws `DatabaseError("the data
 #### `check(PGresult *result, PGconn *connection)`
 Private helper. Passes if the status is `PGRES_TUPLES_OK` or `PGRES_COMMAND_OK`. Anything else throws `DatabaseError` with `PQerrorMessage(connection)` and the SQLSTATE from the result (empty string if absent). Note: the message comes from the connection, not from the result.
 
-#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`
-As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants.
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`
+As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants, `deadlock()` with `kDeadlock`.
 
 #### `Database::Database(const std::string &url)`
-Keeps the URL and calls the private `connect()`, which connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking`. On any failure it copies the message, closes the connection (`PQfinish`), marks it `broken_`, calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
+Keeps the URL and calls the private `connect()`, which connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking` and sets `statement_timeout` to `g_timeout` less the margin. On any failure it copies the message, closes the connection (`PQfinish`), marks it `broken_`, calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
 
 #### `Database::~Database()`
 `PQfinish`. Frees the connection.
@@ -158,12 +164,12 @@ Private. The heart of the timeout. Called by `query()` and `execute()` after the
 Steps:
 1. Deadline = now + `timeout` (or `g_timeout` when the argument is zero or less).
 2. A small local struct `Owner` frees the already collected results if anything throws (exception safety). On success the vector is swapped into `done` and returned, so `Owner` frees nothing.
-3. Lambda `lost(why)`: sets `broken_`, calls `went_away()`, returns a `DatabaseError` (message is libpq's message if the connection is not OK, otherwise `why`; state `08006`).
+3. Lambda `lost(why)`: sets `broken_`, calls `went_away()`, shuts the socket down so PostgreSQL ends the transaction and lets its rows go at once, returns a `DatabaseError` (message is libpq's message if the connection is not OK, otherwise `why`; state `08006`).
 4. Lambda `wait(events)`: computes the time left; if none, or if `poll()` returns 0, throws `lost("the database didn't answer in time")`.
 5. Flush loop: `PQflush` returns 1 while data is still unsent. It waits for read or write and calls `PQconsumeInput` each time. A `-1` from flush throws "the connection to the database broke".
 6. Read loop: `PQconsumeInput`, then while not `PQisBusy`, take `PQgetResult`. A null result means "no more results": if the connection is not OK it throws, otherwise it returns everything. If still busy, `wait(POLLIN)` and repeat.
 
-Edge cases: after any throw from here the connection is `broken_` and cannot be reused. The thread's next `thread_connection()` call sees `alive()` is false and connects again. A query that times out leaves the server possibly still working on it (the connection is just dropped, no cancel is sent: (unclear: no `PQcancel` in this file)).
+Edge cases: after any throw from here the connection is `broken_` and cannot be reused. The thread's next `thread_connection()` call sees `alive()` is false and connects again. PostgreSQL may still work on a query that timed out here, it notices the closed connection when the statement ends; no cancel is sent. A statement that is only slow ends before that by `statement_timeout`.
 
 #### `Rows Database::query(sql, values, timeout)`
 Runs one statement with parameters.
@@ -185,7 +191,7 @@ Same pre-checks as `query`, but uses `PQsendQuery` (simple protocol), which allo
 Moves the URL into `g_url`, sets `g_timeout`. No lock: call it before other threads start. Called once in `src/main.cpp` with `config.database_url` and `config.database_timeout_seconds`.
 
 #### `Transaction::Transaction(Database &database, Limits limits)`
-Remembers the current depth. At depth 0 runs `BEGIN`, with limits `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...` in one trip: `SET LOCAL` ends with the transaction, so the next one on this connection has none of them. Deeper it runs `SAVEPOINT ansekai_<depth>`. Then increments `transaction_depth`. If `execute` throws, the counter is not increased (the increment comes after).
+Remembers the current depth. At depth 0 runs `BEGIN`, with limits `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...` in one trip, only the ones that are given (zero would switch a limit off in PostgreSQL): `SET LOCAL` ends with the transaction, so the next one on this connection has none of them. Deeper it runs `SAVEPOINT ansekai_<depth>`. Then increments `transaction_depth`. If `execute` throws, the counter is not increased (the increment comes after).
 
 #### `Transaction::~Transaction()`
 If `commit()` already ran, does nothing. Otherwise decrements `transaction_depth` and runs `ROLLBACK` (depth 0) or `ROLLBACK TO SAVEPOINT ansekai_<depth>`. A `DatabaseError` during rollback is swallowed and the connection is marked `broken_`: a lost one undoes the work by itself, and one that is still there but wasn't told, because the database was away for a moment, still has the transaction open. The next one on it would keep this work with its own. Note that `ROLLBACK TO SAVEPOINT` keeps the savepoint alive in PostgreSQL, but the same name is reused only by a new transaction at the same depth, which is fine.
@@ -226,7 +232,7 @@ SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, appli
 `SELECT pg_try_advisory_lock(7262341)` and `pg_advisory_unlock(7262341)`. A PostgreSQL advisory lock is a lock on a number you choose, held per connection. It stops two servers from running the same files at once. The second one asks again every 2 seconds, then sees the files are already recorded and skips them.
 
 #### `kStayWithUs`, `kBegin`
-`kStayWithUs` sets `client_connection_check_interval` to 5 s: PostgreSQL notices during a long statement that its server was stopped and lets go of everything, instead of going on alone. `kBegin` starts the transaction of a file with `lock_timeout = '3s'`: a statement that waits for a table holds back everyone who comes after it, so it gives up after 3 seconds, lets them through and tries again.
+`kStayWithUs` sets `client_connection_check_interval` to 5 s: PostgreSQL notices during a long statement that its server was stopped and lets go of everything, instead of going on alone. `kBegin` starts the transaction of a file without a `statement_timeout` and with `lock_timeout = '3s'`: a statement that waits for a table holds back everyone who comes after it, so it gives up after 3 seconds, lets them through and tries again.
 
 #### `kMigrationTimeout`, `kTryAgain`, `kTellEvery`
 24 hours: a migration may rewrite a big table, so it doesn't use the timeout of a request. 2 seconds between two tries. Every 30 seconds a line says what is waited for.
@@ -256,6 +262,8 @@ Calls `run_migrations` on the connection of this thread. When PostgreSQL goes aw
 | `kUniqueViolation` | `"23505"` | SQLSTATE checked by `unique_violation()` |
 | `kUnavailable` | `"08006"` | SQLSTATE this module uses for its own connection errors |
 | `kStatementTimeout` / `kLockTimeout` | `"57014"` / `"55P03"` | SQLSTATEs checked by `too_slow()` |
+| `kDeadlock` | `"40P01"` | SQLSTATE checked by `deadlock()` |
+| `kLeastMargin` / `kMostMargin` | 200 ms / 3 s | how much earlier than `g_timeout` PostgreSQL ends a statement, a tenth of it in between |
 | `kAwayFor` | 1 s | how long all threads fail fast after a failure; also the retry sleep in `wait_for_database` |
 | `g_timeout` | 30000 ms default | default query timeout; set by `configure()` from `config.database_timeout_seconds` |
 | connect timeout | `max(2, g_timeout seconds)` | libpq `connect_timeout` (a value inside the URL wins) |
@@ -273,7 +281,7 @@ Calls `run_migrations` on the connection of this thread. When PostgreSQL goes aw
 - `configure()` must run before the first `thread_connection()`, and the globals have no lock.
 - `query()` takes one statement only. For many statements use `execute()`, which takes no parameters.
 - All values are strings. A `Value` that is `nullopt` is NULL; `*value` on NULL is undefined behavior, so check first.
-- A timeout or lost connection marks the connection broken and triggers a 1-second "away" for all threads: other threads get `unavailable()` errors even if their own connection was fine. Handle `unavailable()` as "try again later".
+- A statement that is too slow gives `too_slow()` and harms nobody else. A database that doesn't answer at all or a lost connection marks the connection broken and triggers a 1-second "away" for all threads: other threads get `unavailable()` errors even if their own connection was fine. Handle `unavailable()` as "try again later".
 - `Transaction` destructor rolls back; forgetting `commit()` silently loses work. Nested `Transaction` only undoes its own part with a savepoint; an inner `commit()` does not persist anything until the outer commits.
 - If `commit()` throws, the destructor still rolls back.
 - `transaction_depth` is per connection. A connection that broke connects again only after the outermost `Transaction` ended, and starts at 0.

@@ -316,7 +316,7 @@ Stores the options, table reference and handler, and builds the thread pool: 8 t
 Described in the flow. Specific points:
 - `tsunagi::Loop` options: 1024 entries, 1024 buffers of 2048 bytes. The buffer size is also a practical limit for UDP packets.
 - TCP accept callback: on error prints to `std::cerr` and continues. Otherwise it takes a place for the peer's IP (`http::peer_address(fd)`) from a local `core::Places` of `address_limit` and half of `descriptors_for_connections()`, and lets the socket close without one; then it makes a `Connection` with the place and sets `on_recv`. Empty read or error erases the connection. If `pending` is over 4 + 2*16 KiB, the connection is closed. Otherwise `take_stream_bytes`.
-- UDP receive: errors are printed; truncated datagrams are ignored; others go to `take_packet`.
+- UDP receive: the socket goes on after an error, the log tells one in ten seconds; truncated datagrams are ignored; others go to `take_packet`.
 - Timers: `expire` every 10 s, `sweep` every 10 s. The sweep erases a connection that never produced a valid packet within 30 s, or has had none for 5 min. When the session it carried is gone or lives on another connection now, 30 s without a packet are enough.
 - The loop owns everything; `run` blocks until the loop ends. `main.cpp` runs it in a `std::jthread` and prints "link server failed" if it throws. If `listen` or `bind` fails, the exception ends the thread and the link is down while the rest of the backend continues.
 

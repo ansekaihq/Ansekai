@@ -44,7 +44,7 @@ check broken_ / "away" flag  ->  PQsendQueryParams (non-blocking send)
   -> turn the LAST result into Rows of optional<string>
 ```
 
-Bağlantı bloklamayan (non-blocking) moddadır ve her bekleme, bir son tarihi (deadline) olan bir `poll()` çağrısıdır. Zaman aşımı bu şekilde çalışır. Son tarih geçerse bağlantı `broken_` olarak işaretlenir ve tüm süreç kısa bir "away" (uzakta) durumuna girer (aşağıya bakın).
+Bağlantı bloklamayan (non-blocking) moddadır ve her bekleme, bir son tarihi (deadline) olan bir `poll()` çağrısıdır. Zaman aşımı bu şekilde çalışır. PostgreSQL'de aynı sınır biraz daha erkendir (`statement_timeout`, bağlantı kurulurken ayarlanır); yalnızca yavaş olan bir ifade orada biter ve bağlantı devam eder. Son tarih yine de geçerse PostgreSQL hiç cevap vermiyordur: bağlantı `broken_` olarak işaretlenir ve tüm süreç kısa bir "away" (uzakta) durumuna girer (aşağıya bakın).
 
 ## Dosyalar
 
@@ -59,7 +59,8 @@ Başarısız bir sorgu. `what()` PostgreSQL mesajıdır. SQLSTATE'i de saklar. B
 - `state()`: SQLSTATE string'ini döndürür. Boş olabilir (libpq bir SQLSTATE alanı vermediğinde).
 - `unique_violation()`: state tam olarak `23505` ise (sabit `kUniqueViolation`) true döner. "Bu isim zaten var" durumunu 500 yerine normal bir yanıta çevirmek için kullanılır.
 - `unavailable()`: state `08` ile başlıyorsa true döner (PostgreSQL sınıfı "connection exception", yani bağlantı istisnası). Böylece "veritabanı kapalı ya da cevap vermiyor" durumu, "ifadeniz yanlış" durumundan ayrılır. Router, veritabanı uzaktayken farklı yanıt vermek için bunu kullanır.
-- `too_slow()`: state `57014` (`query_canceled`) ya da `55P03` (`lock_not_available`) ise true döner: ifade, transaction'ının `Limits` değerlerini aşmıştır. Bağlantı sağlam kalır, transaction yalnızca geri alınabilir.
+- `too_slow()`: state `57014` (`query_canceled`) ya da `55P03` (`lock_not_available`) ise true döner: ifade, transaction'ının `Limits` değerlerini ya da herhangi bir ifadenin süresini aşmıştır. Bağlantı sağlam kalır, transaction yalnızca geri alınabilir.
+- `deadlock()`: state `40P01` ise true döner: iki transaction birbirini beklediği için PostgreSQL bunu bitirmiştir. Aynı iş yeniden çalışınca geçer.
 
 #### `using Value = std::optional<std::string>`
 Tek bir hücre. `std::nullopt` SQL NULL demektir. Her şey metindir: sayılar string olarak gelir ve dönüştürmeyi siz yaparsınız. Parametre olarak `nullopt` NULL şeklinde gönderilir.
@@ -80,7 +81,7 @@ Tek bir canlı bağlantı. Beklerken bloklar, bu yüzden hiçbir zaman bir ağ t
 - private `connect()`, `transaction_failed()` ve `results(timeout)`, `url_`, `connection_` (`pg_conn *`), `broken_` (bağlantının ölü olduğu anlaşılınca ayarlanır). `Transaction` arkadaş (friend) sınıftır, bunları okur ve ayarlar.
 
 #### `struct Limits`
-Bir transaction'ın ifadelerinin ne kadar sürebileceği (`statement`) ve başkasının tuttuğu bir satırı ne kadar bekleyebileceği (`lock`), milisaniye olarak. PostgreSQL daha uzun süren ifadeyi ve onunla transaction'ı bitirir, bağlantı sağlam kalır. Sıfır, limit yok demektir.
+Bir transaction'ın ifadelerinin ne kadar sürebileceği (`statement`) ve başkasının tuttuğu bir satırı ne kadar bekleyebileceği (`lock`), milisaniye olarak. PostgreSQL daha uzun süren ifadeyi ve onunla transaction'ı bitirir, bağlantı sağlam kalır. Sıfır, bağlantının limitini, yani herhangi bir ifadenin süresini olduğu gibi bırakır.
 
 #### `class Transaction`
 RAII koruyucusu (temizliği yıkıcısında (destructor) nesnenin kendisi yapar). Kopyalanamaz. Üyeleri: `Database &`, `depth_` (oluşturulduğu andaki derinlik) ve `finished_`. `src/` içinde birçok yerde kullanılır (yaklaşık 57 satırda `Transaction ` geçer).
@@ -91,6 +92,9 @@ RAII koruyucusu (temizliği yıkıcısında (destructor) nesnenin kendisi yapar)
 
 #### `std::string id(std::string_view text)`
 Bir kimlik sütunuyla karşılaştırmak için kimlik metni, veritabanının yazdığı gibi küçük harflerle; böylece sonuçla devam eden kod aynı kimliği bir map'te ya da lease'te bulur. Kimlik olmayan bir metin, hiçbir satırda olmayan boş kimliğe (hepsi sıfır) dönüşür: hiçbir şey bulmaz, oysa metnin kendisi ifadeyi hatayla durdururdu. `id::text` ile değil sütunun kendisiyle karşılaştırmak, satırı kimlik indeksinin bulmasını sağlar.
+
+#### `again_on_deadlock(work)`
+Kendi başına bir transaction olan bir işi çalıştırır; `deadlock()` onun başka biriyle ters sırada karşılaştığını söylerse en çok iki kez daha.
 
 #### `void line_up(Database &database, const std::string &name)`
 Açık transaction bitene kadar bir ad altında sıraya girer. Sayıp sonra ekleyen iş bunu tek başına yapar, böylece aynı anda gelen iki istek son yeri birlikte alamaz.
@@ -112,7 +116,9 @@ En üstte takma adlar (`Database`, `DatabaseError`, `Transaction`, `Rows`, `Valu
 
 #### Sabitler
 - `kUniqueViolation = "23505"`: benzersizlik ihlalinin SQLSTATE'i.
-- `kStatementTimeout = "57014"`, `kLockTimeout = "55P03"`: `query_canceled` ve `lock_not_available` için SQLSTATE; bir ifade transaction'ının limitlerini aşınca PostgreSQL bunları söyler.
+- `kStatementTimeout = "57014"`, `kLockTimeout = "55P03"`: `query_canceled` ve `lock_not_available` için SQLSTATE; bir ifade transaction'ının limitlerini ya da herhangi bir ifadenin süresini aşınca PostgreSQL bunları söyler.
+- `kDeadlock = "40P01"`: `deadlock_detected` için SQLSTATE.
+- `kLeastMargin = 200 ms`, `kMostMargin = 3 sn`: PostgreSQL bir ifadeyi, sunucu bağlantıdan vazgeçmeden bu kadar önce bitirir; ikisinin arasında zaman aşımının onda biri.
 - `kUnavailable = "08006"`: SQLSTATE `connection_failure`. Modül, bağlantı koptuğunda, zaman aşımına uğradığında ya da "away" olduğunda kendi ürettiği her hata için bunu kullanır.
 - `kAwayFor = 1 second`: bir başarısızlıktan sonra tüm thread'lerin ne kadar süre hızlıca hata vereceği (bkz. `went_away`).
 
@@ -134,11 +140,11 @@ Private yardımcı. Şu an `g_away_until` değerinden önceyse `DatabaseError("t
 #### `check(PGresult *result, PGconn *connection)`
 Private yardımcı. Durum `PGRES_TUPLES_OK` ya da `PGRES_COMMAND_OK` ise geçer. Başka her durumda `PQerrorMessage(connection)` mesajı ve sonuçtan alınan SQLSTATE ile (yoksa boş string) `DatabaseError` fırlatır. Not: mesaj sonuçtan değil, bağlantıdan gelir.
 
-#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`
-Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır, `too_slow()` iki sabitle karşılaştırır.
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`
+Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır, `too_slow()` iki sabitle, `deadlock()` `kDeadlock` ile karşılaştırır.
 
 #### `Database::Database(const std::string &url)`
-URL'yi saklar ve private `connect()`'i çağırır; o, `PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `broken_` diye işaretler, `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
+URL'yi saklar ve private `connect()`'i çağırır; o, `PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir ve `statement_timeout` değerini `g_timeout` eksi pay olarak ayarlar. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `broken_` diye işaretler, `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
 
 #### `Database::~Database()`
 `PQfinish`. Bağlantıyı serbest bırakır.
@@ -158,12 +164,12 @@ Private. Zaman aşımının kalbi. `query()` ve `execute()` bir ifade gönderdik
 Adımlar:
 1. Son tarih = şimdi + `timeout` (argüman sıfır ya da daha azsa `g_timeout`).
 2. Küçük bir yerel struct olan `Owner`, bir şey istisna fırlatırsa o ana kadar toplanan sonuçları serbest bırakır (istisna güvenliği). Başarıda vektör `done` ile takas edilip döndürülür, böylece `Owner` hiçbir şey serbest bırakmaz.
-3. Lambda `lost(why)`: `broken_` ayarlar, `went_away()` çağırır, bir `DatabaseError` döndürür (bağlantı OK değilse mesaj libpq'nun mesajıdır, değilse `why`; state `08006`).
+3. Lambda `lost(why)`: `broken_` ayarlar, `went_away()` çağırır, PostgreSQL transaction'ı bitirip satırlarını hemen bıraksın diye soketi kapatır, bir `DatabaseError` döndürür (bağlantı OK değilse mesaj libpq'nun mesajıdır, değilse `why`; state `08006`).
 4. Lambda `wait(events)`: kalan zamanı hesaplar; kalmadıysa ya da `poll()` 0 döndürürse `lost("the database didn't answer in time")` fırlatır.
 5. Boşaltma (flush) döngüsü: `PQflush`, veri hâlâ gönderilmemişse 1 döndürür. Okuma ya da yazma için bekler ve her seferinde `PQconsumeInput` çağırır. Flush'tan `-1` gelirse "the connection to the database broke" fırlatır.
 6. Okuma döngüsü: `PQconsumeInput`, ardından `PQisBusy` olmadığı sürece `PQgetResult` alınır. Null sonuç "başka sonuç yok" demektir: bağlantı OK değilse fırlatır, değilse her şeyi döndürür. Hâlâ meşgulse `wait(POLLIN)` yapılıp tekrarlanır.
 
-Sınır durumları: buradan herhangi bir fırlatmadan sonra bağlantı `broken_` olur ve yeniden kullanılamaz. Thread'in bir sonraki `thread_connection()` çağrısı `alive()` değerinin false olduğunu görür ve yeniden bağlanır. Zaman aşımına uğrayan bir sorguyu sunucu hâlâ işliyor olabilir (bağlantı sadece bırakılır, iptal gönderilmez: (belirsiz: bu dosyada `PQcancel` yok)).
+Sınır durumları: buradan herhangi bir fırlatmadan sonra bağlantı `broken_` olur ve yeniden kullanılamaz. Thread'in bir sonraki `thread_connection()` çağrısı `alive()` değerinin false olduğunu görür ve yeniden bağlanır. Burada zaman aşımına uğrayan bir sorguyu PostgreSQL hâlâ işliyor olabilir; kapanan bağlantıyı ifade bitince fark eder, iptal gönderilmez. Yalnızca yavaş olan bir ifade ondan önce `statement_timeout` ile biter.
 
 #### `Rows Database::query(sql, values, timeout)`
 Parametreli tek bir ifade çalıştırır.
@@ -185,7 +191,7 @@ Not: `PQsendQueryParams` yalnızca tek ifadeye izin verir, yani çağrı başın
 URL'yi `g_url` içine taşır, `g_timeout` değerini ayarlar. Kilit yok: diğer thread'ler başlamadan önce çağrılmalıdır. `src/main.cpp` içinde `config.database_url` ve `config.database_timeout_seconds` ile bir kez çağrılır.
 
 #### `Transaction::Transaction(Database &database, Limits limits)`
-Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır, limit varsa tek seferde `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...`: `SET LOCAL` transaction ile biter, bu bağlantıdaki bir sonrakinde hiçbiri kalmaz. Daha derinse `SAVEPOINT ansekai_<depth>`. Sonra `transaction_depth` değerini artırır. `execute` fırlatırsa sayaç artırılmaz (artırma sonradan gelir).
+Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır, limit varsa tek seferde `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...`, yalnızca verilenlerle (sıfır, PostgreSQL'de limiti kapatırdı): `SET LOCAL` transaction ile biter, bu bağlantıdaki bir sonrakinde hiçbiri kalmaz. Daha derinse `SAVEPOINT ansekai_<depth>`. Sonra `transaction_depth` değerini artırır. `execute` fırlatırsa sayaç artırılmaz (artırma sonradan gelir).
 
 #### `Transaction::~Transaction()`
 `commit()` zaten çalıştıysa hiçbir şey yapmaz. Aksi hâlde `transaction_depth` değerini azaltır ve `ROLLBACK` (derinlik 0) ya da `ROLLBACK TO SAVEPOINT ansekai_<depth>` çalıştırır. Geri alma sırasındaki `DatabaseError` yutulur ve bağlantı `broken_` diye işaretlenir: kaybolan bir bağlantı işi zaten kendiliğinden geri alır; hâlâ duran ama veritabanı bir an uzakta olduğu için haberi olmayan birinde ise transaction açık kalmıştır. Onun üzerindeki bir sonraki transaction bu işi de kendisiyle birlikte saklardı. `ROLLBACK TO SAVEPOINT` savepoint'i PostgreSQL'de canlı bırakır, ancak aynı isim yalnızca aynı derinlikteki yeni bir transaction tarafından yeniden kullanılır, bu sorun değildir.
@@ -226,7 +232,7 @@ SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, appli
 `SELECT pg_try_advisory_lock(7262341)` ve `pg_advisory_unlock(7262341)`. PostgreSQL advisory lock, sizin seçtiğiniz bir sayı üzerindeki, bağlantı başına tutulan bir kilittir. İki sunucunun aynı dosyaları aynı anda çalıştırmasını engeller. İkincisi 2 saniyede bir yeniden sorar, sonra dosyaların zaten kayıtlı olduğunu görüp atlar.
 
 #### `kStayWithUs`, `kBegin`
-`kStayWithUs`, `client_connection_check_interval` değerini 5 sn yapar: PostgreSQL uzun bir ifade sırasında sunucusunun durdurulduğunu fark eder ve tek başına devam etmek yerine tuttuğu her şeyi bırakır. `kBegin`, bir dosyanın transaction'ını `lock_timeout = '3s'` ile başlatır: bir tabloyu bekleyen ifade, kendisinden sonra gelen herkesi de bekletir; bu yüzden 3 saniye sonra vazgeçer, onlara yol verir ve yeniden dener.
+`kStayWithUs`, `client_connection_check_interval` değerini 5 sn yapar: PostgreSQL uzun bir ifade sırasında sunucusunun durdurulduğunu fark eder ve tek başına devam etmek yerine tuttuğu her şeyi bırakır. `kBegin`, bir dosyanın transaction'ını `statement_timeout` olmadan ve `lock_timeout = '3s'` ile başlatır: bir tabloyu bekleyen ifade, kendisinden sonra gelen herkesi de bekletir; bu yüzden 3 saniye sonra vazgeçer, onlara yol verir ve yeniden dener.
 
 #### `kMigrationTimeout`, `kTryAgain`, `kTellEvery`
 24 saat: bir migration büyük bir tabloyu yeniden yazabilir, bu yüzden bir isteğin zaman aşımını kullanmaz. İki deneme arasında 2 saniye. Her 30 saniyede bir satır, neyin beklendiğini söyler.
@@ -256,6 +262,8 @@ Bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i
 | `kUniqueViolation` | `"23505"` | `unique_violation()` tarafından kontrol edilen SQLSTATE |
 | `kUnavailable` | `"08006"` | Bu modülün kendi bağlantı hataları için kullandığı SQLSTATE |
 | `kStatementTimeout` / `kLockTimeout` | `"57014"` / `"55P03"` | `too_slow()` tarafından kontrol edilen SQLSTATE'ler |
+| `kDeadlock` | `"40P01"` | `deadlock()` tarafından kontrol edilen SQLSTATE |
+| `kLeastMargin` / `kMostMargin` | 200 ms / 3 sn | PostgreSQL'in bir ifadeyi `g_timeout`'tan ne kadar önce bitirdiği, arada onda biri |
 | `kAwayFor` | 1 sn | bir başarısızlıktan sonra tüm thread'lerin ne kadar hızlıca hata vereceği; ayrıca `wait_for_database` içindeki yeniden deneme uykusu |
 | `g_timeout` | varsayılan 30000 ms | varsayılan sorgu zaman aşımı; `config.database_timeout_seconds` değerinden `configure()` ile ayarlanır |
 | connect timeout | `max(2, g_timeout saniye)` | libpq `connect_timeout` (URL içindeki değer kazanır) |
@@ -273,7 +281,7 @@ Bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i
 - `configure()`, ilk `thread_connection()` çağrısından önce çalışmalıdır ve global değişkenlerde kilit yoktur.
 - `query()` yalnızca tek ifade alır. Birçok ifade için parametre almayan `execute()` kullanın.
 - Tüm değerler string'dir. `nullopt` olan bir `Value` NULL demektir; NULL üzerinde `*value` tanımsız davranıştır (undefined behavior), önce kontrol edin.
-- Zaman aşımı ya da kaybolan bağlantı, bağlantıyı broken işaretler ve tüm thread'ler için 1 saniyelik bir "away" tetikler: diğer thread'ler, kendi bağlantıları sağlam olsa bile `unavailable()` hataları alır. `unavailable()` durumunu "daha sonra tekrar dene" olarak ele alın.
+- Çok yavaş bir ifade `too_slow()` verir ve başka kimseye zarar vermez. Hiç cevap vermeyen bir veritabanı ya da kaybolan bağlantı, bağlantıyı broken işaretler ve tüm thread'ler için 1 saniyelik bir "away" tetikler: diğer thread'ler, kendi bağlantıları sağlam olsa bile `unavailable()` hataları alır. `unavailable()` durumunu "daha sonra tekrar dene" olarak ele alın.
 - `Transaction` yıkıcısı geri alır; `commit()` unutulursa iş sessizce kaybolur. İç içe `Transaction`, yalnızca kendi kısmını savepoint ile geri alır; iç `commit()`, dış commit olana kadar hiçbir şeyi kalıcı yapmaz.
 - `commit()` fırlatırsa yıkıcı yine de geri alır.
 - `transaction_depth` bağlantı başınadır. Kopan bir bağlantı ancak en dıştaki `Transaction` bittikten sonra yeniden bağlanır ve 0'dan başlar.

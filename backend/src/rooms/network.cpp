@@ -38,11 +38,13 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <utility>
 
 /**
  * Usings
@@ -87,6 +89,12 @@ constexpr std::chrono::seconds kBeatEvery(1);
 constexpr unsigned kBeatThreads = 16;
 constexpr std::size_t kMaxBeats = 1024;
 constexpr long kNotAnAnswer = 502; // The status of an answer that is no JSON object
+constexpr std::chrono::seconds kTurnWait(3);         // A trip waits this long for the one before it, the member asks again after a second
+constexpr std::chrono::minutes kKeepTrips(10);       // The numbers of the trips of a member for a game, no trip is on its way that long
+constexpr std::size_t kMaxNamesBefore = 8;           // Of a member that started again and again
+constexpr std::size_t kMaxTripName = 64;
+constexpr std::string_view kTripRoute = "/api/network/rooms/batch";
+constexpr std::chrono::seconds kQuietFor(10); // A member that didn't answer the start of a room is asked for no other this long
 
 // The code that runs a call of a room on another server here, with the rules of a plugin and in a transaction of its own
 constexpr const char *kBridge = R"(
@@ -214,6 +222,9 @@ namespace
         return members.contains(member);
     }
 
+    std::mutex quiet_mutex;
+    std::map<std::string, std::chrono::steady_clock::time_point> quiet_until; // By member
+
     // One handle for each thread, it keeps its connections open so the calls of rooms don't pay for TLS every time
     CURL *handle()
     {
@@ -279,6 +290,132 @@ namespace
         return result.value;
     }
 
+    // The trips of a member for one game, one after the other. A trip can stand here longer than the member waits for it, then its writes come once more
+    // with the next one: the numbers tell what was written, and a trip that is overtaken does nothing anymore
+    struct Trips
+    {
+        std::timed_mutex turn;
+        std::mutex mutex;               // For the names and numbers: a trip says that it is there before it has its turn
+        std::string from;               // The name the member gave its side of the game, a new one when it started again
+        std::deque<std::string> before; // Names it had before that
+        uint64_t last = 0;              // The newest trip that came
+        uint64_t written = 0;           // Writes up to this number are done
+        std::chrono::steady_clock::time_point used_at; // Under the mutex of the list
+    };
+
+    // What a trip says about itself, a member from before this names nothing
+    struct TripName
+    {
+        std::string from;
+        uint64_t number = 0;
+    };
+
+    std::shared_ptr<Trips> trips_of(const std::string &member, const std::string &game)
+    {
+        static std::mutex mutex;
+        static std::map<std::string, std::shared_ptr<Trips>> all;
+        static auto cleaned = std::chrono::steady_clock::now();
+
+        std::scoped_lock lock(mutex);
+        auto now = std::chrono::steady_clock::now();
+
+        if (now - cleaned > std::chrono::minutes(1))
+        {
+            cleaned = now;
+            std::erase_if(all, [now](const auto &entry) { return entry.second.use_count() == 1 && now - entry.second->used_at > kKeepTrips; });
+        }
+
+        auto &trips = all[member + "\n" + game];
+
+        if (!trips)
+        {
+            trips = std::make_shared<Trips>();
+        }
+
+        trips->used_at = now;
+
+        return trips;
+    }
+
+    uint64_t number_in(const json &body, const char *name)
+    {
+        auto field = body.find(name);
+
+        return field != body.end() && field->is_number_unsigned() ? field->get<uint64_t>() : 0;
+    }
+
+    std::optional<TripName> name_of(const json &body)
+    {
+        auto trip = body.find("trip");
+        std::string from = trip != body.end() && trip->is_object() ? text_field(*trip, "from") : "";
+
+        return from.empty() || from.size() > kMaxTripName ? std::nullopt : std::optional(TripName{from, number_in(*trip, "number")});
+    }
+
+    // A trip is there. False for one that is late: the member gave up on it and sent others since, or started again
+    bool came(Trips &trips, const TripName &name)
+    {
+        std::scoped_lock lock(trips.mutex);
+
+        if (std::ranges::find(trips.before, name.from) != trips.before.end() || (name.from == trips.from && name.number <= trips.last))
+        {
+            return false;
+        }
+
+        if (name.from != trips.from)
+        {
+            if (!trips.from.empty())
+            {
+                trips.before.push_back(std::exchange(trips.from, name.from));
+            }
+
+            if (trips.before.size() > kMaxNamesBefore)
+            {
+                trips.before.pop_front();
+            }
+
+            trips.from = name.from;
+            trips.written = 0;
+        }
+
+        trips.last = name.number;
+
+        return true;
+    }
+
+    // Did another trip come after this one, nobody waits for this one anymore
+    bool overtaken(Trips &trips, const std::optional<TripName> &name)
+    {
+        std::scoped_lock lock(trips.mutex);
+
+        return name && (name->from != trips.from || name->number != trips.last);
+    }
+
+    // Was the write done with a trip before; one without a number never was. The numbers of a member that started again are other ones
+    bool written_before(Trips &trips, const std::optional<TripName> &name, uint64_t number)
+    {
+        std::scoped_lock lock(trips.mutex);
+
+        return name && number != 0 && name->from == trips.from && number <= trips.written;
+    }
+
+    void write_done(Trips &trips, const std::optional<TripName> &name, uint64_t number)
+    {
+        std::scoped_lock lock(trips.mutex);
+
+        if (name && name->from == trips.from)
+        {
+            trips.written = std::max(trips.written, number);
+        }
+    }
+
+    // A server of 1.18 and before gives up the writes of a trip with any answer but a good one, only those of a trip without an answer come again.
+    // It is known by its calls, they have no number of their own. When a trip of it can't run now it hears nothing
+    bool gives_up_writes(const Request &request)
+    {
+        return request.path == kTripRoute && request.header(kNonceHeader).empty() && ansekai::network::homes::in_network(std::string(request.header(kMemberHeader)));
+    }
+
     // What a server that keeps copies for the rooms of a game sends in one trip: the writes that waited, in order, each in a transaction of its own,
     // then the call that waits for an answer, then the reads of the copies. A write that fails is told in the logs of its room, it answered already
     Response home_batch(const Request &request)
@@ -331,6 +468,10 @@ namespace
             return error_response(404, "room_not_found");
         }
 
+        auto trips = trips_of(*member, game);
+        auto name = name_of(body);
+        bool late = name && !came(*trips, *name);
+
         ansekai::usage::cpu::Scope cpu(game);
         std::map<std::string, std::string> templates;
         std::vector<ansekai::logs::Line> lines;
@@ -341,6 +482,34 @@ namespace
         for (const json &failed : ansekai::data::leases::write_changes(database, *member, game, changes, gone))
         {
             lines.push_back({game, "rooms", true, "a change of the data of a player didn't reach the game: " + failed.dump(-1, ' ', false, json::error_handler_t::replace)});
+        }
+
+        // The rest waits for the trip before it. Changes don't: they have numbers of their own, also those of a trip that is late, and the home may be
+        // about to take the data of a player and holds what the trip before this one waits for
+        const json asked = body.value("calls", json::array());
+        const json leases = body.value("leases", json::array());
+        auto some = [](const json &list) { return list.is_array() && !list.empty(); };
+        std::unique_lock<std::timed_mutex> turn;
+
+        if (!late && (some(writes) || some(asked) || (name && some(leases))))
+        {
+            turn = std::unique_lock(trips->turn, kTurnWait);
+            late = !turn || overtaken(*trips, name);
+        }
+
+        auto write_lines = [&database, &lines]
+        {
+            if (!lines.empty())
+            {
+                ansekai::logs::write(database, "room", std::exchange(lines, {}));
+            }
+        };
+
+        // The member sent another one since or sends this one again
+        if (late)
+        {
+            write_lines();
+            return ansekai::http::busy_response();
         }
 
         auto template_of = [&](const std::string &room)
@@ -358,12 +527,13 @@ namespace
         };
 
         // Calls go in runs of many, each run one transaction; a run the database refused goes again one call at a time,
-        // so one bad call can't take the others with it. Gives the answer of each call
-        auto run_all = [&](const std::vector<json> &list)
+        // so one bad call can't take the others with it. Gives the answers of the calls, and tells which ones are done as it goes.
+        // It stops where the trip is overtaken: the member may have the data of a player by now that a call of this trip would write
+        auto run_all = [&](const std::vector<json> &list, const std::function<void(const json &)> &ran)
         {
-            std::vector<json> answers(list.size(), json{{"error", "invalid_request"}});
+            std::vector<json> answers;
 
-            for (std::size_t first = 0; first < list.size(); first += kWritesInRun)
+            for (std::size_t first = 0; first < list.size() && !late; first += kWritesInRun)
             {
                 std::size_t end = std::min(list.size(), first + kWritesInRun);
                 json calls = json::array();
@@ -396,13 +566,18 @@ namespace
                     }
                 }
 
-                for (std::size_t index = first; index < end; index++)
+                for (std::size_t index = first; index < end && !late; index++)
                 {
-                    answers[index] = done.is_array() && index - first < done.size()
-                                         ? done[index - first]
-                                         : run_one(database, *access, "room " + template_of(text_field(list[index], "room")), text_field(list[index], "module"),
-                                                   text_field(list[index], "name"), list[index]["arguments"]);
+                    bool there = done.is_array() && index - first < done.size();
+
+                    answers.push_back(there ? done[index - first]
+                                            : run_one(database, *access, "room " + template_of(text_field(list[index], "room")), text_field(list[index], "module"),
+                                                      text_field(list[index], "name"), list[index]["arguments"]));
+                    ran(list[index]);
+                    late = !there && overtaken(*trips, name);
                 }
+
+                late = late || overtaken(*trips, name);
             }
 
             return answers;
@@ -415,17 +590,20 @@ namespace
 
         std::vector<json> good;
 
+        // A write that was done with a trip before this one is an old value by now, a write of another server may have come after it
         for (const json &write : writes)
         {
-            if (usable(write))
+            uint64_t number = write.is_object() ? number_in(write, "number") : 0;
+
+            if (write.is_object() && usable(write) && !written_before(*trips, name, number))
             {
                 good.push_back(write);
             }
         }
 
-        std::vector<json> written = run_all(good);
+        std::vector<json> written = run_all(good, [&trips, &name](const json &write) { write_done(*trips, name, number_in(write, "number")); });
 
-        for (std::size_t index = 0; index < good.size(); index++)
+        for (std::size_t index = 0; index < written.size(); index++)
         {
             if (written[index].is_object() && written[index].contains("error"))
             {
@@ -434,9 +612,11 @@ namespace
             }
         }
 
-        if (!lines.empty())
+        write_lines();
+
+        if (late)
         {
-            ansekai::logs::write(database, "room", lines);
+            return ansekai::http::busy_response();
         }
 
         json reply = json::object();
@@ -449,8 +629,6 @@ namespace
 
         // Calls that wait for their answers, each in a transaction of its own and in the order they were made;
         // before the leases of this trip, so a call made before one is in the data it lends
-        const json asked = body.value("calls", json::array());
-
         if (asked.is_array() && !asked.empty() && asked.size() <= kMaxBatch)
         {
             std::vector<json> list;
@@ -461,14 +639,19 @@ namespace
             {
                 answers.push_back(json{{"error", "room_not_found"}});
 
-                if (usable(asked[index]))
+                if (asked[index].is_object() && usable(asked[index]))
                 {
                     list.push_back(asked[index]);
                     places.push_back(index);
                 }
             }
 
-            std::vector<json> done = run_all(list);
+            std::vector<json> done = run_all(list, [](const json &) {});
+
+            if (late)
+            {
+                return ansekai::http::busy_response();
+            }
 
             for (std::size_t index = 0; index < places.size(); index++)
             {
@@ -479,15 +662,13 @@ namespace
         }
 
         // The data of players the rooms of the member start to use, many in one trip
-        const json leases = body.value("leases", json::array());
-
         if (leases.is_array() && !leases.empty() && leases.size() <= kMaxBatch)
         {
             json granted = json::array();
 
             for (const json &lease : leases)
             {
-                auto given = ansekai::data::leases::grant(database, game, text_field(lease, "player"), *member);
+                auto given = ansekai::data::leases::grant(database, game, text_field(lease, "player"), *member, name ? name->from : "");
 
                 granted.push_back(given ? *given : json(nullptr));
             }
@@ -1053,11 +1234,22 @@ namespace
                 {
                     bool queued = pool.submit([&mutex, &busy, home, told]
                     {
+                        // Free again however the beat ends, a home that stays busy would hear no other one
+                        struct Done
+                        {
+                            std::mutex &mutex;
+                            std::set<std::string> &busy;
+                            const std::string &home;
+
+                            ~Done()
+                            {
+                                std::scoped_lock lock(mutex);
+
+                                busy.erase(home);
+                            }
+                        } done{mutex, busy, home};
+
                         send_beat(home, told);
-
-                        std::scoped_lock done(mutex);
-
-                        busy.erase(home);
                     });
 
                     if (queued)
@@ -1083,6 +1275,22 @@ namespace
 
 namespace
 {
+    // Calls that do nothing the second time. Trips with writes and calls, beats, new rooms and writes on lent data aren't among them
+    bool repeatable(std::string_view path, const json &body)
+    {
+        static const std::set<std::string_view> kPaths = {"/api/network/rooms/home", "/api/network/rooms/join", "/api/network/rooms/add", "/api/network/rooms/close",
+                                                          "/api/network/rooms/changed", "/api/network/worlds/piece", "/api/network/data/take"};
+        auto none = [&body](const char *name)
+        {
+            auto list = body.find(name);
+
+            return list == body.end() || list->empty();
+        };
+
+        // The changes of lent data have numbers, leases and copies are what they are the second time too
+        return kPaths.contains(path) || (path == "/api/network/rooms/batch" && none("writes") && none("calls"));
+    }
+
     // The answer of a member, the same over HTTP and over the transport of the network
     std::expected<json, Failure> finish(long status, const std::string &answer)
     {
@@ -1172,9 +1380,18 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     };
 
     // The transport of the network first, HTTP when it can't take the call
-    if (auto peer = ansekai::network::peers::call(member, "POST", path, address_to(headers), text, "application/json", timeout))
+    auto peer = ansekai::network::peers::call(member, "POST", path, address_to(headers), text, "application/json", timeout);
+
+    if (peer)
     {
         return finish(peer->status, peer->body);
+    }
+
+    bool arrived = peer.error() != ansekai::network::peers::Missed::Unsent;
+
+    if (arrived && !repeatable(path, body))
+    {
+        return std::unexpected(Failure{0, nullptr, true});
     }
 
     // HTTP gets what is left of the time, a member that didn't answer on the transport won't on HTTP sooner
@@ -1182,7 +1399,7 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
 
     if (left < std::chrono::milliseconds(100))
     {
-        return std::unexpected(Failure{0, nullptr});
+        return std::unexpected(Failure{0, nullptr, arrived});
     }
 
     CURL *curl = handle();
@@ -1205,9 +1422,11 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, ansekai::http::collect);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer);
 
-    if (curl_easy_perform(curl) != CURLE_OK)
+    if (CURLcode result = curl_easy_perform(curl); result != CURLE_OK)
     {
-        return std::unexpected(Failure{0, nullptr});
+        bool sent_nothing = result == CURLE_COULDNT_CONNECT || result == CURLE_COULDNT_RESOLVE_HOST || result == CURLE_SSL_CONNECT_ERROR || result == CURLE_PEER_FAILED_VERIFICATION;
+
+        return std::unexpected(Failure{0, nullptr, arrived || !sent_nothing});
     }
 
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
@@ -1260,11 +1479,13 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
             return good && addresses(member, true) ? std::optional(member) : std::nullopt;
         }
 
-        // A build from before calls named their receiver, gossip knows which format a member speaks
+        // A build from before calls named their receiver. Gossip knows which format a member speaks, from itself: one that went back to the release
+        // before speaks the old one again. While gossip knows nothing what it did before counts
         auto health = ansekai::network::gossip::health();
         auto found = health.find(member);
+        int newest = found != health.end() ? found->second.newest : 0;
 
-        if (addresses(member, false) || (found != health.end() && found->second.newest >= kAddressedFormat))
+        if (newest == 0 ? addresses(member, false) : newest >= kAddressedFormat)
         {
             return std::nullopt;
         }
@@ -1289,6 +1510,32 @@ std::optional<std::string> ansekai::rooms::network::caller(const Request &reques
 }
 
 /**
+ * A member that said nothing to the start of a room
+ */
+void ansekai::rooms::network::set_quiet(const std::string &member, bool quiet)
+{
+    std::scoped_lock lock(quiet_mutex);
+
+    std::erase_if(quiet_until, [&member, now = std::chrono::steady_clock::now()](const auto &entry) { return entry.first == member || entry.second < now; });
+
+    if (quiet)
+    {
+        quiet_until[member] = std::chrono::steady_clock::now() + kQuietFor;
+    }
+}
+
+/**
+ * Did it say nothing a moment ago
+ */
+bool ansekai::rooms::network::is_quiet(const std::string &member)
+{
+    std::scoped_lock lock(quiet_mutex);
+    auto found = quiet_until.find(member);
+
+    return found != quiet_until.end() && found->second > std::chrono::steady_clock::now();
+}
+
+/**
  * A healthy member of a region
  */
 std::optional<std::string> ansekai::rooms::network::pick(Database &database, const std::string &region)
@@ -1296,7 +1543,7 @@ std::optional<std::string> ansekai::rooms::network::pick(Database &database, con
     auto settings = ansekai::site::settings();
     auto health = ansekai::network::gossip::health();
     std::optional<std::string> best;
-    std::optional<std::string> doubtful; // Missed a ping lately, it is only taken when nothing healthy is there
+    std::optional<std::string> doubtful; // Missed a ping or didn't answer a start lately, it is only taken when nothing healthy is there
     int64_t fewest = 0;
 
     // The server of the region with the fewest rooms of this home, the home only knows its own
@@ -1314,12 +1561,14 @@ std::optional<std::string> ansekai::rooms::network::pick(Database &database, con
             continue;
         }
 
-        if (status == "alive" && (!best || count < fewest))
+        bool quiet = is_quiet(*row[0]);
+
+        if (status == "alive" && !quiet && (!best || count < fewest))
         {
             best = *row[0];
             fewest = count;
         }
-        else if (status == "suspect" && !doubtful)
+        else if ((status == "suspect" || (status == "alive" && quiet)) && !doubtful)
         {
             doubtful = *row[0];
         }
@@ -1502,6 +1751,8 @@ void ansekai::rooms::network::add_routes(Router &router)
     {
         router.add("POST", path, handler, RouteMode::Blocking);
     };
+
+    router.set_unheard(gives_up_writes);
 
     add("/api/network/rooms/batch", home_batch);
     add("/api/network/data/take", take_data);

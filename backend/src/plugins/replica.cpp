@@ -36,7 +36,7 @@ bool Replica::set(const std::string &key, std::string value)
         }
 
         bytes_ += key.size() + value.size();
-        entries_.emplace(key, Entry{next_id_++, seq_ + 1, std::move(value)});
+        entries_.emplace(key, Entry{next_id_++, seq_ + 1, seq_ + 1, std::move(value)});
         dirty_ = true;
 
         return true;
@@ -78,11 +78,30 @@ bool Replica::remove(const std::string &key)
     }
 
     bytes_ -= key.size() + found->second.value.size();
-    removed_.push_back({seq_ + 1, found->second.id, key});
+
+    // A key that came and went inside one change was never sent to anyone
+    if (found->second.born <= seq_)
+    {
+        removed_.push_back({seq_ + 1, found->second.id, found->second.born, key});
+        removed_bytes_ += removed_.back().size();
+
+        while (removed_.size() > kMaxRemovals || removed_bytes_ > kMaxRemovedBytes)
+        {
+            forget_removal();
+        }
+    }
+
     entries_.erase(found);
     dirty_ = true;
 
     return true;
+}
+
+void Replica::forget_removal()
+{
+    forgotten_ = removed_.front().seq;
+    removed_bytes_ -= removed_.front().size();
+    removed_.pop_front();
 }
 
 std::vector<std::string> Replica::keys(std::string_view prefix) const
@@ -114,7 +133,7 @@ uint32_t Replica::flush()
 
         while (!removed_.empty() && removed_.front().seq + kKeptRemovals < seq_)
         {
-            removed_.pop_front();
+            forget_removal();
         }
     }
 
@@ -131,8 +150,8 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
         return "";
     }
 
-    // A player that is too far behind can't learn what was removed anymore, it takes the whole state
-    bool full = viewer.base == 0 || viewer.base + kKeptRemovals < seq_;
+    // A player that missed a removal nobody remembers can't learn of it anymore, it takes the whole state
+    bool full = viewer.base == 0 || viewer.base < forgotten_;
     std::vector<const std::pair<const std::string, Entry> *> changes;
     std::vector<const Removal *> removals;
 
@@ -148,7 +167,8 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
     {
         for (const Removal &removal : removed_)
         {
-            if (removal.seq > viewer.base && removal.seq <= seq_ && (!binary || viewer.known.contains(removal.id)))
+            // A key that came after what a player has is no news to it, but one without acks may have seen a packet with the key
+            if (removal.seq > viewer.base && removal.seq <= seq_ && (removal.born <= viewer.base || !viewer.reliable))
             {
                 removals.push_back(&removal);
             }
@@ -175,16 +195,8 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
         return json{{"event", "room.state"}, {"seq", seq_}, {"full", full}, {"time", time}, {"set", set}, {"removed", removed}}.dump();
     }
 
-    // A key goes with its number the first time, after that only the number
-    std::vector<uint32_t> defined;
-
-    for (const auto *change : changes)
-    {
-        if (full || !viewer.known.contains(change->second.id))
-        {
-            defined.push_back(change->second.id);
-        }
-    }
+    // A key goes with its number until the player has a change with it, after that only the number
+    auto is_new = [&](const auto *change) { return full || change->second.born > viewer.base; };
 
     Writer writer;
 
@@ -192,11 +204,11 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
     writer.varint(seq_);
     writer.byte(full ? 1 : 0);
     writer.f64(time);
-    writer.varint(defined.size());
+    writer.varint(static_cast<uint64_t>(std::ranges::count_if(changes, is_new)));
 
     for (const auto *change : changes)
     {
-        if (full || !viewer.known.contains(change->second.id))
+        if (is_new(change))
         {
             writer.varint(change->second.id);
             writer.text(change->first);
@@ -220,34 +232,7 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
 
     if (viewer.reliable)
     {
-        if (full)
-        {
-            viewer.known.clear();
-        }
-
-        viewer.known.insert(defined.begin(), defined.end());
-
-        for (const Removal *removal : removals)
-        {
-            viewer.known.erase(removal->id);
-        }
-
         viewer.base = seq_;
-    }
-    else
-    {
-        // A full change starts the numbers over, the zero in front says so when it is acked
-        if (full)
-        {
-            defined.insert(defined.begin(), 0);
-        }
-
-        viewer.defined[seq_] = std::move(defined);
-
-        while (viewer.defined.size() > kKeptRemovals)
-        {
-            viewer.defined.erase(viewer.defined.begin());
-        }
     }
 
     return writer.take();
@@ -258,25 +243,9 @@ std::string Replica::delta(Viewer &viewer, double time, bool binary) const
  */
 void Replica::ack(Viewer &viewer, uint32_t seq) const
 {
-    if (viewer.reliable || seq <= viewer.base || seq > seq_)
+    if (!viewer.reliable && seq > viewer.base && seq <= seq_)
     {
-        return;
-    }
-
-    viewer.base = seq;
-
-    for (auto entry = viewer.defined.begin(); entry != viewer.defined.end() && entry->first <= seq;)
-    {
-        auto ids = entry->second.begin();
-
-        if (ids != entry->second.end() && *ids == 0)
-        {
-            viewer.known.clear();
-            ++ids;
-        }
-
-        viewer.known.insert(ids, entry->second.end());
-        entry = viewer.defined.erase(entry);
+        viewer.base = seq;
     }
 }
 
@@ -304,6 +273,14 @@ namespace
         }
 
         return {text, length};
+    }
+
+    void check_size(lua_State *state, std::size_t size)
+    {
+        if (size > ansekai::plugins::replica::kMaxValueSize)
+        {
+            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(ansekai::plugins::replica::kMaxValueSize / 1024));
+        }
     }
 
     // A table whose keys are 1 to its length is a list, anything else has to have text keys
@@ -334,9 +311,12 @@ namespace
         }
 
         // A table can hold the same table many times and each one is written again, so the size is checked on the way and not only after
-        if (writer.bytes().size() > ansekai::plugins::replica::kMaxValueSize)
+        check_size(state, writer.bytes().size());
+
+        // A table that was big once takes long to walk even when it is empty, and the same one can be in here thousands of times
+        if (auto *ask = lua_callbacks(state)->interrupt; ask != nullptr && lua_istable(state, index))
         {
-            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(ansekai::plugins::replica::kMaxValueSize / 1024));
+            ask(state, -1);
         }
 
         // Each table deeper holds a key and a value on the stack, which Luau only checks in a debug build
@@ -358,6 +338,7 @@ namespace
                 std::size_t length = 0;
                 const char *text = lua_tolstring(state, index, &length);
 
+                check_size(state, length);
                 writer.string({text, length});
                 return;
             }
@@ -387,6 +368,7 @@ namespace
                 }
 
                 std::vector<std::string> names;
+                std::size_t size = 0;
 
                 lua_pushnil(state);
 
@@ -397,7 +379,11 @@ namespace
                         luaL_errorL(state, "a table of the state is a list or has text keys");
                     }
 
-                    names.emplace_back(lua_tostring(state, -2));
+                    std::size_t length = 0;
+                    const char *name = lua_tolstring(state, -2, &length);
+
+                    check_size(state, size += length);
+                    names.emplace_back(name);
                     lua_pop(state, 1);
                 }
 
@@ -560,11 +546,7 @@ namespace
         Writer writer;
 
         write_value(state, 2, writer, 0);
-
-        if (writer.bytes().size() > ansekai::plugins::replica::kMaxValueSize)
-        {
-            luaL_errorL(state, "a value of the state is %d KB at most", static_cast<int>(ansekai::plugins::replica::kMaxValueSize / 1024));
-        }
+        check_size(state, writer.bytes().size());
 
         if (!replica.set(key, writer.take()))
         {

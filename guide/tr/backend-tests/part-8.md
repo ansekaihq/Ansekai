@@ -2,11 +2,11 @@
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan onunu anlatır: `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on ikisini anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
-Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Sekiz testin hiçbiri veritabanı veya ağ gerektirmez. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
+Dosyalar `Ansekai/backend/tests/CMakeLists.txt` içinde `ansekai_add_test(name source)` yardımcı fonksiyonuyla kaydedilir. Bu fonksiyon `ansekai_core` (sunucu kodunu içeren kütüphane) ile bağlanmış bir çalıştırılabilir dosya üretir, `-Wall -Wextra` ile derler ve `add_test` ile kaydeder; böylece `ctest` onu çalıştırır. Hiçbiri veritabanı ya da başka bir makine istemez, `members_test` bu makinede soket açar. (Aynı CMake dosyasındaki `e2e` testi farklıdır: yerel bir PostgreSQL ister. Bu bölümde değildir.)
 
 Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ motorudur. **Room** (oda), oyuncuların durumu paylaştığı canlı bir maçtır. **Plugin** (eklenti), sunucuda çalışan bir Luau betiğidir. **Replica**, bir odanın oyunculara gönderilen durum kopyasıdır. **Lane** (şerit), thread pool içindeki adlandırılmış bir kuyruktur (genelde oyun veya hesap başına bir şerit). **Hub**, gerçek zamanlı olaylar için bellekte çalışan yayınla/abone ol (publish/subscribe) santralidir. **Token**, oyuncunun kim olduğunu kanıtlamak için gösterdiği imzalı bir metindir.
 
@@ -15,6 +15,8 @@ Burada kullanılan kelimeler. **Tsunagi**, sunucunun altındaki io_uring ağ mot
 ```
 ctest
   |-- cache_test        -> what goes when the cache gets smaller
+  |-- code_test         -> code, bodies, steps and values that end in time, a full machine
+  |-- crashes_test      -> code the server died with
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -26,13 +28,13 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
 ### `Ansekai/backend/tests/cache_test.cpp` — önbellek küçülünce ne gider
 
-`ansekai/cache/cache.hpp`'yi `/tmp` içindeki bir klasörde gerçek bir depo ve 1 MB bellekle test eder. Bir thread `cache::run` çalıştırır, çok sayıda key'in nesnelerini o siler. Veritabanı yoktur: `Owner` elle doldurulur.
+`ansekai/cache/cache.hpp`'yi `/tmp` içindeki bir klasörde gerçek bir depo ve 4 MB bellekle test eder. Bir thread `cache::run` çalıştırır, çok sayıda key'in nesnelerini o siler. Veritabanı yoktur: `Owner` elle doldurulur.
 
 #### `owner(account, memory)`, `put(...)`, `there(...)`
 Özel yardımcılar: diskte çok yeri ve planının vereceği bellek payı olan bir hesap, şu kadar baytlık bir yazma, ve bir key'in orada olup olmadığı.
@@ -45,6 +47,65 @@ Bir oyunun, hiç kimsenin ve iki oyuncunun 1200 key'i, yarısı bellekte yarıs�
 
 #### `keeps_the_part_of_an_account()`
 Payı olmayan iki hesabın 20.000 key'i, ancak bir bölümünü tutan bir belleğe girer. Kendi payı olan üçüncü bir hesabın ilk key'i sonunda hâlâ oradadır; ikisi de en eski key'lerini ve yaklaşık aynı sayıda kaybetmiştir.
+
+#### `keys_on_disk_take_memory()`
+Diskteki 5 KB'lık yüz key, değerleri dışındaki her şeyle bellekte sayılır: her biri en az `kIndexOverhead`. Oyunun ve sunucunun sayıları birbirini tutar, `drop_game`'den sonra ikisi de eski yerindedir.
+
+#### `a_player_has_its_own_limit()`
+Bir oyuncu `kMaxPlayerKeys`'ten beş key fazla yazar: en eski beşi gitmiştir, diğerlerini hâlâ değiştirebilir ve başka bir oyuncunun key'i durur.
+
+#### `shrinks_an_account()`
+Diskte 700 key, sonra hesap küçük bir disk alır: sıradaki yazma en yeni key'leri bırakır ve sığandan fazlasını bırakmaz. 0 ile `shrink_account` kalanını alır.
+
+#### `shares_what_there_is()`
+Yirmi hesaba var olan belleğin iki katı söz verilir ve onu doldururlar, sonra yarısıyla bir hesap daha gelir. Payı, söz verilenin beşte biridir; bu yüzden var olanın yaklaşık beşte birini alır, diğerleri kendilerininkinin bir bölümünü korur ve `keeps_promises` planların var olandan fazlasını verdiğini söyler.
+
+### `Ansekai/backend/tests/code_test.cpp` — zamanında biten kod, gövdeler ve adımlar
+
+`ansekai/plugins/vm.hpp` ve `ansekai/worlds/room_world.hpp` dosyalarını, oyunu olmayan bir `LoopMachine` içinde gerçek kodla test eder. `kSlowdown`, sanitizer'lı bir derlemeye on kat süre verir.
+
+#### `machine_of(source)`, `tick(machine)`, `resident()`, `seconds_since(start)`
+Özel yardımcılar: bu kodun yüklü olduğu bir makine, onun 100 ms'lik bir tick'i, bu sürecin tuttuğu bellek ve bir saat.
+
+#### `the_library_keeps_the_time()`
+Bir tick'e sığandan çok daha fazla işi olan altı `string.find`, `string.gsub`, `string.match`, `string.split` ve `table.sort` çağrısı zamanında `TimedOut` olarak biter.
+
+#### `the_library_finds_the_same()`
+Aynı fonksiyonlar, saate baktıkları yerlerin çevresinde de, bulmaları, bölmeleri ve sıralamaları gerekeni yine bulur, böler ve sıralar.
+
+#### `bodies_come_and_go()`
+Üç boydaki dünyalara, arada hiç adım olmadan 30.000 gövde katılır ve ayrılır. Bir dünya `maxBodies`'ten sonraki gövdeyi reddeder ve bir raycast, tek tek katılan 1500 gövdenin her birini bulur.
+
+#### `a_step_ends_in_time()`
+Tek bir yerde 4096 gövde: adım tick'in süresiyle biter. 2B bir dünyada aynı sayıda daire: üç adım yarım saniyeden az sürer, çünkü çiftlerini almış bir dünya daha fazlasını aramaz. Sonra tek bir yerde 12.000 şekli ve aralarında 256 nesnesi olan bir `RoomWorld`: adım biter ve `late()` bunu söyler. Küçük bir sahne hiç geç kalmaz ve nesnesi olması gereken yere iner.
+
+#### `a_full_machine_goes_too()`
+Kod belleğini son bayta kadar doldurur ve bir sayı fırlatır: hata söylenir ve bu makinelerin yirmisinden sonra süreç öncekinden fazla bellek tutmaz. Uzun bir hata 2000 baytta kesilir, başka her değer ve boş bir metin "the code failed" olur. Metin olmayan baytlar, hatalarda ve log satırlarında, boyutunda kesildiğinde de UTF-8 olarak çıkar ve üst kısmı başarısız olan bir makinenin `step`'i onun hatasıyla cevap verir.
+
+#### `a_value_keeps_the_time()`
+Bir zamanlar büyük olan tek bir tabloyu 8000 kez tutan bir cevap: onu JSON'a çevirmek zamanında `TimedOut` olarak biter.
+
+### `Ansekai/backend/tests/crashes_test.cpp` — sunucunun birlikte öldüğü kod
+
+`ansekai/core/crashes.hpp` dosyasını test eder. Her "sunucu", `watch` çağıran, kod çalıştıran ve bir sinyalle ölen bir çocuk süreçtir (`fork`); test onun geride bıraktığını okur. Sinyalleri kendine ayıran sanitizer'lı bir derlemenin parçası değildir.
+
+#### `dies(code, death, build)`, `too_deep(level)`
+Özel yardımcılar: bu kod çalışırken böyle ölen bir sunucu, sinyali döndürür; ve yığını dolduran bir fonksiyon.
+
+#### `code_it_died_with_twice_stays_out()`
+Bir ölümden sonra kod hâlâ çalışır, bir gün içindeki ikiden sonra `blamed` olur ve başka kod olmaz. Ölümün sinyali neyse o kalır. `watch` bir ölümü bir kez söyler, suçlama kalır. Günler önceki bir ölüm (test kayda eski bir zaman yazar) yenisiyle birlikte sayılmaz ve başka bir derleme baştan başlar.
+
+#### `a_signal_from_outside_ends_it_too()`
+Başka bir sürecin gönderdiği bir sinyal sunucuyu hemen bitirir ve kimseye yazılmaz.
+
+#### `a_death_without_code_blames_nobody()`
+Hiç kod çalışmıyorken ölen bir sunucu suçlanacak bir şey bırakmaz.
+
+#### `a_full_stack_is_written_too()`
+Hiç yığın kalmadığında da kod yazılır.
+
+#### `blamed_code_says_why_it_does_not_run()`
+Bir `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder, başka kod yüklenir.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
 
@@ -223,7 +284,13 @@ Güvenilir bir izleyicisi (TCP benzeri) olan oda. `replica.set(key, bytes)` değ
 - Bir JSON izleyici (`delta(..., false)`) `event` değeri `room.state`, `full` true ve adları olan bir `set` haritası içeren bir JSON metni alır.
 
 #### `unreliable_players_resend_until_acked()`
-`reliable = false` olan izleyici (UDP benzeri, paketler kaybolabilir). İlk paket "kaybolur". Daha fazla değişiklikten sonra sıradaki paket tek başına yine çalışır, çünkü anahtarları yeniden adlandırır (sunucu ilkinin ulaştığını bilmez). Sonra `replica.ack(viewer, client.seq)` sunucuya istemcinin o sırayı gördüğünü söyler: `viewer.base` o seq olur ve `viewer.known` 2 anahtar içerir. Bir değişiklikten sonra yalnızca değişen değer gönderilir ve `time` anahtar adı artık pakette yoktur. Yani: onaylanana kadar yeniden gönder, sonra küçük gönder.
+`reliable = false` olan izleyici (UDP benzeri, paketler kaybolabilir). İlk paket "kaybolur". Daha fazla değişiklikten sonra sıradaki paket tek başına yine çalışır, çünkü anahtarları yeniden adlandırır (sunucu ilkinin ulaştığını bilmez). Sonra `replica.ack(viewer, client.seq)` sunucuya istemcinin o sırayı gördüğünü söyler: `viewer.base` o seq olur. Bir değişiklikten sonra yalnızca değişen değer gönderilir ve `time` anahtar adı artık pakette yoktur. Yani: onaylanana kadar yeniden gönder, sonra küçük gönder.
+
+#### `removals_have_a_size()`
+Tek bir değişiklik içinde gelip giden 100.000 anahtar geride hiçbir şey bırakmaz. Her biri 2000 uzun anahtarlı altmış değişiklik boyunca `memory()` küçük kalır: en eski silmeler unutulur. Ayak uyduran bir oyuncu değişeni alır, onları kaçıran durumun tamamını alır.
+
+#### `a_removal_reaches_a_player_before_its_ack()`
+Bir anahtar, oyuncunun henüz ack'lemediği bir pakette geldi ve silindi: silme, oyuncu ondan sonraki bir değişikliği ack'leyene kadar iki biçimde de söylenir.
 
 #### `sphere(name, x, y, z, radius, part)`
 Merkezi `a` olan `Kind::Sphere` türünde bir `Shape` döndüren özel yardımcı. `name` argümanı kullanılmaz.
@@ -238,7 +305,7 @@ Merkezi `a` olan `Kind::Sphere` türünde bir `Shape` döndüren özel yardımc�
 - 2D kipi (`flat = true`): `raycast2d` ve `overlap2d` düzlemde çalışır ve z'yi yok sayar. Işının z'si 7 olsa bile düz bir küreye çarpılır; devasa bir z boyutuyla düz bir kutuya çarpılır; sonuç noktasının z'si 0 ve normalin z'si 0'dır. Düzlemin dışındaki düz olmayan bir küre (`ball`, z 3) `raycast2d` ile yine de vurulabilir. Aynı ışın 3D'de (`raycast`) kaymış küreyi ıskalar. 2D yönü olmayan (yalnızca z) bir ışınla `raycast2d` hiçbir şey döndürmez. z'de uzak bir nokta için `overlap2d` 1, `overlap` (3D) hiç bulamaz. `at(1).front().shapes.front().flat` true'dur: bayrak korunur.
 
 #### `main()`
-Dört testi çalıştırır ve `rooms tests passed` yazar.
+Altı testi çalıştırır ve `rooms tests passed` yazar.
 
 ### `Ansekai/backend/tests/members_test.cpp` — üyeler arasında zamanında biten çağrılar
 

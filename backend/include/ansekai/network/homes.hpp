@@ -113,6 +113,9 @@ namespace ansekai::network::homes
     // Give one home the account as it is now, false when the home didn't take it
     bool deliver_account(db::Database &database, const std::string &user_id, const std::string &home);
 
+    // Is it a member of the network, from memory: known before the first request comes, and while the database is away
+    bool in_network(const std::string &member);
+
     // Is the home of a game down as far as gossip knows, or no member of the network anymore: nobody asks such a server or sends anyone there
     bool down(const std::string &home);
 

@@ -26,8 +26,11 @@ namespace ansekai::db
         // Is PostgreSQL away or not answering, rather than the statement wrong
         bool unavailable() const;
 
-        // Did the statement pass the limits of its transaction
+        // Did the statement pass the limits of its transaction, or the time any statement has
         bool too_slow() const;
+
+        // Did PostgreSQL end this one because two transactions waited for each other, it works when it runs again
+        bool deadlock() const;
 
     private:
         std::string state_;
@@ -51,7 +54,8 @@ namespace ansekai::db
         Database &operator=(const Database &) = delete;
 
         // Run a statement, $1 and the others come from the values so they can't change the SQL
-        // It gives up after the timeout, zero is the one of configure()
+        // It gives up after the timeout, zero is the one of configure(). PostgreSQL ends a statement a little before that and the connection goes on,
+        // so only a database that doesn't answer at all counts as away
         Rows query(std::string_view sql, const std::vector<Value> &values = {}, std::chrono::milliseconds timeout = {});
 
         // Run many statements without values
@@ -84,7 +88,7 @@ namespace ansekai::db
     };
 
     // How long the statements of a transaction may take and wait for a row that someone else holds. PostgreSQL ends one that takes longer and the
-    // transaction with it, the connection stays good. Zero is no limit
+    // transaction with it, the connection stays good. Zero is what the connection has
     struct Limits
     {
         std::chrono::milliseconds statement{0};
@@ -122,6 +126,25 @@ namespace ansekai::db
     // Wait in line under a name until this transaction ends: what counts and then adds does it alone, two at once can't both take the last place.
     // It needs an open transaction, the slow work comes before it
     void line_up(Database &database, const std::string &name);
+
+    // Run work that is a transaction of its own, and again when it met another one in the opposite order
+    template <typename Work> auto again_on_deadlock(Work &&work)
+    {
+        for (int attempt = 1;; attempt++)
+        {
+            try
+            {
+                return work();
+            }
+            catch (const DatabaseError &error)
+            {
+                if (!error.deadlock() || attempt == 3)
+                {
+                    throw;
+                }
+            }
+        }
+    }
 
     // Set the address that thread_connection() uses and how long a query may take
     void configure(std::string url, std::chrono::milliseconds timeout);

@@ -33,9 +33,8 @@ constexpr const char *kUnlock = "SELECT pg_advisory_unlock(7262341)";
 constexpr const char *kStayWithUs = "SET client_connection_check_interval = '5s'";
 
 // Whoever waits for a table holds back everyone who comes after it, so nobody waits long at once
-constexpr const char *kBegin = "BEGIN; SET LOCAL lock_timeout = '3s'";
+constexpr const char *kBegin = "BEGIN; SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = 0";
 
-constexpr const char *kDeadlock = "40P01";              // deadlock_detected
 constexpr std::chrono::hours kMigrationTimeout(24);     // A migration may rewrite a big table, it doesn't have the timeout of a request
 constexpr std::chrono::seconds kTryAgain(2);
 constexpr std::chrono::seconds kTellEvery(30);
@@ -199,7 +198,7 @@ void ansekai::db::run_migrations(Database &database, const std::string &folder, 
             }
             catch (const DatabaseError &error)
             {
-                bool busy = error.too_slow() || error.state() == kDeadlock;
+                bool busy = error.too_slow() || error.deadlock();
 
                 if (!busy || !patience.wait(name + " needs a table somebody else holds"))
                 {

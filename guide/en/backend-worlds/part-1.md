@@ -259,11 +259,10 @@ For each object creates a Kinematic or Dynamic body, with mass override (inertia
 
 Each room that opened with a world owns one `RoomWorld`. It is used from the room's own thread (no locking; the no-lock Jolt interfaces are used on purpose). Every public call that allocates opens a `Paying` so the memory is charged to this room's `Host`.
 
-#### Constants `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer`, `kMovingBodies`, `kMinPairs`, `kStepLength`, `kMaxCollisionSteps`
-See the table.
+#### Constants `kMovingBodies`, `kMinPairs`, `kStepLength`, `kMaxCollisionSteps`, `kMaxStepTime`
+See the table. The layers and their rules come from `plugins/physics_step.hpp`, the worlds of Luau have the same.
 
-#### `class Layers`, `class LayerVsBroadPhase`, `class LayerPairs` (private)
-The Jolt layer rules: still bodies never collide with each other; anything involving a moving-layer body collides.
+
 
 #### `vec`, `array_of`, `quat`, `shape_of` (private)
 Converters. `quat` falls back to identity when the length is near zero (here a bad quaternion never crashes). `shape_of(CastShape)` makes a Box (convex radius no more than half the smallest half-extent), Capsule or Sphere.
@@ -272,10 +271,10 @@ Converters. `quat` falls back to identity when the length is near zero (here a b
 A cast with this filter hits only still bodies and the listed objects.
 
 #### `struct RoomWorld::State`
-Holds, in this order: `host` (first so it is destroyed last), the `world` (shared `Built`), the Jolt `system`, a malloc temp allocator, a single-threaded job system, `objects` (BodyIDs in file order), `glides` (kinematic objects moving to a goal: position, rotation, seconds left), `players` (object id to body and last accepted place), `held` (objects a player holds). Also has the private `cast` helper.
+Holds, in this order: `host` (first so it is destroyed last), the `world` (shared `Built`), the `tree` and `max_bodies`, the `time` of a step with the two filters and the listener that ask it, the Jolt `system`, a malloc temp allocator, a single-threaded job system, `objects` (BodyIDs in file order), `glides` (kinematic objects moving to a goal: position, rotation, seconds left), `players` (object id to body and last accepted place), `held` (objects a player holds). Also has the private `cast` helper.
 
 #### `RoomWorld::RoomWorld(world)`
-Starts Jolt, opens a `Paying`, sizes the system: body capacity is the still body count plus 256 (`kMovingBodies`), pairs are twice that (at least 64). Adds still bodies and moving objects and calls `OptimizeBroadPhase`. The `rooms.cpp` caller makes it with `make_unique`.
+Starts Jolt, opens a `Paying`, sizes the system: body capacity is the still body count plus 256 (`kMovingBodies`), pairs are twice that (at least 64). The system itself gets room for more (`Tree::room_for`), `max_bodies` is the real limit. Adds still bodies and moving objects and calls `OptimizeBroadPhase`. The `rooms.cpp` caller makes it with `make_unique`.
 
 #### `RoomWorld::~RoomWorld()`
 Resets the state under a `Paying` so every block frees against the host that paid for it.
@@ -317,13 +316,16 @@ Kicks a dynamic object; kinematic objects are ignored.
 For kinematic objects only: records a glide to a goal in that time (at least 1/240 s). It pushes things in the way during `step`. No effect on dynamic objects.
 
 #### `put_player(object, shape, position, rotation)`
-Makes (or updates) a kinematic body for a player's synced object. Capsules and spheres stay upright (identity rotation); only boxes use the rotation. If the system is full (`GetNumBodies >= GetMaxBodies`) it silently does nothing.
+Makes (or updates) a kinematic body for a player's synced object. Capsules and spheres stay upright (identity rotation); only boxes use the rotation. If the world holds `max_bodies` it silently does nothing. Each new body is told to the `tree`.
 
 #### `drop_player(object)`
 Removes and destroys that player's body.
 
 #### `step(seconds)`
-Ignores non-positive time. The step length is cut to 0.25 s. Each glide moves its body a share of the way with `MoveKinematic` so it pushes with real speed; finished glides are removed and their speed set to zero afterwards. Players and held objects are moved to their accepted places. Collision steps are `ceil(length / (1/60))` clamped to 1..4. Then `system.Update`.
+Ignores non-positive time. The step length is cut to 0.25 s. Each glide moves its body a share of the way with `MoveKinematic` so it pushes with real speed; finished glides are removed and their speed set to zero afterwards. Players and held objects are moved to their accepted places. Collision steps are `ceil(length / (1/60))` clamped to 1..4. Then `system.Update`, `kMaxStepTime` (200 ms) at most: once the time is over nothing touches anymore in this step and it ends.
+
+#### `late()`
+Did the last step run out of time. Some things that touch went through each other then. `rooms.cpp` ends a room whose world is late five times in a row.
 
 #### `memory()`
 Bytes charged to this room's host (shared shapes excluded).
@@ -429,6 +431,7 @@ Registers: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/f
 | `kMinPairs` | 64 | minimum body pairs |
 | `kStepLength` | 1/60 s | longest collision step |
 | `kMaxCollisionSteps` | 4 | collision steps per `step` |
+| `kMaxStepTime` | 200 ms | time of one `step`, a level needs a few milliseconds at most |
 | step cap | 0.25 s | `step` cuts a longer time |
 | `kMaxNameSize` (routes.cpp) | 64 | world name |
 | `kMaxPanelFile` | 512 KB | panel-saved file |

@@ -23,7 +23,7 @@ Kelimeler: Ansekai = oyun backend'i. main = merkezi sunucu. node = filodaki tek 
                                    v                        v
                           Kura deposu, bucket "cache"   rooms::watch
  main.cpp: başlangıçta open(), kendi thread'inde run() (sweep, atılan nesneler, compact).
- usage/accounts.cpp: disk_bytes(), make_room().  network/homes.cpp, games/routes.cpp: drop_game().  players/players.cpp: drop_player().
+ usage/accounts.cpp: disk_bytes(), make_room().  loops/loops.cpp: shrink_account().  network/homes.cpp, games/routes.cpp: drop_game().  players/players.cpp: drop_player().
 ```
 
 `cache.cpp` HTTP'den habersizdir. `routes.cpp` tabloları bilmez; yalnız public fonksiyonları çağırır.
@@ -41,7 +41,8 @@ istemci -> http_call: JSON nesnesi + content type tamam mı? oyun anahtarı tama
              only_new ve key var mı? -> Exists (409)
              store_value:
                Disk: yeni Kura nesnesi ÖNCE yazılır (kilitsiz)
-               mutex: eskiyi bul, fit_memory | fit_game + fit_disk
+               Disk: shrink_account, shrink_game (küçülmüş bir sınır)
+               mutex: eskiyi bul, fit_player, Disk için fit_game + fit_disk, ikisi için fit_memory
                       yer yok -> Full (403), yeni nesne silinmek üzere sıraya alınır
                       varsa item, sayaçlar, bitiş güncellenir
                kilit açılır; forget(objects) eski nesneleri Kura'dan siler
@@ -51,9 +52,9 @@ istemci -> http_call: JSON nesnesi + content type tamam mı? oyun anahtarı tama
 
 Okuma (`cache.get`): `mutex` altında find (süresi dolmuş key'i atar), `touch`. Memory hemen döner. Disk: nesne adı kopyalanır, kilit açılır, nesne Kura'dan okunur. Bulunamazsa 404 `key_not_found`.
 
-Sweep: `run()` thread'i her 5 saniyede bir `sweep()` çağırır; `expiries`'in önünden en çok `kSweepBatch` (10000) süresi dolmuş item alır ve nesnelerini atar, her `kCompactEvery` (120) turda Kura deposu sıkıştırılır.
+Sweep: `run()` thread'i her 5 saniyede bir `sweep()` çağırır; `expiries`'in önünden süresi dolan her key'i alır, nesnelerini atar ve artık hiçbir şey tutmayan hesapları unutur. Kura deposu on dakikada bir sıkıştırılır; disk bir değeri almadıysa ya da değerlerden çok fazla ölü bayt tutuyorsa 30 saniye sonra.
 
-Çok sayıda key birden (`drop_game`, `drop_player`, `shrink_game`, `make_room`): `take_out` 500 key'i (`kAtOnce`) çıkarır, kilidi bırakır ve daha varsa devam eder. Nesne adları `garbage` içine gider, onları `run()` thread'i siler.
+Çok sayıda key birden (`drop_game`, `drop_player`, `shrink_account`, `shrink_game`, `make_room`, sweep): `take_out` 500 key'i (`kAtOnce`) çıkarır, kilidi bırakır ve daha varsa devam eder. Nesne adları `garbage` içine gider, onları `run()` thread'i siler.
 
 Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, bytes)` çağırır; hesabın en eski disk key'leri önce gider ("bulut kayıtları önbellekten önce gelir").
 
@@ -61,7 +62,7 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 
 | Durum | Nerede | Yeniden başlatmada kalır mı |
 |---|---|---|
-| item'lar, kullanım listeleri, bitiş haritası, hesap/oyun/node sayaçları | bellek, `cache.cpp` içindeki globaller, `mutex` altında | hayır |
+| item'lar (diskteki key'ler de, değerleri dışında), kullanım listeleri, bitiş haritası, hesap/oyun/node sayaçları | bellek, `cache.cpp` içindeki globaller, `mutex` altında | hayır |
 | bellek katmanı değerleri | bellekte `Item::value` | hayır |
 | disk katmanı değerleri | Kura bucket `cache`, yol `config.cache_path` (varsayılan `<source>/cache`), her yazma bir nesne (`o<sayaç>`) | hayır: `open` başlangıçta deponun dosyalarını siler |
 | oyunun kendi disk limiti `maxDisk` | veritabanı, modül ayarları `cache` (`games::set_module_settings`) | evet |
@@ -83,6 +84,7 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 - Kura açılamaz ya da bucket yapılamaz: `open` `std::runtime_error` fırlatır, başlangıç başarısız olur.
 - Disk yazması başarısız: `Result::Failed`, HTTP 503 `cache_unavailable`.
 - Tahliyeden sonra bile yer yok: `Result::Full`, HTTP 403 `cache_full`; yeni nesne silinir.
+- Buradaki hesapların planları birlikte `ANSEKAI_CACHE_MEMORY`'den fazla bellek veriyor: bellek doluyken her pay aynı oranda küçülür. `keeps_promises` bunu söyler ve adminler uyarı alır.
 - Nesne silme başarısız: yalnız loglanır; çöp bir sonraki başlangıca kalır, `open` eski deponun dosyalarını siler. Bu, küçük önbellekte de büyüğünde de aynı kısa süreyi alır. Key tablolardan zaten çıkmıştır.
 - Okurken disk nesnesi yok: okuma "bulunamadı" döner.
 - Çökme ya da yeniden başlatma: tüm key'ler bilerek kaybolur.
@@ -95,11 +97,11 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 - Shared (oyun geneli) key'ler: istemci okuyabilir, yalnız sunucu kodu (plugin) yazar; istemci 403 `read_only_key` alır.
 - Panel rotaları, oyunun sahibi olan giriş yapmış kullanıcı ister (yoksa 404 `game_not_found`); `maxDisk` 0 ile planın `cache_disk` değeri arasında olmalı.
 - Key id'leri game, player ve name'i sıfır karakteriyle birleştirir; bu karakter bunların içinde olamaz, bu yüzden id'ler çakışmaz.
-- Limitler: her key'e `kEntryOverhead` (96 bayt) eklenir, böylece çok sayıda küçük key limiti kandıramaz; bellek garantisi, bir hesabın kendi payı içindeki başka bir hesabı tahliye etmesini engeller.
+- Limitler: bir key gerçekten tuttuğu kadar sayılır, bellekte `kEntryOverhead` (440 bayt) ile adı ve değeri. Diskteki bir key orada sayılır, bellekte de `kIndexOverhead` (580 bayt) ve adıyla. Bir oyuncunun bir oyunda 1000 key'i olur (`kMaxPlayerKeys`). Bellek garantisi, bir hesabın kendi payı içindeki başka bir hesabı tahliye etmesini engeller.
 
 ## Performans sınırları
 
-- Tüm tablolar için tek global `mutex` var; altındaki iş küçüktür (disk yok), çok key giderken de en çok 500 key'dir. Bir sweep en çok 10000 key siler.
+- Tüm tablolar için tek global `mutex` var; altındaki iş küçüktür (disk yok), çok key giderken de, sweep'te de, en çok 500 key'dir.
 - Disk okuma ve yazma, Kura cevap verene kadar çağıran thread'i bekletir.
 - 64 stripe: ilgisiz key'ler aynı stripe'ı paylaşıp birbirini bekleyebilir.
 - Bellek tahliyesi her hesaba en eski key'ini sorar ve payını aşanlardan en uzun süre önce kullanılmış olanı alır. Maliyeti key başına değil, hesap başına bir bakıştır.
@@ -107,14 +109,14 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 
 ## Nasıl test edilir
 
-- [`backend/tests/cache_test.cpp`](../../tests/cache_test.cpp): küçülen bir limit yalnız o oyunun en eski key'lerini alır, `make_room`, `drop_game` ve `drop_player`, ve bir hesabın dolu bellekte kendi payını koruması.
+- [`backend/tests/cache_test.cpp`](../../tests/cache_test.cpp): küçülen bir limit yalnız o oyunun en eski key'lerini alır, `make_room`, `drop_game` ve `drop_player`, diskteki key'lerin bellekte sayılması, bir oyuncunun kendi sınırı, küçülen bir planın en eski key'leri düşürmesi, bir hesabın dolu bellekte kendi payını koruması ve planlar olandan fazlasını verdiğinde herkesin onu paylaşması.
 - Uçtan uca, `backend/tests/e2e/` içinde: `storage.py` ("Files and the cache": rotalar, limitler, panel ayarları, soket `cache.set`, plugin `ansekai.cache.*`), `billing.py` (kredi ile cache çağrılarının engellenmesi ve açılması), `latency.py`, `soak.py` / `network.py` (önbelleği kullanan plugin ve rota çağrıları).
 
 ## Nasıl eklenir / değiştirilir
 
 1. Yeni istemci metodu: `add_routes`'a (`routes.cpp`) bir satır, `run_call`'a bir dal (okumalar shared-key yazma engelinden önce), gerekiyorsa `cache.hpp` / `cache.cpp` içine bir depo fonksiyonu; diğer taşımalar için `client_call`'ı çağıran `players/routes.cpp`'yi kontrol et.
-2. Limit değiştirmek: `cache.hpp` içinde `kMaxValueSize`, `kMaxTtlSeconds` ya da `kEntryOverhead`. `kMaxValueSize` istek boyutu limitinin altında kalsın.
+2. Limit değiştirmek: `cache.hpp` içinde `kMaxValueSize`, `kMaxTtlSeconds` ya da `kMaxPlayerKeys`. `kMaxValueSize` istek boyutu limitinin altında kalsın. `kEntryOverhead` ve `kIndexOverhead` ölçülmüştür: `Item` ya da Kura'nın dizini değişince yeniden ölç.
 3. Yeni yazma seçeneği: `Write`'a alan ekle, `read_write`'ta ayrıştır, `set` ya da `increment` içinde kullan.
 4. Yeni sonuç: `Result`'a ekle, döndür, `result_answer`'da eşle, `plugins/vm.cpp` içindeki `check_cache`'i kontrol et.
-5. Tahliyeyi değiştirmek: `fit_memory`, `fit_disk`, `fit_game`; "`keep` asla tahliye edilmez" kuralını ve `mutex` altında olmayı koru.
+5. Tahliyeyi değiştirmek: `oldest_lent`, `fit_memory`, `fit_disk`, `fit_game`; "`keep` asla tahliye edilmez" kuralını ve `mutex` altında olmayı koru.
 6. Item'ları `unlink` eden her yeni kod, kilitten sonra `forget(objects)` ya da `throw_away(objects)` çağırmalı ve `mutex` tutarken asla Kura'yı çağırmamalı. Çok key kaldıran kod `take_out`'tan geçer.

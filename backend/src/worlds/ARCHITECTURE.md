@@ -94,6 +94,7 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 - The same file comes again while the sweep takes the bytes of an older version out: the upload waits for the trash row, asks the store and brings the bytes again. A version never gets its row without its bytes.
 - `put_object` fails: 500 `storage_failed`.
 - Bad or missing file when a room opens: `shared` returns an error (default "the file of the world is missing"); failures are not cached; the room does not start (`world_unavailable`).
+- A step of a room takes 200 ms at most (`kMaxStepTime`), then the rest of its contacts are left out and `late()` says so. Five in a row end the room with "the world of the room takes too long to move".
 - Shapes too big: `kMaxShapeMemory` error; `std::bad_alloc` becomes "its shapes don't fit in memory".
 - No memory left when a room opens: the versions no room holds go first; when the open rooms of the game take 256 MB or the server is at its total, the room gets `world_unavailable` and the reason is in the log of the server.
 - The game was locked or its account held after the ticket: 423 `game_locked` or 403 `account_suspended`, the file isn't looked at.
@@ -116,6 +117,7 @@ One migration: `150_worlds.sql`. `worlds` (unique per game and name, engine `pan
 ## 9. How it is tested
 
 - `backend/tests/e2e/worlds.py`: `test_worlds` (routes, tickets, checks, limits, locked games and held accounts, deploy keys, delete) and `test_room_worlds` (templates, rooms, plugin reaching the world, purge); helpers `world_file`, `world_file_with_objects`, `upload_raw`, `every_shape`, `upload_world`, `arena`.
+- `backend/tests/code_test.cpp`: a level of 12,000 shapes in one place ends its step in time and is late, a small one never is.
 - `backend/tests/fuzz/world_fuzz.cpp`: a taken file must stay in the totals and build in `kMaxShapeMemory` or fail with a message, and `parse(write(w))` must match. It is the only caller of `write`.
 - `backend/tests/e2e/network.py` touches the remote-home world fetch.
 

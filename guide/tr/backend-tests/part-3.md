@@ -148,6 +148,21 @@ Neyi kanıtlar: iki oyuncuya dokunan home kodu, başka yerdeki bir oda onlardan 
 Akış: hediyeleri alan oyuncu, adım sayan bir Europe odasındadır. Home'un bir rpc'si önce verene, sonra alana ekler, beş kez; her çağrı 200 cevaplamalıdır ve test ne kadar sürdüklerini yazar. Sonunda `given` 5, `coins` 25'tir ve home'da odanın saydığı her adım vardır.
 
 
+#### `test_remote_open(admin, path)`
+Neyi kanıtlar: oyunun kodu transaction'ının ortasında oda açar ve çalışan odalar alır.
+Akış: bir rpc bir plan yazar, davetli bir oyuncuyla bir oda oluşturur, bir oyuncu daha ekler, sonra testin bir trigger'ının her biri için veritabanını 0,7 saniye beklettiği üç değer yazar. Europe'taki bir node ve home için: odanın `start`'ı planı bulur, iki oyuncu da bilet alır, üçüncüsü `not_invited` duyar ve kayıt üç saniye sonra hâlâ açıktır. Aynı rpc sonunda bir hatayla ne kayıt ne odadan bir iz bırakır, `ansekai.rooms.close` ile kapalı bir kayıt bırakır ve oda başlamaz, kodu hemen biten bir şablonla da "error" diyen bir kayıt bırakır. Sonda node öldürülür: kayıt kapanır ve oyunun logları bir odanın başlamadığını söyler.
+
+#### `test_remote_flood(admin, path)`
+Neyi kanıtlar: durmadan yazan bir oda diğerlerinden bir şey almaz.
+Akış: bir oda saniyede 32 tick'in her birinde 11 KB'lık 40 cache değeri yazar. Aynı node'da yanında aynı oyunun bir odası ve başka bir hesabın bir odası çalışır; ikisi de her tick'te daha önce hiç okumadığı bir yolu okur, yani her okuma home'u bekler. İkisi de cevap almalıdır, diğer oyun saniyede 4'ten fazla. Sonra main 15 saniye SIGSTOP ile durdurulur: node en çok 150 MB büyüyebilir ve SIGCONT'tan sonra odalar devam eder.
+
+#### `test_blocked_call(admin, path)`
+Neyi kanıtlar: arka planda bekleyemeyen bir çağrı, burada `table.sort` içinde, odasını on saniye tutar, daha uzun değil. Main hemen öncesinde SIGSTOP ile 25 saniye durdurulur.
+
+#### `test_older_node(admin, path)`
+Neyi kanıtlar: eski bir sürümün gerçek bir sunucusu, şimdiki main'in yanında hiçbir yazmayı kaybetmez. Yalnızca `E2E_OLDER_NODE` (binary'si) ve `E2E_OLDER_NODE_DIR` (derlendiği backend klasörü) verilince çalışır.
+Akış: node şimdiki derlemeyle katılır ve eskisiyle yeniden başlar. TCP, QUIC ve HTTP için oradaki bir oda 500 yol yazar; bu sırada main'in veritabanı 6 saniye yoktur ve main yeniden başlar. 500'ün hepsi orada olmalıdır.
+
 ### `Ansekai/backend/tests/e2e/load.py` — oda yük testi sürücüsü
 
 Docstring: odalar dolarken tick hızının, tick'ler arası boşlukların ve ping'in nasıl dayandığını gösterir. Yalnızca adı verilirse çalışır. Botlar aynı makinede çalışır; bu yüzden sayılar makineden daha iyi olamaz. En az 4 çekirdek ve `taskset` varsa sunucu çekirdeklerin ilk yarısına, botlar ikinci yarısına sabitlenir (pin), sanki iki makine gibi.

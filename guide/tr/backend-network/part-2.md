@@ -224,7 +224,7 @@ Bu sunucuya şu anda hangi veritabanlarının cevap verdiği: `{postgres, scylla
 Main bir node'a veritabanlarını sorar. `node_rekey` ile aynı bilet kuralı, yoksa 404. `databases_here()` cevaplar.
 
 #### `admin_databases(request)` (özel rota işleyicisi, `GET /api/admin/network/databases`)
-Yalnızca yönetici. Her node'a aynı anda sorar (`homes::call_member` ve 60 saniyelik bir biletle `std::async`) ve kendi veritabanlarına bakar. `{members, scylla}` cevaplar: `members` her adı durumuna eşler; cevap vermeyen ya da bu rotası olmayan bir sürüm çalıştıran node için null'dur ve bir node'dan yalnızca doğru türdeki alanlar alınır. `scylla`, burada bir küme ayarlı olup olmadığını, sayfada yazılan kullanıcıyı ve bir şifre saklanıp saklanmadığını söyler, şifreyi asla söylemez.
+Yalnızca yönetici. Her node'a aynı anda sorar (`homes::call_member` ve 60 saniyelik bir biletle `std::async`) ve kendi veritabanlarına bakar. `{members, scylla}` cevaplar: `members` her adı durumuna eşler; cevap vermeyen ya da bu rotası olmayan bir sürüm çalıştıran node için null'dur ve bir node'dan yalnızca doğru türdeki alanlar alınır, bir sorunun metni bütün bir harfte 200 bayta kesilir. `scylla`, burada bir küme ayarlı olup olmadığını, sayfada yazılan kullanıcıyı ve bir şifre saklanıp saklanmadığını söyler, şifreyi asla söylemez.
 
 #### `admin_scylla(request)` (özel rota işleyicisi, `POST /api/admin/network/scylla`)
 Yalnızca yönetici. Gövde `{user, password}`, her biri en fazla `kMaxLogin` harf; kullanıcısız bir şifre 400 `invalid_login` verir. Boş bir kullanıcı girişi kaldırır, şifresiz bir kullanıcı oradaki şifreyi korur. Girişi şifre kilitli olarak kaydeder, ayarları yeniden yükler, `scylla::login_changed` çağırır ve `push_keys` ile node'lara verir.
@@ -254,7 +254,7 @@ Adminin unuttuğu üyelerin `{name, key}` JSON dizisi, en eskisi başta. Anahtar
 Bir üyeyi `network_members`'tan `network_removed`'a taşır. Sertifikasının açık anahtarı orada saklanır: kullanımını onunla imzalamıştır ve burada olduğu ayların kullanımı faturada kalır (`usage/shared.cpp`). Çağıranlar: `take_key`, `admin_remove`.
 
 #### `take_key(database, gossip_key, network_secret, removed, forgotten)` (özel)
-Bir node main'den gelen yeni anahtarları tek bir transaction içinde kaydeder: gossip anahtarı (`site::secrets::seal` ile kilitli); ağ sırrı (yalnızca tam olarak 48 harfse, çünkü eski bir main hiç göndermezdi); çıkarılan her ad için `take_out` ve `gossip::forget`; ve unutulan her anahtar `network_forgotten` içine girer, o adın üye satırı yalnızca hâlâ bu anahtara sahipse silinir ve gossip'ten düşürülür: ad altındaki yeni bir sunucunun başka bir anahtarı vardır. Sonra commit, `load_forgotten` ve `site::load`. Çağıranlar: `node_rekey` ve `refresh_key`. Node, sürüm (release) istemek için kullandığından ağ sırrını saklar.
+Bir node main'den gelen yeni anahtarları tek bir transaction içinde kaydeder: gossip anahtarı (`site::secrets::seal` ile kilitli); ağ sırrı (yalnızca tam olarak 48 harfse, çünkü eski bir main hiç göndermezdi); çıkarılan her ad için `take_out` ve `gossip::forget`; ve unutulan her anahtar `network_forgotten` içine girer, o adın üye satırı yalnızca hâlâ bu anahtara sahipse silinir: ad altındaki yeni bir sunucunun başka bir anahtarı vardır. Sonra commit, `load_forgotten` ve `site::load`; unutulan adlar gossip'ten ancak ondan sonra çıkar ve bağlantılarını kaybeder: anahtarları unutulmuş sayılmadan önce başka bir sunucunun haberi onları geri getirirdi. Çağıranlar: `node_rekey` ve `refresh_key`. Node, sürüm (release) istemek için kullandığından ağ sırrını saklar.
 
 #### `node_rekey(request)` (özel rota işleyicisi, `POST /api/network/rekey`)
 Main yeni anahtarları bir node'a iter. Yalnızca bu sunucu bir node ise ve istekte `user == "-"` ve `game == "-"` olan geçerli bir bilet (`homes::read_ticket`) varsa ("üyeden üyeye" bileti) kabul eder. Aksi halde 404. Gövdede 64 harflik bir `gossipKey` ve bir `removed` dizisi gerekir, yoksa 400; `networkSecret` isteğe bağlıdır (eski bir main göndermez; 48 harf değilse `take_key` yok sayar), `forgotten` ve `scylla` da öyle. `take_scylla`, `take_key` ve `scylla::login_changed` çağırır. `{}` döndürür.
@@ -395,8 +395,8 @@ Her tarafın imzaladığı metni birebir kurar. Hello metni ağ id'sini, çağı
 #### `known_key(member)` (özel)
 Üyenin açık imzalama anahtarı, yalnızca gossip sağlığından (hiçbir zaman veritabanından değil, çünkü olay döngüsü veritabanını bekleyemez). Bilinmiyorsa `""`.
 
-#### `peer_address(member)` (özel)
-Nereye gönderileceği: üyenin adındaki ana bilgisayar (şema, yol ve port ayıklanır; `[ipv6]` işlenir) ve gossip'in duyduğu peer portu. Gossip üyeyi bilmiyorsa, portu 0 ise ya da status'u `dead` ise boştur.
+#### `peer_address(member, transport)` (özel)
+Nereye gönderileceği: üyenin adındaki ana bilgisayar (şema, yol ve port ayıklanır; `[ipv6]` işlenir) ve gossip'in duyduğu peer portu. Gossip üyeyi bilmiyorsa, portu 0 ise ya da status'u `dead` ise boştur. Üye `kNamedFormat`'ın (3) altında bir format konuşuyorsa QUIC için de boştur: bir QUIC çağrısının başındaki selamı bilmez ve HTTP alır.
 
 #### `encode_request(method, target, headers, body, content_type)` — namespace `peers`, başlıkta değil
 Bir isteği paketler: method, target (sorgulu yol), content type, başlık sayısı, her başlık, gövde.
@@ -407,8 +407,8 @@ Status (4 bayt), content type, gövdeyi paketler.
 #### `decode_answer(data)`
 Tersi; bayt kısa ya da bozuksa boş döner.
 
-#### `run_request(router, data, peer)`
-Bir isteği çözer ve HTTP sunucusunun yapacağı gibi router üzerinden çalıştırır. Bozuk biçim ya da 64'ten fazla başlık 400 `bad_request` verir. `Content-Type` ve `Content-Length` başlıklarını ekler, hedefi `?` işaretinden böler, `request.secure = true` ayarlar (mühürlü ya da QUIC üzerinden geldi) ve `request.peer` değerini çağıranın IP'si yapar. Rota bir `Stream` rotasıysa 501 `peer_unsupported` döndürür (çağıran bunun üzerine HTTP kullanır). Aksi halde `router.handle`. TCP için bir havuz thread'inde çalışır, bu yüzden rotalar veritabanını kullanabilir. TCP ve `answer_request` tarafından kullanılır.
+#### `struct Taken`, `take_request(data, peer, taken)`, `run_request(router, request)`
+`take_request` bir çağrının baytlarını bir `Taken`'a çözer; `request`'inin gösterdiği metinler onundur. Bozuk biçim ya da 64'ten fazla başlık için false. `Content-Type` ve `Content-Length` başlıklarını ekler, hedefi `?` işaretinden böler, `request.secure = true` ayarlar (mühürlü ya da QUIC üzerinden geldi) ve `request.peer` değerini çağıranın IP'si yapar. `run_request` onu HTTP sunucusunun yapacağı gibi router üzerinden çalıştırır. Rota bir `Stream` rotasıysa 501 `peer_unsupported` döndürür (çağıran bunun üzerine HTTP kullanır). Aksi halde `router.handle`. TCP için bir havuz thread'inde çalışır, bu yüzden rotalar veritabanını kullanabilir. `answer_request` tarafından kullanılır.
 
 #### Soketler
 Bu dosyadaki her soket beklemesi `sockets.cpp` içindedir ve biteceği bir zamanı vardır.
@@ -458,13 +458,13 @@ Bir bağlantıya tek bir frame mühürleyip yazar (döngü thread'inde). Bağlan
 `pending` içindeki tüm tam frame'leri okur. Çok büyük bir boyut false döndürür. Her frame bir sonraki alma sayacıyla çözülür; şifre çözme hatası ya da eksik id false döndürür (kapat). İstek sonra thread havuzuna, üyesinin şeridine gider; worker cevabı `answer_request` ile üretir ve mühürlü cevabı `loop.post` ile döngü thread'ine geri gönderir. Havuz doluysa hemen `busy_response` gönderir ve bağlantı kaybolmuşsa false döner.
 
 #### `answer_request(router, request, peer)` — public
-`encode_answer(run_request(...))`; yanında giden 64 baytla (çağrının numarası ve etiket) `kMaxFrame`'e sığmayan bir cevap 507 `answer_too_large` olur: karşı taraf fazlasını almaz, daha büyük bir frame bağlantıyı ve üzerindeki her çağrıyı bitirirdi. `take_frames` ve `webtransport/server.cpp` içindeki QUIC sunucusu çağırır.
+`take_request`, `run_request`, sonra `encode_answer`; istek olmayan baytlar 400 `bad_request` verir. Cevap `unheard` ise boştur: çağıran o zaman hiçbir şey göndermez. Yanında giden 64 baytla (çağrının numarası ve etiket) `kMaxFrame`'e sığmayan bir cevap 507 `answer_too_large` olur: karşı taraf fazlasını almaz, daha büyük bir frame bağlantıyı ve üzerindeki her çağrıyı bitirirdi. `take_frames` ve `webtransport/server.cpp` içindeki QUIC sunucusu çağırır.
 
-#### `busy_answer()` — public
-Kodlanmış `busy_response` (QUIC havuzu dolduğunda).
+#### `busy_answer(router, request, peer)` — public
+Dolu havuzun almadığı bir çağrı için kodlanmış `busy_response`. `router.unheard`, üyesinin hiçbir şey duymamasının daha iyi olduğunu söylüyorsa boştur.
 
 #### `serve_quic(address, port, certificate, key, router)` — public
-`rooms = false`, `peers = &router` ve bir `member` denetimiyle bir `webtransport::Server` başlatır ve çağıran thread üzerinde çalıştırır (sonsuza dek bloke eder). `member`, adın anahtarını gossip'te arar (`known_key`) ve `signed_quic` üzerindeki imzayı doğrular; bilinen anahtarı olmayan bir ad kimse değildir. `main.cpp` içinde bir thread'den çağrılır.
+`rooms = false`, `peers = &router` ve bir `member` denetimiyle bir `webtransport::Server` başlatır ve çağıran thread üzerinde çalıştırır (sonsuza dek bloke eder). `member`, adın anahtarını gossip'te arar (`known_key`) ve `signed_quic` üzerindeki imzayı doğrular; o anahtarı döndürür; bilinen anahtarı olmayan bir ad ya da yanlış bir imza boş metin alır. `member_keys` her üyenin şimdiki anahtarını verir; sunucu onunla, çıkarılan ya da anahtarını değiştiren üyelerin bağlantılarını kapatır. `main.cpp` içinde bir thread'den çağrılır.
 
 #### `name_of(transport)` / `transport_from(name)` — public
 Enum ile `"http"`, `"tcp"`, `"quic"` arasında dönüştürür. `transport_from` başka her şey için boş döner; yönetici girdisini ve main'in cevaplarını doğrulamak için kullanılır.
@@ -479,7 +479,7 @@ Atomic mevcut transport'u okur ve yazar.
 Bir üyeye giden bağlantıları dinlendirmeden bırakır. Bir üye çıkarıldığında ya da unutulduğunda `network.cpp` çağırır.
 
 #### `call(member, method, target, headers, body, content_type, timeout = 15 s)` — public
-`std::expected<Answer, Missed>` döndürür. Transport `Http` ise bir çağrı sayar ve `Unsent` döner. Aksi halde: adresi arar (yoksa: bir geri dönüş sayar, `Unsent`); isteği kodlar; bir TCP bağlantısı (ya da QUIC istemcisi) alır ve gönderir. Süre her şey için tektir: üyeyi bulmak, bağlanmak, bağlantıyı beklemek, yazmak ve cevap. Gövdesinde `peer_unsupported` bulunan bir 501 geri dönüş sayılır ve `Unsent` olur; cevap yoksa bir geri dönüş sayar, bağlantıları bırakır ve üye dinlenir. Başarıda geçen süreyi ekler. Çağıranlar: `homes::call_member` (`homes.cpp`) ve `rooms/network.cpp`.
+`std::expected<Answer, Missed>` döndürür. Transport `Http` ise bir çağrı sayar ve `Unsent` döner. Aksi halde: adresi arar (yoksa: bir geri dönüş sayar, `Unsent`); isteği kodlar; bir TCP bağlantısı (ya da QUIC istemcisi) alır ve gönderir. Süre her şey için tektir: üyeyi bulmak, bağlanmak, bağlantıyı beklemek, yazmak ve cevap. Gövdesinde `peer_unsupported` bulunan bir 501 geri dönüş sayılır ve `Unsent` olur; cevap yoksa bir geri dönüş sayar, bağlantıları bırakır ve üye dinlenir. Üyeyi dinlenirken bulan bir çağrı dinlenmeyi uzatmaz, böylece yoğun bir üye on saniye sonra transport'a geri döner. Başarıda geçen süreyi ekler. Çağıranlar: `homes::call_member` (`homes.cpp`) ve `rooms/network.cpp`.
 
 #### `serve_tcp(address, port, router)` — public
 Çağıran thread üzerinde bir Tsunagi olay döngüsü çalıştırır (1024 giriş, her biri 16 KiB'lık 1024 buffer) (bloke eder). Dinler ve kabul edilen her bağlantı için: 256 ya da daha fazla bağlantı hello demediyse reddeder; peer IP'siyle bir `Incoming` oluşturur; alınan baytları `pending` içine ekler (EOF, hata ya da 32 MiB + 8'den fazlasında kapatır), sonra `take_hello` ya da `take_frames` çalıştırır. Kabul edilen her soket `sockets::watch` alır. Bir saniyelik bir zamanlayıcı, hello'yu 5 saniyede tamamlamayan bağlantıları ve gossip'in artık tanımadığı ya da şimdi başka bir anahtarla imzalayan bir üyenin bağlantılarını kapatır. `members call on tcp <address>:<port>` yazdırır. Çağıran: `main.cpp` içinde bir thread'de, yalnızca `config.peer_port` 0 değilse (aynı kural `serve_quic` için de geçerli; 0 üyeleri yalnızca HTTP'de bırakır).

@@ -6,6 +6,8 @@ Sembol başına ayrıntı: [guide/tr/backend-root/part-1.md](../guide/tr/backend
 
 - `CMakeLists.txt`: `ansekai_core` (statik, `main.cpp` hariç tüm `src/*.cpp`) ve `ansekai` çalıştırılabilir dosyasını (`src/main.cpp`) üretir. Kardeş klasörlerden `tsunagi` (io_uring motoru) ve `kura` (nesne deposu), sistem kütüphaneleri (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra) ve sabitlenmiş indirmeler: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
 - `cmake/luau-saturate.cmake`: her taze Luau indirmesinde bir kez çalışır. `VM/src/lnumutils.h` içindeki double'dan int ve int64'e çevirme makrolarını sınırlayan (clamp) inline fonksiyonlarla değiştirir (NaN 0 olur).
+- `cmake/luau-time.cmake`: ondan sonra çalışır. Luau kütüphanesinin kendi uzun döngüleri olan fonksiyonları (`string.find`, desenler, `string.split`, `table.sort`) süreyi kod gibi sorar, böylece onunla birlikte biter.
+- `cmake/box2d-pairs.cmake`: her taze Box2D indirmesinde bir kez çalışır. Alabileceği bütün çiftleri almış bir 2B dünya o adımda daha fazlasını aramaz.
 - `src/main.cpp`: sadece bağlar. Modüllerin `configure/start/open/add_routes/run` fonksiyonlarını çağırır, thread nesnelerine sahiptir, durma sırasına sahiptir.
 
 ## Başlangıç akışı
@@ -18,6 +20,7 @@ SIGTERM/SIGINT bloklanır
   -> watchdog thread
   -> db::configure, wait_for_database, run_migrations
   -> site::load, network::start, homes::load, configure(billing, alerts, operations, metrics)
+  -> crashes::watch   (sunucu önceki sefer öldüğünde kimin kodu çalışıyordu)
   -> scylla::start, storage::open, cache::open
   -> SessionTable, http::Server, route'lar, set_forward, set_sockets
   -> data::leases::load, rooms::forget_lost   (ilk port açılmadan önce)
@@ -57,7 +60,7 @@ SIGTERM -> signal thread
 
 - Bellek: usage sayacı, loop ve room log tamponları, oturumlar (`link::SessionTable`), room'lar, loop'lar. Çökerse yaklaşık 5 saniyelik sayılar kaybolur (ticker ve son yazmanın sebebi budur).
 - Veritabanı: PostgreSQL (migration'lar `backend/migrations` içinde), ağın usage ve logları için ScyllaDB (`backend/cql`).
-- Dosyalar: `.env` ve `migrations/` binary'ye gömülü mutlak yol `ANSEKAI_SOURCE_DIR` ile bulunur; `storage/` ve `cache/` varsayılan olarak onun altındadır, `config.storage_path`/`cache_path` verilmediyse.
+- Dosyalar: `.env` ve `migrations/` binary'ye gömülü mutlak yol `ANSEKAI_SOURCE_DIR` ile bulunur; `storage/` ve `cache/` varsayılan olarak onun altındadır, `config.storage_path`/`cache_path` verilmediyse. `<depolama yolu>.crashes`, sunucu öldüğünde kimin kodunun çalıştığını tutar (`core/crashes`).
 
 ## Thread'ler ve kilitler
 
@@ -88,7 +91,7 @@ SIGTERM -> signal thread
 
 ## Nasıl test edilir
 
-`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `crashes_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
 
 ## Nasıl eklenir veya değiştirilir
 

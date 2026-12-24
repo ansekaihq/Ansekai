@@ -321,14 +321,17 @@ E-postaya göre seçer. Satır yoksa veya satırda parola yoksa (bir Google oyun
 #### `count_idle_guests(database, game_id, days)`
 Bu günlerle yapılacak bir temizliğin sileceği misafirlerin sayısı (panel önizlemesi). Önce `token_settings` çağırır, bu yüzden yan etki olarak oyunun anahtar satırını oluşturabilir.
 
+#### `delete_rows(database, game_id, condition, value)` (özel)
+Bir oyunun, bir koşulun adlandırdığı oyuncularını tek transaction içinde siler. Oyuncu verisinin her yazımı gibi önce oyunun sayıları için sıraya girer (`data::line_up`) ve başka bir transaction ile ters sırada karşılaştıysa yeniden çalışır (`db::again_on_deadlock`). Önbelleğin key'leri satır tanımaz, bu yüzden her biri için onları `cache::drop_player` unutur: süresi olmayan bir key sonsuza kadar kalırdı. Giden satırları verir.
+
 #### `delete_idle_guests(database)`
-Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, temizliği açık olan ve şu anda durdurulmuş oyunlar için `guests_from = now()` ayarlar, böylece misafirlerinin günleri oyun döndüğünde yeniden başlar. Sonra bir parti 500'den küçük olana kadar 500'lük partiler halinde siler. İlişkili satırlar veritabanı üzerinden gider (oturumlar, kayıtlar, dosyalar, odalardaki koltuklar cascade/trigger ile; kod yorumu trigger'ların baytları plana geri verdiğini söyler). Önbelleğin key'leri satır tanımaz, bu yüzden her biri için onları `cache::drop_player` unutur. Sayıyı döndürür.
+Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, temizliği açık olan ve şu anda durdurulmuş oyunlar için `guests_from = now()` ayarlar, böylece misafirlerinin günleri oyun döndüğünde yeniden başlar. Sonra oyun oyun ilerler: boşta bir misafiri olan bir oyun seçer ve onlardan en çok 500'ünü `delete_rows` ile siler; hiçbir oyunda kalmayana ya da bir partinin hepsi o anda geri gelmiş olana kadar. İlişkili satırlar veritabanı üzerinden gider (oturumlar, kayıtlar, dosyalar, odalardaki koltuklar cascade/trigger ile; kod yorumu trigger'ların baytları plana geri verdiğini söyler). Sayıyı döndürür.
 
 #### `list_players(database, game_id, search, offset, limit)`
 Aramadaki `%`, `_` ve `\` karakterlerini düz metin olsun diye kaçırır (escape), `ILIKE` kullanır. Misafirler boş e-posta olarak eşleşir (yani boş bir arama onları bulur). Toplamı, oyun genelindeki üç sayıyı ve en yeni önce sıralı sayfayı alır. Bir oturum, `expires_at` NULL ise veya gelecekteyse aktif sayılır. Çağıran: `games/routes.cpp` (panel route'u). MCP aracı `list_players` bunu doğrudan çağırmaz: `/api/game/players` HTTP route'unu çağırır.
 
 #### `delete_player`, `reset_sessions`
-Oyun kontrolüyle sil (bir satır gitti mi diye döndürür), onunla birlikte oyuncunun önbellekteki key'lerini de (`cache::drop_player`): süresi olmayan bir key sonsuza kadar kalırdı. `reset_sessions` önce oyuncunun bu oyunda var olduğunu kontrol eder, sonra oturumları siler.
+`delete_rows` ile, oyun kontrolüyle sil (bir satır gitti mi diye döndürür). `reset_sessions` önce oyuncunun bu oyunda var olduğunu kontrol eder, sonra oturumları siler.
 
 #### `reset_password(database, game_id, player_id, password)`
 Önce hash'ler (yavaş, transaction dışında), sonra bir transaction içinde yalnızca e-postası olan oyuncuları günceller (bir misafirin parolası işe yaramaz) ve tüm oturumları siler. Böyle bir oyuncu yoksa false.

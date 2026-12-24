@@ -45,14 +45,14 @@ Modül bir oyunun dosyalarını tutar: satırlar PostgreSQL'de, baytlar Kura'da.
  gövde parçaları --> Upload::write --> baytları ve süreyi sayar --> Kura ObjectWriter   (loop thread'i)
  bitiş           --> Upload::finish --> writer finish --> thread pool --> commit
  commit (thread pool, tek transaction, commit_file):
-     [oyuncu satırını kilitle, dosyaları say] -> INSERT ya da UPDATE storage_files
+     data::line_up (oyunun sayıları, oyuncu satırı), dosyaları say -> INSERT ya da UPDATE storage_files
      -> hesap alanı kontrolü (usage::saves_fit) -> oyunun dosya sayısı -> trash satırını DELETE -> COMMIT
  tamam : 200 (replace) ya da 201 (yeni), {file} ile, yükleme baytları ölçülür
- hata  : trash satırı hemen vadeli, 403 storage_full / too_many_files, 404 file_not_found
  hata  : refuse_file, trash satırı hemen vadeli, 403 storage_full / too_many_files, 404 file_not_found
+ meşgul: commit için thread yok (503) ya da veritabanı uzakta (503 database_unavailable): refuse_later, sonraki süpürme yapar
 ```
 
-Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 saatten (`kMaxUploadTime`) uzun süren gövde 408 `upload_too_slow` ile biter.
+Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 saatten (`kMaxUploadTime`) uzun süren gövde 408 `upload_too_slow` ile biter. İlk beş dakikasından sonra geçen her saniye için 16 KB'tan az getiren de öyle (`kSlowestUpload`, `kUploadGrace`): depo, bir yüklemenin baytlarının çevresinde silinenlerin yerini o bitmeden geri alamaz.
 
 ### İndirme
 
@@ -78,11 +78,13 @@ Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 s
 
 ```
  storage::run, kendi thread'inde her 5 saniyede bir:
-   sweep:  ANSEKAI_KEEP_DELETED (iki gün) önce vadesi gelmiş en çok 200 trash satırı, en eskiden başlayarak
+   sweep:  en çok üç saniye
+           bellekte bekleyen reddedilmiş yüklemeler -> refuse_file; boyutu olmayan satırlar onu depodan alır
+           ANSEKAI_KEEP_DELETED (iki gün) önce vadesi gelmiş trash satırları, en eskiden başlayarak, 200'er
            take_out, her biri bir transaction: satırı kilitle -> baytları hâlâ adlandıran bir satır var mı? -> Kura remove -> satırı DELETE
-           her 12. süpürmede  -> keep_to_share: bir oyunun silinen dosyalarından en çok 2 GB bekler, önce en eskiler gider
+           her 12. süpürmede  -> keep_to_share: bir oyunun silinen dosyalarından en çok 2 GB ve 10.000 dosya bekler, önce en eskiler gider
            her 120. süpürmede -> Kura compact (canlı baytı %50'nin altındaki segmentler)
-           diskte yer azaldıysa -> artık hiçbir şey beklemez, her 6. süpürmede compact
+           diskte yer azaldıysa -> yeterince yer açılana kadar en büyükler vaktinden önce gider, sonra hemen compact
    Look:   ANSEKAI_FILE_CHECK (bir gün) başına bir kez, ilki açılıştan 10 dakika sonra, adım başına 1000 ad
            deponun hiçbir satırın adlandırmadığı nesneleri -> çöp; baytları olmayan satırlar -> log ve uyarı
 ```
@@ -97,12 +99,13 @@ Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 s
 |---|---|---|
 | Dosya satırları | PostgreSQL `storage_files` | neyin var olduğunun gerçeği (migration `020_storage.sql`) |
 | Boş klasörler | PostgreSQL `storage_folders` | migration `021_storage_folders.sql`; dolu klasörler yalnızca `folder` sütunudur |
-| Ölü ya da bekleyen baytlar | PostgreSQL `storage_trash` (`object`, `due_at`) | silme ya da nesne değişiminde bir trigger eski nesneyi ekler; `-infinity` onları kimsenin görmediğini söyler, beklemezler |
-| Alan sayaçları | `users.file_bytes`, `game_storage.file_bytes` | `count_storage_files` trigger'ı tutar |
+| Ölü ya da bekleyen baytlar | PostgreSQL `storage_trash` (`object`, `due_at`, `bytes`, `game`) | silme ya da nesne değişiminde trigger'lar eski nesneyi boyutuyla ekler, `game` adından gelir; `-infinity` onları kimsenin görmediğini söyler, beklemezler |
+| Alan sayaçları | `users.file_bytes`, `game_storage.file_bytes` | `storage_files_added`, `storage_files_changed` ve `storage_files_removed` trigger'ları tutar, her ifade için bir kez |
 | Aylık trafik | `storage_usage` tablosu ve `usage` ölçümü | indirme baytları para eder |
 | Dosya baytları | Kura bucket `files`, anahtar `<gameId>/<fileId>/<random>` | diskte `config.storage_path` altında |
 | Açık depo ve yolu | süreç globalleri `opened_store`, `opened_path` | `open` bir kez kurar |
 | Ayrılmış baytlar | süreç belleği: `reserved_total`, `reserved_of` (hesaba göre) | yeniden başlatınca kaybolur, sorun değil: rezervasyon yalnız yükleme sürerken yaşar |
+| Reddedilmiş yüklemeler | süreç belleği: `refused` | yeniden başlatma onları çöpteki, bir gün vadeli satırlarına bırakır |
 | Sweep sayacı | `sweep` içinde bir `static int` | ne zaman compact yapılacağını belirler |
 | Karşılaştırmanın yeri | `run` içindeki bir `Look` | yeniden başlatınca kaybolur, sonraki baştan başlar |
 
@@ -116,7 +119,7 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 - `read_bytes`, `put_object`, `get_object` ve süpürme thread'in kendi loop'unu (`thread_loop()`) kullanır ve `wait_for` ile bekler. Ağ loop'unda çalışmamalıdır. `object_size` Kura `head`'i doğrudan çağırır.
 - `reserved_mutex` rezervasyon sayaçlarını korur. `has_room` dosya sistemine sorarken tutulur, bu yüzden kısa tut.
 - `Reservation`, `Upload` içinde `shared_ptr` ile tutulur; yıkıcı alanı mutex altında geri verir.
-- Veritabanı kilitleri: `commit_file` önce `data::line_up` çağırır (oyunun sayıları, sonra oyuncu satırı); böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: oyunun sayıları, oyuncu satırı, sonra dosyalar. `make_folder` saymadan önce oyunun adı altında sıraya girer (`db::line_up`).
+- Veritabanı kilitleri: `commit_file`, `delete_file` ve `delete_folder` önce `data::line_up` çağırır (oyunun sayıları, sonra oyuncu satırı); böylece bir oyuncunun iki yüklemesi son yeri birlikte alamaz. Sırayı koru: oyunun sayıları, oyuncu satırı, sonra dosyalar. `make_folder` saymadan önce oyunun adı altında sıraya girer (`db::line_up`).
 - `take_out` bir trash satırının kilidini baytları gidene kadar tutar. Aynı baytları yeniden getiren bir yükleme (bir dünya) önce kendi trash satırını yazar; bu yüzden o kilidi bekler ve baytları ondan sonra saklar.
 - `Transaction`, `commit()` çağrılmadan kapsamdan çıkarsa geri alır. `commit_file`'ın erken dönüşleri buna güvenir.
 
@@ -128,7 +131,8 @@ Kural: bir dosya yalnızca `storage_files` satırı varsa vardır. Satırı olma
 | Kura yazması başarısız | `write_failure`: 413 `file_too_large`, 507 `disk_full` ya da 500 `storage_failed`; rezervasyon bırakılır |
 | Commit reddedilir ya da exception atar | `refuse_file`: trash satırı hemen vadeli olur (elinden geldiğince), 403/404 hata cevabı; dosyayı aslında yapmış bir commit baytlarını korur |
 | Commit anında trash satırı yok | `NotFound`: baytları süpürme çoktan aldı, hiçbir dosya onları göstermemeli |
-| Bitişte thread pool meşgul | `busy_response`; trash satırı sonra temizler |
+| Bitişte thread pool meşgul | `busy_response`; `refuse_later`, sonraki süpürme baytları bırakır |
+| Commit anında veritabanı uzakta | 503 `database_unavailable`; `refuse_later`, baytlar o dönünce gider |
 | Kura remove başarısız (`NotFound` değil) | `sweep` yazdırır ve durur; satır kalır; sonraki tur dener |
 | Kura remove'da `NotFound` | silinmiş sayılır |
 | Compaction `Busy` | yok sayılır |
@@ -163,13 +167,13 @@ Nelere bakılır:
 - `list_folders` bir oyunun ya da oyuncunun bütün dosya yollarını tarar (dosyalar ve klasörler üzerinde bir CTE). (unclear: çok çok sayıda dosyası olan bir oyunda nasıl davrandığı; okunan dosyalarda bunun testi yok.)
 - `move_folder` ve `delete_folder`, yolun altındaki bütün dosyalar üzerinde tek bir transaction'dır.
 - `read_bytes` en çok 1 MiB; `get_object` çağıranın `max_size` değeriyle sınırlı.
-- Bir süpürme en çok 200 nesne siler, karşılaştırmanın bir adımı 1000 ada bakar; compaction her 120. süpürmede.
+- Bir süpürme en çok üç saniye çalışır, karşılaştırmanın bir adımı 1000 ada bakar; compaction her 120. süpürmede.
 - Disk `min(512 MiB, disk/20)` boş bırakır.
 - Oyuncu başına dosya sayısı varsayılan 100, ayar üst sınırı 10000. Bir oyunun 10000 dosyası, ya da daha çoksa planının bulut kaydının her 16 KB'ı için bir dosyası, ve 10000 boş klasörü olabilir: Kura her nesnenin adını bellekte tutar.
 
 ## 8. Nasıl test edilir
 
-- [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (ayar varsayılanları, yükleme, replace, erişim, klasörler, bağlantılar, limitler) ve `test_file_tunnels` (HTTP olmayan taşımalarda yükleme ve indirme, hiçbir diskte olmayan boyutlar, tek oturumda çok dosya) ve `test_file_check` (hiçbir satırın adlandırmadığı baytlar gider, adlandırılanlar kalır). Testler `ANSEKAI_KEEP_DELETED=0` ve `ANSEKAI_FILE_CHECK=5` ile çalışır. Bu dosyada ayrıca `test_cache` var; o storage dosyalarıyla ilgili değil.
+- [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (ayar varsayılanları, yükleme, replace, erişim, klasörler, bağlantılar, limitler) ve `test_file_tunnels` (HTTP olmayan taşımalarda yükleme ve indirme, hiçbir diskte olmayan boyutlar, tek oturumda çok dosya) ve `test_file_check` (hiçbir satırın adlandırmadığı baytlar gider, adlandırılanlar kalır). `faults.py` içinde `test_refused_upload` var: veritabanı baytlarla dosya arasında gider. Testler `ANSEKAI_KEEP_DELETED=0` ve `ANSEKAI_FILE_CHECK=5` ile çalışır. Bu dosyada ayrıca `test_cache` var; o storage dosyalarıyla ilgili değil.
 - `valid_name`, `clean_folder`, `parse_range` ya da `shown_inline` için birim testleri: (unclear: `backend/tests/*.cpp` içinde bulunamadı).
 - e2e çalıştırması canlı sunucu, PostgreSQL ve `psql` ister (test doğrudan SQL yazar).
 
@@ -181,4 +185,4 @@ Nelere bakılır:
 4. **Yeni erişim seviyesi.** `known_access`, `readable`, `list_files` ve `list_folders` içindeki `access <> 'private'` süzgeçleri, yeni bir migration'da tablo kontrolü değişir; imzayı da düşün (erişim imzalanır).
 5. **Yeni inline tür.** `shown_inline` içindeki `kShown` dizisine ekle (boyutunu düzelt). Yalnız betik çalıştıramayan türler.
 6. **Yeni tünel alanı.** `open_tunnel` içinde sorgu alanlarını kopyalayan döngüye anahtarı ekle; `open_upload` içinde `request.query_value` ile oku.
-7. **Bayt yazan her yeni yol.** Önce bir `storage_trash` satırı ekle, commit'te sil, hata olunca `-infinity` vadesiyle bırak. Nesnenin adı yeniden gelebiliyorsa trash satırını, baytlar var mı diye bakmadan önce yaz. Yeni biçimli bir adı `kNamed` de bilmeli, yoksa baytları hiç silinmez.
+7. **Bayt yazan her yeni yol.** Önce bir `storage_trash` satırı ekle, commit'te sil, hata olunca `-infinity` vadesiyle, veritabanına sorulamayan yerde `refuse_later` ile bırak. Nesnenin adı yeniden gelebiliyorsa trash satırını, baytlar var mı diye bakmadan önce yaz. Yeni biçimli bir adı `kNamed` de bilmeli, yoksa baytları hiç silinmez.

@@ -89,8 +89,8 @@ Modül başka dosya yazmaz.
 - Sonraki `thread_connection()` `alive()` değerini false bulur (boştayken kapanan bağlantıyı da yakalar) ve aynı `Database` içinde yeniden bağlanır (`connect_again`), böylece ona olan referanslar geçerli kalır. Bir `Transaction` açıkken bunun yerine `08006` fırlatır: kopmadan önceki iş gitmiştir, ondan sonraki hiçbir şey saklanmamalıdır.
 - İfade hataları PostgreSQL'in SQLSTATE'ini korur; bağlantı kullanılabilir kalır.
 - `unavailable()` (durum `08` ile başlar) sayesinde `http/router.cpp` 503 `database_unavailable` döner, `main.cpp` kapanışta son yazmayı yeniden dener.
-- Zaman aşımı bağlantıyı bırakır; iptal gönderilmez (unclear: bu modülde iptal çağrısı yok), sunucu ifadeyi bitirmiş olabilir.
-- `too_slow()` (`57014` ve `55P03` durumları): bir ifade transaction'ının `Limits` değerlerini aştı. Yalnızca transaction bitmiştir; plugin çalıştırmalarının, loop ve oda adımlarının böyle limitleri vardır (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
+- Yalnızca yavaş olan bir ifadeyi PostgreSQL kendisi bitirir (`statement_timeout`, sunucunun vazgeçeceği andan zaman aşımının onda biri kadar önce, 200 ms ile 3 sn arası): çağıran `too_slow()` alır, bağlantı devam eder, başka hiçbir thread bunu fark etmez. Buradaki zaman aşımına yalnızca hiç cevap vermeyen bir veritabanı takılır ve uzakta sayılır.
+- `too_slow()` (`57014` ve `55P03` durumları): bir ifade transaction'ının `Limits` değerlerini ya da herhangi bir ifadenin süresini aştı. Yalnızca transaction bitmiştir, bir rota uzaktaki bir veritabanındaki gibi 503 cevaplar; plugin çalıştırmalarının, loop ve oda adımlarının böyle limitleri vardır (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
 - `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar. Gönderilemeyen bir geri alma bağlantıyı `broken_` diye işaretler, açık kalan transaction bir sonrakine karışmamalıdır.
 - `commit()`, transaction'ın bir ifadesi daha önce başarısız olduysa fırlatır (`25P02`), kod o hatayı yakalamış olsa bile.
 - Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
@@ -107,14 +107,14 @@ Modül başka dosya yazmaz.
 ## Performans sınırları
 
 - Bağlantı başına tek uçuştaki ifade, thread başına tek bağlantı.
-- Varsayılan sorgu zaman aşımı 30000 ms (config'ten); bağlanma zaman aşımı `max(2, g_timeout saniyesi)`.
-- Migration zaman aşımı 24 saat.
+- Varsayılan sorgu zaman aşımı 30000 ms (config'ten), PostgreSQL bir ifadeyi bunun 27. saniyesinde bitirir; bağlanma zaman aşımı `max(2, g_timeout saniyesi)`.
+- Migration zaman aşımı 24 saat, `statement_timeout` olmadan.
 - Tüm değerler yazıya kopyalanır; büyük sonuçlar `Rows` olarak bellekte durur.
 - `execute()` metrics'e sayılmaz; `query()` sayılır.
 
 ## Nasıl test edilir
 
-- `backend/tests/shares_test.cpp` içindeki `ids`, `db::id`'yi test eder; modülün geri kalanının birim testi yok. `backend/tests/e2e/server_code.py` içindeki `check_waits` bir satırı dışarıdan tutar ve bir çalıştırmanın `too_slow` ile bittiğini görür.
+- `backend/tests/shares_test.cpp` içindeki `ids`, `db::id`'yi test eder; modülün geri kalanının birim testi yok. `backend/tests/e2e/server_code.py` içindeki `check_waits` bir satırı dışarıdan tutar ve bir çalıştırmanın `too_slow` ile bittiğini görür. `faults.py` içindeki `test_slow_statement` bir tabloyu dışarıdan tutar: ona ihtiyacı olan çağrıya söylenir, diğerleri devam eder.
 - `tests/fuzz/machine.hpp`, olmayan bir soketle `configure()` çağırır; böylece veritabanı çağrıları erişilemeyen veritabanı gibi hata verir.
 - `backend/tests/e2e` içindeki uçtan uca testler gerçek sunucu çalıştırır; o da `wait_for_database` ve `run_migrations` çalıştırır. Test rehberi: [tests rehberi](../../../guide/tr/backend-tests/README.md).
 
@@ -124,6 +124,7 @@ Modül başka dosya yazmaz.
 - **Atomik iş:** `Transaction tx(db); db.query(...); tx.commit();`, bir oyunun kodunu çalıştırıyorsa `Limits` ile.
 - **Dışarıdan gelen kimlik:** `db::id(text)` ile `WHERE id = $1`; kimlik olmayan bir metin satır bulmaz.
 - **Yeni bir adet limiti:** `Transaction`, oyuna ait bir adla `line_up`, say, ekle, commit. Yavaş iş bundan önce.
+- **Başka bir transaction ile ters sırada karşılaşabilecek iş:** kendi transaction'ının etrafında `again_on_deadlock`, en çok üç kez çalışır.
 - **Ad zaten alınmış:** `DatabaseError` yakala ve `unique_violation()` kontrol et.
 - **Yeni hata yardımcısı:** `database.hpp`'deki `DatabaseError`'a metod ekle, `database.cpp`'de tanımla, `state_` ile karşılaştır.
 - **Zaman aşımlarını değiştirme:** config değerleri `database_timeout_seconds` ve `database_wait_seconds` (`main.cpp` okur); çağrı başına `timeout` argümanını ver.

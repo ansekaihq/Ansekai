@@ -48,7 +48,7 @@ Everything is in one part file: [part-1.md](part-1.md). Anchors follow the headi
 - **Tier**: `Memory` or `Disk`, per key.
 - **Owner**: the account a write counts for, with the plan limits.
 - **Stripes**: 64 mutexes by key hash so writes to the same key run one at a time.
-- **Eviction**: when full, old keys are dropped. Memory: only keys of accounts above their guarantee. Disk: the oldest of the account (or game).
+- **Eviction**: when full, old keys are dropped. Memory: the oldest key of the accounts above their part, on either tier, then the own oldest of the account that writes. Disk: the oldest of the account (or game). A player has 1000 keys in a game.
 - **Shared key**: player empty, game-wide. Clients read it, only server code writes it.
 - **Sweep**: a thread of its own (`run`) removes expired keys, deletes the objects of keys that went and compacts the disk store now and then.
 - **Orders**: every account, game and player has a list of its keys from the one used last. The oldest key of one of them is at the end of its list, whatever the others keep.
@@ -58,6 +58,6 @@ Everything is in one part file: [part-1.md](part-1.md). Anchors follow the headi
 1. The top of [part-1.md](part-1.md) (what it is, the flow, the data structures).
 2. `cache.hpp` section: the types and limits.
 3. `routes.cpp` section: how a call gets in and which errors come out.
-4. `cache.cpp` section: `store_value`, `set`, `increment`, `take_out`, `run`.
+4. `cache.cpp` section: `store_value`, `oldest_lent`, `set`, `increment`, `take_out`, `run`.
 5. "Things that bite" and "How to change it" at the end of the part.
 6. [ARCHITECTURE.md](../../../backend/src/cache/ARCHITECTURE.md) for locks, failures and tests.

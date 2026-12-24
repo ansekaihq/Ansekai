@@ -224,7 +224,7 @@ Which databases answer this server now: `{postgres, scylla, scyllaProblem}`. Pos
 The main asks a node for its databases. Same ticket rule as `node_rekey`, else 404. Answers `databases_here()`.
 
 #### `admin_databases(request)` (private route handler, `GET /api/admin/network/databases`)
-Admin only. Asks every node at the same time (`std::async` with `homes::call_member` and a 60-second ticket) and looks at its own databases. Answers `{members, scylla}`: `members` maps each name to its state, null for a node that didn't answer or runs a build without this route, and only fields of the right kind are taken from a node. `scylla` says whether a cluster is configured here, the user typed on the page and whether a password is kept, never the password.
+Admin only. Asks every node at the same time (`std::async` with `homes::call_member` and a 60-second ticket) and looks at its own databases. Answers `{members, scylla}`: `members` maps each name to its state, null for a node that didn't answer or runs a build without this route, and only fields of the right kind are taken from a node, the text of a problem is cut to 200 bytes at a whole letter. `scylla` says whether a cluster is configured here, the user typed on the page and whether a password is kept, never the password.
 
 #### `admin_scylla(request)` (private route handler, `POST /api/admin/network/scylla`)
 Admin only. Body `{user, password}`, each at most `kMaxLogin` letters; a password without a user is 400 `invalid_login`. An empty user takes the login away, a user without a password keeps the password there. Saves it with the password locked, reloads the settings, calls `scylla::login_changed` and hands it to the nodes with `push_keys`.
@@ -254,7 +254,7 @@ JSON array of all names in `network_removed`, oldest removal first.
 Moves a member from `network_members` to `network_removed`. The public key of its certificate is kept there: what it signed its use with stays on the bill for the months it was here (`usage/shared.cpp`). Callers: `take_key`, `admin_remove`.
 
 #### `take_key(database, gossip_key, network_secret, removed, forgotten)` (private)
-A node saves new keys from the main in one transaction: the gossip key (locked with `site::secrets::seal`); the network secret (only if it has exactly 48 letters, because an old main sent none); for each removed name `take_out` and `gossip::forget`; and each forgotten key goes into `network_forgotten`, with the member row of that name deleted and dropped from gossip only when it still has this key: a new server under the name has another one. Then commit, `load_forgotten` and `site::load`. Callers: `node_rekey` and `refresh_key`. The node keeps the network secret because it uses it to ask for releases.
+A node saves new keys from the main in one transaction: the gossip key (locked with `site::secrets::seal`); the network secret (only if it has exactly 48 letters, because an old main sent none); for each removed name `take_out` and `gossip::forget`; and each forgotten key goes into `network_forgotten`, with the member row of that name deleted only when it still has this key: a new server under the name has another one. Then commit, `load_forgotten` and `site::load`, and only then the forgotten names leave gossip and lose their connections: before their keys count as forgotten the news of another server would bring them back. Callers: `node_rekey` and `refresh_key`. The node keeps the network secret because it uses it to ask for releases.
 
 #### `node_rekey(request)` (private route handler, `POST /api/network/rekey`)
 The main pushes new keys to a node. Accepts only if this server is a node and the request has a valid ticket (`homes::read_ticket`) with `user == "-"` and `game == "-"` (the "member to member" ticket). Otherwise 404. Body needs a 64-letter `gossipKey` and a `removed` array, else 400; `networkSecret` is optional (an old main sends none; `take_key` ignores it unless it has 48 letters), and so are `forgotten` and `scylla`. Calls `take_scylla`, `take_key` and `scylla::login_changed`. Returns `{}`.
@@ -393,8 +393,8 @@ Build the exact text each side signs. The hello text has the network id, the cal
 #### `known_key(member)` (private)
 The member's public signing key from gossip health only (never the database, because the event loop must not wait for the database). `""` if unknown.
 
-#### `peer_address(member)` (private)
-Where to send: the host from the member's name (scheme, path and port stripped; `[ipv6]` handled) and the peer port that gossip heard. Empty if gossip does not know the member, its port is 0, or its status is `dead`.
+#### `peer_address(member, transport)` (private)
+Where to send: the host from the member's name (scheme, path and port stripped; `[ipv6]` handled) and the peer port that gossip heard. Empty if gossip does not know the member, its port is 0, or its status is `dead`. Empty for QUIC too when the member speaks a format below `kNamedFormat` (3): it doesn't know the hello a QUIC call begins with and gets HTTP.
 
 #### `encode_request(method, target, headers, body, content_type)` — namespace `peers`, not in the header
 Packs a request: method, target (path with query), content type, header count, each header, body.
@@ -405,8 +405,8 @@ Packs status (4 bytes), content type, body.
 #### `decode_answer(data)`
 The reverse; returns empty if the bytes are short or broken.
 
-#### `run_request(router, data, peer)`
-Decodes a request and runs it through the router like the HTTP server would. A bad shape or more than 64 headers gives 400 `bad_request`. It adds `Content-Type` and `Content-Length` headers, splits the target at `?`, sets `request.secure = true` (it came sealed or over QUIC) and `request.peer` to the caller's IP. If the route is a `Stream` route it returns 501 `peer_unsupported` (the caller then uses HTTP). Otherwise `router.handle`. It runs on a pool thread for TCP, so routes may use the database. Used by TCP and by `answer_request`.
+#### `struct Taken`, `take_request(data, peer, taken)`, `run_request(router, request)`
+`take_request` decodes the bytes of a call into a `Taken`, which owns the texts its `request` points to. False for a bad shape or more than 64 headers. It adds `Content-Type` and `Content-Length` headers, splits the target at `?`, sets `request.secure = true` (it came sealed or over QUIC) and `request.peer` to the caller's IP. `run_request` runs it through the router like the HTTP server would. If the route is a `Stream` route it returns 501 `peer_unsupported` (the caller then uses HTTP). Otherwise `router.handle`. It runs on a pool thread for TCP, so routes may use the database. Used by `answer_request`.
 
 #### Sockets
 Every wait on a socket of this file is in `sockets.cpp`, with a time it ends at.
@@ -456,13 +456,13 @@ Parses the hello bytes collected so far. It waits for more bytes if incomplete (
 Reads as many complete frames as `pending` holds. Too large a size returns false. Each frame is decrypted with the next receive counter; a failure to decrypt or a missing id returns false (close). The request then goes to the thread pool, in the lane of its member; the worker builds the answer with `answer_request` and posts the sealed answer back to the loop thread with `loop.post`. If the pool is full, it sends `busy_response` at once and returns false if the connection vanished.
 
 #### `answer_request(router, request, peer)` — public
-`encode_answer(run_request(...))`; an answer that doesn't fit `kMaxFrame` with the 64 bytes that go along (the number of the call and the tag) becomes 507 `answer_too_large`: the other side takes no more, a bigger frame would end the connection and every call on it. Called by `take_frames` and by the QUIC server in `webtransport/server.cpp`.
+`take_request`, `run_request`, then `encode_answer`; bytes that are no request give 400 `bad_request`. Empty when the response is `unheard`: the caller sends nothing then. An answer that doesn't fit `kMaxFrame` with the 64 bytes that go along (the number of the call and the tag) becomes 507 `answer_too_large`: the other side takes no more, a bigger frame would end the connection and every call on it. Called by `take_frames` and by the QUIC server in `webtransport/server.cpp`.
 
-#### `busy_answer()` — public
-The encoded `busy_response` (when the QUIC pool is full).
+#### `busy_answer(router, request, peer)` — public
+The encoded `busy_response` for a call the full pool doesn't take. Empty when `router.unheard` says that its member had better hear nothing.
 
 #### `serve_quic(address, port, certificate, key, router)` — public
-Starts a `webtransport::Server` with `rooms = false`, `peers = &router` and a `member` check, and runs it on the calling thread (blocks forever). `member` looks the key of the name up in gossip (`known_key`) and verifies the signature over `signed_quic`; a name without a known key is nobody. Called from a thread in `main.cpp`.
+Starts a `webtransport::Server` with `rooms = false`, `peers = &router` and a `member` check, and runs it on the calling thread (blocks forever). `member` looks the key of the name up in gossip (`known_key`) and verifies the signature over `signed_quic`; it returns that key, a name without a known key or a wrong signature gets an empty text. `member_keys` gives the key every member has now, with it the server closes the connections of members that were taken out or changed their key. Called from a thread in `main.cpp`.
 
 #### `name_of(transport)` / `transport_from(name)` — public
 Convert between the enum and `"http"`, `"tcp"`, `"quic"`. `transport_from` returns empty for anything else; it is used to validate admin input and answers of the main.
@@ -477,7 +477,7 @@ Returns calls, fell-back calls and average microseconds (`micros / calls`, or 0 
 Lets the links to a member go without a rest. `network.cpp` calls it when a member was taken out or forgotten.
 
 #### `call(member, method, target, headers, body, content_type, timeout = 15 s)` — public
-Returns `std::expected<Answer, Missed>`. If the transport is `Http` it counts a call and returns `Unsent`. Otherwise: look up the address (none: count a fall back, `Unsent`); encode the request; get a TCP link (or QUIC client) and send. The timeout is one time for everything: finding the member, connecting, waiting for the link, writing and the answer. An answer that is 501 with `peer_unsupported` in the body is a fall back and `Unsent`; without an answer it counts a fall back, lets the links go and the member rests. On success it adds the elapsed time. Callers: `homes::call_member` (`homes.cpp`) and `rooms/network.cpp`.
+Returns `std::expected<Answer, Missed>`. If the transport is `Http` it counts a call and returns `Unsent`. Otherwise: look up the address (none: count a fall back, `Unsent`); encode the request; get a TCP link (or QUIC client) and send. The timeout is one time for everything: finding the member, connecting, waiting for the link, writing and the answer. An answer that is 501 with `peer_unsupported` in the body is a fall back and `Unsent`; without an answer it counts a fall back, lets the links go and the member rests. A call that finds the member resting doesn't make the rest longer, so a busy member comes back to the transport after ten seconds. On success it adds the elapsed time. Callers: `homes::call_member` (`homes.cpp`) and `rooms/network.cpp`.
 
 #### `serve_tcp(address, port, router)` — public
 Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling thread (blocks). It listens, and for each accepted connection: refuses it if 256 or more connections have not said hello; makes an `Incoming` with the peer IP; on received bytes appends them to `pending` (closing on EOF, error, or more than 32 MiB + 8), then runs `take_hello` or `take_frames`. Each accepted socket gets `sockets::watch`. A one-second timer closes connections that did not complete the hello in 5 seconds, and the ones of a member that gossip no longer knows or that signs with another key now. Prints `members call on tcp <address>:<port>`. Caller: `main.cpp` in a thread, only when `config.peer_port` is not 0 (the same rule for `serve_quic`; 0 leaves members on HTTP only).

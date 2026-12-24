@@ -117,10 +117,11 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 
 - **Sınırlar bağlantıyı kapatır** (`closing` kurulur, sonraki `flush` CONNECTION_CLOSE yollar ve düşürür): çok fazla kuyrukta çağrı, `kMaxRoomPacket` üstü paket, `kMaxStreamBuffer` (onaylanmayanlarla birlikte `kMaxUnacked`) üstü akış tamponu, `kMaxFileHead + 16` üstü dosya başı, bildirilenden fazla yükleme baytı, `kMaxPeerBuffer` üstü üye tamponu, üye bilinmeden önce `kMaxStrangerBuffer`'dan fazlası ya da kötü bir selam.
 - **Toplamda çok bellek**: `let_heaviest_go` 2 sn'de bir bütün bağlantılar için tutulanı toplar; `kMaxHeld` (512 MB) üstünde, yarısı kalana kadar en çok tutanlar kapanır.
-- **Havuz, şerit ya da grup dolu**: modülün ya da odanın çağrısı düşer (istemci zaman aşımı görür); modül oturumu başlatma 503 döner; dosya açma meşgul döner; üye çağrısı `peers::busy_answer()` döner.
+- **Havuz, şerit ya da grup dolu**: modülün ya da odanın çağrısı düşer (istemci zaman aşımı görür); modül oturumu başlatma 503 döner; dosya açma meşgul döner; üye çağrısı `peers::busy_answer(...)` döner, ya da üyesinin hiçbir şey duymaması daha iyiyse hiçbir şey.
 - **İstisnalar**: `options.files` içindekiler yakalanır, loglanır, 500 `internal_error` olarak cevaplanır; oturum açılırken olan 503 döner, bir çağrıdaki yalnızca cevabını kaybettirir.
 - **Karşı taraf kapattı**: `read_packet` bağlantıyı, ölümcül hatalarda olduğu gibi, onu bekleyen her şeyle birlikte hemen düşürür. Geç paketler bir bağlantı bulmaz ve bırakılır.
 - **Karşı taraf bir akıştan vazgeçti**: bu sunucunun tarafı da biter ve akış unutulur. İstemcinin biten her akışı ona bir yenisini açtırır.
+- **İstemci bir oturumun CONNECT'ini bitirir** (`h3_end_stream`): oturum hemen biter ve akışları sıfırlanır, bağlantı diğer oturumları için kalır.
 - **Boşta kalma**: QUIC idle zaman aşımı `kIdleTimeout` (30 sn); `run()` içindeki 2 saniyelik kontrol zamanlayıcısı, odası bitmiş ya da oyunu durmuş bağlantıları da kapatır (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagramlar tasarım gereği kayıplıdır**: kuyrukta `kMaxDatagrams` üstü olunca en eskisi atılır.
 - **Başlangıç**: sertifika yüklenemezse ya da ngtcp2 OpenSSL'i kullanamazsa `Server::Server` `std::runtime_error` fırlatır; `main.cpp` yakalar ve `webtransport failed` loglar. (unclear: `run()` içinde `UdpSocket::bind` başarısız olursa ne olur; orada yakalanmıyor.)
@@ -134,7 +135,7 @@ Realtime hub'dan gelen itmeler (Realtime Database değişiklikleri) başka threa
 - Oda biletini `rooms::socket_accept`, modül anahtarını `players::socket_accept` kontrol eder (ret durumunda 401/403/400). Modül çağrısı yolu sonra kapıyı uygulayan `players::socket_message`'dan geçer.
 - **Adres kanıtı**: istemci adresine bağlı Retry token'ları. Bir adresin (bir IPv6 /64'ü tek adrestir) aynı anda `address_limit` bağlantısı olur ve bir bağlantının paketleri yalnızca açıldığı adresten sayılır.
 - **Stateless reset**: `reset_secret`'ten türetilen token'lar.
-- **Üyeler**: bir çağrı, üyesinin adı ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki imzayla başlar; `options.member` onu gossip'in bildiği anahtarla doğrular (`network/peers.cpp`). Başkası 64 KB'yi geçemez ve `kHelloTime`'dan (5 sn) uzun kalamaz. Çağrıların kendisi `network::peers::answer_request`'e gider.
+- **Üyeler**: bir çağrı, üyesinin adı ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki imzayla başlar; `options.member` onu gossip'in bildiği anahtarla doğrular (`network/peers.cpp`). Başkası 64 KB'yi geçemez ve `kHelloTime`'dan (5 sn) uzun kalamaz. Çıkarılan ya da artık başka bir anahtarla imzalayan bir üye bağlantılarını iki saniye içinde kaybeder (`options.member_keys`). Çağrıların kendisi `network::peers::answer_request`'e gider.
 - **Sertifika özeti** yalnız sertifika kendinden imzalı, EC ve en çok 14 gün geçerliyse yayınlanır (tarayıcının özetle sabitlemeye kabul ettiği).
 - **Çerçeve sınırları**: istemciden okunan her boyut kullanılmadan önce kontrol edilir.
 

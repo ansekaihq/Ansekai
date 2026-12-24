@@ -75,8 +75,9 @@ Uzak veri (uzak odada bir Luau çağrısı):
 ansekai.data.get(...) -> Room::call_home -> remote_data::call
    tutulan veri / taze kopya var mı? hemen cevapla
    yazma: hemen cevapla, game.waiting kuyruğuna koy, set'leri birleştir
-   lease'siz okuma ya da data: yolculuk -> network::call(home, /api/network/rooms/batch)
-home_batch sırası: changes, writes, calls, leases, renew, reads
+   lease'siz okuma ya da data: sonraki yolculuk için sırada, hiçbir thread onu beklemez (en çok 10 sn)
+yolculuk -> network::call(home, /api/network/rooms/batch), kendi numarası ve her yazmanın numarasıyla
+home_batch: bir üye ve oyunun yolculukları birbiri ardına, geç kalan bir şey yapmaz; changes, writes, calls, leases, renew, reads
 background (20 ms): each game on a pool: trip(refresh); every 10 s renew leases; idle ones go home after their last writes
 home -> üye: /changed (kopyalar), /data/take, /data/apply
 ```
@@ -121,14 +122,15 @@ Thread'ler:
 
 - `main.cpp` içinde başlatılan üç `std::jthread`: `network::run` (250 ms'de bir), `remote_data::run` (20 ms'de bir), `watch::run` (20 ms'de bir). Her biri çağrılarını bir havuza verir, böylece yavaş ya da gitmiş bir üye yalnızca kendi oyunlarını bekletir: beat'ler 16 thread, her home için aynı anda tek çağrı; düzenli yolculuklar 16 thread, tek home için 3; kopyaların değişiklikleri 8 thread, her üye için bir.
 - `Host`: bir zamanlayıcı thread'i (`timer_`) hangi odanın sırası geldiğine karar verir; `kThreads` = 8 thread'lik bir `ThreadPool` oda adımlarını çalıştırır (kuyruk `kQueue` 4096, bir oyunun şeridi bunun dörtte birini ve 4 thread'i, bir home'un oyunları kuyruğun yarısını kullanabilir); bir oyunun odaları bir saniyede `budget_ms` thread zamanına sahiptir, bir saniyedir sıra almayan öne geçer ve biten oda her zaman sırasını alır; 128 hızındaki bir oda kendi thread'ini alabilir (`max_own_` = max(2, donanım thread sayısı)).
-- `remote_data`: bekleyen okumalar ve data çağrıları için 8 thread'lik bir bekleme havuzu (kuyruk 1024).
+- `remote_data`: bir odanın home'u bekleyen çağrısı bir thread değil, cevabı için bir fonksiyonu olan bir liste kaydıdır. Yalnızca kendi başına bekleyemeyen kodun thread'i bekler, en çok on saniye, ve bunun için sonraki turu uyandırır.
 - Üyelerin ve panelin HTTP handler'ları `RouteMode::Blocking`'dir (bir işçi thread'i; çünkü `thread_connection()` kullanırlar).
 - Hızlı yol `socket_quick` ve `socket_accept_quick` ağ thread'inde çalışır ve ucuz kalmalıdır. Bir thread havuzuna giden mesajlar odanın oyununa sayılır (`game_of_socket`).
 
 Kilitler (dıştan içe):
 
 - `Room::mutex`, sonra `Room::inbox_mutex` (asla tersi değil). Kanallara gönderme oda kilidi bırakıldıktan sonra yapılır.
-- `remote_data`: `games_mutex`, sonra `Game::mutex`; `Game::trip` (aynı anda tek yolculuk) `Game::mutex`'ten önce alınır ve ağ çağrısı `Game::mutex` altında asla çalışmaz.
+- `remote_data`: `games_mutex`, sonra `Game::mutex`; `Game::trip` (aynı anda tek yolculuk) `Game::mutex`'ten önce alınır; ne ağ çağrısı ne de bir odanın çağrısının cevabı (`tell`) `Game::mutex` altında çalışır.
+- `network.cpp`: `Trips::turn`, home'da bir üyenin bir oyun için aynı anda tek yolculuğunu çalıştırır, bir yolculuk onu 3 sn bekler. `Trips::mutex` en yeni yolculuğun numarasını tutar, adı olan her yolculuk onu gelir gelmez bildirir ve geçilen biri sonraki yazma run'ından önce durur. Yalnızca değişiklik taşıyan yolculuk sırayı almaz: home bir oyuncunun verisini geri alırken önceki yolculuğun beklediği şeyi tutuyor olabilir.
 - `take_place`'in 64 mutex'i vardır; oyuna hash ile biri düşer ve veritabanındaki tek bir sayım boyunca tutulur. `placed_mutex` son 90 sn'de verilen yerleri korur. Veritabanında kilit yoktur: oda açan bir plugin oyunun diğer open'larını bekletmez.
 - `matching`'in tek bir mutex'i vardır; ne bir veritabanı sorgusu ne de `rooms::open` sırasında tutulur; `rooms::open` 16 thread'lik bir havuzda, bir oyun için 2, her bölgesi için bir thread'de çalışır.
 - `watch`'ın tek bir global mutex'i vardır; `tell` bunun altında bütün üyeleri gezer, ağ çağrıları kilit bırakıldıktan sonra yapılır.
@@ -141,22 +143,27 @@ Kilitler (dıştan içe):
 
 - **Sunucu yeniden başlar**: bellek gider. `forget_lost` açık olan odaların kayıtlarını, ilk port yeniden açılmadan önce kapatır. Sunucu durmaya başladığı andan sonra hiçbir oda başlamaz (`region_updating`). Oyuncular yeniden bağlanır ve tekrar ister.
 - **Oda kodu çöker**: bir "strike" yazılır; üst üste `kMaxStrikes` = 5 olunca oda biter.
+- **Odanın dünyasının hareketi çok uzun sürer**: bir adım 200 ms sonra biter, üst üste beş geç adım odayı bitirir.
 - **Bir adım veritabanını çok uzun bekler, onu ya da oyunun home'unu uzakta bulur**: adım kaybolur ve loglanır, strike yazılmaz (`TickResult::waited_for_data`). `leave` ve `stop` bir kez gelir, 5 sn alır.
 - **Yavaş oda**: tick'ler atılır, yetişme yok. Olay çalıştırma adım başına `kEventsTime` = 20 ms'de durur. Oyunlar arası adalet: havuzda oyun başına bir şerit.
 - **Kapanış iki adımdır**: `close` sadece `closing` koyar; odayı bir sonraki `work` bitirir.
 - **Uzak sunucu ölür**: 30 s beat gelmez, home odayı kapatır ("the server of the room stopped answering").
 - **Home ölür ve geri gelir**: odalar devam eder, yazmaları ve değişiklikleri `remote_data` içinde bekler. Home kayıp odaları ancak 30 saniye dinledikten sonra arar, veritabanı uzakta kaldıktan sonra da; böylece odalar açık kalır ve yaptıkları yerine ulaşır.
 - **Beat çağrısı düşer**: `return_beat` kullanımı ve biten odaları geri koyar; sonraki beat yollar. Çağrılmazsa kaybolurlar.
-- **Home kapalı**: uzak verinin `waiting` yazmaları `kMaxWaiting` = 10000'e kadar büyür, sonra yeni yazmalar hata verir. Cevapsız çağrılardan sonra home bir an dinlenir ve bu arada kimse onu beklemez. Cevaplanmayan ya da 503 alan bir yolculuk yazmalarını korur; reddedilen de korur, bir saniye durur ve bir dakika sonra bir log satırı ve bir uyarıyla onlardan vazgeçer. Kapanışta `flush_all` 30 saniye sürer.
+- **Home kapalı**: uzak verinin `waiting` yazmaları `kMaxWaiting` = 10000'e ya da bir oyun için 32 MB belleğe kadar büyür, sonra yeni yazmalar hata verir. Çağrılar onlarla beklemez: yolculukla birlikte ya da 10 sn sonra hata alırlar. Cevapsız çağrılardan sonra home bir an dinlenir ve bu arada kimse onu beklemez. Cevaplanmayan ya da 503 alan bir yolculuk yazmalarını korur; reddedilen de korur, bir saniye durur ve bir dakika sonra bir log satırı ve bir uyarıyla onlardan vazgeçer. Kapanışta `flush_all` 30 saniye sürer.
 - **Home bir oyuncunun verisine kendisi ihtiyaç duydu**: sonraki yolculuğun cevabı lease'i `gone` içinde adlandırır, buradaki kopya hemen bırakılır.
 - **Başarısız itme** (`watch`): yok sayılır; kopyanın bir sonraki okuması değişikliği bulur.
 - **Matching**: `region_unavailable`, `region_updating`, `too_many_rooms` oyuncuları sıraya geri koyar; başka hata onları düşürür. 2 dakika (`kGiveUp`) sonra oyuncu sıradan çıkar.
 - **Batch**: commit etmeyen 64'lük bir yazma turu tek tek tekrarlanır, böylece bir kötü çağrı diğerlerini götürmez.
+- **Bir cevap kaybolur**: ulaşmış olabilecek bir çağrı, ancak ikinci seferinde bir şey yapmıyorsa HTTP üzerinden gider (`repeatable`). Bir yolculuk, yazmaları için aynı numaralarla yeniden gelir, home her birini bir kez yazar; çağrıları bir hata duyar.
+- **Şimdiki bir home'un yanında 1.18 sunucusu**: iyi bir cevap dışındaki her cevapta yolculuğun yazmalarını bırakır. Home'un onun yolculuğuna yeri yoksa (503) hiçbir şey duymaz ve aynı yazmaları kendi süresi dolunca yeniden gönderir (`gives_up_writes`, `Response::unheard`).
+- **Kod, transaction'ı içinde bir oda açar**: çalıştırmanın odaları commit'ten sonra birlikte başlar (`start_batch`), başka yerdekiler 16 thread'lik bir havuzda yan yana; iş geri alınırsa hiç başlamazlar. Çalıştırma hepsini birlikte en çok 2 sn bekler. Başlamayan odanın kaydı hemen kapanır ve bu, oyunun loglarında söylenir; cevap vermeyen bir sunucuya 10 sn boyunca başka başlatma gitmez.
+- **Başka bir sunucuda tick'i olmayan bir oda**: handler'ları home'u beklerken adım atar (`LoopMachine::waiting`).
 
 ## 6. Güvenlik sınırları
 
 - **Üyeler birbirine sadece imzayla güvenir.** `network::caller` şunları kontrol eder: üye adı, gossip anahtarı, 60 sn içinde bir zaman, adın bizim olmaması, sonra üyenin kayıtlı anahtarı varsa Ed25519 imzası (paylaşılan HMAC'e geri dönüş yok); yoksa bilinen üye + okunabilir eski protokol + sabit zamanlı karşılaştırılan HMAC. Yanlış arayana 404 `not_found` verilir.
-- **Home, oda sunucusuna ancak bir noktaya kadar güvenir.** Beat sayıları son beat'ten beri geçen süre bir sınırla çarpılarak kısılır, geç beat'ler için on saniye odanın ömrü boyunca bir kez vardır, bir oda bir beat'te bir kez sayılır, loglar 1000 satır ve satır başına 2000 karakterle sınırlıdır, hile metni bir JSON nesnesi olmalıdır. `home_beat` sadece açık olan ve o üyede çalışan odaları günceller. `home_batch` sadece o oyunun açık odası olan (ya da son 10 dakikada kapanmış) üyeyi, `kModules` içindeki modülleri ve `kReadCalls` içindeki okumaları kabul eder.
+- **Home, oda sunucusuna ancak bir noktaya kadar güvenir.** Beat sayıları son beat'ten beri geçen süre bir sınırla çarpılarak kısılır, geç beat'ler için on saniye odanın ömrü boyunca bir kez vardır, bir oda bir beat'te bir kez sayılır, loglar 1000 satır ve satır başına 2000 karakterle sınırlıdır, hile metni bir JSON nesnesi olmalıdır. `home_beat` sadece açık olan ve o üyede çalışan odaları günceller. `home_batch` sadece o oyunun açık odası olan (ya da son 10 dakikada kapanmış) üyeyi, `kModules` içindeki modülleri ve `kReadCalls` içindeki okumaları kabul eder. Oyuncu verisinin değişiklikleri iyi bir anahtar ve oyunun saklayabileceği bir değer ister.
 - **Bir oda sunucusu bir home'a yalnızca kendi odaları için güvenir.** Katılma, ekleme, kapatma ve bir beat'in `close` listesi `homed_by`'dan geçer. JSON nesnesi olmayan bir cevap ret sayılır.
 - **Panel rotaları** kullanıcının sahibi olmadığı oyunlar için 404 `game_not_found` verir, asla 403 vermez. Hile raporlarındaki e-postalar sadece bir insana gösterilir (`Authorization` başlığı yok, node'da bir insanın ticket'ı).
 - **İstemci rotaları** geçerli bir oyun anahtarı ve giriş yapmış bir oyuncu (`session_player`) ister. TLS isteyen odalar 403 `tls_required` verir.
@@ -176,7 +183,9 @@ Kilitler (dıştan içe):
 | Odada bekleyen mesaj | 1024 ve 8 MiB, bir oyuncu bundan payını alır; inbox bir oyuncudan 512, toplam 65536 not; tick başına 256 olay; adım başına 20 ms olay |
 | Log satırı | oda başına saniyede 20, bir oyundan 1000 ve hepsinden 10000 bekleyen |
 | Sync nesneleri | oyuncu başına 8, oda başına 256, aynı anda 16 ve sonra saniyede 2 üretim, bir şablonun 64 prefab'ı, adım başına nesne başına 8 hareket, snapshot 1000 bayt |
-| Remote data kopyaları | oyun başına 4096, 10000 bekleyen yazma, yolculuk başına 512 çağrı ve 400 KB, 256.000.000 bayt tutulan |
+| Bir oyunun remote data'sı | 4096 kopya ve 32 MB, 10000 bekleyen yazma, 4096 çağrı ve 32 MB, yolculuk başına 512 çağrı ve 400 KB, 128 MB tutulan oyuncu |
+| Bir sunucunun remote data'sı | 512 MB kopya ve bekleyen yazma, 512 MB tutulan oyuncu; üstündeyken her oyuna 1 MB kalır |
+| Home'u bekleyen bir çağrı | 10 sn |
 | Matching | sırada en çok 120 sn bekleme; bir sırada 5000, bir oyunda 10000 oyuncu; şablon `match_size` ve `match_wait` (0 ile 600 sn) belirler |
 | Watch | üye ve oyun başına 4096 bekleyen değişiklik, her 20 ms'de itme |
 | World parçası | çağrı başına 8 MiB, parça başına 20 sn |
@@ -186,13 +195,15 @@ Sıcak noktalar: bir adım sırasında oda kilidi ve `Host` liste taramaları (u
 
 ## 8. Nasıl test edilir
 
-- `backend/tests/rooms_test.cpp` (CMake hedefi `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `history_looks_back`. Rooms sınıflarını doğrudan değil, odaların kullandığı plugins modülündeki wire biçimini, `replica`'yı ve `history`'yi test eder.
+- `backend/tests/rooms_test.cpp` (CMake hedefi `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `removals_have_a_size`, `a_removal_reaches_a_player_before_its_ack`, `history_looks_back`. Rooms sınıflarını doğrudan değil, odaların kullandığı plugins modülündeki wire biçimini, `replica`'yı ve `history`'yi test eder.
 - `backend/tests/e2e/rooms.py`: `test_rooms` (şablonlar, katılma, biletler, matching, bölgeler, link'ler), `test_room_fairness`, `test_limit_races` (çok istek aynı anda geldiğinde açık odalar ve şablonlar), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
 - `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (uzak odalar), `test_holds` (tutulan veri), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: diğerlerinin yanında `test_silent_player`.
 - `latency.py`: odaları başka sunucularda çalışan oyunlar. `test_home_away`: home bir lease'in ömründen uzun süre uzak kalır, odası oynamaya devam eder, açık kalır ve saydığı her şey ulaşır. `test_node_comes_back`: hemen geri gelen bir node değişikliklerini saymaya devam eder ve bir oyuncu, id'si hangi harflerle yazılırsa yazılsın tek oyuncudur.
+- Yine `latency.py`: `test_remote_open` (kodun transaction'ı içinde açtığı odalar), `test_remote_flood` (diğerlerinin yanında durmadan yazan bir oda ve sessizleşen bir home).
+- `members.py`: `test_member_trips` bir odanın sunucusunu oynar: geç ve tekrarlanan yolculuklar, kaybolan bir cevap, bin kez yazılmış lease'ler, arada sunucunun yeniden başlaması. `test_older_member` 1.18'deki birini, `test_silent_region` bir başlatmaya hiç cevap vermeyen birini oynar.
 - `load.py`, `fuzz.py`, `soak.py`, `kumi.py`, `realtime.py`, `native.py`, `billing.py` de odalara dokunur (unclear: her birinin odalar hakkında ne kontrol ettiği).
 - `matching`, `watch`, `remote_data` ya da `Sync` için tek başına birim testi yoktur.
 

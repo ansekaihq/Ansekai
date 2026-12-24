@@ -67,18 +67,19 @@ Loglar: `Host::log` -> `logs_` (en çok 2000) -> periyodik `flush_logs` -> `logs
 ## Thread'ler ve kilitler
 
 - Zamanlayıcı thread (`std::jthread`, `schedule`'ı çalıştırır), pool thread'leri (4, `kThreads`, kuyruk 1024; bir oyun 2'sini ve 128 bekleyen adım alır) ve API thread'leri (panel handler'ları).
-- `mutex_` `queue_` ve `running_`'i korur. `budget_mutex_` `budgets_`'i, `log_mutex_` `logs_`'i korur. `held_`'in kendi mutex'i vardır. Hiçbir kod ikisini birden tutmaz; `live()` `budget_mutex_`'i almadan önce `mutex_`'i bırakır.
+- `mutex_` `queue_` ve `running_`'i korur. `budget_mutex_` `budgets_`'i, `log_mutex_` `logs_`'i korur. `held_`'in kendi mutex'i vardır. `turn_of`, sahibinin ve kendisinin değişiklikleri için her loop'a 64 mutex'ten birini verir; `mutex_`'ten önce alınır. Başka hiçbir kod ikisini birden tutmaz; `live()` `budget_mutex_`'i almadan önce `mutex_`'i bırakır.
 - `Instance::busy`, `machine`, `strikes`, `started`, `log_lines` için gerçek kilittir: yalnızca `busy.exchange(true)`'yu kazanan pool işi onlara dokunur. Diğer alanlar atomiktir.
 - Panel handler'ları `thread_connection()` kullanır, thread başına bir DB bağlantısı. Blocking route'lar bloklamaya izin verilen yerde çalışır.
 
 ## Nasıl bozulur ve toparlanır
 
 - Betiğin `fail`'i çökme değildir. Zaman aşımı, hata veya reddedilen commit çökmedir: bir strike, sonraki iyi adımda sıfırlanır. Veritabanını çok uzun bekleyen (`plugins::step_limits`) ya da onu uzakta bulan adım kaybolur ve loglanır, strike sayılmaz (`TickResult::waited_for_data`); veriye hiç dokunmayan bir adım bunu fark etmez. Bu yüzden başlayamayan bir loop sonraki tick'inde yeniden dener.
-- `OutOfMemory` veya 5 strike (`kMaxStrikes`): `give_up` `running = false` ve `last_error` yazar, böylece yeniden başlatma onu geri getirmez.
+- `OutOfMemory` veya 5 strike (`kMaxStrikes`): `give_up` `running = false` ve `last_error` yazar, böylece yeniden başlatma onu geri getirmez. O sırada başka bir sürüm çalışıyorsa hiçbir şey yazmaz.
+- Bir loop'un kodu çalışırken sunucu ölür: açılış loop'u geri getirir. İkinci seferde makine kodu reddeder (`core::crashes`), `give_up` loop'u durdurur ve hatası nedenini söyler.
 - `work` içinde istisna: `give_up`. Machine kurulum hatası: `give_up`.
 - Pool dolu: tick atlanır. Bütçe aşıldı ya da thread'lerde zaman kalmadı: tick atlanır. Sunucu geride: kaçan tick'ler yakalanmaz, atılır.
 - Yeniden başlatma: `resume`, `running` ve `live_version` olan loop'ları yeniden başlatır; durdurulmuş oyun/hesaplar hariç.
-- Plan düştü: `apply_plan` fazla loop'ları durdurur (en eskiler kalır) ve hızları düşürür.
+- Plan düştü: `apply_plan` fazla loop'ları durdurur (en eskiler kalır), hızları düşürür ve önbelleğin diskteki, yeni planın üstünde kalan key'lerini atar.
 - Log yazımı başarısız: satırlar `logs_`'a geri konur (sınırlı, fazlası atılır).
 - `give_up` içindeki başarısız DB yazımı yalnızca `std::cerr`'e basılır.
 

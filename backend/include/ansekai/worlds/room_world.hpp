@@ -104,6 +104,9 @@ namespace ansekai::worlds
         // Move time on, the objects fall and push
         void step(double seconds);
 
+        // The last step ran out of time, some things that touch went through each other
+        bool late() const;
+
         // Bytes of the system of this room, without the shapes of the world that the rooms of the server share
         std::size_t memory() const;
 

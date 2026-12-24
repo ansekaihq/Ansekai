@@ -72,7 +72,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 - Create sırasında uzak home cevap vermezse: oyun `pending` kalır; main bir süre tekrar dener, home hiç gelmezse oyunu bırakır.
 - Son yer için iki istek: ikincisi kilitte bekler, sonra `LimitReached` alır.
 - Aynı isim iki kez: unique violation `NameTaken` (409) olur.
-- Purge tek transaction'dır: ya hep ya hiç.
+- Purge 1000 satırlık adımlarla gider, her adım kendi transaction'ıdır. Yarıda kalan sonraki turda oradan devam eder; `purged_at`, hiçbir şey kalmayınca yazılır.
 - Modülde bozuk saklı JSON: `module_json` hata fırlatan parse kullanır (unclear: router bunu yakalıyor mu).
 
 ## 6. Güvenlik sınırları
@@ -90,7 +90,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 - `find_game` yaklaşık 9 sorgu çalıştırır; sık çalışan yolda kullanma.
 - Sayfa boyu 25, sayfa en çok 1.000.000, arama en çok 254 karakter.
 - İsim en çok 60, token günü en çok 3650, Google client en çok 10.
-- `purge_game` tek transaction'da 26 DELETE yapar; çok büyük oyun uzun tutabilir.
+- `purge_game` 26 tabloda adım adım çalışır, bir turda on saniye; çok büyük bir oyun birçok tur sürer ve bu sırada kimseyi bekletmez.
 - `change_plan` içindeki `account_totals` satır kilidi altında çalışır.
 
 ## 8. Testler

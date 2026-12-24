@@ -224,7 +224,10 @@ namespace ansekai::plugins
         // Does the code offer this phase
         bool has(const std::string &phase) const;
 
-        // Run a step, a phase that the code doesn't offer does nothing
+        // Do handlers of a room wait for the home of its game
+        bool waiting() const;
+
+        // Run a step, a phase that the code doesn't offer does nothing but let the handlers that wait go on
         TickResult step(const Tick &tick);
 
         // Get the bytes that the machine holds now

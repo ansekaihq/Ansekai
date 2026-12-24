@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/protocol.hpp"
@@ -61,6 +62,7 @@ constexpr std::chrono::seconds kLookupTimeout(5);             // For a name serv
 constexpr std::chrono::minutes kLookAgain(1);                 // How often the name of a member that is down is looked up, it may have moved
 constexpr uint64_t kUnwritten = 1000;                         // Incarnations of the last run that may not have reached the database
 constexpr int64_t kMaxAhead = 7 * 24 * 60 * 60 * 1000LL;      // A clock that was wrong by more than a week isn't believed when others tell about it
+constexpr uint64_t kHighest = uint64_t{1} << 62;              // No clock ever gives a number like this, the database keeps the ones below it
 constexpr std::size_t kMacSize = 16;
 constexpr std::size_t kSignatureSize = 128;                   // Ed25519 as hex, a member signs each packet of the second format with its own key
 constexpr int64_t kMaxSkew = 60'000;                          // An older packet is a replay or a clock that is too far off
@@ -68,6 +70,7 @@ constexpr std::chrono::seconds kAccusationWindow(30);  // Two members must say a
 constexpr std::size_t kAccusers = 2;
 constexpr std::chrono::minutes kOldKeyFor(2);            // After a new key the old one still opens packets that were on their way
 constexpr std::size_t kMaxSeen = 200'000;                // Packets remembered against replays, a minute of them
+constexpr std::chrono::seconds kTellErrors(10);          // Errors of the socket in the log at most this often
 constexpr unsigned kEntries = 256;
 constexpr unsigned kBufferCount = 64;
 constexpr unsigned kBufferSize = 4096;
@@ -331,7 +334,7 @@ namespace
         {
             const json &build = value["v"];
 
-            update.software = build.contains("software") && build["software"].is_string() ? build["software"].get<std::string>().substr(0, kMaxSoftware) : "";
+            update.software = build.contains("software") && build["software"].is_string() ? ansekai::core::start_of(build["software"].get_ref<const std::string &>(), kMaxSoftware) : "";
             update.oldest = build.contains("oldest") && build["oldest"].is_number_integer() ? build["oldest"].get<int>() : 0;
             update.newest = build.contains("newest") && build["newest"].is_number_integer() ? build["newest"].get<int>() : 0;
             update.peer = build.contains("peer") && build["peer"].is_number_unsigned() && build["peer"].get<uint64_t>() <= 65535 ? build["peer"].get<uint16_t>() : 0;
@@ -340,6 +343,12 @@ namespace
         }
 
         return update;
+    }
+
+    // A number from a clock that was wrong by a lot, or one that is made up
+    bool far_ahead(uint64_t incarnation)
+    {
+        return incarnation >= static_cast<uint64_t>(now_ms() + kMaxAhead);
     }
 
     // What a member signs to say that it is alive, its port in it so nobody sends the others somewhere else
@@ -451,14 +460,34 @@ namespace
         // A member we think is down hears it, so it can say it isn't
         if (member != state.members.end() && member->second.status != Status::Alive)
         {
-            updates.push_back(update_json({target, member->second.role, member->second.region, member->second.port, member->second.status, member->second.incarnation}));
+            Update down{target, member->second.role, member->second.region, member->second.port, member->second.status, member->second.incarnation};
+
+            // It may not remember a number like this, its own signature on it tells that it said it
+            down.stamp = far_ahead(down.incarnation) ? member->second.stamp : "";
+            updates.push_back(update_json(down));
         }
 
         message["f"] = state.name;
         message["ts"] = now_ms();
 
         int format = format_for(state, target);
-        std::size_t size = message.dump().size() + updates.dump().size() + kMacSize + 8 + (format >= 2 ? kSignatureSize : 0);
+        auto packed = [&] { return message.dump().size() + updates.dump().size() + kMacSize + 8 + (format >= 2 ? kSignatureSize : 0); };
+        std::size_t size = packed();
+
+        // As many names to ask for as fit, news of the others comes again
+        while (size > kMaxPacket && message["t"] == "who" && message["x"].size() > 1)
+        {
+            message["x"].erase(message["x"].size() - 1);
+            size = packed();
+        }
+
+        // Two certificates may not fit. Who asks for one heard of the member in a packet of this server that it could open, so it has the one of this server
+        if (size > kMaxPacket && message["t"] == "told" && !self.certificate.empty())
+        {
+            self.certificate.clear();
+            updates.front() = update_json(self);
+            size = packed();
+        }
 
         if (news)
         {
@@ -524,7 +553,7 @@ namespace
         {
             Update update{name, member.role, member.region, member.port, member.status, member.incarnation};
 
-            update.stamp = member.status == Status::Alive ? member.stamp : "";
+            update.stamp = member.status == Status::Alive || far_ahead(member.incarnation) ? member.stamp : "";
             updates.push_back(update_json(update));
         }
 
@@ -593,18 +622,31 @@ namespace
         published = std::move(health);
     }
 
+    std::string key_in(const std::string &certificate);
+
     void persist(State &state, const Update &update)
     {
         state.worker.push([update]
         {
-            // A member taken out while this waited stays out
-            ansekai::db::thread_connection().query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
-                                                   "SELECT $1, $2, $3::int, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
-                                                   "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
-                                                   "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
-                                                   "certificate = CASE WHEN $6 = '' THEN network_members.certificate ELSE $6 END, "
-                                                   "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
-                                                   {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region, update.certificate});
+            auto &database = ansekai::db::thread_connection();
+            std::string key = key_in(update.certificate);
+            ansekai::db::Transaction transaction(database);
+
+            // A member taken out while this waited stays out, and the name of one that was forgotten stays free
+            database.query("INSERT INTO network_members (name, role, gossip_port, status, region, certificate) "
+                           "SELECT $1, $2, $3::int, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
+                           "AND NOT EXISTS (SELECT 1 FROM network_forgotten WHERE member_key = $7) "
+                           "ON CONFLICT (name) DO UPDATE SET role = $2, status = $4, last_seen = now(), "
+                           "region = CASE WHEN $5 = '' THEN network_members.region ELSE $5 END, "
+                           "certificate = CASE WHEN $6 = '' THEN network_members.certificate ELSE $6 END, "
+                           "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
+                           {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region, update.certificate, key});
+
+            // The statement above may have waited for the one that took the row away, and put it back without seeing why it went
+            database.query("DELETE FROM network_members WHERE name = $1 AND (EXISTS (SELECT 1 FROM network_removed WHERE name = $1) "
+                           "OR (certificate = $2 AND EXISTS (SELECT 1 FROM network_forgotten WHERE member_key = $3)))",
+                           {update.name, update.certificate, key});
+            transaction.commit();
         });
     }
 
@@ -756,8 +798,10 @@ namespace
         {
             // Someone thinks this server is down, a higher incarnation says it isn't. Every packet of this server starts with it
             // The others may know a higher one than it has now, from when its clock was ahead. Far above the clock it is made up,
-            // the highest number would wrap it around to nothing
-            if (update.status != Status::Alive && update.incarnation >= state.incarnation && update.incarnation < static_cast<uint64_t>(now_ms() + kMaxAhead))
+            // the highest number would wrap it around to nothing: only the one it has and one it signed itself are believed there
+            if (update.status != Status::Alive && update.incarnation >= state.incarnation &&
+                (!far_ahead(update.incarnation) || update.incarnation == state.incarnation ||
+                 (state.signs && update.incarnation < kHighest && stamped(state, key_in(state.certificate), update))))
             {
                 state.incarnation = update.incarnation + 1;
                 write_incarnation(state);
@@ -1424,10 +1468,17 @@ void ansekai::network::gossip::run(const Config &config)
     state.port = config.gossip_port;
     uint16_t port = config.gossip_port;
 
-    socket.on_recv([&state, port](tsunagi::net::udp::RecvResult packet)
+    socket.on_recv([&state, port, told = Clock::time_point()](tsunagi::net::udp::RecvResult packet) mutable
     {
+        // The socket receives again a moment later. An error that stays is told now and then
         if (!packet)
         {
+            if (packet.error() != std::errc::operation_canceled && Clock::now() - told > kTellErrors)
+            {
+                told = Clock::now();
+                std::cerr << "gossip: a packet didn't come in, " << packet.error().message() << std::endl;
+            }
+
             return;
         }
 

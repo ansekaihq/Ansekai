@@ -9,7 +9,7 @@ Terms: **Ansekai** is the game backend. A **plugin** is a Luau script run on a h
 Files: `backend/include/ansekai/logs/logs.hpp` (public API) and `backend/src/logs/logs.cpp`.
 
 - Public: `struct Line {game_id, name, failed, message}`, `write`, `recent`, `sweep`.
-- Private helpers in an anonymous namespace: `day_of`, `table_of`, `name_column`, `letter_size`, `readable`, `iso_time`.
+- Private helpers in an anonymous namespace: `day_of`, `table_of`, `name_column`, `iso_time`. `readable` comes from `core/text.hpp`.
 - Constants: `kKeptLines` = 500, `kShownLines` = 100, `kDaysBack` = 30.
 - No class, no state. Every function is stateless.
 

@@ -259,11 +259,10 @@ Her nesne için Kinematic veya Dynamic bir gövde oluşturur; kütle geçersiz k
 
 Bir dünya ile açılan her oda bir `RoomWorld` sahiplenir. Odanın kendi thread'inden kullanılır (kilit yok; kilitsiz Jolt arayüzleri bilerek kullanılır). Bellek ayıran her herkese açık çağrı bir `Paying` açar, böylece bellek bu odanın `Host`'una yazılır.
 
-#### Sabitler `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer`, `kMovingBodies`, `kMinPairs`, `kStepLength`, `kMaxCollisionSteps`
-Tabloya bakın.
+#### Sabitler `kMovingBodies`, `kMinPairs`, `kStepLength`, `kMaxCollisionSteps`, `kMaxStepTime`
+Tabloya bakın. Katmanlar ve kuralları `plugins/physics_step.hpp` dosyasından gelir, Luau'nun dünyalarındakiler aynıdır.
 
-#### `class Layers`, `class LayerVsBroadPhase`, `class LayerPairs` (özel)
-Jolt katman kuralları: hareketsiz gövdeler birbiriyle asla çarpışmaz; hareketli katmandaki bir gövdenin dahil olduğu her şey çarpışır.
+
 
 #### `vec`, `array_of`, `quat`, `shape_of` (özel)
 Dönüştürücüler. `quat`, uzunluk sıfıra yakınsa birim kuaterniyona düşer (burada hatalı bir kuaterniyon asla çökmeye yol açmaz). `shape_of(CastShape)` bir Box (convex yarıçapı en küçük yarı boyutun yarısından fazla değil), Capsule veya Sphere üretir.
@@ -272,10 +271,10 @@ Dönüştürücüler. `quat`, uzunluk sıfıra yakınsa birim kuaterniyona düş
 Bu filtreli bir cast yalnızca hareketsiz gövdelere ve listelenen nesnelere çarpar.
 
 #### `struct RoomWorld::State`
-Şu sırayla tutar: `host` (ilk sırada, böylece en son yok edilir), `world` (paylaşılan `Built`), Jolt `system`, bir malloc geçici ayırıcısı (temp allocator), tek thread'li bir iş sistemi (job system), `objects` (dosya sırasıyla BodyID'ler), `glides` (bir hedefe giden kinematic nesneler: konum, rotasyon, kalan saniye), `players` (nesne kimliğinden gövdeye ve son kabul edilen yere), `held` (bir oyuncunun tuttuğu nesneler). Ayrıca özel `cast` yardımcısı vardır.
+Şu sırayla tutar: `host` (ilk sırada, böylece en son yok edilir), `world` (paylaşılan `Built`), `tree` ve `max_bodies`, bir adımın `time`'ı ile ona soran iki filtre ve dinleyici, Jolt `system`, bir malloc geçici ayırıcısı (temp allocator), tek thread'li bir iş sistemi (job system), `objects` (dosya sırasıyla BodyID'ler), `glides` (bir hedefe giden kinematic nesneler: konum, rotasyon, kalan saniye), `players` (nesne kimliğinden gövdeye ve son kabul edilen yere), `held` (bir oyuncunun tuttuğu nesneler). Ayrıca özel `cast` yardımcısı vardır.
 
 #### `RoomWorld::RoomWorld(world)`
-Jolt'u başlatır, bir `Paying` açar, sistemi boyutlandırır: gövde kapasitesi hareketsiz gövde sayısı artı 256'dır (`kMovingBodies`), çiftler bunun iki katıdır (en az 64). Hareketsiz gövdeleri ve hareket eden nesneleri ekler ve `OptimizeBroadPhase` çağırır. `rooms.cpp` çağıranı bunu `make_unique` ile oluşturur.
+Jolt'u başlatır, bir `Paying` açar, sistemi boyutlandırır: gövde kapasitesi hareketsiz gövde sayısı artı 256'dır (`kMovingBodies`), çiftler bunun iki katıdır (en az 64). Sistemin kendisi daha fazlası için yer alır (`Tree::room_for`), gerçek sınır `max_bodies`'tir. Hareketsiz gövdeleri ve hareket eden nesneleri ekler ve `OptimizeBroadPhase` çağırır. `rooms.cpp` çağıranı bunu `make_unique` ile oluşturur.
 
 #### `RoomWorld::~RoomWorld()`
 Durumu bir `Paying` altında sıfırlar, böylece her blok, bedelini ödeyen host'a karşı serbest bırakılır.
@@ -317,13 +316,16 @@ Dynamic bir nesneye vuruş uygular; kinematic nesneler yok sayılır.
 Yalnızca kinematic nesneler için: o süre içinde bir hedefe glide kaydeder (en az 1/240 sn). `step` sırasında yoldaki şeyleri iter. Dynamic nesneler üzerinde etkisi yoktur.
 
 #### `put_player(object, shape, position, rotation)`
-Bir oyuncunun senkronize nesnesi için kinematic bir gövde üretir (ya da günceller). Capsule ve sphere dik kalır (birim rotasyon); yalnızca box rotasyonu kullanır. Sistem doluysa (`GetNumBodies >= GetMaxBodies`) sessizce hiçbir şey yapmaz.
+Bir oyuncunun senkronize nesnesi için kinematic bir gövde üretir (ya da günceller). Capsule ve sphere dik kalır (birim rotasyon); yalnızca box rotasyonu kullanır. Dünya `max_bodies` gövde tutuyorsa sessizce hiçbir şey yapmaz. Her yeni gövde `tree`'ye söylenir.
 
 #### `drop_player(object)`
 O oyuncunun gövdesini kaldırır ve yok eder.
 
 #### `step(seconds)`
-Pozitif olmayan süreyi yok sayar. Adım uzunluğu 0.25 sn'ye kısaltılır. Her glide, gövdesini `MoveKinematic` ile yolun bir payı kadar hareket ettirir, böylece gerçek hızla iter; biten glide'lar kaldırılır ve hızları sonradan sıfırlanır. Oyuncular ve tutulan nesneler kabul edilen yerlerine taşınır. Çarpışma adımları `ceil(length / (1/60))` olup 1..4 arasına sıkıştırılır. Sonra `system.Update`.
+Pozitif olmayan süreyi yok sayar. Adım uzunluğu 0.25 sn'ye kısaltılır. Her glide, gövdesini `MoveKinematic` ile yolun bir payı kadar hareket ettirir, böylece gerçek hızla iter; biten glide'lar kaldırılır ve hızları sonradan sıfırlanır. Oyuncular ve tutulan nesneler kabul edilen yerlerine taşınır. Çarpışma adımları `ceil(length / (1/60))` olup 1..4 arasına sıkıştırılır. Sonra `system.Update`, en çok `kMaxStepTime` (200 ms): süre bitince bu adımda artık hiçbir şey birbirine değmez ve adım biter.
+
+#### `late()`
+Son adımın süresi bitti mi. O zaman birbirine değen bazı şeyler birbirinin içinden geçmiştir. `rooms.cpp`, dünyası üst üste beş kez geç kalan bir odayı bitirir.
 
 #### `memory()`
 Bu odanın host'una yazılan bayt sayısı (paylaşılan şekiller hariç).
@@ -429,6 +431,7 @@ Kaydeder: GET `/api/game/worlds`, GET `/api/game/world`, GET `/api/game/world/fi
 | `kMinPairs` | 64 | en az gövde çifti |
 | `kStepLength` | 1/60 s | en uzun çarpışma adımı |
 | `kMaxCollisionSteps` | 4 | `step` başına çarpışma adımı |
+| `kMaxStepTime` | 200 ms | bir `step`'in süresi, bir sahne en çok birkaç milisaniye ister |
 | step cap | 0.25 s | `step` daha uzun süreyi keser |
 | `kMaxNameSize` (routes.cpp) | 64 | dünya adı |
 | `kMaxPanelFile` | 512 KB | panelde kaydedilen dosya |

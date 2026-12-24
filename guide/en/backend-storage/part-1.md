@@ -83,7 +83,7 @@ What an upload asks to become: `id`, `game_id`, `owner_id`, `name`, `content_typ
 Result of `commit_file`: `Done`, `NotFound` (replace of a file that is gone, or an unexpected error), `StorageFull` (the plan's space is full), `TooManyFiles` (the player is at its file limit, or the game at the one of its plan).
 
 #### Declared functions
-`open`, `store`, `disk_full`, `has_room`, `Reservation` plus `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `refuse_file`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `run`, `file_json`, `folder_json`. Each is explained under `storage.cpp` below.
+`open`, `store`, `disk_full`, `has_room`, `Reservation` plus `reserve`, `known_access`, `valid_name`, `clean_folder`, `valid_content_type`, `parse_settings`, `known_file_road`, `file_road`, `max_file_size`, `find_file`, `list_files`, `list_folders`, `make_folder`, `move_folder`, `delete_folder`, `begin_file`, `commit_file`, `refuse_file`, `refuse_later`, `update_file`, `delete_file`, `sign_url`, `signature_valid`, `read_bytes`, `put_object`, `get_object`, `object_size`, `run`, `file_json`, `folder_json`. Each is explained under `storage.cpp` below.
 
 ### `include/ansekai/storage/routes.hpp` — public interface of the HTTP side
 
@@ -112,10 +112,11 @@ Runs one JSON call of a plugin (called from `plugins/vm.cpp`; `client_call` is a
 - `kMinFilesInGame` = 10000: files a game may have on every plan.
 - `kBytesForFile` = 16 KB: and one more for this much of the cloud saves of the plan, when that gives more. The store keeps the name of every file in memory.
 - `kMaxFoldersInGame` = 10000: empty folders of a game that the panel made.
-- `kSweepBatch` = 200: rows removed per sweep.
+- `kSweepBatch` = 200: rows asked for at once. `kSweepFor` = 3 seconds: a sweep goes on with batch after batch for this long, more than a client can throw away between two sweeps.
 - `kSweepPeriod` = 5 seconds: the time between two sweeps.
 - `kCompactEvery` = 120: compaction every 120th sweep, about every 10 minutes. `kCompactInNeed` = 6: every 6th one while the disk is short of space.
-- `kShareEvery` = 12: every 12th sweep, once a minute, `keep_to_share` runs. `kMostWaitingOfGame` = 2 GB: bytes of deleted files that wait for one game. `kMostWaiting` = 200000: deleted objects it looks at, the newest.
+- `kShareEvery` = 12: every 12th sweep, once a minute, `keep_to_share` runs. `kMostWaitingOfGame` = 2 GB and `kMostFilesWaiting` = 10000: bytes and number of the deleted files that wait for one game.
+- `kMostRefused` = 100000: refused uploads that wait in memory for the next sweep.
 - `kLookPage` = 1000: objects or rows that one step of the comparison looks at, a step runs with a sweep.
 - `kFirstLook` = 10 minutes: the first comparison comes this long after the start, or after `ANSEKAI_FILE_CHECK` when that is shorter.
 - `kShortShare` = 10: a tenth of the disk above the reserve is where deleted bytes stop waiting.
@@ -137,7 +138,7 @@ HMAC-SHA256 hex of `id.expires.etag.access`, keyed by the game's token secret (`
 Current time in seconds since the epoch.
 
 #### `open(path)`
-Opens the Kura store on a private Tsunagi loop (64 entries), waiting for the async result with `wait_for`. If the bucket `files` is missing it creates it. Throws `std::runtime_error` if the store or bucket fails. Runs before the server starts (`main.cpp`, path from `config.storage_path` or `<source>/storage`). Stores the store and path in the globals. When Kura found whole records behind a broken place of its log (`unread_records`), it writes a log line and tells the admins: the store goes on with what it could read, keeps the rest in a `.log.broken` file and compacts nothing until the next start.
+Opens the Kura store on a private Tsunagi loop (64 entries), waiting for the async result with `wait_for`. If the bucket `files` is missing it creates it. Throws `std::runtime_error` if the store or bucket fails. Runs before the server starts (`main.cpp`, path from `config.storage_path` or `<source>/storage`). Stores the store and path in the globals. When Kura found changes it couldn't read (`unread_records`: whole records behind a broken place of its log, or some that are missing at the end of one), it writes a log line and tells the admins: the store goes on with what it could read, keeps the rest in a `.log.broken` file and compacts nothing until the next start.
 
 #### `disk_full()`
 True when `has_room(0)` is false, meaning the disk is under its reserve. `write_failure` in routes.cpp uses it to decide between "storage_failed" and "disk_full".
@@ -197,20 +198,23 @@ Inserts into `storage_folders`, ignoring duplicates. It counts and inserts in on
 Returns false if `from` or `to` is empty, they are equal, or `to` is inside `from`. In one transaction it rewrites `folder` of all files at or under `from`, copies the empty-folder rows to the new prefix, and deletes the old rows. Returns true. Prefix rewrite uses `substr(folder, length(from)+1)`.
 
 #### `delete_folder(database, game_id, path)`
-Empty path gives 0. In one transaction it deletes every file row at or under the path (`DELETE ... RETURNING`, counted by a CTE) and the empty-folder rows. Returns how many files went. The bytes are not deleted here; see Things that bite.
+Empty path gives 0. In one transaction it stands in line for the numbers of the game (`data::line_up`), deletes every file row at or under the path (`DELETE ... RETURNING`, counted by a CTE) and the empty-folder rows. Returns how many files went. The bytes are not deleted here; see Things that bite.
 
 #### `begin_file(database, file)`
 Picks an id when empty (`gen_random_uuid()`), builds `object = game_id/id/<random>`, where `<random>` is `auth::random_token(8)` (8 random bytes as 16 hex characters), and inserts a `storage_trash` row due in one day. Returns the completed `NewFile`. Why: if the server dies mid-upload, the sweep cleans the bytes later.
 
 #### `commit_file(database, file, size, etag, settings, result)`
 Makes the upload visible in one transaction.
-1. If there is an owner and this is not a replace: stand in line for the player (`data::line_up`) so two uploads cannot both take the last place, count the player's files, return `TooManyFiles` at the limit.
+1. Stand in line (`data::line_up`): the numbers of the game, then the player when there is one, so two uploads cannot both take the last place. If there is an owner and this is not a replace, count the player's files and return `TooManyFiles` at the limit.
 2. A replace does `UPDATE storage_files` (name only changes when non-empty, new content type, size, etag, object) restricted to the id and game, and to the owner when there is one. A new file does `INSERT`. No row returned gives `NotFound`.
 3. Asks the account's used space (`storage_bytes + file_bytes`); the database trigger already counted this row. If `usage::saves_fit` says no, returns `StorageFull`.
 4. For a new file: counts the files of the game, an empty one is a file too. More than `kMinFilesInGame` or `storage_bytes of the plan / kBytesForFile`, whichever is more, gives `TooManyFiles`. The trigger holds the row of the account by now, so uploads at once count each other.
 5. Deletes the trash row for the new object and commits. Returns `Done`.
 A trash row that isn't there anymore means that the sweep took the bytes, so the file is refused with `NotFound`: it would point to nothing.
 Early returns leave the `Transaction` to roll back when it goes out of scope (it is not committed). The caller then gives the new bytes up with `refuse_file`.
+
+#### `refuse_later(file)`
+The same as `refuse_file` for a thread that can't wait for the database, or while the database is away. It keeps the file in memory, the next sweep gives it up. Past `kMostRefused` the bytes wait a day for their row in the trash.
 
 #### `refuse_file(database, file)`
 Gives up the bytes of an upload that became no file. One statement writes the trash row with the due time `-infinity`, so the next sweep takes it: nobody ever saw these bytes, they don't wait like the ones of a deleted file. It writes the row again when it is gone, and it does nothing when a `storage_files` row names the object: a commit whose answer got lost did make the file. Called by `Upload::commit`.
@@ -219,7 +223,7 @@ Gives up the bytes of an upload that became no file. One statement writes the tr
 `UPDATE` with `COALESCE`: only given fields change; `updated_at = now()`. Returns false when no row. Changing access changes the link signature (access is signed).
 
 #### `delete_file(database, game_id, id)`
-Deletes the row. Returns whether a row went. The bytes stay two days (`ANSEKAI_KEEP_DELETED`), less when the disk gets short of space. A database trigger puts the object into `storage_trash` (the trigger `count_storage_files` in `020_storage.sql` inserts the old object into `storage_trash` with `due_at = now()` on a DELETE, or on an UPDATE that changes the object; it also moves the account's `file_bytes` counters).
+Deletes the row. Returns whether a row went. The bytes stay two days (`ANSEKAI_KEEP_DELETED`), less when the disk gets short of space. It stands in line for the numbers of the game first (`data::line_up`), like everything that changes files. Database triggers put the object into `storage_trash` (`storage_files_removed` and `storage_files_changed` in `177_count_by_statement.sql` insert the old object with its size and `due_at = now()` on a DELETE, or on an UPDATE that changes the object; they also move the account's `file_bytes` counters, once for each statement).
 
 #### `sign_url(database, file, seconds)`
 Clamps seconds to 1..7 days and returns `/api/storage/file?id=...&expires=...&signature=...`. Anyone with the link can read the file until it expires.
@@ -242,17 +246,26 @@ Size by Kura `head`, empty when missing. Called by `rooms/network.cpp`, `worlds/
 #### `kUuid` and `kNamed` (private)
 A piece of SQL that answers whether a row of the database names the object `o`. It knows the two shapes of names the server makes: `<game>/<file>/<random>` is looked up in `storage_files`, `worlds/<game>/<hash>` in `world_versions`, both by an index. The whole name has to be the one the row stands for, a name whose ids are written in capitals is nobody's. Any other shape counts as named, so nothing the server doesn't know is touched.
 
-#### `short_of_space()` (private)
-True when less than the reserve of `has_room` plus a tenth of the disk is free. Then deleted bytes stop waiting and the store is compacted more often: room for new files comes before old bytes.
+#### `missing_space()` (private)
+The bytes the disk of the files is short of: less than a tenth of the disk (`kShortShare`) above the space uploads leave free. Zero while there is enough, or when the disk can't be asked.
 
-#### `take_out(database, loop, object, keep)` (private)
-Takes one object out of the trash in one transaction. It locks the row if it is still due (`FOR UPDATE SKIP LOCKED`; a row somebody else holds is left for later), asks `kNamed`, removes the bytes from Kura when no row names them, deletes the trash row and commits. `NotFound` of Kura counts as removed. The row stays locked until the bytes are gone, so an upload that brings the same bytes again waits and stores them after it. Another error of Kura is printed and gives false, the row stays for the next try.
+#### `enum class Taken` and `take_out(database, loop, object, keep)` (private)
+Takes one object out of the trash in one transaction. It locks the row if it is still due (`FOR UPDATE SKIP LOCKED`; a row somebody else holds is left for later and gives `Held`), asks `kNamed`, removes the bytes from Kura when no row names them, deletes the trash row and commits: `Gone`. `NotFound` of Kura counts as removed. The row stays locked until the bytes are gone, so an upload that brings the same bytes again waits and stores them after it. Another error of Kura is printed and gives `Failed`, the row stays for the next try.
 
-#### `keep_to_share(database, loop)` (private)
-Keeps the bytes of deleted files that wait for one game under `kMostWaitingOfGame`. They are outside of the plan, so a game that writes and deletes all the time would take the disk and with it the two days from everybody. It goes through the deleted objects from the newest, adds their sizes up by game and takes out those past the limit, so the oldest go.
+#### `take_all(database, loop, query, values, keep, until, enough)` (private)
+Takes what a query finds out of the trash, a batch of `kSweepBatch` after the other. It stops when a batch is not full or nothing of it went, at a problem of the store, at the time `until`, or once `enough` bytes went. Gives the bytes that went.
+
+#### `refuse_waiting(database)` (private)
+Gives up the uploads that `refuse_later` kept. An error of the database puts the one it tried back and ends the sweep.
+
+#### `learn_sizes(database)` (private)
+Trash rows without a size get it from the store, `kLookPage` in one sweep: rows from before the sizes, and those of a world.
+
+#### `keep_to_share(database, loop, until)` (private)
+Keeps what waits of the deleted files of one game under `kMostWaitingOfGame` bytes and `kMostFilesWaiting` files. They are outside of its plan. One query adds the sizes up by game from the newest and gives the rows past a limit, so the oldest go.
 
 #### `sweep(database, keep_deleted)` (private)
-One round: up to `kSweepBatch` trash rows whose `due_at` was at least `keep_deleted` ago, the oldest first, each through `take_out`; it stops at the first problem of the store. While the disk is short of space `keep_deleted` counts as 0. Every `kShareEvery`th round it calls `keep_to_share`. Every `kCompactEvery`th round (`kCompactInNeed` when short of space) it compacts the store (`kCompactBelow` = 0.5); a `Busy` result is ignored, other errors are printed.
+One round, `kSweepFor` at most. `refuse_waiting` and `learn_sizes` first. Then the trash rows whose `due_at` was at least `keep_deleted` ago, the oldest first. While the disk is short of space (`missing_space`) the biggest rows go before their time, until as many bytes went as are missing, and the store is compacted at once. Every `kShareEvery`th round it calls `keep_to_share`. Every `kCompactEvery`th round (`kCompactInNeed` when short of space) it compacts the store (`kCompactBelow` = 0.5); a `Busy` result is ignored, other errors are printed.
 
 #### `class Look` (private)
 One comparison of the store with the database, a page of `kLookPage` at a time. A backup of one of them that was put back is from another moment than the other, this finds what doesn't fit.
@@ -325,10 +338,11 @@ Builds `Content-Disposition`: `inline` or `attachment`, an ASCII `filename` (non
 
 #### `class Upload : Exchange` (private)
 Takes the body of an upload into Kura. Members: context, `NewFile`, `Settings`, `metered_`, a Kura `ObjectWriter`, `holding_` (bytes kept alive until Kura's callback), `failure_`, the `Reservation`, `size_` (what its head said it brings), `received_` and `started_`.
-- `write(bytes, done)`: opens `cpu::Scope` for the game (CPU accounting); if already failed or the writer cannot start, `done(false)`. It counts what arrives: more than `size_` ends with 413 `file_too_large`, a piece that comes more than `kMaxUploadTime` after the start with 408 `upload_too_slow`. Otherwise keeps the bytes and writes; on error stores a `write_failure` response.
-- `finish(answer)`: if failed, answers with the stored failure. Else finishes the writer; on success it submits `commit` to the thread pool in the lane `files:<game>` of the group `game:<game>`, so finished uploads take of the share of their game, and posts the answer back on the loop; the job holds an `http::Returning`. If the pool is busy it answers `busy_response` (the trash row will clean up later).
+- `write(bytes, done)`: opens `cpu::Scope` for the game (CPU accounting); if already failed or the writer cannot start, `done(false)`. It counts what arrives: more than `size_` ends with 413 `file_too_large`, a piece that comes later than `time_for` allows with 408 `upload_too_slow`. Otherwise keeps the bytes and writes; on error stores a `write_failure` response.
+- `finish(answer)`: if failed, answers with the stored failure. Else finishes the writer; on success it submits `commit` to the thread pool in the lane `files:<game>` of the group `game:<game>`, so finished uploads take of the share of their game, and posts the answer back on the loop; the job holds an `http::Returning`. If the pool is busy it answers `busy_response` and gives the bytes to `refuse_later`.
+- `time_for(bytes)` (private): the time an upload may have taken when so many bytes came, `kUploadGrace` and a second for every `kSlowestUpload` bytes, `kMaxUploadTime` at most.
 - `start()` (private): lazily creates the Kura writer with the content type; stores a failure if it cannot.
-- `commit(size, etag)` (private, thread pool): calls `commit_file` in try/catch (an exception counts as `NotFound`). On `Done`: if metered, `usage::meter().add_files(game, 0, size)`; answers 200 for a replace or 201 for a new file with `{file}`. Otherwise it gives the bytes up with `refuse_file` (best effort) and answers 403 `storage_full`, 403 `too_many_files`, or 404 `file_not_found`.
+- `commit(size, etag)` (private, thread pool): calls `commit_file` in try/catch. On `Done`: if metered, `usage::meter().add_files(game, 0, size)`; answers 200 for a replace or 201 for a new file with `{file}`. Otherwise it gives the bytes up with `refuse_file`, or with `refuse_later` when the database doesn't take that, and answers 503 `database_unavailable` when the database was away or too slow, 403 `storage_full`, 403 `too_many_files`, or 404 `file_not_found`.
 
 #### `class Download : Exchange` (private)
 Reads a file out of Kura in pieces. A Kura reader keeps its bytes even if the file is replaced meanwhile.
@@ -399,12 +413,15 @@ Registers:
 | `kMaxFilesPerPlayer` | 10000 | biggest `maxFilesPerPlayer` setting |
 | `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | files of a game: 10000, or one per 16 KB of the plan when that is more |
 | `kMaxFoldersInGame` | 10000 | empty folders of a game |
-| `kSweepBatch` / `kSweepPeriod` | 200 / 5 s | trash rows per sweep, time between sweeps |
+| `kSweepBatch` / `kSweepPeriod` / `kSweepFor` | 200 / 5 s / 3 s | trash rows asked for at once, time between sweeps, time of one |
 | `kCompactEvery` / `kCompactInNeed` | 120 / 6 | sweeps between compactions, and while the disk is short of space |
-| `kShareEvery` / `kMostWaitingOfGame` | 12 / 2 GB | sweeps between two looks at the share of each game, bytes of its deleted files that wait |
+| `kShareEvery` | 12 | sweeps between two looks at the share of each game |
+| `kMostWaitingOfGame` / `kMostFilesWaiting` | 2 GB / 10000 | bytes and number of its deleted files that wait |
+| `kMostRefused` | 100000 | refused uploads that wait in memory for a sweep |
 | `kShortShare` | 10 | short of space: less than a tenth of the disk above the reserve is free |
 | `kLookPage` / `kFirstLook` | 1000 / 10 min | names per step of the comparison, its first start |
 | `kMaxUploadTime` | 12 h | longest upload |
+| `kUploadGrace` / `kSlowestUpload` | 5 min / 16 KB a second | after the first an upload brought at least the second for every second it took |
 | `ANSEKAI_KEEP_DELETED` | 172800 s | how long the bytes of a deleted file stay |
 | `ANSEKAI_FILE_CHECK` | 86400 s | how often store and database are compared |
 | `kCompactBelow` | 0.5 | segment rewritten below this live share |
@@ -425,11 +442,11 @@ Access levels: `private` (owner and the panel), `players` (any signed-in player 
 ## Things that bite
 
 - **Bytes first, row second.** `commit_file` is the only place a file becomes visible. If you add a path that writes bytes, you must also add a `storage_trash` row first and remove it on commit.
-- **Failed commits must give the object up.** `Upload::commit` calls `refuse_file` on failure. Without it, the bytes would wait for a day and then two more.
+- **Failed commits must give the object up.** `Upload` calls `refuse_file` or `refuse_later` on every way that ends without a file. Without it, the bytes would wait for a day and then two more.
 - **A new shape of object names needs `kNamed`.** A name it doesn't know counts as named, the sweep would drop the trash row and keep the bytes for good.
 - **Never call `store()` before `open`.** It dereferences a null pointer. `store()` doesn't check.
 - **Reservation lifetime.** The room is returned in the destructor of `Reservation`, held by the `Upload`. If you copy the bytes count elsewhere, do not double release.
-- **Locks.** `reserved_mutex` is held during `has_room` (a filesystem call); keep it short. `commit_file` stands in line for the player (`data::line_up`: the numbers of the game, then the player row); keep that order, then files, to avoid deadlocks. The transaction is not committed on early returns, it relies on rollback in the destructor.
+- **Locks.** `reserved_mutex` is held during `has_room` (a filesystem call); keep it short. `commit_file`, `delete_file` and `delete_folder` stand in line first (`data::line_up`: the numbers of the game, then the player row); keep that order, then files, to avoid deadlocks. The transaction is not committed on early returns, it relies on rollback in the destructor.
 - **Threads.** The `Upload::commit` and all database work run on the thread pool with `db::thread_connection()`; Kura calls run on the loop. `read_bytes`, `put_object`, `get_object` and the sweep use `thread_loop()` and block on `wait_for`, so they must not run on the network loop.
 - **Links carry the etag and access.** Replacing bytes or changing access invalidates old links on purpose.
 - **A signed link still passes the gate.** It does not skip stopped games, limits or address rules.

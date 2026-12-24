@@ -40,6 +40,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -83,6 +84,8 @@ constexpr int kMaxRounds = 1024;                            // Writes of one con
 constexpr unsigned kThreads = 8;
 constexpr unsigned kThreadsOfGame = 4;                      // One game or one member has at once
 constexpr std::chrono::seconds kCheckEvery(2); // Sessions of rooms that ended close this often
+constexpr std::chrono::seconds kTellErrors(10); // Errors of the socket in the log at most this often
+constexpr uint64_t kSessionGone = 0x170d7b68;  // WEBTRANSPORT_SESSION_GONE, for the streams of a session that ended
 constexpr int64_t kFakeControlStream = (int64_t{1} << 60) + 3; // nghttp3 writes its own SETTINGS there and they go nowhere, ours have WebTransport in them
 
 // Values of HTTP/3 and WebTransport, the old drafts too so browsers of the last years find what they look for
@@ -327,6 +330,7 @@ namespace ansekai::webtransport
         std::map<int64_t, Stream> streams;
         std::map<int64_t, Session> sessions; // By CONNECT stream
         std::size_t opening = 0;             // Sessions of the modules whose key the pool checks now, they count for the limit too
+        std::set<int64_t> done;              // CONNECT streams whose player ended them, this side ends them too
         std::map<int64_t, std::string> requests; // Path and protocol of a CONNECT while its headers come
         std::map<int64_t, std::string> protocols;
         std::map<int64_t, std::string> methods;
@@ -341,7 +345,8 @@ namespace ansekai::webtransport
         std::size_t peer_buffered = 0; // Bytes of calls of a member that wait for the end of their stream
         std::size_t peer_running = 0;  // Bytes of calls that run or wait for a thread,
         std::size_t peer_owed = 0;     // and what the member may only send once those are answered
-        std::string member;            // Which member it is, empty until it proved it
+        std::string member;            // Which member it is, empty until it proved it,
+        std::string member_key;        // and the key it did that with
         std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
         std::optional<ansekai::core::Places::Place> place; // Among the connections of its address
         bool reading = false;          // Inside ngtcp2, which takes no write there
@@ -1066,10 +1071,51 @@ namespace
         return 0;
     }
 
-    // The CONNECT stays open as long as the session, its body never comes
-    nghttp3_ssize h3_never(nghttp3_conn *, int64_t, nghttp3_vec *, std::size_t, uint32_t *, void *, void *)
+    // The CONNECT stays open as long as the session, its body is empty and ends with it
+    nghttp3_ssize h3_until_done(nghttp3_conn *, int64_t stream_id, nghttp3_vec *, std::size_t, uint32_t *flags, void *user_data, void *)
     {
-        return NGHTTP3_ERR_WOULDBLOCK;
+        if (!static_cast<Connection *>(user_data)->done.contains(stream_id))
+        {
+            return NGHTTP3_ERR_WOULDBLOCK;
+        }
+
+        *flags |= NGHTTP3_DATA_FLAG_EOF;
+
+        return 0;
+    }
+
+    // The player closed its session and not the connection: the CONNECT ends from its side. It leaves the room now, and the streams of the session go
+    int h3_end_stream(nghttp3_conn *, int64_t stream_id, void *user_data, void *)
+    {
+        auto &connection = *static_cast<Connection *>(user_data);
+
+        connection.done.insert(stream_id);
+
+        if (session_of(connection, stream_id) == nullptr)
+        {
+            return 0;
+        }
+
+        end_session(connection, stream_id);
+
+        std::vector<int64_t> streams;
+
+        for (const auto &[id, stream] : connection.streams)
+        {
+            if (stream.kind == Stream::Kind::WebTransport && stream.session == stream_id)
+            {
+                streams.push_back(id);
+            }
+        }
+
+        for (int64_t id : streams)
+        {
+            ngtcp2_conn_shutdown_stream(connection.conn, 0, id, kSessionGone);
+        }
+
+        nghttp3_conn_resume_stream(connection.h3, stream_id);
+
+        return 0;
     }
 
     int respond(Connection &connection, int64_t stream_id, const char *status, bool session)
@@ -1080,7 +1126,7 @@ namespace
             {reinterpret_cast<const uint8_t *>(":status"), reinterpret_cast<const uint8_t *>(status), 7, std::strlen(status), NGHTTP3_NV_FLAG_NONE},
             {reinterpret_cast<const uint8_t *>(kDraft.data()), reinterpret_cast<const uint8_t *>(kDraftValue.data()), kDraft.size(), kDraftValue.size(), NGHTTP3_NV_FLAG_NONE},
         }};
-        nghttp3_data_reader reader{h3_never};
+        nghttp3_data_reader reader{h3_until_done};
 
         return nghttp3_conn_submit_response(connection.h3, stream_id, headers.data(), session ? 2 : 1, session ? &reader : nullptr);
     }
@@ -1137,7 +1183,7 @@ namespace
                     return;
                 }
 
-                if (status != 0)
+                if (status != 0 || connection.done.contains(stream_id))
                 {
                     respond(connection, stream_id, status == 401 ? "401" : status == 403 ? "403" : status == 503 ? "503" : "400", false);
                     flush(connection);
@@ -1361,6 +1407,7 @@ namespace
         connection.requests.erase(stream_id);
         connection.protocols.erase(stream_id);
         connection.methods.erase(stream_id);
+        connection.done.erase(stream_id);
         end_session(connection, stream_id);
 
         return 0;
@@ -1387,6 +1434,7 @@ namespace
         callbacks.deferred_consume = h3_deferred_consume;
         callbacks.recv_header = h3_recv_header;
         callbacks.end_headers = h3_end_headers;
+        callbacks.end_stream = h3_end_stream;
         callbacks.rand = h3_rand;
 
         nghttp3_settings settings;
@@ -1450,9 +1498,15 @@ namespace
 
             if (name == 0 || !connection.server->options.member ||
                 SSL_export_keying_material(connection.ssl, secret.data(), secret.size(), ansekai::network::quic::kSecretLabel.data(), ansekai::network::quic::kSecretLabel.size(), nullptr,
-                                           0, 0) != 1 ||
-                !connection.server->options.member(hello.substr(1, name), hello.substr(1 + name, ansekai::network::quic::kSignatureSize),
-                                                   std::string_view(reinterpret_cast<const char *>(secret.data()), secret.size())))
+                                           0, 0) != 1)
+            {
+                return -1;
+            }
+
+            connection.member_key = connection.server->options.member(hello.substr(1, name), hello.substr(1 + name, ansekai::network::quic::kSignatureSize),
+                                                                      std::string_view(reinterpret_cast<const char *>(secret.data()), secret.size()));
+
+            if (connection.member_key.empty())
             {
                 return -1;
             }
@@ -1520,9 +1574,11 @@ namespace
         connection.peer_buffered -= std::min(connection.peer_buffered, held);
         connection.peer_running += held;
 
-        bool accepted = state.pool->submit("member:" + connection.member, [&state, id, stream_id, held, request = std::move(stream.in), ip]
+        auto request = std::make_shared<std::string>(std::move(stream.in));
+
+        bool accepted = state.pool->submit("member:" + connection.member, [&state, id, stream_id, held, request, ip]
         {
-            std::string answer = ansekai::network::peers::answer_request(*state.options.peers, request, ip);
+            auto answer = ansekai::network::peers::answer_request(*state.options.peers, *request, ip);
 
             state.loop->post([&state, id, stream_id, held, answer = std::move(answer)]
             {
@@ -1537,10 +1593,10 @@ namespace
 
                 answered(connection, held);
 
-                // The member gave up on this call, its stream is gone
-                if (auto stream = connection.streams.find(stream_id); stream != connection.streams.end())
+                // The member gave up on this call, its stream is gone. One without an answer stays open until it does
+                if (auto stream = connection.streams.find(stream_id); answer && stream != connection.streams.end())
                 {
-                    stream->second.out.append(answer);
+                    stream->second.out.append(*answer);
                     stream->second.out.fin = true;
                 }
 
@@ -1553,8 +1609,12 @@ namespace
         if (!accepted)
         {
             answered(connection, held);
-            stream.out.append(ansekai::network::peers::busy_answer());
-            stream.out.fin = true;
+
+            if (auto answer = ansekai::network::peers::busy_answer(*state.options.peers, *request, ip))
+            {
+                stream.out.append(*answer);
+                stream.out.fin = true;
+            }
         }
 
         return 0;
@@ -2596,8 +2656,15 @@ void Server::run()
         running_info = {{"port", state.options.port}, {"certificateHash", certificate_hash(state.options.certificate)}};
     }
 
-    state.socket->on_recv([&state](tsunagi::net::udp::RecvResult packet)
+    state.socket->on_recv([&state, told = std::chrono::steady_clock::time_point()](tsunagi::net::udp::RecvResult packet) mutable
     {
+        // The socket receives again a moment later. An error that stays is told now and then
+        if (!packet && packet.error() != std::errc::operation_canceled && std::chrono::steady_clock::now() - told > kTellErrors)
+        {
+            told = std::chrono::steady_clock::now();
+            std::cerr << "quic " << state.options.address << ":" << state.options.port << ": a packet didn't come in, " << packet.error().message() << std::endl;
+        }
+
         if (packet && !packet->truncated)
         {
             take_datagram(state, packet->data.data(), packet->from);
@@ -2616,9 +2683,22 @@ void Server::run()
         }
 
         std::vector<Connection *> ended;
+        auto keys = state.options.member_keys ? std::optional(state.options.member_keys()) : std::nullopt;
 
         for (auto &[pointer, connection] : state.connections)
         {
+            // A member that was taken out, or that signs with another key now, has no connection here from before
+            if (keys && !connection->member.empty())
+            {
+                auto known = keys->find(connection->member);
+
+                if (known == keys->end() || known->second != connection->member_key)
+                {
+                    ended.push_back(pointer);
+                    continue;
+                }
+            }
+
             // The port of members keeps nobody who doesn't say which one it is, packets that say nothing hold no place
             if (state.options.peers != nullptr && connection->member.empty() && std::chrono::steady_clock::now() - connection->opened > kHelloTime)
             {

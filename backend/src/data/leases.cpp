@@ -15,12 +15,14 @@
 #include <chrono>
 #include <expected>
 #include <format>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <set>
 #include <thread>
 #include <utility>
+#include <vector>
 
 /**
  * Usings
@@ -40,10 +42,72 @@ constexpr std::chrono::seconds kHomeKeeps(1);    // Data the home took back isn'
 constexpr std::chrono::seconds kMemberWait(2);   // A request of a player waits this long at most for the member that holds its data
 constexpr std::chrono::seconds kChangesWait(5);  // The changes of a trip wait this long in all for runs that hold their players, the member waits ten
 constexpr std::chrono::milliseconds kChangeRetry(5);
+constexpr std::size_t kManyKeys = 1000;          // Keys one lease wrote, above it the ones that weren't heard of for a while are forgotten,
+constexpr std::chrono::minutes kHeardFor(2);     // which is this long: a trip that is still on its way then was given up long ago
+constexpr std::size_t kTokensAtOnce = 1000;      // Leases that are looked up or ended in one go, the calls of the others come between
 constexpr const char *kDeadlock = "40P01";
+constexpr std::size_t kShownKey = 100;           // Letters of a key that is none, in the logs
 
 namespace
 {
+    // The number of the last change written for each key of a lease, an older one that comes late is dropped
+    // Code that makes new keys and deletes them for hours would gather one for each of them, so old ones go once there are many
+    class Written
+    {
+    public:
+        uint64_t of(const std::string &key) const
+        {
+            auto found = keys_.find(key);
+
+            return found != keys_.end() ? found->second.first : 0;
+        }
+
+        // Was the change written before; a member that never hears the answer sends it again and again. One without a number is none
+        bool knows(const std::string &key, uint64_t number)
+        {
+            auto found = keys_.find(key);
+
+            if (found == keys_.end() || number > found->second.first)
+            {
+                return number == 0;
+            }
+
+            found->second.second = Clock::now();
+
+            return true;
+        }
+
+        // The number before it
+        uint64_t write(const std::string &key, uint64_t number)
+        {
+            auto now = Clock::now();
+            auto &[last, heard] = keys_[key];
+            uint64_t before = std::exchange(last, number);
+
+            heard = now;
+            newest_ = std::max(newest_, number);
+
+            if (keys_.size() > look_at_)
+            {
+                std::erase_if(keys_, [now](const auto &entry) { return now - entry.second.second > kHeardFor; });
+                look_at_ = std::max(kManyKeys, keys_.size() * 2);
+            }
+
+            return before;
+        }
+
+        // The highest one of all keys, a member that started again counts on from it
+        uint64_t newest() const
+        {
+            return newest_;
+        }
+
+    private:
+        std::map<std::string, std::pair<uint64_t, Clock::time_point>> keys_;
+        uint64_t newest_ = 0;
+        std::size_t look_at_ = kManyKeys;
+    };
+
     struct Lease
     {
         std::string game;
@@ -51,7 +115,8 @@ namespace
         std::string node;
         std::string token;
         Clock::time_point expires;
-        std::map<std::string, uint64_t> written; // The last change written for each key, an older one that comes late is dropped
+        Written written;
+        std::string start = {}; // Which start of the member has it, empty for a build from before it told that and after a start of this server
     };
 
     std::mutex mutex;
@@ -65,7 +130,7 @@ namespace
         std::string game;
         std::string player;
         std::string node;
-        std::map<std::string, uint64_t> written;
+        Written written;
         std::map<std::string, std::string> marks; // Of the keys of the player at the end of the lease
     };
 
@@ -106,21 +171,76 @@ namespace
         return marks;
     }
 
-    // The caller holds the mutex
-    void seal(Database &database, std::map<std::string, Lease>::iterator lease, Marks marks)
+    // The caller holds the mutex, and takes the row of the lease away once it doesn't: every write of every game waits for the mutex, nothing in it
+    // waits for the database
+    void seal(std::map<std::string, Lease>::iterator lease, Marks marks)
     {
-        database.query("DELETE FROM data_leases WHERE token = $1", {lease->second.token});
-        kept[lease->first] = Clock::now() + kHomeKeeps;
-        std::erase_if(kept, [now = Clock::now()](const auto &entry) { return entry.second < now; });
-        std::erase_if(sealed, [now = Clock::now()](const auto &entry) { return entry.second.until < now; });
-        sealed[lease->second.token] = {Clock::now() + kSealedFor, lease->second.game, lease->second.player, lease->second.node, std::move(lease->second.written), std::move(marks)};
+        static Clock::time_point cleaned; // A server that stops ends thousands of leases in a row, old entries aren't looked for with each of them
+        auto now = Clock::now();
+
+        if (now - cleaned > kHomeKeeps)
+        {
+            cleaned = now;
+            std::erase_if(kept, [now](const auto &entry) { return entry.second < now; });
+            std::erase_if(sealed, [now](const auto &entry) { return entry.second.until < now; });
+        }
+
+        kept[lease->first] = now + kHomeKeeps;
+        sealed[lease->second.token] = {now + kSealedFor, lease->second.game, lease->second.player, lease->second.node, std::move(lease->second.written), std::move(marks)};
         by_token.erase(lease->second.token);
         active.erase(lease);
     }
 
-    void seal(Database &database, std::map<std::string, Lease>::iterator lease)
+    // Tokens as an array of the database, they are letters and digits
+    std::string list_of(const std::vector<std::string> &tokens)
     {
-        seal(database, lease, marks_of(database, lease->second.game, lease->second.player));
+        std::string list = "{";
+
+        for (const std::string &token : tokens)
+        {
+            list += (list.size() > 1 ? "," : "") + token;
+        }
+
+        return list + "}";
+    }
+
+    // End leases as long as they are what the caller took them for. What their keys are is read before: nobody writes them while they are lent, and once
+    // a lease ended the home may
+    void end_leases(Database &database, const std::vector<std::string> &tokens, const std::function<bool(const Lease &)> &still)
+    {
+        for (std::size_t first = 0; first < tokens.size(); first += kTokensAtOnce)
+        {
+            std::vector<std::string> part(tokens.begin() + static_cast<std::ptrdiff_t>(first), tokens.begin() + static_cast<std::ptrdiff_t>(std::min(first + kTokensAtOnce, tokens.size())));
+            std::map<std::string, Marks> marks;
+            std::vector<std::string> ended;
+
+            for (const auto &row : database.query("SELECT l.token, d.key, " ANSEKAI_ENTRY_MARK " FROM data_leases l JOIN player_data d ON d.game_id = l.game_id::uuid AND d.player_id = l.player_id::uuid "
+                                                  "WHERE l.token = ANY($1::text[])",
+                                                  {list_of(part)}))
+            {
+                marks[*row[0]][*row[1]] = *row[2];
+            }
+
+            {
+                std::scoped_lock lock(mutex);
+
+                for (const std::string &token : part)
+                {
+                    auto found = by_token.find(token);
+
+                    if (auto lease = found != by_token.end() ? active.find(found->second) : active.end(); lease != active.end() && still(lease->second))
+                    {
+                        seal(lease, std::move(marks[token]));
+                        ended.push_back(token);
+                    }
+                }
+            }
+
+            if (!ended.empty())
+            {
+                database.query("DELETE FROM data_leases WHERE token = ANY($1::text[])", {list_of(ended)});
+            }
+        }
     }
 
     // Ask a member for the data of a player. One that gossip knows as dead isn't asked for each of its players again. A slow one is: it may still
@@ -212,6 +332,13 @@ namespace
         return change;
     }
 
+    // Rooms check what they write like the home does, a server that sends something else gets nowhere with it
+    bool fits(const Change &change)
+    {
+        return ansekai::data::valid_key(change.key) &&
+               (!change.value || (change.value->size() <= ansekai::data::kMaxValueSize && ansekai::data::storable(ansekai::core::parse_json(*change.value))));
+    }
+
     // Write the value, whoever calls it holds the rows
     Outcome apply(Database &database, const Change &change)
     {
@@ -227,7 +354,17 @@ namespace
         ansekai::data::Entry entry;
         auto result = ansekai::data::set_entry(database, change.game, change.player, change.key, *change.value, std::nullopt, entry);
 
-        return result == ansekai::data::Write::Done ? Outcome::Written : result == ansekai::data::Write::StorageFull ? Outcome::Full : Outcome::TooManyKeys;
+        switch (result)
+        {
+        case ansekai::data::Write::Done:
+            return Outcome::Written;
+        case ansekai::data::Write::StorageFull:
+            return Outcome::Full;
+        case ansekai::data::Write::NoPlayer:
+            return Outcome::Missing;
+        default:
+            return Outcome::TooManyKeys;
+        }
     }
 
     // Empty without the key
@@ -238,17 +375,17 @@ namespace
         return rows.empty() ? "" : *rows.front()[0];
     }
 
-    // What was written last for a key, wherever its lease is by now; the caller holds the mutex
-    uint64_t *written_of(const std::string &token, const std::string &key)
+    // What was written of a lease, wherever it is by now; the caller holds the mutex
+    Written *written_of(const std::string &token)
     {
         if (auto found = by_token.find(token); found != by_token.end())
         {
-            return &active.at(found->second).written[key];
+            return &active.at(found->second).written;
         }
 
         auto seal = sealed.find(token);
 
-        return seal != sealed.end() ? &seal->second.written[key] : nullptr;
+        return seal != sealed.end() ? &seal->second.written : nullptr;
     }
 
     // The home takes the data back: the last changes of the member are written and the lease ends, all in the transaction of the caller. They come once
@@ -257,7 +394,7 @@ namespace
     {
         std::string game;
         std::string player;
-        std::map<std::string, uint64_t> written;
+        Written written;
 
         {
             std::scoped_lock lock(mutex);
@@ -281,7 +418,7 @@ namespace
         {
             auto read = read_change(entry, game);
 
-            if (!read || read->token != token || read->number <= written[read->key])
+            if (!read || read->token != token || !fits(*read) || read->number <= written.of(read->key))
             {
                 continue;
             }
@@ -291,7 +428,7 @@ namespace
             // One that doesn't fit is left to the trip, the log of the room names it there
             if (apply(database, *read) == Outcome::Written)
             {
-                written[read->key] = now[read->key] = read->number;
+                written.write(read->key, now[read->key] = read->number);
             }
         }
 
@@ -307,17 +444,21 @@ namespace
             {
                 auto mark = after.find(key);
 
-                seal->second.written[key] = std::max(seal->second.written[key], number);
+                seal->second.written.write(key, std::max(seal->second.written.of(key), number));
                 seal->second.marks[key] = mark != after.end() ? mark->second : "";
             }
         });
 
-        std::scoped_lock lock(mutex);
-
-        if (auto lease = active.find(lease_key); lease != active.end() && lease->second.token == token)
         {
-            seal(database, lease, std::move(before));
+            std::scoped_lock lock(mutex);
+
+            if (auto lease = active.find(lease_key); lease != active.end() && lease->second.token == token)
+            {
+                seal(lease, std::move(before));
+            }
         }
+
+        database.query("DELETE FROM data_leases WHERE token = $1", {token});
     }
 
     // Write a change when nobody is in its way. It never waits while it holds something: a run of the home that has the numbers of the game may be about
@@ -367,16 +508,16 @@ namespace
                 mark = known != seal->second.marks.end() ? known->second : "";
             }
 
-            uint64_t *written = written_of(change.token, change.key);
-
-            if (written != nullptr && change.number <= *written)
-            {
-                return Outcome::Known;
-            }
+            Written *written = written_of(change.token);
 
             if (written == nullptr)
             {
                 return Outcome::Closed;
+            }
+
+            if (written->knows(change.key, change.number))
+            {
+                return Outcome::Known;
             }
         }
 
@@ -389,9 +530,9 @@ namespace
         {
             std::scoped_lock lock(mutex);
 
-            if (uint64_t *written = written_of(change.token, change.key))
+            if (Written *written = written_of(change.token))
             {
-                before = std::exchange(*written, change.number);
+                before = written->write(change.key, change.number);
             }
         }
 
@@ -418,9 +559,9 @@ namespace
             // It isn't written, the next try or the next trip brings it
             std::scoped_lock lock(mutex);
 
-            if (uint64_t *written = written_of(change.token, change.key); written != nullptr && *written == change.number)
+            if (Written *written = written_of(change.token); written != nullptr && written->of(change.key) == change.number)
             {
-                *written = before;
+                written->write(change.key, before);
             }
 
             throw;
@@ -539,14 +680,7 @@ std::optional<json> ansekai::data::leases::forward(Database &database, const std
     {
         std::cerr << "the server " << node << " didn't answer for the data of a player, the home takes it back without its last changes" << std::endl;
         taken_without_answer++;
-
-        std::scoped_lock lock(mutex);
-        auto lease = active.find(key_of(game_id, player_id));
-
-        if (lease != active.end() && lease->second.token == token)
-        {
-            seal(database, lease);
-        }
+        end_leases(database, {token}, [](const Lease &) { return true; });
 
         return std::nullopt;
     }
@@ -564,7 +698,7 @@ std::optional<json> ansekai::data::leases::forward(Database &database, const std
 /**
  * Lend the data of a player to a member
  */
-std::optional<json> ansekai::data::leases::grant(Database &database, const std::string &game, const std::string &player, const std::string &member)
+std::optional<json> ansekai::data::leases::grant(Database &database, const std::string &game, const std::string &player, const std::string &member, const std::string &start)
 {
     // The same player under one name, whatever letters the id came in
     std::string game_id = ansekai::db::id(game);
@@ -605,38 +739,40 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
 
     database.query("SELECT 1 FROM players WHERE id = $1 FOR UPDATE", {player_id});
 
+    std::string known; // The lease of the member that has the data already
+    uint64_t newest = 0;
+
     {
         std::scoped_lock lock(mutex);
         auto lease = active.find(key);
 
-        // The member has it already: the same lease, longer. One that started again counts its changes on from the last one written here,
-        // from one on they would look like changes that came before. After a lease ran out the member gets a new one, a build from before this
-        // starts to count from one whatever it is told
-        if (lease != active.end() && lease->second.node == member && lease->second.expires >= Clock::now())
+        // The same lease, longer, its answer got lost. One that started again gets a new one: a trip from before that may still be on its way here, its
+        // changes would count as newer than the first ones of now. After a lease ran out the member gets a new one too, a build from before this starts
+        // to count from one whatever it is told
+        if (lease != active.end() && lease->second.node == member && lease->second.start == start && lease->second.expires >= Clock::now())
         {
             lease->second.expires = Clock::now() + kLeaseLife;
-            database.query("UPDATE data_leases SET expires_at = now() + $2 * interval '1 second' WHERE token = $1",
-                           {lease->second.token, std::to_string(kLeaseLife.count())});
-
-            json entries = json::array();
-            WritingChanges reading;
-
-            for (const auto &entry : ansekai::data::list_entries(database, game_id, player_id))
-            {
-                entries.push_back({{"key", entry.key}, {"value", ansekai::core::stored_json(entry.value)}, {"version", entry.version}});
-            }
-
-            transaction.commit();
-
-            uint64_t newest = 0;
-
-            for (const auto &[key_written, number] : lease->second.written)
-            {
-                newest = std::max(newest, number);
-            }
-
-            return json{{"token", lease->second.token}, {"entries", entries}, {"seq", newest}};
+            known = lease->second.token;
+            newest = lease->second.written.newest();
         }
+    }
+
+    // Changes of it wait for the row of the player, so the entries and the number belong together
+    if (!known.empty())
+    {
+        database.query("UPDATE data_leases SET expires_at = now() + $2 * interval '1 second' WHERE token = $1", {known, std::to_string(kLeaseLife.count())});
+
+        json entries = json::array();
+        WritingChanges reading;
+
+        for (const auto &entry : ansekai::data::list_entries(database, game_id, player_id))
+        {
+            entries.push_back({{"key", entry.key}, {"value", ansekai::core::stored_json(entry.value)}, {"version", entry.version}});
+        }
+
+        transaction.commit();
+
+        return json{{"token", known}, {"entries", entries}, {"seq", newest}};
     }
 
     // Another member took it while this one waited for the row, it asks again later
@@ -652,6 +788,19 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
 
     std::string token = ansekai::auth::random_token(16);
     json entries = json::array();
+    Marks marks; // For the lease before this one, a late change of it only counts on a key nobody wrote since
+    bool before = false;
+
+    {
+        std::scoped_lock lock(mutex);
+
+        before = active.contains(key);
+    }
+
+    if (before)
+    {
+        marks = marks_of(database, game_id, player_id);
+    }
 
     // What the account may still save, the member keeps the writes it holds under it; other servers write meanwhile, so it is a guess
     auto owner = database.query("SELECT u.id, u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id});
@@ -669,23 +818,43 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
         }
     }
 
-    std::scoped_lock lock(mutex);
-
     database.query("INSERT INTO data_leases (game_id, player_id, node, token, expires_at) VALUES ($1, $2, $3, $4, now() + $5 * interval '1 second') "
                    "ON CONFLICT (game_id, player_id) DO UPDATE SET node = EXCLUDED.node, token = EXCLUDED.token, expires_at = EXCLUDED.expires_at",
                    {game_id, player_id, member, token, std::to_string(kLeaseLife.count())});
 
-    // Changes of the one before that come once more are still known for what they are
-    if (auto old = active.find(key); old != active.end())
     {
-        sealed[old->second.token] = {Clock::now() + kSealedFor, game_id, player_id, old->second.node, std::move(old->second.written), {}};
-        by_token.erase(old->second.token);
-        active.erase(old);
+        std::scoped_lock lock(mutex);
+
+        // Changes of the one before that come once more are still known for what they are
+        if (auto old = active.find(key); old != active.end())
+        {
+            sealed[old->second.token] = {Clock::now() + kSealedFor, game_id, player_id, old->second.node, std::move(old->second.written), std::move(marks)};
+            by_token.erase(old->second.token);
+            active.erase(old);
+        }
+
+        active[key] = Lease{game_id, player_id, member, token, Clock::now() + kLeaseLife, {}, start};
+        by_token[token] = key;
     }
 
-    active[key] = Lease{game_id, player_id, member, token, Clock::now() + kLeaseLife, {}};
-    by_token[token] = key;
-    transaction.commit();
+    // Known here before the row of the player is free, the next one that wants the data finds the lease
+    try
+    {
+        transaction.commit();
+    }
+    catch (const std::exception &)
+    {
+        std::scoped_lock lock(mutex);
+
+        if (auto lease = active.find(key); lease != active.end() && lease->second.token == token)
+        {
+            by_token.erase(token);
+            active.erase(lease);
+        }
+
+        throw;
+    }
+
     granted++;
 
     return json{{"token", token}, {"entries", entries}, {"space", space}};
@@ -696,42 +865,51 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
  */
 json ansekai::data::leases::renew(Database &database, const std::string &member, const json &keep, const json &release)
 {
-    json kept = json::array();
-    std::scoped_lock lock(mutex);
-
-    for (const json &token : release.is_array() ? release : json::array())
+    // The ones of this member among those it names, each once however often it names it
+    auto of_member = [&member](const json &list, const std::function<void(Lease &)> &take)
     {
-        auto found = token.is_string() ? by_token.find(token.get<std::string>()) : by_token.end();
+        std::set<std::string> named;
+        std::vector<std::string> found;
 
-        if (found != by_token.end())
+        for (const json &token : list.is_array() ? list : json::array())
         {
-            auto lease = active.find(found->second);
-
-            if (lease != active.end() && lease->second.node == member)
+            if (token.is_string())
             {
-                seal(database, lease);
+                named.insert(token.get<std::string>());
             }
         }
-    }
 
-    for (const json &token : keep.is_array() ? keep : json::array())
+        for (auto token = named.begin(); token != named.end();)
+        {
+            std::scoped_lock lock(mutex);
+
+            for (std::size_t looked = 0; looked < kTokensAtOnce && token != named.end(); looked++, ++token)
+            {
+                auto key = by_token.find(*token);
+                auto lease = key != by_token.end() ? active.find(key->second) : active.end();
+
+                if (lease != active.end() && lease->second.node == member)
+                {
+                    take(lease->second);
+                    found.push_back(*token);
+                }
+            }
+        }
+
+        return found;
+    };
+
+    end_leases(database, of_member(release, [](Lease &) {}), [&member](const Lease &lease) { return lease.node == member; });
+
+    // One that ran out goes on too when nobody needed the data meanwhile
+    std::vector<std::string> kept = of_member(keep, [](Lease &lease) { lease.expires = Clock::now() + kLeaseLife; });
+
+    // A row that somebody holds belongs to a lease that is about to end. The time of the others is only read after a restart
+    if (!kept.empty())
     {
-        auto found = token.is_string() ? by_token.find(token.get<std::string>()) : by_token.end();
-
-        if (found == by_token.end())
-        {
-            continue;
-        }
-
-        auto lease = active.find(found->second);
-
-        // One that ran out goes on too when nobody needed the data meanwhile
-        if (lease != active.end() && lease->second.node == member)
-        {
-            lease->second.expires = Clock::now() + kLeaseLife;
-            database.query("UPDATE data_leases SET expires_at = now() + $2 * interval '1 second' WHERE token = $1", {lease->second.token, std::to_string(kLeaseLife.count())});
-            kept.push_back(lease->second.token);
-        }
+        database.query("UPDATE data_leases SET expires_at = now() + $2 * interval '1 second' "
+                       "WHERE token IN (SELECT token FROM data_leases WHERE token = ANY($1::text[]) FOR UPDATE SKIP LOCKED)",
+                       {list_of(kept), std::to_string(kLeaseLife.count())});
     }
 
     return kept;
@@ -762,7 +940,7 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
         tell_gone(change.token);
 
         std::scoped_lock lock(mutex);
-        uint64_t *written = written_of(change.token, change.key);
+        Written *written = written_of(change.token);
 
         // Before the first minutes of this server are over nobody knows whether it was written by the one before
         if (written == nullptr)
@@ -770,10 +948,10 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
             refused(change.key, "the lease is gone");
             changes_lost += Clock::now() - loaded_at > kSealedFor ? 1 : 0;
         }
-        else if (change.number > *written)
+        else if (!written->knows(change.key, change.number))
         {
             // The home wrote after it, this change is older than that. One it wrote before comes once more with the next trip and is no loss
-            *written = change.number;
+            written->write(change.key, change.number);
             refused(change.key, "the game took the data of the player back before this change came");
             changes_lost++;
         }
@@ -789,6 +967,12 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
         }
 
         Change change = std::move(*read);
+
+        if (!fits(change))
+        {
+            refused(change.key.substr(0, kShownKey), "the key or the value is none the game could keep");
+            continue;
+        }
 
         {
             std::scoped_lock lock(mutex);
@@ -938,19 +1122,22 @@ void ansekai::data::leases::load(Database &database)
  */
 void ansekai::data::leases::forget_stale(Database &database)
 {
-    std::scoped_lock lock(mutex);
+    auto stale = [](const Lease &lease) { return lease.expires + kStaleLife < Clock::now(); };
+    std::vector<std::string> tokens;
 
-    for (auto lease = active.begin(); lease != active.end();)
     {
-        auto next = std::next(lease);
+        std::scoped_lock lock(mutex);
 
-        if (lease->second.expires + kStaleLife < Clock::now())
+        for (const auto &[key, lease] : active)
         {
-            seal(database, lease);
+            if (stale(lease))
+            {
+                tokens.push_back(lease.token);
+            }
         }
-
-        lease = next;
     }
+
+    end_leases(database, tokens, stale);
 }
 
 /**

@@ -6,6 +6,7 @@
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/content/routes.hpp"
 #include "ansekai/core/config.hpp"
+#include "ansekai/core/crashes.hpp"
 #include "ansekai/core/watchdog.hpp"
 #include "ansekai/data/leases.hpp"
 #include "ansekai/data/routes.hpp"
@@ -197,6 +198,17 @@ int main(int argc, char **argv)
         ansekai::site::operations::configure(config);
         ansekai::metrics::configure(config);
         ansekai::site::alerts::started();
+
+        // Whose code ran when the server died, code it died with twice doesn't run again
+        auto died_with = ansekai::core::crashes::watch((config.storage_path.empty() ? ANSEKAI_SOURCE_DIR "/storage" : config.storage_path) + ".crashes",
+                                                       ansekai::network::protocol::software());
+
+        for (const std::string &game : died_with)
+        {
+            std::cerr << "the server died while code of the game " << game << " ran" << std::endl;
+            ansekai::site::alerts::tell("The server died while code of a game ran",
+                                        "The game " + game + ". Code the server died with twice in a day doesn't run again until it changes or the server gets a new version");
+        }
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
         ansekai::scylla::start(config, ANSEKAI_SOURCE_DIR "/cql");
@@ -460,6 +472,17 @@ int main(int argc, char **argv)
                     {
                         ansekai::loops::meter_memory();
                         ansekai::rooms::meter_memory();
+                    });
+                    tick_step("cache", []
+                    {
+                        if (ansekai::cache::keeps_promises())
+                        {
+                            ansekai::site::alerts::clear("cache memory");
+                            return;
+                        }
+
+                        ansekai::site::alerts::raise("cache memory", "The cache of " + ansekai::site::settings()->node_name + " is too small for its plans",
+                                                     "The accounts here have less of it than their plans say, give it more with ANSEKAI_CACHE_MEMORY");
                     });
                     tick_step("updating", [] { ansekai::network::updating::refresh(ansekai::rooms::running()); });
                     tick_step("usage", [] { ansekai::usage::meter().flush(ansekai::db::thread_connection()); });

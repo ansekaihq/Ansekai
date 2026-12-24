@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/cache/cache.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/kumi/graph.hpp"
@@ -24,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -129,6 +131,15 @@ namespace
 
     using LogLine = ansekai::logs::Line;
 
+    // What the database says of a loop and what runs change together, one change after the other: a loop that ends by itself while its owner
+    // publishes would write that nothing runs beside the version that just started
+    std::mutex &turn_of(const std::string &loop_id)
+    {
+        static std::array<std::mutex, 64> turns;
+
+        return turns[std::hash<std::string>()(loop_id) % turns.size()];
+    }
+
     // Keeps the time of every running loop, the real work happens on the threads of the pool
     class Host
     {
@@ -137,6 +148,7 @@ namespace
 
         void start(std::shared_ptr<Instance> instance);
         void stop(const std::string &id);
+        void stop_game(const std::string &game_id);
         void set_rate(const std::string &id, int rate);
         std::shared_ptr<Instance> find(const std::string &id);
         void meter_memory();
@@ -153,6 +165,8 @@ namespace
         bool has_budget(const Instance &instance);
         void spend(const Instance &instance, int64_t micros, bool tick);
         void give_up(const std::shared_ptr<Instance> &instance, const std::string &reason);
+        bool leave(const std::shared_ptr<Instance> &instance);
+        void let_go(const std::shared_ptr<Instance> &instance);
 
         std::mutex mutex_;
         std::condition_variable_any wake_;
@@ -203,12 +217,50 @@ namespace
 
         if (auto found = running_.find(id); found != running_.end())
         {
-            // A slow loop can't make the owner wait for its next tick, and it stops paying now
-            found->second->stopping = true;
-            queue_.emplace(Clock::now(), found->second);
+            let_go(found->second);
             running_.erase(found);
-            wake_.notify_all();
         }
+    }
+
+    // By what runs here and not by what the database says of it
+    void Host::stop_game(const std::string &game_id)
+    {
+        std::scoped_lock lock(mutex_);
+
+        std::erase_if(running_, [&](const auto &entry)
+        {
+            if (entry.second->game_id != game_id)
+            {
+                return false;
+            }
+
+            let_go(entry.second);
+            return true;
+        });
+    }
+
+    // A slow loop can't make the owner wait for its next tick, and it stops paying now. The caller holds the mutex
+    void Host::let_go(const std::shared_ptr<Instance> &instance)
+    {
+        instance->stopping = true;
+        queue_.emplace(Clock::now(), instance);
+        wake_.notify_all();
+    }
+
+    // A loop that ended by itself, false when another version runs in its place or its owner stopped it
+    bool Host::leave(const std::shared_ptr<Instance> &instance)
+    {
+        std::scoped_lock lock(mutex_);
+        auto found = running_.find(instance->id);
+
+        if (found == running_.end() || found->second != instance)
+        {
+            return false;
+        }
+
+        running_.erase(found);
+
+        return true;
     }
 
     void Host::set_rate(const std::string &id, int rate)
@@ -413,21 +465,19 @@ namespace
     {
         log(*instance, true, "stopped: " + reason);
 
-        try
         {
-            ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $1 WHERE id = $2", {reason, instance->id});
-        }
-        catch (const std::exception &error)
-        {
-            std::cerr << "loop stop failed: " << error.what() << std::endl;
-        }
+            std::scoped_lock turn(turn_of(instance->id));
 
-        {
-            std::scoped_lock lock(mutex_);
-
-            if (auto found = running_.find(instance->id); found != running_.end() && found->second == instance)
+            if (leave(instance))
             {
-                running_.erase(found);
+                try
+                {
+                    ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $1 WHERE id = $2", {reason, instance->id});
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "loop stop failed: " << error.what() << std::endl;
+                }
             }
         }
 
@@ -571,8 +621,10 @@ namespace
 
                 instance->started = true;
 
-                if (!access)
+                // Gone, or stopped while somebody started this
+                if (!access || access->stopped)
                 {
+                    leave(instance);
                     instance->finished = true;
                     instance->busy = false;
                     return;
@@ -1001,6 +1053,7 @@ namespace
         }
 
         int live = version.value_or(0);
+        std::scoped_lock turn(turn_of(call.loop));
 
         {
             Transaction transaction(database);
@@ -1076,9 +1129,18 @@ namespace
             return *stop;
         }
 
+        std::scoped_lock turn(turn_of(call.loop));
         auto &database = ansekai::db::thread_connection();
         auto plan = plan_of(database, call.game);
-        const auto row = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop}).front();
+        const auto rows = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop});
+
+        // Another request deleted it while this one waited
+        if (rows.empty())
+        {
+            return error_response(404, "loop_not_found");
+        }
+
+        const Row &row = rows.front();
 
         if (ansekai::usage::over_limit(call.game))
         {
@@ -1128,6 +1190,8 @@ namespace
             return *stop;
         }
 
+        std::scoped_lock turn(turn_of(call.loop));
+
         ansekai::db::thread_connection().query("UPDATE loops SET running = false WHERE id = $1", {call.loop});
         host().stop(call.loop);
 
@@ -1172,6 +1236,8 @@ namespace
         {
             return *stop;
         }
+
+        std::scoped_lock turn(turn_of(call.loop));
 
         host().stop(call.loop);
         ansekai::db::thread_connection().query("DELETE FROM loops WHERE id = $1", {call.loop});
@@ -1299,10 +1365,14 @@ void ansekai::loops::apply_plan(const std::string &owner_id)
         auto plan = plan_of(database, *game[0]);
         int kept = 0;
 
+        ansekai::cache::shrink_account(owner_id, plan.cache_disk);
+
         for (const Row &row : database.query("SELECT id, tick_rate FROM loops WHERE game_id = $1 AND running ORDER BY created_at", {*game[0]}))
         {
             if (++kept > plan.max_loops)
             {
+                std::scoped_lock turn(turn_of(*row[0]));
+
                 database.query("UPDATE loops SET running = false, last_error = 'the plan allows fewer loops' WHERE id = $1", {*row[0]});
                 host().stop(*row[0]);
                 continue;
@@ -1330,11 +1400,8 @@ void ansekai::loops::stop_game(const std::string &game_id, const std::string &re
     // Rooms run code like loops, a stopped game ends them too
     ansekai::rooms::stop_game(game_id);
 
-    for (const Row &row : ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $2 WHERE game_id = $1 AND running RETURNING id",
-                                                                 {game_id, reason}))
-    {
-        host().stop(*row[0]);
-    }
+    ansekai::db::thread_connection().query("UPDATE loops SET running = false, last_error = $2 WHERE game_id = $1 AND running", {game_id, reason});
+    host().stop_game(game_id);
 }
 
 /**

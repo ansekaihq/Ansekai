@@ -102,7 +102,13 @@ Result of `set_node`: `Done`, `VersionConflict`, `TooManyPaths`, `StorageFull` (
 RAII helper. Constructor starts holding on this thread; `release()` tells the queued listeners; destructor stops holding and drops anything not released. Not copyable. Callers: `rooms/network.cpp`, `rooms/rooms.cpp`, `loops/loops.cpp`, `plugins/routes.cpp` and the delete-tree route in `realtime/routes.cpp`.
 
 #### `void after_commit(std::function<void()>)`
-Run a function once changes are safe. Used by `rooms/watch.cpp`.
+Run a function once changes are safe. Used by `rooms/watch.cpp`, by `data/leases.cpp` and for the rooms that code opens (`rooms/rooms.cpp`).
+
+#### `void after_told(std::function<void()>)`
+The same, but it runs once everything of `after_commit` ran. For what this thread waits for: nobody else hears of a change later because of it. Used for the rooms that code opens elsewhere (`rooms/rooms.cpp`).
+
+#### `bool holding()`
+Does this thread hold its changes now: what it gives to `after_commit` runs later then, or never when the work is undone.
 
 #### `void add_routes(http::Router&)`
 Registers all routes. Called from `src/main.cpp`.
@@ -293,10 +299,13 @@ Deletes up to 200 nodes at and under a path in one transaction with a `HeldChang
 Saves rules: body must be a JSON object (400 `invalid_request`); no signed-in panel user gives 401 `not_signed_in`; needs valid `defaultAccess`, an object `paths` (max 200), each key a valid path and each value a known access; else 400 `invalid_rules`. Stores via `games::set_module_settings(..., "realtime", ...)`; 404 `game_not_found` if the game is not the user's.
 
 #### `HeldChanges::HeldChanges()` / `~HeldChanges()` / `release()`
-Constructor clears the queue and points `t_held` to it. Destructor clears the pointer and the queue. `release()` first sets `t_held` to null (so tells run directly), runs every queued lambda, clears.
+Constructor clears the queues and points `t_held` to the first. Destructor clears the pointer and the queues. `release()` first sets `t_held` to null (so tells run directly), runs every queued lambda, then those of `after_told`, clears.
 
 #### `after_commit(tell)`
 Queue if holding, else run now.
+
+#### `after_told(last)`
+Queue in `t_held_last` if holding, else run now.
 
 #### `server_call(access, method, params)`
 For plugins. `realtime.list` uses a fake `Shared` default rule so everything is readable; list path may be empty. Other methods need a valid path. `get` returns the node or 404; any other method name is treated as set if it is `realtime.set`, else as delete (note: an unknown method name becomes a delete, because the last line only tests for `set`; callers must pass only the four known names).

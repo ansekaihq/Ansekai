@@ -148,7 +148,7 @@ Cost: for each body a linear search in the other frame's bodies (so at most 128*
 Same pattern. `touch` returns a `Touch` for every shape (not every body) touched; one body can appear several times, once per part.
 
 #### `History::memory()`
-Sums `frames_.capacity() * sizeof(Frame)`, per frame the capacities of bodies and shapes, and each body id's capacity. Called in `rooms.cpp` when it computes `room->memory`.
+Sums `frames_.capacity() * sizeof(Frame)`, per frame the capacities of bodies and shapes, each body id's capacity and the names of the parts. Called in `rooms.cpp` when it computes `room->memory`.
 
 #### Lua layer (second anonymous namespace)
 Every function gets the `RoomLink` as upvalue 1.
@@ -162,10 +162,11 @@ Every function gets the `RoomLink` as upvalue 1.
 - `read_radius(state, shape, part)`: reads field `radius` of the shape table. Required, limited to `kMaxRadius`, not negative.
 - `read_shape(state, history, part, shape)`: parses one part table. Checks it is a table, gets the part index (error "a room has 32 part names at most"), then looks for the keys in order: `sphere` (+ `radius`), `capsule` (a table of two vectors, not itself a vector, + `radius`), `box` (+ `size`, stored as half-sizes of absolute values), `circle` (flat sphere + `radius`), `rect` (flat box + `size` as width and height; depth is `kFlatDepth`). If none is present it errors. The first key found wins. Note a 3D `box` center uses `read_vector`, a `rect` uses `read_point`.
 - `push_shapes(state, history, shapes)`: the reverse: builds a table `partname = {sphere/circle = pos, radius}` etc. Box sizes are doubled again so what Lua gets matches what it wrote. A 2D rect's size gets z = 0. If two shapes share a part name, the later one overwrites the earlier (not possible through `record` because part names are table keys).
-- `read_id(state, index)`: string of 1 to 128 chars, else a Lua error.
+- `read_id(state, index)`: string of 1 to 128 chars (`kMaxIdSize`), else a Lua error.
+- `text_of(state, index)`: a name or an id. A longer text than one can be names nothing and comes back empty.
 - `struct Lookup { double time; std::vector<std::string> ignore; }`.
 - `read_lookup(state, time_index, options)`: the heart of the lag-compensation rules. Reads the wanted time (must be finite). Default max rewind 0.5 s. If an options table is given: `maxRewind` (clamped 0..1 s); `ignore` (a single string or an array of up to 256 strings, read until the first non-string); `player` (a string): the shooter is added to the ignore list, and the rewind is limited to `min(rewind, ping(player) + delay + kRewindSlack)` where `delay` is `options.delay` (clamped 0..0.5) or `kDefaultDelay`; with no ping known yet the ping counts as 0. The final time is `clamp(wanted, now - rewind, now)` where `now = room.room_time()`. This means a cheating client cannot ask for a time further back than its own ping allows.
-- `record` (Lua `ansekai.history.record(id, parts)`): reads the id, requires a table of parts keyed by name (a non-string key is an error), at most 8 parts, each parsed by `read_shape`. Sorts shapes by part index so every tick has the same order (needed for blending). Calls `History::record`; false becomes the error "the history holds 128 bodies at most". Returns nothing.
+- `record` (Lua `ansekai.history.record(id, parts)`): reads the id, requires a table of parts keyed by name (a non-string key is an error, so is a name longer than 128 characters), at most 8 parts, each parsed by `read_shape`. Sorts shapes by part index so every tick has the same order (needed for blending). Calls `History::record`; false becomes the error "the history holds 128 bodies at most". Returns nothing.
 - `forget` (Lua `forget(id)`): calls `History::forget`.
 - `cast(state, plane)`: shared by `raycast` and `raycast2d`. Arguments: time, origin, direction, optional distance (default `kMaxDistance`), optional options. Returns nil for a miss, or a table `{id, part, point, normal, distance, at}` where `at` is the real time used after clamping. Example: `ansekai.history.raycast(shot.time, eye, aim, 100, {player = shooter})`.
 - `raycast`, `raycast2d`: thin wrappers.
@@ -198,10 +199,13 @@ The bytecode of a key from the one cache of the server; `source` is only asked w
 - `kMaxCollisionSteps = 4`.
 
 #### `struct Host`
-What one machine gives physics: pointers `lua_memory` and `max_memory` (so physics can see Luau memory and the shared limit), `std::atomic<int64_t> bytes` (what Jolt and Box2D hold), `worlds` (count) and `game` (whose machine; its 2D worlds count for that game). Lives as long as the machine. `vm.cpp` holds it in a `unique_ptr`; `worlds/shapes.cpp` has a static one for its own use.
+What one machine gives physics: pointers `lua_memory` and `max_memory` (so physics can see Luau memory and the shared limit), `std::atomic<int64_t> bytes` (what Jolt and Box2D hold), `code_end` and `run_end` (when the time of the code that runs now is over, `deadline()` gives the first of the two), `worlds` (count) and `game` (whose machine; its 2D worlds count for that game). Lives as long as the machine. `vm.cpp` holds it in a `unique_ptr`; `worlds/shapes.cpp` has a static one for its own use.
 
 #### `void start()`
 Set up Jolt once per process (its memory goes through `allocate`). Called in `worlds/shapes.cpp` and defined in `physics.cpp`.
+
+#### `class Tree`
+Keeps the tree of a Jolt system in shape. Jolt finds what touches what through a tree with a fixed number of nodes and ends the process when there is none left; a body that joins alone makes the tree deeper, and the nodes of bodies that left come back only when it is built again. `room_for(bodies)` is the number to make a system with when it may hold that many, whoever makes it keeps the number of bodies below what was asked for. `joined(system)` is called for each body that joins and builds the tree again after 96 of them. Used by the worlds of the code and the world of a room.
 
 #### `void open(lua_State*, Host&)` / `open_2d(...)`
 Push `ansekai.physics` (Jolt) and `ansekai.physics2d` (Box2D). Every world made counts against the host.
@@ -220,12 +224,12 @@ RAII: while alive, blocks made on this thread are billed to the given host. Cons
 The "replica" is a map of string keys to string values that the room code writes and that every player sees. Players receive only what changed since the state they have. After the first time, a key travels as a small number.
 
 #### Constants
-`kMaxKeySize = 200`, `kMaxValueSize = 16 KiB`, `kMaxKeys = 10000`, `kMaxBytes = 2 MiB`, `kKeptRemovals = 512` (how many changes a removal is remembered; a player further behind gets the whole state).
+`kMaxKeySize = 200`, `kMaxValueSize = 16 KiB`, `kMaxKeys = 10000`, `kMaxBytes = 2 MiB`, `kKeptRemovals = 512` (how many changes a removal is remembered), `kMaxRemovals = 10000` and `kMaxRemovedBytes = 1 MiB` (how much of them is remembered at once, the oldest goes first). A player that missed a removal nobody remembers gets the whole state.
 
 Packet type bytes of the binary room protocol (a player's packet starts with one of these, JSON starts with a brace): client to server `kCall 0x81` (id, type, data, a reply follows), `kInput 0x82` (message, no reply), `kAck 0x83` (newest state it has), `kPong 0x84` (time of a ping), `kMove 0x85` (where one of its synced objects is now); server to client `kReply 0x91`, `kEvent 0x92`, `kState 0x93`, `kPing 0x94`, `kSync 0x95`. Used by `rooms.cpp` and `webtransport/server.cpp`.
 
 #### `struct Viewer`
-What one player has: `base` (the change it has, 0 is nothing), `reliable` (every packet arrives so sent counts as had), `known` (keys whose number it knows), `defined` (for unreliable transport: keys a change told about, known only once acked).
+What one player has: `base` (the change it has, 0 is nothing; it knows the number of every key that was there then) and `reliable` (every packet arrives, so what is sent counts as had, otherwise it has a change when it acks it).
 
 #### `class Replica`
 - `bool set(key, value)`: write a value (binary format); false when a limit is hit.
@@ -235,9 +239,9 @@ What one player has: `base` (the change it has, 0 is nothing), `reliable` (every
 - `uint32_t current() const`: the number of the newest change (`seq_`).
 - `std::string delta(Viewer&, double time, bool binary) const`: what a player is missing; empty if it has everything. Binary packets start with `kState`, JSON is a `room.state` event; both carry the room time.
 - `void ack(Viewer&, uint32_t seq) const`: an unreliable player confirms a change.
-- `std::size_t memory() const`: `bytes_ + entries_.size() * 64`, used in the room memory meter.
-Private: `Entry {id, seq, value}`, `Removal {seq, id, key}`, `entries_` (map), `removed_` (deque), `bytes_`, `seq_`, `next_id_` (starts at 1), `dirty_`.
-(The bodies are in `replica.cpp`, a later part; the exact rules of limits and removal are unclear from this header alone.)
+- `std::size_t memory() const`: the keys with their values and what is remembered of removals, used in the room memory meter.
+Private: `Entry {id, born, seq, value}`, `Removal {seq, id, born, key}`, `forget_removal()`, `entries_` (map), `removed_` (deque), `removed_bytes_`, `forgotten_` (the newest change with a removal that isn't in the list anymore), `bytes_`, `seq_`, `next_id_` (starts at 1), `dirty_`.
+(The bodies are in `replica.cpp`, a later part.)
 
 #### `void open(lua_State*, RoomLink&)`
 Push `ansekai.room.state` for the room code.
@@ -327,7 +331,9 @@ What the caller gives the `db::Transaction` of a run, or of a step of a loop or 
 | replica `kMaxValueSize` | 16 KiB | bytes of a value |
 | replica `kMaxKeys` | 10000 | keys |
 | replica `kMaxBytes` | 2 MiB | total |
-| replica `kKeptRemovals` | 512 | removals remembered |
+| replica `kKeptRemovals` | 512 | changes a removal is remembered |
+| replica `kMaxRemovals` / `kMaxRemovedBytes` | 10000 / 1 MiB | removals remembered at once |
+| history `kMaxIdSize` | 128 | bytes of an id and of the name of a part |
 | packet bytes | 0x81-0x85 client, 0x91-0x95 server | see replica section |
 
 ## Things that bite
@@ -341,7 +347,7 @@ What the caller gives the `db::Transaction` of a run, or of a step of a loop or 
 - `history_of` dereferences `room_history()` without a null check. `open` must only be called when it is non-null (`vm.cpp` checks).
 - The time is always clamped to `[now - rewind, now]`. A client claiming a shot time in the future is moved back to now; a very old time is moved forward. Always pass `{player = shooter}` for shots, otherwise the player is not excluded from the hit test and the ping limit is not applied.
 - The 2D calls (`raycast2d`, `overlap2d`) work on shapes made by `circle`/`rect`, but a 3D shape also gets flattened by `on_plane`. Mixing both in one room works but is rarely wanted.
-- `luaL_errorL` aborts the Lua function by unwinding, so C++ objects with destructors (`std::string`, `Lookup`, `std::vector<Shape>`) may be alive when an error is raised, for example in `record` and `read_lookup` (unclear: whether this Luau build unwinds with C++ exceptions or longjmp, so whether those destructors run).
+- `luaL_errorL` aborts the Lua function with a C++ exception, so the destructors of C++ objects that are alive (`std::string`, `Lookup`, `std::vector<Shape>`) run, for example in `record` and `read_lookup`.
 - `RunResult::error` is for the game owner only. Do not send it to players.
 - `Run` holds references; the strings must outlive `run`.
 - `LoopMachine` belongs to one thread at a time. Do not call `step` from two threads together.

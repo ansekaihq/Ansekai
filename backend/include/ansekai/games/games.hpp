@@ -3,6 +3,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/response.hpp"
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,7 +52,8 @@ namespace ansekai::games
 
     // Delete what a game kept: players, saves, realtime values, files, plugins and loops
     // The record of the game and its usage stay for the bills, files go to the trash of Storage
-    void purge_game(db::Database &database, const std::string &game_id);
+    // It goes on until the time given and gives false when something is left, a later call goes on from there
+    bool purge_game(db::Database &database, const std::string &game_id, std::chrono::steady_clock::time_point until = std::chrono::steady_clock::time_point::max());
 
     // Lock the games above the game limit of the plan of an account, the ones the owner picked, then the oldest ones, stay open, and let go the ones that fit again
     // Gives whether a lock changed, the account then has a new revision so its homes hear it; the caller cuts or lets back the clients

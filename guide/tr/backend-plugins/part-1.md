@@ -148,7 +148,7 @@ Maliyet: her gövde için diğer karenin gövdelerinde doğrusal arama (yani ça
 Aynı desen. `touch`, değen her şekil için (her gövde için değil) bir `Touch` döndürür; bir gövde birkaç kez, her parça için bir kez görünebilir.
 
 #### `History::memory()`
-`frames_.capacity() * sizeof(Frame)`, kare başına gövde ve şekil kapasitelerini ve her gövde id'sinin kapasitesini toplar. `rooms.cpp` içinde `room->memory` hesaplanırken çağrılır.
+`frames_.capacity() * sizeof(Frame)`, kare başına gövde ve şekil kapasitelerini her gövde id'sinin kapasitesini ve parça adlarını toplar. `rooms.cpp` içinde `room->memory` hesaplanırken çağrılır.
 
 #### Lua katmanı (ikinci anonim namespace)
 Her fonksiyon `RoomLink`'i 1. upvalue olarak alır.
@@ -162,10 +162,11 @@ Her fonksiyon `RoomLink`'i 1. upvalue olarak alır.
 - `read_radius(state, shape, part)`: şekil tablosunun `radius` alanını okur. Zorunludur, `kMaxRadius` ile sınırlıdır, negatif olamaz.
 - `read_shape(state, history, part, shape)`: bir parça tablosunu ayrıştırır. Tablo olduğunu kontrol eder, parça indeksini alır (hata: "a room has 32 part names at most"), sonra anahtarları sırayla arar: `sphere` (+ `radius`), `capsule` (iki vektörlük bir tablo, kendisi bir vector değil, + `radius`), `box` (+ `size`, mutlak değerlerin yarı boyutları olarak saklanır), `circle` (düz küre + `radius`), `rect` (düz kutu + genişlik ve yükseklik olarak `size`; derinlik `kFlatDepth`). Hiçbiri yoksa hata verir. Bulunan ilk anahtar kazanır. 3B `box` merkezinin `read_vector`, `rect`'in ise `read_point` kullandığına dikkat edin.
 - `push_shapes(state, history, shapes)`: tersi: `partname = {sphere/circle = pos, radius}` gibi bir tablo kurar. Kutu boyutları tekrar ikiye katlanır, böylece Lua'nın aldığı şey yazdığıyla aynı olur. 2B bir rect'in size'ının z'si 0'dır. İki şekil aynı parça adını paylaşıyorsa sonraki öncekini ezer (parça adları tablo anahtarı olduğu için `record` üzerinden mümkün değildir).
-- `read_id(state, index)`: 1 ile 128 karakter arası bir string, değilse Lua hatası.
+- `read_id(state, index)`: 1 ile 128 karakter arası bir string (`kMaxIdSize`), değilse Lua hatası.
+- `text_of(state, index)`: bir ad ya da bir id. Olabileceğinden uzun bir metin hiçbir şeyi adlandırmaz ve boş döner.
 - `struct Lookup { double time; std::vector<std::string> ignore; }`.
 - `read_lookup(state, time_index, options)`: gecikme telafisi kurallarının kalbi. İstenen zamanı okur (sonlu olmalı). Varsayılan en fazla geri sarma 0.5 sn. Bir options tablosu verilmişse: `maxRewind` (0..1 sn'ye sıkıştırılır); `ignore` (tek bir string ya da 256'ya kadar string'lik bir dizi, string olmayan ilk elemana kadar okunur); `player` (bir string): atıcı yok sayma listesine eklenir ve geri sarma `min(rewind, ping(player) + delay + kRewindSlack)` ile sınırlanır; buradaki `delay`, `options.delay` (0..0.5'e sıkıştırılır) ya da `kDefaultDelay`'dir; henüz ping bilinmiyorsa ping 0 sayılır. Son zaman `clamp(wanted, now - rewind, now)` olur, burada `now = room.room_time()`. Yani hile yapan bir istemci kendi pinginin izin verdiğinden daha eski bir zaman isteyemez.
-- `record` (Lua `ansekai.history.record(id, parts)`): id'yi okur, ada göre anahtarlanmış bir parça tablosu ister (string olmayan anahtar hatadır), en fazla 8 parça, her biri `read_shape` ile ayrıştırılır. Her tick'in aynı sırada olması için (karıştırma için gereklidir) şekilleri parça indeksine göre sıralar. `History::record` çağırır; false, "the history holds 128 bodies at most" hatasına dönüşür. Hiçbir şey döndürmez.
+- `record` (Lua `ansekai.history.record(id, parts)`): id'yi okur, ada göre anahtarlanmış bir parça tablosu ister (string olmayan anahtar da 128 karakterden uzun ad da hatadır), en fazla 8 parça, her biri `read_shape` ile ayrıştırılır. Her tick'in aynı sırada olması için (karıştırma için gereklidir) şekilleri parça indeksine göre sıralar. `History::record` çağırır; false, "the history holds 128 bodies at most" hatasına dönüşür. Hiçbir şey döndürmez.
 - `forget` (Lua `forget(id)`): `History::forget` çağırır.
 - `cast(state, plane)`: `raycast` ve `raycast2d` tarafından paylaşılır. Argümanlar: time, origin, direction, isteğe bağlı distance (varsayılan `kMaxDistance`), isteğe bağlı options. Iskalarsa nil, vuruş için `{id, part, point, normal, distance, at}` tablosu döndürür; `at` sıkıştırmadan sonra kullanılan gerçek zamandır. Örnek: `ansekai.history.raycast(shot.time, eye, aim, 100, {player = shooter})`.
 - `raycast`, `raycast2d`: ince sarmalayıcılar.
@@ -198,10 +199,13 @@ Bir anahtarın bytecode'u, sunucunun tek önbelleğinden; `source` yalnızca ora
 - `kMaxCollisionSteps = 4`.
 
 #### `struct Host`
-Bir makinenin fiziğe verdiği şeyler: `lua_memory` ve `max_memory` işaretçileri (fizik Luau belleğini ve paylaşılan limiti görebilsin diye), `std::atomic<int64_t> bytes` (Jolt ve Box2D'nin tuttuğu), `worlds` (sayı) ve `game` (makine kimin; 2B dünyaları o oyun için sayılır). Makine kadar yaşar. `vm.cpp` onu bir `unique_ptr` içinde tutar; `worlds/shapes.cpp` kendi kullanımı için statik bir tane tutar.
+Bir makinenin fiziğe verdiği şeyler: `lua_memory` ve `max_memory` işaretçileri (fizik Luau belleğini ve paylaşılan limiti görebilsin diye), `std::atomic<int64_t> bytes` (Jolt ve Box2D'nin tuttuğu), `code_end` ve `run_end` (şu an çalışan kodun süresinin bittiği anlar, `deadline()` ikisinden ilkini verir), `worlds` (sayı) ve `game` (makine kimin; 2B dünyaları o oyun için sayılır). Makine kadar yaşar. `vm.cpp` onu bir `unique_ptr` içinde tutar; `worlds/shapes.cpp` kendi kullanımı için statik bir tane tutar.
 
 #### `void start()`
 Jolt'u süreç başına bir kez kurar (belleği `allocate` üzerinden geçer). `worlds/shapes.cpp` içinde çağrılır ve `physics.cpp` içinde tanımlanır.
+
+#### `class Tree`
+Bir Jolt sisteminin ağacını biçimde tutar. Jolt neyin neye değdiğini, düğüm sayısı sabit bir ağaçla bulur ve hiç düğüm kalmayınca süreci bitirir; tek başına katılan bir gövde ağacı derinleştirir, ayrılan gövdelerin düğümleri de ancak ağaç yeniden kurulunca geri gelir. `room_for(bodies)`, o kadar gövde tutabilecek bir sistemin yapılacağı sayıdır; sistemi yapan, gövde sayısını istenenin altında tutar. `joined(system)` katılan her gövde için çağrılır ve 96 tanesinden sonra ağacı yeniden kurar. Kodun dünyaları ve bir odanın dünyası kullanır.
 
 #### `void open(lua_State*, Host&)` / `open_2d(...)`
 `ansekai.physics` (Jolt) ve `ansekai.physics2d` (Box2D) tablolarını iter. Oluşturulan her dünya host'a karşı sayılır.
@@ -220,12 +224,12 @@ RAII: yaşadığı sürece bu thread'de yapılan bloklar verilen host'a faturala
 "Replica", oda kodunun yazdığı ve her oyuncunun gördüğü, string anahtarlardan string değerlere bir haritadır. Oyuncular yalnızca sahip oldukları durumdan sonra değişenleri alır. İlk seferden sonra bir anahtar küçük bir sayı olarak yol alır.
 
 #### Sabitler
-`kMaxKeySize = 200`, `kMaxValueSize = 16 KiB`, `kMaxKeys = 10000`, `kMaxBytes = 2 MiB`, `kKeptRemovals = 512` (bir silmenin kaç değişiklik boyunca hatırlandığı; daha geride kalan bir oyuncu durumun tamamını alır).
+`kMaxKeySize = 200`, `kMaxValueSize = 16 KiB`, `kMaxKeys = 10000`, `kMaxBytes = 2 MiB`, `kKeptRemovals = 512` (bir silmenin kaç değişiklik boyunca hatırlandığı), `kMaxRemovals = 10000` ve `kMaxRemovedBytes = 1 MiB` (aynı anda ne kadarının hatırlandığı, önce en eskisi gider). Artık kimsenin hatırlamadığı bir silmeyi kaçıran oyuncu durumun tamamını alır.
 
 İkili (binary) oda protokolünün paket tipi baytları (bir oyuncunun paketi bunlardan biriyle başlar, JSON ise bir süslü parantezle başlar): istemciden sunucuya `kCall 0x81` (id, type, data, arkasından bir cevap gelir), `kInput 0x82` (mesaj, cevap yok), `kAck 0x83` (sahip olduğu en yeni durum), `kPong 0x84` (bir pingin zamanı), `kMove 0x85` (senkronize nesnelerinden birinin şimdi nerede olduğu); sunucudan istemciye `kReply 0x91`, `kEvent 0x92`, `kState 0x93`, `kPing 0x94`, `kSync 0x95`. `rooms.cpp` ve `webtransport/server.cpp` tarafından kullanılır.
 
 #### `struct Viewer`
-Bir oyuncunun sahip olduğu: `base` (sahip olduğu değişiklik, 0 hiçbir şey demek), `reliable` (her paket ulaşır, yani gönderilen sahip olunmuş sayılır), `known` (numarasını bildiği anahtarlar), `defined` (güvenilmez taşıma için: bir değişikliğin haber verdiği anahtarlar, yalnızca ack'lendiğinde bilinmiş olur).
+Bir oyuncunun sahip olduğu: `base` (sahip olduğu değişiklik, 0 hiçbir şey demek; o anda var olan her anahtarın numarasını bilir) ve `reliable` (her paket ulaşır, yani gönderilen sahip olunmuş sayılır; değilse bir değişikliğe onu ack'lediğinde sahip olur).
 
 #### `class Replica`
 - `bool set(key, value)`: bir değer yazar (ikili format); bir limite takılınca false.
@@ -235,9 +239,9 @@ Bir oyuncunun sahip olduğu: `base` (sahip olduğu değişiklik, 0 hiçbir şey 
 - `uint32_t current() const`: en yeni değişikliğin numarası (`seq_`).
 - `std::string delta(Viewer&, double time, bool binary) const`: bir oyuncunun eksik olan kısmı; her şeye sahipse boş. İkili paketler `kState` ile başlar, JSON bir `room.state` olayıdır; ikisi de oda zamanını taşır.
 - `void ack(Viewer&, uint32_t seq) const`: güvenilmez bir oyuncu bir değişikliği onaylar.
-- `std::size_t memory() const`: `bytes_ + entries_.size() * 64`, oda bellek ölçerinde kullanılır.
-Özel kısım: `Entry {id, seq, value}`, `Removal {seq, id, key}`, `entries_` (map), `removed_` (deque), `bytes_`, `seq_`, `next_id_` (1'den başlar), `dirty_`.
-(Gövdeler daha sonraki bir bölüm olan `replica.cpp` içindedir; limitlerin ve silmenin kesin kuralları yalnızca bu başlıktan anlaşılmıyor.)
+- `std::size_t memory() const`: anahtarlar değerleriyle ve silmelerden hatırlananlar, oda bellek ölçerinde kullanılır.
+Özel kısım: `Entry {id, born, seq, value}`, `Removal {seq, id, born, key}`, `forget_removal()`, `entries_` (map), `removed_` (deque), `removed_bytes_`, `forgotten_` (artık listede olmayan bir silmenin bulunduğu en yeni değişiklik), `bytes_`, `seq_`, `next_id_` (1'den başlar), `dirty_`.
+(Gövdeler daha sonraki bir bölüm olan `replica.cpp` içindedir.)
 
 #### `void open(lua_State*, RoomLink&)`
 Oda kodu için `ansekai.room.state` tablosunu iter.
@@ -327,7 +331,9 @@ Bir handler'ı yepyeni bir makinede çalıştırır; hiçbir şey kalmaz ve hiç
 | replica `kMaxValueSize` | 16 KiB | bir değerin baytı |
 | replica `kMaxKeys` | 10000 | anahtar sayısı |
 | replica `kMaxBytes` | 2 MiB | toplam |
-| replica `kKeptRemovals` | 512 | hatırlanan silme sayısı |
+| replica `kKeptRemovals` | 512 | bir silmenin hatırlandığı değişiklik sayısı |
+| replica `kMaxRemovals` / `kMaxRemovedBytes` | 10000 / 1 MiB | aynı anda hatırlanan silmeler |
+| history `kMaxIdSize` | 128 | bir id'nin ve bir parça adının baytı |
 | paket baytları | 0x81-0x85 istemci, 0x91-0x95 sunucu | replica bölümüne bakın |
 
 ## Isıran noktalar
@@ -341,7 +347,7 @@ Bir handler'ı yepyeni bir makinede çalıştırır; hiçbir şey kalmaz ve hiç
 - `history_of`, `room_history()`'yi null kontrolü olmadan dereference eder. `open` yalnızca null olmadığında çağrılmalıdır (`vm.cpp` kontrol eder).
 - Zaman her zaman `[now - rewind, now]` aralığına sıkıştırılır. Gelecekte bir atış zamanı iddia eden istemci now'a geri çekilir; çok eski bir zaman ileri alınır. Atışlar için her zaman `{player = shooter}` verin; yoksa oyuncu vuruş testinden hariç tutulmaz ve ping limiti uygulanmaz.
 - 2B çağrılar (`raycast2d`, `overlap2d`) `circle`/`rect` ile yapılmış şekillerde çalışır, ama 3B bir şekil de `on_plane` ile düzleştirilir. İkisini bir odada karıştırmak çalışır ama nadiren istenir.
-- `luaL_errorL` Lua fonksiyonunu geri sararak (unwinding) iptal eder, bu yüzden yıkıcısı olan C++ nesneleri (`std::string`, `Lookup`, `std::vector<Shape>`) bir hata fırlatıldığında, örneğin `record` ve `read_lookup` içinde, yaşıyor olabilir (belirsiz: bu Luau derlemesi C++ exception'larıyla mı yoksa longjmp ile mi geri sarıyor, dolayısıyla bu yıkıcılar çalışıyor mu).
+- `luaL_errorL` Lua fonksiyonunu bir C++ exception'ıyla geri sararak (unwinding) iptal eder, bu yüzden o anda yaşayan C++ nesnelerinin (`std::string`, `Lookup`, `std::vector<Shape>`) yıkıcıları çalışır, örneğin `record` ve `read_lookup` içinde.
 - `RunResult::error` yalnızca oyun sahibi içindir. Oyunculara göndermeyin.
 - `Run` referans tutar; string'ler `run`'dan uzun yaşamalıdır.
 - `LoopMachine` aynı anda tek bir thread'e aittir. `step`'i iki thread'den birlikte çağırmayın.

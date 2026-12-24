@@ -1,11 +1,18 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
 struct lua_State;
+
+namespace JPH
+{
+    class PhysicsSystem;
+} // namespace JPH
 
 namespace ansekai::plugins
 {
@@ -26,13 +33,39 @@ namespace ansekai::plugins::physics
     {
         const std::size_t *lua_memory = nullptr; // What Luau holds now
         const std::size_t *max_memory = nullptr; // For Luau and physics together
+        const std::chrono::steady_clock::time_point *code_end = nullptr; // When the time of the code that runs now is over, the first of the two counts
+        const std::chrono::steady_clock::time_point *run_end = nullptr;
         std::atomic<int64_t> bytes{0};           // What Jolt and Box2D hold for this machine
         int worlds = 0;
         std::string game; // Whose machine it is, its 2D worlds count for that game
+
+        std::chrono::steady_clock::time_point deadline() const
+        {
+            return std::min(*code_end, *run_end);
+        }
     };
 
     // Set up Jolt once for the process, its memory goes through allocate()
     void start();
+
+    // Jolt finds what touches what through a tree with a fixed number of nodes, and ends the process when there is none left. A body that joins alone
+    // makes the tree deeper, and the nodes of bodies that left only come back when the tree is built again. So a system gets nodes for more bodies than
+    // it may hold, and its tree is built again after some joined. Whoever makes a system keeps the number of its bodies below what it asked for
+    class Tree
+    {
+    public:
+        // The number of bodies to make a system with, when it may hold this many
+        static constexpr unsigned room_for(unsigned bodies)
+        {
+            return bodies * 2 + 256;
+        }
+
+        // A body joined the system
+        void joined(JPH::PhysicsSystem &system);
+
+    private:
+        int joined_ = 0;
+    };
 
     // Push the ansekai.physics table of Jolt, every world it makes counts against the host
     void open(lua_State *state, Host &host);

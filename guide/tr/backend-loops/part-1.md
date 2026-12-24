@@ -108,6 +108,9 @@ Bir log satırı: oyun id'si, loop adı, başarısızlık bayrağı, mesaj.
 #### `host()`
 Fonksiyon-yerel static `Host`. İlk çağrı onu oluşturur (ve zamanlayıcı thread'ini ve pool'u başlatır). Her genel fonksiyon tarafından kullanılır.
 
+#### `turn_of(loop_id)` (özel)
+Bir loop'un mutex'i, id'sinin hash'ine göre 64 taneden biri. Veritabanının bir loop için söylediği ile çalışan şey birlikte değişir, bir değişiklik diğerinden sonra: `panel_start`, `panel_stop`, `panel_delete`, `put_live`, `apply_plan` ve `give_up` onu tutar. Yoksa sahibi yayımlarken kendi kendine biten bir loop, az önce başlayan sürümün yanına hiçbir şeyin çalışmadığını yazardı.
+
 #### `Host::Host()`
 Pool'u `kThreads` thread ve `kQueue` kuyruk boyutuyla kurar; bir oyunun loop'ları `kQueueOfGame` bekleyen adımlık bir şerittir ve aynı anda `kThreadsOfGame` thread alır. Sonra `schedule` çalıştıran zamanlayıcı thread'ini başlatır.
 
@@ -115,7 +118,10 @@ Pool'u `kThreads` thread ve `kQueue` kuyruk boyutuyla kurar; bir oyunun loop'lar
 Bir loop'u `running_` içine koyar ve ilk tick'ini hemen zamanlar. Aynı id'li bir loop zaten çalışıyorsa (yeni bir sürüm yayımlandı), eski instance'ın `stopping = true` olur ve "stop" fazını çalıştırması ("veda etmesi") için hemen kuyruğa alınır, yenisi `running_` içinde onun yerini alır. Zamanlayıcıyı uyandırır. `launch` tarafından çağrılır.
 
 #### `Host::stop(const std::string &id)`
-Instance'ı `stopping` olarak işaretler, şimdi için kuyruğa alır, `running_` içinden çıkarır. Böylece ücretlendirilmesi durur ve panel onu hemen yok olmuş görür; "stop" fazı ise hâlâ pool üzerinde çalışır. Bilinmeyen id: hiçbir şey olmaz.
+Instance'ı bırakır (`let_go`) ve `running_` içinden çıkarır. Böylece ücretlendirilmesi durur ve panel onu hemen yok olmuş görür; "stop" fazı ise hâlâ pool üzerinde çalışır. Bilinmeyen id: hiçbir şey olmaz.
+
+#### `Host::stop_game(game_id)`, `Host::let_go(instance)` ve `Host::leave(instance)`
+`stop_game`, bir oyunun burada çalışan her loop'unu bırakır, veritabanı onlar için ne derse desin. `let_go` bir instance'ı `stopping` olarak işaretler ve şimdi için kuyruğa alır. `leave`, kendi kendine biten bir instance'ı `running_` içinden çıkarır; yerinde başka bir sürüm çalışıyorsa ya da sahibi onu durdurduysa false verir.
 
 #### `Host::set_rate(id, rate)`
 Çalışan bir loop'un atomic `rate` değerini değiştirir. Yeni periyot, zamanlayıcı instance'ı yeniden kuyruğa aldığında uygulanır.
@@ -154,7 +160,7 @@ Oyunun bütçesine süre ekler (`tick` ise bir tick de).
 Oyunun çalışan instance'larını ve belleklerini `mutex_` altında sayar, sonra pencere tazeyse (iki saniyeden yeni) ve bir şey çalışıyorsa son saniyenin `ticks` ve `micros` değerlerini bütçeden alır. Aksi halde bunlar 0 kalır, çünkü "tick atmayı bırakan loop'lar eski sayılar bırakır".
 
 #### `Host::give_up(instance, reason)`
-Bir hatadan sonra son durdurma. "stopped: reason" satırını başarısız olarak loglar, veritabanında `running = false, last_error = reason` yapar (böylece yeniden başlatma onu geri getirmez; veritabanı hatası yalnızca `std::cerr`'e yazılır), instance hâlâ kayıtlı olan ise onu `running_` içinden çıkarır, son bellek ücretlendirmesini yapar, makineyi yok eder ve `finished` ayarlar. Çağıranlar: `step` (bellek yetersiz ya da çok fazla strike) ve `work` (kurulum hatası ya da exception).
+Bir hatadan sonra son durdurma. "stopped: reason" satırını başarısız olarak loglar. Loop'un sırasında (`turn_of`) `running_` içinden çıkar ve yalnızca hâlâ kayıtlı olan ise veritabanında `running = false, last_error = reason` yapar; böylece yeniden başlatma onu geri getirmez (veritabanı hatası yalnızca `std::cerr`'e yazılır). Veda ederken bozulan eski bir sürüm, şu an çalışan sürümde hiçbir şeyi değiştirmez. Sonra son bellek ücretlendirmesini yapar, makineyi yok eder ve `finished` ayarlar. Çağıranlar: `step` (bellek yetersiz ya da çok fazla strike) ve `work` (kurulum hatası ya da exception).
 
 #### `Host::step(instance, phase, seconds)`
 Kodun bir fazını ("start", "tick" ya da "stop") çalıştırır. Adımlar:
@@ -173,7 +179,7 @@ Pool'un işi. Oyunun thread'lerde hâlâ zamanı olup olmadığını `held_`'e (
 
 #### `Host::work(instance)`
 Pool thread'inde bir adım. `usage::cpu::Scope` oluşturur (bu thread'in CPU süresini oyun için sayar). Bir try bloğunda:
-- İlk seferde (`!started`): oyunun `plugins` erişimini `players::find_access_by_id` ile yükler (yoksa sessizce biter), `LoopMachine(access, name, bytecode)` kurar; `machine->error()` ayarlıysa `give_up` çağrılır ve döner. Değilse belleği kaydeder, `metered_at` ayarlar, "started" loglar, veritabanında `last_error` temizler, `step(..., "start", 0)` çalıştırır.
+- İlk seferde (`!started`): oyunun `plugins` erişimini `players::find_access_by_id` ile yükler (yoksa ya da oyun bu sırada durdurulduysa çıkar ve sessizce biter, böylece yeniden başlatılabilir), `LoopMachine(access, name, bytecode)` kurar; `machine->error()` ayarlıysa `give_up` çağrılır ve döner. Değilse belleği kaydeder, `metered_at` ayarlar, "started" loglar, veritabanında `last_error` temizler, `step(..., "start", 0)` çalıştırır.
 - `finished` ise ya da makine yoksa: `busy` temizlenir, döner.
 - `stopping` ise: "stop" çalıştırılır, son bellek ücretlendirmesi yapılır, makine yok edilir, `finished` ayarlanır, "stopped" loglanır.
 - Aksi halde bütçe yoksa: `skipped++`.
@@ -237,7 +243,7 @@ Gövde: `gameId`, `name`, `source`, isteğe bağlı `tickRate` (varsayılan 1), 
 `source` ve grafı kaydeder (grafsız bir kayıt eskisini korur, `CASE WHEN` ile). Derlemez ve canlı kodu değiştirmez. `{}` döndürür.
 
 #### `put_live(database, call, name, source, optional<int> version)`
-Kodu canlıya alır. Derler (başarısızlıkta 400 `code_error`), `check_code` çalıştırır. Sonra tek bir transaction içinde: `version` verilmemişse (bir publish), sonraki numarayı alır, `loop_versions` içine bir satır ekler (loop'un grafını kopyalayarak) ve son `kKeptVersions` (30) sürümden eskilerini siler; sonra `loops.live_version` ayarlanır. Commit'ten sonra loop şu anda çalışıyorsa `launch` çağrılır, böylece yeni kod eskisinin yerini hemen alır (eski durum eski kodla birlikte kaybolur). `{liveVersion}` döndürür. Rollback için `version` mevcut olandır ve yeni satır yapılmaz.
+Kodu canlıya alır. Derler (başarısızlıkta 400 `code_error`), `check_code` çalıştırır. Sonra loop'un sırasında, tek bir transaction içinde: `version` verilmemişse (bir publish), sonraki numarayı alır, `loop_versions` içine bir satır ekler (loop'un grafını kopyalayarak) ve son `kKeptVersions` (30) sürümden eskilerini siler; sonra `loops.live_version` ayarlanır. Commit'ten sonra loop şu anda çalışıyorsa `launch` çağrılır, böylece yeni kod eskisinin yerini hemen alır (eski durum eski kodla birlikte kaybolur). `{liveVersion}` döndürür. Rollback için `version` mevcut olandır ve yeni satır yapılmaz.
 
 #### `panel_publish` (POST `/api/game/loops/publish`)
 Kaydedilmiş adı ve kaynağı okur, `put_live` fonksiyonunu sürüm vermeden çağırır.
@@ -246,16 +252,16 @@ Kaydedilmiş adı ve kaynağı okur, `put_live` fonksiyonunu sürüm vermeden ç
 Gövdede tamsayı bir `version` vardır (yoksa 400 `invalid_version`). O sürümün kaynağını bulur (404 `version_not_found`) ve onunla `put_live` çağırır. Not: yukarıda int64 olarak okunan bir değer için `version->get<int>()` kullanılır; çok büyük bir sayı önce hiçbir satırla eşleşmez, bu yüzden 404 ile biter.
 
 #### `panel_start` (POST `/api/game/loops/start`)
-Sırayla kontrol eder: aşım limiti (`usage::over_limit` -> 403 `overage_limit`), yayımlanmış mı (409 `not_published`), zaten çalışıyor ve bellekte mi (`{}` döndürür), kaydedilmiş tick hızı plan üstünde mi (403 `tick_rate_over_plan`), çalışan diğer loop sayısı plan en yükseğinde mi (403 `too_many_running`). Sayım ve `running = true` (`last_error` temizlenerek) oyunun aynı sırasında tek bir transaction'dır, sonra `launch` çağrılır.
+Loop'un sırasında şunları kontrol eder: hâlâ var mı (404 `loop_not_found`), aşım limiti (`usage::over_limit` -> 403 `overage_limit`), yayımlanmış mı (409 `not_published`), zaten çalışıyor ve bellekte mi (`{}` döndürür), kaydedilmiş tick hızı plan üstünde mi (403 `tick_rate_over_plan`), çalışan diğer loop sayısı plan en yükseğinde mi (403 `too_many_running`). Sayım ve `running = true` (`last_error` temizlenerek) oyunun aynı sırasında tek bir transaction'dır, sonra `launch` çağrılır.
 
 #### `panel_stop` (POST `/api/game/loops/stop`)
-`running = false` ayarlar, `Host::stop` çağırır.
+Loop'un sırasında `running = false` ayarlar, `Host::stop` çağırır.
 
 #### `panel_rate` (POST `/api/game/loops/rate`)
 Tamsayı `tickRate` 1..60 (400 `invalid_tick_rate`) ve en çok plan en yükseği (403 `tick_rate_over_plan`). Satırı ve çalışan instance'ı günceller.
 
 #### `panel_delete` (POST `/api/game/loops/delete`)
-Instance'ı durdurur, satırı siler (sürümler muhtemelen foreign key cascade ile onunla gider: belirsiz, şema bu bölümde değil).
+Loop'un sırasında instance'ı durdurur, satırı siler (sürümler muhtemelen foreign key cascade ile onunla gider: belirsiz, şema bu bölümde değil).
 
 #### `panel_test` (POST `/api/game/loops/test`)
 Editör metnini gerçek veri üzerinde bir "start" ve bir "tick" için çalıştırır (0.016 s, hız 60, bütçe 100 ms); hiç commit edilmeyen bir transaction ve bir `HeldChanges` içinde, böylece her değişiklik geri alınır. `outcome` ("done", "failed", "timeout", "memory", "crashed"), `message`, `logs`, `micros`, `memory` döndürür. Derleme hataları 400 `code_error` verir. `Done` olmayan ilk fazda durur.
@@ -267,10 +273,10 @@ Her şeyi kaydeder, hepsi `RouteMode::Blocking` ile (handler veritabanında blok
 `running` olan ve `live_version` sahibi, oyunu ve kullanıcısı durdurulmamış loop'ları seçer (`games/games.hpp` içindeki `ANSEKAI_GAME_STOPPED("g","u")` makrosu) ve her birini `launch` eder.
 
 #### `apply_plan`
-Sahibin her oyunu için: çalışan loop'ları en eskiden başlayarak dolaşır; `plan.max_loops` sınırını aşanlar `running = false` ve `last_error = 'the plan allows fewer loops'` ile ayarlanır ve durdurulur; diğerleri yeni `budget_ms` değerini alır. Sonra planın en yükseğinin üstündeki her loop hızı veritabanında ve çalışan instance'larda düşürülür.
+Sahibin her oyunu için: önce hesabın diskteki önbelleği planın izin verdiğine iner (`cache::shrink_account`). Sonra çalışan loop'ları en eskiden başlayarak dolaşır; `plan.max_loops` sınırını aşanlar `running = false` ve `last_error = 'the plan allows fewer loops'` ile ayarlanır ve durdurulur; diğerleri yeni `budget_ms` değerini alır. Sonra planın en yükseğinin üstündeki her loop hızı veritabanında ve çalışan instance'larda düşürülür.
 
 #### `stop_game`
-Önce `rooms::stop_game` (room'lar da kod çalıştırır), sonra oyunun çalışan tüm loop'larını sebeple birlikte `running = false` olarak işaretler ve her birini durdurur.
+Önce `rooms::stop_game` (room'lar da kod çalıştırır), sonra oyunun çalışan tüm loop'larını sebeple birlikte `running = false` olarak işaretler ve burada çalışan her birini durdurur (`Host::stop_game`).
 
 #### `stop_games_of`
 Sahibin her oyunu için `stop_game` çağırır.

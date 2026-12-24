@@ -211,7 +211,7 @@ A world has at most 256 of them, they count toward the 256 objects of a room.
 
 ### In a room
 
-The room makes them as bodies of its own Jolt system when it opens and steps that system every tick. The objects of players are kinematic bodies in the same system, moved to every place the room accepted, so a player that walks into a ball pushes it on the server. A snapshot carries the objects of the server like the others; a client that joins hears of each with `sync.spawned` and its `key`.
+The room makes them as bodies of its own Jolt system when it opens and steps that system every tick. A step has 200 ms, far more than a level needs: a world that takes longer five times in a row ends the room. The objects of players are kinematic bodies in the same system, moved to every place the room accepted, so a player that walks into a ball pushes it on the server. A snapshot carries the objects of the server like the others; a client that joins hears of each with `sync.spawned` and its `key`.
 
 The code of the room reaches them by key, `ansekai.room.world:object("Door")`:
 

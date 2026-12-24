@@ -47,10 +47,11 @@ Kimin çağırdığı grep ile kontrol edildi: `main.cpp` `add_routes` ve `run_d
 | `backend/src/plugins/code_cache.cpp` | Sunucunun önbelleği (128 MB kod) | [bölüm 4](part-4.md#dosyalar) |
 | `backend/include/ansekai/plugins/history.hpp` | Oda geçmişinin tipleri ve sınıfı (vuruş şekillerinin son karelerinden halka) | [bölüm 1](part-1.md#dosyalar) |
 | `backend/src/plugins/history.cpp` | Geçmiş halkası, şekil matematiği (ışın, süpürme, örtüşme), `ansekai.history` Lua fonksiyonları | [bölüm 1](part-1.md#dosyalar) |
-| `backend/include/ansekai/plugins/physics.hpp` | Fizik yapıştırıcısının arayüzü: `Host`, `open*` fonksiyonları, `Paying`, limitler | [bölüm 1](part-1.md#dosyalar), [bölüm 2](part-2.md#dosyalar) |
+| `backend/include/ansekai/plugins/physics.hpp` | Fizik yapıştırıcısının arayüzü: `Host`, `Tree`, `open*` fonksiyonları, `Paying`, limitler | [bölüm 1](part-1.md#dosyalar), [bölüm 2](part-2.md#dosyalar) |
 | `backend/include/ansekai/plugins/replica.hpp` | Oda durum tablosu, paket baytları, `Viewer`, `Replica` | [bölüm 1](part-1.md#dosyalar), [bölüm 2](part-2.md#dosyalar) |
 | `backend/include/ansekai/plugins/routes.hpp` | Dışa açık giriş noktaları: `add_routes`, `call_access`, `lane_of`, `client_call`, `fire`, `run_due_jobs` | [bölüm 1](part-1.md#dosyalar), [bölüm 3](part-3.md#dosyalar) |
 | `backend/include/ansekai/plugins/vm.hpp` | Luau makinesi arayüzü: `compile`, `inspect`, `run`, `LoopMachine`, `RoomLink`, sonuçlar | [bölüm 1](part-1.md#dosyalar), [bölüm 4](part-4.md#dosyalar) |
+| `backend/include/ansekai/plugins/physics_step.hpp` | İki tür Jolt dünyasının katmanları ve bir adımın süresi: `StepTime`, `Layers`, `LayerVsBroadPhase`, `LayerPairs`, `ContactTime` | [bölüm 2](part-2.md#dosyalar) |
 | `backend/src/plugins/physics.cpp` | `ansekai.physics` olarak Jolt 3D, ayrıca `ansekai.room.world` ve `ansekai.room.sync` | [bölüm 2](part-2.md#dosyalar) |
 | `backend/src/plugins/physics2d.cpp` | `ansekai.physics2d` olarak Box2D 2D | [bölüm 2](part-2.md#dosyalar) |
 | `backend/src/plugins/physics_memory.cpp` | İki motorun kullandığı sayan ayırıcı (`Paying`, `allocate`, `release`) | [bölüm 2](part-2.md#dosyalar) |

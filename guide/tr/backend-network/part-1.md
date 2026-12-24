@@ -131,7 +131,7 @@ Her üyeye açık kalan tek bir bağlantı; çağrılar yan yana ilerler. Bir ç
 - `call(member, method, target, headers, body, content_type, timeout = 15 s)`: ağın transport'u üzerinden gönderir; bir cevap ya da bir `Missed` verir. `target`, sorgusuyla birlikte yoldur. Üyeyi bulmak, bağlanmak ve yazmak `timeout`'un içindedir. `homes::call_member` ve `rooms::network::call` çağırır.
 - `drop(member)`: main onu çıkardı, bir üyeye giden bağlantıları bırakır.
 - `struct Counts { calls, fell_back, average_us }` ve `counts(transport)`: ağ sayfası için transport başına istatistikler. `fell_back` = transport çalışmadığı için HTTP üzerinden gitti.
-- `answer_request(router, request, peer)`: bir çağrının baytlarını çalıştırır ve yanıt baytlarını döndürür, 32 MiB'ın üstündeki bir yanıt yerine 507 `answer_too_large`; TCP ve QUIC sunucuları bunu her çağrı için kullanır. `busy_answer()`: sunucu çok meşgul olduğunda verilen yanıt.
+- `answer_request(router, request, peer)`: bir çağrının baytlarını çalıştırır ve yanıt baytlarını döndürür, 32 MiB'ın üstündeki bir yanıt yerine 507 `answer_too_large`; TCP ve QUIC sunucuları bunu her çağrı için kullanır. `busy_answer(router, request, peer)`: sunucu çok meşgul olduğunda verilen yanıt. Üyesinin hiçbir şey duymamasının daha iyi olduğu bir çağrı için ikisi de boştur (`Router::set_unheard`).
 - `serve_tcp(address, port, router)`: TCP çağrılarını mevcut thread üzerinde alır; router sunucudan uzun yaşamalıdır.
 - `serve_quic(address, port, certificate, key, router)`: aynısı QUIC üzerinden. Bir sertifika gerekir; çağıran üye kendini her çağrının başında, üye anahtarıyla attığı imzayla kanıtlar.
 
@@ -219,7 +219,7 @@ Tüm gossip durumu: döngü, soket, zamanlayıcı, worker referansları; `ready`
 #### `update_json(Update)`
 Bir update'i tel (wire) JSON'una çevirir. Anahtarlar: `n` ad, `r` rol, `g` bölge, `p` port, `s` status, `i` incarnation, `c` sertifika (varsa), `k` stamp (varsa), `v` (yalnızca `newest != 0` iken) içinde `software`, `oldest`, `newest`, `peer`, ve yalnızca güncellenirken `update`/`rooms` (güncellemeyi hiç bilmeyen eski bir üye bunu atlayarak okur).
 #### `parse_update(json)`
-Yukarıdakinin tersi, sıkı kontrollerle: ad boş olmayan bir string, rol `main` veya `node` olmalı, port en fazla 65535, status geçerli, incarnation işaretsiz bir sayı. Stamp yalnızca tam 128 karakterse tutulur. Kötü girdi boş döndürür. Yanlış tipteki build alanları 0 olur.
+Yukarıdakinin tersi, sıkı kontrollerle: ad boş olmayan bir string, rol `main` veya `node` olmalı, port en fazla 65535, status geçerli, incarnation işaretsiz bir sayı. Stamp yalnızca tam 128 karakterse tutulur. Kötü girdi boş döndürür. Yanlış tipteki build alanları 0 ya da boş olur; bir derlemenin adı 64 baytını korur ve bütün bir harfte kesilir (`core::start_of`): yarım harf UTF-8 değildir ve ağ sayfası onunla yazılamazdı.
 #### `stamp_text(state, name, incarnation, port)`
 Bir üyenin "hayattayım" demek için imzaladığı metin: `ansekai-alive`, ağ id'si, ad, incarnation, port, satır sonlarıyla ayrılmış. Port içeride olduğu için kimse başkalarını başka bir yere gönderemez.
 #### `self_update(state, port)`
@@ -233,16 +233,16 @@ Ağ id'si + gövde üzerinde verilen anahtarla HMAC-SHA256, 16 bayta kesilmiş. 
 #### `format_for(state, target)`
 Bir üyeyle hangi formatta konuşulacağı: bu sunucunun imza anahtarı yoksa (`signs` false) veya hedef yalnızca 1 okuduğunu söylediyse 1; aksi hâlde `min(2, kNewest)`. Hiç söylemeyen bir üye 2 alır. (Not: `kOldest` = 2 iken alıcı format 1'i düşürür, bu yüzden böyle bir paket güncel bir build tarafından anlaşılmaz.)
 #### `send(state, port, to, message, target, news)`
-Bir UDP paketi oluşturur ve gönderir. Her zaman bu sunucunun kendi durumuyla başlar; hedefin ayakta olmadığına inanılıyorsa kendisi hakkındaki bu bilgiyi de alır (böylece çürütebilir). `f` (from) ve `ts` (zaman) ekler. Bu sunucunun sertifikası paketin yarısını kaplar: hedefte kesinlikle varsa (`holds_ours`) ve yerine konacak haber de varsa gitmez, yoksa hep gider. `news` true ise kalan yeri (`kMaxPacket`'e kadar) en az gönderilmiş broadcast'lerle doldurur; sığmayan bir haber daha boş bir paketi bekler ve arkasındakileri tutmaz; sertifikası hiçbir pakete sığmayacak olan onsuz gider. log2(üye sayısı) kadar kereden fazla anlatılmış broadcast'ler kaldırılır (`limit` 3'ten başlar ve her yarılamada 2 artar). Yerleşim: 1 bayt format, 16 bayt MAC, (format 2: 128 bayt hex imza), JSON gövde. İmza ağ id'sini + format baytını + gövdeyi kapsar, böylece kimse formatı düşüremez. MAC formatı + imzayı + gövdeyi kapsar. Sonucu yok sayan bir callback ile gönderir. Sertifikanın gidip gitmediğini döner.
+Bir UDP paketi oluşturur ve gönderir. Her zaman bu sunucunun kendi durumuyla başlar; hedefin ayakta olmadığına inanılıyorsa kendisi hakkındaki bu bilgiyi de alır (böylece çürütebilir); sayı çok ilerideyse (`far_ahead`) kendi stamp'iyle birlikte: onu bir zamanlar söylediğini hatırlamıyor olabilir. `f` (from) ve `ts` (zaman) ekler. Bu sunucunun sertifikası paketin yarısını kaplar: hedefte kesinlikle varsa (`holds_ours`) ve yerine konacak haber de varsa gitmez, yoksa hep gider. `news` true ise kalan yeri (`kMaxPacket`'e kadar) en az gönderilmiş broadcast'lerle doldurur; sığmayan bir haber daha boş bir paketi bekler ve arkasındakileri tutmaz; sertifikası hiçbir pakete sığmayacak olan onsuz gider. log2(üye sayısı) kadar kereden fazla anlatılmış broadcast'ler kaldırılır (`limit` 3'ten başlar ve her yarılamada 2 artar). Yerleşim: 1 bayt format, 16 bayt MAC, (format 2: 128 bayt hex imza), JSON gövde. İmza ağ id'sini + format baytını + gövdeyi kapsar, böylece kimse formatı düşüremez. MAC formatı + imzayı + gövdeyi kapsar. Sonucu yok sayan bir callback ile gönderir. Sertifikanın gidip gitmediğini döner. Çok uzun bir `who` daha az ad sorar; sığmayan bir `told` ise bu sunucunun sertifikası olmadan gider: soran onun bir paketini açabilmiştir, yani sertifika onda vardır.
 #### `holds_ours(state, target)` — bir üyede bu sunucunun sertifikası kesinlikle var mı; varsa paketleri onsuz da açar.
 #### `send_all(state, port, to, target, type)`
-Tüm üye listesini gerektiği kadar pakette gönderir (her paketin başında duranlar dahil, her biri yaklaşık 1400 bayt). `sync`/`synced` için kullanılır. Yalnızca ayakta olan üyeler için stamp koyar, sertifika koymaz.
+Tüm üye listesini gerektiği kadar pakette gönderir (her paketin başında duranlar dahil, her biri yaklaşık 1400 bayt). `sync`/`synced` için kullanılır. Ayakta olan üyeler ve çok ilerideki sayılar için stamp koyar, sertifika koymaz.
 #### `send_told(state, port, to, target, names)`
 `who`'nun cevabı: burada ayakta olan her ad için, en çok sekiz tane, durumu, stamp'i ve sertifikasıyla bir `told` paketi.
 #### `publish(state)`
 Üye sağlığını (ve bu sunucuyu her zaman alive olarak) mutex altında `published` içine kopyalar, `health()` için.
 #### `persist(state, update)`
-Worker üzerinde `network_members` tablosuna bir veritabanı upsert'ü kuyruğa alır. Ad `network_removed` içindeyse insert atlanır. Yeni değer boşsa bölge ve sertifika korunur; port 0 ise korunur.
+Worker üzerinde `network_members` tablosuna bir veritabanı upsert'ü kuyruğa alır. Ad `network_removed` içindeyse ya da sertifikanın anahtarı `network_forgotten` içindeyse insert atlanır. Yine de satırı kaldıran transaction'ı bekleyip satırı hemen ardından geri koyabilir; bu yüzden aynı transaction'daki ikinci bir komut böyle bir satırı yeniden siler: unutulan bir ad serbest kalır. Yeni değer boşsa bölge ve sertifika korunur; port 0 ise korunur.
 #### `write_incarnation(state)`
 Güncel incarnation'ı Worker üzerinde `site_settings.gossip_incarnation` için kuyruğa koyar, bir sonraki başlangıç oradan devam eder.
 #### `suspect(state, name)` (önceden bildirilmiş, sonra tanımlanır)
@@ -264,7 +264,7 @@ Sunulan bir sertifika bilineni değiştirmeli mi? Bilinen eksikse veya `issued` 
 #### `apply(state, update, reporter="")`
 Gossip'in kalbi: bir bilgi bilinenden yeniyse alır, sonra iletir. Adımlar sırayla:
 1. `removed` içindeki adlar yok sayılır.
-2. Bu sunucuyla ilgiliyse: biri mevcut ya da daha yüksek bir incarnation'da ayakta olmadığını söylerse, onun bir üstüne çık ve bunu yaz (çürüt); her paket bu sunucuyla başladığı için herkes duyar. Diğerleri, buradaki saatin ileri olduğu zamandan daha yüksek bir sayı biliyor olabilir. Saatin bir haftadan (`kMaxAhead`) fazla üstündeki bir sayı uydurmadır ve yok sayılır.
+2. Bu sunucuyla ilgiliyse: biri mevcut ya da daha yüksek bir incarnation'da ayakta olmadığını söylerse, onun bir üstüne çık ve bunu yaz (çürüt); her paket bu sunucuyla başladığı için herkes duyar. Diğerleri, buradaki saatin ileri olduğu zamandan daha yüksek bir sayı biliyor olabilir. Saatin bir haftadan (`kMaxAhead`) fazla üstündeki (`far_ahead`) bir sayı uydurmadır ve yok sayılır; ancak bu sunucunun şu anki sayısıysa ya da bu sunucunun onun için imzaladığı stamp'i taşıyorsa (ve `kHighest`'in, 2^62'nin altındaysa) kabul edilir.
 3. Kimsenin bilmediği bir üye geçerli bir sertifika ister; bilinen üyeler için değişen rol veya bölge de sertifika ister.
 4. Üye için hangi anahtarın imzaladığını bul (haberdeki daha yeni bir sertifika yeni bir tane taşıyor olabilir).
 5. Bir reporter ilettiyse: bilinmeyen üyeler yalnızca alive olarak girer; anahtarlı bir üye alive iddiası için geçerli bir stamp'e sahip olmalı; üyenin hiç kullanmadığı kadar yüksek bir incarnation'daki "düştü" iddiası uydurmadır ve yok sayılır.
@@ -289,7 +289,7 @@ Bir UDP datagram'ını işler. Sırayla reddeder: ready değil, kesilmiş, çok 
 **Genel fonksiyonlar:**
 
 #### `gossip::run(config)`
-Tsunagi döngüsünü (`kEntries`, `kBufferCount`, `kBufferSize`) oluşturur, `gossip_address:gossip_port` üzerinde bir UDP soketi bind eder, zamanlayıcıları, Worker'ı ve State'i yapar (adreste iki nokta üst üste varsa v6). `peer`/`port` değerlerini ayarlar. Receive callback'ini, `probes.every(1 s, round)` ve `syncs.every(30 s)` kaydeder (rastgele bir alive üye tüm listeyi alır). `active_loop`/`active_state` yayımlar, "gossip on udp ..." yazdırır, döngüyü çalıştırır ve sonunda pointer'ları temizler. Bind başarısız olursa fırlatır (`main.cpp` içinde yakalanır). Alma callback'inde hata atan bir paket loglanır ve kaybolur, gossip sürer.
+Tsunagi döngüsünü (`kEntries`, `kBufferCount`, `kBufferSize`) oluşturur, `gossip_address:gossip_port` üzerinde bir UDP soketi bind eder, zamanlayıcıları, Worker'ı ve State'i yapar (adreste iki nokta üst üste varsa v6). `peer`/`port` değerlerini ayarlar. Receive callback'ini, `probes.every(1 s, round)` ve `syncs.every(30 s)` kaydeder (rastgele bir alive üye tüm listeyi alır). `active_loop`/`active_state` yayımlar, "gossip on udp ..." yazdırır, döngüyü çalıştırır ve sonunda pointer'ları temizler. Bind başarısız olursa fırlatır (`main.cpp` içinde yakalanır). Alma callback'inde hata atan bir paket loglanır ve kaybolur, gossip sürer; soketin bir hatası en çok `kTellErrors`'ta (10 sn) bir loglanır ve Tsunagi almaya devam eder.
 #### `gossip::admit(...)`
 Mutex altında döngüye post eder: ready ise incarnation 0'da bir Alive update'i `apply` eder ve yayımlar; henüz ready değilse kaybolmasın diye `admitted` içine kuyruğa alır. Gossip çalışmıyorsa hiçbir şey yapmaz.
 #### `gossip::forget(name)`
@@ -337,7 +337,7 @@ Yalnızca node, `drop` ticket'ı, oyun bir UUID olmalıdır. O sahibin oyun sat�
 #### `node_stop(request)` (`POST /api/network/games/stop`)
 Yalnızca node, `stop` ticket'ı. Oyunu silinmiş işaretler, döngülerini (`loops::stop_game`), istemcilerini (`players::stop_clients`) ve cache'ini (`cache::drop_game`) durdurur. Sakladıkları daha sonra `purge_deleted` tarafından temizlenir.
 #### `purge_deleted(database)`
-60 günden fazla önce silinmiş ve henüz temizlenmemiş oyunlar için: döngüleri durdur ve `games::purge_game` çağır. Her sunucuda kendi oyunları için çalışır.
+60 günden fazla önce silinmiş ve henüz temizlenmemiş oyunlar için: döngüleri durdur ve `games::purge_game` çağır, önce silinen önce gelir. Bir tur en çok `kPurgeFor` çalışır, büyük bir oyun birçok tur sürer. Gidemeyen biri stderr'e yazılır ve sırayı kendinden sonrakilere bırakır. Her sunucuda kendi oyunları için çalışır.
 #### `node_user(request)` (`POST /api/network/users`)
 Yalnızca node, game `-` ile `user` ticket'ı. Gövde hesap JSON'udur; id ticket ile eşleşmelidir. Hesabı saklar, planı döngülere uygular (`loops::apply_plan`), sonra sahibin oyunlarının `locked_at` değerini `lockedGames`'e göre günceller ve kilitli oyunların döngülerini durdurur. Hesap askıdaysa (status active değil ve süresi dolmamış) kullanıcının tüm döngülerini durdurur. Son olarak `players::follow_hold` bağlı istemcileri keser.
 #### `regions(request)` (`GET /api/regions`)
@@ -353,7 +353,10 @@ Her `pending` oyun için `open_remote` dener. Başarılıysa (boş sonuç) oyun 
 **Genel fonksiyonlar:**
 
 #### `homes::call_member(...)`
-Devre kesici + transport seçimi. Ağın dışındaki bir sunucuya (`out`) hiçbir şey gitmez: 503 node_down. Çağrıyı sayar. Üye "kendi hâline bırakılmışsa" (`open_until` gelecekteyse) 503 node_down döner; 16 çağrı yoldaysa 503 node_busy döner; ikisi de başarısız sayılır. Aksi halde `in_flight`'ı artırır ve önce `peers::call`'ı dener (başlıklar: ticket ve protokol formatı). Üye çağrıyı hiç almadıysa (`Unsent`) ya da çağrı `repeatable` ise kalan süreyle libcurl `call`'a döner; varmış olabilecek bir değişiklik yeniden gönderilmez. Çağrıdan sonra `in_flight`'ı azaltır. Status != 0: hataları sıfırlar, süreyi ekler, cevabı döner (4xx/5xx de cevaptır). Status 0: `count_failure` ve 503 node_down.
+Devre kesici + transport seçimi. Ağın dışındaki bir sunucuya (`out`) hiçbir şey gitmez: 503 node_down. Çağrıyı sayar. Üye "kendi hâline bırakılmışsa" (`open_until` gelecekteyse) 503 node_down döner; 16 çağrı yoldaysa 503 node_busy döner; ikisi de başarısız sayılır. Aksi halde `in_flight`'ı artırır ve önce `peers::call`'ı dener (başlıklar: ticket ve protokol formatı). Üye çağrıyı hiç almadıysa (`Unsent`) ya da çağrı `repeatable` ise kalan süreyle libcurl `call`'a döner; varmış olabilecek bir değişiklik yeniden gönderilmez. Bir koruyucu (`InFlight`), çağrı nasıl biterse bitsin, bir şey fırlatsa bile `in_flight`'ı azaltır. Status != 0: hataları sıfırlar, süreyi ekler, cevabı döner (4xx/5xx de cevaptır). Status 0: `count_failure` ve 503 node_down.
+#### `homes::in_network(member)`
+Ağın bir üyesi mi, bellekteki listeden: liste, sunucu dinlemeye başlamadan önce ve veritabanı yokken de oradadır. `rooms/network.cpp` eski sunucuların yolculukları için sorar.
+
 #### `homes::may_ask(member)` / `homes::asked(member, answered)`
 `call_member` üzerinden gitmeyen sunucular arası çağrılar için aynı dinlenme, örneğin odaların verisi ve sinyalleri: önce sor, sonra nasıl gittiğini söyle.
 #### `homes::ticket(...)`
@@ -405,6 +408,8 @@ Kaydeder: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games`
 | `kMaxSeen` | 200000 | replay bellek sınırı |
 | `kMaxAsked` | 8 | bir `who` içindeki adlar ve ona verilen cevaplar |
 | `kUnwritten` / `kMaxAhead` | 1000 / 1 hafta | bir başlangıcın atladığı incarnation / saatin ne kadar üstüne inanılacağı |
+| `kHighest` | 2^62 | imzalı bir numaraya da bunun üstünde inanılmaz |
+| `kTellErrors` | 10 sn | soketin hataları logda en çok bu sıklıkla |
 | `kLookupTimeout` / `kLookAgain` | 5 s / 1 dk | ad sunucusu için süre / ölü bir üyenin adının ne sıklıkta arandığı |
 | `kEntries`, `kBufferCount`, `kBufferSize` | 256, 64, 4096 | Tsunagi döngüsü boyutlandırması |
 | `protocol::kOldest` / `kNewest` | 2 / 2 | okunabilir formatlar |
@@ -417,7 +422,7 @@ Kaydeder: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games`
 | `kJobPeriod` | 10 s | main iş döngüsü |
 | `kKeyRounds` | 6 | yaklaşık dakikada bir: anahtar yenileme ve `write_members` |
 | `kPendingGiveUp` | 2 minutes | bekleyen oyunun düşürülmeden önceki yaşı |
-| `kPurgeAfter` | 60 days | silinen oyun verisinin saklanma süresi |
+| `kPurgeAfter` / `kPurgeFor` | 60 days / 10 s | silinen oyun verisinin saklanma süresi, ve bir turun silme süresi |
 | `peers::call` default timeout | 15 s | üye çağrısı bekleme süresi |
 | `quic::kAlpn` | `ansekai-peer/2` | QUIC protokol adı |
 | `quic::kMaxWaiting` | 64 MiB | Tek bir QUIC bağlantısını bekleyen çağrılar |

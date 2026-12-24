@@ -259,11 +259,11 @@ end)
     for thread in threads:
         thread.join()
 
-    # Bytes that aren't text in a line, and a line cut in half a letter, become the sign for them and the lines after them are kept
+    # Bytes that aren't text in a line become the sign for them, a line that is too long ends behind a whole letter, and the lines after them are kept
     install("bytes", 'ansekai.rpc("bytes", function() print("bad \\xff byte", "zero \\0 here") ansekai.log("cut! " .. string.rep("ş", 300)) return 1 end)')
     check(rpc("bytes")[0] == 200, "a line of any bytes")
     check(any(line["message"] == "bad \ufffd byte zero \ufffd here" for line in logs()), f"bytes that aren't text become the sign, got {logs()[:3]}")
-    check(any(line["message"].startswith("cut! ") and line["message"].endswith("\ufffd") for line in logs()), "a letter cut in half too")
+    check(any(line["message"].startswith("cut! ") and line["message"].endswith("ş") for line in logs()), "no letter is cut in half")
     check(rpc("hello", {"n": 1})[0] == 200 and any("hello from" in line["message"] for line in logs()[:3]), "the lines after them are kept")
 
     # One run is one transaction
@@ -593,6 +593,21 @@ end)
     wait_for(lambda: read("loop/stopped") is not None, "the old code ran its stop")
     check(panel("rollback", {"loopId": counter, "version": 1})[0] == 200, "go back while running")
     wait_for(lambda: read("loop/started") == 2, "the old code runs again")
+
+    # The old code breaks while it says goodbye: that is its own end and not the one of the version that runs now
+    broken = make("broken-goodbye", """
+local held = {}
+ansekai.tick(function() ansekai.realtime.set("loop/broken", 1) end)
+ansekai.stop(function() while true do held[#held + 1] = buffer.create(1000000) end end)
+""", 20)
+    check(panel("start", {"loopId": broken})[0] == 200, "start the one that breaks")
+    wait_for(lambda: read("loop/broken") == 1, "it runs")
+    panel("save", {"loopId": broken, "source": 'ansekai.tick(function() ansekai.realtime.set("loop/broken", 2) end)'})
+    check(panel("publish", {"loopId": broken})[0] == 200, "publish over it")
+    wait_for(lambda: read("loop/broken") == 2, "the new code runs")
+    wait_for(lambda: any("stopped: " in line["message"] and line["loop"] == "broken-goodbye" for line in logs()), "the old one broke")
+    check(detail(broken)["running"] is True and detail(broken)["lastError"] is None, f"the loop still counts as running, got {detail(broken)}")
+    check(panel("delete", {"loopId": broken})[0] == 200, "delete it")
 
     check(panel("stop", {"loopId": counter})[0] == 200, "stop")
     time.sleep(0.2)

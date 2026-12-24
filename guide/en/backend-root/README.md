@@ -5,7 +5,8 @@
 Ansekai is a game backend. It is one C++ server program that gives games accounts, data, rooms, plugins, files and more. This module is the "front door" of that program. It holds three things:
 
 - `backend/CMakeLists.txt`: the recipe that compiles and links everything.
-- `backend/cmake/luau-saturate.cmake`: a small patch script for the Luau library.
+- `backend/cmake/luau-saturate.cmake` and `backend/cmake/luau-time.cmake`: two small patch scripts for the Luau library.
+- `backend/cmake/box2d-pairs.cmake`: one for Box2D.
 - `backend/src/main.cpp`: the `main()` function. It has no game logic. It reads settings, opens the database, registers every HTTP route, starts every background thread, then waits. It also decides how the server stops.
 
 Note: the plan lists `include/ansekai/version.hpp`, but that file does not exist. The version comes from CMake as the macro `ANSEKAI_VERSION`.
@@ -43,8 +44,10 @@ Nothing in the project calls into `main.cpp`. It is only started by systemd (or 
 |---|---|---|
 | `backend/CMakeLists.txt` | project, version, options, dependencies, targets `ansekai_core` and `ansekai` | [part-1](part-1.md#backendcmakeliststxt--the-build-recipe) |
 | `backend/cmake/luau-saturate.cmake` | patch that makes Luau double to int casts safe | [part-1](part-1.md#backendcmakeluau-saturatecmake--a-patch-for-luau) |
+| `backend/cmake/luau-time.cmake` | patch that makes long loops of the Luau library ask for the time | [part-1](part-1.md#backendcmakeluau-timecmake--the-library-keeps-the-time-too) |
+| `backend/cmake/box2d-pairs.cmake` | patch that ends the search for pairs of a 2D world once it has them | [part-1](part-1.md#backendcmakebox2d-pairscmake--a-world-that-has-its-pairs) |
 | `backend/src/main.cpp` | startup order, routes, threads, ticker, stop sequence | [part-1](part-1.md#backendsrcmaincpp--the-program-start-and-stop) |
-| `main()` | the whole life of the process | [part-1](part-1.md#int-main) |
+| `main()` | the whole life of the process | [part-1](part-1.md#int-mainint-argc-char-argv) |
 | constants and limits | `kTickPeriod`, `kLastWriteTries`, `kRoomsStopFor`, versions | [part-1](part-1.md#settings-constants-and-limits) |
 | traps | what bites when you change it | [part-1](part-1.md#things-that-bite) |
 | recipes | bump version, add module, add job | [part-1](part-1.md#how-to-change-it) |

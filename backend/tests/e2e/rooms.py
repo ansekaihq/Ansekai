@@ -1063,6 +1063,25 @@ end)
             rtt = struct.unpack("<d", (await next_datagram(0x94))[9:17])[0]
             check(0 <= rtt < 1, f"a ping over datagrams, got {rtt}")
 
+            # The player closes its session and keeps the connection, like a page with another session on it: the room hears that at once
+            check(join()["room"]["players"] == 1, "the player is in the room")
+            client._quic.send_stream_data(client.session, b"", end_stream=True)
+            client.transmit()
+            await asyncio.sleep(1.5)
+            check(join()["room"]["players"] == 0 and not client.closed.done(), "it left, and its connection is still there")
+
+            # Another session on the same connection, with a stream of its own
+            client.status = asyncio.get_event_loop().create_future()
+            client.stream_bytes = b""
+            del client.stream
+            client.open_session(join()["ticket"])
+            check(await asyncio.wait_for(client.status, 5) == b"200", "another session on the connection")
+            client.send_stream(bytes([0x81]) + wire_varint(1) + wire_text("hello") + wire_value(None))
+
+            while (await asyncio.wait_for(client.packets.get(), 5))[0] != 0x91:
+                pass
+
+            check(join()["room"]["players"] == 1, "the player is back")
             check(panel("close", {"roomId": room})[0] == 200, "close the room of the session")
             ending = await asyncio.wait_for(client.packets.get(), 5)
             name, index = wire_read_text(ending, 1)

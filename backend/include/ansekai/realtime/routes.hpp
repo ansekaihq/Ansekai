@@ -31,6 +31,12 @@ namespace ansekai::realtime
     // Run this once the changes of the thread are safe: at the release of the held changes, or now when nothing holds them
     void after_commit(std::function<void()> tell);
 
+    // The same, once everything above ran: for what this thread waits for, nobody else hears of a change later for it
+    void after_told(std::function<void()> last);
+
+    // Does this thread hold its changes now, what it gives to after_commit runs later then or never
+    bool holding();
+
     // Add the routes of /api/realtime for game clients and /api/game/realtime for the panel
     void add_routes(http::Router &router);
 

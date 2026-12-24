@@ -10,13 +10,14 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-12 unit programs           e2e runner  <--------------+
+14 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
  shares_test, cache_test,    |
- members_test,               |
+ members_test, code_test,    |
+ crashes_test,               |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -142,7 +143,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
@@ -255,6 +256,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/faults.py`
 
 - `test_database_outage`: PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavailable` in under 2 s; `/api/health` gives 503 listing `database` in `failing`; admins hear "Problem: PostgreSQL doesn't answer" on Discord; the server lives.
+- `test_slow_statement`: A statement that waits too long for a table ends with 503 `database_unavailable`, everyone else goes on meanwhile.
+- `test_refused_upload`: The database goes away at the end of an upload: no file, and its bytes go with the next sweeps.
 - `test_scylla_outage`: Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
 - `test_main_crash`: SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new ...
 - `test_silent_player`: A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on (20 more ticks within 5 s), the silent one can join again.
@@ -300,6 +303,10 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_home_away`: Proves: the home of a game dies and stays away for longer than a lease lives; its room on a node plays on, stays open, and everything it counted arrives when the home is back.
 - `test_node_comes_back`: Proves: a node that died and is back at once holds the same lease, and its first changes count like any others; one player is one player in whatever letters the code writes its id.
 - `test_remote_gift`: Proves: code of the home that writes one player and then another one who plays on a node goes through each time, and neither the gift nor a step of the room is lost.
+- `test_remote_open`: Proves: a room that code opens inside of its transaction, here or on a node, starts once that is saved, finds what the code wrote before, takes the players the code adds and stays open; there is none when the code fails or closes it again; one that ends at once or can't start has a closed record and a line in the logs.
+- `test_remote_flood`: Proves: while a room writes to the cache as fast as it can, a room of another game on the same node and one of the same game get the answers of the home; while the home is quiet the memory of the node grows by less than 150 MB, and the rooms go on after it.
+- `test_blocked_call`: Proves: a call that can't wait in the background ends after ten seconds while the home is quiet.
+- `test_older_node`: Runs with `E2E_OLDER_NODE`, a real server of an older release. Proves: no write of its rooms is lost beside the main of now, over TCP, QUIC and HTTP.
 
 [part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures)
 
@@ -339,6 +346,12 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/members.py`
 
 - `test_broken_member`: The test plays a member itself (`Member`): it joined with a code, has its own key, answers over HTTP, speaks gossip and takes links. Proves what the main makes of it: pages, scripts and redirects of a node never reach the browser, an endless answer is cut off, calls to a member that stops reading end in time and aren't sent twice, fields of another type in gossip end nothing, news comes with certificates and unknown names are asked for, the main goes on above a higher number about itself, one member has 16 connections, and a member that was taken out gets no call, no ticket, no player and no connection.
+- `test_member_trips`: The test plays the server of a room and sends its trips. Proves: a server that takes a call and goes away isn't sent it again, a write counts once however often it comes, a trip that comes late or from before a start does nothing, two trips at once run in order, a lease named 15,000 times is renewed once, and a change without a good key or value stops nothing.
+- `test_older_member`: The test plays a server of 1.18. Proves: the home never tells it that it is busy, its writes arrive after a hold and after an outage of the database.
+- `test_silent_region`: Code opens rooms in a region whose server never answers. Proves: the code waits a moment for all of them together, the server isn't asked for each, no record stays open.
+- `test_member_quic`: Proves: a member has its answer over QUIC and keeps its connection, and loses it within seconds when the admin takes it out. Skipped without `aioquic`.
+- `test_far_clock`: Proves: a main whose clock was a month ahead once still answers for itself, with the number it remembers and with one it only signed, and not with one somebody made up.
+- `test_forgotten_member`: Proves: a member the admin forgets in the moment the main writes down that it went quiet stays forgotten, and a fresh server joins under its name.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--a-member-that-is-broken-or-in-wrong-hands)
 
@@ -384,6 +397,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_player_list`: Proves `GET /api/game/players`. Needs a session (401), own game only (404), bad id 404, `page=0` and `page=abc` give 400, search over 254 characters gives 400.
 - `test_player_actions`: Proves the panel actions `delete`, `reset-sessions`, `reset-password` under `/api/game/player/`.
 - `test_player_data`: Proves Player Data (`/api/data/get|set|increment|list|delete`), the per-player key-value saves.
+- `test_player_goes_while_it_writes`: Players that are deleted while they write: every answer is a plain one and the bytes of the game are back at zero.
 
 [part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokens-guests-google-guest-cleanup-player-list-and-actions-player-data)
 
@@ -560,8 +574,33 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `shrinks_one_game`: Proves a smaller limit takes the keys of that game nobody used for the longest and none of another game, and that `make_room` frees the oldest keys of the account.
 - `drops_games_and_players`: Proves `drop_player` takes the keys of one player and `drop_game` those of one game, in memory and on disk, and nothing else.
 - `keeps_the_part_of_an_account`: Proves that with a full memory an account keeps the part of its plan and the oldest keys of all the others go.
+- `keys_on_disk_take_memory`: A key on disk counts in memory with everything but its value.
+- `a_player_has_its_own_limit`: A player has 1000 keys, a new one takes the place of its oldest and of nobody else's.
+- `shrinks_an_account`: A smaller disk leaves the newest keys, `shrink_account` with 0 none.
+- `shares_what_there_is`: When the plans give more memory than there is, every part is smaller by as much, whoever came first.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscache_testcpp--what-goes-when-the-cache-gets-smaller)
+
+### `code_test.cpp`
+
+- `the_library_keeps_the_time`: Functions of the Luau library end with the time of the code.
+- `the_library_finds_the_same`: They still find, split and sort the same.
+- `bodies_come_and_go`: Tens of thousands of bodies join and leave a world without a step, its limit is `maxBodies` and a search finds every body.
+- `a_step_ends_in_time`: A step of a world of code ends with the time of the code, one of a room after `kMaxStepTime`, and `late()` says so. A 2D world that has its pairs looks for no more.
+- `a_full_machine_goes_too`: Code that filled its memory tells its error and leaves nothing behind. An error is never empty and always UTF-8.
+- `a_value_keeps_the_time`: Turning a value of the code into JSON ends with the time of the code.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscode_testcpp--code-bodies-and-steps-that-end-in-time)
+
+### `crashes_test.cpp`
+
+- `code_it_died_with_twice_stays_out`: Code is `blamed` after two deaths in a day, until another build. A death is told once.
+- `a_signal_from_outside_ends_it_too`: A signal somebody sent ends the server and is written for nobody.
+- `a_death_without_code_blames_nobody`: A death while no code runs blames nobody.
+- `a_full_stack_is_written_too`: The code is written down also when the stack is full.
+- `blamed_code_says_why_it_does_not_run`: `LoopMachine` and `inspect` refuse such code with a plain text.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--code-the-server-died-with)
 
 ### `http_test.cpp`
 
@@ -617,6 +656,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `values_round_trip`: Proves the binary format: A JSON object with text (`Ömer`), ints, a float, an array with a negative and a big number, a bool and null round-trips through `Writer` and `to_json` exactly, and the bytes are shorter than `value.dump()`.
 - `reliable_players_get_only_changes`: Room with a reliable viewer (TCP-like). `replica.set(key, bytes)` stages changes; `flush()` commits them; `delta(viewer, time, binary)` makes the packet for that viewer.
 - `unreliable_players_resend_until_acked`: Viewer with `reliable = false` (UDP-like, packets may be lost). The first packet is "lost".
+- `removals_have_a_size`: What is remembered of removed keys stays small, a player that missed too much gets the whole state.
+- `a_removal_reaches_a_player_before_its_ack`: A removal is told also for a key the player didn't ack yet.
 - `history_looks_back`: `History(4)` keeps 4 frames (the argument is the frame count; the test shows the oldest kept is 1.25 after frames 0 to 2.25 at 0.25 s).
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history)

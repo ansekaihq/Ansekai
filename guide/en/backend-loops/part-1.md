@@ -108,6 +108,9 @@ Keeps time for all running loops. Real work happens on pool threads. Members: `m
 #### `host()`
 Function-local static `Host`. First call creates it (and starts the timer thread and the pool). Used by every public function.
 
+#### `turn_of(loop_id)` (private)
+The mutex of a loop, one of 64 by the hash of its id. What the database says of a loop and what runs change together, one change after the other: `panel_start`, `panel_stop`, `panel_delete`, `put_live`, `apply_plan` and `give_up` hold it. A loop that ends by itself while its owner publishes would otherwise write that nothing runs beside the version that just started.
+
 #### `Host::Host()`
 Builds the pool with `kThreads` threads and queue size `kQueue`, where the loops of one game are a lane of `kQueueOfGame` waiting steps and have `kThreadsOfGame` threads at once, then starts the timer thread running `schedule`.
 
@@ -115,7 +118,10 @@ Builds the pool with `kThreads` threads and queue size `kQueue`, where the loops
 Puts a loop into `running_` and schedules its first tick immediately. If a loop with the same id already runs (a new version was published), the old instance gets `stopping = true` and is queued at once so it runs its "stop" phase ("says goodbye"), and the new one replaces it in `running_`. Wakes the timer. Called by `launch`.
 
 #### `Host::stop(const std::string &id)`
-Marks the instance `stopping`, queues it for now, removes it from `running_`. So it stops being paid for and the panel sees it as gone at once, while the "stop" phase still runs on the pool. Unknown id: nothing happens.
+Lets the instance go (`let_go`) and removes it from `running_`. So it stops being paid for and the panel sees it as gone at once, while the "stop" phase still runs on the pool. Unknown id: nothing happens.
+
+#### `Host::stop_game(game_id)`, `Host::let_go(instance)` and `Host::leave(instance)`
+`stop_game` lets go of every loop of a game that runs here, whatever the database says of them. `let_go` marks an instance `stopping` and queues it for now. `leave` takes an instance that ended by itself out of `running_`; it gives false when another version runs in its place or its owner stopped it.
 
 #### `Host::set_rate(id, rate)`
 Changes the atomic `rate` of a running loop. The new period applies when the timer re-queues the instance.
@@ -154,7 +160,7 @@ Adds time (and one tick if `tick`) to the game's budget.
 Counts running instances and their memory of that game under `mutex_`, then takes the last-second `ticks` and `micros` from the budget if the window is fresh (under two seconds old) and something is running. Otherwise those stay 0, because "loops that stopped ticking leave old numbers behind".
 
 #### `Host::give_up(instance, reason)`
-Final stop after an error. Logs "stopped: reason" as failed, sets `running = false, last_error = reason` in the database (so a restart does not bring it back; a database error is only printed to `std::cerr`), removes the instance from `running_` if it is still the registered one, makes the last memory charge, destroys the machine and sets `finished`. Callers: `step` (out of memory or too many strikes) and `work` (build error or exception).
+Final stop after an error. Logs "stopped: reason" as failed. In the turn of the loop (`turn_of`) it leaves `running_`, and only if it was still the registered one it sets `running = false, last_error = reason` in the database, so a restart does not bring it back (a database error is only printed to `std::cerr`). An old version that breaks while it says goodbye changes nothing of the one that runs now. Then it makes the last memory charge, destroys the machine and sets `finished`. Callers: `step` (out of memory or too many strikes) and `work` (build error or exception).
 
 #### `Host::step(instance, phase, seconds)`
 Runs one phase ("start", "tick" or "stop") of the code. Steps:
@@ -173,7 +179,7 @@ The job of the pool. Asks `held_` (a `core::Allowance`) whether the game still h
 
 #### `Host::work(instance)`
 One step on the pool thread. Creates `usage::cpu::Scope` (counts CPU time of this thread for the game). In a try block:
-- First time (`!started`): load the game's `plugins` access with `players::find_access_by_id` (if missing, finish quietly), build `LoopMachine(access, name, bytecode)`; if `machine->error()` is set, `give_up` and return. Else record memory, set `metered_at`, log "started", clear `last_error` in the database, run `step(..., "start", 0)`.
+- First time (`!started`): load the game's `plugins` access with `players::find_access_by_id` (if it is missing or the game was stopped meanwhile, it leaves and finishes quietly, so it can be started again), build `LoopMachine(access, name, bytecode)`; if `machine->error()` is set, `give_up` and return. Else record memory, set `metered_at`, log "started", clear `last_error` in the database, run `step(..., "start", 0)`.
 - If `finished` or no machine: clear `busy`, return.
 - If `stopping`: run "stop", make the last memory charge, destroy the machine, set `finished`, log "stopped".
 - Else if no budget: `skipped++`.
@@ -237,7 +243,7 @@ Body: `gameId`, `name`, `source`, optional `tickRate` (default 1), optional grap
 Saves `source` and the graph (a save without a graph keeps the old one, through `CASE WHEN`). Does not compile and does not change the live code. Returns `{}`.
 
 #### `put_live(database, call, name, source, optional<int> version)`
-Makes code live. Compiles (400 `code_error` on failure), runs `check_code`. Then in one transaction: if no `version` is given (a publish), it takes the next number, inserts a row into `loop_versions` (copying the graph of the loop) and deletes versions older than the last `kKeptVersions` (30); then sets `loops.live_version`. After commit, if the loop is currently running, `launch` is called so the new code replaces the old one at once (the old state is lost with the old code). Returns `{liveVersion}`. For rollback, `version` is the existing one and no new row is made.
+Makes code live. Compiles (400 `code_error` on failure), runs `check_code`. Then, in the turn of the loop, in one transaction: if no `version` is given (a publish), it takes the next number, inserts a row into `loop_versions` (copying the graph of the loop) and deletes versions older than the last `kKeptVersions` (30); then sets `loops.live_version`. After commit, if the loop is currently running, `launch` is called so the new code replaces the old one at once (the old state is lost with the old code). Returns `{liveVersion}`. For rollback, `version` is the existing one and no new row is made.
 
 #### `panel_publish` (POST `/api/game/loops/publish`)
 Reads the saved name and source, calls `put_live` with no version.
@@ -246,16 +252,16 @@ Reads the saved name and source, calls `put_live` with no version.
 Body has an integer `version` (else 400 `invalid_version`). Finds that version's source (404 `version_not_found`) and calls `put_live` with it. Note: `version->get<int>()` is used for a value read as int64 above; a huge number would not match a row first, so it ends in 404.
 
 #### `panel_start` (POST `/api/game/loops/start`)
-Checks in order: overage limit (`usage::over_limit` -> 403 `overage_limit`), published (409 `not_published`), already running and in memory (returns `{}`), saved tick rate over plan (403 `tick_rate_over_plan`), number of other running loops at the plan max (403 `too_many_running`). Counting and `running = true` (with `last_error` cleared) are one transaction in the same line of the game, then `launch`.
+In the turn of the loop it checks in order: still there (404 `loop_not_found`), overage limit (`usage::over_limit` -> 403 `overage_limit`), published (409 `not_published`), already running and in memory (returns `{}`), saved tick rate over plan (403 `tick_rate_over_plan`), number of other running loops at the plan max (403 `too_many_running`). Counting and `running = true` (with `last_error` cleared) are one transaction in the same line of the game, then `launch`.
 
 #### `panel_stop` (POST `/api/game/loops/stop`)
-Sets `running = false`, `Host::stop`.
+In the turn of the loop: sets `running = false`, `Host::stop`.
 
 #### `panel_rate` (POST `/api/game/loops/rate`)
 Integer `tickRate` 1..60 (400 `invalid_tick_rate`) and at most the plan max (403 `tick_rate_over_plan`). Updates the row and the running instance.
 
 #### `panel_delete` (POST `/api/game/loops/delete`)
-Stops the instance, deletes the row (versions go with it, presumably by foreign key cascade: unclear, the schema is not in this part).
+In the turn of the loop: stops the instance, deletes the row (versions go with it, presumably by foreign key cascade: unclear, the schema is not in this part).
 
 #### `panel_test` (POST `/api/game/loops/test`)
 Runs the editor text on real data for one "start" and one "tick" (0.016 s, rate 60, budget 100 ms), inside a transaction and a `HeldChanges` that are never committed, so every change is undone. Returns `outcome` ("done", "failed", "timeout", "memory", "crashed"), `message`, `logs`, `micros`, `memory`. Compile errors give 400 `code_error`. Stops at the first phase that is not `Done`.
@@ -267,10 +273,10 @@ Registers everything, all with `RouteMode::Blocking` (the handler may block on t
 Selects loops with `running` and a `live_version` whose game and user are not stopped (the macro `ANSEKAI_GAME_STOPPED("g","u")` from `games/games.hpp`) and `launch`es each.
 
 #### `apply_plan`
-For each game of the owner: walks the running loops oldest first; those beyond `plan.max_loops` are set `running = false` with `last_error = 'the plan allows fewer loops'` and stopped; the others get the new `budget_ms`. Then every loop rate above the plan's maximum is lowered in the database and in running instances.
+For each game of the owner: first the cache on disk of the account goes down to what the plan allows (`cache::shrink_account`). Then it walks the running loops oldest first; those beyond `plan.max_loops` are set `running = false` with `last_error = 'the plan allows fewer loops'` and stopped; the others get the new `budget_ms`. Then every loop rate above the plan's maximum is lowered in the database and in running instances.
 
 #### `stop_game`
-First `rooms::stop_game` (rooms run code too), then marks all running loops of the game `running = false` with the reason and stops each.
+First `rooms::stop_game` (rooms run code too), then marks all running loops of the game `running = false` with the reason and stops every one that runs here (`Host::stop_game`).
 
 #### `stop_games_of`
 Calls `stop_game` for every game of the owner.

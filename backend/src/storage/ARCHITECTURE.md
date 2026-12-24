@@ -45,14 +45,14 @@ The module keeps the files of a game: rows in PostgreSQL, bytes in Kura. Headers
  body pieces --> Upload::write --> counts the bytes and the time --> Kura ObjectWriter   (loop thread)
  end         --> Upload::finish --> writer finish --> thread pool --> commit
  commit (thread pool, one transaction, commit_file):
-     [lock player row, count files]  -> INSERT or UPDATE storage_files
+     data::line_up (numbers of the game, player row), count files -> INSERT or UPDATE storage_files
      -> account space check (usage::saves_fit) -> files of the game -> DELETE trash row -> COMMIT
  ok   : 200 (replace) or 201 (new) with {file}, meter upload bytes
- fail : trash row due now, 403 storage_full / too_many_files, 404 file_not_found
  fail : refuse_file, trash row due at once, 403 storage_full / too_many_files, 404 file_not_found
+ busy : no thread for the commit (503), or the database is away (503 database_unavailable): refuse_later, the next sweep does it
 ```
 
-A body that brings more than the size its head named ends with 413 `file_too_large`, one that takes more than 12 hours (`kMaxUploadTime`) with 408 `upload_too_slow`.
+A body that brings more than the size its head named ends with 413 `file_too_large`, one that takes more than 12 hours (`kMaxUploadTime`) with 408 `upload_too_slow`. So does one that brought less than 16 KB for every second after its first five minutes (`kSlowestUpload`, `kUploadGrace`): the store can't take back the space of what was deleted around the bytes of an upload before it ends.
 
 ### Download
 
@@ -78,11 +78,13 @@ A body that brings more than the size its head named ends with 413 `file_too_lar
 
 ```
  storage::run, every 5 seconds on a thread of its own:
-   sweep:  up to 200 trash rows that were due ANSEKAI_KEEP_DELETED ago (two days), oldest first
+   sweep:  three seconds at most
+           refused uploads that waited in memory -> refuse_file; rows without a size get it from the store
+           trash rows that were due ANSEKAI_KEEP_DELETED ago (two days), oldest first, 200 at once
            take_out, one transaction each: lock the row -> does a row still name the bytes? -> Kura remove -> DELETE row
-           every 12th sweep  -> keep_to_share: at most 2 GB of deleted files wait for one game, the oldest go first
+           every 12th sweep  -> keep_to_share: at most 2 GB and 10,000 deleted files wait for one game, the oldest go first
            every 120th sweep -> Kura compact (segments under 50% live bytes)
-           disk short of space -> nothing waits anymore, compact every 6th sweep
+           disk short of space -> the biggest go before their time until enough is free, then compact at once
    Look:   once per ANSEKAI_FILE_CHECK (a day), first 10 minutes after the start, 1000 names per step
            objects of the store no row names -> trash; rows whose bytes are missing -> log and alert
 ```
@@ -97,12 +99,13 @@ A body that brings more than the size its head named ends with 413 `file_too_lar
 |---|---|---|
 | File rows | PostgreSQL `storage_files` | the truth about what exists (migration `020_storage.sql`) |
 | Empty folders | PostgreSQL `storage_folders` | migration `021_storage_folders.sql`; non-empty folders are just the `folder` column |
-| Dead or pending bytes | PostgreSQL `storage_trash` (`object`, `due_at`) | a trigger adds old objects on delete or object change; `-infinity` means nobody ever saw them, they don't wait |
-| Space counters | `users.file_bytes`, `game_storage.file_bytes` | kept by the trigger `count_storage_files` |
+| Dead or pending bytes | PostgreSQL `storage_trash` (`object`, `due_at`, `bytes`, `game`) | triggers add old objects with their size on delete or object change, `game` comes from the name; `-infinity` means nobody ever saw them, they don't wait |
+| Space counters | `users.file_bytes`, `game_storage.file_bytes` | kept by the triggers `storage_files_added`, `storage_files_changed` and `storage_files_removed`, once for each statement |
 | Monthly traffic | `storage_usage` table and the `usage` meter | download bytes cost money |
 | File bytes | Kura bucket `files`, key `<gameId>/<fileId>/<random>` | on disk under `config.storage_path` |
 | Opened store and path | process globals `opened_store`, `opened_path` | set once by `open` |
 | Reserved bytes | process memory: `reserved_total`, `reserved_of` (by account) | lost on restart, which is fine: reservations only live while an upload runs |
+| Refused uploads | process memory: `refused` | a restart leaves them to their row in the trash, due after a day |
 | Sweep counter | a `static int` in `sweep` | decides when to compact |
 | Place of a comparison | a `Look` in `run` | lost on restart, the next one starts from the beginning |
 
@@ -116,7 +119,7 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 - `read_bytes`, `put_object`, `get_object` and the sweep use the thread's own loop (`thread_loop()`) and block with `wait_for`. They must not run on the network loop. `object_size` calls Kura `head` directly.
 - `reserved_mutex` guards the reservation counters. It is held while `has_room` asks the filesystem, so keep that short.
 - `Reservation` is held by `shared_ptr` inside `Upload`; the destructor gives the room back under the mutex.
-- Database locks: `commit_file` calls `data::line_up` first (the numbers of the game, then the player row), so two uploads of one player cannot both take the last place. Keep the order: numbers of the game, player row, then files. `make_folder` waits in line under the game (`db::line_up`) before it counts.
+- Database locks: `commit_file`, `delete_file` and `delete_folder` call `data::line_up` first (the numbers of the game, then the player row), so two uploads of one player cannot both take the last place. Keep the order: numbers of the game, player row, then files. `make_folder` waits in line under the game (`db::line_up`) before it counts.
 - `take_out` holds the lock of one trash row until its bytes are gone. An upload that brings the same bytes again (a world) writes its trash row first, so it waits for that lock and stores the bytes after it.
 - `Transaction` rolls back when it leaves scope without `commit()`. Early returns of `commit_file` rely on this.
 
@@ -128,7 +131,8 @@ Rules: a file exists only if its `storage_files` row exists. A key in Kura witho
 | Kura write fails | `write_failure`: 413 `file_too_large`, 507 `disk_full` or 500 `storage_failed`; the reservation is released |
 | Commit refused or throws | `refuse_file`: the trash row is due at once (best effort), error answer 403/404; a commit that did make the file keeps its bytes |
 | The trash row is gone at the commit | `NotFound`: the sweep has the bytes already, no file may point to them |
-| Thread pool busy at finish | `busy_response`; the trash row cleans up later |
+| Thread pool busy at finish | `busy_response`; `refuse_later`, the next sweep gives the bytes up |
+| Database away at the commit | 503 `database_unavailable`; `refuse_later`, the bytes go once it is back |
 | Kura remove fails (not `NotFound`) | `sweep` prints and stops; the row stays; next tick retries |
 | Kura says `NotFound` on remove | counted as removed |
 | Compaction `Busy` | ignored |
@@ -163,13 +167,13 @@ What is checked:
 - `list_folders` scans all file paths of a game or player (a CTE over files and folders). (unclear: how it behaves on a game with a very large number of files; there is no test of that in the files read.)
 - `move_folder` and `delete_folder` are one transaction over every file under the path.
 - `read_bytes` at most 1 MiB; `get_object` limited by the caller's `max_size`.
-- A sweep removes at most 200 objects, a step of the comparison looks at 1000 names; compaction every 120th sweep.
+- A sweep works for three seconds at most, a step of the comparison looks at 1000 names; compaction every 120th sweep.
 - Disk keeps free `min(512 MiB, disk/20)`.
 - Per-player file count default 100, max setting 10000. A game has 10000 files, or one per 16 KB of the cloud saves of its plan when that is more, and 10000 empty folders: Kura keeps the name of every object in memory.
 
 ## 8. How it is tested
 
-- [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (settings defaults, upload, replace, access, folders, links, limits) and `test_file_tunnels` (upload and download over the non-HTTP transports, sizes no disk has, many files in one session) and `test_file_check` (bytes no row names go, bytes a row names stay). The tests run with `ANSEKAI_KEEP_DELETED=0` and `ANSEKAI_FILE_CHECK=5`. This file also has `test_cache`, which is not about storage files.
+- [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (settings defaults, upload, replace, access, folders, links, limits) and `test_file_tunnels` (upload and download over the non-HTTP transports, sizes no disk has, many files in one session) and `test_file_check` (bytes no row names go, bytes a row names stay). `faults.py` has `test_refused_upload`: the database goes away between the bytes and the file. The tests run with `ANSEKAI_KEEP_DELETED=0` and `ANSEKAI_FILE_CHECK=5`. This file also has `test_cache`, which is not about storage files.
 - Unit tests for `valid_name`, `clean_folder`, `parse_range` or `shown_inline`: (unclear: none found in `backend/tests/*.cpp`).
 - The e2e run needs the live server, PostgreSQL and `psql` (the test writes SQL directly).
 
@@ -181,4 +185,4 @@ What is checked:
 4. **New access level.** Change `known_access`, `readable`, the `access <> 'private'` filters in `list_files` and `list_folders`, the table check in a new migration, and think about the signature (access is signed).
 5. **New inline type.** Add to the `kShown` array in `shown_inline` (fix its size). Only types that cannot run script.
 6. **New tunnel field.** Add the key in the `open_tunnel` loop that copies query fields; read it with `request.query_value` in `open_upload`.
-7. **Any new path that writes bytes.** Insert a `storage_trash` row first, remove it on commit, give it up with a due time of `-infinity` on failure. When the name of the object can come again, write the trash row before you look whether the bytes are there. A name of a new shape has to be known to `kNamed`, or its bytes are never deleted.
+7. **Any new path that writes bytes.** Insert a `storage_trash` row first, remove it on commit, give it up with a due time of `-infinity` on failure, with `refuse_later` where the database can't be asked. When the name of the object can come again, write the trash row before you look whether the bytes are there. A name of a new shape has to be known to `kNamed`, or its bytes are never deleted.

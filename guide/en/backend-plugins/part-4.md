@@ -62,7 +62,7 @@ If the build uses ThreadSanitizer or AddressSanitizer (detected with `__has_feat
 - `kMaxLoopApiCalls` 50: API calls per loop step.
 - `kMaxLoopTotalTime` 1 s: wall-clock limit of one loop step.
 - `kMaxLogs` 20: log lines kept per run.
-- `kMaxLogSize` 500: bytes per log line.
+- `kMaxLogSize` 500: bytes per log line. `kMaxErrorSize` 2000: bytes of an error that go on to the logs and the panel.
 - `kMaxResultSize` 64 KiB: biggest JSON a handler may return, and the budget for reading any Lua value into JSON.
 - `kMaxDepth` 32: deepest nesting of tables when turning them into JSON.
 - `kMinEverySeconds` 60 and `kMaxEverySeconds` 30 days: bounds of a job interval.
@@ -102,7 +102,7 @@ True if the fail code is 1 to 64 characters of `a-z`, `0-9` or `_`. Used by `sto
 Part of reading JSON. Subtracts `size` from the remaining budget `left`, throws `ApiError("this value is too big")` if it would go below zero. Reason: one table can contain the same table many times, so the size is counted while copying, not after.
 
 #### `read_table(state, index, depth, left)`
-Turns a Lua table into JSON. Fails if deeper than `kMaxDepth`. Walks with `lua_next`; keys must be strings or numbers (number keys become text, a trailing `.0` is removed), else `ApiError("only strings and numbers can be keys")`. Each value is read by `read_json`. If the number of entries equals the table's length (`lua_objlen`), it is returned as a JSON array, else as an object. An empty table becomes an empty array (a list is the safer guess for a save). Example: `{1, 2, 3}` becomes `[1,2,3]`, `{a=1}` becomes `{"a":1}`.
+Turns a Lua table into JSON. Fails if deeper than `kMaxDepth`. Asks for the time at every table (`interrupt`): one that was big once takes long to walk even when it is empty, and the same one can be in a value many times. Walks with `lua_next`; keys must be strings or numbers (number keys become text, a trailing `.0` is removed), else `ApiError("only strings and numbers can be keys")`. Each value is read by `read_json`. If the number of entries equals the table's length (`lua_objlen`), it is returned as a JSON array, else as an object. An empty table becomes an empty array (a list is the safer guess for a save). Example: `{1, 2, 3}` becomes `[1,2,3]`, `{a=1}` becomes `{"a":1}`.
 
 #### `read_json(state, index, depth, left)` (recursive form)
 Turns one Lua value into JSON, spending budget. nil is null; booleans; strings (copied with their size, so any bytes work); numbers (NaN or infinity throw "this number can't be saved"; a whole number below 2^53 becomes an integer, else a double); tables go to `read_table`; a vector throws a message telling to use a table of x, y and z; functions and threads throw "functions and threads can't be saved".
@@ -126,7 +126,7 @@ Reads a player id and checks it exists in this game: the query `SELECT 1 FROM pl
 Reads a key name and checks `data::valid_key`, else `ApiError("invalid_key_name")`.
 
 #### `check_write(result)`
-Turns a `data::Write` result into an error: `VersionConflict` to "version_conflict", `TooManyKeys` to "too_many_keys", `NotANumber` to "not_a_number", `StorageFull` to "storage_full". `Done` passes.
+Turns a `data::Write` result into an error: `VersionConflict` to "version_conflict", `TooManyKeys` to "too_many_keys", `NotANumber` to "not_a_number", `StorageFull` to "storage_full", `NoPlayer` to "player_not_found". `Done` passes.
 
 #### `data_get(state, context)`
 `ansekai.data.get(player, key)`. Returns the stored value or nil. Reads one entry with `data::get_entry` on the thread's database connection.
@@ -282,7 +282,10 @@ Common body of `start`, `tick`, `stop`. Only loops may use it. The argument must
 `ansekai.fail(code)`. Validates the code, stores it in `context.failure`, then raises a Lua error "fail: code". Since `failure` is checked first by the run, a `pcall` in the code cannot turn it into a success.
 
 #### `write_log(state)`
-`print` and `ansekai.log`. Joins all arguments with spaces (using `luaL_tolstring`) up to `kMaxLogSize` and appends to `logs`; once 20 lines exist further calls do nothing. The line is capped while building because Luau holds a big text once for each copy.
+`print` and `ansekai.log`. Joins all arguments with spaces (using `luaL_tolstring`) up to `kMaxLogSize` and appends to `logs`; once 20 lines exist further calls do nothing. The line is capped while building because Luau holds a big text once for each copy, and `readable_start` makes it text.
+
+#### `readable_start(text, most)`
+The start of a text of the code that the logs, the databases and JSON all take: `core::readable` for what isn't text, `core::start_of` for the size.
 
 #### `add_function(state, name, function)`
 Pushes a C function and sets it as a field of the table on top of the stack.
@@ -297,25 +300,28 @@ Returns true when another handler holds the Player Data turn, and this state is 
 For a remote room: replaces each of `get`, `list`, `set`, `delete`, `increment` on the table at the top of the stack with a wrapper made from `kTurnWrapper` (compiled once, in a function-local static). The wrapper yields `kTurnMarker` while `busy()` is true, then calls the real function. Reason: when one handler waits for Player Data at the home, other handlers must not read or write in between, or they could miss its write.
 
 #### `open_machine(context)`
-Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. Each subtable is made read-only by hand because the sandbox only locks the first level.
+Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. It gives the machine back as a `Machine`, so one that fails half way is closed too. Each subtable is made read-only by hand because the sandbox only locks the first level.
 
 #### `struct Machine`
-A tiny guard that calls `lua_close` in its destructor, so the machine is closed whatever happens (exceptions included). Used by `inspect` and `run`.
+Holds the Luau state and calls `lua_close` in its destructor, so the machine is closed whatever happens (exceptions included). It can be moved, not copied. Used by `open_machine`, `inspect`, `run` and `LoopMachineState`.
+
+#### `error_text(state)`
+The text of what the code threw, the first `kMaxErrorSize` (2000) bytes of it and always UTF-8 (`readable_start`). A number becomes its text, any other value and an empty text "the code failed": whoever reads an error takes an empty one for none. It takes no memory of the machine: that can be full, and outside of a `pcall` nothing would catch the error of it.
 
 #### `load_code(state, context, name, bytecode, error)`
-Makes a new thread, gives it its own globals (`luaL_sandboxthread`), sets the time limits for the top of the code (`kMaxCodeTime` and `kMaxTotalTime`, times `kSlowdown`), loads the bytecode with chunk name `=<name>` and runs the top with `lua_pcall`. On a load or run error it puts the message in `error` and returns null; on success returns the thread (where handler references live).
+Makes a new thread, gives it its own globals (`luaL_sandboxthread`), sets the time limits for the top of the code (`kMaxCodeTime` and `kMaxTotalTime`, times `kSlowdown`), loads the bytecode with chunk name `=<name>` and runs the top with `lua_pcall`. On a load or run error it puts the message in `error` (`error_text`) and returns null, also when the machine has no memory for the code itself ("the code needs more memory than it has"); on success returns the thread (where handler references live).
 
 #### `struct WaitingHandler`
 A remote-room handler that waits for its home: `reference` (registry reference that keeps the coroutine alive), `coroutine`, `answer` (shared future of the answer), `api_calls` (calls it has already made, so the limit holds across steps).
 
 #### `struct LoopMachineState`
-The private data behind `LoopMachine`: the game's access record, the name, a `Context`, the Luau `machine`, the main `thread`, the load `error`, `waiting` (a vector of handlers waiting for the home) and `turn_waiting` (a deque of handlers waiting for the Player Data turn, in arrival order). `LoopMachine::State` inherits it (the pimpl pattern, so the header needs no Luau includes).
+The private data behind `LoopMachine`: the game's access record, the name, `code` (the name of the code if the server dies with it, `core::crashes`), a `Context`, the `Machine` after it so it is closed before the context it writes to goes, the main `thread`, the load `error`, `waiting` (a vector of handlers waiting for the home) and `turn_waiting` (a deque of handlers waiting for the Player Data turn, in arrival order). `LoopMachine::State` inherits it (the pimpl pattern, so the header needs no Luau includes).
 
 #### `LoopMachine::LoopMachine(access, name, bytecode, room)`
-Builds the loop machine: stores access and name, tells physics the game id, marks the context as loop, sets the room, loop memory (16 MiB) and API call limit (50), opens the machine and loads the code. After loading: if the top timed out the error is "the top of the code ran out of time"; if loading was fine, there is no room and no `tick` phase, the error is "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Callers check `error()`.
+Builds the loop machine. Code the server died with twice in a day doesn't load, the error says so (`kDiedWithIt`). Otherwise it stores access and name, tells physics the game id, marks the context as loop, sets the room, loop memory (16 MiB) and API call limit (50), opens the machine and loads the code. After loading: if the top timed out the error is "the top of the code ran out of time"; if loading was fine, there is no room and no `tick` phase, the error is "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Callers check `error()`.
 
 #### `LoopMachine::~LoopMachine()`
-Closes the Luau state if it exists.
+The `Machine` closes the Luau state.
 
 #### `LoopMachine::error()`
 Returns the loading error (empty if good).
@@ -323,14 +329,17 @@ Returns the loading error (empty if good).
 #### `LoopMachine::has(phase)`
 True if the code registered that phase (looks in `references`). Used also by the constructor.
 
+#### `LoopMachine::waiting()`
+True while handlers of a room on another server wait for the home, for an answer or for their turn on Player Data. A room without a tick asks it (`Host::work` in `rooms.cpp`), so it steps for them.
+
 #### `LoopMachine::memory()`
 Bytes now held: Luau's plus physics's. Used by owners to meter memory.
 
 #### `LoopMachine::step(tick)`
-Runs one step. Returns a `TickResult` (outcome, code, error, logs, micros, cpu_micros). A phase the code does not offer returns `Done` and does nothing.
+Runs one step. Returns a `TickResult` (outcome, code, error, logs, micros, cpu_micros). A phase the code does not offer returns `Done` and does nothing, except that handlers which wait for the home go on (`waiting`). When the top of the code failed there is nothing to run, the answer is its error.
 1. Reset per-step counters of the context (deadline = now + `tick.budget` times slowdown, give-up = now + 1 s, or + 5 s for the last word of a player or a room, `leave` and `stop` (`last_word`), waited, flags, api calls, room counters, failure, logs) and set `access` and `before_data`.
 2. `push_arguments`: pushes the handler and a context table `{room or loop = id/name, tick, rate}`. For `join` or `leave` it adds the player id (2 arguments); for `message` or `cheat` it adds the player and the message parsed from JSON (3 arguments); otherwise it adds `seconds` (2 arguments).
-3. `settle` (a lambda) finishes a resumed coroutine: if it yielded with a pending home future it goes to `waiting`; if it yielded with the turn marker it goes to `turn_waiting`; any other yield is an error ("a handler can't yield, only the calls of the server wait"); an ended handler gives up the data turn; the first error of the step is kept; the registry reference is released.
+3. `settle` (a lambda) finishes a resumed coroutine: if it yielded with a pending home future it goes to `waiting`; if it yielded with the turn marker it goes to `turn_waiting`; any other yield is an error ("a handler can't yield, only the calls of the server wait"); an ended handler gives up the data turn; the first error of the step is kept; the registry reference is released. `resume` (another lambda) goes on with a handler and calls `settle`: what a handler is given takes memory of the machine, and without any left that handler ends, gives up its turn, and the ones after it still get theirs.
 4. For a remote room: first resume handlers whose answers are ready (with the answer values, or by `lua_resumeerror` for an error answer); then, while nobody holds the turn, resume up to `kTurnsInStep` handlers from `turn_waiting`; then run this step's handler in its own coroutine (it may yield only if fewer than `kMaxWaitingHandlers` already wait). Otherwise (not remote) it is a plain `lua_pcall`.
 5. Pick the outcome, in this order: `failure` set (Failed, with code), `timed_out` (TimedOut; when the code's own time was over its budget the error says the ms it ran and the ms it had, and when it was within it the waits took the rest: `waited_for_data` is set and the error says how long it waited for its data), `database_failed` (error `database_problem`: "the database refused a call", or "the database took too long, another run may hold the same data"; `waited_for_data` goes into the result; outcome stays the default Crashed), `LUA_ERRMEM` (OutOfMemory), other error (error text, outcome Crashed by default; `waited_for_data` when `hear_home` set it), else Done. `bad_alloc` gives OutOfMemory; other exceptions give an error text.
 6. Clear `access` and `before_data`, compute `micros` (time minus waits), `cpu_micros` (thread CPU time via `usage::cpu::thread_micros`) and move the logs out.
@@ -339,10 +348,10 @@ Runs one step. Returns a `TickResult` (outcome, code, error, logs, micros, cpu_m
 Calls `Luau::compile`. Luau reports a failure by returning bytecode whose first byte is zero followed by the message; this function turns that into `{"", message}`. On success returns `{bytecode, ""}`. Never throws for bad source. `wrap_data_calls` also uses it to compile `kTurnWrapper`, and `rooms/network.cpp` uses it for its two built-in scripts.
 
 #### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Runs only the top of the code in a fresh machine marked `inspecting`, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
+Code the server died with twice in a day gives an error and doesn't run. Runs only the top of the code in a fresh machine marked `inspecting`, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
 
 #### `ansekai::plugins::run(request)`
-Runs one handler in a fresh machine; nothing stays behind. Steps: new `Context` (physics game id set), open machine, load code. If loading failed: TimedOut or Crashed with the error. If the code does not offer `kind:name`: Crashed with "the code doesn't offer <name>". Otherwise sets `access`, calls the handler with two arguments, a context table (`player` if given, `plugin`) and the params as a Lua value, with `lua_pcall` expecting one result. Outcome order: Failed, TimedOut, database failed (Crashed), out of memory, other error (Crashed with the message), else the result is read with `read_json` and, if its dump is over 64 KB, Crashed "the result is too large"; otherwise Done. `bad_alloc` gives OutOfMemory; other exceptions give Crashed. Then fills `micros` (minus waits), `cpu_micros`, `byte_seconds` (peak memory times seconds the run took, for billing) and `logs`.
+Runs one handler in a fresh machine; nothing stays behind. Code the server died with twice in a day doesn't run (Crashed). Steps: new `Context` (physics game id set), open machine, load code. If loading failed: TimedOut or Crashed with the error. If the code does not offer `kind:name`: Crashed with "the code doesn't offer <name>". Otherwise sets `access`, calls the handler with two arguments, a context table (`player` if given, `plugin`) and the params as a Lua value, with `lua_pcall` expecting one result. Outcome order: Failed, TimedOut, database failed (Crashed), out of memory, other error (Crashed with the message), else the result is read with `read_json` and, if its dump is over 64 KB, Crashed "the result is too large"; otherwise Done. `bad_alloc` gives OutOfMemory; other exceptions give Crashed. Then fills `micros` (minus waits), `cpu_micros`, `byte_seconds` (peak memory times seconds the run took, for billing) and `logs`.
 
 #### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
 The `db::Limits` of a run (`kRunStatement`, `kRowWait`), of a step (`kStepStatement`, `kRowWait`; `kLastWordWait` for both in a `leave` or a `stop`) and of the writes of a room on another server (`kWriteWait` for both), times `kSlowdown`. The callers give them to the `Transaction` they open around the machine.

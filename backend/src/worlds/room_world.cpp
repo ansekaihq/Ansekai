@@ -1,6 +1,7 @@
 #include "ansekai/worlds/room_world.hpp"
 
 #include "ansekai/plugins/physics.hpp"
+#include "ansekai/plugins/physics_step.hpp"
 
 // Jolt.h comes first, every other header of Jolt needs it
 #include <Jolt/Jolt.h>
@@ -8,7 +9,6 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -27,6 +27,8 @@
 /**
  * Usings
  */
+using ansekai::plugins::physics::kMoving;
+using ansekai::plugins::physics::kStill;
 using ansekai::plugins::physics::Paying;
 using ansekai::worlds::CastShape;
 using ansekai::worlds::Motion;
@@ -37,60 +39,15 @@ using ansekai::worlds::RoomWorld;
 /**
  * Constants
  */
-constexpr JPH::ObjectLayer kStill = 0;
-constexpr JPH::ObjectLayer kMoving = 1;
-constexpr JPH::BroadPhaseLayer kStillLayer(0);
-constexpr JPH::BroadPhaseLayer kMovingLayer(1);
 constexpr JPH::uint kMovingBodies = 256; // Room for the objects that move in the world
 constexpr JPH::uint kMinPairs = 64;
 constexpr float kStepLength = 1.0f / 60.0f; // A step longer than this is cut into collision steps
 constexpr int kMaxCollisionSteps = 4;
+constexpr std::chrono::milliseconds kMaxStepTime(200); // Hundreds of times what a level needs, the room waits for its world
 
 namespace
 {
-    // What never moves doesn't collide with itself, like the worlds of Luau
-    class Layers final : public JPH::BroadPhaseLayerInterface
-    {
-    public:
-        JPH::uint GetNumBroadPhaseLayers() const override
-        {
-            return 2;
-        }
-
-        JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
-        {
-            return layer == kStill ? kStillLayer : kMovingLayer;
-        }
-
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-        const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
-        {
-            return layer == kStillLayer ? "still" : "moving";
-        }
-#endif
-    };
-
-    class LayerVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter
-    {
-    public:
-        bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override
-        {
-            return layer == kMoving || broad == kMovingLayer;
-        }
-    };
-
-    class LayerPairs final : public JPH::ObjectLayerPairFilter
-    {
-    public:
-        bool ShouldCollide(JPH::ObjectLayer first, JPH::ObjectLayer second) const override
-        {
-            return first == kMoving || second == kMoving;
-        }
-    };
-
-    const Layers layers;
-    const LayerVsBroadPhase layer_vs_broad_phase;
-    const LayerPairs layer_pairs;
+    const ansekai::plugins::physics::Layers layers;
 
     JPH::Vec3 vec(const std::array<float, 3> &value)
     {
@@ -166,6 +123,12 @@ struct RoomWorld::State
 
     ansekai::plugins::physics::Host host;
     std::shared_ptr<const ansekai::worlds::Built> world;
+    ansekai::plugins::physics::Tree tree;
+    JPH::uint max_bodies = 0;
+    ansekai::plugins::physics::StepTime time;
+    ansekai::plugins::physics::LayerVsBroadPhase layer_vs_broad_phase{time};
+    ansekai::plugins::physics::LayerPairs layer_pairs{time};
+    ansekai::plugins::physics::ContactTime contacts{time};
     JPH::PhysicsSystem system;
     JPH::TempAllocatorMalloc temporary;
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
@@ -190,7 +153,9 @@ RoomWorld::RoomWorld(std::shared_ptr<const Built> world) : state_(std::make_uniq
     JPH::uint pairs = std::max(bodies * 2, kMinPairs);
 
     state_->world = std::move(world);
-    state_->system.Init(bodies, 0, pairs, pairs, layers, layer_vs_broad_phase, layer_pairs);
+    state_->max_bodies = bodies;
+    state_->system.Init(ansekai::plugins::physics::Tree::room_for(bodies), 0, pairs, pairs, layers, state_->layer_vs_broad_phase, state_->layer_pairs);
+    state_->system.SetContactListener(&state_->contacts);
     add_bodies(state_->system, *state_->world, kStill);
 
     for (uint32_t id : add_objects(state_->system, *state_->world, kMoving))
@@ -476,7 +441,7 @@ void RoomWorld::put_player(uint32_t object, const CastShape &shape, std::array<f
         return;
     }
 
-    if (state_->system.GetNumBodies() >= state_->system.GetMaxBodies())
+    if (state_->system.GetNumBodies() >= state_->max_bodies)
     {
         return;
     }
@@ -487,6 +452,7 @@ void RoomWorld::put_player(uint32_t object, const CastShape &shape, std::array<f
     if (!id.IsInvalid())
     {
         state_->players[object] = {id, JPH::RVec3(vec(position)), turn};
+        state_->tree.joined(state_->system);
     }
 }
 
@@ -555,6 +521,7 @@ void RoomWorld::step(double seconds)
 
     int collision_steps = std::clamp(static_cast<int>(std::ceil(length / kStepLength)), 1, kMaxCollisionSteps);
 
+    state_->time.start(ansekai::plugins::physics::StepTime::Clock::now() + kMaxStepTime);
     state_->system.Update(length, collision_steps, &state_->temporary, &state_->jobs);
 
     // A kinematic body keeps the speed of its last move, one that got there stops
@@ -562,6 +529,14 @@ void RoomWorld::step(double seconds)
     {
         bodies.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     }
+}
+
+/**
+ * Did the last step run out of time
+ */
+bool RoomWorld::late() const
+{
+    return state_->time.over();
 }
 
 /**

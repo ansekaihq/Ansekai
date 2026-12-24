@@ -21,4 +21,7 @@ namespace ansekai::core
 
         return std::string(text);
     }
+
+    // Code gives any bytes, and the databases and JSON take only UTF-8, the databases without a zero byte: what isn't text becomes the sign for it
+    std::string readable(std::string_view text);
 } // namespace ansekai::core

@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 176 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 181 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 176, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 181, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -99,7 +99,7 @@ Why: 5000 texts in 50 languages and 50 versions of 2 MB bundles could put gigaby
 - `game_storage.content_bytes` column.
 - `add_content_storage(game, change)`: finds the game owner; if the game is gone or change is 0 it returns; otherwise adds to `game_storage.content_bytes` (upsert) and to `users.storage_bytes`.
 - `count_content_texts()`, `count_content_config()`, `count_content_bundles()`: trigger functions that compute added minus removed octets (key plus value, or the bundle body) for insert, update or delete, and call `add_content_storage`.
-- Three `AFTER INSERT OR UPDATE OR DELETE` row triggers `content_texts_storage`, `content_config_storage`, `content_bundles_storage` (dropped first, so re-runnable).
+- Three `AFTER INSERT OR UPDATE OR DELETE` row triggers `content_texts_storage`, `content_config_storage`, `content_bundles_storage` (dropped first, so re-runnable). `177` replaced them and their functions with triggers for each statement.
 - `leave_storage()` is replaced: when a game goes, the owner loses `data_bytes + realtime_bytes + content_bytes` of storage and its `file_bytes`.
 - Backfill: computes the current content bytes of every game and then recomputes every user's `storage_bytes`.
 
@@ -245,11 +245,31 @@ New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `
 
 `files`: an upload brings what it named and ends within 12 hours, bytes of a deleted file stay two days. `cache`: a deleted player takes its keys along, a smaller limit drops the keys nobody used for the longest. `player-data` and `errors`: a sum no number can hold, `upload_too_slow`, the depth of JSON, ids in small letters. `rooms`: what happens while the home is away and who has the last word on a key. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: the time and size of a call to a member, slow name servers, a home that was taken out.
 
+### `177_count_by_statement.sql` — counters by statement, and sizes in the trash
+
+`storage_trash` gets `bytes` (the size of an object, empty until somebody looked in the store) and `game` (made from the name of the object). So a game can only have so much waiting there, and the biggest go first when the disk is short.
+
+Every game has its row in `game_storage` from its first moment: the trigger `games_counters` with `start_counters()` makes it with the game, and the games that had none get it here. Whoever writes takes this row before any other (`data::line_up`), and a row that isn't there yet can't be taken.
+
+What a game takes is counted once for each statement and not once for each row. A statement that deleted many rows changed the same two counters for every one of them, each change a little slower than the one before: 18,000 rows took 13 seconds and take 0.03 now. The triggers read the changed rows of the statement (`REFERENCING OLD TABLE AS removed NEW TABLE AS added`), add them up by game and call the helper once.
+
+| Table | Triggers | Helper |
+| --- | --- | --- |
+| `player_data`, `realtime_nodes` | the old one for each row stays for INSERT and UPDATE, where one row is written at a time; `player_data_removed`, `realtime_nodes_removed` for DELETE | `add_storage` |
+| `content_texts`, `content_config`, `content_bundles` | `<table>_added`, `<table>_changed`, `<table>_removed` | `add_content_storage` |
+| `storage_files` | `storage_files_added`, `storage_files_changed`, `storage_files_removed`; the last two also put the old object into `storage_trash` with its size | `add_file_storage`, new here |
+
 ### `178_access_ends_at_once.sql` — one number for everything that opens an account
 `users.access_epoch` goes up when the password or the e-mail of an account changes; `email_codes` and `second_factor_tickets` carry the number they were made with. What waits when the migration runs has 0 like its account and goes on. `oauth_tokens.names_family` tells refresh tokens that name their family from older ones. An index finds the codes of an account.
 
 ### `179_billing_starts.sql` — use is only paid for while payments run
 `billing_spans` keeps when payments ran and in which environment of Paddle: `started_at` in milliseconds is empty until every account was measured once and 0 for payments that ran before this was kept, `ended_at` is empty for the one that runs (one at most, by its index). `overage_use` keeps for each account, month and server the numbers that were seen last (`seen`, `seen_at`) and how much of them has a price in each environment (`counted`); the server of the main is the empty name. `billing_servers` keeps until when each server told everything. Written by `billing/counted.cpp`. The page `plans-and-billing` says that use without payments is free.
+
+### `180_rooms_elsewhere_docs.sql` — the docs of rooms that code opens and of rooms on other servers
+Changes the page `rooms` of the docs with `replace` on its text: a room that code opens starts once its run is saved, a call that waits for the home ends after ten seconds, and 32 MB of a game may wait on another server.
+
+### `181_limits_docs.sql` — the docs of limits
+Changes sentences on the pages `cache`, `cluster`, `configuration`, `files`, `errors`, `player-data`, `luau`, `physics`, `worlds` and `lag-compensation` with `replace`: what a key of the cache takes in memory, the slowest upload, `player_not_found`, `database_unavailable` and `connection_lost`, and how code, a step of a world and a crash end.
 
 ## Settings, constants and limits
 
@@ -275,7 +295,7 @@ New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `175_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `178_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
-4. Count new stored bytes for a plan: copy the 143 pattern (a bytes column, a trigger function calling a helper, a backfill, and update `leave_storage()`).
+4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

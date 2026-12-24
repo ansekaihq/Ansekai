@@ -69,8 +69,11 @@ namespace ansekai::network::peers
     void drop(const std::string &member);
 
     // Run the bytes of a call of a member and give the bytes of its answer, the QUIC server uses this for each stream
-    std::string answer_request(const http::Router &router, std::string_view request, const std::string &peer);
-    std::string busy_answer();
+    // Empty when none goes out, the member waits until the time of its call is over (http::Router::unheard)
+    std::optional<std::string> answer_request(const http::Router &router, std::string_view request, const std::string &peer);
+
+    // The same for a call this server has no thread for
+    std::optional<std::string> busy_answer(const http::Router &router, std::string_view request, const std::string &peer);
 
     // Take the calls of other members on TCP on the current thread, the requests go to the router like ones over HTTP
     // The router must live as long as the server

@@ -66,8 +66,11 @@ Bu başlık dosyası limitleri, veri tiplerini ve fonksiyonları bildirir. Yaln�
 #### `kMaxTtlSeconds`
 30 günün saniye cinsinden değeri. Bir istemcinin isteyebileceği en büyük TTL. `read_write` içinde (routes.cpp) kontrol edilir.
 
-#### `kEntryOverhead`
-96 bayt. Bir key'in kayıt tutma (bookkeeping) maliyetinin tahmini. `store_value` içinde her key'in boyutuna eklenir; böylece çok sayıda minik key limitleri atlatamaz.
+#### `kEntryOverhead`, `kIndexOverhead` ve `kDiskOverhead`
+Bir key'in kayıt tutma (bookkeeping) maliyeti, ölçülmüş hali. `kEntryOverhead` (440 bayt) bellekteki bir key içindir. `kIndexOverhead` (580 bayt), diskteki bir key'in yine de bellekte tuttuğudur; deponun onun yerini hatırlaması da içindedir. `kDiskOverhead` (96 bayt), diskteki bir key'in orada adı ve değeri dışında tuttuğudur. `store_value` ve `memory_of` içinde eklenirler, böylece limitler bir key'in gerçekten tuttuğunu sayar.
+
+#### `kMaxPlayerKeys`
+1000. Bir oyuncunun bir oyundaki key sayısı. Bunun üstündeki yeni bir key, oyuncunun ilk yaptığı key'in yerini alır.
 
 #### `enum class Tier`
 `Memory` ya da `Disk`. Yukarıya bakın. Oyun, her key için bunu seçer.
@@ -88,10 +91,10 @@ Bir yazmanın istediği şey: `value` (JSON metni), `tier`, `ttl_seconds` (0 = a
 `Done`, `Exists` (only_new ama key vardı), `NotANumber` (sayı olmayan değerde increment), `Full` (eski key'ler atıldıktan sonra bile yer yok), `Failed` (disk yazımı başarısız).
 
 #### `struct Usage`
-`memory`, `disk`, `keys`: sayaçlar (bayt, bayt, adet).
+`memory`, `disk`, `keys`: sayaçlar (bayt, bayt, adet). `memory`, bellekteki key'leri ve diskteki key'lerin bellekte tuttuğunu içerir.
 
 #### Fonksiyon bildirimleri
-`open`, `tier_named`, `tier_name`, `get`, `set`, `increment`, `remove`, `drop_game`, `drop_player`, `game_usage`, `shrink_game`, `disk_bytes`, `make_room`, `node_usage`, `memory_budget`, `run`. Her biri aşağıda `cache.cpp` içindeki tanımında açıklanır.
+`open`, `tier_named`, `tier_name`, `get`, `set`, `increment`, `remove`, `drop_game`, `drop_player`, `game_usage`, `shrink_account`, `shrink_game`, `disk_bytes`, `make_room`, `node_usage`, `memory_budget`, `keeps_promises`, `run`. Her biri aşağıda `cache.cpp` içindeki tanımında açıklanır.
 
 ### `backend/include/ansekai/cache/routes.hpp` — rotaların genel API'si
 
@@ -104,27 +107,31 @@ Tüm durumu, anonim bir namespace içindeki dosyaya yerel global değişkenlerde
 Dosya düzeyindeki sabitler (namespace'in dışında):
 - `kBucket` = `"cache"`: önbellek nesneleri için Kura bucket adı.
 - `kStripes` = 64: key mutex'lerinin sayısı.
-- `kSweepBatch` = 10000: tek bir `sweep` çağrısının kaldırdığı en fazla süresi dolmuş key sayısı.
 - `kInline` = 8: bir çağrının kendisinin sildiği nesne sayısı, fazlası `run` thread'ine gider.
 - `kAtOnce` = 500: kilit tutulurken giden key sayısı, sonra sıra herkese gelir.
 - `kSweepPeriod` = 5 saniye: iki sweep arasındaki süre.
-- `kCompactEvery` = 120: her 120. sweep disk deposunu da sıkıştırır (compact) (dosya deposuyla aynı fikir).
-- `kCompactBelow` = 0.5: Kura `compact` fonksiyonuna verilen sıkıştırma eşiği (belirsiz: tam anlamı Kura içinde tanımlı, canlı veri oranı gibi görünüyor).
+- `kCompactPeriod` = 10 dakika: disk deposu bu sıklıkta sıkıştırılır (compact) (dosya deposuyla aynı fikir).
+- `kCompactPause` = 30 saniye: bir neden varken iki sıkıştırma arasındaki en kısa süre, bkz. `run`.
+- `kCompactBelow` = 0.5: Kura `compact` fonksiyonuna verilen eşik; canlı baytlarının payı bundan az olan segment yeniden yazılır.
+- `kSegmentSize` = 64 MB: bu deponun segmentleri. Kura o an yazdığı segmenti hiç sıkıştırmaz, bu yüzden burada küçüktür.
+- `kDeadBytes` = 256 MB: disk, değerlerin iki katından ve üstüne bundan fazlasını tutuyorsa bu sıkıştırmak için bir nedendir.
+- `kBrokenFor` = 10 dakika: `keeps_promises`'ın bir payın küçülmek zorunda kaldığını hatırladığı süre.
+- `kNoObject`: diskte nesnesi olmayan bir item'ın numarası.
 
 #### `Order` ve `Expiries` (özel takma adlar)
 `Order`, `std::list<Item *>` tipindedir; bir yakınlık (recency) listesidir. `Expiries`, `std::multimap<int64_t, Item *>` tipindedir; bitiş zamanından item'a eşler (birçok key aynı milisaniyede bitebilir). Dosyanın başında ayrıca `Entry`, `Key`, `Owner`, `Result`, `Tier`, `Usage`, `Write`, `thread_loop`, `wait_for` ve `json` isimlerini kapsama getiren `using` satırları vardır. `routes.cpp` içinde de aynı türden bir `using` bloğu vardır (`error_response`, `Request`, `Response`, `RouteMode`, `Router`, `GameAccess`, `Player`, `SessionState`, `json`).
 
 #### `struct Item` (özel)
-Saklanan tek bir key. Alanlar: `id`, `game`, `account`, `name`, `tier`, `value` (yalnız bellek için), `object` (yalnız disk için; her yazma yeni bir nesne adı alır, böylece geç gelen bir silme yeni değere asla dokunamaz), `size`, `expires_at`, `used` (her kullanımda büyüyen bir sayı, iki key'den hangisinin son kullanıldığını söyler), `in_account`, `in_game` ve `in_player` (üç sıradaki yerleri, sonuncusu yalnız bir oyuncunun key'i için), `expiry` (`expiries` içine iterator, süresi hiç dolmuyorsa `end()`).
+Saklanan tek bir key. Milyonlarcası olabilir, bu yüzden hiçbir şeyi iki kez adlandırmaz: `account` ve `game` aşağıdaki haritaların girdilerini gösterir, key'in adı da `id`'nin `player_size` bayttan sonraki sonudur. Alanlar: `id`, `value` (yalnız bellek için), `account`, `game`, `object` (bir numara, yalnız disk için; her yazma yenisini alır, böylece geç gelen bir silme yeni değere asla dokunamaz), `size` (kendi katmanında), `expires_at`, `player_size`, `tier`, `used` (her kullanımda büyüyen bir sayı, iki key'den hangisinin son kullanıldığını söyler), `in_account`, `in_game` ve `in_player` (üç sıradaki yerleri, sonuncusu yalnız bir oyuncunun key'i için), `expiry` (`expiries` içine iterator, süresi hiç dolmuyorsa `end()`).
 
 #### `struct Orders` (özel)
 Bir tier'ın key'leri, son kullanılandan başlayarak; bellek için bir, disk için bir liste. `of(tier)` doğru olanı verir. Her hesabın ve her oyunun kendi sıraları vardır; birinin en eski key'ini isteyen onu sondan alır ve başkalarının key'lerine hiç bakmaz.
 
 #### `struct Account` ve `struct Game` (özel)
-Hesap başına: kullanılan `memory` ve `disk` baytları, `guarantee` (planın bellek payı, son yazma yeniler) ve `orders`. Oyun başına: `usage` ve `orders`.
+Hesap başına: `id`, kullanılan `memory` (diskteki key'lerinin bellekte tuttuğuyla) ve `disk` baytları, `guarantee` (planın bellek payı, son yazma yeniler) ve `orders`. Oyun başına: `id`, `usage` ve `orders`.
 
 #### Global değişkenler (özel)
-`mutex` (disk çalışırken asla, çok sayıda key giderken de yalnız `kAtOnce` key boyunca tutulur), `items`, `expiries`, `accounts`, `games`, `players` (id'nin başına göre), `node`, `uses` (`Item::used`'ın sayacı), `budget` (bu sunucunun bellek sınırı), `store` (Kura deposu), `next_object` (`o17` gibi nesne adlarının sayacı), `stripes`. `garbage_mutex` altında: `garbage` ve `run`'ı uyandıran `garbage_there`.
+`mutex` (disk çalışırken asla, çok sayıda key giderken de yalnız `kAtOnce` key boyunca tutulur), `items` (her item'ın içindeki `id`'ye göre), `expiries`, `accounts` (key'i kalmayan bir sonraki sweep ile gider), `games`, `players` (id'nin başına göre), `node`, `uses` (`Item::used`'ın sayacı), `budget` (bu sunucunun bellek sınırı), `promised` (hesapların garantilerinin toplamı), `broke_promise_at` (bir payın planın dediğinden küçük kaldığı an), `store` (Kura deposu), `next_object` (`o17` gibi nesne adlarının sayacı), `short_of_room` (disk bir değeri almadı), `stripes`. `garbage_mutex` altında: `garbage` ve `run`'ı uyandıran `garbage_there`.
 
 #### `now_ms()`
 1970'ten beri milisaniye olarak şu anki zaman.
@@ -135,6 +142,9 @@ Oyunu, oyuncuyu ve adı bir sıfır karakteriyle birleştirir. Sıfır karakteri
 #### `player_of(item)`
 Bir id'nin oyunu ve oyuncuyu adlandıran bölümü; bütün oyunun key'i için boştur. `players` tablosunun anahtarıdır.
 
+#### `memory_of(item)` ve `object_name(object)`
+Bir item'ın bellekte tuttuğu: orada yaşıyorsa boyutu, diskteyse adı ve `kIndexOverhead`. `object_name` bir nesnenin numarasından adını yapar.
+
 #### `stripe_of(id)`
 Id'nin hash'inin 64'e göre modülü mutex'i verir. İki key tesadüfen bir stripe'ı paylaşabilir; bu sadece birbirlerini bekletir, zararsızdır.
 
@@ -142,13 +152,13 @@ Id'nin hash'inin 64'e göre modülü mutex'i verir. İki key tesadüfen bir stri
 `expires_at` ayarlıysa ve gelecekte değilse true döner.
 
 #### `count(item, sign)`
-Item'ın boyutunu ve key sayısını, doğru katmanda hesabın, oyunun ve node'un toplamlarına ekler (`+1`) ya da çıkarır (`-1`). Not: `accounts[...]` ve `games[...]` eksikse giriş oluşturur.
+Item'ı hesabın, oyunun ve node'un toplamlarına ekler (`+1`) ya da çıkarır (`-1`): iki katman için de `memory_of`, yalnız diskteki bir key için diskteki boyutu, ve bir key.
 
 #### `throw_away(objects)`
 Nesne adlarını `run` thread'ine verir, kimse diski beklemez.
 
 #### `unlink(item, objects)`
-Bir item'ı her şeyden çıkarır: sayaçlar, hesabının, oyununun ve oyuncusunun sıraları, süre haritası, `items` tablosu. Disk nesnesi adları, kilit açıldıktan sonra çağıranın silmesi için `objects` içine gider. Key sayısı sıfıra inince oyun girdisini siler. Silmek item'ı serbest bıraktığı için id'yi önce kopyalar. Çağıran `mutex`'i tutmalıdır.
+Bir item'ı her şeyden çıkarır: sayaçlar, hesabının, oyununun ve oyuncusunun sıraları, süre haritası, `items` tablosu. Disk nesnesi adları, kilit açıldıktan sonra çağıranın silmesi için `objects` içine gider. Key sayısı sıfıra inince oyun girdisini siler. Id, `items` tablosunun anahtarıdır; bu yüzden item oradaki yerinden daha uzun yaşar. Çağıran `mutex`'i tutmalıdır.
 
 #### `delete_objects(objects)`
 Disk nesnelerini Kura'dan tek tek siler ve her birini bekler. Başarısızlıklar yalnızca loglanır (çöp bir sonraki başlangıca kadar kalır; key tablodan zaten çıkmıştır). `store` açık değilse hiçbir şey yapmaz. `mutex` **olmadan** çağrılmalıdır.
@@ -168,14 +178,20 @@ Item'ı hesabının ve oyununun sırasında başa taşır ve ona yeni bir `used`
 #### `oldest(order, keep)`
 Bir sıranın en uzun süre önce kullanılmış key'i, ama asla şu an yazılan `keep` değil. Yoksa `nullptr`.
 
-#### `fit_memory(grow, keep)`
-Node belleğinde `grow` bayt için yer açar. `node.memory + grow > budget` olduğu sürece garantisinden fazlasını kullanan her hesabın (`account.memory > account.guarantee`) en eski key'ini alır ve bunlardan `used` değeri en küçük olanı düşürür; `keep` (yeniden yazılan key) atlanır. Böyle bir kurban yoksa false döner. Anlamı: garantili payının içindeki hesap güvendedir, yalnız payını aşanlar tahliye edilir. Düşen bellek item'larının disk nesnesi yoktur, bu yüzden atılacak bir `none` vektörü kullanır.
+#### `oldest_lent(keep)`
+Payından fazlasını tutan hesaplar arasında en uzun süre önce kullanılmış key, iki katmandan herhangi birinde: diskteki bir key de bellek tutar. Buradaki hesapların planları birlikte sunucunun sahip olduğundan fazla bellek veriyorsa (`promised`, `budget`'tan büyükse) her pay aynı oranda küçülür; böylece ilk gelen hesaplar ötekilere de bir şey bırakır. O anı `broke_promise_at` içine yazar.
+
+#### `fit_memory(account, grow, keep, objects)`
+Node belleğinde `grow` bayt için yer açar. `node.memory + grow > budget` olduğu sürece `oldest_lent`'in verdiğini düşürür, `keep`'i (yeniden yazılan key) asla. Kimse payından fazlasını tutmuyorsa yazan hesap kendine yer açar: kendi en eski key'i gider. Hiç key'i yoksa false döner. Anlamı: payının içindeki bir hesap ötekilerden güvendedir.
+
+#### `fit_player(player, objects)`
+Oyuncunun `kMaxPlayerKeys` key'i olduğu sürece ilk yaptığını düşürür.
 
 #### `fit_disk(account, grow, cap, keep, objects)`
 Hesabın disk kullanımı artı `grow`, `cap` değerinin üstünde olduğu sürece hesabın en eski disk item'ını atar (`keep` hariç). Hiç kalmadıysa false.
 
 #### `fit_game(game, grow, cap, keep, objects)`
-Aynısı, ama sınır oyunun toplam disk kullanımıdır (`games[game].usage.disk`) ve kurbanlar o oyunun sırasından gelir.
+Aynısı, ama sınır oyunun toplam disk kullanımıdır ve kurbanlar o oyunun sırasından gelir. Oyun son key'iyle birlikte gider, bu yüzden her seferinde yeniden aranır.
 
 #### `make_item(owner, key, id, tier)`
 Yeni, boş bir `Item` oluşturur, onu hesabının, oyununun ve bir oyuncunun key'iyse oyuncusunun sırasında başa koyar ve `items`'a kaydeder. Ham işaretçiyi döndürür. Sayaçlara henüz dokunulmaz.
@@ -191,9 +207,10 @@ Okuma yolu. `mutex` altında: find (süresi dolanı atar), `touch`; memory item'
 
 #### `store_value(owner, key, id, value, tier, expires_at, entry)`
 Yazma yolu; key'in stripe'ı tutulmuş olmalıdır. Adımlar:
-1. `size = id.size() + value.size() + kEntryOverhead`.
+1. `size = id.size() + value.size()`, üstüne bellek için `kEntryOverhead`, disk için `kDiskOverhead`.
 2. Disk için: yeni nesne adı `"o" + counter`, kilitten **önce** Kura'ya yazılır. Hata `Failed` döner.
-3. `mutex` altında: eski item bulunur, `owner.memory` hesap garantisi olarak saklanır, eski boyut alınır (yalnızca aynı katmansa). Memory: `fit_memory`. Disk: önce oyun limiti (`fit_game`, yalnızca `owner.game_disk >= 0` ise), sonra hesap limiti (`fit_disk`, cap = min(plan diski, max(disk_room, 0))).
+   Sonra `shrink_account` ve `shrink_game`, küçülmüş bir sınırın üstünde kalanı birkaç key'lik adımlarla indirir; böylece yazma yalnız kendi değeri için yer açar.
+3. `mutex` altında: eski item bulunur, `owner.memory` hesap garantisi olarak saklanır, eski boyut alınır (yalnızca aynı katmansa). Bir oyuncunun yeni key'i `fit_player`'dan geçer. Disk: önce oyun limiti (`fit_game`, yalnızca `owner.game_disk >= 0` ise), sonra hesap limiti (`fit_disk`, cap = min(plan diski, max(disk_room, 0))). İki katman için de: key'in bellekte tuttuğu kadar `fit_memory`.
 4. Sığmazsa: `Full` döner ve yeni yazılmış nesne silinmek üzere kuyruğa alınır.
 5. Aksi halde: diğer katmana geçen bir key unlink edilip yeniden yapılır; aynı katmandaki mevcut bir key sayaçtan düşülür, touch edilir ve eski nesnesi silinmek üzere kuyruğa alınır. Sonra boyut, değer/nesne, sayaçlar ve bitiş ayarlanır ve `entry` doldurulur.
 6. Kilit açıldıktan sonra kuyruktaki nesneler silinir.
@@ -224,7 +241,7 @@ Bir sayıyı tek adımda artırır. Stripe'ı tutar, mevcut değeri okur. Eksik 
 Stripe'ı alır, item canlıysa unlink eder, nesnesini siler ve `cache_changed(..., nullopt)` bildirir. Orada değilse false döner.
 
 #### `take_out(next)` (özel)
-`next` fonksiyonu bir key verdiği sürece key'leri birer birer çıkarır. Her `kAtOnce` key'de bir kilidi bırakır, böylece sıra herkese gelir; nesneler `run` thread'ine gider. Çok key kaldıran aşağıdaki dört fonksiyon bunu kullanır.
+`next` fonksiyonu bir key verdiği sürece key'leri birer birer çıkarır. Her `kAtOnce` key'de bir kilidi bırakır, böylece sıra herkese gelir; nesneler `run` thread'ine gider. Çok key kaldıran her fonksiyon bunu kullanır.
 
 #### `drop_game(game)`
 Bir oyunun o anda sahip olduğu her key'i unutur; yazmaya devam eden bir oyun çağrıyı meşgul tutmaz. İzleyicilere haber verilmez. Çağıranlar: `network/homes.cpp`, `games/routes.cpp` (oyun durduruldu ya da silindi) ve `panel_clear`.
@@ -235,8 +252,11 @@ Bir oyuncunun her key'ini unutur, onları `players` tablosuyla bulur. Süresi ol
 #### `game_usage(game)`
 Oyunun `Usage` kopyası, ya da sıfırlar. Çağıranlar: `usage/usage.cpp`, `panel_usage`.
 
+#### `shrink_account(account, disk_bytes)`
+Hesabın disk kullanımı sınırın üstünde olduğu sürece en eski disk key'ini çıkarır. Bir plan küçülünce `loops::apply_plan` kullanır, bir de diske yapılan her yazmadan önce çağrılır.
+
 #### `shrink_game(game, disk_bytes)`
-Oyunun disk kullanımı sınırın üstünde olduğu sürece oyunun en eski disk key'ini çıkarır. `panel_settings` kullanır.
+Oyunun disk kullanımı sınırın üstünde olduğu sürece oyunun en eski disk key'ini çıkarır. `panel_settings` kullanır, bir de diske yapılan her yazmadan önce çağrılır.
 
 #### `disk_bytes(account)`
 Hesabın önbelleğinin bu node'da kullandığı disk baytları. `usage/accounts.cpp` tarafından kullanılır; böylece önbellek cloud saves'in bir parçası olarak sayılır.
@@ -247,11 +267,14 @@ En az `bytes` bayt boşalana kadar hesabın en eski disk item'larını `take_out
 #### `node_usage()` ve `memory_budget()`
 Tüm node'un `Usage` kopyası ve `open`'a verilen bütçe.
 
-#### `sweep()` ve `compact()` (özel)
-`sweep`, `expiries`'in önünden en çok 10000 süresi dolmuş key'i kaldırır ve nesnelerini atar. `compact`, Kura'ya çoğu çöp olan segmentleri yeniden yazdırır; bir hata loglanır.
+#### `keeps_promises()`
+Son `kBrokenFor` içinde bir pay planının dediğinden küçük kalmak zorunda kaldıysa false. `main.cpp` her beş saniyede bir bakar ve adminlere haber verir; onlar önbelleğe `ANSEKAI_CACHE_MEMORY` ile daha fazlasını verebilir.
+
+#### `sweep()`, `mostly_dead()` ve `compact()` (özel)
+`sweep`, süresi dolan her key'i `take_out` ile çıkarır, sonra burada artık hiçbir şey tutmayan hesapları: planlarının onlara verdiği ötekilere kalır. `mostly_dead`, diskin değerlerin iki katından ve üstüne `kDeadBytes`'tan fazlasını tutup tutmadığını Kura'ya sorar; tekrar tekrar yazılan bir key'den sonra olduğu gibi. `compact`, Kura'ya çoğu çöp olan segmentleri yeniden yazdırır; bir hata loglanır.
 
 #### `run(stop)`
-Depoya bakan thread'in döngüsü, `main.cpp` başlatır. Bir şey atılana kadar, en çok 5 saniye uyur ve o nesneleri siler. Her 5 saniyede bir `sweep`, her 120. seferde `compact` çağırır. Bir istisna yazdırılır ve döngü devam eder; stop token ile biter.
+Depoya bakan thread'in döngüsü, `main.cpp` başlatır. Bir şey atılana kadar, en çok 5 saniye uyur ve o nesneleri siler. Her 5 saniyede bir `sweep` çağırır. `compact`'ı on dakikada bir, disk bir değeri almadıysa ya da `mostly_dead` ise 30 saniye sonra çağırır. Bir istisna yazdırılır ve döngü devam eder; stop token ile biter.
 
 ### `backend/src/cache/routes.cpp` — HTTP rotaları ve limit sorgusu
 
@@ -315,12 +338,15 @@ Oyuncu oturumunu arar (`players::session_player`): Missing -> 401 `not_signed_in
 |---|---|---|
 | `kMaxValueSize` | 12 KB | en büyük JSON değer metni |
 | `kMaxTtlSeconds` | 30 gün | en uzun TTL |
-| `kEntryOverhead` | 96 bayt | her key'e eklenen kayıt tutma maliyeti |
+| `kEntryOverhead` / `kIndexOverhead` | 440 / 580 bayt | bellekteki ve diskteki bir key'in adı ve değeri dışında bellekte tuttuğu |
+| `kDiskOverhead` | 96 bayt | diskteki bir key'in orada adı ve değeri dışında tuttuğu |
+| `kMaxPlayerKeys` | 1000 | bir oyuncunun bir oyundaki key sayısı |
 | `kBucket` | `cache` | Kura bucket'ı |
 | `kStripes` | 64 | key başına yazma mutex'leri |
-| `kSweepBatch` / `kSweepPeriod` | 10000 / 5 sn | sweep başına kaldırılan süresi dolmuş key sayısı, sweep'ler arası süre |
+| `kSweepPeriod` | 5 sn | sweep'ler arası süre |
 | `kInline` / `kAtOnce` | 8 / 500 | bir çağrının kendisinin sildiği nesne, kilit tutulurken giden key |
-| `kCompactEvery` | 120 | sıkıştırmalar arasındaki sweep sayısı |
+| `kCompactPeriod` / `kCompactPause` | 10 dk / 30 sn | sıkıştırmalar arası süre, bir neden varken en kısası |
+| `kSegmentSize` / `kDeadBytes` | 64 MB / 256 MB | deponun segmentleri, sıkıştırmaya neden olan ölü baytlar |
 | `kCompactBelow` | 0.5 | Kura'ya verilen sıkıştırma eşiği |
 | `config.cache_path` | varsayılan `<source>/cache` | disk deposunun yaşadığı yer (main.cpp) |
 | `config.cache_memory` | sunucu bellek bütçesi | `open`'a `memory_budget` olarak verilir |
@@ -333,8 +359,9 @@ Oyuncu oturumunu arar (`players::session_player`): Missing -> 401 `not_signed_in
 - `unlink` yalnızca disk nesnelerini toplar; kilit açıldıktan sonra `forget(objects)` ya da `throw_away(objects)` çağırmayı unutursan çöp bir sonraki başlangıca kadar kalır.
 - Bir key en çok üç sırada durur. Key ekleyen ya da kaldıran kod hepsini doğru tutmalıdır: bunu yapan yalnız `make_item` ve `unlink`'tir.
 - Disk nesneleri kilitten önce yazılır ve sonra silinir. Yazma `Full` ile biterse yeni nesne silinmek üzere kuyruğa alınır; bunu koru.
-- Bellek tahliyesi yalnızca garantisinin üstündeki hesapların key'lerini kaldırır. Tüm node garanti edilmiş bellekle doluysa bir yazma `Full` alır.
-- Bir hesabın garantisi yalnızca son yazmasıyla yenilenir (`account.guarantee = owner.memory`). Hiç yazmamış bir hesabın garantisi 0'dır.
+- Bellek tahliyesi payının üstündeki hesapların key'lerini kaldırır; böyle bir hesap yoksa yazan hesabın kendi en eski key'ini. Bir yazma bellekte yalnızca hesabının başka key'i yoksa `Full` alır.
+- Diskteki bir key de bellek tutar. `Usage::memory` içinde sayılır ve bellek gerektiğinde gidebilir.
+- Bir hesabın garantisi yalnızca son yazmasıyla yenilenir (`account.guarantee = owner.memory`). Hiç yazmamış bir hesabın garantisi 0'dır, key'i kalmayan bir hesap da bir sonraki sweep ile tablodan çıkar.
 - `increment`, `owner_of`'u her zaman `Tier::Disk` ile çağırır; bu yüzden memory key'leri için bile ek disk alanı hesabını çalıştırır.
 - Paylaşılan (oyun genelindeki) key'leri istemciler okuyabilir ama yalnızca sunucu kodu (plugin'ler) yazabilir; istemciler 403 `read_only_key` alır.
 - `drop_game`, `drop_player`, `shrink_game` ve sweep, `cache_changed` çağırmadan key kaldırır; bu yüzden oda izleyicilerine (watchers) haber verilmez.

@@ -43,7 +43,10 @@ Core yalnızca C++ standart kütüphanesini, libcurl'u (watchdog), Tsunagi'yi ve
 | `include/ansekai/core/thread_pool.hpp` | `Lane`, `PoolLimits`, `ThreadPool` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--threadpool-sınıfının-bildirimi) |
 | `include/ansekai/core/watchdog.hpp` | `watchdog::run` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--systemd-watchdogunun-bildirimi) |
 | `include/ansekai/core/json.hpp`, `src/core/json.cpp` | `kMaxJsonDepth`, `too_deep`, `parse_json`, `text_size`, `stored_json` | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorejsonhpp--json-okumak) |
+| `include/ansekai/core/text.hpp` | `start_of` | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoretexthpp--bir-metni-kesmek) |
 | `include/ansekai/core/ids.hpp`, `src/core/ids.cpp` | `is_uuid` | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreidshpp--id-nedir) |
+| `src/core/text.cpp` | `readable`: kodun baytları, JSON'ın ve veritabanlarının kabul ettiği metin olarak | [bölüm 1](part-1.md#ansekaibackendsrccoretextcpp--herkesin-kabul-ettiği-metin) |
+| `include/ansekai/core/crashes.hpp`, `src/core/crashes.cpp` | `watch`, `name_of`, `blamed`, `Running` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorecrasheshpp--sunucu-öldüğünde-kimin-kodu-çalışıyordu) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL sabitleri | [bölüm 1](part-1.md#ansekaibackendsrccoreconfigcpp--ortamı-confige-okur) |
 | `src/core/disk.cpp` | `thread_loop` | [bölüm 1](part-1.md#ansekaibackendsrccorediskcpp--thread-başına-döngü) |
 | `src/core/allowance.cpp` | `left`, `spend`, ne kadar borçlanılabildiği | [bölüm 1](part-1.md#ansekaibackendsrccoreallowancecpp--zamanı-geri-ödemek) |

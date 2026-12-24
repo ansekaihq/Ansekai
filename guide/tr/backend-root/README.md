@@ -5,7 +5,8 @@
 Ansekai bir oyun backend'idir. Oyunlara hesap, veri, oda, plugin, dosya ve daha fazlasını veren tek bir C++ sunucu programıdır. Bu modül programın "ön kapısıdır". Üç şey içerir:
 
 - `backend/CMakeLists.txt`: her şeyi derleyip bağlayan tarif.
-- `backend/cmake/luau-saturate.cmake`: Luau kütüphanesi için küçük bir yama betiği.
+- `backend/cmake/luau-saturate.cmake` ve `backend/cmake/luau-time.cmake`: Luau kütüphanesi için iki küçük yama betiği.
+- `backend/cmake/box2d-pairs.cmake`: Box2D için bir tane.
 - `backend/src/main.cpp`: `main()` fonksiyonu. Oyun mantığı yoktur. Ayarları okur, veritabanını açar, tüm HTTP route'larını kaydeder, tüm arka plan thread'lerini başlatır, sonra bekler. Sunucunun nasıl duracağını da o belirler.
 
 Not: plan `include/ansekai/version.hpp` dosyasını sayıyor ama bu dosya yok. Sürüm CMake'ten `ANSEKAI_VERSION` makrosu olarak gelir.
@@ -43,8 +44,10 @@ Projede hiçbir şey `main.cpp`'yi çağırmaz. Onu sadece systemd (veya elle, v
 |---|---|---|
 | `backend/CMakeLists.txt` | proje, sürüm, seçenekler, bağımlılıklar, `ansekai_core` ve `ansekai` hedefleri | [part-1](part-1.md#backendcmakeliststxt--derleme-tarifi) |
 | `backend/cmake/luau-saturate.cmake` | Luau'daki double'dan int'e çevirmeyi güvenli yapan yama | [part-1](part-1.md#backendcmakeluau-saturatecmake--luau-için-bir-yama) |
+| `backend/cmake/luau-time.cmake` | Luau kütüphanesinin uzun döngülerine süreyi sorduran yama | [part-1](part-1.md#backendcmakeluau-timecmake--kütüphane-de-süreye-uyar) |
+| `backend/cmake/box2d-pairs.cmake` | çiftlerini alan bir 2B dünyanın aramasını bitiren yama | [part-1](part-1.md#backendcmakebox2d-pairscmake--çiftlerini-almış-bir-dünya) |
 | `backend/src/main.cpp` | başlangıç sırası, route'lar, thread'ler, ticker, durma sırası | [part-1](part-1.md#backendsrcmaincpp--programın-başlangıcı-ve-durması) |
-| `main()` | sürecin tüm hayatı | [part-1](part-1.md#int-main) |
+| `main()` | sürecin tüm hayatı | [part-1](part-1.md#int-mainint-argc-char-argv) |
 | sabitler ve sınırlar | `kTickPeriod`, `kLastWriteTries`, `kRoomsStopFor`, sürümler | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
 | tuzaklar | değiştirirken neler ısırır | [part-1](part-1.md#isıran-şeyler) |
 | tarifler | sürüm artırma, modül ekleme, iş ekleme | [part-1](part-1.md#nasıl-değiştirilir) |

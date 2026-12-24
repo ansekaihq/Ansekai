@@ -117,7 +117,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 - Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
 - Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır. Bir üye bir oyuncunun verisini yalnız kendisine verilmiş açık bir lease ile yazar; bir home da, bir beat'in cevabında da, yalnız kendisi için çalışan odalara ulaşır (`homed_by`).
-- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
+- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn; çıkarılan bir üye bağlantısını kaybeder), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
 - Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
 - ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`).
@@ -132,7 +132,7 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | S | Sahte node katılır | bir kez ve bir saat geçerli katılım kodu, yalnız main kabul eder, admine bildirim (`network/network.cpp`) |
 | S | Yeni bir sunucuya main gibi davranan bir sunucu | kod main'in açık anahtarını taşır, sertifika ve bilet anahtarı onunla eşleşmeli (`join_main`) |
 | S | ScyllaDB'de uydurma kullanım | satırlar kendi sunucusunca imzalı (`usage/shared.cpp`) |
-| T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`) |
+| T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`); çalışmış olabilecek bir çağrı ancak ikinci seferinde bir şey yapmıyorsa yeniden gider, bir yolculuğun yazmaları numaralıdır ve bir kez çalışır |
 | S | Sahte gossip | MAC + tekrar + imza + sertifika |
 | S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası; TCP'de imzalı hello, QUIC'te çağrının başında yalnız tek bir bağlantıda geçen imza (`network/peers.cpp`, `webtransport/server.cpp` içindeki `take_hello`) |
 | D | Üye portunda bir yabancı | TCP: 5 sn içinde hello, hello'suz 256 bağlantı; QUIC: 5 sn ve 64 KiB içinde imza, adres başına 256 bağlantı, Retry; ikisinde de bir üyenin çağrıları kuyruğun ve thread'lerin bir kısmını alır; QUIC'te çağrıları çalıştığından hızlı gönderen üye bekler |
@@ -148,7 +148,7 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | D | Tek node'un uyarıları diğerlerini gömer | node başına 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim, başlık hangi node'un konuştuğunu söyler (`site/alerts.cpp`) |
 | D | Bir node'un derdi duyulmaz | olaylar main alana kadar bellekte bekler, node'un veritabanı yokken de main'in adı akılda tutulur (`site/alerts.cpp`) |
 | D | Bir node rollout sırasında saçma cevap verir | yanlış türde alanlar yok sayılır, tek bir node diğerleri için hiçbir şeyi durdurmaz (`network/rollouts.cpp`) |
-| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta |
+| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta, bir üye ve oyunun aynı anda tek yolculuğu, oyuncu verisinin değişiklikleri yalnız iyi bir anahtar ve değerle |
 
 Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `POST /api/network/release/take` `from_main(request)` ile korunur.
 
@@ -275,7 +275,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | D | Çok derine inen JSON | iç içe en çok 64 liste ve nesne, metin değer olmadan önce sayılır (`core/json.cpp`); `/mcp`'ye giden bir çağrının `id`'si bir metin, bir sayı ya da null'dır |
 | D | Yarım bir QUIC el sıkışması ya da hâlâ paket alan kapanmış bir bağlantı | el sıkışma 15 sn içinde biter; istemcinin kapattığı bir bağlantı tuttuğu her şeyle hemen gider (`webtransport/server.cpp`) |
 | D | Link portlarına çöp | sessizce atılır; 16 KiB üstü TCP çerçevesi bağlantıyı kapatır; sessiz bağlantılar 30 sn sonra kapanır |
-| D | Yavaş gönderen ya da hiç göndermeyen istemciler | bir istek 30 sn içinde tamamlanır, bir yükleme 60 sn sessiz kalamaz; bir şey söylemeyen WebSocket 30 sn sonra ping alır, 90 sn cevapsız kalınca kapanır (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
+| D | Yavaş gönderen ya da hiç göndermeyen istemciler | bir istek 30 sn içinde tamamlanır, bir yükleme 60 sn sessiz kalamaz ve beş dakikadan sonra saniyede en az 16 KB getirir; bir şey söylemeyen WebSocket 30 sn sonra ping alır, 90 sn cevapsız kalınca kapanır (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
 | D | İsteyip hiçbir şey okumayan istemciler | 2 dakika bir bayt okumayan kapanır, cevap sonuncuysa 30 sn; bir thread'in indirmelerinin bekleyen baytları 8 MB'ı paylaşır (`limit_writes`), bir thread'in istemcileri 32 MB'ı aşınca en çok tutanlar gider (`http/server.cpp` içindeki `make_room`), QUIC'te hepsi 512 MB'ı aşınca (`webtransport/server.cpp` içindeki `let_heaviest_go`) |
 | D | Tek adresin ya da oyunun yavaş istekleri | her adres 64 bekleyen istekle kendi sırasındadır; bir oyunun istekleri, soketlerindeki ve odalarındaki çağrılar kuyruğun çeyreğini ve thread'lerin yarısını paylaşır, kontrol edilmiş bir anahtar taşımayan istek adresine sayılır (`lane_of`, `core/thread_pool.cpp`) |
 | E | Oyuncu sahip route'u çağırır | sahip route'ları çerezli kullanıcı ister; anahtar ve tokenlar onlarla eşleşmez |
@@ -299,7 +299,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | Limit | Değer |
 |---|---|
 | Bellek | çalıştırma başına 8 MiB, loop makinesi başına 16 MiB (Luau ve fizik birlikte) |
-| Kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir); duvar saati 5 sn; loop adımı 1 sn, `leave` ya da `stop` 5 sn |
+| Kod süresi | 100 ms (sunucu çağrısı bekleme süresi geri eklenir); duvar saati 5 sn; loop adımı 1 sn, `leave` ya da `stop` 5 sn. Luau kütüphanesinin kendi uzun döngüleri olan fonksiyonları da saate bakar (`cmake/luau-time.cmake`), JSON'a ya da bir odanın durumuna çevrilen her tablo da |
 | Veritabanı | tek ifade bir çalıştırmada 3 sn, bir adımda 1 sn; başka bir çalıştırmanın tuttuğu satır için 1 sn; `leave` ya da `stop` içinde 4 sn, uzak bir odanın yazmaları için 4,5 sn (`run_limits`, `step_limits`, `write_limits`) |
 | Sunucu API çağrıları | çalıştırma başına 100, loop adımı başına 50 |
 | Loglar | 20 satır, her biri 500 bayt |
@@ -308,14 +308,14 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | Oda gönderimleri | adım başına 1000 mesaj ve 4 MiB |
 | Hook ve job havuzu | 8 thread, kuyruk 8192; bir oyuna 2 thread, 256 bekleyen hook ve 256 bekleyen job |
 | Derlenmiş kod | bütün oyunlar için birlikte 128 MB, en uzun süre kullanılmayan önce gider (`plugins::compiled`) |
-| Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas |
+| Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas; bir adım kodun süresiyle, bir odanınki 200 ms sonra biter (`plugins/physics_step.hpp`); çiftlerini almış bir 2B dünya o adımda daha fazlasını aramaz (`cmake/box2d-pairs.cmake`) |
 | Hatalı job | sıradaki turuna kadar yeniden denenmez (`next_run` önce ilerletilir) |
 
-İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider. Oyuncu id'leri veritabanında kontrol edilir (`player_argument`); kimlik olmayan bir metin kimseyi bulmaz (`db::id`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
+İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider, 2000 baytı. Oyuncu id'leri veritabanında kontrol edilir (`player_argument`); kimlik olmayan bir metin kimseyi bulmaz (`db::id`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
 
 ### Testler
 
-`backend/tests/fuzz/luau_fuzz.cpp` (sandbox üzerinden düşmanca Luau), `backend/tests/fuzz/physics_fuzz.cpp`.
+`backend/tests/fuzz/luau_fuzz.cpp` (sandbox üzerinden düşmanca Luau), `backend/tests/fuzz/physics_fuzz.cpp`, `backend/tests/code_test.cpp` (kütüphane, gövdeler ve adımlar zamanında biter), `backend/tests/crashes_test.cpp`.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -323,7 +323,8 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | T | Kod başka oyunları bozar | çalıştırma başına tek oyun id'si; hatada Transaction geri alır |
 | T | Metatable hileleri, global değişimi | salt okunur API, ham okumalar, sandbox'lı globaller |
 | I | Oyunu dışına okuma | veritabanı erişimi yalnız API üzerinden |
-| D | Sonsuz döngü veya bellek bombası | interrupt kancası ve ayırıcı limiti |
+| D | Sonsuz döngü veya bellek bombası | kütüphanenin fonksiyonlarının içinde de çalışan interrupt kancası ve ayırıcı limiti; dolu bir makine diğerleri gibi kapanır |
+| D | Sunucunun birlikte öldüğü kod | ölüm anında yazılır (`core/crashes.cpp`), bir gün içinde iki kez birlikte öldüğü kod, kod ya da derleme değişene kadar çalışmaz, adminler her ölümü bir kez duyar |
 | D | Tek oyunun kuyruk seli | bir oyunun 256 bekleyen hook'u ve 256 bekleyen job'u, kendi şeritlerinde; dolunca veya kullanım limitini aşınca atılır |
 | D | Birbirini bekleyen çalıştırmalar herkesin thread'lerini tutar | bir satırı bekleme bir saniye sonra biter ve çalıştırmayı geri alır, süresi dolan çalıştırma yeni çağrı başlatmaz, bir oyuna 8 arka plan thread'inin 2'si |
 | D | Tek oyunun adımları loop ya da oda thread'lerini alır | bir oyunun thread'leri bir saniyede tuttuğu zaman sınırlıdır, beklemeler dahil (`core::Allowance`): loop'lar için planının kod süresinin on katı, odalar için `room_budget_ms`; loop'ların 4 thread'inin 2'si, odaların 8 thread'inin 4'ü; bir saniyedir sıra almayan loop ya da oda, oyununun yoğun olanlarının önüne geçer |
@@ -342,7 +343,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 - **Home ve oda sunucusu**: odalar home'dan başka bir üyede çalışabilir. Üyeler yalnız imzalarla birbirine güvenir (bölüm 3). Home, beat sayılarını son beat'ten bu yana geçen süre çarpı bir limitle kısar, geç beat'ler için odanın ömründe bir kez on saniye vardır; loglar en fazla 1000 satır ve 2000 karakter; `home_beat` yalnız açık ve o üyedeki odaları günceller; `home_batch` yalnız oyunun açık odası olan (veya son 10 dakikada kapanmış) üyeleri, `kModules`'taki modülleri, `kReadCalls`'taki okumaları kabul eder. 30 sn beat göndermeyen oda sunucusu kapatılır (`rooms/ARCHITECTURE.md`).
 - **Biletler** tek kullanımlık, 60 sn, bir oyuncu ve oda için bir tane; oyuncunun yeri hello'da yeniden sayılır (`room_full`). **Atılan oyuncu** nesneleriyle birlikte hemen çıkar ve 3 sn sonra yeniden katılabilir (`kKickedFor`), eski soketleri o zamana kadar kapanmıştır.
 - **Şablon kodu** canlıya çıkmadan önce bir `Draft` odada derlenir ve deneme çalıştırılır; Luau plugin sandbox'ında zaman bütçeleriyle çalışır (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen mesaj ve 8 MB, bir oyuncu bundan payını alır (1024 / oyuncular, en az 16), bir adımdan önce bir oyuncudan 512 hareket ve girdi, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer, bir sırada 5.000, bir oyunda 10.000 oyuncu bekler.
+- **Limitler**: odada 1000 oyuncu, sunucuda 10000 uzak oda (home başına 5000), 1024 bekleyen mesaj ve 8 MB, bir oyuncu bundan payını alır (1024 / oyuncular, en az 16), bir adımdan önce bir oyuncudan 512 hareket ve girdi, tick başına 256 olay, adım başına 20 ms olay, üst üste `kMaxStrikes` = 5 çökme odayı bitirir (veritabanını beklemiş bir adım sayılmaz), dünyasının 200 ms'yi aşan 5 adımı da öyle, durum 10.000 anahtar ve 2 MB'tır ve 1 MB silme hatırlanır, bir oyunun odaları bir sunucuda plana göre saniyede 500, 2000 ya da 4000 ms thread zamanını paylaşır (`budget_ms`), durumun anahtarı en çok 200 baytlık UTF-8'dir, eşleşme 2 dakika sonra vazgeçer, bir sırada 5.000, bir oyunda 10.000 oyuncu bekler. Home'undan başka bir sunucudaki oda: oyununun bekleyen yazmaları ve çağrıları orada 32 MB, kopyaları 32 MB, tuttuğu oyuncular 128 MB kaplar; bir çağrı home'u 10 sn bekler ve hiçbir thread onunla beklemez.
 
 ### Sync ve hile koruması (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 
@@ -397,7 +398,7 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 
 ### Depolama (`storage/`, dosyalar Kura'da, satırlar PostgreSQL'de)
 
-- Bir dosya yalnız `storage_files` satırı varsa vardır; satırsız Kura anahtarı çöptür ve sonra süpürülür (`storage_trash`: hiç bitmeyen bir yükleme 3 gün sonra, silinen bir dosya veritabanı yedeği onu hâlâ bulsun diye 2 gün sonra, diskte yer azaldıysa ikisi de daha erken; yaklaşık her 10 dakikada sıkıştırma). Süpürme önce veritabanına sorar ve bir satırın hâlâ adlandırdığı baytları asla almaz. Günde bir kez depo veritabanıyla karşılaştırılır.
+- Bir dosya yalnız `storage_files` satırı varsa vardır; satırsız Kura anahtarı çöptür ve sonra süpürülür (`storage_trash`: hiç bitmeyen bir yükleme 3 gün sonra, silinen bir dosya veritabanı yedeği onu hâlâ bulsun diye 2 gün sonra, diskte yer azaldıysa ikisi de daha erken, önce en büyükler; yaklaşık her 10 dakikada sıkıştırma). Süpürme önce veritabanına sorar ve bir satırın hâlâ adlandırdığı baytları asla almaz. Günde bir kez depo veritabanıyla karşılaştırılır.
 - Kimlik: oyuncular için oyun anahtarı artı token; panel için `auth::request_user` artı `games::find_game`; node main'in biletini kontrol eder; yanlış home 421 verir.
 - Yetkilendirme: başka oyuncunun özel dosyaları yok gibi görünür (`readable`); güncelleme/silme için `not_your_file`; istemciler yalnız kendi dosyalarını değiştirebilir; özel dosyalar sayfalamadan önce SQL'de süzülür, imleçler hiçbir şey sızdırmaz.
 - Girdi: her `::uuid` dönüşümünden önce `is_uuid`; `valid_name`, `clean_folder`, `valid_content_type`; başlık güvenliği (kontrol karakteri veya tırnak yok; tünelde CR ve LF reddedilir).
@@ -408,7 +409,7 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 ### Cache (`cache/`)
 
 - Hibrit cache; anahtarlar `data::valid_key`, değerler `data::storable`, 12 KB değer, TTL en fazla 30 gün, `by` sonlu olmalı. Kimlik oyun anahtarı artı token'dan gelir; paylaşılan (oyun geneli) anahtarları istemciler okuyabilir ama yalnız sunucu kodu yazar (403 `read_only_key`).
-- Anahtar id'leri oyun, oyuncu ve adı sıfır karakteriyle birleştirir; sıfır karakteri bunların içinde bulunamaz. Her anahtarda `kEntryOverhead` 96 bayt vardır, böylece çok küçük anahtarlar hile yapamaz; bellek garantisi bir hesabın, kendi payı içindeki başka hesabı atmasını önler; diskte bulut kayıtları cache'ten önce gelir.
+- Anahtar id'leri oyun, oyuncu ve adı sıfır karakteriyle birleştirir; sıfır karakteri bunların içinde bulunamaz. Her anahtar bellekte gerçekten tuttuğuyla sayılır: adı ve değeri dışında `kEntryOverhead` 440 bayt, diskteki bir anahtar adı dışında `kIndexOverhead` 580 bayt. Bellek garantisi bir hesabın, kendi payı içindeki başka hesabı atmasını önler ve planlar sunucudakinden fazlasını verdiğinde her pay o kadar küçülür; bir oyuncunun 1000 anahtarı olur (`kMaxPlayerKeys`); diskte bulut kayıtları cache'ten önce gelir.
 - Disk katmanı Kura `cache` kovasındadır ve `open` başlangıçta her nesneyi siler.
 
 | STRIDE | Tehdit | Önlem |
@@ -417,9 +418,9 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 | T | Dosya üzerine yazma | `not_your_file`; yalnız kendi dosyasını değiştirme |
 | I | İmleç veya id tahminiyle özel dosya | SQL'de `shared_only`; 403 yerine 404; id'ler UUID |
 | I | İndirmede script | CSP sandbox, nosniff, satır içi tip izin listesi |
-| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, bir yükleme getirdiği baytları sayar, çöp süpürme; bir oyunun silinen dosyalarından en çok 2 GB bekler, diskte yer azaldıysa hiçbiri |
+| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, bir yükleme getirdiği baytları sayar, çöp süpürme; bir oyunun silinen dosyalarından en çok 2 GB ve 10.000 tanesi bekler, diskte yer azaldıysa hiçbiri; reddedilen bir yüklemenin baytları hemen gider |
 | D | Çok sayıda küçük ya da boş dosya ve klasör | oyun başına 10.000 dosya ya da planın her 16 KB'ı için bir, ve 10.000 boş klasör (`storage/storage.cpp`) |
-| D | Cache tahliye saldırısı | hesap başına bellek garantisi; ödünç kuralları; kayıt ek yükü |
+| D | Cache tahliye saldırısı | hesap başına, planların verdiğinden azı varsa orantılı paylaşılan bellek garantisi; ödünç kuralları; anahtarlar tuttuklarının tamamıyla sayılır; bir oyuncunun 1000 anahtarı |
 | D | Kura kilit çekişmesi | Kura çalışırken kilit tutulmaz |
 | E | Kura anahtar alanından kaçış | anahtarlar `<gameId>/<fileId>/<random>`; adlar istemciden gelmez |
 

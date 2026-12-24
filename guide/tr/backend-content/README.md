@@ -49,7 +49,7 @@ MCP araçları (read_content, save_content, ...) --> aynı panel rotaları (bkz.
 
 [Bölüm 1](part-1.md) içindeki diğer başlıklar: [nasıl çalışır](part-1.md#baştan-sona-nasıl-çalışır), [ayarlar ve sınırlar](part-1.md#ayarlar-sabitler-ve-sınırlar), [dikkat edilmesi gerekenler](part-1.md#dikkat-edilmesi-gerekenler), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir).
 
-Tabloları oluşturan migration'lar: `backend/migrations/128_content.sql` (tablolar), `129_content_docs.sql` (Content belge sayfası) ve `143_content_storage.sql` (depolama sayan tetikleyiciler). Modülün mimarisi [ARCHITECTURE.tr.md](../../../backend/src/content/ARCHITECTURE.tr.md) dosyasındadır. e2e testi `backend/tests/e2e/content.py` dosyasıdır.
+Tabloları oluşturan migration'lar: `backend/migrations/128_content.sql` (tablolar), `129_content_docs.sql` (Content belge sayfası), `143_content_storage.sql` (depolama sayımı) ve `177_count_by_statement.sql` (bugünkü tetikleyicileri). Modülün mimarisi [ARCHITECTURE.tr.md](../../../backend/src/content/ARCHITECTURE.tr.md) dosyasındadır. e2e testi `backend/tests/e2e/content.py` dosyasıdır.
 
 ## Ana kavramlar
 
@@ -58,7 +58,7 @@ Tabloları oluşturan migration'lar: `backend/migrations/128_content.sql` (tablo
 - **Oyun başına bir kilit.** Her yazıcı önce oyunun `content_settings` satırını kilitler; böylece aynı oyunda iki panel işlemi birlikte çalışmaz.
 - **Dil geri dönüşü.** Aynı dil, sonra tabanı (`tr-TR` için `tr`), sonra aynı tabanın herhangi bir dili, sonra varsayılan dil. Bir dilde eksik metin, yayın sırasında varsayılan dilin metniyle doldurulur.
 - **Etag ve 304.** İstemci gövdeyi ve etag'i saklar. Aynı etag demek `304`, gövde yok, okuma sayılmaz demektir.
-- **Depolamayı veritabanı sayar.** Tetikleyiciler (migration 143) `game_storage.content_bytes` değerini tutar; kod yalnızca `usage::fits_plan` ile önce ve sonrayı karşılaştırır.
+- **Depolamayı veritabanı sayar.** İfade başına çalışan tetikleyiciler (migration 143 ve 177) `game_storage.content_bytes` değerini tutar; kod yalnızca `usage::fits_plan` ile önce ve sonrayı karşılaştırır.
 
 ## Yeni başlayan için okuma sırası
 

@@ -10,13 +10,14 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-12 birim programı          e2e çalıştırıcı <----------+
+14 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
  shares_test, cache_test,    |
- members_test,               |
+ members_test, code_test,    |
+ crashes_test,               |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -142,7 +143,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
@@ -255,6 +256,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/faults.py`
 
 - `test_database_outage`: PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503 `database_unavailable` alır; `/api/health`, `failing` içinde `database` listeleyerek 503 verir; adminler Discord'da "Problem: PostgreSQL doesn't answer" mesajını duyar; sunucu yaşar.
+- `test_slow_statement`: Bir tabloyu çok uzun bekleyen bir ifade 503 `database_unavailable` ile biter, bu sırada diğer herkes devam eder.
+- `test_refused_upload`: Veritabanı bir yüklemenin sonunda gider: dosya yoktur ve baytları sonraki süpürmelerle gider.
 - `test_scylla_outage`: ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
 - `test_main_crash`: Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla ...
 - `test_silent_player`: `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Diğer oyuncu oynamaya devam eder (5 sn içinde 20 tick daha).
@@ -300,6 +303,10 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_home_away`: Neyi kanıtlar: bir oyunun home'u ölür ve bir lease'in ömründen uzun süre uzak kalır; node'daki odası oynamaya devam eder, açık kalır ve home dönünce saydığı her şey ulaşır.
 - `test_node_comes_back`: Neyi kanıtlar: ölüp hemen geri gelen bir node aynı lease'i tutar ve ilk değişiklikleri diğerleri gibi sayılır; kod id'sini hangi harflerle yazarsa yazsın bir oyuncu tek oyuncudur.
 - `test_remote_gift`: Neyi kanıtlar: önce bir oyuncuyu, sonra bir node'da oynayan başka birini yazan home kodu her seferinde geçer ve ne hediye ne de odanın bir adımı kaybolur.
+- `test_remote_open`: Neyi kanıtlar: kodun kendi transaction'ı içinde, burada ya da bir node'da açtığı bir oda o kaydedilince başlar, kodun önceden yazdıklarını bulur, kodun eklediği oyuncuları alır ve açık kalır; kod hata verirse ya da odayı yeniden kapatırsa oda yoktur; hemen biten ya da başlayamayan odanın kaydı kapalıdır ve loglarda bir satırı vardır.
+- `test_remote_flood`: Neyi kanıtlar: bir oda cache'e olabildiğince hızlı yazarken, aynı node'daki başka bir oyunun odası da aynı oyunun başka bir odası da home'un cevaplarını alır; home sessizken node'un belleği 150 MB'tan az büyür ve sonra odalar devam eder.
+- `test_blocked_call`: Neyi kanıtlar: arka planda bekleyemeyen bir çağrı, home sessizken on saniye sonra biter.
+- `test_older_node`: `E2E_OLDER_NODE` ile, eski bir sürümün gerçek bir sunucusuyla çalışır. Neyi kanıtlar: odalarının hiçbir yazması şimdiki main'in yanında TCP, QUIC ve HTTP üzerinden kaybolmaz.
 
 [part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları)
 
@@ -339,6 +346,12 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/members.py`
 
 - `test_broken_member`: Test bir üyeyi kendisi oynar (`Member`): bir kodla katılmıştır, kendi anahtarı vardır, HTTP üzerinden cevap verir, gossip konuşur ve bağlantı alır. Main'in ondan ne çıkardığını kanıtlar: bir node'un sayfaları, betikleri ve yönlendirmeleri tarayıcıya hiç ulaşmaz, bitmeyen bir cevap kesilir, okumayı bırakan bir üyeye giden çağrılar zamanında biter ve iki kez gönderilmez, gossip'te başka türde alanlar hiçbir şeyi bitirmez, haberler sertifikayla gelir ve bilinmeyen adlar sorulur, main kendisi hakkındaki daha yüksek bir sayının üstünden devam eder, bir üyenin 16 bağlantısı olur ve çıkarılan bir üye ne çağrı, ne ticket, ne oyuncu, ne de bağlantı alır.
+- `test_member_trips`: Test bir odanın sunucusunu oynar ve yolculuklarını gönderir. Neyi kanıtlar: bir çağrıyı alıp giden bir sunucuya çağrı yeniden gönderilmez, bir yazma kaç kez gelirse gelsin bir kez sayılır, geç gelen ya da bir başlangıçtan öncesine ait bir yolculuk bir şey yapmaz, aynı anda gelen iki yolculuk sırayla çalışır, 15.000 kez yazılmış bir lease bir kez yenilenir ve iyi bir anahtarı ya da değeri olmayan bir değişiklik hiçbir şeyi durdurmaz.
+- `test_older_member`: Test 1.18'deki bir sunucuyu oynar. Neyi kanıtlar: home ona meşgul olduğunu hiç söylemez, yazmaları bir beklemeden ve veritabanının yokluğundan sonra ulaşır.
+- `test_silent_region`: Kod, sunucusu hiç cevap vermeyen bir bölgede odalar açar. Neyi kanıtlar: kod hepsini birlikte kısa bir süre bekler, sunucuya her biri için sorulmaz, hiçbir kayıt açık kalmaz.
+- `test_member_quic`: Neyi kanıtlar: bir üye QUIC üzerinden cevabını alır ve bağlantısını korur, admin onu çıkarınca saniyeler içinde kaybeder. `aioquic` yoksa atlanır.
+- `test_far_clock`: Neyi kanıtlar: saati bir zamanlar bir ay ileri olan bir main, hatırladığı numarayla da yalnızca imzaladığı bir numarayla da kendisi için cevap verir, birinin uydurduğu numarayla vermez.
+- `test_forgotten_member`: Neyi kanıtlar: main'in sustuğunu yazdığı anda admin'in unuttuğu bir üye unutulmuş kalır ve temiz bir sunucu onun adıyla katılır.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--bozuk-ya-da-yanlış-ellerdeki-bir-üye)
 
@@ -384,6 +397,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_player_list`: `GET /api/game/players` yolunu kanıtlar. Oturum gerektirir (401), yalnızca kendi oyunu (404), kötü id 404, `page=0` ve `page=abc` 400 verir, 254 karakterden uzun arama 400 verir.
 - `test_player_actions`: `/api/game/player/` altındaki `delete`, `reset-sessions`, `reset-password` panel eylemlerini kanıtlar.
 - `test_player_data`: Player Data'yı (`/api/data/get|set|increment|list|delete`), oyuncu başına anahtar-değer kayıtlarını kanıtlar.
+- `test_player_goes_while_it_writes`: Yazarken silinen oyuncular: her cevap düz bir cevaptır ve oyunun baytları sıfıra döner.
 
 [part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2eplayerspy--tokenlar-misafirler-google-misafir-temizliği-oyuncu-listesi-ve-eylemleri-player-data)
 
@@ -560,8 +574,33 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `shrinks_one_game`: Küçülen bir limitin o oyunun en uzun süredir kullanılmayan key'lerini aldığını, başka bir oyundan hiçbirini almadığını ve `make_room`'un hesabın en eski key'lerini boşalttığını kanıtlar.
 - `drops_games_and_players`: `drop_player`'ın bir oyuncunun, `drop_game`'in bir oyunun key'lerini bellekte ve diskte aldığını, başka hiçbir şeye dokunmadığını kanıtlar.
 - `keeps_the_part_of_an_account`: Bellek doluyken bir hesabın planının payını koruduğunu ve diğerlerinin en eski key'lerinin gittiğini kanıtlar.
+- `keys_on_disk_take_memory`: Diskteki bir key, değeri dışındaki her şeyle bellekte sayılır.
+- `a_player_has_its_own_limit`: Bir oyuncunun 1000 key'i olur, yenisi kendi en eskisinin yerini alır, başkasınınkinin değil.
+- `shrinks_an_account`: Küçülen bir disk en yeni key'leri bırakır, 0 ile `shrink_account` hiçbirini.
+- `shares_what_there_is`: Planlar var olandan fazla bellek verdiğinde her pay, kim önce gelirse gelsin, o kadar küçülür.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscache_testcpp--önbellek-küçülünce-ne-gider)
+
+### `code_test.cpp`
+
+- `the_library_keeps_the_time`: Luau kütüphanesinin fonksiyonları kodun süresiyle biter.
+- `the_library_finds_the_same`: Yine aynısını bulur, böler ve sıralarlar.
+- `bodies_come_and_go`: On binlerce gövde bir dünyaya adım olmadan katılır ve ayrılır, sınırı `maxBodies`'tir ve bir arama her gövdeyi bulur.
+- `a_step_ends_in_time`: Kodun bir dünyasının adımı kodun süresiyle, bir odanınki `kMaxStepTime` sonra biter ve `late()` bunu söyler. Çiftlerini almış bir 2B dünya daha fazlasını aramaz.
+- `a_full_machine_goes_too`: Belleğini dolduran kod hatasını söyler ve geride hiçbir şey bırakmaz. Bir hata asla boş değildir ve her zaman UTF-8'dir.
+- `a_value_keeps_the_time`: Kodun bir değerini JSON'a çevirmek kodun süresiyle biter.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscode_testcpp--zamanında-biten-kod-gövdeler-ve-adımlar)
+
+### `crashes_test.cpp`
+
+- `code_it_died_with_twice_stays_out`: Kod bir gün içindeki iki ölümden sonra, başka bir derlemeye kadar `blamed` olur. Bir ölüm bir kez söylenir.
+- `a_signal_from_outside_ends_it_too`: Birinin gönderdiği bir sinyal sunucuyu bitirir ve kimseye yazılmaz.
+- `a_death_without_code_blames_nobody`: Kod çalışmıyorken gelen bir ölüm kimseyi suçlamaz.
+- `a_full_stack_is_written_too`: Yığın doluyken de kod yazılır.
+- `blamed_code_says_why_it_does_not_run`: `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod)
 
 ### `http_test.cpp`
 
@@ -617,6 +656,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `values_round_trip`: İkili biçimi kanıtlar: Metin (`Ömer`), tamsayılar, bir ondalık sayı, negatif ve büyük sayı içeren bir dizi, bir bool ve null içeren bir JSON nesnesi `Writer` ve `to_json` üzerinden birebir gidip gelir ve baytlar `value.dump()` çıktısından kısadır.
 - `reliable_players_get_only_changes`: Güvenilir bir izleyicisi (TCP benzeri) olan oda. `replica.set(key, bytes)` değişiklikleri hazırlar (stage); `flush()` onları işler (commit); `delta(viewer, time, binary)` o izleyici için paketi yapar.
 - `unreliable_players_resend_until_acked`: `reliable = false` olan izleyici (UDP benzeri, paketler kaybolabilir). İlk paket "kaybolur".
+- `removals_have_a_size`: Silinen anahtarlardan hatırlananlar küçük kalır, çok şey kaçıran bir oyuncu durumun tamamını alır.
+- `a_removal_reaches_a_player_before_its_ack`: Bir silme, oyuncunun henüz ack'lemediği bir anahtar için de söylenir.
 - `history_looks_back`: `History(4)` 4 kare tutar (argüman kare sayısıdır; test, 0.25 sn aralıkla 0 ile 2.25 arasındaki karelerden sonra tutulan en eskinin 1.25 olduğunu gösterir).
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi)

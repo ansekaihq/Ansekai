@@ -88,7 +88,8 @@ Vectors are the same vectors of Luau with z left out, or tables with `x` and `y`
 - A machine has 4 worlds at most, 2D and 3D together. A world has room for 4096 bodies at most.
 - Box2D keeps the 2D worlds of the whole server in one table of 1024, a server that is full says `this server has no room for another 2D world now`.
 - The memory of Jolt counts against the memory of the loop (16 MB) or the plugin (8 MB), together with the memory of Luau. A world that would pass it stops with `physics ran out of memory`. The usage page shows it as the memory of loops, it is billed like the rest of it.
-- The time of a step counts as code time, against the tick budget and the loop budget of the plan, like any other code.
+- The time of a step counts as code time, against the tick budget and the loop budget of the plan, like any other code. A step ends with that time too: thousands of bodies in one place that all touch each other stop the code with its time and nothing else.
+- Bodies can come and go as often as the code likes, with or without a step in between.
 - Sizes and places are between -10000 and 10000 meters.
 - Mistakes are errors the code can catch with `pcall`: an unknown motion, a size of zero, a full world, a removed body.
 

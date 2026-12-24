@@ -72,7 +72,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, `enforce_game_limit`, 
 - Remote home does not answer on create: game stays `pending`; main retries for a while and drops it if the home never comes.
 - Two requests for the last place: the second waits on the lock, then gets `LimitReached`.
 - Same name twice: unique violation becomes `NameTaken` (409).
-- A purge is one transaction: all or nothing.
+- A purge goes in steps of 1000 rows, each a transaction of its own. One that stops half way goes on from there with the next round, `purged_at` is set once nothing is left.
 - Bad stored JSON in a module: `module_json` uses a throwing parse (unclear: caught by the router or not).
 
 ## 6. Security boundaries
@@ -90,7 +90,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, `enforce_game_limit`, 
 - `find_game` runs about 9 queries; avoid it in hot paths.
 - Page size 25, page at most 1,000,000, search at most 254 chars.
 - Name at most 60, token days at most 3650, Google clients at most 10.
-- `purge_game` does 26 deletes in one transaction; a huge game may hold it long.
+- `purge_game` works on 26 tables in steps, ten seconds in one round; a huge game goes over many rounds and holds up nobody meanwhile.
 - `account_totals` in `change_plan` runs under the row lock.
 
 ## 8. Tests

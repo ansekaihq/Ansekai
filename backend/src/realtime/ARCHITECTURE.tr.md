@@ -123,7 +123,7 @@ Kanal başına 32 abone yol; oyun başına 10000 düğüm; değer başına 4096 
 1. Yeni erişim seviyesi: `realtime.hpp` içinde `Access`; `realtime.cpp` içinde `access_from`, `known_access`, `reader_of`; `routes.cpp` içinde `access_name`, `can_read` ve `open_call` içindeki Shared kontrolü; panel arayüzü.
 2. Yeni istemci metodu (örneğin `realtime.count`): `open_call` içine dal (kanal gerekiyorsa `live_call` ve adını `client_call` içindeki `live` testine ekle), `add_routes` içine rota satırı, `realtime.hpp` içinde bildirilen bir store fonksiyonu; `client_call` içinde ölçülüp ölçülmeyeceğine karar ver.
 3. Limit değiştirme: sabitleri düzenle (`kMaxValueSize`, `kMaxPaths`, ...). Plan sayacını ve SDK dokümanlarını kontrol et. Eski migration'ı asla düzenleme; tablo değişikliği için yeni numaralı migration ekle.
-4. Yeni transaction'lı koddan bildirim: yazmalardan önce `realtime::HeldChanges changes;`, sonra `transaction.commit()`, sonra `changes.release()`. Kendi yan etkilerin için `after_commit` kullan.
+4. Yeni transaction'lı koddan bildirim: yazmalardan önce `realtime::HeldChanges changes;`, sonra `transaction.commit()`, sonra `changes.release()`. Kendi yan etkilerin için `after_commit`, thread'in beklemesi gereken şeyler için `after_told` kullan.
 5. Canlı bağlantılı yeni taşıyıcı: `hub().channel(game_id, push)`, `shared_ptr`'i bağlantı ömrü boyunca tut, `client_call`'a ver.
 6. Dokunulan her repoda Unreleased altına bir CHANGELOG satırı ekle.
 

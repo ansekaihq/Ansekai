@@ -10,13 +10,16 @@ namespace ansekai::cache
 {
     inline constexpr std::size_t kMaxValueSize = 12 * 1024; // A request has 16 KB, like Player Data
     inline constexpr int64_t kMaxTtlSeconds = 30 * 24 * 60 * 60;
-    inline constexpr int64_t kEntryOverhead = 96; // What the bookkeeping of one key costs, it counts too
+    inline constexpr int64_t kEntryOverhead = 440; // What the bookkeeping of one key costs in memory, it counts too
+    inline constexpr int64_t kIndexOverhead = 580; // The same of a key on disk, the store remembers where it is
+    inline constexpr int64_t kDiskOverhead = 96;   // What a key on disk takes there besides its name and its value
+    inline constexpr std::size_t kMaxPlayerKeys = 1000; // Of one player in one game, a new key above it takes the place of its oldest one
 
     // Where a value lives, the game picks it for every key
     enum class Tier
     {
         Memory, // Fast and small, the plan keeps a part of the memory of the server for the account
-        Disk    // Larger and a little slower, it counts against the cloud saves
+        Disk    // Larger and a little slower, it counts against the cloud saves. Its name and its bookkeeping stay in memory and count there
     };
 
     // A key belongs to one player, or to the whole game when the player is empty
@@ -39,7 +42,7 @@ namespace ansekai::cache
     struct Owner
     {
         std::string account;
-        int64_t memory = 0;     // The part of memory that is always there
+        int64_t memory = 0;     // The part of memory that is always there, less when this server promised more than it has
         int64_t disk = 0;       // The cloud saves that the cache may take
         int64_t disk_room = 0;  // What the cloud saves of the account have free now, its cache on disk not counted
         int64_t game_disk = -1; // What the game allows itself on disk inside the plan, -1 is all of the plan
@@ -99,6 +102,9 @@ namespace ansekai::cache
     // What a game keeps in the cache
     Usage game_usage(const std::string &game);
 
+    // Drop the oldest keys of an account on disk until it keeps at most these bytes there, for a smaller plan
+    void shrink_account(const std::string &account, int64_t disk_bytes);
+
     // Drop the oldest keys of a game on disk until it keeps at most these bytes there, for a smaller limit of its own
     void shrink_game(const std::string &game, int64_t disk_bytes);
 
@@ -112,6 +118,9 @@ namespace ansekai::cache
     // The memory of this server that every cache shares, and what is used of it
     Usage node_usage();
     int64_t memory_budget();
+
+    // Did every account have the part of its plan lately, false when the plans together give more memory than there is and it ran out
+    bool keeps_promises();
 
     // Forget keys that ran out, delete what was thrown away and shrink the disk store now and then, on the current thread until the stop
     void run(std::stop_token stop);

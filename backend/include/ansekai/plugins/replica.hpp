@@ -3,11 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 struct lua_State;
@@ -25,7 +23,9 @@ namespace ansekai::plugins::replica
     inline constexpr std::size_t kMaxValueSize = 16 * 1024;
     inline constexpr std::size_t kMaxKeys = 10000;
     inline constexpr std::size_t kMaxBytes = 2 * 1024 * 1024;
-    inline constexpr std::size_t kKeptRemovals = 512; // Changes a removal is remembered for, a player further behind gets the whole state
+    inline constexpr std::size_t kKeptRemovals = 512; // Changes a removal is remembered for, a player that missed one after that gets the whole state
+    inline constexpr std::size_t kMaxRemovals = 10000; // Remembered at once, the oldest goes first
+    inline constexpr std::size_t kMaxRemovedBytes = 1024 * 1024;
 
     // Packets of rooms in the binary format, a packet of a player starts with one of these, JSON starts with a brace
     inline constexpr uint8_t kCall = 0x81;  // Client: id, type and data, a reply comes
@@ -42,10 +42,8 @@ namespace ansekai::plugins::replica
     // What one player has of the state
     struct Viewer
     {
-        uint32_t base = 0;                                   // The change it has, 0 is nothing
-        bool reliable = true;                                // Every packet arrives, so what is sent counts as had
-        std::unordered_set<uint32_t> known;                  // Keys whose number it knows
-        std::map<uint32_t, std::vector<uint32_t>> defined;   // Unreliable: keys a change told about, they are known when it is acked
+        uint32_t base = 0;    // The change it has, 0 is nothing. It knows the number of every key that was there then
+        bool reliable = true; // Every packet arrives, so what is sent counts as had, otherwise it has a change when it acks it
     };
 
     class Replica
@@ -76,13 +74,16 @@ namespace ansekai::plugins::replica
 
         std::size_t memory() const
         {
-            return bytes_ + entries_.size() * 64;
+            return bytes_ + entries_.size() * (sizeof(Entry) + kNode) + removed_bytes_;
         }
 
     private:
+        static constexpr std::size_t kNode = 96; // What a key takes besides its text and its value
+
         struct Entry
         {
             uint32_t id = 0;
+            uint32_t born = 0; // The change that made the key
             uint32_t seq = 0; // The change that wrote it last
             std::string value;
         };
@@ -91,11 +92,22 @@ namespace ansekai::plugins::replica
         {
             uint32_t seq = 0;
             uint32_t id = 0;
+            uint32_t born = 0;
             std::string key;
+
+            std::size_t size() const
+            {
+                return key.size() + kNode;
+            }
         };
+
+        // The oldest removal goes, a player that hasn't heard of it gets the whole state
+        void forget_removal();
 
         std::unordered_map<std::string, Entry> entries_;
         std::deque<Removal> removed_;
+        std::size_t removed_bytes_ = 0;
+        uint32_t forgotten_ = 0; // The newest change with a removal that is not in the list anymore
         std::size_t bytes_ = 0;
         uint32_t seq_ = 0;
         uint32_t next_id_ = 1;

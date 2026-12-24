@@ -29,7 +29,7 @@ It calls only two things: `ansekai::scylla` (optional replicated database, table
 | File | What it holds | Where to read |
 |---|---|---|
 | `backend/include/ansekai/logs/logs.hpp` | `Line`, `write`, `recent`, `sweep` | [part-1](part-1.md#backendincludeansekailogslogshpp--the-public-interface) |
-| `backend/src/logs/logs.cpp` | constants, UTF-8 cleaning, both storage paths | [part-1](part-1.md#backendsrclogslogscpp--the-implementation) |
+| `backend/src/logs/logs.cpp` | constants, both storage paths | [part-1](part-1.md#backendsrclogslogscpp--the-implementation) |
 | constants and limits | `kKeptLines` 500, `kShownLines` 100, `kDaysBack` 30 | [part-1](part-1.md#settings-constants-and-limits) |
 | pitfalls | non-atomic trim, ScyllaDB gaps | [part-1](part-1.md#things-that-bite) |
 | recipes | add a source, change retention | [part-1](part-1.md#how-to-change-it) |
@@ -40,7 +40,7 @@ Architecture of the module: [ARCHITECTURE.md](../../../backend/src/logs/ARCHITEC
 
 - **Source**: `plugin`, `loop`, `room` or `cheat`. Picks the PostgreSQL table and is a column in ScyllaDB.
 - **Two storage back ends**: ScyllaDB (30 day TTL) or PostgreSQL (newest 500 per game per source, plus a 30 day sweep).
-- **`readable`**: replaces invalid UTF-8 bytes and zero bytes with the replacement sign so no line is ever refused by the database.
+- **`readable`** (in `core/text.cpp`): replaces invalid UTF-8 bytes and zero bytes with the replacement sign so no line is ever refused by the database.
 - **Newest first, at most 100 lines** in `recent`.
 - Logs are "a help, not data": on ScyllaDB failure lines are dropped and `write` returns false.
 

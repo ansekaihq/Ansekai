@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <format>
 
 /**
@@ -25,6 +26,8 @@ using ansekai::games::Game;
  * Constants
  */
 #define ANSEKAI_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state, locked_at IS NOT NULL"
+
+constexpr int kPurgeStep = 1000; // Rows a statement deletes, a second of work at most
 
 namespace
 {
@@ -173,7 +176,7 @@ bool ansekai::games::apply_game_limit(Database &database, const std::string &own
 /**
  * Delete what a game kept
  */
-void ansekai::games::purge_game(Database &database, const std::string &game_id)
+bool ansekai::games::purge_game(Database &database, const std::string &game_id, std::chrono::steady_clock::time_point until)
 {
     // Children first, the usage of every month and the counters of the game stay. The versions of a world go with it, the last one of a file sends it
     // to the trash of the files and the sweep removes it from Kura
@@ -182,15 +185,27 @@ void ansekai::games::purge_game(Database &database, const std::string &game_id)
                                                                 "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
                                                                 "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens",
                                                                 "content_versions", "content_texts", "content_config", "content_settings", "deploy_keys", "data_leases"};
-    Transaction transaction(database);
 
+    // A few rows at a time, each step on its own: a big game in one statement would hold the row of its account and a place in the database for minutes,
+    // and one that didn't end in time would start over forever. What is gone stays gone, the next call goes on after it
     for (std::string_view table : kTables)
     {
-        database.query(std::format("DELETE FROM {} WHERE game_id = $1", table), {game_id});
+        std::string step = std::format("WITH gone AS (DELETE FROM {0} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {0} WHERE game_id = $1 LIMIT {1})) RETURNING 1) "
+                                       "SELECT count(*) FROM gone",
+                                       table, kPurgeStep);
+
+        while (*ansekai::db::again_on_deadlock([&] { return database.query(step, {game_id}); }).front()[0] != "0")
+        {
+            if (std::chrono::steady_clock::now() >= until)
+            {
+                return false;
+            }
+        }
     }
 
     database.query("UPDATE games SET purged_at = now() WHERE id = $1", {game_id});
-    transaction.commit();
+
+    return true;
 }
 
 /**

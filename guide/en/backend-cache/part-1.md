@@ -66,8 +66,11 @@ This header declares the limits, the data types and the functions. It includes o
 #### `kMaxTtlSeconds`
 30 days in seconds. The biggest TTL a client may ask for. Checked in `read_write` (routes.cpp).
 
-#### `kEntryOverhead`
-96 bytes. The guess of what the bookkeeping of one key costs. It is added to every key's size in `store_value`, so many tiny keys cannot cheat the limits.
+#### `kEntryOverhead`, `kIndexOverhead` and `kDiskOverhead`
+What the bookkeeping of one key costs, measured. `kEntryOverhead` (440 bytes) is for a key in memory. `kIndexOverhead` (580 bytes) is what a key on disk still takes in memory, with the place the store remembers for it. `kDiskOverhead` (96 bytes) is what a key on disk takes there besides its name and its value. They are added in `store_value` and `memory_of`, so the limits count what a key really takes.
+
+#### `kMaxPlayerKeys`
+1000. The keys of one player in one game. A new key above it takes the place of the one the player made first.
 
 #### `enum class Tier`
 `Memory` or `Disk`. See above. The game picks it for every key.
@@ -88,10 +91,10 @@ What a write asks for: `value` (JSON text), `tier`, `ttl_seconds` (0 = never exp
 `Done`, `Exists` (only_new but key was there), `NotANumber` (increment on a non-number), `Full` (no room even after dropping old keys), `Failed` (disk write failed).
 
 #### `struct Usage`
-`memory`, `disk`, `keys`: counters (bytes, bytes, count).
+`memory`, `disk`, `keys`: counters (bytes, bytes, count). `memory` holds the keys in memory and what the keys on disk take there.
 
 #### Function declarations
-`open`, `tier_named`, `tier_name`, `get`, `set`, `increment`, `remove`, `drop_game`, `drop_player`, `game_usage`, `shrink_game`, `disk_bytes`, `make_room`, `node_usage`, `memory_budget`, `run`. Each is explained at its definition in `cache.cpp` below.
+`open`, `tier_named`, `tier_name`, `get`, `set`, `increment`, `remove`, `drop_game`, `drop_player`, `game_usage`, `shrink_account`, `shrink_game`, `disk_bytes`, `make_room`, `node_usage`, `memory_budget`, `keeps_promises`, `run`. Each is explained at its definition in `cache.cpp` below.
 
 ### `backend/include/ansekai/cache/routes.hpp` — public API of the routes
 
@@ -104,27 +107,31 @@ Holds all state in file-local globals inside an anonymous namespace, plus the pu
 File-level constants (outside the namespace):
 - `kBucket` = `"cache"`: the Kura bucket name for cache objects.
 - `kStripes` = 64: number of key mutexes.
-- `kSweepBatch` = 10000: the most expired keys one `sweep` removes.
 - `kInline` = 8: objects a call deletes itself, more go to the thread of `run`.
 - `kAtOnce` = 500: keys that go while the lock is held, then everyone else has a turn.
 - `kSweepPeriod` = 5 seconds: the time between two sweeps.
-- `kCompactEvery` = 120: every 120th sweep also compacts the disk store (same idea as the file store).
-- `kCompactBelow` = 0.5: the compact threshold passed to Kura `compact` (unclear: exact meaning is defined in Kura, it looks like a live-data ratio).
+- `kCompactPeriod` = 10 minutes: the disk store is compacted this often (same idea as the file store).
+- `kCompactPause` = 30 seconds: the shortest time between two compactions when there is a reason for one, see `run`.
+- `kCompactBelow` = 0.5: the compact threshold passed to Kura `compact`, a segment with a smaller part of live bytes is rewritten.
+- `kSegmentSize` = 64 MB: the segments of this store. Kura never compacts the segment it writes now, so it is small here.
+- `kDeadBytes` = 256 MB: when the disk holds more than twice the values and this on top, that is a reason to compact.
+- `kBrokenFor` = 10 minutes: how long `keeps_promises` remembers that a part had to be smaller.
+- `kNoObject`: the number of an item that has no object on the disk.
 
 #### `Order` and `Expiries` (private aliases)
 `Order` is `std::list<Item *>`, a recency list. `Expiries` is `std::multimap<int64_t, Item *>`, end time to item (many keys may end at the same millisecond). The top of the file also has `using` lines that bring `Entry`, `Key`, `Owner`, `Result`, `Tier`, `Usage`, `Write`, `thread_loop`, `wait_for` and `json` into scope. `routes.cpp` has the same kind of `using` block (`error_response`, `Request`, `Response`, `RouteMode`, `Router`, `GameAccess`, `Player`, `SessionState`, `json`).
 
 #### `struct Item` (private)
-One stored key. Fields: `id`, `game`, `account`, `name`, `tier`, `value` (only for memory), `object` (only for disk; every write gets a new object name so a late delete can never hit a newer value), `size`, `expires_at`, `used` (a number that grows with every use, it says which of two keys was used last), `in_account`, `in_game` and `in_player` (its places in the three orders, the last only for a key of a player), `expiry` (iterator into `expiries`, or `end()` when it never expires).
+One stored key. There can be millions, so it names nothing twice: `account` and `game` point to the entries of the maps below, and the name of the key is the end of `id`, after `player_size` bytes. Fields: `id`, `value` (only for memory), `account`, `game`, `object` (a number, only for disk; every write gets a new one so a late delete can never hit a newer value), `size` (on its tier), `expires_at`, `player_size`, `tier`, `used` (a number that grows with every use, it says which of two keys was used last), `in_account`, `in_game` and `in_player` (its places in the three orders, the last only for a key of a player), `expiry` (iterator into `expiries`, or `end()` when it never expires).
 
 #### `struct Orders` (private)
 The keys of one tier from the one used last, one list for memory and one for disk; `of(tier)` gives the right one. An account and a game each have their own, so whoever needs the oldest key of one of them takes it from the end and never looks through the keys of others.
 
 #### `struct Account` and `struct Game` (private)
-Per account: `memory` and `disk` bytes used, `guarantee` (the plan's memory part, refreshed by the last write) and its `orders`. Per game: its `usage` and its `orders`.
+Per account: its `id`, `memory` (with what its keys on disk take there) and `disk` bytes used, `guarantee` (the plan's memory part, refreshed by the last write) and its `orders`. Per game: its `id`, its `usage` and its `orders`.
 
 #### Globals (private)
-`mutex` (never held while the disk works, and only for `kAtOnce` keys when many go), `items`, `expiries`, `accounts`, `games`, `players` (by the start of the id), `node`, `uses` (the counter behind `Item::used`), `budget` (memory limit of this server), `store` (Kura store), `next_object` (counter for object names like `o17`), `stripes`. Under `garbage_mutex`: `garbage` and `garbage_there`, which wakes `run`.
+`mutex` (never held while the disk works, and only for `kAtOnce` keys when many go), `items` (by the `id` inside each item), `expiries`, `accounts` (one without keys goes with the next sweep), `games`, `players` (by the start of the id), `node`, `uses` (the counter behind `Item::used`), `budget` (memory limit of this server), `promised` (the guarantees of the accounts together), `broke_promise_at` (when a part was smaller than its plan says), `store` (Kura store), `next_object` (counter for object names like `o17`), `short_of_room` (the disk didn't take a value), `stripes`. Under `garbage_mutex`: `garbage` and `garbage_there`, which wakes `run`.
 
 #### `now_ms()`
 Current time in milliseconds since 1970.
@@ -135,6 +142,9 @@ Joins game, player and name with a zero character. A zero char cannot be part of
 #### `player_of(item)`
 The part of an id that names the game and the player, empty for a key of the whole game. It is the key of the `players` table.
 
+#### `memory_of(item)` and `object_name(object)`
+What an item takes in memory: its size when it lives there, its name and `kIndexOverhead` when it is on disk. `object_name` makes the name of an object from its number.
+
 #### `stripe_of(id)`
 Hash of the id modulo 64 gives the mutex. Two keys may share a stripe by chance; that only makes them wait, it is harmless.
 
@@ -142,13 +152,13 @@ Hash of the id modulo 64 gives the mutex. Two keys may share a stripe by chance;
 True when `expires_at` is set and not in the future.
 
 #### `count(item, sign)`
-Adds (`+1`) or subtracts (`-1`) the item's size and key count to the account, game and node totals, on the right tier. Note `accounts[...]` and `games[...]` create entries if missing.
+Adds (`+1`) or subtracts (`-1`) the item to the account, game and node totals: `memory_of` for both tiers, its size on the disk only for a key there, and one key.
 
 #### `throw_away(objects)`
 Hands names of objects to the thread of `run`, nobody waits for the disk.
 
 #### `unlink(item, objects)`
-Removes an item from everything: counters, the orders of its account, game and player, expiry map, the `items` table. Disk object names go into `objects` for the caller to delete after unlocking. Erases the game entry when its key count reaches zero. Copies the id first because erasing frees the item. Caller must hold `mutex`.
+Removes an item from everything: counters, the orders of its account, game and player, expiry map, the `items` table. Disk object names go into `objects` for the caller to delete after unlocking. Erases the game entry when its key count reaches zero. The id is the key of the `items` table, so the item outlives its place there. Caller must hold `mutex`.
 
 #### `delete_objects(objects)`
 Deletes disk objects from Kura one by one, waiting for each. Failures are only logged (garbage stays until the next start; the key is already gone from the table). Does nothing when `store` is not open. Must be called **without** `mutex`.
@@ -168,14 +178,20 @@ Moves the item to the front of the orders of its account and its game and gives 
 #### `oldest(order, keep)`
 The key of an order that was used the longest ago, but never `keep`, the one that is written now. `nullptr` when there is none.
 
-#### `fit_memory(grow, keep)`
-Makes room for `grow` bytes in node memory. While `node.memory + grow > budget` it takes the oldest key of every account that uses more than its guarantee (`account.memory > account.guarantee`), and drops the one of them with the smallest `used`, skipping `keep` (the key being rewritten). Returns false when no such victim exists. Meaning: an account inside its guaranteed part is safe; only accounts above it can be evicted. Dropped memory items have no disk object, so they use a throwaway `none` vector.
+#### `oldest_lent(keep)`
+The key used the longest ago among the accounts that hold more than their part, on either tier: a key on disk takes memory too. When the plans of the accounts here give more memory together than the server has (`promised` above `budget`), every part is smaller by as much, so the accounts that came first leave something for the others. It notes the moment in `broke_promise_at`.
+
+#### `fit_memory(account, grow, keep, objects)`
+Makes room for `grow` bytes in node memory. While `node.memory + grow > budget` it drops what `oldest_lent` gives, never `keep` (the key being rewritten). When nobody holds more than its part, the account that writes makes room for itself: its own oldest key goes. Returns false when it has none. Meaning: an account inside its part is safe from the others.
+
+#### `fit_player(player, objects)`
+While the player has `kMaxPlayerKeys` keys, drops the one it made first.
 
 #### `fit_disk(account, grow, cap, keep, objects)`
 While the account's disk use plus `grow` is above `cap`, drops the account's oldest disk item (not `keep`). False if none left.
 
 #### `fit_game(game, grow, cap, keep, objects)`
-Same but the limit is the game's disk total (`games[game].usage.disk`) and the victims come from the order of that game.
+Same but the limit is the game's disk total and the victims come from the order of that game. The game goes with its last key, so it is looked for again each time.
 
 #### `make_item(owner, key, id, tier)`
 Creates a new empty `Item`, puts it at the front of the orders of its account, its game and, for a key of a player, its player, and registers it in `items`. Returns the raw pointer. Counters are not touched yet.
@@ -191,9 +207,10 @@ The read path. Under `mutex`: find (drops expired), `touch`; memory items return
 
 #### `store_value(owner, key, id, value, tier, expires_at, entry)`
 The write path; the stripe of the key must be held. Steps:
-1. `size = id.size() + value.size() + kEntryOverhead`.
+1. `size = id.size() + value.size()` and `kEntryOverhead` for memory or `kDiskOverhead` for disk.
 2. For disk: new object name `"o" + counter`, written into Kura **before** the lock. Failure returns `Failed`.
-3. Under `mutex`: find the old item, store `owner.memory` as the account guarantee, take the old size (only if same tier). Memory: `fit_memory`. Disk: the game limit first (`fit_game`, only when `owner.game_disk >= 0`), then the account limit (`fit_disk` with cap = min(plan disk, max(disk_room, 0))).
+   Then `shrink_account` and `shrink_game` bring what is above a limit that got smaller down a few keys at a time, so the write itself only makes room for its own value.
+3. Under `mutex`: find the old item, store `owner.memory` as the account guarantee, take the old size (only if same tier). A new key of a player goes through `fit_player`. Disk: the game limit first (`fit_game`, only when `owner.game_disk >= 0`), then the account limit (`fit_disk` with cap = min(plan disk, max(disk_room, 0))). Both tiers: `fit_memory` for what the key takes there.
 4. If it does not fit: `Full`, and the freshly written object is queued for deletion.
 5. Otherwise: a key moving to the other tier is unlinked and made again; an existing same-tier key is un-counted, touched, and its old object queued for deletion. Then size, value/object, counters and expiry are set and `entry` filled.
 6. After unlock, delete queued objects.
@@ -224,7 +241,7 @@ Adds a number in one step. Holds the stripe, reads the current value. Missing ke
 Takes the stripe, unlinks the item if live, deletes its object, and notifies `cache_changed(..., nullopt)`. Returns false if it was not there.
 
 #### `take_out(next)` (private)
-Takes out one key after the other while the function `next` gives one. It gives the lock up after every `kAtOnce` keys, so everyone else has a turn, and the objects go to the thread of `run`. The four functions below that remove many keys use it.
+Takes out one key after the other while the function `next` gives one. It gives the lock up after every `kAtOnce` keys, so everyone else has a turn, and the objects go to the thread of `run`. Every function that removes many keys uses it.
 
 #### `drop_game(game)`
 Forgets every key a game has at this moment; one that goes on writing doesn't keep the call busy. No watch notification. Callers: `network/homes.cpp`, `games/routes.cpp` (game stopped or deleted), and `panel_clear`.
@@ -235,8 +252,11 @@ Forgets every key of a player, found through the `players` table. A key without 
 #### `game_usage(game)`
 Copy of the game's `Usage`, or zeros. Callers: `usage/usage.cpp`, `panel_usage`.
 
+#### `shrink_account(account, disk_bytes)`
+While the account's disk use is over the limit, takes out its oldest disk key. Used by `loops::apply_plan` when a plan got smaller, and before each write on disk.
+
 #### `shrink_game(game, disk_bytes)`
-While the game's disk use is over the limit, takes out the oldest disk key of the game. Used by `panel_settings`.
+While the game's disk use is over the limit, takes out the oldest disk key of the game. Used by `panel_settings` and before each write on disk.
 
 #### `disk_bytes(account)`
 Disk bytes the cache of the account uses on this node. Used by `usage/accounts.cpp` so the cache counts as part of cloud saves.
@@ -247,11 +267,14 @@ Drops the account's oldest disk items until at least `bytes` are freed, through 
 #### `node_usage()` and `memory_budget()`
 Copy of the whole-node `Usage`, and the budget given to `open`.
 
-#### `sweep()` and `compact()` (private)
-`sweep` removes up to 10000 expired keys from the front of `expiries` and throws their objects away. `compact` lets Kura rewrite segments that are mostly garbage, a failure is logged.
+#### `keeps_promises()`
+False while a part had to be smaller than its plan says within the last `kBrokenFor`. `main.cpp` looks every five seconds and tells the admins, they can give the cache more with `ANSEKAI_CACHE_MEMORY`.
+
+#### `sweep()`, `mostly_dead()` and `compact()` (private)
+`sweep` takes out every key that ran out, through `take_out`, and then the accounts that keep nothing here anymore: what their plan gives them is free for the others. `mostly_dead` asks Kura whether the disk holds more than twice the values and `kDeadBytes` on top, like after a key that was written over and over. `compact` lets Kura rewrite segments that are mostly garbage, a failure is logged.
 
 #### `run(stop)`
-The loop of the thread that looks after the store, started by `main.cpp`. It sleeps until something was thrown away, 5 seconds at most, and deletes those objects. Every 5 seconds it calls `sweep`, and every 120th time `compact`. An exception is printed and the loop goes on; it ends with the stop token.
+The loop of the thread that looks after the store, started by `main.cpp`. It sleeps until something was thrown away, 5 seconds at most, and deletes those objects. Every 5 seconds it calls `sweep`. It calls `compact` every ten minutes, and already after 30 seconds when the disk didn't take a value or is `mostly_dead`. An exception is printed and the loop goes on; it ends with the stop token.
 
 ### `backend/src/cache/routes.cpp` — HTTP routes and limit lookup
 
@@ -315,12 +338,15 @@ Registers `POST /api/cache/get`, `/set`, `/delete`, `/increment` through `player
 |---|---|---|
 | `kMaxValueSize` | 12 KB | largest JSON value text |
 | `kMaxTtlSeconds` | 30 days | longest TTL |
-| `kEntryOverhead` | 96 bytes | bookkeeping cost added to every key |
+| `kEntryOverhead` / `kIndexOverhead` | 440 / 580 bytes | what a key in memory, or on disk, takes in memory besides its name and value |
+| `kDiskOverhead` | 96 bytes | what a key on disk takes there besides its name and value |
+| `kMaxPlayerKeys` | 1000 | keys of one player in one game |
 | `kBucket` | `cache` | Kura bucket |
 | `kStripes` | 64 | per-key write mutexes |
-| `kSweepBatch` / `kSweepPeriod` | 10000 / 5 s | expired keys removed per sweep, time between sweeps |
+| `kSweepPeriod` | 5 s | time between sweeps |
 | `kInline` / `kAtOnce` | 8 / 500 | objects a call deletes itself, keys that go while the lock is held |
-| `kCompactEvery` | 120 | sweeps between compactions |
+| `kCompactPeriod` / `kCompactPause` | 10 min / 30 s | time between compactions, and the shortest one when there is a reason |
+| `kSegmentSize` / `kDeadBytes` | 64 MB / 256 MB | segments of the store, bytes nobody needs that are a reason to compact |
 | `kCompactBelow` | 0.5 | compact threshold given to Kura |
 | `config.cache_path` | default `<source>/cache` | where the disk store lives (main.cpp) |
 | `config.cache_memory` | server memory budget | passed to `open` as `memory_budget` |
@@ -333,8 +359,9 @@ Registers `POST /api/cache/get`, `/set`, `/delete`, `/increment` through `player
 - `unlink` only collects disk objects; if you forget to call `forget(objects)` or `throw_away(objects)` after unlocking, garbage stays until restart.
 - A key stands in up to three orders. Code that adds or removes one keeps all of them right: `make_item` and `unlink` are the only places that do.
 - Disk objects are written before the lock and deleted after it. If the write ends in `Full`, the new object is queued for deletion; keep that.
-- Memory eviction only removes keys of accounts above their guarantee. If the whole node is full of guaranteed memory, a write gets `Full`.
-- The guarantee of an account is refreshed only by its last write (`account.guarantee = owner.memory`). An account that never wrote has guarantee 0.
+- Memory eviction removes keys of accounts above their part, and the own oldest key of the account that writes when there are none. A write gets `Full` in memory only when its account has no other key.
+- A key on disk takes memory too. It counts in `Usage::memory`, and it can go when the memory is needed.
+- The guarantee of an account is refreshed only by its last write (`account.guarantee = owner.memory`). An account that never wrote has guarantee 0, and one without keys leaves the table with the next sweep.
 - `increment` calls `owner_of` with `Tier::Disk` always, so it runs the extra disk-room computation even for memory keys.
 - Shared (game-wide) keys can be read by clients but only written by server code (plugins); clients get 403 `read_only_key`.
 - `drop_game`, `drop_player`, `shrink_game` and the sweep remove keys without calling `cache_changed`, so room watchers are not told.

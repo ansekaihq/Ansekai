@@ -1,6 +1,6 @@
 # Architecture of the migrations module
 
-Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 176) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
+Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 181) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
 
 ## 1. The parts and how they talk
 
@@ -13,7 +13,7 @@ Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and Scyll
 | Caller | `backend/src/main.cpp` | runs both at start |
 | Packaging | `deploy/release.sh` | copies `migrations`, `cql`, `mail` into the release |
 
-Kinds of migration: (a) schema (tables, columns, CHECKs, indexes), (b) trigger and function (`add_storage`, `leave_storage`, `keep_plan_history`, `world_file_gone`...), (c) data fix (069, 092, 103), (d) docs text (`*_docs.sql`, `UPDATE docs SET body = replace(...)` or `INSERT ... ON CONFLICT (slug) DO NOTHING`).
+Kinds of migration: (a) schema (tables, columns, CHECKs, indexes), (b) trigger and function (`add_storage`, `leave_storage`, `start_counters`, `keep_plan_history`, `world_file_gone`...), (c) data fix (069, 092, 103), (d) docs text (`*_docs.sql`, `UPDATE docs SET body = replace(...)` or `INSERT ... ON CONFLICT (slug) DO NOTHING`).
 
 Constants in `migrations.cpp`: `kCreateTable` (creates `schema_migrations`), `kLock` / `kUnlock` (`pg_advisory_lock(7262341)`), `kMigrationTimeout` (24 hours; a migration may rewrite a big table or wait for another server's lock).
 
@@ -71,7 +71,7 @@ scylla::start -> background std::thread
 - A migration that runs long: the 24 hour timeout covers it.
 - Scylla not reachable: the server runs, the thread retries. Unreadable cql folder or file: `apply_schema` returns false and the thread retries.
 - Docs `replace` that finds no text: nothing happens, no error (on purpose).
-- Re-runnable pieces: triggers are dropped then created (139, 143); columns use `IF NOT EXISTS` (041 repeats 040's column for this reason).
+- Re-runnable pieces: triggers are dropped then created (139, 143, 177); columns use `IF NOT EXISTS` (041 repeats 040's column for this reason).
 
 ## 6. Security boundaries
 
@@ -82,7 +82,7 @@ scylla::start -> background std::thread
 
 ## 7. Performance limits
 
-- Every start reads the list of files and does one `SELECT 1` per file. With 176 files this is small.
+- Every start reads the list of files and does one `SELECT 1` per file. With 177 files this is small.
 - A migration that rewrites a big table (backfills in 014, 020, 143) holds locks while it runs; others wait on `kLock`.
 - Scylla: one partition is one game and one day for logs (`game_logs`), with a 30 day TTL and a 1 day compaction window, so partitions stay small.
 
@@ -99,6 +99,6 @@ scylla::start -> background std::thread
 2. Never edit a written migration, even to fix a typo; the dev server may have run it. This is why 041 exists.
 3. Docs page change: new `NNN_name_docs.sql`, `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`. Copy the old text exactly. New page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Widen a CHECK: drop and re-add it in a new file (see 006, 013, 051, 055, 079, 121).
-5. Count new stored bytes: copy the 143 pattern (bytes column, trigger function calling a helper, backfill, and replace `leave_storage()` as a whole).
+5. Count new stored bytes: a bytes column and a helper like in 143, triggers for each statement like in 177 (a trigger for each row changes the same counter again for every row of a large delete), a backfill, and replace `leave_storage()` as a whole.
 6. New Scylla table: new `backend/cql/00N_name.cql`, each statement ends with `;` and says `IF NOT EXISTS`, comments start a line with `--`. Never alter an old file.
 7. Do not rely on Scylla for ALTERs; there is no applied list.

@@ -9,6 +9,7 @@
 #include "ansekai/data/data.hpp"
 #include "ansekai/link/sessions.hpp"
 #include "ansekai/logs/logs.hpp"
+#include "ansekai/network/homes.hpp"
 #include "ansekai/network/updating.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
@@ -72,6 +73,10 @@ using json = nlohmann::json;
  */
 constexpr unsigned kThreads = 8; // Their own threads, like loops, a busy room can't slow down the API
 constexpr unsigned kThreadsOfGame = 4; // The rooms of one game run on half of them at most
+constexpr unsigned kStarters = 16;               // Threads that ask other servers to start the rooms code opened,
+constexpr unsigned kStartersOfNode = 3;          // and of them for one server
+constexpr std::chrono::seconds kStartWait(2);    // A run that opened rooms elsewhere waits this long for all of them, and who joins one that starts
+constexpr std::chrono::seconds kSlowFor(10);     // The runs after one that waited in vain don't wait for that server
 constexpr std::chrono::seconds kPlaceHeld(90); // A new room keeps its place while its row waits for the commit of who opened it, a room elsewhere may take a minute to start
 constexpr std::size_t kQueue = 4096; // One game takes a quarter of it and one home half, the rooms of the others still find room
 constexpr std::size_t kMaxRemoteRooms = 10000;       // Rooms this server runs for other homes
@@ -261,6 +266,7 @@ namespace
         std::unique_ptr<LoopMachine> machine;
         bool started = false;
         int strikes = 0;
+        int late_worlds = 0; // Steps of the world in a row that ran out of time
         int64_t ticks = 0;
         Clock::time_point last_tick = Clock::now();
         Clock::time_point log_window = Clock::now();
@@ -756,6 +762,16 @@ namespace
                 sync_stepped_at = now;
 
                 auto output = sync.step(world.get(), now, seconds, pings, lowest_pings);
+
+                late_worlds = world && world->late() ? late_worlds + 1 : 0;
+
+                // A level that is too much for a step ends the room like code that is
+                if (late_worlds >= kMaxStrikes && !closing)
+                {
+                    closing = true;
+                    close_reason = "error: the world of the room takes too long to move";
+                }
+
                 bool full = Clock::now() - sync_full_at >= kSyncFullEvery;
 
                 sync_full_at = full ? Clock::now() : sync_full_at;
@@ -1818,6 +1834,11 @@ namespace
                             .rate = room->rate,
                             .budget = std::min(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::duration<double>(0.5 / room->rate)), kMaxTickBudget)});
             }
+            else if (room->machine && room->machine->waiting())
+            {
+                // No tick comes that would bring handlers the answer they wait for
+                step(room, {.phase = "wait", .player = "", .message = "", .budget = kEventBudget});
+            }
 
             for (const auto &report : room->sync_step())
             {
@@ -1977,13 +1998,40 @@ namespace
         Clock::time_point until;
     };
 
+    std::mutex placed_mutex;
+    std::map<std::string, std::vector<Placed>> placed; // By game
+
+    // The place counts while its opening lives: the record is there for everybody by then, or was never saved
+    class Place
+    {
+    public:
+        Place(std::string game_id, std::string id) : game_id_(std::move(game_id)), id_(std::move(id))
+        {
+        }
+
+        ~Place()
+        {
+            std::scoped_lock lock(placed_mutex);
+
+            if (auto found = placed.find(game_id_); found != placed.end())
+            {
+                std::erase_if(found->second, [this](const Placed &room) { return room.id == id_; });
+            }
+        }
+
+        Place(const Place &) = delete;
+        Place &operator=(const Place &) = delete;
+
+    private:
+        std::string game_id_;
+        std::string id_;
+    };
+
     // The id of a new room when the game has a place for it, empty when it has none. The home of a game opens all of its rooms, so this process counts
     // them: a lock in the database would last as long as the plugin that opens the room runs
     std::string take_place(Database &database, const std::string &game_id, int max_rooms)
     {
         static std::array<std::mutex, 64> lines;
-        static std::mutex placed_mutex;
-        static std::map<std::string, std::vector<Placed>> placed;
 
         std::scoped_lock line(lines[std::hash<std::string>{}(game_id) % lines.size()]);
         std::string ids = "{";
@@ -2020,6 +2068,204 @@ namespace
         placed[game_id].push_back({*counted.front()[1], Clock::now() + kPlaceHeld});
 
         return *counted.front()[1];
+    }
+
+    // A room on its way: it runs here, or on the server of its region with what that needs to know
+    struct Opening
+    {
+        std::string id;
+        std::string game_id;
+        std::string template_name;
+        std::unique_ptr<Place> place;
+        std::shared_ptr<Room> room; // Empty for one that runs elsewhere
+        std::string node;
+        json spec;
+        std::chrono::milliseconds patience{0};
+        bool closed = false; // The code that opened it closed it again
+    };
+
+    // Rooms that one run of code opened in its transaction, they start once it is saved. The code can add players to them and close them until then
+    struct Batch
+    {
+        std::vector<std::shared_ptr<Opening>> openings;
+        std::optional<Clock::time_point> give_up; // The run ends then
+    };
+
+    thread_local std::weak_ptr<Batch> t_batch;
+
+    std::shared_ptr<Opening> opening_here(const std::string &room_id, const std::string &game_id)
+    {
+        if (auto batch = t_batch.lock())
+        {
+            for (const auto &opening : batch->openings)
+            {
+                if (opening->id == room_id && opening->game_id == game_id)
+                {
+                    return opening;
+                }
+            }
+        }
+
+        return nullptr;
+    }
+
+    // Close the record of a room that didn't start. One whose server told of it meanwhile runs after all, only the answer to the start got lost
+    bool close_record(Database &database, const std::string &id, const std::string &reason, const std::string &result = "null")
+    {
+        return !database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = $2, result = $3::jsonb, players = 0 "
+                               "WHERE id = $1 AND open AND beat_at <= created_at RETURNING 1",
+                               {id, reason, result})
+                    .empty();
+    }
+
+    // Starts on other servers that run now
+    std::mutex starts_mutex;
+    std::condition_variable start_over;
+    std::set<std::string> starting;                      // By room
+    std::map<std::string, Clock::time_point> slow_until; // Servers a run waited for in vain, the next ones don't wait for them
+
+    // Wait for the start of a room on another server, false when it takes longer than this
+    bool wait_for_start(const std::string &room_id, Clock::time_point until)
+    {
+        std::unique_lock lock(starts_mutex);
+
+        return start_over.wait_until(lock, until, [&room_id] { return !starting.contains(room_id); });
+    }
+
+    // Start a room whose record is there for everybody, the error is a code for the caller
+    std::expected<void, std::string> start_opening(const Opening &opening)
+    {
+        if (opening.room)
+        {
+            return host().start(opening.room) ? std::expected<void, std::string>() : std::unexpected("region_updating");
+        }
+
+        // One that didn't answer a start isn't asked again for each of the others, they would all wait as long
+        if (ansekai::rooms::network::is_quiet(opening.node))
+        {
+            return std::unexpected("region_unavailable");
+        }
+
+        auto started = ansekai::rooms::network::call(opening.node, "/api/network/rooms/start", opening.spec, opening.patience);
+        bool answered = started || started.error().status != 0;
+
+        ansekai::network::homes::asked(opening.node, answered);
+        ansekai::rooms::network::set_quiet(opening.node, !answered);
+
+        if (started)
+        {
+            return {};
+        }
+
+        const json &body = started.error().body;
+
+        return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "region_unavailable");
+    }
+
+    // The transaction that opened the room is saved and the code has its id already, so what goes wrong here is told in the logs of the game
+    void start_saved(const Opening &opening, bool possible = true)
+    {
+        try
+        {
+            auto started = possible ? start_opening(opening) : std::unexpected(std::string("region_unavailable"));
+
+            if (started)
+            {
+                return;
+            }
+
+            auto &database = ansekai::db::thread_connection();
+
+            if (close_record(database, opening.id, opening.room ? "the server stopped" : "the server of the region refused it"))
+            {
+                ansekai::logs::write(database, "room", {{opening.game_id, opening.template_name, true, "a room didn't start: " + started.error()}});
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "the room " << opening.id << " didn't start: " << error.what() << std::endl;
+        }
+    }
+
+    // A server that hangs holds a few of these threads and not the one of the request
+    ansekai::core::ThreadPool &starters()
+    {
+        static ansekai::core::ThreadPool pool(kStarters, {.queue = 4096, .lane = 256, .group = 1024, .running = kStartersOfNode});
+
+        return pool;
+    }
+
+    // The rooms of a run start side by side, those of other servers on threads of their own
+    void start_batch(const Batch &batch)
+    {
+        for (const auto &opening : batch.openings)
+        {
+            if (opening->closed)
+            {
+                continue;
+            }
+
+            if (opening->room)
+            {
+                start_saved(*opening);
+                continue;
+            }
+
+            {
+                std::scoped_lock lock(starts_mutex);
+
+                starting.insert(opening->id);
+            }
+
+            auto start = [opening](bool possible)
+            {
+                start_saved(*opening, possible);
+
+                std::scoped_lock lock(starts_mutex);
+
+                starting.erase(opening->id);
+                start_over.notify_all();
+            };
+
+            if (!starters().submit(ansekai::core::Lane{opening->game_id + "|" + opening->node, opening->node}, [start] { start(true); }))
+            {
+                start(false);
+            }
+        }
+    }
+
+    // Who hears the id of a room from this run finds it running: one wait for all of them, short, and not longer than the run may take
+    void wait_for_batch(const Batch &batch)
+    {
+        auto most = Clock::now() + kStartWait;
+        auto until = std::min(most, batch.give_up.value_or(Clock::time_point::max()));
+
+        for (const auto &opening : batch.openings)
+        {
+            if (opening->closed || opening->room)
+            {
+                continue;
+            }
+
+            {
+                std::scoped_lock lock(starts_mutex);
+
+                std::erase_if(slow_until, [now = Clock::now()](const auto &entry) { return entry.second < now; });
+
+                if (slow_until.contains(opening->node))
+                {
+                    continue;
+                }
+            }
+
+            // A run that had no time left says nothing about the server
+            if (!wait_for_start(opening->id, until) && until == most)
+            {
+                std::scoped_lock lock(starts_mutex);
+
+                slow_until[opening->node] = Clock::now() + kSlowFor;
+            }
+        }
     }
 } // namespace
 
@@ -2096,6 +2342,12 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     std::string node = placed->first;
     region = placed->second;
 
+    // Its server didn't answer the last start: the code hears it now and not the logs later
+    if (node != settings->node_name && ansekai::rooms::network::is_quiet(node))
+    {
+        return std::unexpected("region_unavailable");
+    }
+
     int version = std::stoi(*row[1]);
     auto bytecode = node == settings->node_name ? compiled(database, *row[0], version) : std::make_shared<const std::string>();
 
@@ -2131,6 +2383,10 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         return std::unexpected("too_many_rooms");
     }
 
+    auto opening = std::make_shared<Opening>();
+
+    opening->place = std::make_unique<Place>(game_id, id);
+
     {
         // The players of a match find their room at the same moment
         Transaction transaction(database);
@@ -2151,97 +2407,112 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
 
     if (!access)
     {
+        close_record(database, id, "the game has no rooms anymore");
+
         return std::unexpected("template_not_found");
     }
+
+    opening->id = id;
+    opening->game_id = game_id;
+    opening->template_name = template_name;
+
+    // Code of the game opens it inside of its transaction, the others see the record of the room only when that is saved
+    bool inside = database.transaction_depth > 0 && ansekai::realtime::holding();
 
     if (node != settings->node_name)
     {
         // The server of the room compiles the code itself, bytecode never comes from anywhere else
         std::string source = *database.query("SELECT source FROM room_template_versions WHERE template_id = $1 AND version = $2", {*row[0], std::to_string(version)}).front()[0];
-        json spec = {{"id", id},
-                     {"game", game_id},
-                     {"template", template_name},
-                     {"source", source},
-                     {"region", region},
-                     {"tickRate", rate},
-                     {"budgetMs", plan.room_budget_ms},
-                     {"maxPlayers", std::stoi(*row[3])},
-                     {"emptyClose", row[4] ? json(std::stoll(*row[4])) : json(nullptr)},
-                     {"lifetime", lifetime},
-                     {"data", ansekai::core::parse_json(options.data)},
-                     {"players", options.players},
-                     {"connection", {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
+
+        opening->node = node;
+        opening->spec = {{"id", id},
+                         {"game", game_id},
+                         {"template", template_name},
+                         {"source", source},
+                         {"region", region},
+                         {"tickRate", rate},
+                         {"budgetMs", plan.room_budget_ms},
+                         {"maxPlayers", std::stoi(*row[3])},
+                         {"emptyClose", row[4] ? json(std::stoll(*row[4])) : json(nullptr)},
+                         {"lifetime", lifetime},
+                         {"data", ansekai::core::parse_json(options.data)},
+                         {"players", options.players},
+                         {"connection",
+                          {{"mode", connection.mode}, {"delivery", connection.delivery}, {"encryption", connection.encryption}, {"keyExchange", connection.key_exchange}}}};
 
         // The server of the room fetches the file of the world from here by its hash
         if (!world_hash.empty())
         {
-            spec["world"] = world_hash;
+            opening->spec["world"] = world_hash;
         }
 
         if (row[12])
         {
-            spec["kickSuspicion"] = std::stod(*row[12]);
+            opening->spec["kickSuspicion"] = std::stod(*row[12]);
         }
 
         if (row[13])
         {
-            spec["interestRadius"] = std::stod(*row[13]);
+            opening->spec["interestRadius"] = std::stod(*row[13]);
         }
 
-        spec["syncObjects"] = ansekai::core::parse_json(*row[14]);
+        opening->spec["syncObjects"] = ansekai::core::parse_json(*row[14]);
 
-        // A big world takes a while to fetch and build there, a run of the code that opens the room has only the time it has left
-        std::chrono::milliseconds patience = world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60);
+        // A big world takes a while to fetch and build there
+        opening->patience = world_hash.empty() ? std::chrono::seconds(10) : std::chrono::seconds(60);
+    }
+    else
+    {
+        auto room = std::make_shared<Room>();
 
-        if (options.give_up)
+        room->id = id;
+        room->game_id = game_id;
+        room->template_name = template_name;
+        room->region = region;
+        room->bytecode = std::move(bytecode);
+        room->world_shapes = std::move(world_shapes);
+        room->kick_suspicion = row[12] ? std::optional(std::stod(*row[12])) : std::nullopt;
+        room->sync.set_interest(row[13] ? std::stof(*row[13]) : 0);
+        room->sync.set_prefabs(ansekai::rooms::read_prefabs(ansekai::core::parse_json(*row[14])).value_or(std::map<std::string, ansekai::rooms::Prefab>{}));
+        room->data = options.data;
+        room->rate = rate;
+        room->budget_ms = plan.room_budget_ms;
+        room->max_players = std::stoi(*row[3]);
+        room->connection = connection;
+        room->access = *access;
+        room->closes_at = Clock::now() + std::chrono::seconds(lifetime);
+        room->allowed = {options.players.begin(), options.players.end()};
+
+        if (row[4])
         {
-            patience = std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(*options.give_up - Clock::now()), std::chrono::milliseconds(500), patience);
+            room->empty_close = std::chrono::seconds(std::stoll(*row[4]));
         }
 
-        auto started = ansekai::rooms::network::call(node, "/api/network/rooms/start", spec, patience);
+        opening->room = std::move(room);
+    }
 
-        if (!started)
+    // A run that is undone leaves no room behind, and one that is saved finds a room that reads what the run wrote
+    if (inside)
+    {
+        auto batch = t_batch.lock();
+
+        if (!batch)
         {
-            database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server of the region refused it', players = 0 WHERE id = $1", {id});
-
-            const json &body = started.error().body;
-
-            return std::unexpected(body.is_object() && body.contains("error") && body["error"].is_string() ? body["error"].get<std::string>() : "region_unavailable");
+            batch = std::make_shared<Batch>();
+            batch->give_up = options.give_up;
+            t_batch = batch;
+            ansekai::realtime::after_commit([batch] { start_batch(*batch); });
+            ansekai::realtime::after_told([batch] { wait_for_batch(*batch); });
         }
+
+        batch->openings.push_back(std::move(opening));
 
         return id;
     }
 
-    auto room = std::make_shared<Room>();
-
-    room->id = id;
-    room->game_id = game_id;
-    room->template_name = template_name;
-    room->region = region;
-    room->bytecode = std::move(bytecode);
-    room->world_shapes = std::move(world_shapes);
-    room->kick_suspicion = row[12] ? std::optional(std::stod(*row[12])) : std::nullopt;
-    room->sync.set_interest(row[13] ? std::stof(*row[13]) : 0);
-    room->sync.set_prefabs(ansekai::rooms::read_prefabs(ansekai::core::parse_json(*row[14])).value_or(std::map<std::string, ansekai::rooms::Prefab>{}));
-    room->data = options.data;
-    room->rate = rate;
-    room->budget_ms = plan.room_budget_ms;
-    room->max_players = std::stoi(*row[3]);
-    room->connection = connection;
-    room->access = *access;
-    room->closes_at = Clock::now() + std::chrono::seconds(lifetime);
-    room->allowed = {options.players.begin(), options.players.end()};
-
-    if (row[4])
+    if (auto started = start_opening(*opening); !started && close_record(database, id, opening->room ? "the server stopped" : "the server of the region refused it"))
     {
-        room->empty_close = std::chrono::seconds(std::stoll(*row[4]));
-    }
-
-    if (!host().start(std::move(room)))
-    {
-        database.query("UPDATE rooms SET open = false, closed_at = now(), close_reason = 'the server stopped', players = 0 WHERE id = $1", {id});
-
-        return std::unexpected("region_updating");
+        return std::unexpected(started.error());
     }
 
     return id;
@@ -2475,11 +2746,35 @@ void ansekai::rooms::return_beat(const std::string &home, const json &beat)
  */
 bool ansekai::rooms::add_player(Database &database, const std::string &game_id, const std::string &room_id, const std::string &player_id)
 {
+    // The same code opened it a moment ago, the room starts with the player among those it knows
+    if (auto opening = opening_here(room_id, game_id))
+    {
+        if (opening->closed)
+        {
+            return false;
+        }
+
+        database.query("INSERT INTO room_players (room_id, player_id) VALUES ($1, $2) ON CONFLICT (room_id, player_id) DO UPDATE SET added_at = now()", {room_id, player_id});
+
+        if (opening->room && !opening->room->allowed.empty())
+        {
+            opening->room->allowed.insert(player_id);
+        }
+        else if (!opening->room && !opening->spec["players"].empty())
+        {
+            opening->spec["players"].push_back(player_id);
+        }
+
+        return true;
+    }
+
     auto room = host().find(room_id);
 
     // A room of a game here that runs on another server: the record is here, the list of who may join is there
     if (!room)
     {
+        wait_for_start(room_id, Clock::now() + kStartWait);
+
         auto rows = database.query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
 
         if (rows.empty() || !ansekai::rooms::network::call(*rows.front()[0], "/api/network/rooms/add", {{"room", room_id}, {"game", game_id}, {"player", player_id}}))
@@ -2518,6 +2813,17 @@ bool ansekai::rooms::add_player(Database &database, const std::string &game_id, 
  */
 bool ansekai::rooms::close(const std::string &game_id, const std::string &room_id, const std::string &reason, const std::string &result)
 {
+    if (auto opening = opening_here(room_id, game_id))
+    {
+        if (!opening->closed)
+        {
+            opening->closed = true;
+            close_record(ansekai::db::thread_connection(), room_id, reason, result);
+        }
+
+        return true;
+    }
+
     auto room = host().find(room_id);
 
     if (!room)
@@ -2679,6 +2985,9 @@ std::expected<ansekai::rooms::Entry, std::string> ansekai::rooms::join(const std
     // The server of the room checks the player and gives the ticket, the client goes there with it
     if (!room)
     {
+        // A client that hears of a room the moment code opened it may be here before the room is there
+        wait_for_start(room_id, Clock::now() + kStartWait);
+
         auto rows = ansekai::db::thread_connection().query("SELECT node FROM rooms WHERE id = $1 AND game_id = $2 AND open", {room_id, game_id});
 
         if (rows.empty() || *rows.front()[0] == ansekai::site::settings()->node_name)

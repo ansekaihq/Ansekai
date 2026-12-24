@@ -93,6 +93,8 @@ namespace
             return error_response(409, "not_a_number");
         case Write::StorageFull:
             return error_response(403, "storage_full");
+        case Write::NoPlayer:
+            return error_response(404, "player_not_found");
         case Write::Done:
             break;
         }

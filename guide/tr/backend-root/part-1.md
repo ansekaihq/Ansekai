@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun arka ucudur (backend): oyunlara hesap, veri, oda, eklenti, dosya ve daha fazlasını sağlayan tek bir C++ sunucu programıdır. Bu bölüm, backend klasörünün (`Ansekai/backend`) üç üst düzey dosyasını anlatır: derleme tarifi olan `CMakeLists.txt`, Luau kütüphanesi için küçük bir yama betiği olan `cmake/luau-saturate.cmake` ve programın başlangıcı olan `src/main.cpp`.
+Ansekai bir oyun arka ucudur (backend): oyunlara hesap, veri, oda, eklenti, dosya ve daha fazlasını sağlayan tek bir C++ sunucu programıdır. Bu bölüm, backend klasörünün (`Ansekai/backend`) üç üst düzey dosyasını anlatır: derleme tarifi olan `CMakeLists.txt`, Luau kütüphanesi için iki yama betiği olan `cmake/luau-saturate.cmake` ile `cmake/luau-time.cmake`, Box2D'ninki olan `cmake/box2d-pairs.cmake` ve programın başlangıcı olan `src/main.cpp`.
 
 Önce birkaç terim. **Tsunagi**, Ansekai'nin üzerinde durduğu io_uring ağ motorudur (kardeş klasör, `Tsunagi`). **Kura**, Storage modülünün dosyalarını tutan nesne deposudur (object store) (kardeş klasör, `Kura`). **main**, bir ağın patron olan tek sunucusudur (sürümleri imzalar ve ana veritabanına sahiptir); **node** ise ağın diğer tüm sunucularıdır. **Home**, bir oyunun yaşadığı sunucudur; diğer sunucular o oyuna home'u üzerinden ulaşır. **Room** (oda), oyuncuların canlı bir maçıdır. **Plugin** (eklenti), bir geliştiricinin yüklediği Luau betiğidir (Luau = Lua'ya benzeyen küçük, güvenli bir betik dili); **loop** ise sunucuda tekrar tekrar çalışan koddur. **Module** (modül), `src/` altındaki bir özellik klasörüdür (auth, rooms, storage...). **Self packet** ve **link** sunucusu oyun istemcisi aktarımına (transport) aittir: "link", oyun istemcilerinin bağlandığı TCP/UDP sunucusudur.
 
@@ -18,7 +18,7 @@ Derleme zamanı:
 CMakeLists.txt
   |- add Tsunagi (../../Tsunagi) and Kura (../../Kura)
   |- find system libs (OpenSSL, libpq, curl, ngtcp2/nghttp3, cassandra)
-  |- download nlohmann_json, Luau (patched by luau-saturate.cmake), Jolt, Box2D
+  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt, Box2D (patched by box2d-pairs.cmake)
   |- ansekai_core  = every src/*.cpp except main.cpp  (static library)
   |- ansekai       = main.cpp + ansekai_core          (the server program)
   |- tests/        = unit tests + e2e   (and tests/fuzz when ANSEKAI_FUZZ=ON)
@@ -96,7 +96,7 @@ Hepsi REQUIRED'dır, biri eksikse yapılandırma (configure) başarısız olur.
 JSON kütüphanesi 3.12.0'ı GitHub'dan tarball (`json.tar.xz`) olarak indirir, SHA256 özetiyle doğrulanır. Buradaki her indirme `DOWNLOAD_EXTRACT_TIMESTAMP TRUE` kullanır (çıkarılan dosyalar çıkarma zamanını alır, böylece değişen bir indirme yeniden derlemeyi tetikler). Kodun her yerinde JSON için kullanılır.
 
 #### Luau (FetchContent)
-Eklentiler Luau'da çalışır. Yalnızca yorumlayıcı kütüphaneleri derlensin diye `LUAU_BUILD_CLI` ve `LUAU_BUILD_TESTS` OFF yapılır. Sürüm 0.746, özet doğrulamalı, `EXCLUDE_FROM_ALL` (yalnızca bağlanan şey derlenir). `PATCH_COMMAND`, indirilen kaynak üzerinde `cmake/luau-saturate.cmake` çalıştırır (sonraki dosyaya bakın). Kullanılan hedefler: `Luau.VM`, `Luau.Compiler`. Yorum: yalnızca yorumlayıcı derlenir, makine kodu üreten bir şey yoktur (JIT yok).
+Eklentiler Luau'da çalışır. Yalnızca yorumlayıcı kütüphaneleri derlensin diye `LUAU_BUILD_CLI` ve `LUAU_BUILD_TESTS` OFF yapılır. Sürüm 0.746, özet doğrulamalı, `EXCLUDE_FROM_ALL` (yalnızca bağlanan şey derlenir). `PATCH_COMMAND`, indirilen kaynak üzerinde `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` çalıştırır (sonraki iki dosyaya bakın). Kullanılan hedefler: `Luau.VM`, `Luau.Compiler`. Yorum: yalnızca yorumlayıcı derlenir, makine kodu üreten bir şey yoktur (JIT yok).
 
 #### Jolt fiziği (FetchContent)
 Loop'lar ve eklentiler için 3B fizik; onu isteyen kodun adımı içinde tek iş parçacıklıdır. Ayarlar:
@@ -107,7 +107,7 @@ Loop'lar ve eklentiler için 3B fizik; onu isteyen kodun adımı içinde tek iş
 - Kullanıma sunulduktan sonra: `TSUNAGI_SANITIZE` açıksa `Jolt` hedefine `-fno-sanitize=vptr` eklenir. Yorum şunu açıklar: Jolt, düz bir `ShapeFilter` üzerinde bir `SimShapeFilterWrapper` çağırmayı bilerek yapar; vptr denetimi bunu işaretler ve bir bastırma dosyası (suppression file) bunu gizleyemez (belleğe bakmak için bir pipe ister ve onsuz ölür), bu yüzden denetim Jolt'un dışında, bizim kodumuzda kalır.
 
 #### Box2D (FetchContent)
-2B fizik, v3.1.1, özet doğrulamalı, `EXCLUDE_FROM_ALL`. `BOX2D_AVX2` OFF (yalnızca SSE2, eski makineler çalışsın diye), `BOX2D_SANITIZE` OFF. Sonra `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D tüm sürecin her dünyasını (world) tek bir dizide tutar ve yoğun bir sunucuda her loop'un bir dünyası olduğunda varsayılan 128 çok az kalır.
+2B fizik, v3.1.1, özet doğrulamalı, `EXCLUDE_FROM_ALL`. `PATCH_COMMAND`, `cmake/box2d-pairs.cmake` çalıştırır. `BOX2D_AVX2` OFF (yalnızca SSE2, eski makineler çalışsın diye), `BOX2D_SANITIZE` OFF. Sonra `target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)`: Box2D tüm sürecin her dünyasını (world) tek bir dizide tutar ve yoğun bir sunucuda her loop'un bir dünyası olduğunda varsayılan 128 çok az kalır.
 
 #### Hedef `ansekai_core` (statik kütüphane)
 main.cpp dışındaki tüm kaynakları tutar.
@@ -138,15 +138,31 @@ Adımlar:
 
 Kim çağırır: yalnızca `CMakeLists.txt`, Luau'nun her yeni indirilişinde bir kez.
 
+### `backend/cmake/luau-time.cmake` — kütüphane de süreye uyar
+
+Bir oyunun kodu süresi bitince durur: Luau bunu (geri çağrılarının `interrupt`'ı) kodun her döngüsünde ve çağrısında sorar. Kütüphanesinin bazı fonksiyonları kendi uzun döngülerini çalıştırır. Bu betik onların da sormasını sağlar. `luau-saturate.cmake`'ten sonra, Luau'nun kaynak klasöründe çalışır ve ikinci bir çalışma hiçbir şeyi değiştirmez.
+
+- `patch(file old new)`: Luau'nun bir dosyasında `old`'un yerine `new`'i koyar. `new` zaten oradaysa hiçbir şey yapmaz; `old` bulunamazsa, örneğin bir Luau yükseltmesinden sonra, FATAL_ERROR ile durur.
+- `VM/src/lstrlib.cpp`, `ask_time(L, work, more)` fonksiyonunu alır: bir döngünün yaptığını toplar ve her 64 KB'tan sonra interrupt'ı çağırır. `max_expand` (`x*` gibi bir desen), `lmemfind` (düz bir metnin `string.find`'ı) ve `str_split` (`string.split`) onu çağırır.
+- `VM/src/ltablib.cpp`: `sort_less` (`table.sort`) interrupt'ı her 64 karşılaştırmada bir ve 4 KB'tan uzun metinlerin her karşılaştırmasında çağırır.
+
+Fonksiyonlar eskisiyle aynı sonuçları verir.
+
+### `backend/cmake/box2d-pairs.cmake` — çiftlerini almış bir dünya
+
+Kodun bir 2B dünyasının çift sınırı vardır (`src/plugins/physics2d.cpp` içindeki `allow_pair`). Box2D filtresine bir çifti en son, birbirine yakın her iki cisme baktıktan sonra sorar. Bu betik `src/broad_phase.c` içine o bakıştan önce bir soru koyar: filtreyi şekiller olmadan çağırır ve o zaman hayır diyen bir filtre aramayı bitirir. Çiftler onsuz olduğuyla aynıdır. Box2D'nin kaynak klasöründe çalışır, ikinci bir çalışma hiçbir şeyi değiştirmez ve yerini bulamazsa, örneğin bir Box2D yükseltmesinden sonra, FATAL_ERROR ile durur.
+
 ### `backend/src/main.cpp` — programın başlangıcı ve durması
 
-Neredeyse her modülün başlıklarını içerir (include), sonra üç sabit, bir zayıf (weak) sembol, üç yardımcı ve `main` tanımlar. Projede başka hiçbir şey bu dosyaya çağrı yapmaz; giriş noktasıdır.
+Neredeyse her modülün başlıklarını içerir (include), sonra sabitlerini, bir zayıf (weak) sembol, üç yardımcı ve `main` tanımlar. Projede başka hiçbir şey bu dosyaya çağrı yapmaz; giriş noktasıdır.
 
 #### `using ansekai::http::Request` / `Response`
 `/api/hello` lambda'sı ile yönlendirme (forward) ve soket lambda'ları tarafından kullanılan kısa adlar.
 
 #### `kTickPeriod` (`constexpr std::chrono::seconds`, 5)
 Ticker iş parçacığının işlerini ne sıklıkla çalıştırdığı.
+
+
 
 #### `kLastWriteTries` (`constexpr int`, 4)
 Durma dizisinin bekleyen sayıları veritabanına kaç kez yazmayı denediği. Denemeler bir saniye arayla yapılır (döngüde 1100 ms'lik uyku).
@@ -188,7 +204,7 @@ Adım adım:
 
 6. **Veritabanı.** `db::configure(url, timeout)`, sonra `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL aynı anda yeniden başlıyor olabilir, örneğin kendi güncellemesinden sonra, bu yüzden başlangıç başarısız olmak yerine bekler), sonra `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` `backend/migrations` içindeki, henüz çalışmamış SQL dosyalarını uygular. Bir sürümden kurulmuş sunucuda bunlar geçişten önce çalışmıştır ve yapılacak bir şey kalmamıştır.
 
-7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`.
+7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`. Sonra `core::crashes::watch`, sunucu daha önce öldüğünde kimin kodunun çalıştığını `<depolama yolu>.crashes` dosyasından okur ve her oyun için bir satır yazar ve adminlere söyler, her ölümü bir kez; sunucunun bir gün içinde iki kez birlikte öldüğü kod bir daha çalışmaz.
 
 8. **ScyllaDB.** `scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")`: tüm ağın kullanımı ve günlükleri. Yorum, küme yokken bile sunucunun başlamaya devam ettiğini söyler.
 
@@ -231,7 +247,7 @@ Adım adım:
 
 18. **Daha fazla iş parçacığı.** `billing::run` (Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations::run`, sonra `mail::configure(config)` ve `mail::run` (postalar arka planda, başlattığı dört thread'de gider, posta sunucusu ayarlanmamışsa hiç gitmez), `alerts::run`, `metrics::run` (her dakika bir grafik noktası), `site::run_status` (aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `notify::run_telegram` (uyarılar için Telegram botu), `rooms::network::run` (eşleştirme, beat'ler ve başka sunuculardaki odalar), `rooms::remote_data::run` (başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `rooms::watch::run` (home'lar oda sunucularına neyin değiştiğini söyler), `storage::run` (silinen dosyaların baytları, sıkıştırma ve dosyaların veritabanıyla karşılaştırılması, `config.keep_deleted_seconds` ve `config.file_check_seconds` ile), `cache::run` (önbelleğin süresi dolan key'leri ve nesneleri). Son ikisinin kendi iş parçacıkları vardır, çünkü bir sıkıştırma uzun sürebilir.
 
-19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
+19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), önbellek hesaplarının planlarına yetmezken bir uyarı (`cache::keeps_promises`, "cache"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
 
 20. **Sinyal iş parçacığı.** `sigwait`, SIGTERM veya SIGINT gelene kadar bloklar, `stopping on SIGTERM/SIGINT` yazar, sonra:
     - `rooms::stop_all(kRoomsStopFor)`: odalar kendi kendilerine bitecekleri gibi biter, kodları tuttuklarını `stop` içinde kaydeder, home'lar bittiklerini duyar.
@@ -291,5 +307,5 @@ Adım adım:
 - **HTTP rotaları olan yeni bir modül eklemek:** `src/<module>/*.cpp` ve `include/ansekai/<module>/*.hpp` oluşturun (glob, yeniden yapılandırmadan sonra .cpp dosyasını bulur), ona bir `add_routes(http::Router &)` fonksiyonu verin, başlığı `main.cpp` başında include edin ve rota bloğunda diğerleriyle birlikte çağırın. Ayarlara ihtiyacı varsa kullanılmadan önce bir `configure(config)` çağrısı ekleyin.
 - **Yeni bir arka plan işi eklemek:** `main` içinde diğerlerinin yanına bir `background(std::jthread([](std::stop_token stop) { ansekai::mymodule::run(stop); }));` ekleyin ve stop token tetiklendiğinde `run` dönsün. Yalnızca birkaç saniyede bir çalışması gerekiyorsa ve ucuzsa, onun yerine ticker'a bir `tick_step("name", [] { ... });` ekleyin. Durma sırasında veritabanına ulaşması gereken veriyi bellekte tutuyorsa, flush'ını `write_waiting()` ve ticker'a da ekleyin.
 - **Yeni bir kütüphane bağımlılığı eklemek:** `CMakeLists.txt` içine `pkg_check_modules(X REQUIRED IMPORTED_TARGET ...)` (veya `URL_HASH` ile sabitlenmiş bir `FetchContent_Declare`) ekleyin ve hedefi `target_link_libraries(ansekai_core PUBLIC ...)` içine ekleyin.
-- **Luau'yu yükseltmek:** `FetchContent_Declare(luau ...)` içindeki URL ve `URL_HASH` değerini değiştirin, yapılandırın ve `luau-saturate.cmake` FATAL_ERROR ile başarısız olursa yeni sürümün `VM/src/lnumutils.h` dosyasını okuyup iki `string(REPLACE ...)` desenini güncelleyin.
+- **Luau'yu yükseltmek:** `FetchContent_Declare(luau ...)` içindeki URL ve `URL_HASH` değerini değiştirin, yapılandırın ve `luau-saturate.cmake` FATAL_ERROR ile başarısız olursa yeni sürümün `VM/src/lnumutils.h` dosyasını okuyup iki `string(REPLACE ...)` desenini güncelleyin. `luau-time.cmake` de değiştirdiği bir yeri bulamazsa durur ve aradığı satırları yazar. Yeni sürümün kütüphanelerinde, süreyi hiç sormayan uzun döngülü başka fonksiyonlara bakın; yamalananları `code_test.cpp` dener.
 - **Birim testi eklemek:** `backend/tests/CMakeLists.txt` içine `ansekai_add_test(name name.cpp)` ekleyin.

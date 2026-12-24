@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 176 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
+# backend-migrations — bölüm 2: 128 ile 181 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 176 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 181 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -245,11 +245,31 @@ Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`
 
 `files`: bir yükleme bildirdiği kadarını getirir ve 12 saat içinde biter, silinen bir dosyanın baytları iki gün kalır. `cache`: silinen bir oyuncu anahtarlarını da götürür, küçülen bir sınır en uzun süredir kullanılmayan anahtarları düşürür. `player-data` ve `errors`: hiçbir sayının tutamadığı bir toplam, `upload_too_slow`, JSON derinliği, küçük harfli id'ler. `rooms`: home uzaktayken ne olduğu ve bir anahtarda son sözün kimde olduğu. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: bir member'a çağrının süresi ve boyutu, yavaş isim sunucuları, ağdan çıkarılmış bir home.
 
+### `177_count_by_statement.sql` — ifade başına sayaçlar ve çöpte boyutlar
+
+`storage_trash`, `bytes` (bir nesnenin boyutu, biri depoya bakana kadar boş) ve `game` (nesnenin adından yapılır) sütunlarını alır. Böylece bir oyunun orada yalnızca belli bir miktarı bekleyebilir ve diskte yer azaldığında önce en büyükler gider.
+
+Her oyunun `game_storage` satırı ilk andan itibaren vardır: `games_counters` trigger'ı `start_counters()` ile onu oyunla birlikte yapar, satırı olmayan oyunlar da onu burada alır. Yazan herkes bu satırı diğerlerinden önce alır (`data::line_up`), henüz olmayan bir satır ise alınamaz.
+
+Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. Çok satır silen bir ifade aynı iki sayacı her satır için değiştirirdi, her değişiklik bir öncekinden biraz daha yavaş: 18.000 satır 13 saniye sürerdi, artık 0,03 sürer. Trigger'lar ifadenin değişen satırlarını okur (`REFERENCING OLD TABLE AS removed NEW TABLE AS added`), oyuna göre toplar ve yardımcıyı bir kez çağırır.
+
+| Tablo | Trigger'lar | Yardımcı |
+| --- | --- | --- |
+| `player_data`, `realtime_nodes` | satır başına çalışan eskisi, her seferinde tek satırın yazıldığı INSERT ve UPDATE için kalır; DELETE için `player_data_removed`, `realtime_nodes_removed` | `add_storage` |
+| `content_texts`, `content_config`, `content_bundles` | `<tablo>_added`, `<tablo>_changed`, `<tablo>_removed` | `add_content_storage` |
+| `storage_files` | `storage_files_added`, `storage_files_changed`, `storage_files_removed`; son ikisi eski nesneyi boyutuyla `storage_trash`'e de koyar | `add_file_storage`, burada yeni |
+
 ### `178_access_ends_at_once.sql` — bir hesabı açan her şey için tek numara
 `users.access_epoch`, bir hesabın parolası ya da e-postası değişince artar; `email_codes` ve `second_factor_tickets`, yapıldıkları andaki numarayı taşır. Migration çalışırken bekleyenlerin değeri hesapları gibi 0'dır ve geçerli kalırlar. `oauth_tokens.names_family`, ailesini yazan yenileme token'larını eskilerden ayırır. Bir indeks, bir hesabın kodlarını bulur.
 
 ### `179_billing_starts.sql` — kullanım yalnızca ödemeler çalışırken ödenir
 `billing_spans`, ödemelerin ne zaman ve Paddle'ın hangi ortamında çalıştığını tutar: milisaniye olan `started_at`, her hesap bir kez ölçülene kadar boştur, bu tutulmadan önce çalışan ödemeler için 0'dır; `ended_at` çalışanda boştur (indeksi en fazla birine izin verir). `overage_use`, her hesap, ay ve sunucu için en son görülen sayıları (`seen`, `seen_at`) ve bunların ne kadarının hangi ortamda fiyatı olduğunu (`counted`) tutar; main'in sunucusu boş addır. `billing_servers`, her sunucunun her şeyi ne zamana kadar söylediğini tutar. Bunları `billing/counted.cpp` yazar. `plans-and-billing` sayfası, ödemesiz kullanımın ücretsiz olduğunu söyler.
+
+### `180_rooms_elsewhere_docs.sql` — kodun açtığı odalar ve başka sunuculardaki odalar hakkındaki docs sayfası
+`rooms` docs sayfasını metni üzerinde `replace` ile değiştirir: kodun açtığı bir oda çalıştırması kaydedilince başlar, home'u bekleyen bir çağrı on saniye sonra biter ve bir oyunun 32 MB'ı başka bir sunucuda bekleyebilir.
+
+### `181_limits_docs.sql` — sınırların belgeleri
+`cache`, `cluster`, `configuration`, `files`, `errors`, `player-data`, `luau`, `physics`, `worlds` ve `lag-compensation` sayfalarındaki cümleleri `replace` ile değiştirir: cache'teki bir anahtarın bellekte ne tuttuğu, en yavaş yükleme, `player_not_found`, `database_unavailable` ve `connection_lost`, kodun, bir dünya adımının ve bir çökmenin nasıl bittiği.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -275,7 +295,7 @@ Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `175_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `178_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
-4. Bir plan için yeni depolanan baytları saymak: 143 desenini kopyalayın (bir bayt sütunu, bir yardımcıyı çağıran tetikleyici fonksiyonu, bir backfill ve `leave_storage()` güncellemesi).
+4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

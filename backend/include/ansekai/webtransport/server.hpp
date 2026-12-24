@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -33,8 +34,12 @@ namespace ansekai::webtransport
         const http::Router *peers = nullptr;     // Calls of members, they go to this router like ones over HTTP
         std::size_t address_limit = 256;         // Connections one address has at once
 
-        // Is it the member of this name: it signed the secret only the two ends of this connection share. Before that nothing of a call is kept
-        std::function<bool(std::string_view name, std::string_view signature, std::string_view secret)> member = nullptr;
+        // The key of the member of this name when it signed the secret only the two ends of this connection share with it, empty for anybody else.
+        // Before that nothing of a call is kept
+        std::function<std::string(std::string_view name, std::string_view signature, std::string_view secret)> member = nullptr;
+
+        // The key every member has now, by its name: a connection of one that was taken out or has another key closes
+        std::function<std::map<std::string, std::string>()> member_keys = nullptr;
 
         // A file on a stream of its own in a session of the modules, its head then its bytes like the body of HTTP, it runs on the thread pool
         std::function<std::expected<std::shared_ptr<http::Exchange>, http::Response>(std::string_view head, const std::string &peer, bool secure, http::StreamContext context,

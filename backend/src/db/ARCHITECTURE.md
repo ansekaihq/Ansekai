@@ -89,8 +89,8 @@ The module writes no other files.
 - The next `thread_connection()` finds `alive()` false (also detects a connection closed while idle) and connects again inside the same `Database` (`connect_again`), so references to it stay good. While a `Transaction` is open it throws `08006` in place of that: the work before the break is gone, nothing after it may be kept.
 - Statement errors keep PostgreSQL's SQLSTATE; the connection stays usable.
 - `unavailable()` (state starts with `08`) lets `http/router.cpp` answer 503 `database_unavailable` and lets `main.cpp` retry the last write at shutdown.
-- A timeout drops the connection; no cancel is sent (unclear: no cancel call in this module), so the server may finish the statement.
-- `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction. Only the transaction is over; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
+- A statement that is only slow is ended by PostgreSQL itself (`statement_timeout`, a tenth of the timeout before the server would give up, 200 ms to 3 s): the caller gets `too_slow()`, the connection goes on and no other thread notices. Only a database that doesn't answer at all runs into the timeout here and counts as away.
+- `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction, or the time any statement has. Only the transaction is over, a route answers 503 like for a database that is away; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
 - `Transaction` destructor rolls back and swallows `DatabaseError`. A rollback that couldn't be sent marks the connection `broken_`, its open transaction must not end up in the next one.
 - `commit()` throws (`25P02`) when a statement of the transaction failed before, also when the code caught that error.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
@@ -107,14 +107,14 @@ The module writes no other files.
 ## Performance limits
 
 - One in-flight statement per connection, one connection per thread.
-- Default query timeout 30000 ms (from config); connect timeout `max(2, seconds of g_timeout)`.
-- Migration timeout 24 hours.
+- Default query timeout 30000 ms (from config), PostgreSQL ends a statement after 27 s of it; connect timeout `max(2, seconds of g_timeout)`.
+- Migration timeout 24 hours, without a `statement_timeout`.
 - All values are copied to strings; big results sit in memory as `Rows`.
 - `execute()` is not counted in metrics; `query()` is.
 
 ## How it is tested
 
-- `backend/tests/shares_test.cpp` `ids` tests `db::id`; the rest of the module has no unit test. `check_waits` in `backend/tests/e2e/server_code.py` holds a row from outside and sees a run end with `too_slow`.
+- `backend/tests/shares_test.cpp` `ids` tests `db::id`; the rest of the module has no unit test. `check_waits` in `backend/tests/e2e/server_code.py` holds a row from outside and sees a run end with `too_slow`. `test_slow_statement` in `faults.py` holds a table from outside: the call that needs it is told, the others go on.
 - `tests/fuzz/machine.hpp` calls `configure()` with a nonexistent socket so database calls fail like an unavailable database.
 - The end-to-end tests in `backend/tests/e2e` run a real server, which runs `wait_for_database` and `run_migrations`. The `deploy/test` run is described elsewhere (see [tests guide](../../../guide/en/backend-tests/README.md)).
 
@@ -124,6 +124,7 @@ The module writes no other files.
 - **Atomic work:** `Transaction tx(db); db.query(...); tx.commit();`, with `Limits` when it runs code of a game.
 - **An id from outside:** `WHERE id = $1` with `db::id(text)`, a text that is no id finds no row.
 - **A new limit of how many:** `Transaction`, `line_up` with a name of the game, count, insert, commit. Slow work before it.
+- **Work that may meet another transaction in the opposite order:** `again_on_deadlock` around a transaction of its own, it runs up to three times.
 - **Name already taken:** catch `DatabaseError` and test `unique_violation()`.
 - **New error helper:** add a method to `DatabaseError` in `database.hpp`, define it in `database.cpp`, compare `state_`.
 - **Change timeouts:** config values `database_timeout_seconds` and `database_wait_seconds` (read in `main.cpp`); per call, pass the `timeout` argument.

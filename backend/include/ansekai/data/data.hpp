@@ -47,7 +47,8 @@ namespace ansekai::data
         VersionConflict, // Someone wrote after the client read
         TooManyKeys,
         NotANumber, // Or a sum that no number can hold
-        StorageFull // The cloud saves of the plan are full
+        StorageFull, // The cloud saves of the plan are full
+        NoPlayer     // Deleted a moment ago, or never one of this game
     };
 
     // Is the text a good key
@@ -60,8 +61,9 @@ namespace ansekai::data
     bool known_access(std::string_view name);
 
     // Stand in line for the data of a player inside a transaction. The numbers of the game come first, every write moves them, and the player after them:
-    // whoever takes the two the other way around waits for one that waits for it, like code that gives coins to a player who saves at that moment
-    void line_up(db::Database &database, const std::string &game_id, const std::string &player_id);
+    // whoever takes the two the other way around waits for one that waits for it, like code that gives coins to a player who saves at that moment.
+    // False when the game has no such player; an empty id stands in line for the numbers of the game alone
+    bool line_up(db::Database &database, const std::string &game_id, const std::string &player_id);
 
     // Read the rules from the settings of the module, unknown values fall back to private
     Rules parse_rules(const std::string &settings);

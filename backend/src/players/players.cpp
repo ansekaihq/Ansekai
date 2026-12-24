@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/cache/cache.hpp"
+#include "ansekai/data/data.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/usage/cpu.hpp"
 
@@ -133,6 +134,32 @@ namespace
         }
 
         return access;
+    }
+
+    // Delete players of a game. Every write of their data takes the counters of the game first and the player after, so this does too.
+    // The condition names a player p, its value is $2
+    ansekai::db::Rows delete_rows(Database &database, const std::string &game_id, const std::string &condition, const std::string &value)
+    {
+        auto rows = ansekai::db::again_on_deadlock([&]
+        {
+            Transaction transaction(database);
+
+            ansekai::data::line_up(database, game_id, "");
+
+            auto gone = database.query("DELETE FROM players p WHERE p.game_id = $1 AND " + condition + " RETURNING p.id, p.game_id", {game_id, value});
+
+            transaction.commit();
+
+            return gone;
+        });
+
+        // Everything of a player in the database goes with the row, the cache knows no rows
+        for (const Row &row : rows)
+        {
+            ansekai::cache::drop_player(*row[1], *row[0]);
+        }
+
+        return rows;
     }
 } // namespace
 
@@ -420,21 +447,26 @@ int ansekai::players::delete_idle_guests(Database &database)
     // Sessions, saves, files and seats in rooms go with the row, the triggers give the bytes back to the plan
     for (;;)
     {
-        auto rows = database.query("DELETE FROM players WHERE id IN (SELECT p.id FROM game_tokens t JOIN players p ON p.game_id = t.game_id "
-                                   "WHERE t.guest_days > 0 AND " ANSEKAI_IDLE_GUEST("t.guest_days") " LIMIT $1) RETURNING id, game_id",
-                                   {std::to_string(kGuestBatch)});
+        auto next = database.query("SELECT t.game_id FROM game_tokens t WHERE t.guest_days > 0 AND EXISTS (SELECT 1 FROM players p WHERE p.game_id = t.game_id AND " ANSEKAI_IDLE_GUEST(
+                                       "t.guest_days") ") LIMIT 1");
 
-        for (const Row &row : rows)
-        {
-            ansekai::cache::drop_player(*row[1], *row[0]);
-        }
-
-        deleted += static_cast<int>(rows.size());
-
-        if (rows.size() < kGuestBatch)
+        if (next.empty())
         {
             return deleted;
         }
+
+        std::string game = *next.front()[0];
+        auto rows = delete_rows(database, game, "p.id IN (SELECT p.id FROM game_tokens t JOIN players p ON p.game_id = t.game_id "
+                                                "WHERE t.game_id = $1 AND t.guest_days > 0 AND " ANSEKAI_IDLE_GUEST("t.guest_days") " LIMIT $2)",
+                                std::to_string(kGuestBatch));
+
+        // All of them came back at this moment
+        if (rows.empty())
+        {
+            return deleted;
+        }
+
+        deleted += static_cast<int>(rows.size());
     }
 }
 
@@ -501,17 +533,7 @@ PlayerPage ansekai::players::list_players(Database &database, const std::string 
  */
 bool ansekai::players::delete_player(Database &database, const std::string &game_id, const std::string &player_id)
 {
-    auto rows = database.query("DELETE FROM players WHERE id = $1 AND game_id = $2 RETURNING id, game_id", {player_id, game_id});
-
-    if (rows.empty())
-    {
-        return false;
-    }
-
-    // Everything of the player in the database goes with the row, the cache knows no rows
-    ansekai::cache::drop_player(*rows.front()[1], *rows.front()[0]);
-
-    return true;
+    return !delete_rows(database, game_id, "p.id = $2", player_id).empty();
 }
 
 /**

@@ -44,7 +44,7 @@ client --POST /api/data/set--> http_call
        leases::forward(...)            nullopt (no lease)
        leases::before_access(write)    nothing to do
        Transaction
-         has_room        (line_up: numbers of the game, player; counts keys)
+         take_place      (line_up: numbers of the game, player; counts keys)
          saved_size      (old size)
          INSERT / UPSERT / UPDATE ... WHERE version = N  RETURNING
          usage::fits_plan(old, new)    false -> return StorageFull, no commit = rollback
@@ -61,8 +61,9 @@ node B (room starts)  --> rooms/network.cpp --> leases::grant
             if another node holds it: before_access(write) first;
             Transaction + lock player row; new token; read all entries;
             INSERT data_leases; keep Lease in memory; return {token, entries, space}
-            the same node again while its lease holds: the same token, longer, with seq = newest number written
-node B, every few seconds --> leases::renew(keep, release)   (+30 s each, one that ran out goes on too)
+            the same run of the node again while its lease holds: the same token, longer, with seq = newest number written;
+            a node that started again: a new token, the old lease is sealed
+node B, every few seconds --> leases::renew(keep, release)   (+30 s each in one statement, one that ran out goes on too)
 node B, its changes       --> leases::write_changes: per change check token, member, game;
                               write_change: player row and numbers of the game both free?  -> look at the lease again,
                                             seq > last seq -> set_entry/delete_entry (WritingChanges), commit
@@ -107,14 +108,14 @@ owner --> /api/game/data* --> signed-in user -> games::find_game (owner) -> play
 | Thread başına bayraklar | thread-local `writing_changes`, `caller` | `WritingChanges` ve `set_caller` ayarlar |
 | Dosyalar | yok | |
 
-Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik numarası) saklanmaz. `load` sonrası boştur; node saymaya devam ettiği için gönderdiği hiçbir şey eski görünmez.
+Bir lease'in bellekteki `written` numaraları (anahtar başına son değişiklik numarası) saklanmaz. 1000 anahtarın üstünde, iki dakikadır kimsenin sormadıkları unutulur. `load` sonrası boştur; node saymaya devam ettiği için gönderdiği hiçbir şey eski görünmez.
 
 ## 4. Thread'ler ve kilitler
 
 - Her istek thread'i kendi veritabanı bağlantısını kullanır (`db::thread_connection()`). Panel rotaları `RouteMode::Blocking`'dir.
-- Veritabanı kilidi: `line_up` önce oyunun sayılarını (`game_storage`), sonra oyuncu satırını kilitler; oyuncu verisi yazan herkes onu ilk iş olarak ve hep bu sırayla çağırır, böylece bir oyunun iki transaction'ı asla birbirini beklemez. Aynı oyuncu için iki yazım art arda çalışır. `grant` yalnızca oyuncu satırını kilitler.
+- Veritabanı kilidi: `line_up` önce oyunun sayılarını (`game_storage`), sonra oyuncu satırını kilitler; oyuncu verisi yazan herkes onu ilk iş olarak ve hep bu sırayla çağırır, böylece bir oyunun iki transaction'ı asla birbirini beklemez. Yüklemeler, dosya ve oyuncu silmeleri de aynı sırayı korur. Oyuncunun hâlâ orada olup olmadığını söyler: az önce silinmiş bir oyuncuya yazım `player_not_found` verir. Aynı oyuncu için iki yazım art arda çalışır. `grant` yalnızca oyuncu satırını kilitler.
 - `write_change` beklerken hiçbir şey tutmaz: oyunun sayılarını tutan bir home çalışması tam bu oyuncuyu almak üzere olabilir. Önce sayılar için sıraya girer ve oyuncuyu yalnızca satırı boşken alır, yoksa ikisini de bırakıp yeniden dener.
-- Bellek kilidi: `leases.cpp` içinde tek bir `std::mutex`. Kurallar: `seal` kilit tutulurken çağrılır (ve altında bir DB sorgusu çalıştırır). `before_access` ve `forward` ağ çağrılarını kilit bırakılmış olarak yapmalıdır; çünkü node başka bir thread'de cevap verir ve home'a geri çağrı yapabilir.
+- Bellek kilidi: `leases.cpp` içinde tek bir `std::mutex`. Kurallar: altında hiçbir şey veritabanına sormaz, her oyunun oyuncu verisinin her yazımı onu bekler. `seal` kilit tutulurken çağrılır; işaretler önce okunur, satırlar sonra silinir (`end_leases`). `before_access` ve `forward` ağ çağrılarını kilit bırakılmış olarak yapmalıdır; çünkü node başka bir thread'de cevap verir ve home'a geri çağrı yapabilir.
 - `grant` satır kilidini bekler; bu yüzden aynı transaction'da okumuş ve yazmak üzere olan home kodu (`line_up`) bir node tarafından geçilmez.
 - Ağ beklemeleri en çok `kMemberWait` (2 s) sürer ve çağıran thread'i bloklar. Gossip'in ölü bildiği bir member'a sorulmaz.
 
@@ -138,7 +139,7 @@ Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik n
 - Başka bir oyuncunun private anahtarı 403 değil 404 verir; böylece varlığı belli olmaz.
 - `Server` anahtarlarını istemciler yazamaz; pluginler ve panel yazabilir.
 - Panele yalnızca kullanıcı oturum açtıktan, oyunun sahibi olduktan (`games::find_game`) ve oyuncu o oyuna ait olduktan sonra güvenilir.
-- Lease tarafı: bir node yalnızca o oyun için kendisine verilen token altındaki veriyi değiştirebilir. `write_changes` token'ı, member'ı, oyun id'sini, lease'in açık olduğunu ya da home'un veriyi geri aldığından beri anahtara dokunmadığını ve değişiklik sırasını denetler. `grant` oyuncu id'sini ve oyuncunun oyunda olduğunu denetler. Ağ çağrısının kendisinin imzalı olup olmadığı `network` modülünde ele alınır (burada değil).
+- Lease tarafı: bir node yalnızca o oyun için kendisine verilen token altındaki veriyi değiştirebilir. `write_changes` token'ı, member'ı, oyun id'sini, lease'in açık olduğunu ya da home'un veriyi geri aldığından beri anahtara dokunmadığını, değişiklik sırasını ve anahtar ile değerin oyunun saklayabileceği şeyler olduğunu denetler. `grant` oyuncu id'sini ve oyuncunun oyunda olduğunu denetler. Ağ çağrısının kendisinin imzalı olup olmadığı `network` modülünde ele alınır (burada değil).
 - `storable`, PostgreSQL'in ya da yığının kaldıramayacağı `\0` ve derin iç içe geçmeyi durdurur. `valid_key` karakterleri sınırlar.
 - Tüm SQL parametre kullanır (`$1`...). Tek metin birleştirmesi sabit sütun listesi makrosudur.
 
@@ -149,7 +150,7 @@ Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik n
 - Okumalar tek sorgudur. Düz okumalar hiçbir zaman bir node'u beklemez.
 - `increment_entry` tek bir SQL ifadesidir, oku-değiştir-yaz döngüsü yoktur.
 - `grant` ayrıca tüm girdileri (en çok 100 değer) okur ve hesap toplamlarıyla `space` hesaplar.
-- `seal`, genel lease mutex'i altında bir DELETE çalıştırır; aynı anda çok sayıda seal buna sıralanır.
+- Çok sayıda lease birlikte biter ve yenilenir: işaretler için bir sorgu, satırlar için bir sorgu, biner biner.
 - `parse_rules` her istekte JSON ayrıştırır.
 
 ## 8. Nasıl test edilir
@@ -163,7 +164,7 @@ Bir lease'in bellekteki `written` haritası (anahtar başına son değişiklik n
 
 ## 9. Nasıl eklenir ya da değiştirilir
 
-1. **Yeni istemci işlemi (örneğin `data.append`)**: SQL fonksiyonunu `data.cpp` içine ekleyin ve `data.hpp` içinde bildirin (`increment_entry`'yi kopyalayın: forward, `before_access(true)`, `Transaction`, `has_room`, `fits_plan`, commit, `watch::data_changed`). `run_call` içine bir dal ve `add_routes` içine bir rota satırı ekleyin. Bir node veriyi tutabiliyorsa aynı adı `/api/network/data/apply` rotasının node tarafına ekleyin (`rooms/network.cpp` ve `rooms::remote_data::apply`) ve `forwarded_write` içinde ele alın.
+1. **Yeni istemci işlemi (örneğin `data.append`)**: SQL fonksiyonunu `data.cpp` içine ekleyin ve `data.hpp` içinde bildirin (`increment_entry`'yi kopyalayın: forward, `before_access(true)`, `Transaction`, `take_place`, `fits_plan`, commit, `watch::data_changed`). `run_call` içine bir dal ve `add_routes` içine bir rota satırı ekleyin. Bir node veriyi tutabiliyorsa aynı adı `/api/network/data/apply` rotasının node tarafına ekleyin (`rooms/network.cpp` ve `rooms::remote_data::apply`) ve `forwarded_write` içinde ele alın.
 2. **Yeni erişim düzeyi**: `Access`'e ekleyin, sonra `access_from`, `known_access`, `access_name`, sonra `run_call` içinde okuma ve yazmaya karar verin. Panel arayüzüne öğretin.
 3. **Bir sınırı değiştirme**: `data.hpp` içinde `kMaxValueSize`, `kMaxKeysPerPlayer`; `data.cpp` içinde `kMaxKeySize`, `kMaxValueDepth`; `routes.cpp` içinde `kMaxRules`. `kMaxValueSize`'ı istek boyutunun (16 KB) altında tutun; diğer modüller onu kullanır.
 4. **Lease sürelerini değiştirme**: `leases.cpp` başındaki sabitler. Node, `kLeaseLife`'tan daha sık yenilemelidir (`rooms/remote_data.cpp`).

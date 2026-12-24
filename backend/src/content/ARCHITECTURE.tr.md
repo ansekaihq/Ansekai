@@ -87,7 +87,7 @@ Her rota başarıda taze bir `draft(...)` JSON'u ile cevap verir, böylece panel
 
 ## 3. Durum ve nerede durduğu
 
-Modül bellekte hiçbir şey tutmaz. Önbellek (cache), global değişken ya da thread yoktur. Tüm durum PostgreSQL içindedir (tablolar `backend/migrations/128_content.sql` ile, depolama sayımı `143_content_storage.sql` ile yapılır).
+Modül bellekte hiçbir şey tutmaz. Önbellek (cache), global değişken ya da thread yoktur. Tüm durum PostgreSQL içindedir (tablolar `backend/migrations/128_content.sql` ile, depolama sayımı `143_content_storage.sql` ve `177_count_by_statement.sql` ile yapılır).
 
 | Tablo | Ne tutar | Not |
 |---|---|---|
@@ -96,7 +96,7 @@ Modül bellekte hiçbir şey tutmaz. Önbellek (cache), global değişken ya da 
 | `content_config` | Taslak yapılandırma: `game_id`, `key`, `type` (CHECK: bool, int, float, string, json), `value` jsonb | |
 | `content_versions` | Sürüm satırları: numara, varsayılan dil, sayılar, `created_at` | Depolamaya sayılmaz |
 | `content_bundles` | `game_id`, `version`, `language`, `body`, `etag` | Sürümlere `ON DELETE CASCADE` yabancı anahtarı |
-| `game_storage.content_bytes` | Metin, yapılandırma ve bundle baytları | Üç tablodaki satır tetikleyicileriyle tutulur; modül yalnızca okur |
+| `game_storage.content_bytes` | Metin, yapılandırma ve bundle baytları | Üç tablodaki tetikleyicilerle, ifade başına bir kez tutulur; modül yalnızca okur |
 
 Dosya ve nesne deposu (Kura) kullanılmaz. Özelliğin belge sayfası bir SQL satırıdır (`129_content_docs.sql`).
 
@@ -166,5 +166,5 @@ Bundle içinde gizli bir şey yoktur: anahtarı olan her oyun kendi canlı içer
 3. **Yeni panel işlemi**: `content.cpp` içinde önce `Transaction`, sonra `lock_settings` olan bir fonksiyon yazın, `content.hpp` içinde bildirin, gerekirse bir enum değeri ekleyin, `publish_answer` içinde (ya da `Save` switch'inde) eşleyin, `routes.cpp` içinde `panel_body` ya da `panel_version` kullanan bir işleyici ekleyin, `add_routes` içinde `RouteMode::Blocking` ile kaydedin. MCP veya OAuth ulaşacaksa rotayı ve iznini `src/oauth/oauth.cpp` dosyasına da ekleyin.
 4. **Dil geri dönüşünü değiştirmek**: `live_bundle` içindeki seçimi ve `content.hpp` içindeki yorumu düzenleyin, sonra `tests/e2e/content.py` dosyasını güncelleyin.
 5. **İstemci cevabına alan eklemek**: `publish` içinde kurulan gövdeyi değiştirin. Eski bundle'lar yeniden yayınlanana kadar eski şeklini korur.
-6. **Sütun ya da tablo eklemek**: sonraki numarayla yeni migration. Depolamaya sayılacaksa migration 143 gibi tetikleyiciler ekleyin.
+6. **Sütun ya da tablo eklemek**: sonraki numarayla yeni migration. Depolamaya sayılacaksa migration 177 gibi ifade başına tetikleyiciler ekleyin.
 7. Her özellik için `CHANGELOG.md` dosyasında Unreleased altına bir satır ekleyin.

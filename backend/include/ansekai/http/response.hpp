@@ -17,6 +17,7 @@ namespace ansekai::http
         std::string body = {};
         std::vector<std::pair<std::string, std::string>> headers = {};
         std::optional<uint64_t> length = std::nullopt; // Only a streaming route sets it, its body comes in pieces after the head
+        bool unheard = false;                          // It doesn't go out, the request ends when its client gives it up
     };
 
     // Make a response with a JSON error, code is for programs and it has no spaces

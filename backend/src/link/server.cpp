@@ -542,11 +542,17 @@ void Server::run()
         });
     });
 
-    socket.on_recv([&state](tsunagi::net::udp::RecvResult packet)
+    socket.on_recv([&state, told = std::chrono::steady_clock::time_point{}](tsunagi::net::udp::RecvResult packet) mutable
     {
         if (!packet)
         {
-            std::cerr << "recv failed: " << packet.error().message() << std::endl;
+            // The socket goes on by itself, an error that stays would write ten lines a second
+            if (auto now = std::chrono::steady_clock::now(); now - told > std::chrono::seconds(10))
+            {
+                told = now;
+                std::cerr << "recv failed: " << packet.error().message() << std::endl;
+            }
+
             return;
         }
 

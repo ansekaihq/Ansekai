@@ -6,19 +6,20 @@
 - Connections: when the clients of a thread read too slowly, the ones that hold the most go before the memory they share is full, and no longer the one that happened to write. A connection over TLS gives the memory of a big answer back.
 - Performance: slow requests of one game or one address have half of the threads at most, on HTTP, WebSocket, WebTransport and the link, and each address of a game stands in line by itself. A request counts to a game only with a key that was checked, anyone else counts by address.
 - WebTransport: calls of a room no longer hold up the connections of other players while the room is in its step, and a connection with a lot to send at once can't stop the server any more.
+- Link: the UDP port goes on after an error, the log tells one error in ten seconds.
 - Link: messages that come before their turn wait in 64 KB for 10 seconds, a game has a tenth of the table of sessions and an address 512 of them, a session that never sends a packet goes after 30 seconds.
 - Network: what a node answers the panel goes on as JSON or as the bytes of a file, whatever the node calls it, and nothing in it runs in the browser. Anything else is `node_failed`.
 - Network: a call to another server has one time for connecting, writing and the answer, 15 seconds in all. A server that hangs or stops reading holds up only the calls to itself, and an answer is 32 MB at most. A change that may have arrived is not sent a second time, the panel says that the server doesn't answer.
 - Network: a server the admin took out hears nothing more of the main: no accounts, no requests of the panel, no players. Its connections close, and its games show as down.
 - Network: a name server that is slow or doesn't answer no longer holds up calls to other servers, and it no longer closes the ports of a server. An address that changes stays open for ten more minutes, and `ansekai-firewall` takes one address in two spellings for one.
-- Network: a server whose clock was ahead and went back is seen alive after its next start. News of a new or a dead server reaches the others within seconds again, and a server asks for a name it doesn't know.
+- Network: a server whose clock was ahead and went back is seen alive after its next start. News of a new or a dead server reaches the others within seconds again, and a server asks for a name it doesn't know. Its question and the answer with the certificate fit in one frame of the network.
 - Network: a call over QUIC keeps its request until the other side has all of it, and a connection whose streams are used up is followed by a new one.
 - Network: a call over QUIC starts with the name and a signature of its member, a port that anyone reaches keeps nothing for a stranger. Servers from before this get HTTP from each other in place of QUIC until both are updated.
 - HTTP: a control character inside a line of a request is refused, and none leaves in a header.
 - Plugins: a plugin has at most 256 rpcs. A statement of a run that waits a second for a row another run holds, or takes 3 seconds, ends the run and the log says why. Hooks and jobs of a game wait in lines of their own, so its jobs don't push out its sign ins, and a game has 2 of the 8 threads they run on.
 - Loops: all loops of a game wait for the database at most ten times the code time of the plan in a second, and hold 2 of the 4 threads of loops.
 - Rooms: all rooms of a game share a time on the threads of a server, 500 ms a second with Solo, 2,000 with Studio and 4,000 with Live. Rooms that take more tick late and the log says so. A step that waits too long for the database is lost and logged, it no longer counts toward the failures that end a room or stop a loop. A key of the state has to be UTF-8, another one is an error of the code and no longer ends the room.
-- Rooms: a plugin or a loop that opens a room in another region waits for it only as long as the run may take.
+- Rooms: a plugin or a loop that opens rooms in other regions waits two seconds at most for all of them together. A room that didn't start closes at once and doesn't count for the plan, and a server that didn't answer is not asked for the next ones for ten seconds.
 - Deploy: a new server shows a setup code at the end of `install.sh` and `ship.sh --new`, the setup page asks for it.
 - Deploy: the backups are in `/var/backups/ansekai`, which only root reads. The ones in `/var/lib/ansekai/backups` go after their 14 days, a job that copies them needs the new folder. The README tells how a backup goes back.
 - Deploy: `release.sh` takes a member only by an address, leaves out an answer whose signatures don't hold and asks the next member when a package isn't the right one.
@@ -104,14 +105,30 @@
 - Security: `POST /api/setup` asks for the setup code that `install.sh` prints, when `ANSEKAI_SETUP_TOKEN` is set.
 - Mail: codes go out before everything else, 4 mails at a time, and a code that ran out isn't sent any more. An address signs up 30 times an hour at most. The mail about a plan request names the account, its words stay on the admin page.
 - CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one. ThreadSanitizer leaves libcrypto alone like the Cassandra driver: OpenSSL 3 reads its shared tables without a lock, two TLS starts on two threads looked like a race.
-- Storage: the bytes of a deleted or replaced file stay on the disk for two days, also those of a deleted player or game, so a backup of the database from the night before still finds them. They go earlier when the disk gets short, and 2 GB of them wait for one game at most. `ANSEKAI_KEEP_DELETED` changes the two days, in seconds.
+- Storage: the bytes of a deleted or replaced file stay on the disk for two days, also those of a deleted player or game, so a backup of the database from the night before still finds them. They go earlier when the disk gets short, and 2 GB or 10,000 of them wait for one game at most. When the disk is short the biggest go first. `ANSEKAI_KEEP_DELETED` changes the two days, in seconds.
 - Storage: once a day a server compares its files with its database, `ANSEKAI_FILE_CHECK` changes how often, in seconds. Bytes no row names go after six days, files without their bytes are an alert to the admins: a backup that was put back shows what doesn't fit.
-- Storage: an upload brings the bytes it named and no more, and ends within 12 hours (`upload_too_slow`). The bytes of one that was refused always go.
+- Storage: an upload brings the bytes it named and no more, and ends within 12 hours. After its first five minutes it has to bring 16 KB a second, a slower one gets `upload_too_slow`. The bytes of one that was refused go at once, and one whose database is away at its end gets a 503.
 - Storage: deleted files, the cleanup of the store and the cache have threads of their own. Timers of plugins and the counting of usage no longer wait for them.
-- Storage: an alert says when the log of the file store is broken in the middle, like after a power cut. The server goes on with everything before that place.
+- Storage: an alert says when the log of the file store is broken, like after a power cut, also when only its last changes are missing. The server goes on with everything it could read.
 - Worlds: a world that is uploaded again just when its old file leaves the disk keeps its bytes, and an upload brings them again when they are missing.
 - Cache: a smaller limit for a game, clearing it and making room for the saves of an account no longer hold up the cache of everyone. Out of the keys on disk of a game the ones nobody used for the longest go first.
 - Cache: a deleted player takes its keys along, also those without an end.
+- Cache: a key counts with all it takes in memory, about 0.4 KB besides its name and its value, and a key on disk counts there too with its name and about 0.6 KB. A cache of many small keys holds fewer of them than before.
+- Cache: a player has 1000 keys in a game, a new one above that takes the place of its oldest.
+- Cache: when the plans of all accounts give more memory than `ANSEKAI_CACHE_MEMORY`, every part is smaller by as much, whoever came first, and the admins get an alert.
+- Cache: an account whose plan got smaller drops what is too much at once.
+- Plugins, loops and rooms: `string.find`, patterns, `string.split` and `table.sort` end with the time of the code too, however long their texts are, and so does an answer or a value of the state with many tables.
+- Plugins, loops and rooms: when the server itself ends while code runs it remembers which code that was. Code it ended with twice in a day doesn't run again until it changes or the server gets a new version, its log says so. The admins get an alert with the game each time.
+- Plugins, loops and rooms: code that filled its memory leaves none of it behind. An error is told up to 2000 bytes and is never empty, and what isn't text in an error or a log line becomes a sign for it.
+- Loops: a loop somebody starts just when its game is stopped doesn't run.
+- Loops: a version that breaks while it says goodbye no longer marks the one after it as stopped.
+- Physics: a step ends with the time of the code, also with thousands of bodies in one place. Bodies can come and go without a step in between, and a world holds exactly `maxBodies`. A 2D world with thousands of bodies in one place steps much faster, once it has all pairs it may have it looks for no more.
+- Rooms: a step of the world of a room has 200 ms, a world that takes longer five times in a row ends its room.
+- Rooms: a removed key of the state leaves the screen of every player, also of one on UDP that got the key a moment before. The room remembers 10,000 removals and 1 MB of them, a player that missed more gets the whole state.
+- Rooms: the name of a part in `ansekai.history` is a text of 1 to 128 characters.
+- Performance: deleting many players, files, nodes or texts at once counts what they took once and not for each of them, 18,000 rows take 0.03 seconds in place of 13. A deleted game goes in small steps that hold nobody back.
+- Database: a statement that takes too long ends by itself with `database_unavailable`, everyone else goes on and no server counts as down for it.
+- Player Data: a write for a player who was just deleted gets `player_not_found`, for server code too.
 - Player Data: a sum that no number can hold is refused with `not_a_number` and the number from before stays. A value like that from before comes back as null and no longer closes the data of its player.
 - Player Data: the data of a player is lent once to the server of its room, in whatever letters the code writes the id, and what is no id is no player there too.
 - Player Data: code that writes several players in one run, like a gift from one to another, goes through at once also when one of them plays on another server or saves at the same moment. It waited three seconds and failed.
@@ -123,6 +140,21 @@
 - Rooms: a server that is slow or gone holds up only its own games. The word of the rooms to other servers, their writes and the changes for their copies go on beside it.
 - Rooms: a server that starts again counts its changes on, the first ones are no longer taken for old ones. When code of the home writes the data of a player who plays elsewhere, neither writes over the other; a change that comes too late is named in the log of the room and is an alert.
 - Rooms: a server closes only rooms of its own games on another one. No room starts while a server stops, a player who waits for a match stays in line, and the last changes have 30 seconds to leave.
+- Rooms: a call of a room that waits for the home of its game takes no thread there, and has its answer or an error after ten seconds. A game that writes without a pause no longer holds up the calls of other games on that server, nor its own.
+- Rooms: what a game keeps on another server than its home has a limit in memory and not only in number: 32 MB for the writes and calls that wait, 32 MB for the copies of what it read and 128 MB for the data of its players. A write above it gets an error, a player above it is reached over the network.
+- Rooms: a room that a plugin, a loop or another room opens starts once their run is saved. It finds what the run wrote before, and there is none when the run fails. A server that can't start it is told in the logs of the game, `ansekai.rooms.create` gave its id already.
+- Rooms: a room without a `tick` on another server goes on with a handler that waited for the home as soon as the answer is there, it waited for the next event of a player.
+- Rooms: a write of a room reaches the home once and in its order, also when the answer of a trip gets lost, a trip comes late or the server of the room starts again.
+- Rooms: a server of 1.18 loses no write of its rooms beside a main of this version. When the main has no room for them they come again.
+- Rooms: `ansekai.data.get` and `list` in a room on another server no longer give an old value after code of the home used the data of the player.
+- Network: a server that didn't answer once is called over TCP or QUIC again after ten seconds, also when calls to it never stop. They stayed on HTTP until then.
+- Network: a call to another server whose answer got lost isn't sent a second time, unless doing it twice changes nothing. A sum was added twice and a room opened twice then.
+- Player Data: many players in rooms on other servers no longer slow down the writes of every game when their servers say that they still hold them.
+- Network: a server that was taken out loses its connections over QUIC too, within two seconds.
+- Network: the name of a server the admin forgot stays free, also when the main wrote down in that moment that it was gone. A fresh server under the name could get `name_taken`.
+- Network and WebTransport: an error of a UDP port is in the log and the port goes on receiving.
+- Network: a server whose clock was more than a week ahead once is seen alive again, the others show it the number it signed then.
+- WebTransport: a player that closes its session and keeps the connection leaves its room at once.
 - WebTransport: a session may open 64 streams at once and no longer 64 in its whole life, a game that loads its files one by one gets all of them. A connection that closed frees what it held at once, and a handshake ends after 15 seconds.
 - Start: a server reads what its last run left before its first port opens. An error at the end of the start ends the process, systemd starts it again at once.
 

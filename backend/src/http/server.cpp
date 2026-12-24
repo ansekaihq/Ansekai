@@ -75,6 +75,7 @@ constexpr std::chrono::seconds kIdleSweep(5);
 constexpr std::chrono::seconds kRequestTime(30); // A request that started arriving must be whole by then, a client that sends a byte now and then holds nothing
 constexpr std::chrono::minutes kIdleTime(5);     // Above the two minutes Caddy keeps a connection, so it never sends on one that just closed
 constexpr std::chrono::minutes kDrainTime(2);    // A refused body is read to the end within this, a client that sends it a byte now and then holds nothing
+constexpr std::chrono::seconds kUnheardTime(30); // A request that gets no answer holds its connection this long, clients wait ten seconds or so
 constexpr std::chrono::seconds kUploadQuiet(60); // An upload that sends nothing this long, while the server reads, is given up
 constexpr std::chrono::seconds kReadQuiet(120);  // Bytes that wait for a client this long without one of them read, it is gone or holds them on purpose
 constexpr std::chrono::seconds kCloseTime(30);   // The last bytes of a connection go out within this, or while the client takes some of them now and then
@@ -113,6 +114,7 @@ namespace
         bool answering = false;    // The head of its answer went out
         bool stream_keep_alive = false;
         bool draining = false;     // A refused body is thrown away, the connection closes after it
+        bool unheard = false;      // Its request gets no answer, the connection stays until the client gives the request up
         bool file_socket = false;  // A WebSocket that carries one file, its exchange gets the bytes of binary messages
         bool file_head = false;    // Its head came, what follows is bytes
         bool file_skip = false;    // The exchange wants no more bytes, the rest is thrown away until its answer
@@ -168,7 +170,7 @@ namespace
 
         // A refused body that drains or a streamed answer whose head went out already had its answer
         const Connection &connection = found->second;
-        bool unanswered = connection.busy && !connection.closing && !connection.draining && !connection.answering;
+        bool unanswered = connection.busy && !connection.closing && !connection.draining && !connection.answering && !connection.unheard;
 
         if (unanswered || (always && now >= worker.quiet_until))
         {
@@ -331,9 +333,25 @@ namespace
         }
     }
 
+    // Nothing goes out for this request and nothing after it runs: a proxy between here and the client would answer a connection that closes
+    void leave_unheard(Worker &worker, uint64_t id)
+    {
+        Connection &connection = worker.connections.at(id);
+
+        connection.unheard = true;
+        connection.busy = true;
+        connection.changed = std::chrono::steady_clock::now();
+    }
+
     // Send the response and close the connection if it is the last one
     void respond(Worker &worker, uint64_t id, const Response &response, bool keep_alive)
     {
+        if (response.unheard)
+        {
+            leave_unheard(worker, id);
+            return;
+        }
+
         Connection &connection = worker.connections.at(id);
 
         // A client that sends request after request and reads no answer: they would wait in the memory of the writes that every connection shares,
@@ -452,7 +470,7 @@ namespace
                 connection->second.busy = false;
                 respond(worker, id, *response, keep_alive);
 
-                if (keep_alive && worker.connections.contains(id))
+                if (keep_alive && !response->unheard && worker.connections.contains(id))
                 {
                     serve(worker, id);
                 }
@@ -461,8 +479,13 @@ namespace
 
         if (!accepted)
         {
+            Request request;
+            Response busy = ansekai::http::busy_response();
+
+            ansekai::http::parse_request(*copy, request);
+            busy.unheard = worker.router.unheard(request);
             connection.busy = false;
-            respond(worker, id, ansekai::http::busy_response(), false);
+            respond(worker, id, busy, false);
         }
     }
 
@@ -509,6 +532,14 @@ namespace
         if (connection.body_left == 0)
         {
             connection.draining = false;
+
+            if (connection.unheard)
+            {
+                leave_unheard(worker, id);
+                pace(worker, id);
+                return;
+            }
+
             end_stream(worker, id, false);
             return;
         }
@@ -1561,6 +1592,18 @@ namespace
             {
                 int status = result.status == ParseStatus::TooLarge ? 431 : result.status == ParseStatus::Unsupported ? 501 : 400;
 
+                // More than this road takes, and its client would take that for the end of it. The body is read and nobody answers
+                if (result.status == ParseStatus::TooLarge && head.status == ParseStatus::Done && body_size <= kMaxDiscard && worker.router.unheard(request))
+                {
+                    connection.pending.erase(0, done + head.consumed);
+                    connection.body_left = body_size;
+                    connection.unheard = true;
+                    connection.draining = true;
+                    connection.changed = std::chrono::steady_clock::now();
+                    drain_body(worker, id);
+                    return;
+                }
+
                 // The rest of the bytes can't be trusted after this
                 respond(worker, id, ansekai::http::error_response(status, "bad_request"), false);
                 return;
@@ -2010,6 +2053,13 @@ void Server::work()
             if (connection.file_socket && !connection.closing && !connection.busy &&
                 ((!connection.file_head && now - connection.changed > kRequestTime) ||
                  (connection.file_head && connection.body_left > 0 && !connection.stream.recv_paused() && now - connection.heard > kUploadQuiet)))
+            {
+                closing.push_back(id);
+                continue;
+            }
+
+            // Its client gave the request up long ago
+            if (connection.unheard && !connection.draining && now - connection.changed > kUnheardTime)
             {
                 closing.push_back(id);
                 continue;

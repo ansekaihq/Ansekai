@@ -51,7 +51,7 @@ import usage
 import website
 from faultproxy import FaultProxy
 from harness import (ADMIN, CLIENT_ID, DATABASE, DATABASE_PROXY_PORT, FRONTEND_SECRET, GOOGLE_PORT, GOSSIP_PORT, MAIN_NAME, PEER_PORT, PORT, PUBLIC, SCYLLA_KEYSPACE, SCYLLA_PORT, SCYLLA_PROXY_PORT, SECRET_KEY, SETUP_TOKEN, SMTP_PORT, TCP_PORT,
-                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, proxies, running, server_environment, server_process, stop_nodes, wait_for_server)
+                     TLS_PORT, UDP_PORT, WITH_SCYLLA, FakeGoogle, FakeSmtp, cql, proxies, running, server_environment, server_process, stop_nodes, wait_for_server, check, sql)
 
 
 class Step:
@@ -89,6 +89,7 @@ PLAN = [
     Step(players, players.test_tokens),
     Step(players, players.test_player_list),
     Step(players, players.test_guests),
+    Step(players, players.test_player_goes_while_it_writes),
     Step(players, players.test_google_players),
     Step(players, players.test_guest_cleanup),
     Step(players, players.test_player_actions),
@@ -157,6 +158,12 @@ PLAN = [
     Step(native, native.test_native_reconnect, needs="admin"),
     Step(network, network.test_network, needs="admin"),
     Step(members, members.test_broken_member, needs="admin"),
+    Step(members, members.test_member_trips, needs="admin"),
+    Step(members, members.test_member_quic, needs="admin"),
+    Step(members, members.test_far_clock, needs="admin"),
+    Step(members, members.test_forgotten_member, needs="admin"),
+    Step(members, members.test_older_member, needs="admin"),
+    Step(members, members.test_silent_region, needs="admin"),
     Step(network, network.test_scylla_login, needs="admin"),
     Step(network, network.test_releases, needs="admin"),
     Step(network, network.test_rollouts, needs="admin"),
@@ -195,6 +202,8 @@ PLAN = [
     Step(security, security.test_slow_downloads),
     Step(security, security.test_quiet_sockets),
     Step(faults, faults.test_database_outage, needs="admin"),
+    Step(faults, faults.test_slow_statement, needs="admin"),
+    Step(faults, faults.test_refused_upload, needs="admin"),
     Step(faults, faults.test_scylla_outage, needs="admin"),
     Step(faults, faults.test_silent_player, needs="admin"),
     Step(faults, faults.test_main_restart_keeps_regions, needs="admin"),
@@ -212,6 +221,10 @@ PLAN = [
     Step(latency, latency.test_home_away, needs="admin"),
     Step(latency, latency.test_node_comes_back, needs="admin"),
     Step(latency, latency.test_remote_gift, needs="admin"),
+    Step(latency, latency.test_remote_open, needs="admin"),
+    Step(latency, latency.test_remote_flood, needs="admin"),
+    Step(latency, latency.test_blocked_call, needs="admin"),
+    Step(latency, latency.test_older_node, needs="admin"),
     Step(stress, stress.test_http_stress, named=True),
     Step(faults, faults.test_disk_full, needs="admin"),
     Step(faults, faults.test_main_crash, needs="admin"),  # Last, the main of the run is another process after it
@@ -241,6 +254,19 @@ def pick(names):
     return [step for step in PLAN if step.name in wanted or (step.gives and step.gives in needed)]
 
 
+def left_open(name):
+    """A connection that stays inside a transaction does all its later work in it, and nobody sees that until it ends or it is lost."""
+    idle = f"FROM pg_stat_activity WHERE datname ~ '^{DATABASE}(_node[0-9])?$' AND state LIKE 'idle in transaction%'"
+    held = "now() - xact_start > interval '2 seconds'"
+    ending = time.monotonic() + 3
+
+    # Work that is on its way right now may be between two statements
+    while (found := sql("postgres", f"SELECT pid || ': ' || left(query, 300) {idle} AND {held} LIMIT 1")) and time.monotonic() < ending:
+        time.sleep(0.5)
+
+    check(not found, f"after {name} a connection stays inside a transaction, its last statement: {found}")
+
+
 def run(steps):
     results = {}
     total = time.monotonic()
@@ -254,6 +280,7 @@ def run(steps):
             results[step.gives] = result
 
         print(f"  {step.name:<32} {time.monotonic() - started:6.1f} s", flush=True)
+        left_open(step.name)
 
     running["test"] = ""
     print(f"ok, {len(steps)} tests in {time.monotonic() - total:.0f} s")

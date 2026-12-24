@@ -121,6 +121,7 @@ namespace
 
     thread_local std::vector<std::function<void()>> *t_held = nullptr;
     thread_local std::vector<std::function<void()>> t_held_changes;
+    thread_local std::vector<std::function<void()>> t_held_last;
 
     // Listeners hear it only after the write is safe, a module that is closed to clients stays quiet
     void announce(const std::string &game_id, const Rules &rules, bool sdk_access, const Change &change, int64_t written)
@@ -732,6 +733,7 @@ namespace
 HeldChanges::HeldChanges()
 {
     t_held_changes.clear();
+    t_held_last.clear();
     t_held = &t_held_changes;
 }
 
@@ -742,6 +744,7 @@ HeldChanges::~HeldChanges()
 {
     t_held = nullptr;
     t_held_changes.clear();
+    t_held_last.clear();
 }
 
 /**
@@ -759,6 +762,28 @@ void ansekai::realtime::after_commit(std::function<void()> tell)
 }
 
 /**
+ * Run when the listeners were told
+ */
+void ansekai::realtime::after_told(std::function<void()> last)
+{
+    if (t_held != nullptr)
+    {
+        t_held_last.push_back(std::move(last));
+        return;
+    }
+
+    last();
+}
+
+/**
+ * Does the thread hold its changes
+ */
+bool ansekai::realtime::holding()
+{
+    return t_held != nullptr;
+}
+
+/**
  * Tell the listeners
  */
 void HeldChanges::release()
@@ -771,6 +796,13 @@ void HeldChanges::release()
     }
 
     t_held_changes.clear();
+
+    for (const auto &last : t_held_last)
+    {
+        last();
+    }
+
+    t_held_last.clear();
 }
 
 /**

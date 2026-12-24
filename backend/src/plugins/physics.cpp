@@ -1,5 +1,6 @@
 #include "ansekai/plugins/physics.hpp"
 
+#include "ansekai/plugins/physics_step.hpp"
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/worlds/room_world.hpp"
 
@@ -45,6 +46,8 @@
  * Usings
  */
 using ansekai::plugins::physics::Host;
+using ansekai::plugins::physics::kMoving;
+using ansekai::plugins::physics::kStill;
 using ansekai::plugins::physics::Paying;
 
 /**
@@ -56,11 +59,7 @@ constexpr float kMaxSize = 10000.0f; // Meters, a shape or a place further out i
 constexpr float kStepLength = 1.0f / 60.0f; // A step longer than this is split into collision steps
 constexpr std::size_t kMaxContacts = 1024; // Kept for one step, more are dropped
 constexpr int kMinPairs = 64;
-
-constexpr JPH::ObjectLayer kStill = 0;
-constexpr JPH::ObjectLayer kMoving = 1;
-constexpr JPH::BroadPhaseLayer kStillLayer(0);
-constexpr JPH::BroadPhaseLayer kMovingLayer(1);
+constexpr int kJoinedAtOnce = 96; // The tree is built again after this many, a search through a much deeper one runs out of its stack and misses bodies
 
 namespace
 {
@@ -83,54 +82,14 @@ namespace
         return moved;
     }
 
-    // Only two layers: what never moves doesn't collide with itself
-    class Layers final : public JPH::BroadPhaseLayerInterface
-    {
-    public:
-        JPH::uint GetNumBroadPhaseLayers() const override
-        {
-            return 2;
-        }
-
-        JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
-        {
-            return layer == kStill ? kStillLayer : kMovingLayer;
-        }
-
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-        const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
-        {
-            return layer == kStillLayer ? "still" : "moving";
-        }
-#endif
-    };
-
-    class LayerVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter
-    {
-    public:
-        bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override
-        {
-            return layer == kMoving || broad == kMovingLayer;
-        }
-    };
-
-    class LayerPairs final : public JPH::ObjectLayerPairFilter
-    {
-    public:
-        bool ShouldCollide(JPH::ObjectLayer first, JPH::ObjectLayer second) const override
-        {
-            return first == kMoving || second == kMoving;
-        }
-    };
-
-    const Layers layers;
-    const LayerVsBroadPhase layer_vs_broad_phase;
-    const LayerPairs layer_pairs;
+    const ansekai::plugins::physics::Layers layers;
 
     // Pairs that touched for the first time in the last step
-    class Contacts final : public JPH::ContactListener
+    class Contacts final : public ansekai::plugins::physics::ContactTime
     {
     public:
+        using ContactTime::ContactTime;
+
         std::vector<std::pair<JPH::BodyID, JPH::BodyID>> added;
 
         void OnContactAdded(const JPH::Body &first, const JPH::Body &second, const JPH::ContactManifold &, JPH::ContactSettings &) override
@@ -148,11 +107,16 @@ namespace
         Host *host;
         JPH::TempAllocatorMalloc temporary;
         JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-        Contacts contacts;
+        ansekai::plugins::physics::StepTime time;
+        ansekai::plugins::physics::LayerVsBroadPhase layer_vs_broad_phase{time};
+        ansekai::plugins::physics::LayerPairs layer_pairs{time};
+        Contacts contacts{time};
         std::vector<std::pair<JPH::BodyID, JPH::BodyID>> last_contacts;
+        unsigned max_bodies;
+        ansekai::plugins::physics::Tree tree;
         JPH::PhysicsSystem system; // Last, so it goes first and the listener is still there while it stops
 
-        explicit World(Host &owner) : host(&owner)
+        World(Host &owner, unsigned bodies) : host(&owner), max_bodies(bodies)
         {
         }
 
@@ -442,13 +406,13 @@ namespace
         int bodies = static_cast<int>(number_option(state, 1, "maxBodies", ansekai::plugins::physics::kDefaultBodies, 1, ansekai::plugins::physics::kMaxBodies));
         JPH::Vec3 gravity = vector_option(state, 1, "gravity", JPH::Vec3(0, -9.81f, 0));
 
-        auto world = std::make_shared<World>(host);
+        auto world = std::make_shared<World>(host, static_cast<unsigned>(bodies));
 
         host.worlds++;
         // Jolt keeps hash maps of pairs, they need some room even for a tiny world
         auto pairs = static_cast<JPH::uint>(std::max(bodies * 2, kMinPairs));
 
-        world->system.Init(static_cast<JPH::uint>(bodies), 0, pairs, pairs, layers, layer_vs_broad_phase, layer_pairs);
+        world->system.Init(ansekai::plugins::physics::Tree::room_for(world->max_bodies), 0, pairs, pairs, layers, world->layer_vs_broad_phase, world->layer_pairs);
         world->system.SetGravity(gravity);
         world->system.SetContactListener(&world->contacts);
 
@@ -492,13 +456,19 @@ namespace
             settings.mMassPropertiesOverride.mMass = static_cast<float>(number_option(state, 2, "mass", 1, 0.001, 1e6));
         }
 
-        JPH::BodyID id = world->system.GetBodyInterface().CreateAndAddBody(settings, motion == JPH::EMotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+        JPH::BodyID id;
+
+        if (world->system.GetNumBodies() < world->max_bodies)
+        {
+            id = world->system.GetBodyInterface().CreateAndAddBody(settings, motion == JPH::EMotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+        }
 
         if (id.IsInvalid())
         {
             luaL_errorL(state, "this world is full, ask for more with maxBodies");
         }
 
+        world->tree.joined(world->system);
         push_body(state, world, id);
 
         return 1;
@@ -559,6 +529,7 @@ namespace
         int collision_steps = std::clamp(static_cast<int>(std::ceil(seconds / kStepLength)), 1, ansekai::plugins::physics::kMaxCollisionSteps);
 
         world.contacts.added.clear();
+        world.time.start(world.host->deadline());
         world.system.Update(static_cast<float>(seconds), collision_steps, &world.temporary, &world.jobs);
         world.last_contacts = std::move(world.contacts.added);
         world.contacts.added = {};
@@ -1352,6 +1323,18 @@ void ansekai::plugins::physics::open_room_sync(lua_State *state, RoomLink &room)
 void ansekai::plugins::physics::start()
 {
     start_jolt();
+}
+
+/**
+ * A body joined a system
+ */
+void ansekai::plugins::physics::Tree::joined(JPH::PhysicsSystem &system)
+{
+    if (++joined_ >= kJoinedAtOnce)
+    {
+        joined_ = 0;
+        system.OptimizeBroadPhase();
+    }
 }
 
 /**

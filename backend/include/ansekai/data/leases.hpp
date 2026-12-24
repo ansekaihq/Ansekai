@@ -22,7 +22,8 @@ namespace ansekai::data::leases
                                           const nlohmann::json &arguments);
 
     // The data of a player for a room on a member: the token of the lease and every entry with its version, empty when the player isn't of the game
-    std::optional<nlohmann::json> grant(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &member);
+    // The start names the run of the member that asks: another one gets a lease of its own, nothing of the run before counts under it
+    std::optional<nlohmann::json> grant(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &member, const std::string &start);
 
     // Keep the leases of a member that it still uses, give the tokens that are still good; the others it gave up
     // One that ran out while a server or the network was away goes on, unless somebody else needed the data meanwhile

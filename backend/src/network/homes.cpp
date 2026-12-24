@@ -69,6 +69,7 @@ constexpr std::chrono::seconds kOpenFor(10);
 constexpr std::chrono::seconds kJobPeriod(10);
 constexpr uint64_t kKeyRounds = 6; // A node asks the main for the key of gossip every minute
 constexpr const char *kPendingGiveUp = "2 minutes";   // A home that didn't take a new game for this long loses it
+constexpr std::chrono::seconds kPurgeFor(10); // In one round, a big game goes over many of them
 constexpr const char *kPurgeAfter = "60 days";        // What a deleted game kept stays this long, its record and bills stay for good
 
 namespace
@@ -397,10 +398,29 @@ namespace
     // Games deleted long enough ago lose what they kept, on every server for its own games
     void purge_deleted(Database &database)
     {
-        for (const auto &row : database.query("SELECT id FROM games WHERE purged_at IS NULL AND deleted_at < now() - $1::interval", {kPurgeAfter}))
+        auto until = std::chrono::steady_clock::now() + kPurgeFor;
+
+        for (const auto &row : database.query("SELECT id FROM games WHERE purged_at IS NULL AND deleted_at < now() - $1::interval ORDER BY deleted_at", {kPurgeAfter}))
         {
-            ansekai::loops::stop_game(*row[0]);
-            ansekai::games::purge_game(database, *row[0]);
+            // A game that can't go leaves the ones after it their turn
+            try
+            {
+                ansekai::loops::stop_game(*row[0]);
+
+                if (!ansekai::games::purge_game(database, *row[0], until))
+                {
+                    return;
+                }
+            }
+            catch (const ansekai::db::DatabaseError &error)
+            {
+                if (error.unavailable())
+                {
+                    throw;
+                }
+
+                std::cerr << "what the deleted game " << *row[0] << " kept stays for now: " << error.what() << std::endl;
+            }
         }
     }
 
@@ -631,6 +651,19 @@ std::expected<Answer, Response> ansekai::network::homes::call_member(const std::
         breaker.in_flight++;
     }
 
+    // Counted down however the call ends, one that threw would keep its place among the calls of the member until the next start
+    struct InFlight
+    {
+        const std::string &member;
+
+        ~InFlight()
+        {
+            std::scoped_lock lock(breakers_mutex);
+
+            breakers[member].in_flight--;
+        }
+    } in_flight{home};
+
     auto started = Clock::now();
     std::string format = std::to_string(ansekai::network::protocol::sending());
     Answer answer;
@@ -650,8 +683,6 @@ std::expected<Answer, Response> ansekai::network::homes::call_member(const std::
 
     std::scoped_lock lock(breakers_mutex);
     Breaker &breaker = breakers[home];
-
-    breaker.in_flight--;
 
     if (answer.status != 0)
     {
@@ -996,6 +1027,16 @@ void ansekai::network::homes::load_members(Database &database)
     std::scoped_lock lock(keys_mutex);
 
     members = std::move(names);
+}
+
+/**
+ * Is it a member of the network
+ */
+bool ansekai::network::homes::in_network(const std::string &member)
+{
+    std::scoped_lock lock(keys_mutex);
+
+    return members && members->contains(member);
 }
 
 /**

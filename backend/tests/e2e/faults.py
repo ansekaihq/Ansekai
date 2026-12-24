@@ -6,6 +6,7 @@ The server must answer at once that it can't, keep its threads alive, tell syste
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -150,6 +151,63 @@ def test_database_outage(admin, path):
     check(back(owner), "and works again once it answers")
     status, _, text = call("POST", "/api/players/register", {"email": "after-hang@example.com", "password": "a good password"}, extra=key)
     check(status in (200, 201), f"a player registers after the hang, got {status} {text}")
+
+
+def test_slow_statement(admin, path):
+    owner = new_account("faults.slow@example.com")
+    game_id = json.loads(create_game(owner, "Slow")[2])["game"]["id"]
+
+    # Somebody holds a table for longer than a statement may take: the call that needs it is told, nobody else notices
+    holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-c", f"BEGIN; LOCK TABLE loops IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep({DATABASE_TIMEOUT + 3})"],
+                              stdout=subprocess.DEVNULL)
+    time.sleep(0.5)
+    held = []
+    caller = threading.Thread(target=lambda: held.append(timed("GET", f"/api/game/loops?id={game_id}", cookie=owner)))
+    caller.start()
+    others = []
+
+    while holder.poll() is None:
+        others.append(timed("GET", "/api/games", cookie=owner)[0])
+        time.sleep(0.05)
+
+    caller.join()
+    status, body, took = held[0]
+    check(status == 503 and body.get("error") == "database_unavailable" and took < DATABASE_TIMEOUT + 1, f"a statement that waits too long ends, got {status} {body} in {took:.1f} s")
+    check(len(others) > 20 and set(others) == {200}, f"the others go on, got {sorted(set(map(str, others)))} in {len(others)} calls")
+    check(timed("GET", f"/api/game/loops?id={game_id}", cookie=owner)[0] == 200, "and so does that call afterwards")
+
+
+def test_refused_upload(admin, path):
+    owner = new_account("faults.upload@example.com")
+    game_id = json.loads(create_game(owner, "Refused")[2])["game"]["id"]
+    waiting = f"SELECT count(*) FROM storage_trash WHERE object LIKE '{game_id}/%'"
+
+    # The database goes away between the bytes of an upload and its file: nobody has the bytes, they don't wait a day
+    with socket.create_connection(("127.0.0.1", PORT), timeout=20) as upload:
+        upload.sendall(f"POST /api/storage/upload?gameId={game_id}&name=lost.bin HTTP/1.1\r\nHost: x\r\nCookie: {owner}\r\nContent-Type: application/octet-stream\r\n"
+                       f"Content-Length: 100000\r\n{''.join(f'{name}: {value}' + chr(13) + chr(10) for name, value in PANEL.items())}\r\n".encode() + b"x" * 50000)
+        ending = time.monotonic() + 10
+
+        while sql(DATABASE, waiting) != "1" and time.monotonic() < ending:
+            time.sleep(0.05)
+
+        check(sql(DATABASE, waiting) == "1", "the upload began")
+        proxies["database"].set("down")
+
+        try:
+            upload.sendall(b"x" * 50000)
+            answer = upload.recv(4096).decode()
+        finally:
+            proxies["database"].set("up")
+
+    check(" 201 " not in answer.split("\r\n")[0], f"an upload without its database makes no file, got {answer[:80]}")
+    check(back(owner), "the database is back")
+    ending = time.monotonic() + 30
+
+    while sql(DATABASE, waiting) != "0" and time.monotonic() < ending:
+        time.sleep(0.5)
+
+    check(sql(DATABASE, waiting) == "0", "its bytes go with the next sweeps")
 
 
 def test_scylla_outage(admin, path):

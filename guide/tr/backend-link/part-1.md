@@ -316,7 +316,7 @@ Seçenekleri, tablo referansını ve işleyiciyi saklar ve iş parçacığı hav
 Akışta anlatıldı. Özel noktalar:
 - `tsunagi::Loop` seçenekleri: 1024 girdi, 2048 baytlık 1024 tampon. Tampon boyutu aynı zamanda UDP paketleri için pratik bir sınırdır.
 - TCP kabul callback'i: hatada `std::cerr`'e yazar ve devam eder. Aksi halde karşı tarafın IP'si (`http::peer_address(fd)`) için, `address_limit` ve `descriptors_for_connections()`'ın yarısı ile kurulmuş yerel bir `core::Places`'ten yer alır, yer yoksa soketi kapanmaya bırakır; sonra yeriyle birlikte bir `Connection` yapar ve `on_recv` ayarlar. Boş okuma ya da hata bağlantıyı siler. `pending` 4 + 2*16 KiB'ı aşarsa bağlantı kapatılır. Aksi halde `take_stream_bytes` çalışır.
-- UDP alımı: hatalar yazdırılır; kesilmiş datagramlar yok sayılır; diğerleri `take_packet`'e gider.
+- UDP alımı: soket bir hatadan sonra devam eder, log on saniyede bir tanesini söyler; kesilmiş datagramlar yok sayılır; diğerleri `take_packet`'e gider.
 - Zamanlayıcılar: her 10 sn'de `expire`, her 10 sn'de `sweep`. Tarama, 30 sn içinde hiç geçerli paket üretmemiş ya da 5 dk boyunca üretmemiş bir bağlantıyı siler. Taşıdığı oturum gittiyse ya da artık başka bir bağlantıdaysa paketsiz 30 sn yeter.
 - Loop her şeye sahiptir; `run` loop bitene kadar bloklanır. `main.cpp` onu bir `std::jthread` içinde çalıştırır ve fırlatırsa "link server failed" yazdırır. `listen` ya da `bind` başarısız olursa, istisna iş parçacığını bitirir ve backend'in geri kalanı devam ederken link kapalı kalır.
 

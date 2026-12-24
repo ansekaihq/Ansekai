@@ -1,4 +1,5 @@
 """A member that is broken or in wrong hands: what it answers, how it reads, what it says in gossip and what it still hears once it is out."""
+import asyncio
 import hashlib
 import hmac
 import http.client
@@ -6,15 +7,18 @@ import http.server
 import json
 import os
 import socket
+import ssl
+import subprocess
+import sys
 import threading
 import time
 
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from harness import *  # noqa: F401,F403
-from network import signed_by
+from network import member_call, signed_by
 
 
 def raw_public(private):
@@ -24,8 +28,8 @@ def raw_public(private):
 class Member:
     """A server of the network the test plays: it joined with a code and has its own key, its answers and its silence are up to the test."""
 
-    def __init__(self, admin, path, region):
-        self.port = PORT + 50
+    def __init__(self, admin, path, region, offset=50):
+        self.port = PORT + offset
         self.name = f"http://127.0.0.1:{self.port}"
         self.region = region
         self.key = Ed25519PrivateKey.generate()
@@ -34,10 +38,14 @@ class Member:
         self.requests = []   # The calls that came over HTTP
         self.packets = []    # The messages of gossip that came
         self.links = []      # The connections of other members on the peer port
+        self.calls = 0       # Calls it took there and never answered
         self.peer = 0        # The port it tells for them, 0 while it has none
         self.incarnation = int(time.time() * 1000)
         self.running = True
         self.quiet = False   # Says and answers nothing in gossip
+        self.hangs_up = False  # Takes a call on its peer port and goes away before it answers
+        self.software = "1.19.0"
+        self.newest = 3      # The newest format of calls and gossip it speaks, 2 is a build of 1.18
 
         code = join_code(admin, path)
         self.network = code.split(":")[1]
@@ -111,6 +119,13 @@ class Member:
         self.http.shutdown()
         self.http.server_close()
         self.udp.close()
+
+        # The thread that waits for a connection holds the port until it wakes up
+        try:
+            self.tcp.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
         self.tcp.close()
 
         for link in self.links:
@@ -119,7 +134,7 @@ class Member:
     def itself(self):
         stamp = signed_by(self.private, f"ansekai-alive\n{self.network}\n{self.name}\n{self.incarnation}\n{self.port + 5}".encode()).decode()
         return {"n": self.name, "r": "node", "g": self.region, "p": self.port + 5, "s": "alive", "i": self.incarnation, "c": self.certificate, "k": stamp,
-                "v": {"software": "1.19.0", "oldest": 2, "newest": 3, "peer": self.peer}}
+                "v": {"software": self.software, "oldest": 2, "newest": self.newest, "peer": self.peer}}
 
     def say(self, message, first=None):
         # One packet of gossip in the second format, it starts with the member itself
@@ -179,7 +194,12 @@ class Member:
                 hello = b""
 
                 while len(hello) < 5 or len(hello) < 5 + hello[4] + 8 + 16 + 64 + 128:
-                    hello += link.recv(4096)
+                    more = link.recv(4096)
+
+                    if not more:
+                        raise OSError("the other side went away")
+
+                    hello += more
 
                 rest = hello[5 + hello[4] + 8:]
                 client_nonce, client_exchange = rest[:16], rest[16:80]
@@ -187,6 +207,10 @@ class Member:
                 exchange = raw_public(X25519PrivateKey.generate()).encode()
                 signed = b"peer-welcome-2\n" + self.network.encode() + b"\n" + self.name.encode() + b"\n" + client_nonce + nonce + b"\n" + client_exchange + b"\n" + exchange
                 link.sendall(b"AKP2" + nonce + exchange + signed_by(self.private, signed))
+
+                if self.hangs_up:
+                    self.calls += 1 if link.recv(65536) else 0
+                    link.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
@@ -299,6 +323,14 @@ def test_broken_member(admin, path):
         wait_for(lambda: not listed().get("peerPort"), "the main forgets its peer port")
         time.sleep(10)  # The main leaves it alone for a while after calls without an answer
 
+        # The name of its build is cut at a whole letter, the page of the network shows it
+        member.software = "ş" * 20 + "x" + "ü" * 40
+        member.incarnation += 1
+        wait_for(lambda: listed().get("software", "").startswith("şş"), "the page shows the name of its build")
+        check(listed()["software"] == "ş" * 20 + "x" + "ü" * 11, f"as far as it goes, got {listed()['software']!r}")
+        member.software = "1.19.0"
+        member.incarnation += 1
+
         # Gossip: a field of another type is no news, and ends nothing
         first = member.itself()
 
@@ -322,7 +354,15 @@ def test_broken_member(admin, path):
             return [item for _, message in member.packets[since:] for item in message.get("u", [])[1:] + (message["x"] if isinstance(message.get("x"), list) else [])
                     if isinstance(item, dict) and item["n"] == name and "c" in item and kind in (None, message["t"])]
 
-        wait_for(lambda: told(newcomer["name"]), "the news of it comes with its certificate")
+        # Each piece of news goes to members picked by chance a few times, all of them may miss this one. A member asks for a name it doesn't know then,
+        # and it gets one that is alive: nobody answers under this name, it is suspect a few seconds after it joined
+        def known():
+            if not told(newcomer["name"]):
+                member.say({"t": "who", "x": [newcomer["name"]]})
+
+            return told(newcomer["name"])
+
+        wait_for(known, "the news of it comes with its certificate")
         check(max(size for size, _ in member.packets) <= 1400, f"every packet fits in a frame, the longest has {max(size for size, _ in member.packets)} bytes")
 
         # A name this server doesn't know is asked for, and one it knows is told with its certificate
@@ -391,3 +431,508 @@ def test_broken_member(admin, path):
         member.close()
         main_sql(f"DELETE FROM network_members WHERE name = 'http://127.0.0.1:9'")
         main_sql(f"DELETE FROM games WHERE home = '{member.name}'")
+
+
+def hold_row(game):
+    """A session that holds the numbers of a game, every write of its player data waits for them."""
+    holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    holder.stdin.write(f"BEGIN;\nSELECT 1 FROM game_storage WHERE game_id = '{game}' FOR UPDATE;\n\\echo held\n")
+    holder.stdin.flush()
+
+    while holder.stdout.readline().strip() != "held":
+        check(holder.poll() is None, "the session of the test holds its row")
+
+    return holder
+
+
+def let_go(holder):
+    holder.stdin.close()
+    holder.wait()
+
+
+def test_member_trips(admin, path):
+    # The home of a game runs what a member sends for its rooms once and in order: a trip that comes late or a second time does nothing again
+    give_plan(admin, "live")
+    member = Member(admin, path, "Faraway", 80)
+
+    def panel(route, body):
+        status, _, text = call("POST", route, body, cookie=admin)
+        return status, json.loads(text) if text else {}
+
+    def listed():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"]
+        return next((item for item in members if item["name"] == member.name), {})
+
+    try:
+        wait_for(lambda: listed().get("status") == "alive" and listed()["lastSeen"] > 0, "the main hears the member")
+        member.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+        game = json.loads(create_game(admin, "Trips")[2])["game"]["id"]
+        key = {"X-Ansekai-Key": game_detail(admin, game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=admin)[0] == 200, "players")
+        player = json.loads(call("POST", "/api/players/register", {"email": "trips@example.com", "password": "a good password"}, extra=key)[2])["player"]["id"]
+        template = panel("/api/game/rooms/templates/create", {"gameId": game, "name": "far", "playersOpen": True, "source": ""})[1]["id"]
+        check(panel("/api/game/rooms/templates/publish", {"gameId": game, "templateId": template})[0] == 200, "a template")
+        check(panel("/api/game/rooms/regions", {"gameId": game, "regions": ["Default", "Faraway"]})[0] == 200, "rooms on the member")
+
+        bodies = []
+
+        # A call that got no answer may have run: the server that hangs up with it doesn't get it a second time over HTTP
+        member.peer, member.hangs_up = member.port + 6, True
+        member.incarnation += 1
+        wait_for(lambda: listed().get("peerPort") == member.peer, "the main hears of its peer port")
+
+        # Another call may be the one it hangs up on, then the main leaves the peer port alone for ten seconds and this one goes over HTTP
+        ending = time.time() + 60
+
+        while time.time() < ending:
+            member.requests.clear()
+            status, body = panel("/api/game/rooms/open", {"gameId": game, "template": "far", "region": "Faraway"})
+
+            if status != 201:
+                break
+
+            check(panel("/api/game/rooms/close", {"gameId": game, "roomId": body["id"]})[0] == 200, "the room closes")
+            time.sleep(0.1)
+
+        check(status == 503 and body["error"] == "region_unavailable" and member.calls > 0, f"the server took the call and went away, got {status} {body}, {member.calls} calls")
+        check(not [item for item in member.requests if item.endswith("/rooms/start")], f"it isn't asked to start the room again, got {member.requests}")
+        member.peer, member.hangs_up = 0, False
+        member.incarnation += 1
+        wait_for(lambda: not listed().get("peerPort"), "the main forgets its peer port")
+
+        # One that said nothing to a start is left alone for ten seconds
+        wait_for(lambda: (opened := panel("/api/game/rooms/open", {"gameId": game, "template": "far", "region": "Faraway"}))[0] == 201 and bodies.append(opened[1]) is None,
+                 "a room on the member")
+        room = bodies[0]["id"]
+
+        def add(path, amount, number=None):
+            return {"room": room, "module": "data", "name": "increment", "arguments": [player, path, amount], **({"number": number} if number else {})}
+
+        def put(path, value, number=None):
+            return {"room": room, "module": "realtime", "name": "set", "arguments": [path, value], **({"number": number} if number else {})}
+
+        def trip(number, writes=(), calls=(), name="first", **more):
+            named = {"trip": {"from": name, "number": number}} if number else {}
+            body = {"game": game, **named, "changes": [], "writes": list(writes), "reads": [], "calls": list(calls), "leases": [], **more}
+            status, text = member_call(BASE, "/api/network/rooms/batch", body, member.name, signer=member.private)
+            return status, json.loads(text)
+
+        def value(key_name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{key_name}'").removesuffix(".0")
+
+        def shared(path):
+            status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
+            return json.loads(text)["node"]["value"] if status == 200 else None
+
+        check(trip(1, [add("a", 1, 1), add("a", 1, 2)])[0] == 200 and value("a") == "2", f"writes of a trip, got {value('a')}")
+        check(trip(2, [add("a", 1, 1), add("a", 1, 2), add("a", 1, 3)])[0] == 200 and value("a") == "3", f"the ones that came before aren't done again, got {value('a')}")
+        check(trip(4, [add("a", 1, 4)], [add("b", 1)])[1]["answers"][0]["values"]["1"] == 1, "a call with its answer")
+
+        for number, name in ((3, "first"), (4, "first")):
+            status, body = trip(number, [add("a", 1, 9)], [add("b", 1)], name)
+            check(status == 503 and value("a") == "4" and value("b") == "1", f"a trip that was overtaken does nothing, got {status} {body} {value('a')} {value('b')}")
+
+        # A server that started again counts from one, what is left of the time before that comes too late
+        check(trip(1, [add("a", 1, 1)], name="second")[0] == 200 and value("a") == "5", "the first trip after a start")
+        check(trip(5, [add("a", 1, 20)])[0] == 503 and value("a") == "5", "a trip from before the start does nothing")
+        check(trip(None, [add("a", 1)])[0] == 200 and value("a") == "6", "a build from before the numbers goes on like before")
+
+        # The first trip waits for a row that somebody holds, the member gives up on it and sends the write again with a newer one behind it
+        holder = hold_row(game)
+        answers = []
+        trips = [threading.Thread(target=lambda number=number, writes=writes: answers.append(trip(number, writes, name="second")[0]))
+                 for number, writes in ((10, [put("x", 1, 10), add("c", 1, 11)]), (11, [put("x", 1, 10), add("c", 1, 11), put("x", 2, 12)]))]
+
+        for one in trips:
+            one.start()
+            time.sleep(0.7)
+
+        let_go(holder)
+
+        for one in trips:
+            one.join()
+
+        # The first one stops where it finds the second one behind it, what it wrote until then isn't written again
+        check(sorted(answers) in ([200, 200], [200, 503]) and shared("x") == 2 and value("c") == "1", f"the newer value stays and nothing counts twice, got {answers} {shared('x')} {value('c')}")
+
+        # A trip without writes and calls is a trip too: one from before it that comes now does nothing, the member may have the data of the player already
+        lent = trip(14, name="second", leases=[{"room": room, "player": player}])[1]["leases"][0]
+        status, body = trip(13, calls=[add("a", 100)], name="second")
+        check(lent and status == 503 and value("a") == "6", f"a call of a trip that was overtaken by a lease doesn't run, got {status} {body} {value('a')}")
+
+        # The member dies with changes on their way and is back at once: it gets a lease of its own, what comes from before neither goes over what it
+        # writes now nor makes that look old
+        def change(token, seq, item):
+            return {"token": token, "seq": seq, "player": player, "key": "gold", "op": "set", "value": item}
+
+        check(trip(15, name="second", changes=[change(lent["token"], 1, 1)])[0] == 200 and value("gold") == "1", "a change under the lease")
+        holder = hold_row(game)
+        late = []
+        dying = threading.Thread(target=lambda: late.append(trip(16, name="second", changes=[change(lent["token"], 9, 1000)])[0]))
+        dying.start()
+        time.sleep(0.5)
+        again = trip(1, name="third", leases=[{"room": room, "player": player}])[1]["leases"][0]
+        let_go(holder)
+        dying.join()
+        check(again["token"] != lent["token"] and [entry["value"] for entry in again["entries"] if entry["key"] == "gold"] == [1], f"another lease with what the home has, got {again}")
+        check([trip(number, name="third", changes=[change(again["token"], number - 1, number)])[0] for number in (2, 3)] == [200, 200], "the changes after the start")
+        check(value("gold") == "3" and late == [200], f"the newest one stays, got {value('gold')} and {late} for the late trip")
+        check(trip(4, name="third", renew={"keep": [], "release": [again["token"]]})[0] == 200, "the lease goes back")
+        time.sleep(1.1)
+
+        # A lease that is named a thousand times is kept once, and what is no key stops nothing
+        lease = trip(20, name="third", leases=[{"room": room, "player": player}])[1]["leases"][0]
+        started = time.time()
+        status, body = trip(21, name="third", renew={"keep": [lease["token"]] * 15000 + ["nothing", 5], "release": []})
+        took = time.time() - started
+        check(status == 200 and body["kept"] == [lease["token"]] and took < 1.5, f"a lease is renewed once, got {status} {str(body)[:100]} after {took:.1f} s")
+        changes = [{"token": lease["token"], "seq": number, "player": player, "key": name, "op": "set", "value": item}
+                   for number, name, item in ((1, "no key", 1), (2, "k" * 5000, 1), (3, "long", "x" * 20000), (4, "coins", 5))]
+        status, body = trip(22, name="third", changes=changes)
+        check(status == 200 and value("coins") == "5" and int(main_sql(f"SELECT count(*) FROM player_data WHERE player_id = '{player}'")) == 5,
+              f"only the good change is written, got {status} {body}")
+        status, body = trip(23, name="third", renew={"keep": [], "release": [lease["token"]] * 100})
+        check(status == 200 and main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{player}'") == "0", f"the lease goes back, got {status} {body}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_member_quic(admin, path):
+    # A member that was taken out has no connection over QUIC anymore, the one it opened before that closes too
+    try:
+        from aioquic.asyncio import connect
+        from aioquic.asyncio.protocol import QuicConnectionProtocol
+        from aioquic.quic.configuration import QuicConfiguration
+        from aioquic.quic.events import ConnectionTerminated, StreamDataReceived
+        from aioquic.tls import KeySchedule, hkdf_expand_label
+    except ImportError:
+        print("skipped members over QUIC: no aioquic")
+        return
+
+    head = {"X-Ansekai-Admin": path}
+    member = Member(admin, path, "Faraway", 70)  # Its name is out of the network for good after this
+    secrets = {}
+    derive = KeySchedule.derive_secret
+
+    def keep(schedule, label):
+        # The secret both ends can take more secrets from, aioquic has no call for it
+        if label == b"c ap traffic":
+            secrets["exporter"] = derive(schedule, b"exp master")
+
+        return derive(schedule, label)
+
+    KeySchedule.derive_secret = keep
+
+    class Link(QuicConnectionProtocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.answers = asyncio.Queue()
+            self.closed = asyncio.get_event_loop().create_future()
+
+        def quic_event_received(self, event):
+            if isinstance(event, ConnectionTerminated) and not self.closed.done():
+                self.closed.set_result(True)
+            elif isinstance(event, StreamDataReceived) and event.data:
+                self.answers.put_nowait(event.data)
+
+        def call(self):
+            size = 48 if len(secrets["exporter"]) == 48 else 32
+            algorithm = hashes.SHA384() if size == 48 else hashes.SHA256()
+            digest = hashlib.sha384 if size == 48 else hashlib.sha256
+            derived = hkdf_expand_label(algorithm, secrets["exporter"], b"EXPORTER-ansekai-peer", digest(b"").digest(), size)
+            secret = hkdf_expand_label(algorithm, derived, b"exporter", digest(b"").digest(), 32)
+            signature = signed_by(member.private, f"peer-quic\n{member.network}\n{member.name}\n{hashlib.sha256(secret).hexdigest()}".encode())
+            text = lambda value: len(value).to_bytes(4) + value
+            request = text(b"GET") + text(b"/api/site") + text(b"") + (0).to_bytes(4) + text(b"")
+            stream = self._quic.get_next_available_stream_id()
+            self._quic.send_stream_data(stream, bytes([len(member.name)]) + member.name.encode() + signature + request, end_stream=True)
+            self.transmit()
+
+    async def play():
+        configuration = QuicConfiguration(is_client=True, alpn_protocols=["ansekai-peer/2"], verify_mode=ssl.CERT_NONE)
+
+        async with connect("127.0.0.1", PEER_PORT, configuration=configuration, create_protocol=Link) as link:
+            link.call()
+            check(len(await asyncio.wait_for(link.answers.get(), 5)) > 0, "a member gets its answer over QUIC")
+            await asyncio.sleep(5)
+            link.call()
+            check(len(await asyncio.wait_for(link.answers.get(), 5)) > 0 and not link.closed.done(), "and keeps its connection")
+            status, _, text = call("POST", "/api/admin/network/remove", {"name": member.name}, cookie=admin, extra=head)
+            check(status == 200, f"the admin takes the server out, got {status} {text}")
+            await asyncio.wait_for(link.closed, 8)
+
+    try:
+        wait_for(lambda: any(message["t"] == "ack" for _, message in member.packets), "the main hears the member")
+        time.sleep(1)
+        asyncio.run(play())
+    finally:
+        KeySchedule.derive_secret = derive
+        member.close()
+
+
+def test_far_clock(admin, path):
+    # The clock of the main was a month ahead once: others say that it is down with the number from then, and it still says that it isn't
+    member = Member(admin, path, "Faraway", 90)
+    month = 30 * 24 * 3600 * 1000
+
+    def number():
+        return next((message["u"][0]["i"] for _, message in reversed(member.packets) if message["f"] == MAIN_NAME), 0)
+
+    def restart(kept):
+        process = server_process["process"]
+        process.terminate()
+        process.wait()
+        main_sql(f"UPDATE site_settings SET gossip_incarnation = {kept}")
+        member.packets.clear()
+        restarted = subprocess.Popen([sys.argv[1]], env=server_environment)
+        server_process["pid"] = restarted.pid
+        server_process["process"] = restarted
+        wait_for_server()
+        wait_for(lambda: number() > 0, "the main is back in gossip", 30)
+
+    def down(at, **more):
+        member.say({"t": "sync", "x": [{"n": MAIN_NAME, "r": "main", "g": "", "p": GOSSIP_PORT, "s": "suspect", "i": at, **more}]})
+
+    try:
+        wait_for(lambda: number() > 0, "the main hears the member")
+        before = number()
+        far = int(time.time() * 1000) + month
+        restart(far)
+        at = number()
+        check(at >= far, f"the main remembers its number, got {at}")
+        stamp = next(message["u"][0]["k"] for _, message in reversed(member.packets) if message["f"] == MAIN_NAME and message["u"][0]["i"] == at)
+        down(at)
+        wait_for(lambda: number() == at + 1, "it says that it is alive with the next one", 5)
+
+        # What it remembers is lost, like with a database from a backup: the others show it what it signed. One that nobody signed is made up
+        restart(0)
+        check(number() < far, f"the number of its clock, got {number()}")
+        down(at)
+        down(at + 5, k=stamp)
+        time.sleep(2)
+        check(number() < far, "a number it never said is made up")
+        down(at, k=stamp)
+        wait_for(lambda: number() == at + 1, "its own signature brings it back above that", 5)
+        restart(before)
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_forgotten_member(admin, path):
+    # The admin forgets a server in the moment the main writes down that it is gone: its name is free, a fresh server joins under it
+    member = Member(admin, path, "Faraway", 60)
+    head = {"X-Ansekai-Admin": path}
+
+    def status():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra=head)[2])["members"]
+        return next((item["status"] for item in members if item["name"] == member.name), None)
+
+    def join():
+        body = {"protocol": {"oldest": 2, "newest": 3}, "memberKey": raw_public(Ed25519PrivateKey.generate()), "network": member.network,
+                "invite": join_code(admin, path).split(":")[2], "name": member.name, "region": "Faraway", "gossipPort": member.port + 5}
+        return call("POST", "/api/network/join", body)
+
+    try:
+        wait_for(lambda: status() == "alive" and any(message["t"] == "ack" for _, message in member.packets), "the main hears the member")
+
+        # The row is held while both want it, the one that forgets first
+        holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        holder.stdin.write(f"BEGIN;\nSELECT 1 FROM network_members WHERE name = '{member.name}' FOR UPDATE;\n\\echo held\n")
+        holder.stdin.flush()
+
+        while holder.stdout.readline().strip() != "held":
+            check(holder.poll() is None, "the session of the test holds the row")
+
+        member.quiet = True
+        forgotten = []
+        forget = threading.Thread(target=lambda: forgotten.append(call("POST", "/api/admin/network/remove", {"name": member.name, "forget": True}, cookie=admin, extra=head)[0]))
+        forget.start()
+        ending = time.time() + 2.5
+
+        while status() == "alive" and time.time() < ending:
+            time.sleep(0.05)
+
+        seen = status()
+        time.sleep(0.2)
+        holder.stdin.close()
+        holder.wait()
+        forget.join()
+        check(forgotten == [200] and seen == "suspect", f"the main saw it go while the admin forgot it, got {forgotten} and {seen}")
+        time.sleep(1)
+        check(main_sql(f"SELECT count(*) FROM network_members WHERE name = '{member.name}'") == "0", "nothing writes the old server down again")
+        answer = join()
+        check(answer[0] == 200, f"a fresh server joins under the name, got {answer[0]} {answer[2]}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_older_member(admin, path):
+    # A server of 1.18 gives up the writes of a trip with any answer but a good one, and sends those of a trip without an answer again. A home that has no
+    # room for its trip now says nothing, over HTTP too, where a proxy would answer in its place if the connection closed
+    give_plan(admin, "live")
+    member = Member(admin, path, "Faraway", 85)
+    member.newest = 2
+    member.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+
+    def panel(route, body):
+        status, _, text = call("POST", route, body, cookie=admin)
+        return status, json.loads(text) if text else {}
+
+    def listed():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"]
+        return next((item for item in members if item["name"] == member.name), {})
+
+    def send(body, extra=None, seconds=6):
+        """A trip of the member like 1.18 signs it, on a connection of its own: its status, or silence, or closed."""
+        text = json.dumps(body)
+        now = str(int(time.time()))
+        signed = f"{member.name}\n{now}\n/api/network/rooms/batch\n{text}".encode()
+        headers = {"Content-Type": "application/json", "X-Ansekai-Member": member.name, "X-Ansekai-Member-Time": now,
+                   "X-Ansekai-Member-Signature": signed_by(member.private, signed).decode(), **(extra or {})}
+        connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=seconds)
+
+        try:
+            connection.request("POST", "/api/network/rooms/batch", text, headers)
+            return connection.getresponse().status
+        except TimeoutError:
+            return "silence"
+        except (OSError, http.client.HTTPException):
+            return "closed"
+        finally:
+            connection.close()
+
+    try:
+        wait_for(lambda: listed().get("status") == "alive" and listed().get("protocol") == [2, 2], "the main hears a server of 1.18")
+        game = json.loads(create_game(admin, "Older")[2])["game"]["id"]
+        key = {"X-Ansekai-Key": game_detail(admin, game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=admin)[0] == 200, "players")
+        player = json.loads(call("POST", "/api/players/register", {"email": "older@example.com", "password": "a good password"}, extra=key)[2])["player"]["id"]
+        template = panel("/api/game/rooms/templates/create", {"gameId": game, "name": "far", "playersOpen": True, "source": ""})[1]["id"]
+        check(panel("/api/game/rooms/templates/publish", {"gameId": game, "templateId": template})[0] == 200, "a template")
+        check(panel("/api/game/rooms/regions", {"gameId": game, "regions": ["Default", "Faraway"]})[0] == 200, "rooms on the member")
+        status, body = panel("/api/game/rooms/open", {"gameId": game, "template": "far", "region": "Faraway"})
+        check(status == 201, f"a room on the member, got {status} {body}")
+        room = body["id"]
+
+        def trip(name, value, **more):
+            write = {"room": room, "module": "data", "name": "set", "arguments": [player, name, value]}
+            return {"game": game, "changes": [], "writes": [write], "reads": [], "calls": [], "leases": [], **more}
+
+        def value(name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{name}'")
+
+        check(send(trip("a", 1)) == 200 and value("a") == "1", "a trip of it is written")
+
+        # The first trip waits for a row that somebody holds and stands in the way of the second one meanwhile
+        holder = hold_row(game)
+        answers = {}
+        trips = [threading.Thread(target=lambda name=name: answers.update({name: send(trip(name, 2), seconds=12)})) for name in ("b", "c")]
+
+        for one in trips:
+            one.start()
+            time.sleep(0.4)
+
+        time.sleep(1)
+        let_go(holder)
+
+        for one in trips:
+            one.join()
+
+        check(answers == {"b": 200, "c": 200} and value("b") == value("c") == "2", f"both are written, got {answers} {value('b')} {value('c')}")
+
+        # Without its database the home can't write now, and says so only to servers that keep the writes
+        proxies["database"].set("down")
+
+        try:
+            time.sleep(0.5)
+            check(send(trip("d", 3)) == "silence", "nothing is said while the database is away")
+            status, _ = member_call(BASE, "/api/network/rooms/beat", {"rooms": [], "ended": []}, member.name, signer=member.private, receiver="")
+            check(status == 503, f"a beat hears it, it comes again whatever the answer is, got {status}")
+        finally:
+            proxies["database"].set("up")
+
+        wait_for(lambda: send(trip("d", 3)) == 200, "the same trip is written once the database is back")
+        check(value("d") == "3", "with its value")
+
+        # More than HTTP takes: it goes over the transport of the network a moment later
+        filler = {"room": room, "module": "cache", "name": "set", "arguments": ["big", "x" * 9000]}
+        check(send(trip("e", 4, writes=[filler] * 100)) == "silence", "a trip that is too long for HTTP hears nothing")
+        status = send(trip("e", 4, writes=[filler] * 100), extra={"X-Ansekai-Nonce": "0" * 32})
+        check(status in (431, "closed"), f"a server of now hears it at once, got {status}")
+        check(call("GET", "/api/site")[0] == 200, "the main goes on")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_silent_region(admin, path):
+    # Code opens rooms in a region whose server takes the call and never answers: the code waits a moment for all of them together, the server is asked
+    # once, and the rooms are closed when it is clear that they didn't start
+    give_plan(admin, "live")
+    member = Member(admin, path, "Faraway", 86)
+    starts = []
+
+    def answer(route):
+        if route.endswith("/rooms/start"):
+            starts.append(time.time())
+            time.sleep(25)
+
+        return 201, [("Content-Type", "application/json")], b"{}"
+
+    member.answer = answer
+
+    def panel(where, body):
+        status, _, text = call("POST", f"/api/game/rooms/{where}", {"gameId": game, **body}, cookie=admin)
+        return status, json.loads(text) if text else {}
+
+    def listed():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"]
+        return next((item for item in members if item["name"] == member.name), {})
+
+    try:
+        wait_for(lambda: listed().get("status") == "alive" and listed()["lastSeen"] > 0, "the main hears the member")
+        game = json.loads(create_game(admin, "Silent")[2])["game"]["id"]
+        key = {"X-Ansekai-Key": game_detail(admin, game)["apiKey"]}
+        check(call("POST", "/api/game/auth-method", {"gameId": game, "method": "email_password", "enabled": True}, cookie=admin)[0] == 200, "players")
+        session = json.loads(call("POST", "/api/players/register", {"email": "silent@example.com", "password": "a good password"}, extra=key)[2])
+        who = {**key, "Authorization": f"Bearer {session['token']}"}
+        template = panel("templates/create", {"name": "count", "playersOpen": True, "source": ""})[1]["id"]
+        check(panel("templates/publish", {"templateId": template})[0] == 200 and panel("regions", {"regions": ["Default", "Faraway"]})[0] == 200, "a template and the region")
+        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game, "name": "opener", "source": """
+ansekai.rpc("open", function(ctx, params)
+  local opened, failed = {}, {}
+  for index = 1, params.count do
+    local ok, room = pcall(ansekai.rooms.create, "count", { region = "Faraway" })
+    table.insert(ok and opened or failed, tostring(room))
+  end
+  return { opened = opened, failed = failed }
+end)
+"""}, cookie=admin)[2])["id"]
+        check(call("POST", "/api/game/plugins/publish", {"gameId": game, "pluginId": plugin}, cookie=admin)[0] == 200, "code that opens rooms")
+
+        def open_rooms(count):
+            started = time.time()
+            status, _, text = call("POST", "/api/plugins/call", {"name": "open", "params": {"count": count}}, extra=who)
+            check(status == 200, f"the code runs, got {status} {text}")
+            return json.loads(text)["result"], time.time() - started
+
+        def open_records():
+            return int(main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game}' AND open"))
+
+        first, took = open_rooms(6)
+        check(len(first["opened"]) == 6 and took < 3.5, f"six rooms wait together and not one after the other, it took {took:.1f} s")
+        _, took = open_rooms(2)
+        check(took < 1, f"the next run doesn't wait for that server, it took {took:.1f} s")
+        wait_for(lambda: open_records() == 0, "none of them stays open", 14)
+        check(len(starts) <= 3, f"the server isn't asked for each of them once it said nothing, it was {len(starts)} times")
+        third, took = open_rooms(1)
+        check(not third["opened"] and "region_unavailable" in third["failed"][0] and took < 1, f"then the code hears it at once, got {third} after {took:.1f} s")
+        logs = [line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=admin)[2]).get("logs", [])]
+        check(sum("didn't start" in line for line in logs) == 8, f"and the logs name the ones before, got {logs}")
+        check(int(main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game}' AND open")) == 0, "no room counts for the plan")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")

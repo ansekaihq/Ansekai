@@ -94,6 +94,7 @@ Tek migration: `150_worlds.sql`. `worlds` (oyun ve ad başına benzersiz, engine
 - Süpürme eski bir sürümün baytlarını çıkarırken aynı dosya yeniden gelir: yükleme çöp satırını bekler, depoya sorar ve baytları yeniden getirir. Bir sürüm baytları olmadan asla satırını almaz.
 - `put_object` başarısız: 500 `storage_failed`.
 - Oda açılırken dosya yok veya bozuk: `shared` hata döner (varsayılan "the file of the world is missing"); hatalar önbelleğe alınmaz; oda başlamaz (`world_unavailable`).
+- Bir odanın adımı en çok 200 ms sürer (`kMaxStepTime`), sonra temaslarının kalanı atlanır ve `late()` bunu söyler. Üst üste beş tanesi odayı "the world of the room takes too long to move" ile bitirir.
 - Şekiller çok büyük: `kMaxShapeMemory` hatası; `std::bad_alloc`, "its shapes don't fit in memory" olur.
 - Oda açılırken bellek kalmadı: önce hiçbir odanın tutmadığı sürümler gider; oyunun açık odaları 256 MB tutuyorsa ya da sunucu toplamına ulaştıysa oda `world_unavailable` alır, nedeni sunucunun logundadır.
 - Bilet alındıktan sonra oyun kilitlendi ya da hesabı askıya alındı: 423 `game_locked` ya da 403 `account_suspended`, dosyaya bakılmaz.
@@ -116,6 +117,7 @@ Tek migration: `150_worlds.sql`. `worlds` (oyun ve ad başına benzersiz, engine
 ## 9. Nasıl test edilir
 
 - `backend/tests/e2e/worlds.py`: `test_worlds` (rotalar, biletler, denetimler, limitler, kilitli oyunlar ve askıdaki hesaplar, deploy key'ler, silme) ve `test_room_worlds` (şablonlar, odalar, dünyaya ulaşan plugin, purge); yardımcılar `world_file`, `world_file_with_objects`, `upload_raw`, `every_shape`, `upload_world`, `arena`.
+- `backend/tests/code_test.cpp`: tek bir yerde 12.000 şekli olan bir sahne adımını zamanında bitirir ve geç kalır, küçük bir sahne hiç kalmaz.
 - `backend/tests/fuzz/world_fuzz.cpp`: kabul edilen dosya toplamların içinde kalmalı, `kMaxShapeMemory` içinde şekil üretmeli ya da mesajla hata vermeli, ve `parse(write(w))` aynı sonucu vermeli. `write`'ı çağıran tek yerdir.
 - `backend/tests/e2e/network.py`, uzak home'dan dünya almaya dokunur.
 

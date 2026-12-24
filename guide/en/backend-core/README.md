@@ -43,7 +43,10 @@ Core calls only the C++ standard library, libcurl (watchdog), Tsunagi and Kura (
 | `include/ansekai/core/thread_pool.hpp` | `Lane`, `PoolLimits`, class `ThreadPool` | [part 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--class-declaration-of-threadpool) |
 | `include/ansekai/core/watchdog.hpp` | `watchdog::run` declaration | [part 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--declaration-of-the-systemd-watchdog) |
 | `include/ansekai/core/json.hpp`, `src/core/json.cpp` | `kMaxJsonDepth`, `too_deep`, `parse_json`, `text_size`, `stored_json` | [part 1](part-1.md#ansekaibackendincludeansekaicorejsonhpp--reading-json) |
+| `include/ansekai/core/text.hpp` | `start_of` | [part 1](part-1.md#ansekaibackendincludeansekaicoretexthpp--cutting-a-text) |
 | `include/ansekai/core/ids.hpp`, `src/core/ids.cpp` | `is_uuid` | [part 1](part-1.md#ansekaibackendincludeansekaicoreidshpp--what-is-an-id) |
+| `src/core/text.cpp` | `readable`: bytes of code as text that JSON and the databases take | [part 1](part-1.md#ansekaibackendsrccoretextcpp--text-that-everyone-takes) |
+| `include/ansekai/core/crashes.hpp`, `src/core/crashes.cpp` | `watch`, `name_of`, `blamed`, class `Running` | [part 1](part-1.md#ansekaibackendincludeansekaicorecrasheshpp--whose-code-ran-when-the-server-died) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL constants | [part 1](part-1.md#ansekaibackendsrccoreconfigcpp--reads-the-environment-into-config) |
 | `src/core/disk.cpp` | `thread_loop` | [part 1](part-1.md#ansekaibackendsrccorediskcpp--the-per-thread-loop) |
 | `src/core/allowance.cpp` | `left`, `spend`, how much may be owed | [part 1](part-1.md#ansekaibackendsrccoreallowancecpp--paying-the-time-back) |

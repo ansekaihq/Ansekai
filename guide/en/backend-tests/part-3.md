@@ -148,6 +148,21 @@ Proves: code of the home that touches two players goes through while a room else
 Flow: the player who gets the gifts is in a Europe room that counts steps. An rpc of the home adds to the giver and then to the taker, five times; each call has to answer 200, and the test prints how long they took. In the end `given` is 5, `coins` is 25 and the home has every step the room counted.
 
 
+#### `test_remote_open(admin, path)`
+Proves: code of the game opens rooms in the middle of its transaction and gets rooms that work.
+Flow: an rpc writes a plan, creates a room with one invited player, adds another one, and then writes three values for which a trigger of the test lets the database take 0.7 seconds each. For a node in Europe and for the home: the `start` of the room finds the plan, both players get a ticket and a third one hears `not_invited`, and the record is still open three seconds later. The same rpc with an error at the end leaves no record and no trace of a room, with `ansekai.rooms.close` a closed record and no start, and with a template whose code ends at once a record that says "error". In the end the node is killed: the record closes and the logs of the game say that a room didn't start.
+
+#### `test_remote_flood(admin, path)`
+Proves: a room that writes without a pause takes nothing from the others.
+Flow: one room writes 40 cache values of 11 KB in every tick, 32 ticks a second. Beside it on the same node run a room of the same game and one of another account; each reads a path it never read before in every tick, so each read waits for the home. Both have to get answers, the other game more than 4 in a second. Then the main is stopped with SIGSTOP for 15 seconds: the node may grow by 150 MB at most, and the rooms go on after SIGCONT.
+
+#### `test_blocked_call(admin, path)`
+Proves: a call that can't wait in the background, here inside of `table.sort`, holds its room for ten seconds and no longer. The main is stopped for 25 seconds with SIGSTOP right before it.
+
+#### `test_older_node(admin, path)`
+Proves: a real server of an older release loses no write beside the main of now. It runs only with `E2E_OLDER_NODE` (its binary) and `E2E_OLDER_NODE_DIR` (the backend folder it was built from).
+Flow: the node joins with the build of now and starts again with the older one. For TCP, QUIC and HTTP a room there writes 500 paths, while the database of the main is away for 6 seconds and the main starts again. All 500 have to be there.
+
 ### `Ansekai/backend/tests/e2e/load.py` — room load test driver
 
 Docstring: shows how the tick rate, gaps between ticks and ping hold when rooms fill. It runs only when named. The bots run on the same machine, so numbers are never better than the machine. When there are at least 4 cores and `taskset` exists, the server is pinned to the first half of the cores and the bots to the second half, as if on two machines.

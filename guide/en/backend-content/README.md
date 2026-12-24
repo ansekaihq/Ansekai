@@ -49,7 +49,7 @@ MCP tools (read_content, save_content, ...) --> same panel routes (see backend/s
 
 Other sections of [part 1](part-1.md): [how it works](part-1.md#how-it-works-from-start-to-finish), [settings and limits](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it).
 
-Migrations that make the tables: `backend/migrations/128_content.sql` (tables), `129_content_docs.sql` (the docs page of Content) and `143_content_storage.sql` (storage counting triggers). The architecture of the module is in [ARCHITECTURE.md](../../../backend/src/content/ARCHITECTURE.md). The e2e test is `backend/tests/e2e/content.py`.
+Migrations that make the tables: `backend/migrations/128_content.sql` (tables), `129_content_docs.sql` (the docs page of Content) `143_content_storage.sql` (storage counting) and `177_count_by_statement.sql` (its triggers today). The architecture of the module is in [ARCHITECTURE.md](../../../backend/src/content/ARCHITECTURE.md). The e2e test is `backend/tests/e2e/content.py`.
 
 ## Key concepts
 
@@ -58,7 +58,7 @@ Migrations that make the tables: `backend/migrations/128_content.sql` (tables), 
 - **One lock per game.** Every writer locks the game's `content_settings` row first, so two panel actions on one game cannot run together.
 - **Language fallback.** Same language, then its base (`tr` for `tr-TR`), then any language of the same base, then the default language. A text missing in a language is filled with the default language's text at publish time.
 - **Etag and 304.** The client keeps the body and the etag. Same etag means `304`, no body, no read counted.
-- **Storage is counted by the database.** Triggers (migration 143) keep `game_storage.content_bytes`; the code only compares before and after with `usage::fits_plan`.
+- **Storage is counted by the database.** Triggers (migrations 143 and 177), one for each statement, keep `game_storage.content_bytes`; the code only compares before and after with `usage::fits_plan`.
 
 ## Reading order for a newcomer
 

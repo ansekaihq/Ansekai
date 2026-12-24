@@ -24,7 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
-  Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
+  Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
@@ -262,6 +262,12 @@ Makes an account, a game with email-password sign ups on, returns `(owner cookie
 #### `test_database_outage(admin, path)`
 PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavailable` in under 2 s; `/api/health` gives 503 listing `database` in `failing`; admins hear "Problem: PostgreSQL doesn't answer" on Discord; the server lives. After `up`: it works again alone, "Resolved" is sent, players register. Then `hang`: calls give up after the timeout (503 within timeout + 3 s); 24 threads call at once and health still answers under 10 s (so systemd's watchdog hears); all 24 get 503; recovery works.
 
+#### `test_slow_statement(admin, path)`
+A `psql` session holds the table of loops for longer than a statement may take. The call that needs it gets 503 `database_unavailable` after `DATABASE_TIMEOUT`, all other calls get 200 meanwhile, and the same call works afterwards.
+
+#### `test_refused_upload(admin, path)`
+The database goes `down` between the bytes of an upload and its commit: there is no file, and its bytes go with the next sweeps.
+
 #### `test_scylla_outage(admin, path)`
 Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
 
@@ -388,6 +394,7 @@ Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and 
 |---|---|---|
 | `E2E_SLOT` | 0 | `SLOT` of the harness: every port below moves up by 100 per slot, databases, keyspace and key file get its number |
 | `E2E_NODE_BINARY` | | Another build for the nodes that `start_node` starts, to run servers of two versions side by side |
+| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | A build of an older release and the backend folder it came from, for `test_older_node` |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, fake Google, HTTPS, TCP, UDP, gossip, fake SMTP, peer |
 | `PADDLE_PORT` | 4108 | fake Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | fault proxies for PostgreSQL and ScyllaDB |

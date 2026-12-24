@@ -2,11 +2,11 @@
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers ten of them: `cache_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers twelve of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
-The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. All eight tests need no database and no network. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
+The files are registered in `Ansekai/backend/tests/CMakeLists.txt` with the helper function `ansekai_add_test(name source)`. It builds an executable linked to `ansekai_core` (the library with the server code), compiles with `-Wall -Wextra`, and registers it with `add_test`, so `ctest` runs it. None of them needs a database or another machine, `members_test` opens sockets on this one. (The `e2e` test in the same CMake file is different: it needs a local PostgreSQL. It is not in this part.)
 
 Words used here. **Tsunagi** is the io_uring network engine under the server. **Room** is a live match where players share state. **Plugin** is a Luau script that runs on the server. **Replica** is the state copy of a room that is sent to players. **Lane** is a named queue inside the thread pool (usually one lane per game or account). **Hub** is the in-memory publish/subscribe switchboard for realtime events. **Token** is a signed string a player shows to prove who they are.
 
@@ -15,6 +15,8 @@ Words used here. **Tsunagi** is the io_uring network engine under the server. **
 ```
 ctest
   |-- cache_test        -> what goes when the cache gets smaller
+  |-- code_test         -> code, bodies, steps and values that end in time, a full machine
+  |-- crashes_test      -> code the server died with
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -26,13 +28,13 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
 ### `Ansekai/backend/tests/cache_test.cpp` — what goes when the cache gets smaller
 
-Tests `ansekai/cache/cache.hpp` with a real store in a folder of `/tmp` and a memory of 1 MB. A thread runs `cache::run`, it deletes the objects of many keys. No database: `Owner` is filled by hand.
+Tests `ansekai/cache/cache.hpp` with a real store in a folder of `/tmp` and a memory of 4 MB. A thread runs `cache::run`, it deletes the objects of many keys. No database: `Owner` is filled by hand.
 
 #### `owner(account, memory)`, `put(...)`, `there(...)`
 Private helpers: an account with much room on disk and the part of memory its plan would give it, a write of so many bytes, and whether a key is there.
@@ -45,6 +47,65 @@ Two games of one account with 1200 keys on disk each. `shrink_game` halves the f
 
 #### `keeps_the_part_of_an_account()`
 20,000 keys of two accounts without a part go into a memory that holds a fraction of them. The first key of a third account with a part of its own is still there at the end, the two lost their oldest keys and about as many each.
+
+#### `keys_on_disk_take_memory()`
+A hundred keys of 5 KB on disk count in memory with everything but their values: at least `kIndexOverhead` each. The numbers of the game and of the server agree, and both are back where they were after `drop_game`.
+
+#### `a_player_has_its_own_limit()`
+A player writes five keys more than `kMaxPlayerKeys`: its five oldest are gone, it can still change the others, and the key of another player stays.
+
+#### `shrinks_an_account()`
+700 keys on disk, then the account gets a small one: the next write leaves the newest keys and not more than fits. `shrink_account` with 0 takes the rest.
+
+#### `shares_what_there_is()`
+Twenty accounts are promised two times the memory there is and fill it, then one more comes with half of it. Its part is a fifth of all that was promised, so it gets about a fifth of what there is, the others keep a part of theirs, and `keeps_promises` says that the plans give more than there is.
+
+### `Ansekai/backend/tests/code_test.cpp` — code, bodies and steps that end in time
+
+Tests `ansekai/plugins/vm.hpp` and `ansekai/worlds/room_world.hpp` with real code in a `LoopMachine` that has no game. `kSlowdown` gives a build with a sanitizer ten times as long.
+
+#### `machine_of(source)`, `tick(machine)`, `resident()`, `seconds_since(start)`
+Private helpers: a machine with this code loaded, one tick of it with 100 ms, the memory this process holds, and a clock.
+
+#### `the_library_keeps_the_time()`
+Six calls of `string.find`, `string.gsub`, `string.match`, `string.split` and `table.sort` that have much more to do than fits into a tick end as `TimedOut` in time.
+
+#### `the_library_finds_the_same()`
+The same functions still find, split and sort what they should, also around the places where they look at the clock.
+
+#### `bodies_come_and_go()`
+30,000 bodies join and leave worlds of three sizes without a step in between. A world refuses the body after `maxBodies`, and a raycast finds each of 1500 bodies that joined one by one.
+
+#### `a_step_ends_in_time()`
+4096 bodies in one place: the step ends with the time of the tick. The same number of circles in a 2D world: three steps take less than half a second, because a world that has its pairs looks for no more. Then a `RoomWorld` of 12,000 shapes in one place with 256 objects among them: the step ends and `late()` says so. A small level is never late and its object lands where it should.
+
+#### `a_full_machine_goes_too()`
+Code fills its memory to the last byte and throws a number: the error is told, and after twenty of these machines the process holds no more memory than before. A long error is cut at 2000 bytes, any other value and an empty text are "the code failed". Bytes that are no text come out as UTF-8, in errors and in log lines, also cut at their size, and a `step` of a machine whose top failed answers with its error.
+
+#### `a_value_keeps_the_time()`
+An answer that holds one table 8000 times that was big once: turning it into JSON ends as `TimedOut` in time.
+
+### `Ansekai/backend/tests/crashes_test.cpp` — code the server died with
+
+Tests `ansekai/core/crashes.hpp`. Each "server" is a child process (`fork`) that calls `watch`, runs code and dies by a signal, the test reads what it left behind. Not part of a build with a sanitizer, which keeps the signals for itself.
+
+#### `dies(code, death, build)`, `too_deep(level)`
+Private helpers: a server that dies this way while this code runs, it returns the signal; and a function that fills the stack.
+
+#### `code_it_died_with_twice_stays_out()`
+After one death the code still runs, after two in a day it is `blamed` and other code isn't. The signal of the death stays what it was. `watch` tells a death once, the blame stays. A death that was days ago (the test writes an old time into the record) doesn't count together with a new one, and another build starts over.
+
+#### `a_signal_from_outside_ends_it_too()`
+A signal another process sent ends the server at once and is written for nobody.
+
+#### `a_death_without_code_blames_nobody()`
+A server that dies while no code runs leaves nothing to blame.
+
+#### `a_full_stack_is_written_too()`
+The code is written down also when there is no stack left.
+
+#### `blamed_code_says_why_it_does_not_run()`
+A `LoopMachine` and `inspect` refuse such code with a plain text, other code loads.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
 
@@ -223,7 +284,13 @@ Room with a reliable viewer (TCP-like). `replica.set(key, bytes)` stages changes
 - A JSON viewer (`delta(..., false)`) gets a JSON text with `event` `room.state`, `full` true, and a `set` map with names.
 
 #### `unreliable_players_resend_until_acked()`
-Viewer with `reliable = false` (UDP-like, packets may be lost). The first packet is "lost". After more changes, the next packet still works alone, because it names the keys again (the server does not know the first one arrived). Then `replica.ack(viewer, client.seq)` tells the server the client has seen that sequence: `viewer.base` becomes that seq and `viewer.known` has 2 keys. After one more change only the changed value is sent and the key name `time` is no longer in the packet. So: resend until acknowledged, then go small.
+Viewer with `reliable = false` (UDP-like, packets may be lost). The first packet is "lost". After more changes, the next packet still works alone, because it names the keys again (the server does not know the first one arrived). Then `replica.ack(viewer, client.seq)` tells the server the client has seen that sequence: `viewer.base` becomes that seq. After one more change only the changed value is sent and the key name `time` is no longer in the packet. So: resend until acknowledged, then go small.
+
+#### `removals_have_a_size()`
+100,000 keys that come and go inside one change leave nothing behind. Over sixty changes with 2000 long keys each `memory()` stays small: the oldest removals are forgotten. A player that keeps up gets what changed, one that missed them gets the whole state.
+
+#### `a_removal_reaches_a_player_before_its_ack()`
+A key came in a packet the player didn't ack yet and is removed: the removal is told in both formats, until the player acks a change after it.
 
 #### `sphere(name, x, y, z, radius, part)`
 Private helper that returns a `Shape` of `Kind::Sphere` with a center `a`. The name argument is unused.
@@ -238,7 +305,7 @@ Private helper that returns a `Shape` of `Kind::Sphere` with a center `a`. The n
 - 2D mode (`flat = true`): `raycast2d` and `overlap2d` work on the plane and ignore z. A flat sphere is hit even if the ray's z is 7; a flat box hits with a huge z size; result point z is 0 and normal z is 0. A non-flat sphere off the plane (`ball`, z 3) still can be hit by `raycast2d`. The same ray in 3D (`raycast`) misses the drifted sphere. `raycast2d` with a ray that has no 2D direction (only z) returns nothing. `overlap2d` finds 1 and `overlap` (3D) finds none for a point far in z. `at(1).front().shapes.front().flat` is true: the flag is kept.
 
 #### `main()`
-Runs the four tests and prints `rooms tests passed`.
+Runs the six tests and prints `rooms tests passed`.
 
 ### `Ansekai/backend/tests/members_test.cpp` — calls between members that end in time
 

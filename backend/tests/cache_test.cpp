@@ -29,7 +29,8 @@ using ansekai::cache::Write;
 
 namespace
 {
-    constexpr int64_t kBudget = 1000 * 1000;
+    constexpr int64_t kBudget = 4 * 1000 * 1000;
+    constexpr int64_t kKeyMemory = ansekai::cache::kIndexOverhead + 100; // About what a small key takes in memory
 
     Owner owner(const std::string &account, int64_t memory = 0)
     {
@@ -90,6 +91,95 @@ namespace
         ANSEKAI_CHECK(held - ansekai::cache::disk_bytes("shrink") >= 50000 && held - ansekai::cache::disk_bytes("shrink") < 51000);
         ANSEKAI_CHECK(!ansekai::cache::make_room("shrink", held * 2));
         ANSEKAI_CHECK(ansekai::cache::disk_bytes("shrink") == 0 && ansekai::cache::game_usage("big").keys == 0);
+    }
+
+    // A key on disk is in memory too, with everything but its value
+    void keys_on_disk_take_memory()
+    {
+        Owner one = owner("index");
+        int64_t before = ansekai::cache::node_usage().memory;
+
+        for (int index = 0; index < 100; index++)
+        {
+            ANSEKAI_CHECK(put(one, "index", "", "k" + std::to_string(index), Tier::Disk, 5000));
+        }
+
+        auto usage = ansekai::cache::game_usage("index");
+
+        ANSEKAI_CHECK(usage.disk > 500000 && usage.memory >= 100 * ansekai::cache::kIndexOverhead && usage.memory < 100 * kKeyMemory);
+        ANSEKAI_CHECK(ansekai::cache::node_usage().memory - before == usage.memory);
+        ansekai::cache::drop_game("index");
+        ANSEKAI_CHECK(ansekai::cache::node_usage().memory == before);
+    }
+
+    // One player can't push out everyone else
+    void a_player_has_its_own_limit()
+    {
+        Owner one = owner("players");
+
+        for (std::size_t index = 0; index < ansekai::cache::kMaxPlayerKeys + 5; index++)
+        {
+            ANSEKAI_CHECK(put(one, "players", "alice", "k" + std::to_string(index), Tier::Memory, 1));
+        }
+
+        ANSEKAI_CHECK(put(one, "players", "bob", "k0", Tier::Memory) && put(one, "players", "alice", "k7", Tier::Memory));
+        ANSEKAI_CHECK(ansekai::cache::game_usage("players").keys == static_cast<int64_t>(ansekai::cache::kMaxPlayerKeys) + 1);
+        ANSEKAI_CHECK(!there("players", "alice", "k4") && there("players", "alice", "k5") && there("players", "bob", "k0"));
+        ansekai::cache::drop_game("players");
+    }
+
+    // A plan that got smaller, or a new limit: what is too much goes and the newest keys stay
+    void shrinks_an_account()
+    {
+        Owner one = owner("smaller");
+
+        for (int index = 0; index < 700; index++)
+        {
+            ANSEKAI_CHECK(put(one, "smaller", "", "k" + std::to_string(index), Tier::Disk));
+        }
+
+        one.disk = 20000;
+        ANSEKAI_CHECK(put(one, "smaller", "", "last", Tier::Disk));
+        ANSEKAI_CHECK(ansekai::cache::disk_bytes("smaller") <= 20000 && there("smaller", "", "last") && there("smaller", "", "k699") && !there("smaller", "", "k500"));
+        ansekai::cache::shrink_account("smaller", 0);
+        ANSEKAI_CHECK(ansekai::cache::disk_bytes("smaller") == 0);
+    }
+
+    // The plans together give more memory than there is: the accounts that came first don't leave the others without any
+    void shares_what_there_is()
+    {
+        ANSEKAI_CHECK(ansekai::cache::keeps_promises());
+
+        for (int account = 0; account < 20; account++)
+        {
+            Owner early = owner("early" + std::to_string(account), kBudget / 10);
+
+            for (int index = 0; index < 400; index++)
+            {
+                ANSEKAI_CHECK(put(early, "early" + std::to_string(account), "", "k" + std::to_string(index), Tier::Memory));
+            }
+        }
+
+        Owner late = owner("late", kBudget / 2);
+
+        for (int index = 0; index < 1500; index++)
+        {
+            ANSEKAI_CHECK(put(late, "late", "", "k" + std::to_string(index), Tier::Memory));
+        }
+
+        // Its part is a fifth of all that was promised, so it has a fifth of what there is
+        int64_t held = ansekai::cache::game_usage("late").memory;
+
+        ANSEKAI_CHECK(held > kBudget / 6 && held < kBudget / 3 && there("late", "", "k1499"));
+        ANSEKAI_CHECK(ansekai::cache::game_usage("early3").keys > 100 && ansekai::cache::node_usage().memory <= kBudget);
+        ANSEKAI_CHECK(!ansekai::cache::keeps_promises());
+
+        for (int account = 0; account < 20; account++)
+        {
+            ansekai::cache::drop_game("early" + std::to_string(account));
+        }
+
+        ansekai::cache::drop_game("late");
     }
 
     void drops_games_and_players()
@@ -154,8 +244,15 @@ int main()
     std::jthread keeper([](std::stop_token stop) { ansekai::cache::run(stop); });
 
     shrinks_one_game();
+    keys_on_disk_take_memory();
+    a_player_has_its_own_limit();
+    shrinks_an_account();
     drops_games_and_players();
     keeps_the_part_of_an_account();
+    ansekai::cache::drop_game("safe");
+    ansekai::cache::drop_game("first");
+    ansekai::cache::drop_game("second");
+    shares_what_there_is();
 
     keeper.request_stop();
     keeper.join();

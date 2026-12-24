@@ -75,6 +75,8 @@ end)
 | `ansekai.rooms.close(room, result)` | Ends an open room |
 | `ansekai.rooms.list()` | The open rooms of the game |
 
+A room that code opens starts once its run is saved: it finds what the run wrote before, and there is no room when the run fails. `add` and `close` work on it at once. When its server can't start it, the logs of the rooms say so.
+
 A room opened without players lets every player of the game in. The panel opens rooms from a template too and closes them by hand. A template with "Players can open rooms" lets the SDK open them with `rooms.create(template, { region })`, others find them with `rooms.list`.
 
 ## Regions
@@ -86,7 +88,7 @@ A room in another region runs on a server of that region, the one with the fewes
 - The code of the room reaches Player Data, the Realtime Database, the Cache and Storage of the game through the home. Each of these calls commits on its own there, a step of a room on another server is not one transaction.
 - The server of the room tells the home every second about its players, its use and its logs, the bill counts it on the home.
 - A room whose server stays quiet for 30 seconds is closed on the home. A home that was away itself listens for 30 seconds first.
-- When the home is away for a while, like for a restart, the rooms go on. What they write waits on their server and reaches the home when it is back. The data of a player that somebody else needed meanwhile keeps the newer value.
+- When the home is away for a while, like for a restart, the rooms go on. What they write waits on their server and reaches the home when it is back. The data of a player that somebody else needed meanwhile keeps the newer value. A call that waits for the home has its answer or an error after ten seconds, and a write gets an error when 32 MB of a game wait there.
 - Members sign these calls with the key of the network.
 
 ## Matching
@@ -100,7 +102,9 @@ Players wait in a line for each template and region on the home of the game. A r
 
 ## Ending
 
-A room ends when its code calls `ansekai.room.close`, when it stayed empty for the seconds of its template, when its lifetime is up, from the panel, or with `ansekai.rooms.close`. Its players hear `room.closed` with the reason and the result, the record keeps both.
+A room ends when its code calls `ansekai.room.close`, when it stayed empty for the seconds of its template, when its lifetime is up, from the panel, or with `ansekai.rooms.close`. It ends with an error when its code breaks five times in a row, or when its world takes more than 200 ms to move five times in a row. Its players hear `room.closed` with the reason and the result, the record keeps both.
+
+When the server itself ends while the code of a room, a loop or a plugin runs, it remembers which code that was. Code it ended with twice in a day doesn't run again until it changes or the server gets a new version, the log of the game says so.
 
 ## Clients
 

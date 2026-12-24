@@ -201,6 +201,21 @@ Defined in `json.cpp`, see there. Use `parse_json` for everything that comes fro
 #### `bool is_uuid(std::string_view text)` (declaration)
 Is the text an id as this server writes them, in small letters. Defined in `ids.cpp`. Every route checks the ids of a request with it.
 
+### `Ansekai/backend/include/ansekai/core/crashes.hpp` — whose code ran when the server died
+
+Code of games runs inside the server, so a fault that some code brings out ends the server for everyone. A loop comes back with the start and would bring it out again. So a process that dies writes down whose code ran on the thread that died, and code the server died with twice in a day doesn't run again until it changes or the server does.
+
+#### `watch(path, build)`, `name_of(bytecode)`, `blamed(code)` (declarations)
+Defined in `crashes.cpp`, see there. `main.cpp` calls `watch` at the start. `plugins/vm.cpp` asks `blamed` before it runs code.
+
+#### `class Running`
+The code of a game runs on this thread while it lives. One inside another changes nothing.
+
+### `Ansekai/backend/include/ansekai/core/text.hpp` — cutting a text
+
+#### `std::string start_of(std::string_view text, std::size_t most)`
+The first `most` bytes of a text at most, never half a letter: it goes back to the start of the letter that would be cut. JSON and the databases take only whole ones, a text of another server cut with `substr` can stop the whole answer it is in.
+
 ### `Ansekai/backend/include/ansekai/core/allowance.hpp` — time of shared threads
 
 #### `class Allowance`
@@ -355,6 +370,47 @@ Like `parse_json`, but a value that can't be read is null. One bad value doesn't
 
 #### `is_uuid(text)`
 36 characters, dashes at 8, 13, 18 and 23, digits and the small letters a to f elsewhere. PostgreSQL takes capitals for the same id, but what lives in memory, like loops, rooms, leases and keys of the cache, is found by its text. A second spelling would be a second one of them. Where an id may come in other letters, like from Luau code, `db::id` writes it small first.
+
+### `Ansekai/backend/src/core/crashes.cpp` — the record of a death
+
+The record is a file next to the folder of the files (`<storage path>.crashes`). Its first line is the build, each line after it is one death: 16 hex digits that name the code, the id of the game and 12 digits for the time in seconds, with a space between them. The line `--` (`kKnown`) ends the deaths a process knew of when it wrote the record, the ones behind it are new.
+
+#### Constants
+`kNear` = 24 hours: two deaths this near to each other blame the code, one alone can be of something else that broke beside it. `kLineSize`: a line always has the same length, so one `write` is enough. `kSignalStack` = 64 KB: the stack of the signal handler.
+
+#### `struct Record` and `record()` (private)
+The path, the build, the deaths by line and the names that are blamed. Only the start writes the blamed ones, before any code runs, so `blamed` needs no lock.
+
+#### `write_line(signal, info, context)` (private)
+The handler of SIGSEGV, SIGABRT, SIGBUS, SIGFPE and SIGILL. When code runs on this thread it puts the time into the line that is ready and writes it: the clock, one `write` and the signal again are all that is safe there. A signal that somebody sent from outside (`SI_USER`), like the watchdog of systemd, says nothing about the code and is written for nobody. Then it raises the signal itself; the handler is gone after its first call, so the process ends like before, with the same exit.
+
+#### `give_stack()` (private)
+A stack of its own for the handler, once for each thread that runs code: code that calls itself too deep dies without room on its own stack.
+
+#### `write_record(kept)` (private)
+Writes everything the record knows into a new file, with the line `--` at its end, puts it in the place of the old one and opens it for the handler.
+
+#### `watch(path, build)`
+Reads the record. One of another build is empty: that build may have mended what was broken. Code with two deaths less than `kNear` apart is blamed, and stays so for this build. A death that stayed alone for a day is forgotten. Then it writes the record again and sets the handlers; a build with a sanitizer keeps the ones of the sanitizer. Gives the games of the new deaths, those behind the last `--`, so each is told once: `main.cpp` prints them and tells the admins (`alerts::tell`).
+
+
+
+#### `name_of(bytecode)`
+A hash of 64 bits over the compiled code. The same code has the same name under every plugin, loop and room, changed code has another one.
+
+#### `blamed(code)`
+Did the server die with this code twice in a day.
+
+#### `Running::Running(code, game)`, `~Running()`
+Writes the line of this thread ahead, so the handler finds it ready, and marks that code runs.
+
+### `Ansekai/backend/src/core/text.cpp` — text that everyone takes
+
+#### `letter_size(text, index)` (private)
+How many bytes the UTF-8 letter at `index` takes (1 to 4), 0 when the bytes there aren't one. It checks the pattern of the first byte, that enough bytes are left, that each one after it starts with the bits `10`, that the letter isn't written in more bytes than it needs (`kSmallest`), and that it is neither above U+10FFFF nor a surrogate (U+D800 to U+DFFF).
+
+#### `readable(text)`
+Code gives any bytes, and the databases and JSON take only UTF-8, the databases without a zero byte. So every byte that is no letter and every zero byte becomes the replacement sign (`EF BF BD`). One bad byte gives one sign: a long blob of them gets three times as long, a caller with a limit cuts it before and after. Used by `logs::write` and, for errors and log lines of code, by `plugins/vm.cpp`.
 
 ### `Ansekai/backend/src/core/allowance.cpp` — paying the time back
 

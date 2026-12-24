@@ -44,7 +44,7 @@ client --POST /api/data/set--> http_call
        leases::forward(...)            nullopt (no lease)
        leases::before_access(write)    nothing to do
        Transaction
-         has_room        (line_up: numbers of the game, player; counts keys)
+         take_place      (line_up: numbers of the game, player; counts keys)
          saved_size      (old size)
          INSERT / UPSERT / UPDATE ... WHERE version = N  RETURNING
          usage::fits_plan(old, new)    false -> return StorageFull, no commit = rollback
@@ -60,9 +60,10 @@ node B (room starts)  --> rooms/network.cpp --> leases::grant
      grant: check player in game; skip if home took it < 1 s ago (kept);
             if another node holds it: before_access(write) first;
             Transaction + lock player row; new token; read all entries;
-            INSERT data_leases; keep Lease in memory; return {token, entries, space}
-            the same node again while its lease holds: the same token, longer, with seq = newest number written
-node B, every few seconds --> leases::renew(keep, release)   (+30 s each, one that ran out goes on too)
+            INSERT data_leases; keep Lease in memory; commit; return {token, entries, space}
+            the same run of the node again while its lease holds: the same token, longer, with seq = newest number written;
+            a node that started again: a new token, the old lease is sealed
+node B, every few seconds --> leases::renew(keep, release)   (+30 s each in one statement, one that ran out goes on too)
 node B, its changes       --> leases::write_changes: per change check token, member, game;
                               write_change: player row and numbers of the game both free?  -> look at the lease again,
                                             seq > last seq -> set_entry/delete_entry (WritingChanges), commit
@@ -105,14 +106,14 @@ owner --> /api/game/data* --> signed-in user -> games::find_game (owner) -> play
 | Per-thread flags | thread-locals `writing_changes`, `caller` | set by `WritingChanges`, `set_caller` |
 | Files | none | |
 
-The in-memory `written` map of a lease (last change number per key) is not saved. After `load` it is empty; the node goes on counting, so nothing it sends looks old.
+The in-memory `written` numbers of a lease (last change number per key) are not saved. Above 1000 keys the ones nobody asked about for two minutes are forgotten. After `load` it is empty; the node goes on counting, so nothing it sends looks old.
 
 ## 4. Threads and locks
 
 - Each request thread uses its own database connection (`db::thread_connection()`). Panel routes are `RouteMode::Blocking`.
-- Database lock: `line_up` locks the numbers of the game (`game_storage`) and then the player row, every writer of player data calls it first and always in this order, so two transactions of a game never wait for each other. Two writes for one player run one after another. `grant` locks only the player row.
+- Database lock: `line_up` locks the numbers of the game (`game_storage`) and then the player row, every writer of player data calls it first and always in this order, so two transactions of a game never wait for each other. Uploads and the deletes of files and players keep the same order. It says whether the player is still there: a write for one that was deleted a moment ago gives `player_not_found`. Two writes for one player run one after another. `grant` locks only the player row.
 - `write_change` holds nothing while it waits: a run of the home that holds the numbers of the game may be about to take this player. It stands in line for the numbers first and takes the player only when the row is free, else it lets both go and tries again.
-- Memory lock: one `std::mutex` in `leases.cpp`. Rules: `seal` is called with it held (and runs one DB query under it). `before_access` and `forward` must make their network call with it released, because the node answers on another thread and may call back into the home.
+- Memory lock: one `std::mutex` in `leases.cpp`. Rules: nothing under it asks the database, every write of player data of every game waits for it. `seal` is called with it held, the marks are read before and the rows deleted after (`end_leases`). `before_access` and `forward` must make their network call with it released, because the node answers on another thread and may call back into the home.
 - `grant` waits for the row lock, so home code that read and is about to write in the same transaction (`line_up`) is not overtaken by a node.
 - Network waits are at most `kMemberWait` (2 s) and block the calling thread. A member that gossip knows as dead isn't asked.
 
@@ -136,7 +137,7 @@ The in-memory `written` map of a lease (last change number per key) is not saved
 - A private key of another player gives 404, not 403, so existence is not revealed.
 - `Server` keys cannot be written by clients; plugins and the panel can.
 - The panel is trusted only after the user is signed in and owns the game (`games::find_game`) and the player belongs to that game.
-- Lease side: a node can only change data under a token it was given for that game. `write_changes` checks token, member, game id, that the lease is open or the home left the key alone since it took the data back, and change order. `grant` checks the player id and that the player is in the game. Whether the network call itself is signed is handled in the `network` module (not here).
+- Lease side: a node can only change data under a token it was given for that game. `write_changes` checks token, member, game id, that the lease is open or the home left the key alone since it took the data back, change order, and that the key and the value are ones the game could keep. `grant` checks the player id and that the player is in the game. Whether the network call itself is signed is handled in the `network` module (not here).
 - `storable` stops `\0` and deep nesting that PostgreSQL or the stack cannot take. `valid_key` limits characters.
 - All SQL uses parameters (`$1`...). The only string glue is the fixed column list macro.
 
@@ -147,7 +148,7 @@ The in-memory `written` map of a lease (last change number per key) is not saved
 - Reads are one query. Plain reads never wait for a node.
 - `increment_entry` is one SQL statement, no read-modify-write loop.
 - `grant` also reads all entries (up to 100 values) and computes `space` with account totals.
-- `seal` runs a DELETE under the global lease mutex; many seals at once serialize on it.
+- Many leases end and are renewed together: one query for the marks, one for the rows, a thousand at a time.
 - `parse_rules` parses JSON on every request.
 
 ## 8. How it is tested
@@ -161,7 +162,7 @@ The in-memory `written` map of a lease (last change number per key) is not saved
 
 ## 9. How to add or change
 
-1. **New client operation (for example `data.append`)**: add the SQL function in `data.cpp` and declare it in `data.hpp` (copy `increment_entry`: forward, `before_access(true)`, `Transaction`, `has_room`, `fits_plan`, commit, `watch::data_changed`). Add a branch in `run_call` and a route line in `add_routes`. If a node can hold the data, add the same name on the node side of `/api/network/data/apply` (`rooms/network.cpp` and `rooms::remote_data::apply`) and handle it in `forwarded_write`.
+1. **New client operation (for example `data.append`)**: add the SQL function in `data.cpp` and declare it in `data.hpp` (copy `increment_entry`: forward, `before_access(true)`, `Transaction`, `take_place`, `fits_plan`, commit, `watch::data_changed`). Add a branch in `run_call` and a route line in `add_routes`. If a node can hold the data, add the same name on the node side of `/api/network/data/apply` (`rooms/network.cpp` and `rooms::remote_data::apply`) and handle it in `forwarded_write`.
 2. **New access level**: add it to `Access`, then `access_from`, `known_access`, `access_name`, then decide read and write in `run_call`. Teach the panel UI.
 3. **Change a limit**: `kMaxValueSize`, `kMaxKeysPerPlayer` in `data.hpp`; `kMaxKeySize`, `kMaxValueDepth` in `data.cpp`; `kMaxRules` in `routes.cpp`. Keep `kMaxValueSize` below the request size (16 KB); other modules use it.
 4. **Change lease timings**: constants at the top of `leases.cpp`. The node must renew more often than `kLeaseLife` (`rooms/remote_data.cpp`).

@@ -3,6 +3,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/http/collect.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
@@ -762,7 +763,7 @@ namespace
 
                 auto flag = [&state](const char *field) { return state.contains(field) && state[field].is_boolean() ? state[field] : json(nullptr); };
 
-                return {{"postgres", flag("postgres")}, {"scylla", flag("scylla")}, {"scyllaProblem", text_field(state, "scyllaProblem").substr(0, 200)}};
+                return {{"postgres", flag("postgres")}, {"scylla", flag("scylla")}, {"scyllaProblem", ansekai::core::start_of(text_field(state, "scyllaProblem"), 200)}};
             }));
         }
 
@@ -993,6 +994,8 @@ namespace
         }
 
         // The old key of a name that is free again opens nothing here either, a new server under the name has another one
+        std::vector<std::string> dropped;
+
         for (const auto &member : forgotten)
         {
             std::string name = member.is_object() ? text_field(member, "name") : "";
@@ -1005,8 +1008,7 @@ namespace
                     if (ansekai::network::certificate_key(ansekai::core::parse_json(*row[0])) == key)
                     {
                         database.query("DELETE FROM network_members WHERE name = $1", {name});
-                        ansekai::network::gossip::drop(name);
-                        ansekai::network::peers::drop(name);
+                        dropped.push_back(name);
                     }
                 }
             }
@@ -1015,6 +1017,13 @@ namespace
         transaction.commit();
         load_forgotten(database);
         ansekai::site::load(database);
+
+        // Only now: before their keys count as forgotten the news of another server would bring them back
+        for (const std::string &name : dropped)
+        {
+            ansekai::network::gossip::drop(name);
+            ansekai::network::peers::drop(name);
+        }
     }
 
     // The main tells a node about a new key at once, a node that was away asks for it itself

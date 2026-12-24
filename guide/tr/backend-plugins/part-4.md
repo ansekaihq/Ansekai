@@ -62,7 +62,7 @@ Derleme ThreadSanitizer veya AddressSanitizer kullanıyorsa (`__has_feature` ile
 - `kMaxLoopApiCalls` 50: loop adımı başına API çağrısı.
 - `kMaxLoopTotalTime` 1 s: tek bir loop adımının duvar saati sınırı.
 - `kMaxLogs` 20: çalıştırma başına tutulan log satırı.
-- `kMaxLogSize` 500: log satırı başına bayt.
+- `kMaxLogSize` 500: log satırı başına bayt. `kMaxErrorSize` 2000: bir hatanın loglara ve panele giden baytları.
 - `kMaxResultSize` 64 KiB: bir handler'ın döndürebileceği en büyük JSON ve herhangi bir Lua değerini JSON'a okurken kullanılan bütçe.
 - `kMaxDepth` 32: tabloları JSON'a çevirirken en derin iç içelik.
 - `kMinEverySeconds` 60 ve `kMaxEverySeconds` 30 gün: bir job aralığının sınırları.
@@ -102,7 +102,7 @@ Fail kodu `a-z`, `0-9` veya `_` karakterlerinden oluşan 1 ila 64 karakterse tru
 JSON okumanın bir parçası. Kalan bütçe `left`'ten `size` düşer; sıfırın altına inecekse `ApiError("this value is too big")` fırlatır. Neden: bir tablo aynı tabloyu birçok kez içerebilir, bu yüzden boyut kopyalama sırasında sayılır, sonra değil.
 
 #### `read_table(state, index, depth, left)`
-Bir Lua tablosunu JSON'a çevirir. `kMaxDepth`'ten derinse başarısız olur. `lua_next` ile dolaşır; anahtarlar string veya sayı olmalıdır (sayı anahtarlar metne dönüşür, sondaki `.0` kaldırılır), aksi halde `ApiError("only strings and numbers can be keys")`. Her değer `read_json` ile okunur. Girdi sayısı tablonun uzunluğuna (`lua_objlen`) eşitse JSON dizisi (array), değilse nesne (object) olarak döndürülür. Boş bir tablo boş bir dizi olur (bir kayıt için liste daha güvenli bir tahmindir). Örnek: `{1, 2, 3}` `[1,2,3]` olur, `{a=1}` `{"a":1}` olur.
+Bir Lua tablosunu JSON'a çevirir. `kMaxDepth`'ten derinse başarısız olur. Her tabloda süreyi sorar (`interrupt`): bir zamanlar büyük olan bir tabloyu dolaşmak, boş olduğunda bile uzun sürer ve aynı tablo bir değerin içinde birçok kez olabilir. `lua_next` ile dolaşır; anahtarlar string veya sayı olmalıdır (sayı anahtarlar metne dönüşür, sondaki `.0` kaldırılır), aksi halde `ApiError("only strings and numbers can be keys")`. Her değer `read_json` ile okunur. Girdi sayısı tablonun uzunluğuna (`lua_objlen`) eşitse JSON dizisi (array), değilse nesne (object) olarak döndürülür. Boş bir tablo boş bir dizi olur (bir kayıt için liste daha güvenli bir tahmindir). Örnek: `{1, 2, 3}` `[1,2,3]` olur, `{a=1}` `{"a":1}` olur.
 
 #### `read_json(state, index, depth, left)` (özyinelemeli biçim)
 Bir Lua değerini bütçe harcayarak JSON'a çevirir. nil null olur; boolean'lar; string'ler (boyutlarıyla kopyalanır, bu yüzden her bayt çalışır); sayılar (NaN veya sonsuz "this number can't be saved" hatası fırlatır; 2^53'ün altındaki tam sayı integer, aksi halde double olur); tablolar `read_table`'a gider; vector, x, y ve z'li bir tablo kullanılmasını söyleyen bir mesajla hata fırlatır; fonksiyonlar ve thread'ler "functions and threads can't be saved" hatası fırlatır.
@@ -126,7 +126,7 @@ Bir oyuncu kimliğini okur ve bu oyunda var olduğunu kontrol eder: `SELECT 1 FR
 Bir anahtar adı okur ve `data::valid_key` ile kontrol eder, aksi halde `ApiError("invalid_key_name")`.
 
 #### `check_write(result)`
-Bir `data::Write` sonucunu hataya çevirir: `VersionConflict` "version_conflict"a, `TooManyKeys` "too_many_keys"e, `NotANumber` "not_a_number"a, `StorageFull` "storage_full"a. `Done` geçer.
+Bir `data::Write` sonucunu hataya çevirir: `VersionConflict` "version_conflict"a, `TooManyKeys` "too_many_keys"e, `NotANumber` "not_a_number"a, `StorageFull` "storage_full"a, `NoPlayer` "player_not_found"a. `Done` geçer.
 
 #### `data_get(state, context)`
 `ansekai.data.get(player, key)`. Saklanan değeri veya nil döndürür. İş parçacığının veritabanı bağlantısı üzerinde `data::get_entry` ile tek bir girdi okur.
@@ -282,7 +282,10 @@ Kod bir loop ise Lua hatası fırlatır ("a loop can't use this, it only has sta
 `ansekai.fail(code)`. Kodu doğrular, `context.failure` içinde saklar, sonra "fail: code" Lua hatasını fırlatır. `failure` çalıştırmada ilk kontrol edildiği için koddaki bir `pcall` bunu başarıya çeviremez.
 
 #### `write_log(state)`
-`print` ve `ansekai.log`. Tüm argümanları boşlukla birleştirir (`luaL_tolstring` ile), `kMaxLogSize`'a kadar, ve `logs`'a ekler; 20 satır olunca sonraki çağrılar hiçbir şey yapmaz. Satır oluşturulurken sınırlanır, çünkü Luau büyük bir metni her kopya için bir kez tutar.
+`print` ve `ansekai.log`. Tüm argümanları boşlukla birleştirir (`luaL_tolstring` ile), `kMaxLogSize`'a kadar, ve `logs`'a ekler; 20 satır olunca sonraki çağrılar hiçbir şey yapmaz. Satır oluşturulurken sınırlanır, çünkü Luau büyük bir metni her kopya için bir kez tutar; `readable_start` onu metin yapar.
+
+#### `readable_start(text, most)`
+Kodun bir metninin, logların, veritabanlarının ve JSON'ın kabul ettiği başı: metin olmayan için `core::readable`, boyut için `core::start_of`.
 
 #### `add_function(state, name, function)`
 Bir C fonksiyonu iter ve onu yığının tepesindeki tablonun alanı olarak ayarlar.
@@ -297,25 +300,28 @@ Player Data sırasını başka bir handler tutuyorsa ve bu state bekleyebilen te
 Uzak bir oda için: yığının tepesindeki tabloda `get`, `list`, `set`, `delete`, `increment` fonksiyonlarının her birini `kTurnWrapper`'dan yapılmış bir sarmalayıcıyla değiştirir (bir kez derlenir, fonksiyon yerel bir static içinde). Sarmalayıcı, `busy()` true olduğu sürece `kTurnMarker` yield eder, sonra gerçek fonksiyonu çağırır. Neden: bir handler home'da Player Data'yı beklerken, diğer handler'lar araya girip okuma veya yazma yapmamalıdır; yoksa onun yazmasını kaçırabilirler.
 
 #### `open_machine(context)`
-Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
+Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Makineyi bir `Machine` olarak geri verir, yarıda başarısız olan da kapatılır. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
 
 #### `struct Machine`
-Yıkıcısında `lua_close` çağıran küçük bir koruyucudur; böylece makine ne olursa olsun (istisnalar dahil) kapatılır. `inspect` ve `run` tarafından kullanılır.
+Luau state'ini tutar ve yıkıcısında `lua_close` çağırır; böylece makine ne olursa olsun (istisnalar dahil) kapatılır. Taşınabilir, kopyalanamaz. `open_machine`, `inspect`, `run` ve `LoopMachineState` tarafından kullanılır.
+
+#### `error_text(state)`
+Kodun fırlattığı şeyin metni, ilk `kMaxErrorSize` (2000) baytı ve her zaman UTF-8 (`readable_start`). Bir sayı metnine döner, başka her değer ve boş bir metin "the code failed" olur: bir hatayı okuyan, boş olanı hata yok sayar. Makinenin belleğini kullanmaz: o dolu olabilir ve bir `pcall` dışında onun hatasını hiçbir şey yakalamazdı.
 
 #### `load_code(state, context, name, bytecode, error)`
-Yeni bir thread oluşturur, ona kendi global'lerini verir (`luaL_sandboxthread`), kodun üst kısmı için süre sınırlarını ayarlar (`kMaxCodeTime` ve `kMaxTotalTime`, çarpı `kSlowdown`), bytecode'u `=<name>` chunk adıyla yükler ve üst kısmı `lua_pcall` ile çalıştırır. Yükleme veya çalıştırma hatasında mesajı `error` içine koyar ve null döndürür; başarıda thread'i döndürür (handler referansları orada yaşar).
+Yeni bir thread oluşturur, ona kendi global'lerini verir (`luaL_sandboxthread`), kodun üst kısmı için süre sınırlarını ayarlar (`kMaxCodeTime` ve `kMaxTotalTime`, çarpı `kSlowdown`), bytecode'u `=<name>` chunk adıyla yükler ve üst kısmı `lua_pcall` ile çalıştırır. Yükleme veya çalıştırma hatasında mesajı `error` içine koyar (`error_text`) ve null döndürür; makinenin kodun kendisi için belleği yoksa da öyle ("the code needs more memory than it has"); başarıda thread'i döndürür (handler referansları orada yaşar).
 
 #### `struct WaitingHandler`
 Home'unu bekleyen uzak oda handler'ı: `reference` (coroutine'i canlı tutan registry referansı), `coroutine`, `answer` (cevabın paylaşılan future'ı), `api_calls` (şimdiye kadar yaptığı çağrılar; böylece sınır adımlar boyunca geçerli kalır).
 
 #### `struct LoopMachineState`
-`LoopMachine`'in arkasındaki özel veri: oyunun erişim kaydı, ad, bir `Context`, Luau `machine`, ana `thread`, yükleme `error`'ı, `waiting` (home'u bekleyen handler'ların vektörü) ve `turn_waiting` (Player Data sırasını bekleyen handler'ların varış sırasına göre bir deque'si). `LoopMachine::State` bundan türer (pimpl deseni; böylece header'ın Luau include'larına ihtiyacı olmaz).
+`LoopMachine`'in arkasındaki özel veri: oyunun erişim kaydı, ad, `code` (sunucu onunla ölürse kodun adı, `core::crashes`), bir `Context`, ondan sonra `Machine` (yazdığı context gitmeden kapansın diye), ana `thread`, yükleme `error`'ı, `waiting` (home'u bekleyen handler'ların vektörü) ve `turn_waiting` (Player Data sırasını bekleyen handler'ların varış sırasına göre bir deque'si). `LoopMachine::State` bundan türer (pimpl deseni; böylece header'ın Luau include'larına ihtiyacı olmaz).
 
 #### `LoopMachine::LoopMachine(access, name, bytecode, room)`
-Loop makinesini kurar: erişimi ve adı saklar, physics'e oyun kimliğini söyler, context'i loop olarak işaretler, odayı, loop belleğini (16 MiB) ve API çağrı sınırını (50) ayarlar, makineyi açar ve kodu yükler. Yüklemeden sonra: üst kısım zaman aşımına uğradıysa hata "the top of the code ran out of time"; yükleme sorunsuzsa, oda yoksa ve `tick` evresi yoksa hata "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Çağıranlar `error()` kontrol eder.
+Loop makinesini kurar. Sunucunun bir gün içinde iki kez birlikte öldüğü kod yüklenmez, hata bunu söyler (`kDiedWithIt`). Değilse erişimi ve adı saklar, physics'e oyun kimliğini söyler, context'i loop olarak işaretler, odayı, loop belleğini (16 MiB) ve API çağrı sınırını (50) ayarlar, makineyi açar ve kodu yükler. Yüklemeden sonra: üst kısım zaman aşımına uğradıysa hata "the top of the code ran out of time"; yükleme sorunsuzsa, oda yoksa ve `tick` evresi yoksa hata "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Çağıranlar `error()` kontrol eder.
 
 #### `LoopMachine::~LoopMachine()`
-Luau state'i varsa kapatır.
+Luau state'ini `Machine` kapatır.
 
 #### `LoopMachine::error()`
 Yükleme hatasını döndürür (iyiyse boş).
@@ -323,14 +329,17 @@ Yükleme hatasını döndürür (iyiyse boş).
 #### `LoopMachine::has(phase)`
 Kod o evreyi kaydettiyse true (`references` içine bakar). Yapıcı tarafından da kullanılır.
 
+#### `LoopMachine::waiting()`
+Başka bir sunucudaki bir odanın handler'ları home'u beklerken true: bir cevabı ya da Player Data'daki sıralarını. Tick'i olmayan bir oda bunu sorar (`rooms.cpp` içindeki `Host::work`), böylece onlar için adım atar.
+
 #### `LoopMachine::memory()`
 Şu an tutulan bayt: Luau'nunki artı physics'inki. Sahipler tarafından bellek ölçümü için kullanılır.
 
 #### `LoopMachine::step(tick)`
-Bir adım çalıştırır. Bir `TickResult` döndürür (outcome, code, error, logs, micros, cpu_micros). Kodun sunmadığı bir evre `Done` döndürür ve hiçbir şey yapmaz.
+Bir adım çalıştırır. Bir `TickResult` döndürür (outcome, code, error, logs, micros, cpu_micros). Kodun sunmadığı bir evre `Done` döndürür ve bir şey yapmaz; yalnızca home'u bekleyen handler'lar devam eder (`waiting`). Kodun üst kısmı başarısız olduysa çalıştırılacak bir şey yoktur, cevap onun hatasıdır.
 1. Context'in adım başına sayaçlarını sıfırlar (deadline = şimdi + `tick.budget` çarpı slowdown, give-up = şimdi + 1 s, bir oyuncunun ya da odanın son sözü olan `leave` ve `stop` için + 5 s (`last_word`), waited, bayraklar, api çağrıları, oda sayaçları, failure, logs) ve `access` ile `before_data`'yı ayarlar.
 2. `push_arguments`: handler'ı ve `{room veya loop = id/ad, tick, rate}` biçiminde bir context tablosu iter. `join` veya `leave` için oyuncu kimliğini ekler (2 argüman); `message` veya `cheat` için oyuncuyu ve JSON'dan ayrıştırılmış mesajı ekler (3 argüman); aksi halde `seconds` ekler (2 argüman).
-3. `settle` (bir lambda), devam ettirilmiş bir coroutine'i bitirir: bekleyen bir home future'ıyla yield ettiyse `waiting`'e gider; sıra işaretiyle yield ettiyse `turn_waiting`'e gider; başka herhangi bir yield hatadır ("a handler can't yield, only the calls of the server wait"); biten bir handler veri sırasını bırakır; adımın ilk hatası saklanır; registry referansı serbest bırakılır.
+3. `settle` (bir lambda), devam ettirilmiş bir coroutine'i bitirir: bekleyen bir home future'ıyla yield ettiyse `waiting`'e gider; sıra işaretiyle yield ettiyse `turn_waiting`'e gider; başka herhangi bir yield hatadır ("a handler can't yield, only the calls of the server wait"); biten bir handler veri sırasını bırakır; adımın ilk hatası saklanır; registry referansı serbest bırakılır. `resume` (başka bir lambda) bir handler ile devam eder ve `settle` çağırır: bir handler'a verilen şey makinenin belleğini kullanır; hiç kalmadıysa o handler biter, sırasını bırakır ve sonrakiler yine kendi sıralarını alır.
 4. Uzak bir oda için: önce cevapları hazır olan handler'ları devam ettirir (cevap değerleriyle veya bir hata cevabı için `lua_resumeerror` ile); sonra, sırayı kimse tutmadığı sürece `turn_waiting` içinden en fazla `kTurnsInStep` handler'ı devam ettirir; sonra bu adımın handler'ını kendi coroutine'inde çalıştırır (yalnızca zaten bekleyen handler sayısı `kMaxWaitingHandlers`'tan azsa yield edebilir). Aksi halde (uzak değilse) düz bir `lua_pcall`'dır.
 5. Sonucu şu sırayla seçer: `failure` ayarlı (Failed, kodla), `timed_out` (TimedOut; kodun kendi süresi bütçesini aştıysa hata çalıştığı ve sahip olduğu ms'yi söyler, aşmadıysa kalanı beklemeler almıştır: `waited_for_data` ayarlanır ve hata verisini ne kadar beklediğini söyler), `database_failed` (hata `database_problem`: "the database refused a call" ya da "the database took too long, another run may hold the same data"; `waited_for_data` sonuca geçer; sonuç varsayılan Crashed kalır), `LUA_ERRMEM` (OutOfMemory), diğer hata (hata metni, sonuç varsayılan olarak Crashed; `hear_home` ayarladıysa `waited_for_data`), aksi halde Done. `bad_alloc` OutOfMemory verir; diğer istisnalar bir hata metni verir.
 6. `access` ve `before_data`'yı temizler, `micros` (süre eksi beklemeler), `cpu_micros` (`usage::cpu::thread_micros` ile thread CPU süresi) hesaplar ve logları dışarı taşır.
@@ -339,10 +348,10 @@ Bir adım çalıştırır. Bir `TickResult` döndürür (outcome, code, error, l
 `Luau::compile` çağırır. Luau bir hatayı, ilk baytı sıfır olan ve mesajın izlediği bytecode döndürerek bildirir; bu fonksiyon bunu `{"", message}`'a çevirir. Başarıda `{bytecode, ""}` döndürür. Hatalı kaynak için asla fırlatmaz. `wrap_data_calls` da `kTurnWrapper`'ı derlemek için bunu kullanır ve `rooms/network.cpp` iki yerleşik betiği için kullanır.
 
 #### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Kodun yalnızca üst kısmını, `inspecting` işaretli, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
+Sunucunun bir gün içinde iki kez birlikte öldüğü kod hata verir ve çalışmaz. Kodun yalnızca üst kısmını, `inspecting` işaretli, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
 
 #### `ansekai::plugins::run(request)`
-Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz. Adımlar: yeni `Context` (physics oyun kimliği ayarlı), makineyi aç, kodu yükle. Yükleme başarısız olduysa: hatayla TimedOut veya Crashed. Kod `kind:name` sunmuyorsa: "the code doesn't offer <name>" ile Crashed. Aksi halde `access`'i ayarlar, handler'ı iki argümanla çağırır: bir context tablosu (verilmişse `player`, `plugin`) ve Lua değeri olarak params; `lua_pcall` ile ve bir sonuç bekleyerek. Sonuç sırası: Failed, TimedOut, veritabanı hatası (Crashed), bellek yetersizliği, diğer hata (mesajla Crashed), aksi halde sonuç `read_json` ile okunur ve dökümü 64 KB'ı aşıyorsa Crashed "the result is too large"; değilse Done. `bad_alloc` OutOfMemory verir; diğer istisnalar Crashed verir. Sonra `micros` (beklemeler çıkarılmış), `cpu_micros`, `byte_seconds` (en yüksek bellek çarpı çalıştırmanın sürdüğü saniye; faturalama için) ve `logs` doldurulur.
+Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz. Sunucunun bir gün içinde iki kez birlikte öldüğü kod çalışmaz (Crashed). Adımlar: yeni `Context` (physics oyun kimliği ayarlı), makineyi aç, kodu yükle. Yükleme başarısız olduysa: hatayla TimedOut veya Crashed. Kod `kind:name` sunmuyorsa: "the code doesn't offer <name>" ile Crashed. Aksi halde `access`'i ayarlar, handler'ı iki argümanla çağırır: bir context tablosu (verilmişse `player`, `plugin`) ve Lua değeri olarak params; `lua_pcall` ile ve bir sonuç bekleyerek. Sonuç sırası: Failed, TimedOut, veritabanı hatası (Crashed), bellek yetersizliği, diğer hata (mesajla Crashed), aksi halde sonuç `read_json` ile okunur ve dökümü 64 KB'ı aşıyorsa Crashed "the result is too large"; değilse Done. `bad_alloc` OutOfMemory verir; diğer istisnalar Crashed verir. Sonra `micros` (beklemeler çıkarılmış), `cpu_micros`, `byte_seconds` (en yüksek bellek çarpı çalıştırmanın sürdüğü saniye; faturalama için) ve `logs` doldurulur.
 
 #### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
 Bir çalıştırmanın (`kRunStatement`, `kRowWait`), bir adımın (`kStepStatement`, `kRowWait`; `leave` ya da `stop` içinde ikisi de `kLastWordWait`) ve başka sunucudaki bir odanın yazmalarının (ikisi de `kWriteWait`) `db::Limits`'i, çarpı `kSlowdown`. Çağıranlar bunları makinenin çevresinde açtıkları `Transaction`'a verir.

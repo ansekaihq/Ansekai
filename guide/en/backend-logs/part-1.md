@@ -72,18 +72,12 @@ Maps source to a PostgreSQL table: `loop` -> `loop_logs`, `room` -> `room_logs`,
 #### `std::string_view name_column(std::string_view source)` (private)
 The name column differs per table: `loop_name` for loops, `template_name` for rooms and cheats, `plugin` for everything else. Needed because the old tables were made at different times with different column names. (The `loop_logs` table is not created in the files of this chunk; it comes from `backend/migrations/016_loops.sql`, with the column `loop_name`.)
 
-#### `std::size_t letter_size(std::string_view text, std::size_t index)` (private)
-Looks at the bytes at `index` and says how many bytes the UTF-8 letter there takes (1 to 4), or 0 if the bytes are not a valid letter. It checks: the first byte pattern, that enough bytes remain, that every following byte starts with bits `10`, that the letter is not an "overlong" form (encoded in more bytes than needed, checked with the `kSmallest` table), that it is not above U+10FFFF, and that it is not a surrogate (U+D800 to U+DFFF). Pure function, no side effects.
-
-#### `std::string readable(std::string_view text)` (private)
-Makes any bytes safe to store. Code can print anything, and a message cut at a size limit can end in half a letter. The databases accept only UTF-8 text without a zero byte. If one bad line were refused, it would be retried on every flush and block the lines behind it. So each invalid byte, and each `\0`, is replaced by the Unicode replacement sign (bytes `EF BF BD`, shown as a question-mark diamond). Walks the text letter by letter with `letter_size`. Example: the bytes `"ab" 0xC3` (a cut letter) become `ab` plus one replacement sign. Note: one bad byte gives one sign, so a long garbage blob grows (1 byte becomes 3).
-
 #### `std::string iso_time(int64_t milliseconds)` (private)
 Converts epoch milliseconds to `YYYY-MM-DDTHH:MM:SSZ` text (seconds only, milliseconds dropped). Used by `recent` on the ScyllaDB path, where `toTimestamp(at)` returns milliseconds.
 
 #### `bool ansekai::logs::write(Database &database, std::string_view source, const std::vector<Line> &given)`
 Steps:
-1. Copy the lines and run `readable` on every `name` and `message`.
+1. Copy the lines and run `core::readable` on every `name` and `message` ([core](../backend-core/part-1.md#ansekaibackendsrccoretextcpp--text-that-everyone-takes)): one line the database refuses would be tried again on every flush and hold up the ones behind it.
 2. If `ansekai::scylla::enabled()`: compute today's `day`; for each line run `INSERT INTO game_logs (game, source, day, at, name, failed, message) VALUES (?, ?, ?, now(), ?, ?, ?)` with `at` set by ScyllaDB's `now()` (a time-based UUID, which sorts by time). The game id is passed as `ansekai::scylla::Uuid`. `kept` becomes false if any insert has no value (failed), but the loop goes on, so one failure does not stop the later lines. Returns `kept`. The `database` argument is not used on this path.
 3. Otherwise (PostgreSQL): build one insert text `INSERT INTO <table> (game_id, <namecol>, failed, message) SELECT id, $2, $3, $4 FROM games WHERE id = $1`. Selecting from `games` means a deleted game inserts nothing, so lines of a dead game do not pile up (and the foreign key does not fail). Each line is one `database.query` call; `failed` is passed as the text "true"/"false".
 4. For every game that got lines in this call, run a trim query: delete rows of that game with `id` smaller than the id at offset 500 when ordered newest first. That keeps the newest 500. (If a game has 500 or fewer rows, the sub-select returns nothing, the comparison is NULL and nothing is deleted.)
@@ -111,7 +105,6 @@ For each of `plugin`, `loop`, `room`, `cheat`, runs `DELETE FROM <table> WHERE c
 | `kShownLines` | 100 | Most lines `recent` returns. |
 | `kDaysBack` | 30 | Days that count as "recent" and age at which `sweep` deletes; equals the ScyllaDB TTL of 2592000 s. |
 | replacement sign | bytes `EF BF BD` | What `readable` puts in place of bad bytes and zero bytes. |
-| `kSmallest` | {0, 0, 0x80, 0x800, 0x10000} | Smallest code point allowed per UTF-8 length (rejects overlong forms). |
 | sources | plugin, loop, room, cheat | The values `source` may take; others fall back to the plugin table. |
 
 ## Things that bite
@@ -133,4 +126,4 @@ For each of `plugin`, `loop`, `room`, `cheat`, runs `DELETE FROM <table> WHERE c
 2. **Change how long lines live**: change `kDaysBack` in `logs.cpp`, and the `default_time_to_live` in a new CQL change (the existing file should not be edited once run).
 3. **Change how many lines the panel shows or a server keeps**: edit `kShownLines` or `kKeptLines`. Remember the panel and MCP consume the result as is.
 4. **Add a field to a line** (for example a level): add it to `Line` in `logs.hpp`, a column in a new SQL migration and a new CQL `ALTER`, extend the INSERT statements and the SELECT lists and the JSON built in `recent`, then fill it at each caller (`loops.cpp`, `plugins/routes.cpp`, `rooms/network.cpp`, `rooms/rooms.cpp`).
-5. **Stricter text cleaning**: change `readable` (for example to also drop control characters); keep the rule that the output must be valid UTF-8 without `\0`.
+5. **Stricter text cleaning**: change `readable` in `core/text.cpp`, errors of code go through it too (for example to also drop control characters); keep the rule that the output must be valid UTF-8 without `\0`.

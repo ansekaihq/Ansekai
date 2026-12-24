@@ -18,6 +18,12 @@ ansekai_add_test(link_test link_test.cpp)
 ansekai_add_test(shares_test shares_test.cpp)
 ansekai_add_test(cache_test cache_test.cpp)
 ansekai_add_test(members_test members_test.cpp)
+ansekai_add_test(code_test code_test.cpp)
+
+# A build with a sanitizer keeps the signals for itself
+if(NOT TSUNAGI_SANITIZE)
+    ansekai_add_test(crashes_test crashes_test.cpp)
+endif()
 
 # Needs a local PostgreSQL that trusts the postgres user
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

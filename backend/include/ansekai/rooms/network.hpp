@@ -23,10 +23,12 @@ namespace ansekai::rooms::network
     {
         long status = 0;
         nlohmann::json body;
+        bool may_have_run = false; // The member had the call and its answer is missing, only a call that may run twice goes again
     };
 
     // Sign a call and send it to a member, the body of a good answer comes back
-    // The time is for the whole call: the transport of the network and HTTP after it share it
+    // The time is for the whole call: the transport of the network and HTTP after it share it. A call runs once at most: HTTP only takes one the
+    // member never had, or one that does nothing the second time
     std::expected<nlohmann::json, Failure> call(const std::string &member, std::string_view path, const nlohmann::json &body,
                                                 std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
@@ -38,6 +40,11 @@ namespace ansekai::rooms::network
 
     // The member that signed a call, empty when the signature is wrong or too old
     std::optional<std::string> caller(const http::Request &request);
+
+    // Did a member answer the start of a room: after one without an answer it is quiet for ten seconds, no other start goes there and another member
+    // of its region is picked when there is one
+    void set_quiet(const std::string &member, bool quiet);
+    bool is_quiet(const std::string &member);
 
     // A healthy member of a region that isn't this server, empty when there is none
     std::optional<std::string> pick(db::Database &database, const std::string &region);

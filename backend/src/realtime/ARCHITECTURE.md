@@ -123,7 +123,7 @@ changes.release();     // queued announcements run now
 1. New access level: `Access` in `realtime.hpp`; `access_from`, `known_access`, `reader_of` in `realtime.cpp`; `access_name`, `can_read`, the Shared check in `open_call` in `routes.cpp`; the panel UI.
 2. New client method (for example `realtime.count`): add a branch in `open_call` (or `live_call` plus its name in the `live` test in `client_call`), a route line in `add_routes`, a store function declared in `realtime.hpp`, and decide whether `client_call` meters it.
 3. Change limits: edit the constants (`kMaxValueSize`, `kMaxPaths`, ...). Check the plan meter and SDK docs. Never edit an old migration; add a new numbered one for table changes.
-4. Notify from new transactional code: `realtime::HeldChanges changes;` before the writes, then `transaction.commit()`, then `changes.release()`. Use `after_commit` for your own side effects.
+4. Notify from new transactional code: `realtime::HeldChanges changes;` before the writes, then `transaction.commit()`, then `changes.release()`. Use `after_commit` for your own side effects, and `after_told` for what the thread has to wait for.
 5. New transport with live connections: `hub().channel(game_id, push)`, keep the `shared_ptr` for the connection's life, pass it to `client_call`.
 6. Always add a CHANGELOG line under Unreleased in each touched repo.
 

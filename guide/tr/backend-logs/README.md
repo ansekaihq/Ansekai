@@ -29,7 +29,7 @@ Sadece iki şeyi çağırır: `ansekai::scylla` (isteğe bağlı çoğaltılmı�
 | Dosya | Ne tutar | Nerede okunur |
 |---|---|---|
 | `backend/include/ansekai/logs/logs.hpp` | `Line`, `write`, `recent`, `sweep` | [part-1](part-1.md#backendincludeansekailogslogshpp--herkese-açık-arayüz) |
-| `backend/src/logs/logs.cpp` | sabitler, UTF-8 temizleme, iki depolama yolu | [part-1](part-1.md#backendsrclogslogscpp--gerçekleştirim) |
+| `backend/src/logs/logs.cpp` | sabitler, iki depolama yolu | [part-1](part-1.md#backendsrclogslogscpp--gerçekleştirim) |
 | sabitler ve sınırlar | `kKeptLines` 500, `kShownLines` 100, `kDaysBack` 30 | [part-1](part-1.md#ayarlar-sabitler-ve-sınırlar) |
 | tuzaklar | atomik olmayan kırpma, ScyllaDB kayıpları | [part-1](part-1.md#isıran-şeyler) |
 | tarifler | kaynak ekleme, saklama süresi | [part-1](part-1.md#nasıl-değiştirilir) |
@@ -40,7 +40,7 @@ Modülün mimarisi: [ARCHITECTURE.tr.md](../../../backend/src/logs/ARCHITECTURE.
 
 - **Source**: `plugin`, `loop`, `room` veya `cheat`. PostgreSQL tablosunu seçer, ScyllaDB'de bir sütundur.
 - **İki depolama yolu**: ScyllaDB (30 gün TTL) veya PostgreSQL (oyun ve kaynak başına en yeni 500 satır, ayrıca 30 günlük temizlik).
-- **`readable`**: geçersiz UTF-8 baytlarını ve sıfır baytını yerine koyma işaretiyle değiştirir; böylece veritabanı hiçbir satırı reddetmez.
+- **`readable`** (`core/text.cpp` içinde): geçersiz UTF-8 baytlarını ve sıfır baytını yerine koyma işaretiyle değiştirir; böylece veritabanı hiçbir satırı reddetmez.
 - `recent` en yeniden eskiye, en çok 100 satır verir.
 - Loglar "yardımdır, veri değil": ScyllaDB hata verirse satırlar atılır ve `write` false döner.
 

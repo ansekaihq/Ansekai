@@ -24,7 +24,7 @@ __main__.py
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
-  Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
+  Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
@@ -262,6 +262,12 @@ Bir hesap ve e-posta-parola kayıtları açık bir oyun oluşturur, `(owner cook
 #### `test_database_outage(admin, path)`
 PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503 `database_unavailable` alır; `/api/health`, `failing` içinde `database` listeleyerek 503 verir; adminler Discord'da "Problem: PostgreSQL doesn't answer" mesajını duyar; sunucu yaşar. `up` olunca: kendi kendine tekrar çalışır, "Resolved" gönderilir, oyuncular kaydolur. Sonra `hang`: çağrılar zaman aşımından sonra vazgeçer (zaman aşımı + 3 sn içinde 503); 24 thread aynı anda çağırır ve health yine de 10 sn'nin altında cevap verir (böylece systemd'nin watchdog'u duyar); 24'ü de 503 alır; toparlanma çalışır.
 
+#### `test_slow_statement(admin, path)`
+Bir `psql` oturumu loop tablosunu bir ifadenin sürebileceğinden uzun tutar. Ona ihtiyacı olan çağrı `DATABASE_TIMEOUT` sonra 503 `database_unavailable` alır, bu sırada diğer bütün çağrılar 200 alır ve aynı çağrı sonradan çalışır.
+
+#### `test_refused_upload(admin, path)`
+Veritabanı bir yüklemenin baytları ile commit'i arasında `down` olur: dosya yoktur ve baytları sonraki süpürmelerle gider.
+
 #### `test_scylla_outage(admin, path)`
 ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
 
@@ -388,6 +394,7 @@ Tek bir grafik düğümü (node) sözlüğü kurar. Ek anahtar kelime argümanla
 |---|---|---|
 | `E2E_SLOT` | 0 | harness'ın `SLOT`'u: aşağıdaki her port slot başına 100 artar, veritabanları, keyspace ve anahtar dosyası numarasını alır |
 | `E2E_NODE_BINARY` | | `start_node`'un başlattığı node'lar için başka bir derleme; iki sürümün sunucularını yan yana çalıştırmak için |
+| `E2E_OLDER_NODE`, `E2E_OLDER_NODE_DIR` | | `test_older_node` için eski bir sürümün derlemesi ve onun geldiği backend klasörü |
 | `PORT`..`PEER_PORT` | 4100-4107 | HTTP, sahte Google, HTTPS, TCP, UDP, gossip, sahte SMTP, peer |
 | `PADDLE_PORT` | 4108 | sahte Paddle |
 | `DATABASE_PROXY_PORT` / `SCYLLA_PROXY_PORT` | 4117 / 4118 | PostgreSQL ve ScyllaDB için arıza proxy'leri |

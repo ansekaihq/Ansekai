@@ -58,6 +58,7 @@ constexpr std::size_t kMaxFrame = 32 * 1024 * 1024;      // A call carries what 
 constexpr int64_t kHandshakeLife = 60;                     // Seconds, like a signed call over HTTP
 constexpr std::chrono::seconds kConnectTimeout(3);
 constexpr std::chrono::seconds kRestAfterFailure(10);      // A member that couldn't be reached gets HTTP for a while
+constexpr int kNamedFormat = 3;                            // Members of this format say who they are first on a QUIC connection
 constexpr unsigned kServerThreads = 8;
 constexpr std::chrono::seconds kHelloLife(5);              // A member says hello at once, a connection that doesn't is closed
 constexpr std::size_t kMaxStrangers = 256;                 // Connections that haven't said hello yet, more are closed as they come
@@ -190,12 +191,18 @@ namespace
     }
 
     // Where a member takes calls of members, the host of its name and the port gossip heard from it
-    std::optional<std::pair<std::string, uint16_t>> peer_address(const std::string &member)
+    std::optional<std::pair<std::string, uint16_t>> peer_address(const std::string &member, ansekai::network::peers::Transport transport)
     {
         auto health = ansekai::network::gossip::health();
         auto found = health.find(member);
 
         if (found == health.end() || found->second.peer == 0 || found->second.status == "dead")
+        {
+            return std::nullopt;
+        }
+
+        // A build from before members said over QUIC who they are never answers a call that begins with it
+        if (transport == ansekai::network::peers::Transport::Quic && found->second.newest < kNamedFormat)
         {
             return std::nullopt;
         }
@@ -274,21 +281,27 @@ namespace ansekai::network::peers
         return answer;
     }
 
-    // Run a request of a member like the HTTP server would, a streaming route goes back to HTTP
-    http::Response run_request(const http::Router &router, std::string_view data, const std::string &peer)
+    // A call as the member wrote it, the request reads from its texts
+    struct Taken
     {
-        std::size_t position = 0;
         std::string method;
         std::string target;
-        std::string content_type;
         std::string body;
-        uint32_t count = 0;
-        std::vector<std::pair<std::string, std::string>> owned;
+        std::vector<std::pair<std::string, std::string>> headers;
+        http::Request request;
+    };
 
-        if (!take_text(data, position, method) || !take_text(data, position, target) || !take_text(data, position, content_type) || !take_u32(data, position, count) ||
+    // Read the bytes of a call, false when they are none
+    bool take_request(std::string_view data, const std::string &peer, Taken &taken)
+    {
+        std::size_t position = 0;
+        std::string content_type;
+        uint32_t count = 0;
+
+        if (!take_text(data, position, taken.method) || !take_text(data, position, taken.target) || !take_text(data, position, content_type) || !take_u32(data, position, count) ||
             count > 64)
         {
-            return http::error_response(400, "bad_request");
+            return false;
         }
 
         for (uint32_t index = 0; index < count; index++)
@@ -298,35 +311,41 @@ namespace ansekai::network::peers
 
             if (!take_text(data, position, name) || !take_text(data, position, value))
             {
-                return http::error_response(400, "bad_request");
+                return false;
             }
 
-            owned.emplace_back(std::move(name), std::move(value));
+            taken.headers.emplace_back(std::move(name), std::move(value));
         }
 
-        if (!take_text(data, position, body))
+        if (!take_text(data, position, taken.body))
         {
-            return http::error_response(400, "bad_request");
+            return false;
         }
 
-        owned.emplace_back("Content-Type", content_type);
-        owned.emplace_back("Content-Length", std::to_string(body.size()));
+        taken.headers.emplace_back("Content-Type", content_type);
+        taken.headers.emplace_back("Content-Length", std::to_string(taken.body.size()));
 
-        http::Request request;
-        std::string_view view = target;
+        http::Request &request = taken.request;
+        std::string_view view = taken.target;
 
-        request.method = method;
+        request.method = taken.method;
         request.path = view.substr(0, view.find('?'));
         request.query = view.find('?') == std::string_view::npos ? std::string_view() : view.substr(view.find('?') + 1);
-        request.body = body;
+        request.body = taken.body;
         request.secure = true; // It came sealed with the key of gossip or over QUIC
         request.peer = peer;
 
-        for (const auto &[name, value] : owned)
+        for (const auto &[name, value] : taken.headers)
         {
             request.headers.emplace_back(name, value);
         }
 
+        return true;
+    }
+
+    // Run a request of a member like the HTTP server would, a streaming route goes back to HTTP
+    http::Response run_request(const http::Router &router, const http::Request &request)
+    {
         const http::Route *route = router.find(request);
 
         if (route != nullptr && route->mode == http::RouteMode::Stream)
@@ -346,6 +365,8 @@ namespace
     using ansekai::network::peers::encode_answer;
     using ansekai::network::peers::encode_request;
     using ansekai::network::peers::run_request;
+    using ansekai::network::peers::Taken;
+    using ansekai::network::peers::take_request;
 
     // One TCP connection to a member, calls from any thread share it and a thread reads the answers
     class TcpLink
@@ -957,20 +978,23 @@ namespace
             // The route may use the database, the answer comes back to the loop
             bool accepted = server.pool.submit(connection.member, [&server, id, call, request = plain->substr(offset), ip = connection.ip]
             {
-                std::string answer;
+                if (auto bytes = ansekai::network::peers::answer_request(server.router, request, ip))
+                {
+                    std::string answer;
 
-                put_u32(answer, call);
-                answer += ansekai::network::peers::answer_request(server.router, request, ip);
+                    put_u32(answer, call);
+                    answer += *bytes;
 
-                server.loop.post([&server, id, answer = std::move(answer)] { send_frame(server, id, answer); });
+                    server.loop.post([&server, id, answer = std::move(answer)] { send_frame(server, id, answer); });
+                }
             });
 
-            if (!accepted)
+            if (auto bytes = accepted ? std::nullopt : ansekai::network::peers::busy_answer(server.router, std::string_view(*plain).substr(offset), connection.ip))
             {
                 std::string answer;
 
                 put_u32(answer, call);
-                answer += encode_answer(ansekai::http::busy_response());
+                answer += *bytes;
                 send_frame(server, id, answer);
 
                 // A write that found no memory closed the connection, its reference is gone
@@ -986,17 +1010,30 @@ namespace
 /**
  * Run a call of a member for the QUIC server
  */
-std::string ansekai::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
+std::optional<std::string> ansekai::network::peers::answer_request(const http::Router &router, std::string_view request, const std::string &peer)
 {
-    std::string answer = encode_answer(run_request(router, request, peer));
+    Taken taken;
+    http::Response response = take_request(request, peer, taken) ? run_request(router, taken.request) : http::error_response(400, "bad_request");
+
+    if (response.unheard)
+    {
+        return std::nullopt;
+    }
+
+    std::string answer = encode_answer(response);
 
     // The other side takes no more than this, a bigger frame would end the connection and every call on it. The number of the call and the tag go along
     return answer.size() + 64 <= kMaxFrame ? answer : encode_answer(http::error_response(507, "answer_too_large"));
 }
 
-std::string ansekai::network::peers::busy_answer()
+/**
+ * Answer a call this server has no thread for
+ */
+std::optional<std::string> ansekai::network::peers::busy_answer(const http::Router &router, std::string_view request, const std::string &peer)
 {
-    return encode_answer(http::busy_response());
+    Taken taken;
+
+    return take_request(request, peer, taken) && router.unheard(taken.request) ? std::nullopt : std::optional(encode_answer(http::busy_response()));
 }
 
 /**
@@ -1007,11 +1044,24 @@ void ansekai::network::peers::serve_quic(const std::string &address, uint16_t po
     auto member = [](std::string_view name, std::string_view signature, std::string_view secret)
     {
         std::string key = known_key(std::string(name));
+        bool signs = !key.empty() && ansekai::auth::verify_signature(key, signed_quic(ansekai::site::settings()->network_id, name, secret), signature);
 
-        return !key.empty() && ansekai::auth::verify_signature(key, signed_quic(ansekai::site::settings()->network_id, name, secret), signature);
+        return signs ? key : std::string();
+    };
+    auto member_keys = []
+    {
+        std::map<std::string, std::string> keys;
+
+        for (const auto &[name, health] : ansekai::network::gossip::health())
+        {
+            keys[name] = health.key;
+        }
+
+        return keys;
     };
 
-    ansekai::webtransport::Server server({.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router, .member = member});
+    ansekai::webtransport::Server server(
+        {.address = address, .port = port, .certificate = certificate, .key = key, .rooms = false, .peers = &router, .member = member, .member_keys = member_keys});
 
     std::cout << "members call on quic " << address << ":" << port << std::endl;
     server.run();
@@ -1089,7 +1139,7 @@ std::expected<Answer, Missed> ansekai::network::peers::call(const std::string &m
     }
 
     Counter &counter = counters[static_cast<std::size_t>(using_transport)];
-    auto address = peer_address(member);
+    auto address = peer_address(member, using_transport);
     auto started = Clock::now();
     auto until = started + timeout;
 
@@ -1103,16 +1153,20 @@ std::expected<Answer, Missed> ansekai::network::peers::call(const std::string &m
 
     std::string request = encode_request(method, target, headers, body, content_type);
     std::expected<Answer, Missed> answer = std::unexpected(Missed::Unsent);
+    bool tried = false; // A call while the member rests, or that opened no link, doesn't make the rest longer: a busy member would never come back
 
     if (using_transport == Transport::Tcp)
     {
         if (auto link = tcp_link(member, address->first, address->second, until))
         {
+            tried = true;
             answer = link->call(request, until);
         }
     }
     else if (auto client = quic_link(member, address->first, address->second))
     {
+        tried = true;
+
         auto bytes = client->call(request, std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()));
 
         if (!bytes)
@@ -1132,7 +1186,7 @@ std::expected<Answer, Missed> ansekai::network::peers::call(const std::string &m
     // A streaming route takes HTTP, a member that didn't answer rests a while
     if (!answer || (answer->status == 501 && answer->body.find("peer_unsupported") != std::string::npos))
     {
-        if (!answer)
+        if (tried && !answer)
         {
             let_go(member, true);
         }

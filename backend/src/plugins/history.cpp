@@ -29,6 +29,7 @@ constexpr float kMaxRadius = 1e4f;
 constexpr float kFlatDepth = kMaxCoordinate; // Half of the depth of a rect, as deep as the world so z never misses it
 constexpr float kMaxDistance = 1e6f;
 constexpr float kTiny = 1e-8f;
+constexpr std::size_t kMaxIdSize = 128;
 
 namespace
 {
@@ -612,6 +613,11 @@ std::size_t History::memory() const
 {
     std::size_t bytes = frames_.capacity() * sizeof(Frame);
 
+    for (const std::string &name : part_names_)
+    {
+        bytes += sizeof(name) + name.capacity();
+    }
+
     for (const Frame &frame : frames_)
     {
         bytes += frame.bodies.capacity() * sizeof(Body) + frame.shapes.capacity() * sizeof(Shape);
@@ -909,9 +915,9 @@ namespace
         std::size_t length = 0;
         const char *text = luaL_checklstring(state, index, &length);
 
-        if (length == 0 || length > 128)
+        if (length == 0 || length > kMaxIdSize)
         {
-            luaL_errorL(state, "an id of the history is text of 1 to 128 characters");
+            luaL_errorL(state, "an id of the history is text of 1 to %d characters", static_cast<int>(kMaxIdSize));
         }
 
         return {text, length};
@@ -923,6 +929,15 @@ namespace
         double time;
         std::vector<std::string> ignore;
     };
+
+    // A name or an id. A longer text than one can be names nothing, and a copy for every place that has it would only cost memory
+    std::string text_of(lua_State *state, int index)
+    {
+        std::size_t length = 0;
+        const char *text = lua_tolstring(state, index, &length);
+
+        return length <= kMaxIdSize ? std::string(text, length) : "";
+    }
 
     Lookup read_lookup(lua_State *state, int time_index, int options)
     {
@@ -953,7 +968,7 @@ namespace
 
             if (lua_isstring(state, -1))
             {
-                lookup.ignore.push_back(lua_tostring(state, -1));
+                lookup.ignore.push_back(text_of(state, -1));
             }
             else if (lua_istable(state, -1))
             {
@@ -967,7 +982,7 @@ namespace
                         break;
                     }
 
-                    lookup.ignore.push_back(lua_tostring(state, -1));
+                    lookup.ignore.push_back(text_of(state, -1));
                     lua_pop(state, 1);
                 }
             }
@@ -977,7 +992,7 @@ namespace
 
             if (lua_isstring(state, -1))
             {
-                std::string player = lua_tostring(state, -1);
+                std::string player = text_of(state, -1);
                 double delay = ansekai::plugins::history::kDefaultDelay;
 
                 lua_getfield(state, options, "delay");
@@ -1023,7 +1038,14 @@ namespace
                 luaL_errorL(state, "a body has %d parts at most", ansekai::plugins::history::kMaxParts);
             }
 
-            shapes.push_back(read_shape(state, history, lua_tostring(state, -2), lua_gettop(state)));
+            std::string part = text_of(state, -2);
+
+            if (part.empty())
+            {
+                luaL_errorL(state, "the name of a part is text of 1 to %d characters", static_cast<int>(kMaxIdSize));
+            }
+
+            shapes.push_back(read_shape(state, history, part, lua_gettop(state)));
             lua_pop(state, 1);
         }
 

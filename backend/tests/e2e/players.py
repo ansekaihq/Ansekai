@@ -275,8 +275,11 @@ def test_google_players():
         status, _, text = call(verb, f"/api/players/{path}", body if verb == "POST" else None, extra=who)
         return status, json.loads(text) if text else {}
 
+    numbers = iter(range(1, 1000))
+
     def claims(**changes):
-        base = {"iss": "https://accounts.google.com", "aud": client, "sub": "google-1", "email": "Ada@Example.com", "email_verified": True,
+        # Google makes no token twice, two of the same second would be one here
+        base = {"iss": "https://accounts.google.com", "aud": client, "jti": str(next(numbers)), "sub": "google-1", "email": "Ada@Example.com", "email_verified": True,
                 "iat": int(time.time()), "exp": int(time.time()) + 3600}
         return {**base, **changes}
 
@@ -351,7 +354,7 @@ def test_google_players():
     guest = player("guest", {})[1]
     guest_key = {**key, "Authorization": f"Bearer {guest['token']}"}
     status, body = player("upgrade", {"idToken": google_id_token(claims())}, guest_key)
-    check(status == 409 and body["error"] == "google_taken", "an account of another player can't be added")
+    check(status == 409 and body["error"] == "google_taken", f"an account of another player can't be added, got {status} {body}")
     status, body = player("upgrade", {"idToken": google_id_token(claims(sub="google-guest", email="guest@example.com"))}, guest_key)
     check(status == 200 and body["player"] == {"id": guest["player"]["id"], "email": "guest@example.com", "guest": False}, f"the guest has Google now, got {status} {body}")
     status, body = google(google_id_token(claims(sub="google-guest", email="guest@example.com")))
@@ -449,6 +452,53 @@ def test_guest_cleanup():
     age(fresh, 100)
     time.sleep(6)
     check(fresh in players_left(), "nothing goes once it is off")
+
+
+def test_player_goes_while_it_writes():
+    """Deleting players and writing their data take the same rows, whoever comes first the other one gets a plain answer."""
+    owner = new_account("race.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the race")
+    game_id = json.loads(create_game(owner, "Race Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests")
+    answers = []
+
+    def play(number):
+        for _ in range(8):
+            made = json.loads(call("POST", "/api/players/guest", {}, extra=key)[2])
+            who = {**key, "Authorization": f"Bearer {made['token']}"}
+            gone = threading.Event()
+
+            def write():
+                turn = 0
+
+                while not gone.is_set():
+                    turn += 1
+                    answers.append(call("POST", "/api/data/set", {"key": f"k{turn % 5}", "value": turn}, extra=who)[0])
+
+            writers = [threading.Thread(target=write) for _ in range(2)]
+
+            for writer in writers:
+                writer.start()
+
+            time.sleep(0.05)
+            answers.append(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": made["player"]["id"]}, cookie=owner)[0])
+            gone.set()
+
+            for writer in writers:
+                writer.join()
+
+    players = [threading.Thread(target=play, args=(number,)) for number in range(4)]
+
+    for player in players:
+        player.start()
+
+    for player in players:
+        player.join()
+
+    check(set(answers) <= {200, 401, 404} and len(answers) > 100, f"no write and no delete fails for the other, got { {status: answers.count(status) for status in set(answers)} }")
+    check(main_sql(f"SELECT count(*) FROM players WHERE game_id = '{game_id}'") == "0", "every player went")
+    check(main_sql(f"SELECT data_bytes FROM game_storage WHERE game_id = '{game_id}'") == "0", "and the bytes of the game are back at zero")
 
 
 def test_player_list():

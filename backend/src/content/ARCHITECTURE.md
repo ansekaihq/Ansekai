@@ -87,7 +87,7 @@ Each route answers with a fresh `draft(...)` JSON on success, so the panel needs
 
 ## 3. State and where it lives
 
-Nothing is kept in memory by the module. There is no cache, no global, no thread. All state is in PostgreSQL (tables made by `backend/migrations/128_content.sql`, storage counting by `143_content_storage.sql`).
+Nothing is kept in memory by the module. There is no cache, no global, no thread. All state is in PostgreSQL (tables made by `backend/migrations/128_content.sql`, storage counting by `143_content_storage.sql` and `177_count_by_statement.sql`).
 
 | Table | Holds | Notes |
 |---|---|---|
@@ -96,7 +96,7 @@ Nothing is kept in memory by the module. There is no cache, no global, no thread
 | `content_config` | Draft config: `game_id`, `key`, `type` (CHECK: bool, int, float, string, json), `value` jsonb | |
 | `content_versions` | Version rows: number, default language, counts, `created_at` | Not counted in storage |
 | `content_bundles` | `game_id`, `version`, `language`, `body`, `etag` | Foreign key to versions with `ON DELETE CASCADE` |
-| `game_storage.content_bytes` | Bytes of texts, config and bundles | Kept by row triggers on the three tables; the module only reads it |
+| `game_storage.content_bytes` | Bytes of texts, config and bundles | Kept by triggers on the three tables, once for each statement; the module only reads it |
 
 No files and no object store (Kura) are used. Panel docs for the feature are a SQL row (`129_content_docs.sql`).
 
@@ -166,5 +166,5 @@ Nothing in the bundle is secret: any game with the key can read its own live con
 3. **New panel action**: write a function in `content.cpp` with `Transaction` then `lock_settings`, declare it in `content.hpp`, add an enum value if needed, map it in `publish_answer` (or the `Save` switch), add a handler in `routes.cpp` using `panel_body` or `panel_version`, register it in `add_routes` with `RouteMode::Blocking`. Also add the route and its scope to `src/oauth/oauth.cpp` if MCP or OAuth should reach it.
 4. **Change the language fallback**: edit the selection in `live_bundle` and the comment in `content.hpp`, then update `tests/e2e/content.py`.
 5. **Add a field to the client answer**: change the body built in `publish`. Old bundles keep the old shape until republished.
-6. **Add a column or table**: new migration with the next number. If it must count toward storage, add triggers like migration 143.
+6. **Add a column or table**: new migration with the next number. If it must count toward storage, add triggers for each statement like migration 177.
 7. **Add a changelog line** under Unreleased in `CHANGELOG.md` for every feature.

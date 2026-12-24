@@ -48,7 +48,7 @@ Her şey tek bir bölüm dosyasında: [part-1.md](part-1.md). Modül tasarımı 
 - **Tier**: key başına `Memory` veya `Disk`.
 - **Owner**: yazmanın sayıldığı hesap ve plan limitleri.
 - **Stripe**: key hash'ine göre 64 mutex; aynı key'e yazmalar sırayla çalışır.
-- **Tahliye (eviction)**: yer bitince eski key'ler atılır. Bellekte yalnız garantisini aşan hesapların key'leri; diskte hesabın (ya da oyunun) en eskisi.
+- **Tahliye (eviction)**: yer bitince eski key'ler atılır. Bellekte payını aşan hesapların, iki katmandan birindeki en eski key'i, yoksa yazan hesabın kendi en eskisi; diskte hesabın (ya da oyunun) en eskisi. Bir oyuncunun bir oyunda 1000 key'i olur.
 - **Shared key**: player boş, oyun geneli. İstemci okur, yalnız sunucu kodu yazar.
 - **Sweep**: kendi thread'i (`run`) süresi dolan key'leri siler, giden key'lerin nesnelerini siler, ara sıra disk deposunu sıkıştırır.
 - **Sıralar**: her hesabın, oyunun ve oyuncunun, son kullanılandan başlayan bir key listesi vardır. Birinin en eski key'i kendi listesinin sonundadır, ötekiler ne tutarsa tutsun.
@@ -58,6 +58,6 @@ Her şey tek bir bölüm dosyasında: [part-1.md](part-1.md). Modül tasarımı 
 1. [part-1.md](part-1.md) başı (nedir, akış, veri yapıları).
 2. `cache.hpp` bölümü: tipler ve limitler.
 3. `routes.cpp` bölümü: çağrı nasıl girer, hangi hatalar çıkar.
-4. `cache.cpp` bölümü: `store_value`, `set`, `increment`, `take_out`, `run`.
+4. `cache.cpp` bölümü: `store_value`, `oldest_lent`, `set`, `increment`, `take_out`, `run`.
 5. Bölümün sonundaki "Dikkat edilecek tuzaklar" ve "Nasıl değiştirilir".
 6. Kilitler, hatalar ve testler için [ARCHITECTURE.tr.md](../../../backend/src/cache/ARCHITECTURE.tr.md).

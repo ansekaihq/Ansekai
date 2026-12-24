@@ -117,10 +117,11 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 
 - **Limits close the connection** (`closing` set, next `flush` sends CONNECTION_CLOSE and drops): too many queued calls, a packet above `kMaxRoomPacket`, a stream buffer above `kMaxStreamBuffer` (or `kMaxUnacked` with the unacked bytes), a file head above `kMaxFileHead + 16`, more upload bytes than declared, member buffer above `kMaxPeerBuffer`, more than `kMaxStrangerBuffer` or a bad hello before the member is known.
 - **Much memory in all**: every 2 s `let_heaviest_go` adds up what is kept for all connections; above `kMaxHeld` (512 MB) the ones that hold the most close until half of it is left.
-- **Pool, lane or group full**: a call of a module or a room is dropped (client sees a timeout); a module session start answers 503; a file open answers busy; a member call answers `peers::busy_answer()`.
+- **Pool, lane or group full**: a call of a module or a room is dropped (client sees a timeout); a module session start answers 503; a file open answers busy; a member call answers `peers::busy_answer(...)`, or nothing when its member had better hear nothing.
 - **Exceptions** in `options.files` are caught, logged and answered as 500 `internal_error`; one while a session opens answers 503, one in a call loses only its answer.
 - **Peer closed**: `read_packet` drops the connection at once with everything that waited for it, like for fatal errors. Late packets find no connection and are left.
 - **Peer gives a stream up**: the side of this server ends too and the stream is forgotten. Each stream of the client that ends lets it open another one.
+- **The client ends the CONNECT of a session** (`h3_end_stream`): the session ends at once and its streams are reset, the connection stays for its other sessions.
 - **Idle**: QUIC idle timeout `kIdleTimeout` (30 s); the 2 second check timer in `run()` also closes connections whose room ended or game stopped (`rooms::socket_closed`, `players::clients_stopped`).
 - **Datagrams are lossy by design**: above `kMaxDatagrams` queued, the oldest is dropped.
 - **Startup**: `Server::Server` throws `std::runtime_error` if the certificate cannot load or ngtcp2 cannot use OpenSSL; `main.cpp` catches it and logs `webtransport failed`. (unclear: what `UdpSocket::bind` does on a bind failure inside `run()`; it is not caught there.)
@@ -134,7 +135,7 @@ Pushes from the realtime hub (Realtime Database changes) come from other threads
 - Room tickets are checked by `rooms::socket_accept`; module keys by `players::socket_accept` (401/403/400 on refusal). The module call path then goes through `players::socket_message`, which applies the gate.
 - **Address proof**: Retry tokens bound to the client address. An address (an IPv6 /64 is one) has `address_limit` connections at once, and packets of a connection count only from the address it was opened from.
 - **Stateless reset**: tokens derived from `reset_secret`.
-- **Members**: a call starts with the name of its member and a signature over a secret exported from this TLS connection; `options.member` checks it with the key gossip knows (`network/peers.cpp`). Nobody else gets past 64 KB or stays longer than `kHelloTime` (5 s). The calls themselves go to `network::peers::answer_request`.
+- **Members**: a call starts with the name of its member and a signature over a secret exported from this TLS connection; `options.member` checks it with the key gossip knows (`network/peers.cpp`). Nobody else gets past 64 KB or stays longer than `kHelloTime` (5 s). A member that was taken out or signs with another key now loses its connections within two seconds (`options.member_keys`). The calls themselves go to `network::peers::answer_request`.
 - **Certificate hash** is published only when the certificate is self-signed, EC and valid at most 14 days (what a browser accepts for pinning).
 - **Framing limits**: every size read from a client is checked before use.
 

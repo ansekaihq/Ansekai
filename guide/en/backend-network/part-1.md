@@ -131,7 +131,7 @@ One connection that stays open to each member; calls travel side by side. A call
 - `call(member, method, target, headers, body, content_type, timeout = 15 s)`: send over the network's transport, an answer or a `Missed`. `target` is the path with query. Finding the member, connecting and writing are part of `timeout`. Called by `homes::call_member` and `rooms::network::call`.
 - `drop(member)`: let the connections to a member go, the main took it out.
 - `struct Counts { calls, fell_back, average_us }` and `counts(transport)`: stats per transport for the network page. `fell_back` = went over HTTP because the transport did not work.
-- `answer_request(router, request, peer)`: run the bytes of a call and return the answer bytes, 507 `answer_too_large` for one above 32 MiB; the servers of TCP and QUIC use it for each call. `busy_answer()`: the answer when the server is too busy.
+- `answer_request(router, request, peer)`: run the bytes of a call and return the answer bytes, 507 `answer_too_large` for one above 32 MiB; the servers of TCP and QUIC use it for each call. `busy_answer(router, request, peer)`: the answer when the server is too busy. Both are empty for a call whose member had better hear nothing (`Router::set_unheard`).
 - `serve_tcp(address, port, router)`: take TCP calls on the current thread; the router must outlive the server.
 - `serve_quic(address, port, certificate, key, router)`: same over QUIC. It needs a certificate, and the member that calls proves itself with a signature of its member key at the start of each call.
 
@@ -219,7 +219,7 @@ All gossip state: references to loop, socket, timer, worker; `ready` (false unti
 #### `update_json(Update)`
 Turn an update into the wire JSON. Keys: `n` name, `r` role, `g` region, `p` port, `s` status, `i` incarnation, `c` certificate (if any), `k` stamp (if any), `v` (only when `newest != 0`) with `software`, `oldest`, `newest`, `peer`, and `update`/`rooms` only when updating (an old member that never knew updates reads past it).
 #### `parse_update(json)`
-Reverse of the above with strict checks: name non-empty string, role must be `main` or `node`, port at most 65535, status valid, incarnation an unsigned number. Stamp is kept only if exactly 128 chars. Bad input returns empty. Wrong-typed build fields become 0 or empty, the name of a build keeps 64 letters.
+Reverse of the above with strict checks: name non-empty string, role must be `main` or `node`, port at most 65535, status valid, incarnation an unsigned number. Stamp is kept only if exactly 128 chars. Bad input returns empty. Wrong-typed build fields become 0 or empty, the name of a build keeps 64 bytes, cut at a whole letter (`core::start_of`): half a letter is no UTF-8, and the page of the network could not be written with it.
 #### `stamp_text(state, name, incarnation, port)`
 The text a member signs to say "alive": `ansekai-alive`, network id, name, incarnation, port, separated by newlines. The port is inside so nobody can send others somewhere else.
 #### `self_update(state, port)`
@@ -233,16 +233,16 @@ HMAC-SHA256 over network id + body with the given key, cut to 16 bytes. The goss
 #### `format_for(state, target)`
 Which format to speak to one member: 1 if this server has no signing key (`signs` false) or the target said it reads only 1; otherwise `min(2, kNewest)`. A member that never said gets 2. (Note: with `kOldest` = 2 a receiver drops format 1, so such a packet is not understood by a current build.)
 #### `send(state, port, to, message, target, news)`
-Build and send one UDP packet. It always starts with this server's own state; if the target is believed not alive, it also gets that fact about itself (so it can refute). Adds `f` (from) and `ts` (time). The certificate of this server takes half a packet: it goes along unless the target surely has it (`holds_ours`) and there is news in its place. If `news` is true, fills the remaining room (up to `kMaxPacket`) with the least-sent broadcasts; one that doesn't fit waits for a packet with more room and doesn't hold back the ones behind it, and one whose certificate would fit in no packet goes without it. Broadcasts told more than about log2(members) times are removed (`limit` starts at 3 and grows by 2 per halving). Layout: 1 byte format, 16 bytes MAC, (format 2: 128 bytes hex signature), JSON body. The signature covers network id + format byte + body, so nobody can lower the format. The MAC covers format + signature + body. Sends with a callback that ignores the result. Returns whether the certificate went along.
+Build and send one UDP packet. It always starts with this server's own state; if the target is believed not alive, it also gets that fact about itself (so it can refute), with its own stamp when the number is far ahead (`far_ahead`): it may not remember that it ever said it. Adds `f` (from) and `ts` (time). The certificate of this server takes half a packet: it goes along unless the target surely has it (`holds_ours`) and there is news in its place. If `news` is true, fills the remaining room (up to `kMaxPacket`) with the least-sent broadcasts; one that doesn't fit waits for a packet with more room and doesn't hold back the ones behind it, and one whose certificate would fit in no packet goes without it. Broadcasts told more than about log2(members) times are removed (`limit` starts at 3 and grows by 2 per halving). Layout: 1 byte format, 16 bytes MAC, (format 2: 128 bytes hex signature), JSON body. The signature covers network id + format byte + body, so nobody can lower the format. The MAC covers format + signature + body. Sends with a callback that ignores the result. Returns whether the certificate went along. A `who` that is too long asks for fewer names, and a `told` that doesn't fit goes without the certificate of this server: who asks could open a packet of it, so it has it.
 #### `holds_ours(state, target)` — does a member surely have the certificate of this server, it opens packets without it then.
 #### `send_all(state, port, to, target, type)`
-Send the whole member list in as many packets as needed (about 1400 bytes each, what every packet starts with included). Used for `sync`/`synced`. Stamps only for alive members, no certificates.
+Send the whole member list in as many packets as needed (about 1400 bytes each, what every packet starts with included). Used for `sync`/`synced`. Stamps for alive members and for numbers that are far ahead, no certificates.
 #### `send_told(state, port, to, target, names)`
 The answer to `who`: for each name, eight at most, that is alive here, a packet `told` with its state, its stamp and its certificate.
 #### `publish(state)`
 Copy member health (and this server as always alive) into `published` under the mutex, for `health()`.
 #### `persist(state, update)`
-Queue a database upsert into `network_members` on the Worker. The insert is skipped if the name is in `network_removed`. Region and certificate are kept when the new value is empty; port is kept when 0.
+Queue a database upsert into `network_members` on the Worker. The insert is skipped if the name is in `network_removed` or the key of the certificate in `network_forgotten`. It may still wait for the transaction that takes the row away and put it back right after, so a second statement in the same transaction deletes a row like that again: a name that was forgotten stays free. Region and certificate are kept when the new value is empty; port is kept when 0.
 #### `write_incarnation(state)`
 Queue the current incarnation for `site_settings.gossip_incarnation` on the Worker, the next start goes on from it.
 #### `suspect(state, name)` (forward declared, defined later)
@@ -264,7 +264,7 @@ Should an offered certificate replace the known one? True if the known one is mi
 #### `apply(state, update, reporter="")`
 The heart of gossip: take a fact if newer than known, then pass it on. Steps in order:
 1. Names in `removed` are ignored.
-2. If it is about this server: if someone says it is not alive at the current incarnation or a higher one, go one above that and write it down (refute); every packet starts with this server, so everyone hears it. The others may know a higher number from when the clock here was ahead. One more than a week (`kMaxAhead`) above the clock is made up and ignored.
+2. If it is about this server: if someone says it is not alive at the current incarnation or a higher one, go one above that and write it down (refute); every packet starts with this server, so everyone hears it. The others may know a higher number from when the clock here was ahead. One more than a week (`kMaxAhead`) above the clock (`far_ahead`) is made up and ignored, unless it is the one this server has now, or carries the stamp this server signed for it (and is below `kHighest`, 2^62).
 3. A member nobody knows needs a valid certificate; for known members a changed role or region also needs one.
 4. Work out which key signs for the member (a newer certificate in the news may carry a new one).
 5. If a reporter relayed it: unknown members only come in alive; a member with a key must have a valid stamp for an alive claim; a "down" claim at an incarnation higher than the member ever used is made up and ignored.
@@ -289,7 +289,7 @@ Handle one UDP datagram. Rejects, in order: not ready, truncated, too short; unr
 **Public functions:**
 
 #### `gossip::run(config)`
-Creates the Tsunagi loop (`kEntries`, `kBufferCount`, `kBufferSize`), binds a UDP socket on `gossip_address:gossip_port`, makes timers, the Worker and the State (v6 if the address has a colon). Sets `peer`/`port`. Registers the receive callback (a packet that throws is logged and lost, gossip goes on), `probes.every(1 s, round)` and `syncs.every(30 s)` (a random alive member gets the whole list). Publishes `active_loop`/`active_state`, prints "gossip on udp ...", runs the loop, and clears the pointers at the end. Throws if bind fails (caught in `main.cpp`).
+Creates the Tsunagi loop (`kEntries`, `kBufferCount`, `kBufferSize`), binds a UDP socket on `gossip_address:gossip_port`, makes timers, the Worker and the State (v6 if the address has a colon). Sets `peer`/`port`. Registers the receive callback (a packet that throws is logged and lost, gossip goes on; an error of the socket is logged once in `kTellErrors`, 10 s, and Tsunagi receives again), `probes.every(1 s, round)` and `syncs.every(30 s)` (a random alive member gets the whole list). Publishes `active_loop`/`active_state`, prints "gossip on udp ...", runs the loop, and clears the pointers at the end. Throws if bind fails (caught in `main.cpp`).
 #### `gossip::admit(...)`
 Under the mutex, posts to the loop: if ready, `apply` an Alive update at incarnation 0 and publish; if not ready yet, queue it in `admitted` so it is not lost. Does nothing if gossip is not running.
 #### `gossip::forget(name)`
@@ -337,7 +337,7 @@ Node only, ticket `drop`, game must be a UUID. Deletes the game row of that owne
 #### `node_stop(request)` (`POST /api/network/games/stop`)
 Node only, ticket `stop`. Marks the game deleted, stops its loops (`loops::stop_game`), clients (`players::stop_clients`) and cache (`cache::drop_game`). What it kept is purged later by `purge_deleted`.
 #### `purge_deleted(database)`
-For games deleted over 60 days ago and not purged: stop loops and call `games::purge_game`. Runs on every server for its own games.
+For games deleted over 60 days ago and not purged: stop loops and call `games::purge_game`, the ones deleted first come first. A round works for `kPurgeFor` at most, a big game goes over many of them. One that can't go is told on stderr and leaves the ones after it their turn. Runs on every server for its own games.
 #### `node_user(request)` (`POST /api/network/users`)
 Node only, ticket `user` with game `-`. The body is the account JSON; id must match the ticket. Stores it, applies the plan to loops (`loops::apply_plan`), then updates `locked_at` of the owner's games from `lockedGames` and stops loops of locked games. If the account is held (status not active and not expired) it stops all loops of the user. Finally `players::follow_hold` cuts connected clients.
 #### `regions(request)` (`GET /api/regions`)
@@ -353,7 +353,10 @@ For every `pending` game, tries `open_remote`. If it worked (empty result) the g
 **Public functions:**
 
 #### `homes::call_member(...)`
-Circuit breaker + transport choice. A server that is out of the network (`out`) gets nothing: 503 node_down. Counts the call. If the member is "left alone" (`open_until` in the future) returns 503 node_down; if 16 calls are in flight returns 503 node_busy; both count as failed. Otherwise increments `in_flight` and tries `peers::call` first (headers: ticket and protocol format). It falls back to libcurl `call` with the time that is left when the member never had the call (`Unsent`), or when the call is `repeatable`; a change that may have arrived isn't sent again. After the call decrements `in_flight`. Status != 0: reset failures, add time, return the answer (even 4xx/5xx statuses are answers). Status 0: `count_failure`, and 503 node_down.
+Circuit breaker + transport choice. A server that is out of the network (`out`) gets nothing: 503 node_down. Counts the call. If the member is "left alone" (`open_until` in the future) returns 503 node_down; if 16 calls are in flight returns 503 node_busy; both count as failed. Otherwise increments `in_flight` and tries `peers::call` first (headers: ticket and protocol format). It falls back to libcurl `call` with the time that is left when the member never had the call (`Unsent`), or when the call is `repeatable`; a change that may have arrived isn't sent again. A guard (`InFlight`) decrements `in_flight` however the call ends, also when something throws. Status != 0: reset failures, add time, return the answer (even 4xx/5xx statuses are answers). Status 0: `count_failure`, and 503 node_down.
+#### `homes::in_network(member)`
+Is it a member of the network, from the list in memory: it is there before the server listens and while the database is away. `rooms/network.cpp` asks it about the trips of older servers.
+
 #### `homes::may_ask(member)` / `homes::asked(member, answered)`
 The same rest for the calls between servers that don't go through `call_member`, like the data and the signals of rooms: ask first, tell afterwards how it went.
 #### `homes::ticket(...)`
@@ -405,6 +408,8 @@ Registers: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games
 | `kMaxSeen` | 200000 | replay memory cap |
 | `kMaxAsked` | 8 | names in one `who` and answers to it |
 | `kUnwritten` / `kMaxAhead` | 1000 / 1 week | incarnations a start skips / how far above the clock one is believed |
+| `kHighest` | 2^62 | no signed number above this is believed either |
+| `kTellErrors` | 10 s | errors of the socket in the log at most this often |
 | `kLookupTimeout` / `kLookAgain` | 5 s / 1 min | time for a name server / how often a dead member's name is looked up |
 | `kEntries`, `kBufferCount`, `kBufferSize` | 256, 64, 4096 | Tsunagi loop sizing |
 | `protocol::kOldest` / `kNewest` | 2 / 2 | readable formats |
@@ -417,7 +422,7 @@ Registers: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games
 | `kJobPeriod` | 10 s | main job loop |
 | `kKeyRounds` | 6 | every ~minute: key refresh and `write_members` |
 | `kPendingGiveUp` | 2 minutes | pending game age before being dropped |
-| `kPurgeAfter` | 60 days | deleted game data kept |
+| `kPurgeAfter` / `kPurgeFor` | 60 days / 10 s | deleted game data kept, and the time a round deletes |
 | `peers::call` default timeout | 15 s | member call wait |
 | `quic::kAlpn` | `ansekai-peer/2` | QUIC protocol name |
 | `quic::kMaxWaiting` | 64 MiB | Calls that wait for one QUIC connection |

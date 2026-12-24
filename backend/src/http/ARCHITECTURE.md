@@ -56,7 +56,7 @@ client bytes
   -> respond: head + body (through TLS if any), finish_connection if not keep-alive
 ```
 
-`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `db::DatabaseError` with `unavailable()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405. The answer to a `HEAD` leaves without its body.
+`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `db::DatabaseError` with `unavailable()` or `too_slow()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405. The answer to a `HEAD` leaves without its body.
 
 ### 2.2 A streaming upload or download
 
@@ -128,8 +128,9 @@ The module itself writes no database and no file. It reads the certificate files
 | Chunked body | 501 `bad_request`, closed |
 | An address has all of its places, or the process no descriptor to spare | the new socket closes at once |
 | Pool queue, lane or group full | 503 `busy` with `Retry-After: 1` (`busy_response`), connection closed for new requests; for WebSocket messages `sockets.refuse` answers and the connection stays |
+| No room for a request whose client takes 503 for the end of what it sent (`Router::set_unheard`) | no answer: the connection stays open without a thread until the client gives up, 30 s at most |
 | Handler throws `Busy` | 503 `busy` |
-| Database unavailable | 503 `database_unavailable` |
+| Database unavailable, or a statement took too long | 503 `database_unavailable` |
 | Other exception | log `METHOD PATH failed: what` to stderr, 500 `internal_error` |
 | More than `kHeldHigh` waits for the clients of a worker (`make_room`) | the ones that hold the most are dropped until `kHeldLow` is left |
 | Write memory full (`send_raw`) | connection dropped, log at most once per second |

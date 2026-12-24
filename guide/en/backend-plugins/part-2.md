@@ -6,7 +6,7 @@ Words first. **Ansekai** is the game backend. A **plugin** is a Luau script (Lua
 
 This part has four files:
 
-1. `physics.cpp` exposes the 3D physics engine **Jolt** to Luau as `ansekai.physics`. It also builds two small tables for rooms: `ansekai.room.world` (ray and shape casts against the room's scene world, plus handles to move synced objects) and `ansekai.room.sync` (read where the synced objects are).
+1. `physics.cpp` exposes the 3D physics engine **Jolt** to Luau as `ansekai.physics`. It also builds two small tables for rooms: `ansekai.room.world` (ray and shape casts against the room's scene world, plus handles to move synced objects) and `ansekai.room.sync` (read where the synced objects are). What it shares with the world of a room, the layers and the time of a step, is in `physics_step.hpp`.
 2. `physics2d.cpp` does the same for the 2D engine **Box2D** as `ansekai.physics2d`.
 3. `physics_memory.cpp` is the shared allocator for both engines. Every block they allocate is counted against the machine that asked for it, so physics cannot eat memory without the machine's limit noticing.
 4. `replica.cpp` is the **room state**: a key/value map that the room's plugin writes with `ansekai.room.state.set(...)` and that every player in the room receives as small deltas (only what changed). It has the `Replica` class (the data and the delta logic) and the Luau functions.
@@ -57,7 +57,7 @@ Declares the limits, the `Host`, the open functions, the allocator and `Paying`.
 Limits listed in the settings table below. Used by `physics.cpp`, `physics2d.cpp`.
 
 #### `struct Host`
-What one machine gives physics. It lives as long as the machine. Fields: `lua_memory` and `max_memory` are pointers to the machine's counters (set by `vm.cpp` before `open`); `bytes` is an atomic count of bytes held by Jolt and Box2D for this machine (atomic because a block can be freed on another thread); `worlds` is how many worlds the machine has (2D and 3D together); `game` is the game id, used to count 2D worlds per game. Created in `vm.cpp` (`std::make_unique<Host>`); `game` is set in `vm.cpp` when a machine is made or run. `worlds_host()` in `worlds/shapes.cpp` has its own static Host for scene shapes.
+What one machine gives physics. It lives as long as the machine. Fields: `lua_memory` and `max_memory` are pointers to the machine's counters (set by `vm.cpp` before `open`); `bytes` is an atomic count of bytes held by Jolt and Box2D for this machine (atomic because a block can be freed on another thread); `code_end` and `run_end` point to the times when the code that runs now has to end, `deadline()` gives the first of the two; `worlds` is how many worlds the machine has (2D and 3D together); `game` is the game id, used to count 2D worlds per game. Created in `vm.cpp` (`std::make_unique<Host>`); `game` is set in `vm.cpp` when a machine is made or run. `worlds_host()` in `worlds/shapes.cpp` has its own static Host for scene shapes.
 
 #### `start()`, `open()`, `open_room_world()`, `open_room_sync()`, `open_2d()`
 Declarations, described under their definitions below.
@@ -67,6 +67,22 @@ Declarations of the shared allocator.
 
 #### `class Paying`
 RAII guard: constructor sets the paying host for this thread, destructor restores the previous one. Not copyable.
+
+### `include/ansekai/plugins/physics_step.hpp` — layers, and the end of a step
+
+What the worlds of the code (`physics.cpp`) and the world of a room (`worlds/room_world.cpp`) both give Jolt.
+
+#### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer` and `class Layers`
+Two object layers and the matching broad-phase layers. Static bodies are "still", everything else is "moving". `Layers` tells Jolt which belongs to which. `GetBroadPhaseLayerName` exists only when Jolt profiling macros are defined.
+
+#### `class StepTime`
+The time of a step. A step of Jolt has no end of its own: thousands of bodies in one place all touch each other. `start(end)` sets when it is over. `ask()` is called for every pair and every contact and reads the clock at every 64th call; `over()` says whether the time ran out.
+
+#### `class LayerVsBroadPhase`, `class LayerPairs`
+Collision rules: two bodies collide unless both are still, what never moves doesn't collide with itself. Once the time is over the answer is no for everything, so the step ends soon after. Each world has its own two, with its own `StepTime`.
+
+#### `class ContactTime` (ContactListener)
+`OnContactValidate` takes every contact until the time is over, then it refuses the rest of the pair: a whole level is one body, two bodies can have thousands of contacts.
 
 ### `src/plugins/physics.cpp` — Jolt 3D physics for Luau, and the room world/sync tables
 
@@ -87,23 +103,19 @@ Userdata tags 41 and 42. A tag tells Luau which metatable (method table) a userd
 #### `kMinPairs`
 64. Lower bound for the pair table size of a world.
 
-#### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer`
-Two object layers (and the matching broad-phase layers). Static bodies are "still"; everything else is "moving".
+#### `kJoinedAtOnce`
+96. The tree of a world is built again after this many bodies joined (`Tree::joined`). A search through a much deeper one would run out of its stack and miss bodies.
 
 #### `allocate_block(size)` / `reallocate_block(block, old_size, new_size)`
 Adapters given to Jolt (`JPH::Allocate`, `JPH::Reallocate`). They forward to `physics::allocate`/`release` with 16-byte alignment. `reallocate_block` allocates a new block, copies `min(old, new)` bytes, frees the old one; returns null if allocation failed (the old block is then freed anyway, which is how the code is written).
 
-#### `class Layers` (BroadPhaseLayerInterface)
-Says there are 2 broad-phase layers and maps an object layer to one. `GetBroadPhaseLayerName` exists only when Jolt profiling macros are defined.
 
-#### `class LayerVsBroadPhase`, `class LayerPairs`
-Collision rules: two bodies collide unless both are still. In plain words: "what never moves doesn't collide with itself". Both have one function `ShouldCollide`. One global const instance of each (`layers`, `layer_vs_broad_phase`, `layer_pairs`) is shared by all worlds.
 
-#### `class Contacts` (ContactListener)
+#### `class Contacts` (a `ContactTime`)
 Jolt calls `OnContactAdded` for pairs that touch for the first time. It stores the two body ids in `added` while the list is under `kMaxContacts`. No lock: the step runs on one thread (single-threaded job system).
 
 #### `struct World`
-One physics world: `host`, a malloc temp allocator, a single-threaded job system, the `Contacts` listener, `last_contacts` (what the last step produced), and the `JPH::PhysicsSystem`. The system is declared last on purpose: members are destroyed in reverse order, so the system goes first while the listener is still alive. The destructor does `host->worlds--`. Not copyable. Created by `make_world` inside a `shared_ptr`.
+One physics world: `host`, a malloc temp allocator, a single-threaded job system, the `StepTime` with the two filters, the `Contacts` listener, `last_contacts` (what the last step produced), `max_bodies` (what the code asked for), the `Tree` and the `JPH::PhysicsSystem`. The system is declared last on purpose: members are destroyed in reverse order, so the system goes first while the listener is still alive. The destructor does `host->worlds--`. Not copyable. Created by `make_world` inside a `shared_ptr`.
 
 #### `struct WorldHandle`, `struct BodyHandle`
 The data stored inside Luau userdata. `WorldHandle` holds a `shared_ptr<World>`. `BodyHandle` holds a `shared_ptr<World>` plus the `JPH::BodyID`. A body therefore keeps its world alive even if the plugin drops the world variable.
@@ -151,10 +163,10 @@ Creates a body userdata (placement-new of `BodyHandle`) with the body metatable.
 Like `world_at` but returns the `shared_ptr` (so a function can keep the world alive while it works, e.g. when it pushes bodies that keep the world).
 
 #### `make_world(state)` (Lua: `ansekai.physics.world(options)`)
-Creates a world. Steps: `Paying`; `check_room`; refuse if `host.worlds >= kMaxWorlds`; read `maxBodies` (1 to `kMaxBodies`, default `kDefaultBodies`) and `gravity` (default 0,-9.81,0); make the `World`, `host.worlds++`; `system.Init(bodies, 0, pairs, pairs, ...)` where pairs = max(2*bodies, `kMinPairs`); set gravity and contact listener; push a `WorldHandle`. Returns 1 value. Example: `local w = ansekai.physics.world({maxBodies = 200, gravity = vector.create(0,-20,0)})`.
+Creates a world. Steps: `Paying`; `check_room`; refuse if `host.worlds >= kMaxWorlds`; read `maxBodies` (1 to `kMaxBodies`, default `kDefaultBodies`) and `gravity` (default 0,-9.81,0); make the `World`, `host.worlds++`; `system.Init(Tree::room_for(bodies), 0, pairs, pairs, ...)` where pairs = max(2*bodies, `kMinPairs`); set gravity and contact listener; push a `WorldHandle`. Returns 1 value. Example: `local w = ansekai.physics.world({maxBodies = 200, gravity = vector.create(0,-20,0)})`.
 
 #### `add_body(state, shape_settings)`
-Common part of `addBox/addSphere/addCapsule`. Reads from argument 2: `motion`, `position`, `rotation` (Euler angles in radians), `friction` (0 to 10, default 0.2), `restitution` (bounciness, 0 to 1), `sensor` (a sensor reports touches but does not push), `velocity`, `mass` (0.001 to 1e6; when given, Jolt calculates inertia from it). Creates the shape (error if Jolt cannot), creates and adds the body. Static bodies are not activated. If the world is full (invalid id) raises "this world is full, ask for more with maxBodies". Pushes the body. Has `Paying` and `check_room`.
+Common part of `addBox/addSphere/addCapsule`. Reads from argument 2: `motion`, `position`, `rotation` (Euler angles in radians), `friction` (0 to 10, default 0.2), `restitution` (bounciness, 0 to 1), `sensor` (a sensor reports touches but does not push), `velocity`, `mass` (0.001 to 1e6; when given, Jolt calculates inertia from it). Creates the shape (error if Jolt cannot), creates and adds the body. Static bodies are not activated. If the world holds `max_bodies` already it raises "this world is full, ask for more with maxBodies". Tells the `Tree` that a body joined. Pushes the body. Has `Paying` and `check_room`.
 Edge: when `mass` is present, the code pops the stack value left by `has_option` before `number_option` reads it again.
 
 #### `size_of(state, value, what)`
@@ -164,7 +176,7 @@ Checks `0.001 < value <= kMaxSize` and returns a float. Used for sizes, radius, 
 Require argument 2 to be a table. Box: `size` vector (default 1,1,1), turned into half extents; the rounded-edge radius is limited to half of the smallest half extent. Sphere: `radius` (default 0.5). Capsule: `radius` (0.5) and `height` (1), where `height` is the whole straight part; Jolt wants half of it, so it is divided by 2. All call `add_body`.
 
 #### `step_world(state)` (Lua: `world:step(seconds)`)
-Runs the simulation. Errors if seconds is not finite or not above zero. Seconds is capped at `kMaxStepSeconds` (0.25), collision steps = ceil(seconds / 1/60) clamped to 1..`kMaxCollisionSteps`. Clears `contacts.added`, calls `system.Update`, then moves the new contacts to `last_contacts`. Changes world state. Example: `w:step(1/60)`.
+Runs the simulation. Errors if seconds is not finite or not above zero. Seconds is capped at `kMaxStepSeconds` (0.25), collision steps = ceil(seconds / 1/60) clamped to 1..`kMaxCollisionSteps`. Clears `contacts.added`, starts the `StepTime` with the time the code still has (`Host::deadline`), calls `system.Update`, then moves the new contacts to `last_contacts`. Changes world state. Example: `w:step(1/60)`.
 
 #### `cast_ray(state)` (Lua: `world:raycast(from, to)`)
 Casts a ray from `from` to `to`. Returns nil when nothing is hit, else a table `{body, point, normal, fraction}`. The normal comes from a body read-lock; it stays zero if the lock fails. Note: it has `Paying` (the body userdata it creates is Lua memory, the Paying is just to be safe).
@@ -291,7 +303,7 @@ Userdata contents; the body holds a `shared_ptr<World>` and a `b2BodyId`.
 Adapter to the counted allocator, and a once-only `b2SetAllocator` call.
 
 #### `allow_pair(shapeA, shapeB, context)`
-Box2D custom filter callback. Box2D makes a contact for every two shapes whose boxes overlap; thousands of bodies on one spot would make millions in one step. This lets only `pairs_left` new pairs in each step; others are refused until some pairs separate (Jolt does the same through its pair limit).
+Box2D custom filter callback. Box2D makes a contact for every two shapes whose boxes overlap; thousands of bodies on one spot would make millions in one step. This lets only `pairs_left` new pairs in each step; others are refused until some pairs separate (Jolt does the same through its pair limit). Box2D asks it a second way too, without shapes and before it looks at the bodies near one (`cmake/box2d-pairs.cmake`): once `pairs_left` is used up the search ends there, and that question itself takes no pair.
 
 #### `host_of`, `check_room`, `finite`, `read_vector`, `push_vector`, `has_option`, `vector_option`, `number_option`, `flag_option`, `motion_option`, `size_of`
 Same as in 3D, with 2D types. `motion_option` returns `b2_dynamicBody`, `b2_staticBody`, `b2_kinematicBody`.
@@ -352,17 +364,17 @@ Null is fine. Reads the header, subtracts size from the owner, `free(base)`. Pas
 
 Defines limits, packet type bytes, `Viewer` and `Replica`.
 
-#### Constants `kMaxKeySize` (200), `kMaxValueSize` (16 KB), `kMaxKeys` (10000), `kMaxBytes` (2 MB), `kKeptRemovals` (512)
+#### Constants `kMaxKeySize` (200), `kMaxValueSize` (16 KB), `kMaxKeys` (10000), `kMaxBytes` (2 MB), `kKeptRemovals` (512), `kMaxRemovals` (10000), `kMaxRemovedBytes` (1 MB)
 See the settings table.
 
 #### Packet bytes `kCall` 0x81, `kInput` 0x82, `kAck` 0x83, `kPong` 0x84, `kMove` 0x85 (client to server); `kReply` 0x91, `kEvent` 0x92, `kState` 0x93, `kPing` 0x94, `kSync` 0x95 (server to client)
 The first byte of a binary room packet. JSON packets start with `{`, so the two formats cannot be mixed up. Used by `rooms.cpp`, `rooms/sync.cpp` and `webtransport/server.cpp`.
 
 #### `struct Viewer`
-What one player has: `base` (the change number it has, 0 = nothing), `reliable` (true when every packet arrives, so what was sent counts as had), `known` (key numbers it knows), `defined` (for unreliable players: key numbers each change told about, moved into `known` when the change is acked).
+What one player has: `base` (the change number it has, 0 = nothing) and `reliable` (true when every packet arrives, so what was sent counts as had). A player that has a change knows the number of every key that was there then, so nothing else has to be kept for it.
 
 #### `class Replica`
-Data: `entries_` (key to `Entry{id, seq, value}`), `removed_` (a deque of `Removal{seq, id, key}`), `bytes_`, `seq_` (the current change number), `next_id_` (next key number, starts at 1), `dirty_`. Public inline functions: `current()` returns `seq_`; `memory()` returns `bytes_ + entries * 64` (a rough count that the room adds to its memory report in `rooms.cpp`). Only the job that holds the room busy touches it (comment in `rooms.cpp`), so there is no lock.
+Data: `entries_` (key to `Entry{id, born, seq, value}`, `born` is the change that made the key), `removed_` (a deque of `Removal{seq, id, born, key}`), `removed_bytes_`, `forgotten_` (the newest change with a removal that is not in the list anymore), `bytes_`, `seq_` (the current change number), `next_id_` (next key number, starts at 1), `dirty_`. Public inline functions: `current()` returns `seq_`; `memory()` returns what the keys, their values and the remembered removals take (the room adds it to its memory report in `rooms.cpp`). `kNode` = 96 is what a key takes besides its text and its value. Only the job that holds the room busy touches it (comment in `rooms.cpp`), so there is no lock.
 
 ### `src/plugins/replica.cpp` — the room state and its Luau functions
 
@@ -373,22 +385,25 @@ Data: `entries_` (key to `Entry{id, seq, value}`), `removed_` (a deque of `Remov
 Pointer to the stored value bytes or null.
 
 #### `Replica::remove(key)`
-Returns false when absent. Otherwise subtracts bytes, remembers a `Removal` with the key's id and the next seq, erases the entry, sets dirty. The id is never reused (`next_id_` only grows).
+Returns false when absent. Otherwise subtracts bytes, remembers a `Removal` with the key's id and the next seq, erases the entry, sets dirty. A key that came and went inside one change was never sent to anyone, so nothing is remembered of it. Past `kMaxRemovals` or `kMaxRemovedBytes` the oldest removals go. The id is never reused (`next_id_` only grows).
+
+#### `Replica::forget_removal()` (private)
+Takes the oldest removal out of the list and notes its change in `forgotten_`: a player that has an older one gets the whole state.
 
 #### `Replica::keys(prefix)`
 All keys that start with the prefix, sorted. Empty prefix returns all. Cost is linear in the number of keys.
 
 #### `Replica::flush()`
-If dirty: clear the flag, `seq_++`, and drop removals that are older than `kKeptRemovals` changes. Returns `seq_`. Called by `rooms.cpp` once per room tick before sending.
+If dirty: clear the flag, `seq_++`, and forget removals that are older than `kKeptRemovals` changes. Returns `seq_`. Called by `rooms.cpp` once per room tick before sending.
 
 #### `Replica::delta(viewer, time, binary)`
-Builds what the viewer is missing; returns "" if `viewer.base == seq_`. A viewer is "full" when `base == 0` or more than `kKeptRemovals` changes behind (it can no longer learn about removals, so it gets everything). Changes are entries with `seq > base` (or all if full). Removals are those between `base` and `seq_`; in binary mode only those whose id the viewer knows. Two output forms:
+Builds what the viewer is missing; returns "" if `viewer.base == seq_`. A viewer is "full" when `base == 0` or `base < forgotten_` (it missed a removal nobody remembers, so it gets everything). Changes are entries with `seq > base` (or all if full). Removals are those between `base` and `seq_`. A reliable viewer hears only of keys it has (`born <= base`); an unreliable one hears of all of them, it may have seen a packet with the key that it didn't ack yet. Two output forms:
 - JSON: `{"event":"room.state","seq","full","time","set":{key: value-as-json},"removed":[keys]}`. `viewer.base = seq_` immediately.
-- Binary: `kState`, varint seq, byte full, f64 time, then the list of keys defined now (id + text), then all changes (id + raw value), then removed ids. A key's name is sent only the first time (when the viewer does not know the id, or full).
-After a binary packet: for a reliable viewer, `known` is updated at once (cleared first if full), removed ids are erased, and `base = seq_`. For an unreliable viewer, nothing is assumed: the defined ids are stored in `viewer.defined[seq_]` (with a leading 0 if full, meaning "start the numbers over") and only trimmed to `kKeptRemovals` entries; the base moves when an ack arrives. Edge: in JSON mode `known` is never used.
+- Binary: `kState`, varint seq, byte full, f64 time, then the list of keys defined now (id + text), then all changes (id + raw value), then removed ids. A key's name is sent until the viewer has a change with it (`born > base`, or full), after that only its number.
+After a binary packet a reliable viewer has it: `base = seq_`. For an unreliable viewer nothing is assumed, the base moves when an ack arrives.
 
 #### `Replica::ack(viewer, seq)`
-Only for unreliable viewers, and only when `viewer.base < seq <= seq_`. Sets `base = seq`; walks stored `defined` entries up to `seq`, clears `known` if an entry starts with 0, inserts the ids, erases the entry. Called by `rooms.cpp` with `seat.acked` before each `delta`.
+Only for unreliable viewers, and only when `viewer.base < seq <= seq_`. Sets `base = seq`. Called by `rooms.cpp` with `seat.acked` before each `delta`.
 
 #### `replica_of(state)`
 Gets the room's `Replica` from upvalue 1 (a `RoomLink`) via `room_state()`.
@@ -400,7 +415,7 @@ Key must be text of 1 to 200 bytes in UTF-8, the clients read the keys as text; 
 True when the table's raw length equals its number of entries (so keys are 1..n). Walks the table with `lua_next`.
 
 #### `write_value(state, index, writer, depth)`
-Converts a Luau value to the binary wire format. Types: nil, boolean, number, string, vector, table. Errors: depth above `wire::kMaxDepth`; output already bigger than `kMaxValueSize` (checked while writing, because one table can contain the same table many times); too deep for the Luau stack; a function, userdata, etc. A table that is a non-empty list becomes a list; any other table must have only text keys and becomes a map with **sorted** keys, so the same table always gives the same bytes and writing it again changes nothing. An empty table becomes an empty map.
+Converts a Luau value to the binary wire format. Types: nil, boolean, number, string, vector, table. Errors: depth above `wire::kMaxDepth`; output already bigger than `kMaxValueSize` (`check_size`, asked while writing, because one table can contain the same table many times, and before a text or the names of a table are copied); the time of the code, asked at every table through the interrupt of the machine; too deep for the Luau stack; a function, userdata, etc. A table that is a non-empty list becomes a list; any other table must have only text keys and becomes a map with **sorted** keys, so the same table always gives the same bytes and writing it again changes nothing. An empty table becomes an empty map.
 
 #### `push_value(state, reader, depth)`
 The reverse: reads one value from bytes and pushes it. Returns false for broken data, too deep, or no stack space. Handles Nil, False, True, Int (zig-zag varint, then to a double), Float, Text, Vector, List, Map. Tables are created with a size hint capped at 1024. Note that Int and Float both come back as Luau numbers.
@@ -442,7 +457,9 @@ Pushes a read-only table with `set`, `get`, `delete`, `keys`, each a closure hol
 | `kMaxValueSize` | 16 KB | Largest encoded state value |
 | `kMaxKeys` | 10000 | Most state keys per room |
 | `kMaxBytes` | 2 MB | Most state bytes (keys plus values) |
-| `kKeptRemovals` | 512 | Changes a removal is remembered; further behind means a full state |
+| `kKeptRemovals` | 512 | Changes a removal is remembered; who missed one that is forgotten gets a full state |
+| `kMaxRemovals` / `kMaxRemovedBytes` | 10000 / 1 MB | Removals remembered at once |
+| `kJoinedAtOnce` | 96 | Bodies that join before the tree of a world is built again |
 | `moveTo` seconds | 1/240 to 3600 (body), 0 to 3600 (room object) | Allowed times |
 | option ranges | friction 0 to 10, restitution 0 to 1, mass 0.001 to 1e6 | Body options |
 
@@ -452,13 +469,15 @@ Pushes a read-only table with `set`, `get`, `delete`, `keys`, each a closure hol
 - Freed blocks must go back through `physics::release`, never `free`. Engines are given only the counted functions.
 - `has_option` leaves the value on the stack. Every reader must pop it. The `mass` option reads twice for that reason.
 - Raw reads (`lua_rawgetfield`) are required for options and vectors: a plugin metatable could run code mid-call and remove the body or world just checked.
+- Whoever makes a `PhysicsSystem` makes it with `Tree::room_for`, keeps the number of its bodies below what was asked for and calls `Tree::joined` for each body: Jolt ends the process when its tree has no node left.
+- A step that ran out of time leaves the world as it is then: some things that touch went through each other. The code is out of time too, so its tick fails.
 - The World member order matters: the `PhysicsSystem` goes last so it is destroyed first.
 - Box2D worlds: handle created before `b2CreateWorld`; the mutex covers create and destroy; the per-game count must match. `World`'s destructor decrements both counts.
 - Removing a 2D sensor must give back the sensor slot (`body_remove`).
 - Contact lists are cut at 1024 without a warning.
 - `Replica::set` stamps `seq_ + 1`; without a `flush()` nobody sees the write. Do not call `delta` before `flush` in a tick.
 - Key ids are never reused, so removing and re-adding a key sends its name again.
-- Unreliable players only advance `base` through `ack`. If acks stop, `viewer.defined` is trimmed to 512 and the player eventually gets a full state.
+- Unreliable players only advance `base` through `ack`. If acks stop, the player gets everything since its `base` again and again, and the whole state once a removal it missed is forgotten.
 - `write_value` drops metatables and numbers keep only double precision; mixed tables (list part plus text keys) are errors, and an empty table comes back as an empty map (not a list).
 - A cap on binary payload: a state change must fit packets of the transport; `webtransport/server.cpp` only sends datagrams for `kState`, `kPing`, `kSync` up to `kMaxDatagram`.
 - `room_object_move_to` does not reclaim from a holding player, unlike the other setters.

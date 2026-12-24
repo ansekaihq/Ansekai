@@ -6,7 +6,7 @@
 
 Bu bölümde dört dosya vardır:
 
-1. `physics.cpp`, 3D fizik motoru **Jolt**'u Luau'ya `ansekai.physics` olarak sunar. Odalar için iki küçük tablo da kurar: `ansekai.room.world` (odanın sahne dünyasına ışın ve şekil atışları, ayrıca eşitlenen nesneleri hareket ettirmek için tutamaçlar) ve `ansekai.room.sync` (eşitlenen nesnelerin nerede olduğunu okuma).
+1. `physics.cpp`, 3D fizik motoru **Jolt**'u Luau'ya `ansekai.physics` olarak sunar. Odalar için iki küçük tablo da kurar: `ansekai.room.world` (odanın sahne dünyasına ışın ve şekil atışları, ayrıca eşitlenen nesneleri hareket ettirmek için tutamaçlar) ve `ansekai.room.sync` (eşitlenen nesnelerin nerede olduğunu okuma). Bir odanın dünyasıyla paylaştıkları, katmanlar ve bir adımın süresi, `physics_step.hpp` içindedir.
 2. `physics2d.cpp`, 2D motor **Box2D** için aynı işi `ansekai.physics2d` olarak yapar.
 3. `physics_memory.cpp`, iki motorun ortak ayırıcısıdır (allocator). Motorların ayırdığı her blok, onu isteyen machine'in hesabına yazılır; böylece fizik, machine'in sınırı fark etmeden bellek yiyemez.
 4. `replica.cpp` **oda durumudur (room state)**: odanın plugin'inin `ansekai.room.state.set(...)` ile yazdığı ve odadaki her oyuncunun küçük deltalar (yalnızca değişenler) olarak aldığı bir anahtar/değer haritası. İçinde `Replica` sınıfı (veri ve delta mantığı) ile Luau fonksiyonları bulunur.
@@ -57,7 +57,7 @@ Sınırları, `Host`'u, open fonksiyonlarını, ayırıcıyı ve `Paying`'i bild
 Aşağıdaki ayarlar tablosunda listelenen sınırlar. `physics.cpp` ve `physics2d.cpp` tarafından kullanılır.
 
 #### `struct Host`
-Bir machine'in fiziğe verdiği şey. Machine ile aynı süre yaşar. Alanlar: `lua_memory` ve `max_memory`, machine'in sayaçlarına işaret eden işaretçilerdir (`open`'dan önce `vm.cpp` ayarlar); `bytes`, bu machine için Jolt ve Box2D'nin tuttuğu bayt sayısının atomik sayacıdır (atomiktir, çünkü bir blok başka bir thread'de serbest bırakılabilir); `worlds`, machine'in kaç dünyası olduğunu gösterir (2D ve 3D birlikte); `game`, oyun kimliğidir ve oyun başına 2D dünyaları saymak için kullanılır. `vm.cpp` içinde oluşturulur (`std::make_unique<Host>`); `game`, bir machine yapılırken ya da çalıştırılırken `vm.cpp` içinde ayarlanır. `worlds/shapes.cpp` içindeki `worlds_host()`, sahne şekilleri için kendi statik Host'una sahiptir.
+Bir machine'in fiziğe verdiği şey. Machine ile aynı süre yaşar. Alanlar: `lua_memory` ve `max_memory`, machine'in sayaçlarına işaret eden işaretçilerdir (`open`'dan önce `vm.cpp` ayarlar); `bytes`, bu machine için Jolt ve Box2D'nin tuttuğu bayt sayısının atomik sayacıdır (atomiktir, çünkü bir blok başka bir thread'de serbest bırakılabilir); `code_end` ve `run_end`, şu an çalışan kodun bitmesi gereken anlara işaret eder, `deadline()` ikisinden ilkini verir; `worlds`, machine'in kaç dünyası olduğunu gösterir (2D ve 3D birlikte); `game`, oyun kimliğidir ve oyun başına 2D dünyaları saymak için kullanılır. `vm.cpp` içinde oluşturulur (`std::make_unique<Host>`); `game`, bir machine yapılırken ya da çalıştırılırken `vm.cpp` içinde ayarlanır. `worlds/shapes.cpp` içindeki `worlds_host()`, sahne şekilleri için kendi statik Host'una sahiptir.
 
 #### `start()`, `open()`, `open_room_world()`, `open_room_sync()`, `open_2d()`
 Bildirimler; aşağıda tanımlarının altında açıklanır.
@@ -67,6 +67,22 @@ Ortak ayırıcının bildirimleri.
 
 #### `class Paying`
 RAII koruyucusu: kurucu, bu thread için ödeyen host'u ayarlar, yıkıcı bir öncekini geri yükler. Kopyalanamaz.
+
+### `include/ansekai/plugins/physics_step.hpp` — katmanlar ve bir adımın sonu
+
+Kodun dünyalarının (`physics.cpp`) ve bir odanın dünyasının (`worlds/room_world.cpp`) Jolt'a birlikte verdiği şeyler.
+
+#### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer` ve `class Layers`
+İki nesne katmanı ve eşleşen broad-phase katmanları. Statik cisimler "still" (durağan), geri kalan her şey "moving" (hareketli) sayılır. `Layers`, Jolt'a hangisinin hangisine ait olduğunu söyler. `GetBroadPhaseLayerName` yalnızca Jolt profil makroları tanımlıysa vardır.
+
+#### `class StepTime`
+Bir adımın süresi. Jolt'un bir adımının kendi sonu yoktur: tek bir yerdeki binlerce cismin hepsi birbirine değer. `start(end)` ne zaman bittiğini ayarlar. `ask()` her çift ve her temas için çağrılır, saate her 64. çağrıda bakar; `over()` sürenin bitip bitmediğini söyler.
+
+#### `class LayerVsBroadPhase`, `class LayerPairs`
+Çarpışma kuralları: iki cisim, ikisi de durağan olmadıkça çarpışır; hiç hareket etmeyen şey kendisiyle çarpışmaz. Süre bittiğinde cevap her şey için hayırdır, böylece adım kısa süre sonra biter. Her dünyanın kendi ikisi ve kendi `StepTime`'ı vardır.
+
+#### `class ContactTime` (ContactListener)
+`OnContactValidate`, süre bitene kadar her teması kabul eder, sonra çiftin kalanını reddeder: bütün bir sahne tek bir cisimdir, iki cismin binlerce teması olabilir.
 
 ### `src/plugins/physics.cpp` — Luau için Jolt 3D fiziği ve oda world/sync tabloları
 
@@ -87,23 +103,19 @@ Dosya sabitlerle başlar, ardından yardımcıların ve Luau fonksiyonlarının 
 #### `kMinPairs`
 64. Bir dünyanın çift tablosu boyutunun alt sınırı.
 
-#### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer`
-İki nesne katmanı (ve eşleşen broad-phase katmanları). Statik cisimler "still" (durağan) sayılır; geri kalan her şey "moving" (hareketli).
+#### `kJoinedAtOnce`
+96. Bir dünyanın ağacı, bu kadar cisim katıldıktan sonra yeniden kurulur (`Tree::joined`). Çok daha derin bir ağaçta yapılan arama yığınını bitirir ve cisimleri kaçırırdı.
 
 #### `allocate_block(size)` / `reallocate_block(block, old_size, new_size)`
 Jolt'a verilen adaptörler (`JPH::Allocate`, `JPH::Reallocate`). 16 baytlık hizalamayla `physics::allocate`/`release`'e yönlendirirler. `reallocate_block` yeni bir blok ayırır, `min(old, new)` bayt kopyalar, eskisini serbest bırakır; ayırma başarısız olursa null döndürür (bu durumda eski blok yine de serbest bırakılır; kod böyle yazılmıştır).
 
-#### `class Layers` (BroadPhaseLayerInterface)
-2 broad-phase katmanı olduğunu söyler ve bir nesne katmanını birine eşler. `GetBroadPhaseLayerName` yalnızca Jolt profil makroları tanımlıysa vardır.
 
-#### `class LayerVsBroadPhase`, `class LayerPairs`
-Çarpışma kuralları: iki cisim, ikisi de durağan olmadıkça çarpışır. Sade bir ifadeyle: "hiç hareket etmeyen şey kendisiyle çarpışmaz". İkisinin de tek bir `ShouldCollide` fonksiyonu vardır. Her birinin tek bir global const örneği (`layers`, `layer_vs_broad_phase`, `layer_pairs`) tüm dünyalar tarafından paylaşılır.
 
-#### `class Contacts` (ContactListener)
+#### `class Contacts` (bir `ContactTime`)
 Jolt, ilk kez temas eden çiftler için `OnContactAdded` çağırır. Liste `kMaxContacts` altında olduğu sürece iki cisim kimliğini `added` içine saklar. Kilit yoktur: adım tek bir thread'de çalışır (tek thread'li iş sistemi).
 
 #### `struct World`
-Bir fizik dünyası: `host`, bir malloc geçici ayırıcısı, tek thread'li bir iş sistemi, `Contacts` dinleyicisi, `last_contacts` (son adımın ürettiği) ve `JPH::PhysicsSystem`. Sistem bilerek en son bildirilir: üyeler ters sırayla yıkılır, bu yüzden sistem, dinleyici hâlâ yaşarken ilk yıkılır. Yıkıcı `host->worlds--` yapar. Kopyalanamaz. `make_world` tarafından bir `shared_ptr` içinde oluşturulur.
+Bir fizik dünyası: `host`, bir malloc geçici ayırıcısı, tek thread'li bir iş sistemi, iki filtresiyle `StepTime`, `Contacts` dinleyicisi, `last_contacts` (son adımın ürettiği), `max_bodies` (kodun istediği), `Tree` ve `JPH::PhysicsSystem`. Sistem bilerek en son bildirilir: üyeler ters sırayla yıkılır, bu yüzden sistem, dinleyici hâlâ yaşarken ilk yıkılır. Yıkıcı `host->worlds--` yapar. Kopyalanamaz. `make_world` tarafından bir `shared_ptr` içinde oluşturulur.
 
 #### `struct WorldHandle`, `struct BodyHandle`
 Luau userdata'sının içinde saklanan veri. `WorldHandle`, bir `shared_ptr<World>` tutar. `BodyHandle`, bir `shared_ptr<World>` ile `JPH::BodyID` tutar. Dolayısıyla plugin dünya değişkenini bıraksa bile bir cisim dünyasını ayakta tutar.
@@ -151,10 +163,10 @@ Cisim metatable'ıyla bir cisim userdata'sı oluşturur (`BodyHandle`'ın placem
 `world_at` gibidir ama `shared_ptr` döndürür (böylece bir fonksiyon çalışırken dünyayı ayakta tutabilir; örneğin dünyayı tutan cisimleri iterken).
 
 #### `make_world(state)` (Lua: `ansekai.physics.world(options)`)
-Bir dünya oluşturur. Adımlar: `Paying`; `check_room`; `host.worlds >= kMaxWorlds` ise reddet; `maxBodies` (1 ile `kMaxBodies` arası, varsayılan `kDefaultBodies`) ve `gravity` (varsayılan 0,-9.81,0) oku; `World`'ü yap, `host.worlds++`; `system.Init(bodies, 0, pairs, pairs, ...)` (burada pairs = max(2*bodies, `kMinPairs`)); yerçekimini ve temas dinleyicisini ayarla; bir `WorldHandle` it. 1 değer döndürür. Örnek: `local w = ansekai.physics.world({maxBodies = 200, gravity = vector.create(0,-20,0)})`.
+Bir dünya oluşturur. Adımlar: `Paying`; `check_room`; `host.worlds >= kMaxWorlds` ise reddet; `maxBodies` (1 ile `kMaxBodies` arası, varsayılan `kDefaultBodies`) ve `gravity` (varsayılan 0,-9.81,0) oku; `World`'ü yap, `host.worlds++`; `system.Init(Tree::room_for(bodies), 0, pairs, pairs, ...)` (burada pairs = max(2*bodies, `kMinPairs`)); yerçekimini ve temas dinleyicisini ayarla; bir `WorldHandle` it. 1 değer döndürür. Örnek: `local w = ansekai.physics.world({maxBodies = 200, gravity = vector.create(0,-20,0)})`.
 
 #### `add_body(state, shape_settings)`
-`addBox/addSphere/addCapsule` için ortak kısım. 2. argümandan okur: `motion`, `position`, `rotation` (radyan cinsinden Euler açıları), `friction` (0 ile 10, varsayılan 0.2), `restitution` (zıplama, 0 ile 1), `sensor` (sensör teması bildirir ama itmez), `velocity`, `mass` (0.001 ile 1e6; verildiğinde Jolt eylemsizliği ondan hesaplar). Şekli oluşturur (Jolt yapamazsa hata), cismi oluşturur ve ekler. Statik cisimler etkinleştirilmez. Dünya doluysa (geçersiz kimlik) "this world is full, ask for more with maxBodies" hatasını fırlatır. Cismi iter. `Paying` ve `check_room` içerir.
+`addBox/addSphere/addCapsule` için ortak kısım. 2. argümandan okur: `motion`, `position`, `rotation` (radyan cinsinden Euler açıları), `friction` (0 ile 10, varsayılan 0.2), `restitution` (zıplama, 0 ile 1), `sensor` (sensör teması bildirir ama itmez), `velocity`, `mass` (0.001 ile 1e6; verildiğinde Jolt eylemsizliği ondan hesaplar). Şekli oluşturur (Jolt yapamazsa hata), cismi oluşturur ve ekler. Statik cisimler etkinleştirilmez. Dünya zaten `max_bodies` cisim tutuyorsa "this world is full, ask for more with maxBodies" hatasını fırlatır. `Tree`'ye bir cismin katıldığını söyler. Cismi iter. `Paying` ve `check_room` içerir.
 Uç durum: `mass` varsa kod, `number_option` onu yeniden okumadan önce `has_option`'ın yığında bıraktığı değeri pop eder.
 
 #### `size_of(state, value, what)`
@@ -164,7 +176,7 @@ Uç durum: `mass` varsa kod, `number_option` onu yeniden okumadan önce `has_opt
 2. argümanın bir tablo olmasını şart koşarlar. Kutu: `size` vektörü (varsayılan 1,1,1), yarı genişliklere çevrilir; yuvarlatılmış kenar yarıçapı, en küçük yarı genişliğin yarısıyla sınırlanır. Küre: `radius` (varsayılan 0.5). Kapsül: `radius` (0.5) ve `height` (1); burada `height` düz kısmın tamamıdır, Jolt yarısını ister, bu yüzden 2'ye bölünür. Hepsi `add_body` çağırır.
 
 #### `step_world(state)` (Lua: `world:step(seconds)`)
-Simülasyonu çalıştırır. Saniye sonlu değilse ya da sıfırın üstünde değilse hata verir. Saniye `kMaxStepSeconds` (0.25) ile sınırlanır, çarpışma adımları = ceil(seconds / 1/60), 1..`kMaxCollisionSteps` aralığına kıstırılır. `contacts.added` temizlenir, `system.Update` çağrılır, ardından yeni temaslar `last_contacts`'a taşınır. Dünya durumunu değiştirir. Örnek: `w:step(1/60)`.
+Simülasyonu çalıştırır. Saniye sonlu değilse ya da sıfırın üstünde değilse hata verir. Saniye `kMaxStepSeconds` (0.25) ile sınırlanır, çarpışma adımları = ceil(seconds / 1/60), 1..`kMaxCollisionSteps` aralığına kıstırılır. `contacts.added` temizlenir, `StepTime` kodun kalan süresiyle (`Host::deadline`) başlatılır, `system.Update` çağrılır, ardından yeni temaslar `last_contacts`'a taşınır. Dünya durumunu değiştirir. Örnek: `w:step(1/60)`.
 
 #### `cast_ray(state)` (Lua: `world:raycast(from, to)`)
 `from`'dan `to`'ya bir ışın atar. Hiçbir şeye çarpmazsa nil, aksi halde `{body, point, normal, fraction}` tablosu döndürür. Normal, bir cisim okuma kilidinden gelir; kilit başarısız olursa sıfır kalır. Not: `Paying` içerir (oluşturduğu cisim userdata'sı Lua belleğidir, Paying yalnızca güvenlik içindir).
@@ -291,7 +303,7 @@ Userdata içerikleri; cisim bir `shared_ptr<World>` ve bir `b2BodyId` tutar.
 Sayan ayırıcıya adaptör ve bir kez yapılan `b2SetAllocator` çağrısı.
 
 #### `allow_pair(shapeA, shapeB, context)`
-Box2D özel filtre geri çağrısı. Box2D, kutuları örtüşen her iki şekil için bir temas oluşturur; tek bir noktadaki binlerce cisim, tek adımda milyonlarca temas yaratırdı. Bu fonksiyon her adımda yalnızca `pairs_left` kadar yeni çifte izin verir; diğerleri bazı çiftler ayrılana kadar reddedilir (Jolt aynısını çift sınırı üzerinden yapar).
+Box2D özel filtre geri çağrısı. Box2D, kutuları örtüşen her iki şekil için bir temas oluşturur; tek bir noktadaki binlerce cisim, tek adımda milyonlarca temas yaratırdı. Bu fonksiyon her adımda yalnızca `pairs_left` kadar yeni çifte izin verir; diğerleri bazı çiftler ayrılana kadar reddedilir (Jolt aynısını çift sınırı üzerinden yapar). Box2D onu ikinci bir yolla, şekiller olmadan ve bir cismin yakınındakilere bakmadan önce de çağırır (`cmake/box2d-pairs.cmake`): `pairs_left` bitince arama orada biter ve bu sorunun kendisi bir çift almaz.
 
 #### `host_of`, `check_room`, `finite`, `read_vector`, `push_vector`, `has_option`, `vector_option`, `number_option`, `flag_option`, `motion_option`, `size_of`
 3D'dekilerle aynıdır, 2D türleriyle. `motion_option`, `b2_dynamicBody`, `b2_staticBody`, `b2_kinematicBody` döndürür.
@@ -352,17 +364,17 @@ Null sorun değildir. Başlığı okur, boyutu sahibinden çıkarır, `free(base
 
 Sınırları, paket tipi baytlarını, `Viewer` ve `Replica`'yı tanımlar.
 
-#### Sabitler `kMaxKeySize` (200), `kMaxValueSize` (16 KB), `kMaxKeys` (10000), `kMaxBytes` (2 MB), `kKeptRemovals` (512)
+#### Sabitler `kMaxKeySize` (200), `kMaxValueSize` (16 KB), `kMaxKeys` (10000), `kMaxBytes` (2 MB), `kKeptRemovals` (512), `kMaxRemovals` (10000), `kMaxRemovedBytes` (1 MB)
 Ayarlar tablosuna bakın.
 
 #### Paket baytları `kCall` 0x81, `kInput` 0x82, `kAck` 0x83, `kPong` 0x84, `kMove` 0x85 (istemciden sunucuya); `kReply` 0x91, `kEvent` 0x92, `kState` 0x93, `kPing` 0x94, `kSync` 0x95 (sunucudan istemciye)
 Binary bir oda paketinin ilk baytı. JSON paketler `{` ile başlar, bu yüzden iki biçim birbirine karıştırılamaz. `rooms.cpp`, `rooms/sync.cpp` ve `webtransport/server.cpp` tarafından kullanılır.
 
 #### `struct Viewer`
-Bir oyuncunun elinde olanlar: `base` (elindeki değişiklik numarası, 0 = hiçbir şey), `reliable` (her paket ulaşıyorsa true; gönderilen, elde sayılır), `known` (bildiği anahtar numaraları), `defined` (güvenilmez oyuncular için: her değişikliğin haber verdiği anahtar numaraları; değişiklik onaylanınca (ack) `known` içine taşınır).
+Bir oyuncunun elinde olanlar: `base` (elindeki değişiklik numarası, 0 = hiçbir şey) ve `reliable` (her paket ulaşıyorsa true; gönderilen, elde sayılır). Bir değişikliğe sahip olan oyuncu, o anda var olan her anahtarın numarasını bilir; bu yüzden onun için başka bir şey tutmak gerekmez.
 
 #### `class Replica`
-Veri: `entries_` (anahtardan `Entry{id, seq, value}`'ya), `removed_` (`Removal{seq, id, key}` deque'si), `bytes_`, `seq_` (güncel değişiklik numarası), `next_id_` (sonraki anahtar numarası, 1'den başlar), `dirty_`. Herkese açık satır içi (inline) fonksiyonlar: `current()` `seq_` döndürür; `memory()` `bytes_ + entries * 64` döndürür (odanın `rooms.cpp` içindeki bellek raporuna eklediği kaba bir sayım). Ona yalnızca odayı meşgul tutan iş dokunur (`rooms.cpp` içindeki yorum), bu yüzden kilit yoktur.
+Veri: `entries_` (anahtardan `Entry{id, born, seq, value}`'ya, `born` anahtarı yapan değişikliktir), `removed_` (`Removal{seq, id, born, key}` deque'si), `removed_bytes_`, `forgotten_` (artık listede olmayan bir kaldırmanın bulunduğu en yeni değişiklik), `bytes_`, `seq_` (güncel değişiklik numarası), `next_id_` (sonraki anahtar numarası, 1'den başlar), `dirty_`. Herkese açık satır içi (inline) fonksiyonlar: `current()` `seq_` döndürür; `memory()` anahtarların, değerlerinin ve hatırlanan kaldırmaların tuttuğunu döndürür (oda onu `rooms.cpp` içindeki bellek raporuna ekler). `kNode` = 96, bir anahtarın metni ve değeri dışında tuttuğudur. Ona yalnızca odayı meşgul tutan iş dokunur (`rooms.cpp` içindeki yorum), bu yüzden kilit yoktur.
 
 ### `src/plugins/replica.cpp` — oda durumu ve Luau fonksiyonları
 
@@ -373,22 +385,25 @@ Veri: `entries_` (anahtardan `Entry{id, seq, value}`'ya), `removed_` (`Removal{s
 Saklanan değer baytlarına işaretçi ya da null.
 
 #### `Replica::remove(key)`
-Yoksa false döndürür. Aksi halde baytları düşer, anahtarın kimliği ve bir sonraki seq ile bir `Removal` hatırlar, girdiyi siler, dirty ayarlar. Kimlik asla yeniden kullanılmaz (`next_id_` yalnızca büyür).
+Yoksa false döndürür. Aksi halde baytları düşer, anahtarın kimliği ve bir sonraki seq ile bir `Removal` hatırlar, girdiyi siler, dirty ayarlar. Tek bir değişiklik içinde gelip giden bir anahtar kimseye gönderilmemiştir, ondan hiçbir şey hatırlanmaz. `kMaxRemovals` ya da `kMaxRemovedBytes` aşılınca en eski kaldırmalar gider. Kimlik asla yeniden kullanılmaz (`next_id_` yalnızca büyür).
+
+#### `Replica::forget_removal()` (özel)
+En eski kaldırmayı listeden çıkarır ve değişikliğini `forgotten_` içine yazar: elinde daha eskisi olan bir oyuncu durumun tamamını alır.
 
 #### `Replica::keys(prefix)`
 Önekle başlayan tüm anahtarlar, sıralı. Boş önek hepsini döndürür. Maliyet anahtar sayısıyla doğrusaldır.
 
 #### `Replica::flush()`
-Dirty ise: bayrağı temizler, `seq_++` yapar ve `kKeptRemovals` değişiklikten eski kaldırmaları atar. `seq_` döndürür. `rooms.cpp` tarafından her oda tick'inde göndermeden önce bir kez çağrılır.
+Dirty ise: bayrağı temizler, `seq_++` yapar ve `kKeptRemovals` değişiklikten eski kaldırmaları unutur. `seq_` döndürür. `rooms.cpp` tarafından her oda tick'inde göndermeden önce bir kez çağrılır.
 
 #### `Replica::delta(viewer, time, binary)`
-Oyuncunun eksik olanını kurar; `viewer.base == seq_` ise "" döndürür. Bir oyuncu, `base == 0` ise ya da `kKeptRemovals` değişiklikten fazla geride ise "full"dür (artık kaldırmaları öğrenemez, bu yüzden her şeyi alır). Değişiklikler `seq > base` olan girdilerdir (full ise hepsi). Kaldırmalar, `base` ile `seq_` arasındakilerdir; binary modda yalnızca oyuncunun kimliğini bildikleri. İki çıktı biçimi:
+Oyuncunun eksik olanını kurar; `viewer.base == seq_` ise "" döndürür. Bir oyuncu, `base == 0` ya da `base < forgotten_` ise "full"dür (kimsenin hatırlamadığı bir kaldırmayı kaçırmıştır, bu yüzden her şeyi alır). Değişiklikler `seq > base` olan girdilerdir (full ise hepsi). Kaldırmalar, `base` ile `seq_` arasındakilerdir. Güvenilir bir oyuncu yalnızca elindeki anahtarları duyar (`born <= base`); güvenilmez olan hepsini duyar, anahtarın olduğu ama henüz onaylamadığı bir paketi görmüş olabilir. İki çıktı biçimi:
 - JSON: `{"event":"room.state","seq","full","time","set":{key: value-as-json},"removed":[keys]}`. `viewer.base = seq_` hemen yapılır.
-- Binary: `kState`, varint seq, bayt full, f64 time, ardından şimdi tanımlanan anahtarların listesi (kimlik + metin), sonra tüm değişiklikler (kimlik + ham değer), sonra kaldırılan kimlikler. Bir anahtarın adı yalnızca ilk seferde gönderilir (oyuncu kimliği bilmiyorsa ya da full ise).
-Binary paketten sonra: güvenilir oyuncu için `known` hemen güncellenir (full ise önce temizlenir), kaldırılan kimlikler silinir ve `base = seq_` olur. Güvenilmez oyuncu için hiçbir şey varsayılmaz: tanımlanan kimlikler `viewer.defined[seq_]` içine saklanır (full ise başa bir 0 konur, "numaraları baştan başlat" anlamında) ve yalnızca `kKeptRemovals` girdiye kırpılır; `base`, bir ack geldiğinde ilerler. Uç durum: JSON modunda `known` hiç kullanılmaz.
+- Binary: `kState`, varint seq, bayt full, f64 time, ardından şimdi tanımlanan anahtarların listesi (kimlik + metin), sonra tüm değişiklikler (kimlik + ham değer), sonra kaldırılan kimlikler. Bir anahtarın adı, oyuncu onun bulunduğu bir değişikliğe sahip olana kadar gönderilir (`born > base` ya da full), sonra yalnızca numarası.
+Binary paketten sonra güvenilir oyuncu ona sahiptir: `base = seq_`. Güvenilmez oyuncu için hiçbir şey varsayılmaz, `base` bir ack geldiğinde ilerler.
 
 #### `Replica::ack(viewer, seq)`
-Yalnızca güvenilmez oyuncular için ve yalnızca `viewer.base < seq <= seq_` iken. `base = seq` yapar; saklanan `defined` girdilerini `seq`'e kadar gezer, bir girdi 0 ile başlıyorsa `known`'ı temizler, kimlikleri ekler, girdiyi siler. `rooms.cpp` tarafından her `delta`'dan önce `seat.acked` ile çağrılır.
+Yalnızca güvenilmez oyuncular için ve yalnızca `viewer.base < seq <= seq_` iken. `base = seq` yapar. `rooms.cpp` tarafından her `delta`'dan önce `seat.acked` ile çağrılır.
 
 #### `replica_of(state)`
 Odanın `Replica`'sını 1 numaralı upvalue'dan (bir `RoomLink`) `room_state()` üzerinden alır.
@@ -400,7 +415,7 @@ Anahtar 1 ile 200 bayt arası UTF-8 bir metin olmalıdır, istemciler anahtarlar
 Tablonun ham uzunluğu girdi sayısına eşitse true (yani anahtarlar 1..n). Tabloyu `lua_next` ile gezer.
 
 #### `write_value(state, index, writer, depth)`
-Bir Luau değerini binary tel biçimine (wire format) çevirir. Türler: nil, boolean, number, string, vector, table. Hatalar: derinlik `wire::kMaxDepth`'i aşarsa; çıktı zaten `kMaxValueSize`'dan büyükse (yazarken denetlenir, çünkü bir tablo aynı tabloyu birçok kez içerebilir); Luau yığını için çok derinse; bir fonksiyon, userdata vb. varsa. Boş olmayan bir liste olan tablo liste olur; diğer her tablonun yalnızca metin anahtarları olmalıdır ve **sıralı** anahtarlarla bir harita olur; böylece aynı tablo her zaman aynı baytları verir ve yeniden yazmak hiçbir şeyi değiştirmez. Boş tablo boş harita olur.
+Bir Luau değerini binary tel biçimine (wire format) çevirir. Türler: nil, boolean, number, string, vector, table. Hatalar: derinlik `wire::kMaxDepth`'i aşarsa; çıktı zaten `kMaxValueSize`'dan büyükse (`check_size`; bir tablo aynı tabloyu birçok kez içerebileceği için yazarken, ve bir metin ya da bir tablonun adları kopyalanmadan önce sorulur); makinenin interrupt'ıyla her tabloda sorulan kodun süresi; Luau yığını için çok derinse; bir fonksiyon, userdata vb. varsa. Boş olmayan bir liste olan tablo liste olur; diğer her tablonun yalnızca metin anahtarları olmalıdır ve **sıralı** anahtarlarla bir harita olur; böylece aynı tablo her zaman aynı baytları verir ve yeniden yazmak hiçbir şeyi değiştirmez. Boş tablo boş harita olur.
 
 #### `push_value(state, reader, depth)`
 Tersi: baytlardan bir değer okur ve iter. Bozuk veri, aşırı derinlik ya da yığın alanı yoksa false döndürür. Nil, False, True, Int (zig-zag varint, sonra double'a), Float, Text, Vector, List, Map türlerini işler. Tablolar, en çok 1024 ile sınırlı bir boyut ipucuyla oluşturulur. Int ve Float'ın ikisinin de Luau sayısı olarak geri geldiğine dikkat.
@@ -442,7 +457,9 @@ Anahtar adlarının sıralı bir listesini döndürür.
 | `kMaxValueSize` | 16 KB | Kodlanmış en büyük durum değeri |
 | `kMaxKeys` | 10000 | Oda başına en çok durum anahtarı |
 | `kMaxBytes` | 2 MB | En çok durum baytı (anahtarlar artı değerler) |
-| `kKeptRemovals` | 512 | Bir kaldırmanın hatırlandığı değişiklik sayısı; daha geride kalmak tam durum demektir |
+| `kKeptRemovals` | 512 | Bir kaldırmanın hatırlandığı değişiklik sayısı; unutulan birini kaçıran tam durum alır |
+| `kMaxRemovals` / `kMaxRemovedBytes` | 10000 / 1 MB | Aynı anda hatırlanan kaldırmalar |
+| `kJoinedAtOnce` | 96 | Bir dünyanın ağacı yeniden kurulmadan önce katılan cisim |
 | `moveTo` seconds | 1/240 ile 3600 (cisim), 0 ile 3600 (oda nesnesi) | İzin verilen süreler |
 | seçenek aralıkları | friction 0 ile 10, restitution 0 ile 1, mass 0.001 ile 1e6 | Cisim seçenekleri |
 
@@ -452,13 +469,15 @@ Anahtar adlarının sıralı bir listesini döndürür.
 - Serbest bırakılan bloklar `physics::release` üzerinden geri dönmelidir, asla `free` ile değil. Motorlara yalnızca sayan fonksiyonlar verilir.
 - `has_option` değeri yığında bırakır. Her okuyucu onu pop etmelidir. `mass` seçeneği bu yüzden iki kez okur.
 - Seçenekler ve vektörler için ham okumalar (`lua_rawgetfield`) şarttır: bir plugin metatable'ı çağrı ortasında kod çalıştırıp az önce denetlenen cismi ya da dünyayı kaldırabilir.
+- Bir `PhysicsSystem` yapan onu `Tree::room_for` ile yapar, cisim sayısını istenenin altında tutar ve her cisim için `Tree::joined` çağırır: ağacında düğüm kalmayınca Jolt süreci bitirir.
+- Süresi biten bir adım dünyayı o anki haliyle bırakır: birbirine değen bazı şeyler birbirinin içinden geçmiştir. Kodun süresi de bitmiştir, yani tick'i başarısız olur.
 - World üye sırası önemlidir: `PhysicsSystem` en sonda olur ki ilk o yıkılsın.
 - Box2D dünyaları: tutamaç `b2CreateWorld`'den önce oluşturulur; mutex oluşturmayı ve yok etmeyi kapsar; oyun başına sayı tutarlı olmalıdır. `World`'ün yıkıcısı iki sayacı da azaltır.
 - Bir 2D sensörü kaldırmak, sensör yuvasını geri vermelidir (`body_remove`).
 - Temas listeleri uyarı vermeden 1024'te kesilir.
 - `Replica::set`, `seq_ + 1` damgalar; `flush()` olmadan kimse yazmayı görmez. Bir tick içinde `delta`'yı `flush`'tan önce çağırmayın.
 - Anahtar kimlikleri asla yeniden kullanılmaz, bu yüzden bir anahtarı kaldırıp yeniden eklemek adını yeniden gönderir.
-- Güvenilmez oyuncular `base` değerini yalnızca `ack` ile ilerletir. Ack'ler durursa `viewer.defined` 512'ye kırpılır ve oyuncu sonunda tam durum alır.
+- Güvenilmez oyuncular `base` değerini yalnızca `ack` ile ilerletir. Ack'ler durursa oyuncu `base`'inden beri olan her şeyi yeniden alır, kaçırdığı bir kaldırma unutulunca da durumun tamamını.
 - `write_value` metatable'ları atar ve sayılar yalnızca double hassasiyetini korur; karışık tablolar (liste kısmı artı metin anahtarları) hatadır ve boş tablo boş harita olarak geri gelir (liste olarak değil).
 - Binary yük için bir üst sınır vardır: bir durum değişikliği, taşıma katmanının paketlerine sığmalıdır; `webtransport/server.cpp` yalnızca `kState`, `kPing`, `kSync` için `kMaxDatagram`'a kadar datagram gönderir.
 - `room_object_move_to`, diğer setter'ların aksine tutan oyuncudan geri almaz.

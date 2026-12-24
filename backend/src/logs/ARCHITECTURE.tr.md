@@ -9,7 +9,7 @@ Terimler: **Ansekai** oyun backend'idir. **plugin** bir hook'ta veya zamanlayıc
 Dosyalar: `backend/include/ansekai/logs/logs.hpp` (genel API) ve `backend/src/logs/logs.cpp`.
 
 - Genel: `struct Line {game_id, name, failed, message}`, `write`, `recent`, `sweep`.
-- Anonim namespace içinde özel yardımcılar: `day_of`, `table_of`, `name_column`, `letter_size`, `readable`, `iso_time`.
+- Anonim namespace içinde özel yardımcılar: `day_of`, `table_of`, `name_column`, `iso_time`. `readable`, `core/text.hpp`'den gelir.
 - Sabitler: `kKeptLines` = 500, `kShownLines` = 100, `kDaysBack` = 30.
 - Sınıf yok, durum yok. Her fonksiyon durumsuzdur.
 

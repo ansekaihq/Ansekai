@@ -117,7 +117,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 - Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
 - Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404. A member writes the data of a player only under an open lease it was given, and a home reaches only rooms that run for it, in the answer to a beat too (`homed_by`).
-- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
+- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that, and a member that was taken out loses the connection), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
 - Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
 - ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`).
@@ -132,7 +132,7 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | S | Fake node joins | join code good once and for an hour, only the main admits, notice to the admin (`network/network.cpp`) |
 | S | A server that plays the main to a new one | the code carries the main's public key, certificate and ticket key have to match it (`join_main`) |
 | S | Made up use in ScyllaDB | rows signed by their server (`usage/shared.cpp`) |
-| T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`) |
+| T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`); a call that may have run goes again only when it does nothing the second time, the writes of a trip have numbers and run once |
 | S | Fake gossip | MAC + replay + signature + certificate |
 | S | Fake member call | signed tickets, Ed25519 caller signature; over TCP a signed hello, over QUIC a signature at the start of the call that works on one connection only (`network/peers.cpp`, `take_hello` in `webtransport/server.cpp`) |
 | D | A stranger on the port of members | TCP: hello within 5 s, 256 connections without one; QUIC: the signature within 5 s and 64 KiB, 256 connections per address, Retry; both: calls of one member have a part of the queue and of the threads; over QUIC a member that sends faster than its calls run waits |
@@ -148,7 +148,7 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | D | Alerts of one node bury the others | 20 open problems, 20 new ones and 20 notices in an hour per node, the title says which node speaks (`site/alerts.cpp`) |
 | D | A node goes quiet with its trouble | events wait in memory until the main took them, the name of the main is kept for when the database of the node is away (`site/alerts.cpp`) |
 | D | A node answers nonsense during a rollout | fields of the wrong kind count as missing, one node stops nothing for the others (`network/rollouts.cpp`) |
-| E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls` |
+| E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls`, one trip of a member and game at a time, changes of player data only with a good key and value |
 
 Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /api/network/release/take` is guarded by `from_main(request)`.
 
@@ -275,7 +275,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | D | JSON that goes very deep | at most 64 lists and objects inside each other, counted before the text becomes a value (`core/json.cpp`); the `id` of a call to `/mcp` is a text, a number or null |
 | D | Half a QUIC handshake, or a closed connection that still gets packets | a handshake is through within 15 s; a connection the client closed goes at once with all it holds (`webtransport/server.cpp`) |
 | D | Garbage on link ports | dropped silently; TCP frame over 16 KiB closes; silent connections closed after 30 s |
-| D | Clients that send slowly or nothing | a request whole within 30 s, an upload never silent for 60 s; a WebSocket that says nothing gets a ping after 30 s and closes after 90 s without an answer (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
+| D | Clients that send slowly or nothing | a request whole within 30 s, an upload never silent for 60 s, with at least 16 KB a second after five minutes; a WebSocket that says nothing gets a ping after 30 s and closes after 90 s without an answer (`ANSEKAI_SOCKET_QUIET`); TCP keep-alive (`http/server.cpp`) |
 | D | Clients that ask and read nothing | 2 minutes without a byte read closes, 30 s when the answer was the last one; the downloads of a thread share 8 MB of what may wait (`limit_writes`), and the clients of a thread that hold the most go above 32 MB (`make_room` in `http/server.cpp`), over QUIC above 512 MB of all (`let_heaviest_go` in `webtransport/server.cpp`) |
 | D | Slow requests of one address or one game | each address stands in line by itself with 64 waiting requests; the requests, the calls on its sockets and those of its rooms share a quarter of the queue and half of the threads of a game, one that names no checked key counts by its address (`lane_of`, `core/thread_pool.cpp`) |
 | E | Player calls an owner route | owner routes need a cookie user; keys and tokens do not map to them |
@@ -299,7 +299,7 @@ Owners' code (plugins, loops, room templates) is the main code-execution risk. K
 | Limit | Value |
 |---|---|
 | Memory | 8 MiB per run, 16 MiB per loop machine (Luau and physics together) |
-| Code time | 100 ms (server-call waiting time added back); wall clock 5 s; loop step 1 s, a `leave` or a `stop` 5 s |
+| Code time | 100 ms (server-call waiting time added back); wall clock 5 s; loop step 1 s, a `leave` or a `stop` 5 s. Functions of the Luau library with long loops of their own look at the clock too (`cmake/luau-time.cmake`), and so does every table that is turned into JSON or into the state of a room |
 | Database | one statement 3 s in a run, 1 s in a step; 1 s for a row that another run holds; 4 s in a `leave` or a `stop`, 4.5 s for the writes of a remote room (`run_limits`, `step_limits`, `write_limits`) |
 | Server API calls | 100 per run, 50 per loop step |
 | Logs | 20 lines, 500 bytes each |
@@ -308,14 +308,14 @@ Owners' code (plugins, loops, room templates) is the main code-execution risk. K
 | Room sends | 1000 messages and 4 MiB per step |
 | Pool of hooks and jobs | 8 threads, queue 8192; of one game 2 threads, 256 waiting hooks and 256 waiting jobs |
 | Compiled code | 128 MB for every game together, what wasn't used for the longest time goes first (`plugins::compiled`) |
-| Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step |
+| Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step; a step ends with the time of the code, one of a room after 200 ms (`plugins/physics_step.hpp`); a 2D world that has its pairs looks for no more in that step (`cmake/box2d-pairs.cmake`) |
 | Failing job | not retried before its next turn (`next_run` moved first) |
 
-Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only. Player ids are checked against the database (`player_argument`); a text that is no id finds nobody (`db::id`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
+Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only, 2000 bytes of them. Player ids are checked against the database (`player_argument`); a text that is no id finds nobody (`db::id`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
 
 ### Tests
 
-`backend/tests/fuzz/luau_fuzz.cpp` (hostile Luau through the sandbox), `backend/tests/fuzz/physics_fuzz.cpp`.
+`backend/tests/fuzz/luau_fuzz.cpp` (hostile Luau through the sandbox), `backend/tests/fuzz/physics_fuzz.cpp`, `backend/tests/code_test.cpp` (library, bodies and steps end in time), `backend/tests/crashes_test.cpp`.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -323,7 +323,8 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 | T | Code corrupts other games | one game id per run; Transaction rolls back on failure |
 | T | Metatable tricks, global changes | read-only API, raw reads, sandboxed globals |
 | I | Reads outside its game | database access only through the API |
-| D | Infinite loop or memory bomb | interrupt hook and allocator limit |
+| D | Infinite loop or memory bomb | interrupt hook, also inside the functions of the library, and allocator limit; a full machine is closed like any other |
+| D | Code the server dies with | written down at the death (`core/crashes.cpp`), code it died with twice in a day doesn't run until the code or the build changes, the admins hear of each death once |
 | D | Queue flood by one game | 256 waiting hooks and 256 waiting jobs of a game, in lanes of their own; dropped when full or over the usage limit |
 | D | Runs that wait for each other hold the threads of everyone | a wait for a row ends after a second and undoes the run, a run whose time is up starts no other call, 2 of 8 background threads for one game |
 | D | Steps of one game that take the threads of loops or rooms | the time a game holds the threads in a second is limited, waits included (`core::Allowance`): ten times the code time of its plan for loops, `room_budget_ms` for rooms; 2 of 4 threads of loops and 4 of 8 of rooms; a loop or room without a turn for a second goes before the busy ones of its game |
@@ -342,7 +343,7 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 - **Home vs room server**: rooms may run on a member other than the home. Members trust each other only through signatures (section 3). The home clamps beat numbers by time since the last beat times a limit, with ten seconds for late beats once for the life of a room; logs at most 1000 lines of 2000 characters; `home_beat` only updates rooms that are open and on that member; `home_batch` accepts only members with an open room of the game (or closed in the last 10 minutes), modules in `kModules`, reads in `kReadCalls`. A room server that sends no beat for 30 s is closed (`rooms/ARCHITECTURE.md`).
 - **Tickets** are one use, 60 s, one for a player and a room; the place of a player counts again at hello (`room_full`). **A kicked player** is out with its objects at once and may join again after 3 s (`kKickedFor`), its old sockets are closed by then.
 - **Template code** is compiled and dry-run in a `Draft` room before it goes live; Luau runs in the plugin sandbox with time budgets (`kEventBudget`, `kStartBudget`, `kMaxTickBudget`).
-- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 messages and 8 MB waiting, of which one player has its share (1024 / players, 16 at least), 512 moves and inputs of a player before a step, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes, 5,000 players wait in a line and 10,000 in a game.
+- **Limits**: 1000 players per room, 10000 remote rooms per server (5000 per home), 1024 messages and 8 MB waiting, of which one player has its share (1024 / players, 16 at least), 512 moves and inputs of a player before a step, 256 events per tick, 20 ms of events per step, `kMaxStrikes` = 5 crashes in a row end the room (a step that waited for the database is none), and so do 5 steps of its world above 200 ms, the state is 10,000 keys and 2 MB with 1 MB of removals remembered, the rooms of a game share 500, 2000 or 4000 ms of thread time a second on a server by the plan (`budget_ms`), a key of the state is UTF-8 of 200 bytes at most, matching gives up after 2 minutes, 5,000 players wait in a line and 10,000 in a game. A room on another server than its home: the waiting writes and calls of its game take 32 MB there, its copies 32 MB, the players it holds 128 MB, a call waits 10 s for the home and no thread waits with it.
 
 ### Sync and anti-cheat (`rooms/sync.cpp`, `worlds/room_world.cpp`, Jolt)
 
@@ -397,7 +398,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 
 ### Storage (`storage/`, files in Kura, rows in PostgreSQL)
 
-- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`: an upload that never ended after 3 days, a deleted file after 2 days so a backup of the database still finds it, both sooner when the disk is short of space; compaction about every 10 minutes). The sweep asks the database first and never takes bytes a row still names. Once a day the store is compared with the database.
+- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`: an upload that never ended after 3 days, a deleted file after 2 days so a backup of the database still finds it, both sooner when the disk is short of space, the biggest first; compaction about every 10 minutes). The sweep asks the database first and never takes bytes a row still names. Once a day the store is compared with the database.
 - Identity: game key plus token for players; `auth::request_user` plus `games::find_game` for the panel; a node checks the main's ticket; wrong home gives 421.
 - Authorization: private files of another player look like missing files (`readable`); `not_your_file` for update/delete; only own files can be replaced by clients; private files are filtered in SQL before paging so cursors leak nothing.
 - Input: `is_uuid` before any `::uuid` cast; `valid_name`, `clean_folder`, `valid_content_type`; header safety (no control characters or quotes; CR and LF refused in the tunnel).
@@ -408,7 +409,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 ### Cache (`cache/`)
 
 - Hybrid cache; keys `data::valid_key`, values `data::storable`, 12 KB values, TTL at most 30 days, `by` must be finite. Identity comes from the game key plus the token; shared (game-wide) keys can be read by clients but written only by server code (403 `read_only_key`).
-- Key ids join game, player and name with a zero character, which cannot appear in them. Each key has `kEntryOverhead` 96 bytes so many tiny keys cannot cheat; the memory guarantee keeps one account from evicting another that is inside its part; cloud saves come before the cache on disk.
+- Key ids join game, player and name with a zero character, which cannot appear in them. Each key counts with what it really takes in memory: `kEntryOverhead` 440 bytes besides its name and value, a key on disk `kIndexOverhead` 580 besides its name. The memory guarantee keeps one account from evicting another that is inside its part, and when the plans give more than the server has every part is smaller by as much; a player has 1000 keys (`kMaxPlayerKeys`); cloud saves come before the cache on disk.
 - The disk tier is in Kura bucket `cache` and `open` deletes every object at start.
 
 | STRIDE | Threat | Mitigation |
@@ -417,9 +418,9 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 | T | Overwrite files | `not_your_file`; replace only of own file |
 | I | Private file via cursor or id guess | `shared_only` in SQL; 404 instead of 403; ids are UUIDs |
 | I | Script in a download | CSP sandbox, nosniff, inline types allow-list |
-| D | Disk fill | reservations, plan limits, per-file size limits, an upload counts the bytes it brings, trash sweep; of the deleted files of one game 2 GB wait at most, and none when the disk is short of space |
+| D | Disk fill | reservations, plan limits, per-file size limits, an upload counts the bytes it brings, trash sweep; of the deleted files of one game 2 GB wait at most, and 10,000 of them, and none when the disk is short of space; the bytes of a refused upload go at once |
 | D | Many tiny or empty files and folders | 10,000 files per game, or one per 16 KB of the plan, and 10,000 empty folders (`storage/storage.cpp`) |
-| D | Cache eviction attack | memory guarantee per account; lending rules; entry overhead |
+| D | Cache eviction attack | memory guarantee per account, shared in proportion when there is less than the plans give; lending rules; keys count with all they take; 1000 keys of a player |
 | D | Kura lock contention | no lock held while Kura works |
 | E | Escape the Kura key space | keys are `<gameId>/<fileId>/<random>`; names never come from clients |
 

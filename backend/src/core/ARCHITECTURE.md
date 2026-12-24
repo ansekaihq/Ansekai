@@ -2,7 +2,7 @@
 
 Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading guide: [guide/en/backend-core/README.md](../../../guide/en/backend-core/README.md) and [part 1](../../../guide/en/backend-core/part-1.md).
 
-Files: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
+Files: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{allowance,config,disk,ids,json,places,text,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
 
 Words: **Ansekai** is the game backend. **Tsunagi** is the io_uring network engine (it has `Loop` and `Timer`). **Kura** is the object store built on Tsunagi, callback based. **main** is the central server, a **node** another server of the network, a **room** a live game session, a **link** a game client's connection.
 
@@ -15,6 +15,7 @@ Eight pieces that do not call each other. Only `main.cpp` and other modules call
  main.cpp -----------> | config          | load_env_file, load_config -> Config
                        +-----------------+
  main.cpp -----------> | watchdog        | run(stop, Config)  --curl--> own /api/health
+ main.cpp, plugins --> | crashes         | watch; Running, blamed --> <storage path>.crashes
                        |                 |                    --unix datagram--> systemd
                        +-----------------+
  http, link, loops,    | thread_pool     | ThreadPool: submit(lane, job)
@@ -113,6 +114,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `Places`: one mutex for its two counts, taken for a moment in `take` and when a place goes; the workers of the HTTP server share one `Places`.
 - `Allowance`: one mutex for its accounts, taken for a moment before and after a step. The steps of a key that run side by side each asked before the others were counted.
 - `thread_loop`: no lock, one loop per thread. A loop must be used only by its own thread.
+- `crashes`: `Running` writes thread-local memory, the signal handler reads it, adds the time and does one `write`. The list of blamed code is written once at the start and read without a lock. The record of a process that knew of a death ends with `--`, so the next start tells only of new ones.
 - `watchdog::run`: runs on its own thread. It keeps a local mutex only for the condition-variable wait. It reads `Config` (read only).
 - `load_env_file` uses `setenv`, which is not safe beside other threads that read the environment: call it before starting threads (as `main.cpp` does).
 - `Config` is plain data. After start it is only read.
@@ -132,6 +134,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `Config` carries secrets (`google_client_secret`, `smtp_password`, Paddle keys, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`, `scylla_password`). Core does not log them; the watchdog logs only its interval and a fixed failure line.
 - `admin_second_step` (`ANSEKAI_ADMIN_SECOND_STEP`, default true, only the exact text `false` turns it off) makes every admin set up a second step before the admin side opens; the e2e tests turn it off. `secret_key_path` (`ANSEKAI_SECRET_KEY_FILE`, default `/etc/ansekai/secret.key`) names the file with the key that locks the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets); core only holds the path, `site::secrets::configure` reads the file.
 - `parse_json` takes a text of 64 levels at most, everything else is discarded before it becomes a value. Bodies, messages of sockets, tokens and answers of other servers go through it.
+- `start_of` cuts a text at a whole letter. Text of other servers and of game code goes through it, not through `substr`: half a letter stops the JSON or the row it ends up in.
 - `is_uuid` knows an id only in small letters, so nothing that is found by its id in memory is there twice.
 - Checks core does: the SMTP mode and Paddle environment values are whitelisted; `DATABASE_URL` must be set; timers are clamped to a minimum.
 - `Places` holds how many connections one address and all of them together keep open on a port, so the descriptors stay for files and the database.
@@ -153,6 +156,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (one lane's flood does not go in front of others: the order `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (a lane stops at its share, other lanes still get in, jobs without a lane until the queue is full), `group_limits` (ten lanes of one group get two of four threads and its share of the queue ends, another group still runs at once) and `lane_threads` (one lane gets two of four threads, another lane of its group still runs). Plain `main()` with `ANSEKAI_CHECK`. Registered with `ansekai_add_test(thread_pool_test thread_pool_test.cpp)`.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: a fake `NOTIFY_SOCKET` and `WATCHDOG_USEC=3000000`; expects two `WATCHDOG=1` datagrams.
 - `backend/tests/e2e/faults.py`: a start whose database stays away, with `WATCHDOG_USEC` set; it must exit with "startup failed" in under 20 s and not hang on the watchdog.
+- `backend/tests/crashes_test.cpp`: processes that really die, by an abort, a signal, one from outside and a full stack, and what the next start knows of them.
 - `backend/tests/http_test.cpp`: the depth limit of `parse_json`, brackets inside of strings and `stored_json`.
 - `Config`, `wait_for` and `thread_loop`: no direct unit test (unclear if any other test touches them besides e2e runs that start real servers and storage). The only unit test that includes `config.hpp` is `auth_test.cpp`.
 

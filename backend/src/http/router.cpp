@@ -60,6 +60,8 @@ Response Router::handle(const Request &request) const
         response.body.clear();
     }
 
+    response.unheard = response.status == 503 && unheard(request);
+
     return response;
 }
 
@@ -77,7 +79,7 @@ Response Router::answer(const Request &request) const
     {
         auto *database = dynamic_cast<const ansekai::db::DatabaseError *>(&error);
 
-        if (database != nullptr && database->unavailable())
+        if (database != nullptr && (database->unavailable() || database->too_slow()))
         {
             return error_response(503, "database_unavailable");
         }
@@ -106,9 +108,14 @@ Response Router::answer(const Request &request) const
         }
         catch (const ansekai::db::DatabaseError &error)
         {
-            // PostgreSQL away or hung is no bug of the handler, the client may try again
-            if (error.unavailable())
+            // PostgreSQL away, hung or too busy is no bug of the handler, the client may try again
+            if (error.unavailable() || error.too_slow())
             {
+                if (error.too_slow())
+                {
+                    std::cerr << request.method << " " << request.path << " took too long: " << error.what() << std::endl;
+                }
+
                 return error_response(503, "database_unavailable");
             }
 
@@ -147,6 +154,22 @@ void Router::set_gate(std::function<std::optional<Response>(const Request &)> ga
 void Router::set_forward(std::function<std::optional<Response>(const Request &)> forward)
 {
     forward_ = std::move(forward);
+}
+
+/**
+ * Set whose requests get no answer in place of a 503
+ */
+void Router::set_unheard(std::function<bool(const Request &)> unheard)
+{
+    unheard_ = std::move(unheard);
+}
+
+/**
+ * Is it a request of a client like that
+ */
+bool Router::unheard(const Request &request) const
+{
+    return unheard_ && unheard_(request);
 }
 
 /**

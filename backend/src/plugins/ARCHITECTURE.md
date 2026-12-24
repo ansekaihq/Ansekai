@@ -139,7 +139,9 @@ handler calls ansekai.data.get -> turn wrapper (kTurnWrapper, Luau): yields whil
 - Exceptions on pool threads are caught and printed to stderr; the thread lives on.
 - A failing job is not retried until its next turn (`next_run` is moved before the run).
 - Queue full or over the usage limit: the hook or job is dropped; nothing retries.
-- A `bad_alloc` in the machine gives `OutOfMemory`. A Luau memory error gives `OutOfMemory`. Time overruns are caught by the `interrupt` hook (not during garbage collection; the next check catches it).
+- A `bad_alloc` in the machine gives `OutOfMemory`. A Luau memory error gives `OutOfMemory`. Time overruns are caught by the `interrupt` hook (not during garbage collection; the next check catches it). Functions of the Luau library with long loops of their own call it too (`cmake/luau-time.cmake`), and so does every table that is read into JSON or into the state of a room. A step of Jolt ends with the time of the code (`StepTime`), one of Box2D has a limit of pairs and looks for no more once it has them (`cmake/box2d-pairs.cmake`).
+- A machine that is full closes like any other: `Machine` holds the state from its first moment, and `error_text` reads what the code threw without asking the machine for memory. An error is never empty, and errors and log lines are always UTF-8.
+- The server dies while code runs: `core::crashes` wrote down which. Code it died with twice in a day doesn't load, `inspect` and `run` refuse it too, until the code or the build changes.
 - Loop and room: an error in a step is returned in `TickResult` and the owner decides what to do. A load error is available through `LoopMachine::error()`; callers must check it.
 - Remote room: a handler waiting for its home is kept as a `WaitingHandler`. At most 1024 wait. A handler that yields on its own gets "a handler can't yield...".
 - Replica: if an unreliable player's acks stop, the removal list is trimmed (512) and the player gets a full state. History: a body that is not recorded stays where it was.
@@ -157,7 +159,8 @@ What it checks:
 - Client route: JSON object body, session for non-public rpc, gate (rate, limits, peer rules) after `call_access`. Do not move the gate before `call_access`.
 - Inside the sandbox: `luaL_sandbox`, `debug` removed, `ansekai` subtables set read-only by hand, the top of the code has no database access, time/memory/API-call/log/message limits, table depth 32, result 64 KiB, JSON values read under a budget.
 - Player ids go through `db::id` and are checked against the database (`player_argument`); keys, names and fail codes are validated.
-- Physics: option values must be finite and in range, raw reads (`lua_rawgetfield`) so metatables cannot run code mid-call, handles are checked live before use, memory is charged to the machine.
+- Physics: option values must be finite and in range, raw reads (`lua_rawgetfield`) so metatables cannot run code mid-call, handles are checked live before use, memory is charged to the machine. The tree of each world is built again before its nodes run out (`Tree`).
+- The state of a room: a value is 16 KB, the keys are counted while they are read, and what is remembered of removed keys has a limit of its own and counts in the memory of the room. A name or an id of the history is 128 characters.
 - Panel responses may carry full error text (it is the owner); client responses never do.
 
 ## 7. Performance limits
@@ -185,12 +188,13 @@ Costs worth knowing: every `Paying` object sets a thread-local; `player_argument
 
 ## 8. How it is tested
 
-- `backend/tests/rooms_test.cpp`: `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked` (Replica and its binary format), `history_looks_back` (History ring, rewind, ignore list, `forget`).
+- `backend/tests/rooms_test.cpp`: `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `removals_have_a_size`, `a_removal_reaches_a_player_before_its_ack` (Replica and its binary format), `history_looks_back` (History ring, rewind, ignore list, `forget`).
 - `backend/tests/fuzz/luau_fuzz.cpp` (with `machine.hpp`, `luau.dict`, `seeds`): hostile Luau through the sandbox. `backend/tests/fuzz/physics_fuzz.cpp`: random physics calls (3D and 2D worlds).
 - End-to-end, `backend/tests/e2e/server_code.py`: `test_plugins`, `test_loops`, `test_physics`, `test_hostile_arguments`, `test_plugin_settings`, `test_deploy_keys`, `test_cli`.
 - End-to-end, `backend/tests/e2e/rooms.py`: `test_rooms`, `test_room_fairness`, `test_fps_example`, `test_cubes_example`, `test_webtransport`. `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
 - Other e2e files that touch plugins: `security.py`, `soak.py`, `load.py`, `native.py`, `network.py`, `storage.py`, `kumi.py`, `oauth.py`.
-- Not covered by a dedicated unit test (checked by looking at the test names): `routes.cpp` and `vm.cpp` directly; they are reached through the e2e tests and the fuzzers.
+- `backend/tests/code_test.cpp`: the library keeps the time and finds the same, bodies that come and go, a step that ends in time, a full machine. `backend/tests/crashes_test.cpp`: code the server died with.
+- `routes.cpp` is reached through the e2e tests only.
 
 ## 9. How to add or change things
 

@@ -201,6 +201,21 @@ nlohmann her derinlikteki metni okur, ama bir değeri yazmak ve kopyalamak her s
 #### `bool is_uuid(std::string_view text)` (bildirim)
 Metin, bu sunucunun yazdığı gibi küçük harfli bir id mi. `ids.cpp` içinde tanımlıdır. Her rota bir isteğin id'lerini bununla denetler.
 
+### `Ansekai/backend/include/ansekai/core/crashes.hpp` — sunucu öldüğünde kimin kodu çalışıyordu
+
+Oyunların kodu sunucunun içinde çalışır; bir kodun ortaya çıkardığı bir hata sunucuyu herkes için bitirir. Bir loop açılışla geri gelir ve onu yeniden ortaya çıkarırdı. Bu yüzden ölen bir süreç, ölen thread'de kimin kodunun çalıştığını yazar ve sunucunun bir gün içinde iki kez birlikte öldüğü kod, kendisi ya da sunucu değişene kadar bir daha çalışmaz.
+
+#### `watch(path, build)`, `name_of(bytecode)`, `blamed(code)` (bildirimler)
+`crashes.cpp` içinde tanımlıdır, oraya bakın. `main.cpp` açılışta `watch` çağırır. `plugins/vm.cpp` kodu çalıştırmadan önce `blamed`'e sorar.
+
+#### `class Running`
+Yaşadığı sürece bu thread'de bir oyunun kodu çalışır. İç içe olanı hiçbir şeyi değiştirmez.
+
+### `Ansekai/backend/include/ansekai/core/text.hpp` — bir metni kesmek
+
+#### `std::string start_of(std::string_view text, std::size_t most)`
+Bir metnin en çok ilk `most` baytı, asla yarım bir harf değil: kesilecek harfin başına kadar geri gider. JSON ve veritabanları yalnızca bütün harfleri kabul eder; başka bir sunucunun `substr` ile kesilmiş bir metni, içinde olduğu cevabın tamamını durdurabilir.
+
 ### `Ansekai/backend/include/ansekai/core/allowance.hpp` — paylaşılan thread'lerin zamanı
 
 #### `class Allowance`
@@ -355,6 +370,47 @@ Bir değerin metin olarak kaç bayt tuttuğu. UTF-8 olmayan bir string, kötü h
 
 #### `is_uuid(text)`
 36 karakter; 8, 13, 18 ve 23. yerlerde tire, diğerlerinde rakamlar ve a'dan f'ye küçük harfler. PostgreSQL büyük harfleri aynı id sayar, ama bellekte yaşayanlar, örneğin loop'lar, odalar, kiralar ve önbellek key'leri, metniyle bulunur. İkinci bir yazılış onlardan ikinci bir tane olurdu. Bir id'nin başka harflerle gelebildiği yerde, örneğin Luau kodunda, `db::id` onu önce küçük yazar.
+
+### `Ansekai/backend/src/core/crashes.cpp` — bir ölümün kaydı
+
+Kayıt, dosyaların klasörünün yanındaki bir dosyadır (`<depolama yolu>.crashes`). İlk satırı derlemedir, ondan sonraki her satır bir ölümdür: kodu adlandıran 16 hex rakam, oyunun id'si ve saniye olarak zaman için 12 rakam, aralarında birer boşluk. `--` satırı (`kKnown`), bir sürecin kaydı yazarken bildiği ölümleri bitirir, arkasındakiler yenidir.
+
+#### Sabitler
+`kNear` = 24 saat: birbirine bu kadar yakın iki ölüm kodu suçlar, tek başına bir ölüm onun yanında bozulan başka bir şeyin olabilir. `kLineSize`: bir satır hep aynı uzunluktadır, bu yüzden tek bir `write` yeter. `kSignalStack` = 64 KB: sinyal işleyicisinin yığını.
+
+#### `struct Record` ve `record()` (özel)
+Yol, derleme, satıra göre ölümler ve suçlanan adlar. Suçlananları yalnızca açılış, hiçbir kod çalışmadan önce yazar; bu yüzden `blamed` kilit istemez.
+
+#### `write_line(signal, info, context)` (özel)
+SIGSEGV, SIGABRT, SIGBUS, SIGFPE ve SIGILL'in işleyicisi. Bu thread'de kod çalışıyorsa hazır duran satıra zamanı koyar ve onu yazar: orada güvenli olan yalnızca saat, bir `write` ve yeniden sinyaldir. Birinin dışarıdan gönderdiği bir sinyal (`SI_USER`), örneğin systemd'nin watchdog'ununki, kod hakkında bir şey söylemez ve kimseye yazılmaz. Sonra sinyali kendisi yeniden yükseltir; işleyici ilk çağrısından sonra gitmiştir, bu yüzden süreç eskisi gibi, aynı çıkışla biter.
+
+#### `give_stack()` (özel)
+İşleyici için ayrı bir yığın, kod çalıştıran her thread için bir kez: kendini çok derin çağıran kod, kendi yığınında yer kalmadan ölür.
+
+#### `write_record(kept)` (özel)
+Kaydın bildiği her şeyi, sonunda `--` satırıyla, yeni bir dosyaya yazar, onu eskisinin yerine koyar ve işleyici için açar.
+
+#### `watch(path, build)`
+Kaydı okur. Başka bir derlemeninki boş sayılır: o derleme bozuk olanı onarmış olabilir. Aralarında `kNear`'dan az olan iki ölümü bulunan kod suçlanır ve bu derleme için öyle kalır. Bir gün boyunca tek başına kalan bir ölüm unutulur. Sonra kaydı yeniden yazar ve işleyicileri kurar; sanitizer'lı bir derleme sanitizer'ınkileri tutar. Yeni ölümlerin, yani son `--` satırının arkasındakilerin oyunlarını verir; böylece her biri bir kez söylenir: `main.cpp` onları yazdırır ve adminlere söyler (`alerts::tell`).
+
+
+
+#### `name_of(bytecode)`
+Derlenmiş kodun 64 bitlik bir hash'i. Aynı kodun adı her plugin, loop ve odada aynıdır, değişen kodunki başkadır.
+
+#### `blamed(code)`
+Sunucu bu kodla bir gün içinde iki kez mi öldü.
+
+#### `Running::Running(code, game)`, `~Running()`
+Bu thread'in satırını önceden yazar, işleyici onu hazır bulur; ve kod çalıştığını işaretler.
+
+### `Ansekai/backend/src/core/text.cpp` — herkesin kabul ettiği metin
+
+#### `letter_size(text, index)` (özel)
+`index` konumundaki UTF-8 harfinin kaç bayt tuttuğu (1 ile 4), oradaki baytlar bir harf değilse 0. İlk baytın örüntüsünü, yeterli bayt kalıp kalmadığını, sonraki her baytın `10` bitleriyle başladığını, harfin gerekenden fazla baytla yazılmadığını (`kSmallest`), U+10FFFF'in üstünde ve bir vekil (surrogate, U+D800 ile U+DFFF) olmadığını denetler.
+
+#### `readable(text)`
+Kod her türlü baytı verir; veritabanları ve JSON yalnızca UTF-8 kabul eder, veritabanları sıfır baytı da istemez. Bu yüzden harf olmayan her bayt ve her sıfır bayt, yerine koyma işareti (`EF BF BD`) olur. Bir kötü bayt bir işaret verir: uzun bir yığın üç katına uzar, sınırı olan bir çağıran onu önce ve sonra keser. `logs::write` ve, kodun hataları ile log satırları için, `plugins/vm.cpp` kullanır.
 
 ### `Ansekai/backend/src/core/allowance.cpp` — zamanı geri ödemek
 

@@ -397,7 +397,7 @@ namespace
             received_ += bytes.size();
 
             // Its room was held for the size it named and for so long, more than that is no upload of ours anymore
-            if (received_ > size_ || Clock::now() - started_ > ansekai::storage::kMaxUploadTime)
+            if (received_ > size_ || Clock::now() - started_ > time_for(received_))
             {
                 failure_ = received_ > size_ ? error_response(413, "file_too_large") : error_response(408, "upload_too_slow");
                 done(false);
@@ -440,14 +440,21 @@ namespace
                     self->context_.loop.post([answer, response] { answer(ansekai::players::client_cors(response)); });
                 });
 
-                // The row in the trash takes the bytes away later
+                // The bytes are in the store and no file has them
                 if (!accepted)
                 {
+                    ansekai::storage::refuse_later(self->file_);
                     answer(ansekai::players::client_cors(ansekai::http::busy_response()));
                 } });
         }
 
     private:
+        // The time an upload may have taken when so many bytes came
+        static Clock::duration time_for(uint64_t bytes)
+        {
+            return std::min<Clock::duration>(ansekai::storage::kMaxUploadTime, ansekai::storage::kUploadGrace + std::chrono::seconds(bytes / ansekai::storage::kSlowestUpload));
+        }
+
         bool start()
         {
             if (writer_)
@@ -471,18 +478,22 @@ namespace
         // Runs on the thread pool
         Response commit(int64_t size, const std::string &etag)
         {
-            auto &database = ansekai::db::thread_connection();
             File file;
             Commit result = Commit::NotFound;
+            bool away = false;
 
             try
             {
-                result = ansekai::storage::commit_file(database, file_, size, etag, settings_, file);
+                result = ansekai::storage::commit_file(ansekai::db::thread_connection(), file_, size, etag, settings_, file);
+            }
+            catch (const ansekai::db::DatabaseError &error)
+            {
+                std::cerr << "file commit failed: " << error.what() << std::endl;
+                away = error.unavailable() || error.too_slow();
             }
             catch (const std::exception &error)
             {
                 std::cerr << "file commit failed: " << error.what() << std::endl;
-                result = Commit::NotFound;
             }
 
             if (result == Commit::Done)
@@ -498,10 +509,16 @@ namespace
             // Nothing points to the new bytes, they can go with the next sweep
             try
             {
-                ansekai::storage::refuse_file(database, file_);
+                ansekai::storage::refuse_file(ansekai::db::thread_connection(), file_);
             }
             catch (const std::exception &)
             {
+                ansekai::storage::refuse_later(file_);
+            }
+
+            if (away)
+            {
+                return error_response(503, "database_unavailable");
             }
 
             switch (result)

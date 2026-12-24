@@ -432,7 +432,8 @@ class Network:
         while "ticket" not in (joined := json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])) and time.time() < ending:
             time.sleep(0.2)
 
-        check("ticket" in joined, f"a ticket for the room, got {joined}")
+        said = "" if "ticket" in joined else main_sql(f"SELECT open, node, close_reason, beat_at > created_at, now() - created_at FROM rooms WHERE id = '{room}'")
+        check("ticket" in joined, f"a ticket for the room, got {joined}, its record says {said}")
         node = next((node for node in self.nodes if node["url"] == joined.get("url")), None)
         sock = Socket(None, port=node["port"] if node else PORT, ticket=joined["ticket"])
         sock.next_id += 1
@@ -453,6 +454,11 @@ class Network:
         value = json.loads(text)["node"]["value"] if status == 200 else {}
         return value.get(player, 0) if isinstance(value, dict) else 0
 
+    def failures(self):
+        # What went wrong in the rooms, for the message of a check that fails
+        logs = json.loads(call("GET", f"/api/game/rooms?id={self.game}", cookie=self.owner)[2]).get("logs", [])
+        return [line["message"] for line in logs if line.get("failed")][:12]
+
     def leases(self, player):
         return int(main_sql(f"SELECT count(*) FROM data_leases WHERE player_id = '{player}'"))
 
@@ -472,7 +478,7 @@ def wait(condition, what, seconds=15):
 
         time.sleep(0.2)
 
-    check(False, what)
+    check(False, what() if callable(what) else what)
 
 
 def test_remote_crash(admin, path):
@@ -557,7 +563,7 @@ def test_remote_move(admin, path):
         time.sleep(1.5)
         second = network.counted(asia, player)
 
-        wait(lambda: network.steps(who) == first + second, f"the home has every step of both rooms: {first} + {second}, got {network.steps(who)}")
+        wait(lambda: network.steps(who) == first + second, lambda: f"the home has every step of both rooms: {first} + {second}, got {network.steps(who)}")
     finally:
         network.stop()
 
@@ -588,7 +594,7 @@ def test_home_away(admin, path):
         check(main_sql(f"SELECT open FROM rooms WHERE id = '{room}'") == "t", "the room is still open, its server gets time to tell about it")
         sock.socket.close()
         time.sleep(2)
-        wait(lambda: network.steps(who) == network.counted(room, player), f"every step is there, the room counted {network.counted(room, player)}, got {network.steps(who)}")
+        wait(lambda: network.steps(who) == network.counted(room, player), lambda: f"every step is there, the room counted {network.counted(room, player)}, got {network.steps(who)}, it heard {network.failures()}")
         check(network.panel("close", {"roomId": room})[0] == 200, "the room closes")
     finally:
         network.stop()
@@ -616,7 +622,7 @@ def test_node_comes_back(admin, path):
         sock.socket.close()
         time.sleep(2)
         wait(lambda: network.steps(who) == before + network.counted(room, player),
-             f"the first steps after the start aren't taken for old ones, before {before} and {network.counted(room, player)} in the new room, got {network.steps(who)}")
+             lambda: f"the first steps after the start aren't taken for old ones, before {before} and {network.counted(room, player)} in the new room, got {network.steps(who)}, it heard {network.failures()}")
 
         # One player is one player, in whatever letters the code writes its id
         status, body = network.panel("templates/create", {"name": "names", "playersOpen": True, "tickRate": 16, "source": """
@@ -692,4 +698,314 @@ end)
         print(f"network: the room counted {network.counted(room, taker)} steps meanwhile, {lost} of them are missing")
         check(lost == 0, f"and no step of the room is lost, {lost} are")
     finally:
+        network.stop()
+
+
+def test_remote_open(admin, path):
+    # Code of the game opens rooms in the middle of its transaction: they start once it is saved, find what the code wrote before, and there is none
+    # when the code fails
+    network = Network(admin, path, "open@example.com", ["Europe"])
+
+    try:
+        first, first_who = network.player("open.first@example.com")
+        second, second_who = network.player("open.second@example.com")
+        _, third_who = network.player("open.third@example.com")
+
+        for name, source in (("reader", """
+ansekai.start(function(ctx)
+  ansekai.realtime.set("seen/" .. ansekai.room.data, { plan = ansekai.realtime.get("plan/" .. ansekai.room.data), room = ansekai.room.id })
+end)
+"""), ("broken", 'if ansekai.room.data then error("this room never starts") end')):
+            status, body = network.panel("templates/create", {"name": name, "playersOpen": True, "source": source})
+            check(status == 201, f"the template {name}, got {status} {body}")
+            status, body = network.panel("templates/publish", {"templateId": body["id"]})
+            check(status == 200, f"it is published, got {status} {body}")
+
+        plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": network.game, "name": "opener", "source": """
+ansekai.rpc("open", function(ctx, params)
+  ansekai.realtime.set("plan/" .. params.name, { map = params.name })
+  local room = ansekai.rooms.create(params.template or "reader", { region = params.region, players = { params.first }, data = params.name })
+  local added = ansekai.rooms.add(room, params.second)
+
+  if params.close then
+    ansekai.rooms.close(room, { why = "not needed" })
+  end
+
+  -- The database takes its time for these, the server of the room hears nothing of the room meanwhile and tells nothing about it
+  for index = 1, 3 do
+    ansekai.realtime.set("slow/" .. index, params.name)
+  end
+
+  if params.fail then
+    error("the code changed its mind")
+  end
+
+  return { room = room, added = added }
+end)
+"""}, cookie=network.owner)[2])["id"]
+        check(call("POST", "/api/game/plugins/publish", {"gameId": network.game, "pluginId": plugin}, cookie=network.owner)[0] == 200, "code that opens rooms")
+        main_sql("CREATE FUNCTION e2e_slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.7); RETURN NEW; END'; "
+                 "CREATE TRIGGER e2e_slow BEFORE INSERT ON realtime_nodes FOR EACH ROW WHEN (NEW.path LIKE 'slow/%') EXECUTE FUNCTION e2e_slow()")
+
+        def run(name, **params):
+            status, _, text = call("POST", "/api/plugins/call", {"name": "open", "params": {"name": name, "first": first, "second": second, **params}}, extra=first_who)
+            return status, json.loads(text)
+
+        def shared(where):
+            status, _, text = call("POST", "/api/realtime/get", {"path": where}, extra=network.key)
+            return json.loads(text)["node"]["value"] if status == 200 else None
+
+        def told():
+            logs = json.loads(call("GET", f"/api/game/rooms?id={network.game}", cookie=network.owner)[2]).get("logs", [])
+            return [line["message"] for line in logs][:8]
+
+        def record(room):
+            return main_sql(f"SELECT open || ' ' || COALESCE(close_reason, '') FROM rooms WHERE id = '{room}'")
+
+        for region in ("Europe", "Default"):
+            status, body = run(region, region=region)
+            check(status == 200 and body["result"]["added"] is True, f"the code opens a room in {region}, got {status} {body}")
+            room = body["result"]["room"]
+            wait(lambda: shared(f"seen/{region}") is not None, lambda: f"its start ran, the room is {record(room)} and the logs say {told()}")
+            check(shared(f"seen/{region}") == {"plan": {"map": region}, "room": room}, f"it found what the code wrote before, got {shared(f'seen/{region}')}")
+
+            for who in (first_who, second_who):
+                check("ticket" in json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2]), "the two players of the code may join")
+
+            check(json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=third_who)[2]).get("error") == "not_invited", "nobody else")
+            time.sleep(3)
+            check(record(room) == "true", f"the room stays open, got {record(room)}")
+
+            rooms = main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{network.game}'")
+            status, body = run(f"undone {region}".replace(" ", "/"), region=region, fail=True)
+            check(status == 500, f"the code fails, got {status} {body}")
+            time.sleep(1)
+            check(main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{network.game}'") == rooms and shared(f"seen/undone/{region}") is None, "no room of it is left and none ran")
+
+            status, body = run(f"closed/{region}", region=region, close=True)
+            check(status == 200 and record(body["result"]["room"]) == "false code", f"a room it closed again is closed, got {status} {body}")
+            time.sleep(0.5)
+            check(shared(f"seen/closed/{region}") is None, "and never started")
+
+            # The code of the room ends at once, on this server that was before the record was saved
+            status, body = run(f"broken/{region}", region=region, template="broken")
+            check(status == 200, f"a room with broken code opens, got {status} {body}")
+            wait(lambda: record(body["result"]["room"]).startswith("false error"), lambda: f"and its record says how it ended, got {record(body['result']['room'])}", 5)
+
+        # A server that is gone: the room is closed again, and the logs of the game say why
+        network.nodes[0]["process"].kill()
+        network.nodes[0]["process"].wait()
+        status, body = run("gone", region="Europe")
+
+        if status == 200:
+            wait(lambda: record(body["result"]["room"]).startswith("false"), lambda: f"the room is closed, got {record(body['result']['room'])}", 5)
+            check(any("didn't start" in line for line in told()), f"the logs tell it, got {told()}")
+    finally:
+        main_sql("DROP TRIGGER IF EXISTS e2e_slow ON realtime_nodes; DROP FUNCTION IF EXISTS e2e_slow()")
+        network.stop()
+
+
+def test_remote_flood(admin, path):
+    # The room of one game writes as much as it can and asks for something new all the time: its own calls still get their answers, so do the calls of
+    # another game on the same server, and when the home goes quiet what waits has an end
+    network = Network(admin, path, "flood@example.com", ["Europe"])
+
+    try:
+        calm = Network.__new__(Network)
+        calm.nodes, calm.owner = network.nodes, new_account("calm@example.com")
+        check(give_plan(calm.owner, "live") == 200, "another account")
+        calm.game = json.loads(create_game(calm.owner, "Calm Rooms")[2])["game"]["id"]
+        calm.key = {"X-Ansekai-Key": game_detail(calm.owner, calm.game)["apiKey"]}
+        check(calm.panel("regions", {"regions": ["Default", "Europe"]})[0] == 200, "with rooms in the same region")
+        counter = """
+local asked, answered = 0, 0
+
+ansekai.tick(function(ctx, dt)
+  asked += 1
+  -- A path nobody read before waits for the home each time
+  ansekai.realtime.get("nothing/" .. asked)
+  answered += 1
+  ansekai.realtime.set("answered", answered)
+end)
+"""
+        flood = """
+local filler = string.rep("x", 11000)
+local number = 0
+
+ansekai.tick(function(ctx, dt)
+  for index = 1, 40 do
+    number += 1
+    ansekai.cache.set("flood/" .. number, filler, { ttl = 60 })
+  end
+end)
+"""
+        rooms = {}
+
+        for one, sources in ((network, {"flood": flood, "counter": counter}), (calm, {"counter": counter})):
+            for name, source in sources.items():
+                status, body = one.panel("templates/create", {"name": name, "tickRate": 32 if name == "flood" else 8, "source": source})
+                check(status == 201 and one.panel("templates/publish", {"templateId": body["id"]})[0] == 200, f"the template {name}, got {status} {body}")
+
+        def answered(one):
+            status, _, text = call("POST", "/api/realtime/get", {"path": "answered"}, extra=one.key)
+            return json.loads(text)["node"]["value"] if status == 200 else 0
+
+        def memory():
+            with open(f"/proc/{network.nodes[0]['process'].pid}/status") as file:
+                return int(next(line for line in file if line.startswith("VmRSS")).split()[1]) // 1024
+
+        def start(one, name):
+            # A node under the name of one that the test before stopped is heard again within a few rounds of gossip
+            ending = time.time() + 15
+
+            while (result := one.panel("open", {"template": name, "region": "Europe"}))[1].get("error") == "region_unavailable" and time.time() < ending:
+                time.sleep(0.5)
+
+            status, body = result
+            check(status == 201, f"a room of {name}, got {status} {body}")
+            rooms[name] = body["id"]
+
+        start(network, "flood")
+        time.sleep(3)
+        start(network, "counter")
+        start(calm, "counter")
+        time.sleep(4)
+        before = {one.game: answered(one) for one in (network, calm)}
+        time.sleep(6)
+        rates = {one.game: (answered(one) - before[one.game]) / 6 for one in (network, calm)}
+        print(f"network: with a flood beside it a room got {rates[calm.game]:.1f} answers in a second, a room of the same game {rates[network.game]:.1f}")
+        check(rates[calm.game] > 4, f"a room of another game gets its answers, {rates[calm.game]:.1f} in a second")
+        check(rates[network.game] > 1, f"and so does a room of the same game, {rates[network.game]:.1f} in a second")
+
+        # The home goes quiet: thousands of writes wait, their bytes have a limit and not only their number
+        used = memory()
+        server_process["process"].send_signal(signal.SIGSTOP)
+        time.sleep(15)
+        grown = memory() - used
+        server_process["process"].send_signal(signal.SIGCONT)
+        print(f"network: the server of the rooms grew by {grown} MB while the home was quiet")
+        check(grown < 150, f"what waits for a home has an end, the server grew by {grown} MB")
+        wait(lambda: answered(calm) > before[calm.game] + rates[calm.game] * 6 + 20, "the rooms go on once the home answers", 40)
+    finally:
+        server_process["process"].send_signal(signal.SIGCONT)
+        network.stop()
+
+
+def test_blocked_call(admin, path):
+    # A call that can't wait in the background, like one inside of a sort, ends after ten seconds however long the home stays quiet
+    network = Network(admin, path, "blocked@example.com", ["Europe"])
+
+    try:
+        player, _ = network.player("blocked.player@example.com")
+        status, body = network.panel("templates/create", {"name": "blocker", "playersOpen": True, "tickRate": 16, "source": """
+local ticks = 0
+
+ansekai.tick(function(ctx, seconds)
+  ticks += 1
+
+  if ticks > 60 and seconds > 3 then
+    ansekai.realtime.set("gap", seconds)
+  end
+
+  if ticks == 60 then
+    ansekai.realtime.set("ready", true)
+  end
+
+  if ticks == 100 then
+    table.sort({ 2, 1 }, function(first, second)
+      pcall(ansekai.data.increment, "PLAYER", "blocked", 1)
+      return first < second
+    end)
+  end
+end)
+""".replace("PLAYER", player)})
+        check(status == 201 and network.panel("templates/publish", {"templateId": body["id"]})[0] == 200, f"a room that waits where it can't yield, got {status} {body}")
+        status, body = network.panel("open", {"template": "blocker", "region": "Europe"})
+        check(status == 201, f"it opens, got {status} {body}")
+
+        def shared(where):
+            status, _, text = call("POST", "/api/realtime/get", {"path": where}, extra=network.key)
+            return json.loads(text)["node"]["value"] if status == 200 else None
+
+        wait(lambda: shared("ready"), "the room ticks")
+        server_process["process"].send_signal(signal.SIGSTOP)
+        time.sleep(25)
+        server_process["process"].send_signal(signal.SIGCONT)
+        wait(lambda: shared("gap") is not None, lambda: f"the room goes on, it heard {network.failures()}", 20)
+        print(f"network: a call that couldn't yield held its room for {shared('gap'):.1f} s while the home was quiet")
+        check(8 < shared("gap") < 12, f"it ends after ten seconds, got {shared('gap')}")
+    finally:
+        server_process["process"].send_signal(signal.SIGCONT)
+        network.stop()
+
+
+def test_older_node(admin, path):
+    # A real server of an older release beside the main of now: E2E_OLDER_NODE is its binary, E2E_OLDER_NODE_DIR the backend folder it was built from.
+    # Everything its rooms write arrives, also what they wrote while the main had no database or started again
+    binary = os.environ.get("E2E_OLDER_NODE")
+
+    if not binary:
+        print("skipped a node of an older release: no E2E_OLDER_NODE")
+        return
+
+    network = Network(admin, path, "older.node@example.com", ["Europe"])
+
+    try:
+        def restart():
+            server_process["process"].terminate()
+            server_process["process"].wait()
+            server_process["process"] = subprocess.Popen([sys.argv[1]], env=server_environment)
+            server_process["pid"] = server_process["process"].pid
+            wait_for_server()
+
+        # It joined with the build of now, the build before this one knows no code of the main; a main that starts again hears of its format from it
+        for node in network.nodes:
+            stop_node(node["process"])
+
+        restart()
+
+        for node in network.nodes:
+            before = node["process"]
+            fresh = subprocess.Popen([binary], env=before.environment, cwd=os.environ["E2E_OLDER_NODE_DIR"])
+            fresh.files, fresh.environment = before.files, before.environment
+            nodes.append(fresh)
+            node["process"] = fresh
+            wait_for_node(node["port"])
+
+        status, body = network.panel("templates/create", {"name": "writer", "playersOpen": True, "tickRate": 16, "source": """
+local number = 0
+
+ansekai.tick(function(ctx, seconds)
+  number += 1
+
+  if number <= 500 then
+    ansekai.realtime.set("log/" .. ansekai.room.id .. "/" .. number, number)
+  end
+end)
+"""})
+        check(status == 201 and network.panel("templates/publish", {"templateId": body["id"]})[0] == 200, f"a room that writes, got {status} {body}")
+
+        def written(room):
+            return int(main_sql(f"SELECT count(*) FROM realtime_nodes WHERE game_id = '{network.game}' AND path LIKE 'log/{room}/%'"))
+
+        for transport in ("tcp", "quic", "http"):
+            check(call("POST", "/api/admin/network/transport", {"transport": transport}, cookie=admin, extra={"X-Ansekai-Admin": path})[0] == 200, f"calls over {transport}")
+            ending = time.time() + 20
+
+            while (result := network.panel("open", {"template": "writer", "region": "Europe"}))[0] != 201 and time.time() < ending:
+                time.sleep(0.5)
+
+            check(result[0] == 201, f"a room on the old server, got {result}")
+            room = result[1]["id"]
+            wait(lambda: written(room) > 30, "it writes")
+            proxies["database"].set("down")
+            time.sleep(6)
+            proxies["database"].set("up")
+            time.sleep(1)
+            restart()
+            wait(lambda: written(room) == 500, lambda: f"over {transport} every write arrives, {written(room)} of 500 did", 60)
+            check(network.panel("close", {"roomId": room})[0] == 200, "the room closes")
+    finally:
+        proxies["database"].set("up")
+        call("POST", "/api/admin/network/transport", {"transport": "tcp"}, cookie=admin, extra={"X-Ansekai-Admin": path})
         network.stop()

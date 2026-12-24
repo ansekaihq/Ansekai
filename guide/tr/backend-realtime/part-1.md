@@ -102,7 +102,13 @@ Bir sync'in yanıtı: `revision` (güncel), `reset` (istemcinin yeniden okuması
 RAII yardımcısı. Kurucu bu thread'de tutmaya başlar; `release()` kuyruktaki dinleyicilere haber verir; yıkıcı tutmayı bırakır ve serbest bırakılmamış her şeyi atar. Kopyalanamaz. Çağıranlar: `rooms/network.cpp`, `rooms/rooms.cpp`, `loops/loops.cpp`, `plugins/routes.cpp` ve `realtime/routes.cpp` içindeki delete-tree rotası.
 
 #### `void after_commit(std::function<void()>)`
-Değişiklikler güvenli olunca bir fonksiyon çalıştırır. `rooms/watch.cpp` tarafından kullanılır.
+Değişiklikler güvenli olunca bir fonksiyon çalıştırır. `rooms/watch.cpp`, `data/leases.cpp` ve kodun açtığı odalar için `rooms/rooms.cpp` tarafından kullanılır.
+
+#### `void after_told(std::function<void()>)`
+Aynısı, ama `after_commit`'in bütün işleri bittikten sonra çalışır. Bu thread'in beklediği şeyler içindir: onun yüzünden kimse bir değişikliği daha geç duymaz. Kodun başka yerde açtığı odalar için kullanılır (`rooms/rooms.cpp`).
+
+#### `bool holding()`
+Bu thread şu an değişikliklerini tutuyor mu: tutuyorsa `after_commit`'e verdiği iş sonra çalışır ya da iş geri alınırsa hiç çalışmaz.
 
 #### `void add_routes(http::Router&)`
 Tüm rotaları kaydeder. `src/main.cpp` içinden çağrılır.
@@ -293,10 +299,13 @@ Bir yoldaki ve altındaki en fazla 200 düğümü, bir `HeldChanges` ile tek tra
 Kuralları kaydeder: gövde bir JSON nesnesi olmalı (400 `invalid_request`); giriş yapmış panel kullanıcısı yoksa 401 `not_signed_in`; geçerli `defaultAccess`, bir `paths` nesnesi (en fazla 200), her anahtar geçerli bir yol ve her değer bilinen bir erişim olmalı; aksi halde 400 `invalid_rules`. `games::set_module_settings(..., "realtime", ...)` ile saklar; oyun kullanıcıya ait değilse 404 `game_not_found`.
 
 #### `HeldChanges::HeldChanges()` / `~HeldChanges()` / `release()`
-Kurucu kuyruğu temizler ve `t_held` değerini ona yöneltir. Yıkıcı işaretçiyi ve kuyruğu temizler. `release()` önce `t_held` değerini null yapar (böylece haber verme doğrudan çalışır), kuyruktaki her lambda'yı çalıştırır, temizler.
+Kurucu kuyrukları temizler ve `t_held` değerini ilkine yöneltir. Yıkıcı işaretçiyi ve kuyrukları temizler. `release()` önce `t_held` değerini null yapar (böylece haber verme doğrudan çalışır), kuyruktaki her lambda'yı, sonra `after_told`'unkileri çalıştırır, temizler.
 
 #### `after_commit(tell)`
 Tutuluyorsa kuyruğa alır, değilse hemen çalıştırır.
+
+#### `after_told(last)`
+Tutuluyorsa `t_held_last` kuyruğuna alır, değilse hemen çalıştırır.
 
 #### `server_call(access, method, params)`
 Plugin'ler için. `realtime.list` her şeyin okunabilmesi için sahte bir `Shared` varsayılan kural kullanır; list yolu boş olabilir. Diğer metotlar geçerli bir yol ister. `get` düğümü veya 404 döndürür; başka her metot adı, `realtime.set` ise set, değilse delete olarak ele alınır (not: bilinmeyen bir metot adı delete olur, çünkü son satır yalnızca `set` olup olmadığını sınar; çağıranlar yalnızca bilinen dört adı geçirmelidir).

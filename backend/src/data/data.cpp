@@ -50,15 +50,18 @@ namespace
         return name == "public" ? Access::Public : name == "server" ? Access::Server : Access::Private;
     }
 
-    // Lock the player and count, two requests can't both take the last place
-    bool has_room(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
+    // Lock the player and count, two requests can't both take the last place. Done means there is room
+    Write take_place(Database &database, const std::string &game_id, const std::string &player_id, const std::string &key)
     {
-        ansekai::data::line_up(database, game_id, player_id);
+        if (!ansekai::data::line_up(database, game_id, player_id))
+        {
+            return Write::NoPlayer;
+        }
 
         auto rows = database.query("SELECT count(*), count(*) FILTER (WHERE key = $3) FROM player_data WHERE game_id = $1 AND player_id = $2",
                                    {game_id, player_id, key});
 
-        return *rows.front()[1] != "0" || std::stoi(*rows.front()[0]) < ansekai::data::kMaxKeysPerPlayer;
+        return *rows.front()[1] != "0" || std::stoi(*rows.front()[0]) < ansekai::data::kMaxKeysPerPlayer ? Write::Done : Write::TooManyKeys;
     }
 
     // The size of a value in the same way as the trigger counts it
@@ -83,7 +86,11 @@ namespace
 
         if (!error.empty())
         {
-            return error == "version_conflict" ? Write::VersionConflict : error == "not_a_number" ? Write::NotANumber : Write::TooManyKeys;
+            return error == "version_conflict"   ? Write::VersionConflict
+                   : error == "not_a_number"     ? Write::NotANumber
+                   : error == "storage_full"     ? Write::StorageFull
+                   : error == "player_not_found" ? Write::NoPlayer
+                                                 : Write::TooManyKeys;
         }
 
         auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -107,11 +114,15 @@ Access Rules::access_of(const std::string &key) const
 /**
  * Stand in line for the data of a player
  */
-void ansekai::data::line_up(Database &database, const std::string &game_id, const std::string &player_id)
+bool ansekai::data::line_up(Database &database, const std::string &game_id, const std::string &player_id)
 {
-    // One trip to the database for both, the ids have only letters and digits after id()
-    database.execute(std::format("SELECT 1 FROM game_storage WHERE game_id = '{}' FOR UPDATE; SELECT 1 FROM players WHERE id = '{}' FOR UPDATE", ansekai::db::id(game_id),
-                                 ansekai::db::id(player_id)));
+    // One trip to the database for both, one after the other
+    auto rows = database.query("WITH counters AS MATERIALIZED (SELECT 1 FROM game_storage WHERE game_id = $1 FOR UPDATE), "
+                               "first AS MATERIALIZED (SELECT count(*) AS locked FROM counters) "
+                               "SELECT p.id FROM first CROSS JOIN LATERAL (SELECT id FROM players WHERE id = $2 AND game_id = $1 AND first.locked >= 0 FOR UPDATE) AS p",
+                               {ansekai::db::id(game_id), ansekai::db::id(player_id)});
+
+    return !rows.empty();
 }
 
 /**
@@ -263,9 +274,9 @@ Write ansekai::data::set_entry(Database &database, const std::string &game_id, c
 
     Transaction transaction(database);
 
-    if (!has_room(database, game_id, player_id, key))
+    if (Write place = take_place(database, game_id, player_id, key); place != Write::Done)
     {
-        return Write::TooManyKeys;
+        return place;
     }
 
     int64_t old_size = saved_size(database, game_id, player_id, key);
@@ -359,9 +370,9 @@ Write ansekai::data::increment_entry(Database &database, const std::string &game
 
     Transaction transaction(database);
 
-    if (!has_room(database, game_id, player_id, key))
+    if (Write place = take_place(database, game_id, player_id, key); place != Write::Done)
     {
-        return Write::TooManyKeys;
+        return place;
     }
 
     int64_t old_size = saved_size(database, game_id, player_id, key);

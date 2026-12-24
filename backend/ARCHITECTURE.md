@@ -6,6 +6,8 @@ Detail per symbol: [guide/en/backend-root/part-1.md](../guide/en/backend-root/pa
 
 - `CMakeLists.txt`: builds `ansekai_core` (static, all `src/*.cpp` except `main.cpp`) and the executable `ansekai` (`src/main.cpp`). Pulls in `tsunagi` (io_uring engine) and `kura` (object store) from sibling folders, system libs (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra), and pinned downloads: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
 - `cmake/luau-saturate.cmake`: run once per fresh Luau download. Replaces the double-to-int and double-to-int64 conversion macros in `VM/src/lnumutils.h` with clamping inline functions (NaN becomes 0).
+- `cmake/luau-time.cmake`: run after it. Functions of the Luau library with long loops of their own (`string.find`, patterns, `string.split`, `table.sort`) ask for the time like the code does, so they end with it.
+- `cmake/box2d-pairs.cmake`: run once per fresh Box2D download. A 2D world that has all pairs it may have looks for no more in that step.
 - `src/main.cpp`: only wires. It calls `configure/start/open/add_routes/run` of the modules, owns the thread objects, and owns the stop sequence.
 
 ## Startup flow
@@ -18,6 +20,7 @@ block SIGTERM/SIGINT
   -> watchdog thread
   -> db::configure, wait_for_database, run_migrations
   -> site::load, network::start, homes::load, configure(billing, alerts, operations, metrics)
+  -> crashes::watch   (whose code ran when the server died before)
   -> scylla::start, storage::open, cache::open
   -> SessionTable, http::Server, routes, set_forward, set_sockets
   -> data::leases::load, rooms::forget_lost   (before the first port opens)
@@ -57,7 +60,7 @@ SIGTERM -> signal thread
 
 - Memory: usage meter, loop and room log buffers, sessions (`link::SessionTable`), rooms, loops. Lost on crash up to about 5 s of numbers (the reason for the ticker and the final write).
 - Database: PostgreSQL (migrations in `backend/migrations`), ScyllaDB (`backend/cql`) for network usage and logs.
-- Files: `.env` and `migrations/` found through the baked absolute path `ANSEKAI_SOURCE_DIR`; `storage/` and `cache/` default under it unless `config.storage_path`/`cache_path` are set.
+- Files: `.env` and `migrations/` found through the baked absolute path `ANSEKAI_SOURCE_DIR`; `storage/` and `cache/` default under it unless `config.storage_path`/`cache_path` are set. `<storage path>.crashes` holds whose code ran when the server died (`core/crashes`).
 
 ## Threads and locks
 
@@ -88,7 +91,7 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 

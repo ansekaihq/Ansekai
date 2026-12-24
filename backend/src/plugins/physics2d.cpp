@@ -104,8 +104,9 @@ namespace
     }
 
     // Box2D makes a contact for every two shapes whose boxes overlap, thousands of bodies on one spot are millions of them in one step
-    // that can't be stopped, so past the pairs of the world new ones don't touch until others part, like Jolt does with its limit
-    bool allow_pair(b2ShapeId, b2ShapeId, void *context)
+    // that can't be stopped, so past the pairs of the world new ones don't touch until others part, like Jolt does with its limit.
+    // Without a shape it asks whether looking for more pairs makes sense at all (cmake/box2d-pairs.cmake)
+    bool allow_pair(b2ShapeId first, b2ShapeId, void *context)
     {
         World *world = static_cast<World *>(context);
 
@@ -114,7 +115,7 @@ namespace
             return false;
         }
 
-        world->pairs_left--;
+        world->pairs_left -= B2_IS_NON_NULL(first) ? 1 : 0;
 
         return true;
     }

@@ -130,7 +130,7 @@ Calls `parse_head`, then checks `body_size` against the limit (minus the head si
 ### `backend/include/ansekai/http/response.hpp` — response type
 
 #### `struct Response`
-`status` (default 200), `content_type` (default `application/json`), `body`, `headers` (extra name/value pairs), `length` (optional; only a streaming route sets it, and then the body comes in pieces after the head and `Content-Length` uses this number).
+`status` (default 200), `content_type` (default `application/json`), `body`, `headers` (extra name/value pairs), `length` (optional; only a streaming route sets it, and then the body comes in pieces after the head and `Content-Length` uses this number), `unheard` (the client had better hear nothing than this answer: the server sends nothing and leaves the connection open).
 
 #### `error_response`
 Makes a JSON `{"error":"<code>"}` with the status. `code` is for programs and has no spaces. The code is placed in the string with no escaping, so never pass text with quotes.
@@ -178,6 +178,7 @@ Routes are added before the server starts and only read after it (no locking, so
 - `find(request)` returns `const Route *` or null
 - `handle(request)` runs the whole pipeline and always returns a `Response`; the one to a `HEAD` request has no body
 - `set_gate(fn)`, `gate(request)`: first check; an engaged optional is the answer. It must not block (it also runs on the network thread for inline routes).
+- `set_unheard(fn)`, `unheard(request)`: requests whose client takes "no room now" for the end of what it sent. `handle` marks a 503 to one of them as `unheard`. `rooms/network.cpp` sets it for the trips of servers of 1.18.
 - `set_forward(fn)`: for blocking routes only; if it returns a response, the handler is skipped. `main.cpp` sets it so requests of games that live on another server are sent there.
 
 ### `backend/src/http/router.cpp` — router code
@@ -192,7 +193,7 @@ Pushes a route with `RouteMode::Stream`, an empty handler, and the `open` functi
 Linear scan, first match wins. Cost grows with the number of routes (one scan per request, and in `serve` it may run twice).
 
 #### `Router::handle`
-Calls the private `answer`, which does the work, and takes the body out of the answer to a `HEAD`: only the head may go out for this method, a proxy would take the bytes of a body for the start of the next answer. Order in `answer`: gate; find route; (if blocking and forward is set) forward; handler. A gate that throws is caught too: 503 `database_unavailable` when the database is away, else a line "failed at the gate" and 500 `internal_error`. Exceptions of the rest: `Busy` becomes 503 busy; `db::DatabaseError` with `unavailable()` becomes 503 `database_unavailable`; other `DatabaseError` and any `std::exception` log `METHOD PATH failed: what` to stderr and give 500 `internal_error`. No route: if some route has the same path with another method, 405 `method_not_allowed`; else 404 `not_found`. Note: a Stream route has an empty handler, so `handle` must never be called for one; `serve` sends those to `open_stream` before (calling an empty `std::function` would throw `bad_function_call`, which becomes a 500). Also note a non-`std::exception` throw is not caught.
+Calls the private `answer`, which does the work, and takes the body out of the answer to a `HEAD`: only the head may go out for this method, a proxy would take the bytes of a body for the start of the next answer. Order in `answer`: gate; find route; (if blocking and forward is set) forward; handler. A gate that throws is caught too: 503 `database_unavailable` when the database is away or too slow, else a line "failed at the gate" and 500 `internal_error`. Exceptions of the rest: `Busy` becomes 503 busy; `db::DatabaseError` with `unavailable()` or `too_slow()` becomes 503 `database_unavailable`, a slow one is logged too; other `DatabaseError` and any `std::exception` log `METHOD PATH failed: what` to stderr and give 500 `internal_error`. No route: if some route has the same path with another method, 405 `method_not_allowed`; else 404 `not_found`. Note: a Stream route has an empty handler, so `handle` must never be called for one; `serve` sends those to `open_stream` before (calling an empty `std::function` would throw `bad_function_call`, which becomes a 500). Also note a non-`std::exception` throw is not caught.
 
 #### `Router::set_gate`, `Router::set_forward`, `Router::gate`
 Setters and the gate query. `gate` returns `nullopt` when no gate is set.
@@ -311,6 +312,7 @@ One client. Key fields:
 - `game_id`, `counts_for` (the game whose share of the threads its messages take), `message`, `binary`, `channel`: WebSocket state. `message` holds frames of a message not whole yet. `channel` (from `realtime::hub()`) is non-null only for a WebSocket; `serve` uses it to know the mode.
 - `exchange`, `body_left`, `answer_left`, `feeding`, `answering`, `stream_keep_alive`: streaming state.
 - `draining`: a refused body is being thrown away, then close.
+- `unheard`: its request gets no answer, see `leave_unheard`.
 - `file_socket`, `file_head`, `file_skip`, `file_answered`, `file_in`: file-socket state.
 - time points `opened`, `heard`, `waiting_since`, `changed` (it started to drain, to close or to be a file socket), `moved` (the client last took some of what waits for it, or nothing waited), `took` (it last took some, which says it is there like anything it sends) and `pinged`, used by the idle sweep; `left` is what waited at its last look.
 - `place`: the place of the connection among those of its address, it goes back with the object.
@@ -352,7 +354,10 @@ Chooses where a job of the pool stands in line, a `core::Lane`. The address is `
 A game is known from `connection.counts_for` of an open WebSocket (a socket of a room counts for the game of the room), or from a key that `sockets.game_of` knows, that is one that was checked here lately: a key nobody checked counts as no key, so made-up keys give no lanes. The overload for a request takes the key from `X-Ansekai-Key` or from `key` in the query and the visitor from `visitor`. Used by `run_blocking`, `open_stream`, `open_socket`, `run_socket_message` and `open_file`.
 
 #### `run_blocking`
-Marks the connection `busy`, copies the request bytes (pending changes while the job runs), and submits a job to the pool in the lane. The job re-parses the request, sets `secure` and `peer` (through `visitor`), runs `router.handle`, then updates counters and the metrics (`metrics::request`), logs "slow request" when it took over a second (saying how long it waited for a thread and how long it ran), and posts back. On the loop it clears `busy`, calls `respond`, and `serve` again if keep-alive (more pipelined requests may wait). If the client left meanwhile, nothing happens. If the pool refuses (`submit` false) the client gets `busy_response` and the connection closes.
+Marks the connection `busy`, copies the request bytes (pending changes while the job runs), and submits a job to the pool in the lane. The job re-parses the request, sets `secure` and `peer` (through `visitor`), runs `router.handle`, then updates counters and the metrics (`metrics::request`), logs "slow request" when it took over a second (saying how long it waited for a thread and how long it ran), and posts back. On the loop it clears `busy`, calls `respond`, and `serve` again if keep-alive (more pipelined requests may wait). If the client left meanwhile, nothing happens. If the pool refuses (`submit` false) the client gets `busy_response` and the connection closes, or `leave_unheard` when `router.unheard` says so.
+
+#### `leave_unheard(worker, id)`
+A request that gets no answer. Its connection stays `busy` and open without a thread: its client gives up by itself after its own time, and a proxy in between answers nothing in place of this server, as it would if the connection closed. The idle sweep closes it after `kUnheardTime` (30 s). A request to such a route that is too long for HTTP goes the same way, once its body is read.
 
 #### `end_stream`
 Finishes a streaming exchange: resets exchange state and the write limit of a file, `pace`, then closes (with TLS close_notify, `finish_connection`) or goes on to `serve` the next request.
@@ -493,6 +498,7 @@ Finally `loop.run()`.
 | `kRequestTime` | 30 s | A started request must be whole by then |
 | `kIdleTime` | 5 min | Keep-alive idle limit (above Caddy's 2 minutes) |
 | `kDrainTime` | 2 min | Max time to read a refused body |
+| `kUnheardTime` | 30 s | A request that gets no answer holds its connection this long |
 | `kUploadQuiet` | 60 s | An upload silent this long, while the server reads, is dropped |
 | `kReadQuiet` | 120 s | A client that takes none of the bytes that wait for it this long is dropped |
 | `kCloseTime` | 30 s | A connection that ends closes when its client takes none of its last bytes this long |
@@ -507,7 +513,7 @@ Finally `loop.run()`.
 - `connection.busy` keeps answer order. Forget to clear it and the connection hangs; clear it too early and pipelined answers mix.
 - Routes are not locked: add them before `run()`. `set_gate` must not block. An `Inline` handler that waits freezes every connection of that worker.
 - A `Stream` route has no `handler`. Only `serve` may reach it (through `open_stream`).
-- `Router::handle` catches `std::exception` only. `Busy` and `DatabaseError::unavailable()` give 503 (retryable); other errors give 500 and a stderr line.
+- `Router::handle` catches `std::exception` only. `Busy`, `DatabaseError::unavailable()` and `too_slow()` give 503 (retryable); other errors give 500 and a stderr line.
 - `error_response` does not escape: never put user text in a code. `response_head` only turns control characters of the headers into spaces, it doesn't check what they say.
 - Only listed `kLargeRequestPaths` accept big bodies, and only on POST. A new big-body route needs an entry there (prefix match) or it gets 431.
 - Chunked bodies (`Transfer-Encoding`) are not supported: 501.

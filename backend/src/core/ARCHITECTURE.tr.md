@@ -2,7 +2,7 @@
 
 İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md). Okuma rehberi: [guide/tr/backend-core/README.md](../../../guide/tr/backend-core/README.md) ve [bölüm 1](../../../guide/tr/backend-core/part-1.md).
 
-Dosyalar: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
+Dosyalar: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{allowance,config,disk,ids,json,places,text,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
 
 Kelimeler: **Ansekai** oyun backend'i. **Tsunagi** io_uring ağ motoru (`Loop` ve `Timer` onda). **Kura** Tsunagi üstüne kurulu, callback tabanlı nesne deposu. **main** merkez sunucu, **node** ağdaki başka sunucu, **room** canlı oyun oturumu, **link** bir oyun istemcisinin bağlantısı.
 
@@ -15,6 +15,7 @@ Birbirini çağırmayan sekiz parça. Onları yalnızca `main.cpp` ve diğer mod
  main.cpp -----------> | config          | load_env_file, load_config -> Config
                        +-----------------+
  main.cpp -----------> | watchdog        | run(stop, Config)  --curl--> kendi /api/health
+ main.cpp, plugins --> | crashes         | watch; Running, blamed --> <depolama yolu>.crashes
                        |                 |                    --unix datagram--> systemd
                        +-----------------+
  http, link, loops,    | thread_pool     | ThreadPool: submit(lane, job)
@@ -113,6 +114,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `Places`: iki sayacı için bir mutex; `take`'te ve bir yer giderken bir anlığına alınır. HTTP sunucusunun worker'ları tek bir `Places` paylaşır.
 - `Allowance`: hesapları için bir mutex; adımdan önce ve sonra bir anlığına alınır. Bir anahtarın yan yana çalışan adımları, diğerleri sayılmadan önce sormuştur.
 - `thread_loop`: kilit yok, thread başına bir döngü. Bir döngü yalnızca kendi thread'inde kullanılmalı.
+- `crashes`: `Running` thread'e özel belleğe yazar, sinyal işleyicisi onu okur, zamanı ekler ve tek bir `write` yapar. Suçlanan kodların listesi açılışta bir kez yazılır ve kilitsiz okunur. Bir ölümü bilen bir sürecin kaydı `--` ile biter, böylece sonraki açılış yalnızca yenileri söyler.
 - `watchdog::run`: kendi thread'inde çalışır. Yerel bir mutex'i yalnızca condition variable beklemesi için tutar. `Config`'i salt okunur kullanır.
 - `load_env_file` `setenv` kullanır; ortamı okuyan başka thread'lerin yanında güvenli değildir. Thread'ler başlamadan önce çağır (`main.cpp` böyle yapar).
 - `Config` düz veridir. Başlangıçtan sonra yalnızca okunur.
@@ -132,6 +134,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `Config` sır taşır (`google_client_secret`, `smtp_password`, Paddle anahtarları, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`, `scylla_password`). Core bunları loglamaz; watchdog yalnızca aralığını ve sabit bir hata satırını yazar.
 - `admin_second_step` (`ANSEKAI_ADMIN_SECOND_STEP`, varsayılan true, yalnız tam olarak `false` metni kapatır) admin tarafı açılmadan önce her adminin ikinci adım kurmasını ister; e2e testleri kapatır. `secret_key_path` (`ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`) veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyasını gösterir; core yalnız yolu tutar, dosyayı `site::secrets::configure` okur.
 - `parse_json` en çok 64 seviyeli bir metin alır, geri kalan her şey değer olmadan atılır. Gövdeler, soket mesajları, token'lar ve diğer sunucuların cevapları ondan geçer.
+- `start_of` bir metni bütün bir harfte keser. Başka sunucuların ve oyun kodunun metinleri `substr`'dan değil ondan geçer: yarım bir harf, içine girdiği JSON'u ya da satırı durdurur.
 - `is_uuid` bir id'yi yalnız küçük harfle tanır; böylece bellekte id'siyle bulunan hiçbir şey iki kez durmaz.
 - Core'un yaptığı kontroller: SMTP kipi ve Paddle ortamı değerleri beyaz listeyle sınırlı; `DATABASE_URL` dolu olmalı; zamanlayıcılar alt sınıra çekilir.
 - `Places`, bir adresin ve hepsinin birlikte bir portta kaç bağlantı açık tutabileceğini sınırlar; dosya tanımlayıcıları dosyalara ve veritabanına da kalır.
@@ -153,6 +156,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (bir şeridin seli diğerlerinin önüne geçmez: sıra `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (bir şerit payında durur, diğer şeritler yine girer, şeritsiz işler kuyruk dolana kadar girer), `group_limits` (bir grubun on şeridi dört thread'in ikisini alır ve kuyruktaki payı dolar; başka bir grup yine hemen çalışır) ve `lane_threads` (bir şerit dört thread'in ikisini alır, grubunun başka bir şeridi yine çalışır). `ANSEKAI_CHECK` kullanan düz `main()`. `ansekai_add_test(thread_pool_test thread_pool_test.cpp)` ile kayıtlı.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: sahte bir `NOTIFY_SOCKET` ve `WATCHDOG_USEC=3000000`; iki `WATCHDOG=1` datagramı bekler.
 - `backend/tests/e2e/faults.py`: veritabanı uzak kalan bir başlangıç, `WATCHDOG_USEC` ayarlı; 20 sn'den kısa sürede "startup failed" ile çıkmalı, watchdog'a takılıp asılmamalı.
+- `backend/tests/crashes_test.cpp`: bir abort, bir sinyal, dışarıdan gelen bir sinyal ve dolu bir yığınla gerçekten ölen süreçler ve sonraki açılışın onlardan bildiği.
 - `backend/tests/http_test.cpp`: `parse_json`'un derinlik sınırı, string içindeki parantezler ve `stored_json`.
 - `Config`, `wait_for` ve `thread_loop`: doğrudan birim testi yok (unclear: gerçek sunucu ve depolama başlatan e2e çalıştırmaları dışında başka bir test onlara dokunuyor mu). `config.hpp`'yi include eden tek birim testi `auth_test.cpp`.
 

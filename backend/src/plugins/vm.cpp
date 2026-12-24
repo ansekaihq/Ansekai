@@ -1,7 +1,9 @@
 #include "ansekai/plugins/vm.hpp"
 
 #include "ansekai/cache/routes.hpp"
+#include "ansekai/core/crashes.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/plugins/history.hpp"
@@ -76,8 +78,10 @@ constexpr std::chrono::milliseconds kLastWordWait(4000);
 constexpr std::chrono::milliseconds kWriteWait(4500); // Below the time of a run, a write that got its row later than that is undone anyway
 constexpr const char *kNoHome = "the home of the game didn't answer";
 constexpr const char *kSlowDatabase = "the database took too long";
+constexpr const char *kDiedWithIt = "the server ended more than once while this code ran, it runs again when the code changes";
 constexpr std::size_t kMaxLogs = 20;
 constexpr std::size_t kMaxLogSize = 500;
+constexpr std::size_t kMaxErrorSize = 2000; // Code can throw a text of megabytes, the logs and the panel show its start
 constexpr std::size_t kMaxResultSize = 64 * 1024;
 constexpr int kMaxDepth = 32;
 constexpr int kMinEverySeconds = 60;
@@ -248,6 +252,9 @@ namespace
         {
             throw ApiError("this table is too deep");
         }
+
+        // A table that was big once takes long to walk even when it is empty, and the same one can be in here thousands of times
+        interrupt(state, -1);
 
         int absolute = lua_absindex(state, index);
         int length = lua_objlen(state, absolute);
@@ -459,6 +466,8 @@ namespace
             throw ApiError("not_a_number");
         case ansekai::data::Write::StorageFull:
             throw ApiError("storage_full");
+        case ansekai::data::Write::NoPlayer:
+            throw ApiError("player_not_found");
         case ansekai::data::Write::Done:
             break;
         }
@@ -1397,6 +1406,12 @@ namespace
         luaL_errorL(state, "fail: %s", code.c_str());
     }
 
+    // The start of a text of the code that the logs, the databases and JSON all take
+    std::string readable_start(std::string_view text, std::size_t most)
+    {
+        return ansekai::core::start_of(ansekai::core::readable(text.substr(0, most)), most);
+    }
+
     int write_log(lua_State *state)
     {
         Context &context = context_of(state);
@@ -1422,7 +1437,7 @@ namespace
             lua_pop(state, 1);
         }
 
-        context.logs.push_back(line.substr(0, kMaxLogSize));
+        context.logs.push_back(readable_start(line, kMaxLogSize));
 
         return 0;
     }
@@ -1475,10 +1490,63 @@ namespace
         }
     }
 
-    // Open a machine with the libraries that can't reach outside of it, then lock everything the code could change for later code
-    lua_State *open_machine(Context &context)
+    // Closes the machine at the end of a scope, whatever the code did
+    struct Machine
     {
-        lua_State *state = lua_newstate(allocate, &context);
+        lua_State *state = nullptr;
+
+        Machine() = default;
+
+        explicit Machine(lua_State *opened) : state(opened)
+        {
+        }
+
+        ~Machine()
+        {
+            if (state != nullptr)
+            {
+                lua_close(state);
+            }
+        }
+
+        Machine(Machine &&other) noexcept : state(std::exchange(other.state, nullptr))
+        {
+        }
+
+        Machine &operator=(Machine &&other) noexcept
+        {
+            std::swap(state, other.state);
+
+            return *this;
+        }
+    };
+
+    // What the code threw. It takes no memory of the machine: that can be full, and here nothing would catch the error of it
+    std::string error_text(lua_State *state)
+    {
+        if (lua_type(state, -1) == LUA_TNUMBER)
+        {
+            return std::format("{}", lua_tonumber(state, -1));
+        }
+
+        if (lua_type(state, -1) != LUA_TSTRING)
+        {
+            return "the code failed";
+        }
+
+        std::size_t size = 0;
+        const char *text = lua_tolstring(state, -1, &size);
+        std::string said = readable_start({text, size}, kMaxErrorSize);
+
+        // Whoever reads an error takes an empty one for none
+        return said.empty() ? "the code failed" : said;
+    }
+
+    // Open a machine with the libraries that can't reach outside of it, then lock everything the code could change for later code
+    Machine open_machine(Context &context)
+    {
+        Machine machine(lua_newstate(allocate, &context));
+        lua_State *state = machine.state;
 
         if (state == nullptr)
         {
@@ -1540,6 +1608,8 @@ namespace
 
         context.physics->lua_memory = &context.memory;
         context.physics->max_memory = &context.max_memory;
+        context.physics->code_end = &context.deadline;
+        context.physics->run_end = &context.give_up;
         ansekai::plugins::physics::open(state, *context.physics);
         lua_setfield(state, -2, "physics");
         ansekai::plugins::physics::open_2d(state, *context.physics);
@@ -1609,27 +1679,12 @@ namespace
 
         lua_callbacks(state)->interrupt = interrupt;
 
-        return state;
+        return machine;
     }
-
-    // Closes the machine at the end of a scope, whatever the code did
-    struct Machine
-    {
-        lua_State *state;
-
-        ~Machine()
-        {
-            lua_close(state);
-        }
-    };
 
     // Load the code in a thread with its own globals, and run its top
     lua_State *load_code(lua_State *state, Context &context, const std::string &name, const std::string &bytecode, std::string &error)
     {
-        lua_State *thread = lua_newthread(state);
-
-        luaL_sandboxthread(thread);
-
         std::string chunk = "=" + name;
 
         Clock::time_point start = Clock::now();
@@ -1637,13 +1692,26 @@ namespace
         context.deadline = start + kMaxCodeTime * kSlowdown;
         context.give_up = start + kMaxTotalTime * kSlowdown;
 
-        if (luau_load(thread, chunk.c_str(), bytecode.data(), bytecode.size(), 0) != 0 || lua_pcall(thread, 0, 0, 0) != LUA_OK)
+        // Loading takes memory of the machine before any code runs that could catch the error
+        try
         {
-            error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
-            return nullptr;
+            lua_State *thread = lua_newthread(state);
+
+            luaL_sandboxthread(thread);
+
+            if (luau_load(thread, chunk.c_str(), bytecode.data(), bytecode.size(), 0) == 0 && lua_pcall(thread, 0, 0, 0) == LUA_OK)
+            {
+                return thread;
+            }
+
+            error = error_text(thread);
+        }
+        catch (const std::exception &)
+        {
+            error = "the code needs more memory than it has";
         }
 
-        return thread;
+        return nullptr;
     }
 } // namespace
 
@@ -1662,8 +1730,9 @@ namespace
     {
     ansekai::players::GameAccess access;
     std::string name;
+    uint64_t code = 0; // Its name if the server dies with it
     Context context;
-    lua_State *machine = nullptr;
+    Machine machine; // Closed before the context it writes to goes
     lua_State *thread = nullptr;
     std::string error;
     std::vector<WaitingHandler> waiting;
@@ -1684,8 +1753,18 @@ LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, 
     state_->context.room = room;
     state_->context.max_memory = kMaxLoopMemory;
     state_->context.max_api_calls = kMaxLoopApiCalls;
+    state_->code = ansekai::core::crashes::name_of(bytecode);
+
+    if (ansekai::core::crashes::blamed(state_->code))
+    {
+        state_->error = kDiedWithIt;
+        return;
+    }
+
+    ansekai::core::crashes::Running running(state_->code, state_->access.game_id);
+
     state_->machine = open_machine(state_->context);
-    state_->thread = load_code(state_->machine, state_->context, state_->name, bytecode, state_->error);
+    state_->thread = load_code(state_->machine.state, state_->context, state_->name, bytecode, state_->error);
 
     if (state_->context.timed_out)
     {
@@ -1700,13 +1779,7 @@ LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, 
 /**
  * Destructor
  */
-LoopMachine::~LoopMachine()
-{
-    if (state_->machine != nullptr)
-    {
-        lua_close(state_->machine);
-    }
-}
+LoopMachine::~LoopMachine() = default;
 
 /**
  * Get what went wrong while loading
@@ -1733,6 +1806,14 @@ std::size_t LoopMachine::memory() const
 }
 
 /**
+ * Do handlers wait for the home
+ */
+bool LoopMachine::waiting() const
+{
+    return !state_->waiting.empty() || !state_->turn_waiting.empty();
+}
+
+/**
  * Run a step
  */
 TickResult LoopMachine::step(const Tick &tick)
@@ -1743,13 +1824,24 @@ TickResult LoopMachine::step(const Tick &tick)
 
     auto handler = context.references.find(tick.phase);
 
-    if (handler == context.references.end())
+    bool offered = handler != context.references.end();
+
+    if (!offered && !waiting())
     {
         result.outcome = Outcome::Done;
         return result;
     }
 
+    ansekai::core::crashes::Running running(state_->code, state_->access.game_id);
     lua_State *thread = state_->thread;
+
+    // The top of this code failed, there is nothing to run
+    if (thread == nullptr)
+    {
+        result.error = state_->error;
+        return result;
+    }
+
     Clock::time_point start = Clock::now();
 
     context.access = &state_->access;
@@ -1833,10 +1925,37 @@ TickResult LoopMachine::step(const Tick &tick)
         if (resumed != LUA_OK && status == LUA_OK)
         {
             status = resumed;
-            failed = lua_tostring(coroutine, -1) != nullptr ? lua_tostring(coroutine, -1) : "the code failed";
+            failed = error_text(coroutine);
         }
 
         lua_unref(thread, reference);
+    };
+
+    // Goes on with a handler. What it is given takes memory of the machine, without any left the handler ends and the ones after it still get their turn
+    auto resume = [&](lua_State *coroutine, int reference, auto &&run)
+    {
+        int resumed = LUA_OK;
+
+        try
+        {
+            resumed = run();
+        }
+        catch (const std::exception &error)
+        {
+            context.yielded = {};
+            context.data_turn = context.data_turn == coroutine ? nullptr : context.data_turn;
+
+            if (status == LUA_OK)
+            {
+                status = LUA_ERRRUN;
+                failed = error.what();
+            }
+
+            lua_unref(thread, reference);
+            return;
+        }
+
+        settle(coroutine, resumed, reference);
     };
 
     try
@@ -1861,24 +1980,22 @@ TickResult LoopMachine::step(const Tick &tick)
 
             for (WaitingHandler &waiting : ready)
             {
-                json answer = waiting.answer.get();
-                int resumed;
-
                 context.yieldable = waiting.coroutine;
                 context.api_calls = waiting.api_calls;
 
-                if (!answer.is_object() || answer.contains("error"))
+                resume(waiting.coroutine, waiting.reference, [&]
                 {
-                    hear_home(context, answer);
-                    lua_pushstring(waiting.coroutine, answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>().c_str() : kNoHome);
-                    resumed = lua_resumeerror(waiting.coroutine, thread);
-                }
-                else
-                {
-                    resumed = lua_resume(waiting.coroutine, thread, push_answer(waiting.coroutine, answer));
-                }
+                    json answer = waiting.answer.get();
 
-                settle(waiting.coroutine, resumed, waiting.reference);
+                    if (!answer.is_object() || answer.contains("error"))
+                    {
+                        hear_home(context, answer);
+                        lua_pushstring(waiting.coroutine, answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>().c_str() : kNoHome);
+                        return lua_resumeerror(waiting.coroutine, thread);
+                    }
+
+                    return lua_resume(waiting.coroutine, thread, push_answer(waiting.coroutine, answer));
+                });
             }
 
             // With the turn free, the handlers that waited for it go on in their order; the first that waits again takes it
@@ -1890,17 +2007,21 @@ TickResult LoopMachine::step(const Tick &tick)
                 state_->turn_waiting.pop_front();
                 context.yieldable = waiting.coroutine;
                 context.api_calls = waiting.api_calls;
-                settle(waiting.coroutine, lua_resume(waiting.coroutine, thread, 0), waiting.reference);
+                resume(waiting.coroutine, waiting.reference, [&] { return lua_resume(waiting.coroutine, thread, 0); });
             }
 
             // The handler of this step in a coroutine of its own, so a call that needs a trip can wait without the room
-            lua_State *coroutine = lua_newthread(thread);
-            int reference = lua_ref(thread, -1);
+            if (offered)
+            {
+                lua_State *coroutine = lua_newthread(thread);
+                int reference = lua_ref(thread, -1);
 
-            lua_pop(thread, 1);
-            context.api_calls = 0;
-            context.yieldable = state_->waiting.size() < kMaxWaitingHandlers ? coroutine : nullptr;
-            settle(coroutine, lua_resume(coroutine, thread, push_arguments(coroutine)), reference);
+                lua_pop(thread, 1);
+                context.api_calls = 0;
+                context.yieldable = state_->waiting.size() < kMaxWaitingHandlers ? coroutine : nullptr;
+                resume(coroutine, reference, [&] { return lua_resume(coroutine, thread, push_arguments(coroutine)); });
+            }
+
             context.yieldable = nullptr;
         }
         else
@@ -1909,7 +2030,7 @@ TickResult LoopMachine::step(const Tick &tick)
 
             if (status != LUA_OK)
             {
-                failed = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed";
+                failed = error_text(thread);
             }
         }
 
@@ -2009,9 +2130,18 @@ Compiled ansekai::plugins::compile(const std::string &source)
  */
 Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode, const std::string &game_id)
 {
-    Context context;
-    Machine machine{open_machine(context)};
+    uint64_t code = ansekai::core::crashes::name_of(bytecode);
     Inspection result;
+
+    if (ansekai::core::crashes::blamed(code))
+    {
+        result.error = kDiedWithIt;
+        return result;
+    }
+
+    ansekai::core::crashes::Running running(code, game_id);
+    Context context;
+    Machine machine = open_machine(context);
 
     context.inspecting = true;
 
@@ -2049,8 +2179,18 @@ Inspection ansekai::plugins::inspect(const std::string &name, const std::string 
  */
 RunResult ansekai::plugins::run(const Run &request)
 {
-    Context context;
+    uint64_t code = ansekai::core::crashes::name_of(request.bytecode);
     RunResult result;
+
+    if (ansekai::core::crashes::blamed(code))
+    {
+        result.outcome = Outcome::Crashed;
+        result.error = kDiedWithIt;
+        return result;
+    }
+
+    ansekai::core::crashes::Running running(code, request.access.game_id);
+    Context context;
 
     // The 2D worlds of the top of the code count for the game too
     context.physics->game = request.access.game_id;
@@ -2059,7 +2199,7 @@ RunResult ansekai::plugins::run(const Run &request)
 
     try
     {
-        Machine machine{open_machine(context)};
+        Machine machine = open_machine(context);
         std::string error;
         lua_State *thread = load_code(machine.state, context, request.plugin, request.bytecode, error);
 
@@ -2118,7 +2258,7 @@ RunResult ansekai::plugins::run(const Run &request)
             }
             else if (status != LUA_OK)
             {
-                finish(Outcome::Crashed, lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "the code failed");
+                finish(Outcome::Crashed, error_text(thread));
             }
             else
             {
@@ -2143,8 +2283,8 @@ RunResult ansekai::plugins::run(const Run &request)
     }
     catch (const std::exception &error)
     {
-        result.outcome = Outcome::Crashed;
-        result.error = error.what();
+        result.outcome = context.timed_out ? Outcome::TimedOut : Outcome::Crashed;
+        result.error = context.timed_out ? "the plugin ran out of time" : error.what();
     }
 
     result.micros = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start - context.waited).count();

@@ -55,11 +55,19 @@ namespace ansekai::http
         // Set what may answer a blocking route in place of its handler, the main sends requests of games on other servers there
         void set_forward(std::function<std::optional<Response>(const Request &)> forward);
 
+        // Set whose requests get no answer when the server has no room for them now: a client that takes a 503 for the end of what it sent
+        // sends it again when it hears nothing. It must not block
+        void set_unheard(std::function<bool(const Request &)> unheard);
+
+        // Is it the request of such a client
+        bool unheard(const Request &request) const;
+
     private:
         Response answer(const Request &request) const;
 
         std::vector<Route> routes_;
         std::function<std::optional<Response>(const Request &)> gate_ = nullptr;
         std::function<std::optional<Response>(const Request &)> forward_ = nullptr;
+        std::function<bool(const Request &)> unheard_ = nullptr;
     };
 } // namespace ansekai::http
