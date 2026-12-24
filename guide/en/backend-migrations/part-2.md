@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 174 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
+# backend-migrations — part 2: migrations 128 to 176 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 174, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 176, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -10,7 +10,7 @@ Some words used below. A "main" is the central server of a cluster, a "member" o
 
 ## How it works from start to finish
 
-The runner is in `Ansekai/backend/src/db/migrations.cpp`. On start it creates `schema_migrations` if missing, lists the `.sql` files, sorts them by name, and for each file not yet in `schema_migrations` it runs `BEGIN`, executes the file, inserts the name, and commits. So one file is one transaction and runs once (I read the grep of this file only; details of the rollback path are unclear from this part).
+The runner is in `Ansekai/backend/src/db/migrations.cpp`. It lists the `.sql` files that aren't in `schema_migrations`, sorted by name, and for each it runs `BEGIN`, executes the file, inserts the name, and commits. So one file is one transaction and runs once, whole or not at all. It runs at the start of the server, and with `ansekai --migrate` before a release takes over from the server that runs; the details are in [backend-db](../backend-db/part-1.md#srcdbmigrationscpp--the-migration-runner).
 
 ```
 start -> list *.sql -> sort by name -> skip names already in schema_migrations
@@ -240,6 +240,10 @@ New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `
 ### `175_gossip_incarnation.sql` — the number a server says it is alive with
 
 `site_settings.gossip_incarnation` (bigint, 0): the last incarnation this server told the others. The next start goes on above it, also when the clock was ahead before and went back.
+
+### `176_infrastructure_docs.sql` — the docs of deleted files, sums and servers that are away
+
+`files`: an upload brings what it named and ends within 12 hours, bytes of a deleted file stay two days. `cache`: a deleted player takes its keys along, a smaller limit drops the keys nobody used for the longest. `player-data` and `errors`: a sum no number can hold, `upload_too_slow`, the depth of JSON, ids in small letters. `rooms`: what happens while the home is away and who has the last word on a key. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: the time and size of a call to a member, slow name servers, a home that was taken out.
 
 ## Settings, constants and limits
 

@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 174 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
+# backend-migrations — bölüm 2: 128 ile 176 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 174 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 176 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -10,7 +10,7 @@ Aşağıda kullanılan bazı sözcükler. "Main", bir kümenin (cluster) merkezi
 
 ## Baştan sona nasıl çalışır
 
-Çalıştırıcı (runner) `Ansekai/backend/src/db/migrations.cpp` içindedir. Başlangıçta `schema_migrations` yoksa onu oluşturur, `.sql` dosyalarını listeler, ada göre sıralar ve henüz `schema_migrations` içinde olmayan her dosya için `BEGIN` çalıştırır, dosyayı yürütür, adı ekler ve commit eder. Yani bir dosya bir transaction'dır ve bir kez çalışır (bu dosyanın yalnızca grep çıktısını okudum; geri alma (rollback) yolunun ayrıntıları bu bölümden anlaşılmıyor).
+Çalıştırıcı (runner) `Ansekai/backend/src/db/migrations.cpp` içindedir. `schema_migrations` içinde olmayan `.sql` dosyalarını ada göre sıralı listeler ve her biri için `BEGIN` çalıştırır, dosyayı yürütür, adı ekler ve commit eder. Yani bir dosya bir transaction'dır ve bir kez, bütün olarak ya da hiç çalışmaz. Sunucunun başlangıcında ve `ansekai --migrate` ile, bir sürüm çalışan sunucunun yerini almadan önce çalışır; ayrıntılar [backend-db](../backend-db/part-1.md#srcdbmigrationscpp--migration-çalıştırıcısı) içinde.
 
 ```
 start -> list *.sql -> sort by name -> skip names already in schema_migrations
@@ -240,6 +240,10 @@ Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`
 ### `175_gossip_incarnation.sql` — bir sunucunun ayakta olduğunu söylediği sayı
 
 `site_settings.gossip_incarnation` (bigint, 0): bu sunucunun diğerlerine söylediği son incarnation. Bir sonraki başlangıç onun üstünden devam eder, saat önceden ileri olup geri alınmış olsa bile.
+
+### `176_infrastructure_docs.sql` — silinen dosyalar, toplamlar ve uzaktaki sunucular hakkındaki docs sayfaları
+
+`files`: bir yükleme bildirdiği kadarını getirir ve 12 saat içinde biter, silinen bir dosyanın baytları iki gün kalır. `cache`: silinen bir oyuncu anahtarlarını da götürür, küçülen bir sınır en uzun süredir kullanılmayan anahtarları düşürür. `player-data` ve `errors`: hiçbir sayının tutamadığı bir toplam, `upload_too_slow`, JSON derinliği, küçük harfli id'ler. `rooms`: home uzaktayken ne olduğu ve bir anahtarda son sözün kimde olduğu. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: bir member'a çağrının süresi ve boyutu, yavaş isim sunucuları, ağdan çıkarılmış bir home.
 
 ## Ayarlar, sabitler ve sınırlar
 

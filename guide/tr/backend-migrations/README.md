@@ -54,13 +54,15 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `171` | Bir oda şablonunda senkronlanan prefab'ların şekli ve hızı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `172` | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `173`, `174` | Katılım kodları, unutulan anahtarlar, ScyllaDB girişi, ağın docs sayfaları | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
+| `175` | Bir sunucunun ayakta olduğunu söylediği sayı | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `176` | Silinen dosyalar, büyük toplamlar, home'u uzakta olan odalar ve sunucular arası çağrılar hakkındaki sayfalar | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |
 | Tarifler | Yeni tablo, docs değişikliği, Scylla tablosu, CHECK genişletme | [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir) |
 | Bütün modülün tasarımı | Akışlar, kilitler, hata, testler | [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md) |
 
-Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 174". `backend/migrations` klasöründe 001 ile 174 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
+Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 176". `backend/migrations` klasöründe 001 ile 176 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
 
 ## Temel kavramlar
 
