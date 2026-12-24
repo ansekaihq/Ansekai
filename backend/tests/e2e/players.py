@@ -456,7 +456,7 @@ def test_guest_cleanup():
 
 def test_player_goes_while_it_writes():
     """Deleting players and writing their data take the same rows, whoever comes first the other one gets a plain answer."""
-    owner = new_account("race.owner@example.com")
+    owner = new_account("leaving.owner@example.com")
     check(give_plan(owner, "live") == 200, "plan for the race")
     game_id = json.loads(create_game(owner, "Race Game")[2])["game"]["id"]
     key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}

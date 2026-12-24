@@ -407,7 +407,11 @@ def new_code(address, kind, before, seconds=10):
 
         time.sleep(0.1)
 
-    check(False, f"a {kind} reaches {address}")
+    # Where it stands: not in line, waiting, taken by a sender that didn't come back, or held by a connection that waits for something
+    line = main_sql(f"SELECT string_agg(format('%s attempts %s sent %s next %s error %s', template, attempts, sent_at, next_at, last_error), ' | ') FROM mail_outbox WHERE to_address = '{address}'")
+    waiting = main_sql("SELECT count(*) FROM mail_outbox WHERE sent_at IS NULL")
+    busy = main_sql("SELECT string_agg(format('%s %s %s %s', state, now() - xact_start, wait_event, left(query, 80)), ' | ') FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")
+    check(False, f"a {kind} reaches {address}, at {main_sql('SELECT now()')} its mails are: {line or 'none'}; {waiting} wait in all; connections at work: {busy or 'none'}")
 
 
 def with_code(path, body, kind, extra=None, base=BASE):
@@ -433,7 +437,13 @@ def sign_in(body, extra=None, base=BASE):
     return with_code("/api/auth/login", body, "sign_in_code", extra, base)
 
 
+signed_up = {}  # Emails with an account and the test that made it
+
+
 def new_account(email):
+    # The suites run one after another on one server: a second sign up with an email gets no code, its owner hears that it has an account
+    check(email not in signed_up, f"{email} is new, {signed_up.get(email)} made an account with it")
+    signed_up[email] = running["test"]
     status, headers, text = sign_up({"email": email, "password": "a good password"})
     check(status == 201, f"register for games, got {status} {text}")
 
