@@ -40,7 +40,13 @@ excludes=(
     --exclude=tsconfig.tsbuildinfo
 )
 
-ssh "$server" mkdir -p /opt/ansekai/src
+# On a server that installs releases src leads into the one that runs: its files would be overwritten before install.sh could refuse
+refused="$server installs releases, update it with ship.sh from the main or install.sh --package"
+ssh "$server" 'if [ -L /opt/ansekai/src ] || [ -L /opt/ansekai/current ]; then exit 42; fi; mkdir -p /opt/ansekai/src' || {
+    status=$?
+    [[ $status -ne 42 ]] || echo "$refused" >&2
+    exit "$status"
+}
 
 # The files are root's there: the number of the user of this machine may be somebody on the server, install.sh runs what is copied
 for repository in "${repositories[@]}"; do

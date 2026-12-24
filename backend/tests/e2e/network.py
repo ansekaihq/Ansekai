@@ -1745,7 +1745,22 @@ def test_rollouts(admin, path):
 
     def sign(sequence):
         manifest = {"version": f"20261208-{sequence:06d}", "sequence": sequence, "package": f"ansekai-20261208-{sequence:06d}.tar.gz"}
-        open(f"{folder}/latest.json", "w").write(json.dumps(manifest))
+
+        # The way release.sh does it: a manifest with its signature, and latest.json leads to it
+        for name, content in ((f"release-{sequence}.json", json.dumps(manifest)), (f"release-{sequence}.json.sig", "signature")):
+            open(f"{folder}/{name}", "w").write(content)
+
+        for ending in (".sig", ""):
+            if os.path.lexists(f"{folder}/next"):
+                os.remove(f"{folder}/next")
+
+            os.symlink(f"release-{sequence}.json{ending}", f"{folder}/next")
+            os.replace(f"{folder}/next", f"{folder}/latest.json{ending}")
+
+    def given(want=None):
+        # The release the main gives a node, 0 when it has none for it
+        status, _, text = call("GET", "/api/network/release" + (f"?want={want}" if want else ""), extra={"X-Ansekai-Network-Key": key})
+        return json.loads(json.loads(text)["manifest"])["sequence"] if status == 200 else 0
 
     def member(name):
         found = rollout()
@@ -1790,6 +1805,8 @@ def test_rollouts(admin, path):
         sign(10)
         wait_for(lambda: (rollout() or {}).get("sequence") == 10, "a new release starts a rollout")
         started = rollout()
+        before = given("approved")
+        check(given("latest") == 10 and given() == 10 and before < 10, f"a node that is asked gets it, one that starts gets no release whose canary didn't run it yet, got {before}")
         check(started["state"] == "running" and started["version"] == "20261208-000010" and member(node_url) is not None, f"with every node in it, got {started}")
 
         # Nodes of the tests before are down, they are skipped so the canary is this node
@@ -1804,7 +1821,9 @@ def test_rollouts(admin, path):
         # The canary is asked: the node writes take.json for ansekai-release take, the test plays that root unit here
         wait_for(lambda: os.path.exists(take), "the canary is asked to take the release")
         asked = json.load(open(take))
-        check(asked["sequence"] == 10 and member(node_url)["state"] == "asked", f"for the release of the rollout, got {asked}")
+        # The node has the file a moment before the main has its answer
+        wait_for(lambda: member(node_url)["state"] == "asked", f"for the release of the rollout, got {member(node_url)}")
+        check(asked["sequence"] == 10, f"the release of the rollout, got {asked}")
         answer(asked, "draining")
         wait_for(lambda: member(node_url)["progress"] == "draining", "the main follows what the node does")
 
@@ -1813,9 +1832,24 @@ def test_rollouts(admin, path):
         time.sleep(2)
         check(member(node_url)["state"] == "asked", "an old state of the node is not taken for this ask")
 
-        # A release that fails its health check stops the rollout, the admin tries the node again
+        # The node starts on the release while its health check still runs: gossip shows it, the node isn't done yet
+        def start_on(sequence):
+            nonlocal node
+            stop_node(node)
+            json.dump({"version": f"20261208-{sequence:06d}", "sequence": sequence}, open(f"{state.name}/manifest.json", "w"))
+            node, _ = start_node_again(node, 0)
+
+        answer(asked, "installing")
+        start_on(10)
+        wait_for(lambda: member(node_url)["software"].endswith("· release 10"), "gossip shows the release", seconds=30)
+        time.sleep(3)
+        check(member(node_url)["state"] == "asked" and rollout()["state"] == "running", f"a node under its health check isn't done, got {member(node_url)}")
+
+        # A release that fails its health check stops the rollout, the node went back. The admin tries it again
+        start_on(9)
         answer(asked, "failed", "release 20261208-000010 failed its health check, 20261208-000009 runs again")
         wait_for(lambda: rollout()["state"] == "failed", "a failed node stops the rollout")
+        check(given("latest") == 10 and given("approved") == before and given() == before, "a stopped release goes to nobody who wasn't asked, a release.sh from before included")
         check(member(node_url)["message"].endswith("runs again"), f"with the reason, got {member(node_url)}")
         check(change({"action": "resume"})[1].get("error") == "rollout_failed", "a failed rollout goes on only after the node is tried again or skipped")
         os.remove(take)
@@ -1823,19 +1857,28 @@ def test_rollouts(admin, path):
         check(status == 200 and body["rollout"]["state"] == "running", f"the node is tried again, got {status} {body}")
         wait_for(lambda: os.path.exists(take) and json.load(open(take))["id"] != asked["id"], "it is asked once more")
 
-        # The node installed the release and started on it, gossip tells the main and the rollout is done
-        stop_node(node)
-        json.dump({"version": "20261208-000010", "sequence": 10}, open(f"{state.name}/manifest.json", "w"))
-        node, _ = start_node_again(node, 0)
-        wait_for(lambda: member(node_url)["state"] == "done", "a node on the release is done", seconds=30)
-        check(member(node_url)["software"].endswith("· release 10") and rollout()["state"] == "done", f"and so is the rollout, got {rollout()}")
+        # The node installed the release and passed its health check, the rollout is done
+        asked = json.load(open(take))
+        wait_for(lambda: member(node_url)["state"] == "asked", "and the main waits for it")
+        start_on(10)
+        answer(asked, "done")
+        wait_for(lambda: member(node_url)["state"] == "done", "a node that says it passed is done", seconds=30)
+        wait_for(lambda: rollout()["state"] == "done", "and so is the rollout")
+        check(given("approved") == 10, "a node that starts gets it from now on")
 
         # Settings stay for the next rollout, a newer release replaces a paused one
         sign(11)
         wait_for(lambda: rollout()["sequence"] == 11, "the next release starts its own rollout")
+        check(given("latest") == 11 and given("approved") == 10, "until its canary ran it, a node that starts still gets the one before")
         status, body = change({"action": "settings", "wave": 3, "canaryMinutes": 0})
         check(status == 200 and body["rollout"]["wave"] == 3 and body["rollout"]["canaryMinutes"] == 0, f"the admin changes the wave, got {status} {body}")
         check(change({"action": "pause"})[1]["rollout"]["state"] == "paused", "and pauses it")
+        check(given() == 10 and given("latest") == 11, "a paused release is only for a node that was asked")
+
+        # A node that has the release without being asked, like with ship.sh: it says so without a restart, and is done once it stays on it
+        json.dump({"version": "20261208-000011", "sequence": 11}, open(f"{state.name}/manifest.json", "w"))
+        wait_for(lambda: member(node_url)["state"] == "done", "a node that runs the release for a while is done", seconds=70)
+        check(member(node_url)["software"].endswith("· release 11"), f"gossip tells which it runs, got {member(node_url)}")
         sign(12)
         wait_for(lambda: rollout()["sequence"] == 12, "a newer release replaces it")
         check(main_sql("SELECT state FROM rollouts WHERE sequence = 11") == "replaced" and rollout()["wave"] == 3, "with the settings of the one before")

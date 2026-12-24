@@ -44,12 +44,13 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 | `release-keys.sh` | Kök anahtar aracı: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--kök-anahtar-aracı-sahibin-bilgisayarında-çalışır-asla-bir-sunucuda-değil) |
 | `release.sh` | Sürüm derleme, imzalama, doğrulama, uygulama, drain, geri alma, bulma ve alma | [part-1](part-1.md#ansekaideployreleasesh--sürümleri-derler-imzalar-doğrular-kurar-geri-alır-ve-dağıtır) |
 | `scripts/backup.sh` | Gece PostgreSQL dökümü, 14 gün saklar | [part-1](part-1.md#ansekaideployscriptsbackupsh--gece-postgresql-dökümü-14-gün-saklar) |
+| `scripts/migrate.sh` | Bir sürümün migration'larını ona geçilmeden önce çalıştırır | [bölüm-1](part-1.md#ansekaideployscriptsmigratesh--bir-sürümün-migrationları-ona-geçilmeden-önce) |
 | `scripts/firewall.sh` | Gossip ve peer portlarını üyelere açar | [part-1](part-1.md#ansekaideployscriptsfirewallsh--gossip-ve-üye-çağrısı-portlarını-diğer-sunuculara-açar) |
 | `scripts/os-check.sh` | Bekleyen güvenlik güncellemelerini sayar | [part-1](part-1.md#ansekaideployscriptsos-checksh--bekleyen-güvenlik-güncellemelerini-sayar) |
 | `scripts/sync-certs.sh` | Caddy'nin sertifikasını oyun portlarına kopyalar | [part-1](part-1.md#ansekaideployscriptssync-certssh--caddynin-sertifikasını-oyun-portlarına-kopyalar) |
 | `ship.sh` | Main'in son sürümünü diğer sunuculara gönderir (önce canary, sonra dalgalar) | [part-1](part-1.md#ansekaideployshipsh--mainin-son-sürümünü-diğer-sunuculara-gönderir) |
 | `uninstall.sh` | Ansekai'yi sunucudan kaldırır (`--purge` veriyi de siler) | [part-1](part-1.md#ansekaideployuninstallsh--ansekaiyi-bir-sunucudan-kaldırır) |
-| `test/run.sh` | İki Debian konteynerinde uçtan uca test (18 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
+| `test/run.sh` | İki Debian konteynerinde uçtan uca test (26 adım) | [part-1](part-1.md#ansekaideploytestrunsh--deployun-iki-debian-konteynerinde-uçtan-uca-testi) |
 | `test/stub/main.py` | `/api/network/release` sunan sahte main | [part-1](part-1.md#ansekaideployteststubmainpy--dağıtım-testi-için-sahte-main) |
 | `test/stub/server.mjs` | Sahte panel ("panel" cevabı verir) | [part-1](part-1.md#ansekaideployteststubservermjs--sahte-panel) |
 | `test/stub/docs.mjs` | Sahte docs (sayfalarını sunucudan ister) | [part-1](part-1.md#ansekaideployteststubdocsmjs--sahte-docs) |
@@ -70,6 +71,8 @@ Cloudflare Worker  ---- GET /api/health ---> her sunucu
 - **Drain**: kurulumdan önce sunucu yeni room almaz ve bekler (varsayılan en çok 24 saat, `--now` beklemeyi atlar).
 - **Root, sunucunun yazdığına güvenmez**: `/var/lib/ansekai/*` ve veritabanı `ansekai` kullanıcısınındır; bu yüzden root kodu dosyayı `O_NOFOLLOW` ve `O_NONBLOCK` ile açar, `.part` dosyası yazıp yeniden adlandırır ve veritabanından gelen bir değeri bir programa vermeden önce denetler.
 - **Kurulum kodu**: yeni bir sunucu `ANSEKAI_SETUP_TOKEN` üretir, `install.sh` onu sonunda gösterir ve kurulum sayfası onu ister.
+- **Deneme**: yerine konan bir sürüm ancak sunucu ve panel onun üstünde on saniye cevap verince sayılır (`confirm`). O zamana kadar `trying` dosyası oradadır; kurulumu ne durdurursa durdursun önceki sürüm geri gelir ya da kontrolü bir sonraki başlangıç bitirir.
+- **Onaylı**: açılan bir node yalnızca canary'nin yeterince uzun çalıştırdığı bir sürümü alır; main bir sürümü ancak kendisinde cevap verdikten sonra dağıtır.
 - **Sağlık**: herhangi bir HTTP cevabı "yaşıyor" sayılır, sadece "bağlantı yok" ölüdür.
 
 ## Yeni biri için okuma sırası

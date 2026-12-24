@@ -166,7 +166,11 @@ Writes what waits in memory to the database: `usage::meter().flush(...)` first (
 #### `background(std::jthread thread)` (anonymous namespace)
 Keeps a thread that runs as long as the server and gives a reference to it. The list is never destroyed, so nobody joins these threads: the server ends with `std::_Exit`, and what has to be saved is written in the stop sequence before that. A thread that is a local variable of `main` would be joined when an error leaves its scope, and most of them never end.
 
-#### `int main()`
+#### `usage()`, `migrate_only(folder)`
+`usage` prints the two ways to call the program and gives 2. `migrate_only` is `ansekai --migrate [folder]`: loads the settings, connects and runs `db::migrate` on the folder (the migrations of the source tree without one), with `ANSEKAI_MIGRATE_SECONDS` or 30 minutes (`kMigrateStep`) of patience. It gives 0 when every migration ran, else 1, and opens no port and no store. `deploy/scripts/migrate.sh` calls it before a release takes over.
+
+#### `int main(int argc, char **argv)`
+An argument other than `--migrate` ends in `usage`: an option this build doesn't know must not start a server beside the one that runs.
 
 Returns `EXIT_FAILURE` if startup throws a `std::exception` before the first port opens (prints `startup failed: ...`). An error after that prints `the server ends: ...` and leaves with `std::_Exit(EXIT_FAILURE)`, so systemd starts the server again at once: the threads that run by then never end. In normal life it never returns: `server.run()` blocks, and the stop path ends with `std::_Exit(EXIT_SUCCESS)`.
 
@@ -176,13 +180,13 @@ Step by step:
 
 2. **Settings.** `core::load_env_file(ANSEKAI_SOURCE_DIR "/.env")` loads the .env file, then `core::load_config()` builds a `Config` object from the environment. `http::set_frontend_secret(config.frontend_secret)` stores the shared secret with which Caddy (the web proxy) and the panel (the web admin site) name their visitors. If it is empty, a warning goes to stderr: nobody can be recognized as "this machine", so the setup cannot open and a private site shows to no one. The text says `install.sh` writes it.
 
-3. **Network settings.** `network::protocol::read_release(config.release_state_path)` reads the saved release state; `network::updating::configure(config)` and `network::configure(config)` give those modules their settings.
+3. **Network settings.** `network::protocol::read_release(config.release_state_path)` finds the release this server runs, from the folder its program lies in; `network::updating::configure(config)` and `network::configure(config)` give those modules their settings.
 
 4. **curl.** `curl_global_init(CURL_GLOBAL_DEFAULT)`. It must run before any thread uses curl, so it is early, before the threads below.
 
 5. **Watchdog thread.** A `std::jthread` runs `core::watchdog::run(stop, config)`. systemd restarts the server when it hangs (it reads `WATCHDOG_USEC` and sends `WATCHDOG=1` messages, see `core/watchdog.cpp`). It starts before the database work so that slow migrations count as "starting", not as a hang.
 
-6. **Database.** `db::configure(url, timeout)`, then `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL may restart at the same time, for example after its own update, so the start waits instead of failing), then `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations")` applies the SQL files of `backend/migrations`.
+6. **Database.** `db::configure(url, timeout)`, then `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL may restart at the same time, for example after its own update, so the start waits instead of failing), then `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` applies the SQL files of `backend/migrations` that didn't run yet. On a server from a release they ran before the switch and there is nothing left to do.
 
 7. **Loading state.** `site::load` (site settings), `network::start(conn, config)` (join/identify the network), `network::homes::load` (which game lives on which server), then `configure` calls for `billing`, `site::alerts`, `site::operations`, `metrics`, and `site::alerts::started()`.
 

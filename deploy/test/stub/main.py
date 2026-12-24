@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # A stand-in for the main in the test of the deploy: it gives its newest release and the packages like the server does, for the key of the network
+# A node that starts gets the approved one: the release the file APPROVED names, or the newest without such a file, or none when it is empty
 import http.server, json, os, urllib.parse
 
 RELEASES = "/opt/ansekai/releases"
@@ -7,6 +8,7 @@ KEYS = "/etc/ansekai/release-keys.json"
 KEY = "ansekai-net:test:secret"
 PORT = int(os.environ.get("PORT", "8080"))
 LIE = os.environ.get("LIE", "/tmp/lie.json")
+APPROVED = "/tmp/approved"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -22,6 +24,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if url.path == "/api/network/release":
             manifest = os.path.realpath(f"{RELEASES}/latest.json")
+
+            if "want=approved" in url.query and os.path.exists(APPROVED):
+                manifest = f"{RELEASES}/release-{open(APPROVED).read().strip()}.json"
+
+            if not os.path.exists(manifest):
+                return self.answer(404, b'{"error":"no_release"}')
+
             return self.answer(200, json.dumps({"manifest": open(manifest).read(), "signature": open(f"{manifest}.sig", "rb").read().hex(),
                                                 "keys": open(KEYS).read(), "keysSignature": open(f"{KEYS}.sig", "rb").read().hex()}).encode())
 

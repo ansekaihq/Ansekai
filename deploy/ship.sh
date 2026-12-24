@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sends the last release of the main to other servers and installs it there, one server first and then the rest in waves
+# Sends the last release that answered on the main to other servers and installs it there, one server first and then the rest in waves
 # Since 1.2.0 the main takes a release to its nodes by itself in a rollout: this is for a new server, and once for a node on a build from before it
 # Run on the main as root, it needs SSH as root to every server, or as a user with sudo like admin on AWS; nothing is built on them
 #
@@ -48,7 +48,7 @@ done
 $new || [[ ${#options[@]} -eq 0 ]] || fail "options of install.sh only go with --new, an update takes the ones the server remembers"
 
 manifest=$(readlink -f "$RELEASES/latest.json" 2>/dev/null || true)
-[[ -n $manifest && -f $manifest ]] || fail "no release here yet, make one with install.sh --release"
+[[ -n $manifest && -f $manifest ]] || fail "no release answered on this server yet, make one with install.sh --release"
 package=$RELEASES/$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["package"])' "$manifest")
 [[ -f $package && -f $manifest.sig && -f $ETC/release-keys.json && -f $ETC/root.pub ]] || fail "the release or its keys are incomplete in $RELEASES and $ETC"
 [[ -f $CHECKER ]] || fail "$CHECKER is missing, ship.sh runs from the deploy folder next to it"
@@ -106,14 +106,14 @@ EOF
     } >>"$log" 2>&1 || { ssh "${ssh_options[@]}" "$server" "$sudo rm -rf $stage" >>"$log" 2>&1 || true; return 1; }
 
     # Watch it: the rooms left now and then, the end with the exit of the install
-    local answer code rooms lost=0 told=0 started=$SECONDS
+    local answer code rooms lost=0 gone=0 told=0 started=$SECONDS
 
     while true; do
         sleep 15
 
         # The status is a file of the server: read as its user, so a link there leads to nothing more than the server itself could read, and only for
         # a moment, a FIFO would hold this for good
-        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.exit 2>/dev/null || echo running; $sudo runuser -u ansekai -- timeout 5 head -c 4096 $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
+        if ! answer=$(ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.exit 2>/dev/null || { systemctl is-active --quiet ansekai-ship && echo running || echo gone; }; $sudo runuser -u ansekai -- timeout 5 head -c 4096 $UPDATE/status.json 2>/dev/null || true" 2>>"$log"); then
             lost=$((lost + 1))
             ((lost < 20)) || { echo "  $server: no answer over SSH for five minutes, the install goes on there: ship again to watch it" >&2; return 1; }
             continue
@@ -121,6 +121,15 @@ EOF
 
         lost=0
         code=$(head -1 <<<"$answer")
+
+        # Its end is written as the last thing, so one look without it may come in between; twice the install went with its machine
+        if [[ $code == gone ]]; then
+            gone=$((gone + 1))
+            ((gone < 2)) || { echo "  $server: the install stopped without an end, like with a machine that went down: its next start checks the release" >&2; return 1; }
+            continue
+        fi
+
+        gone=0
 
         if [[ $code != running ]]; then
             ssh "${ssh_options[@]}" "$server" "$sudo cat $SHIP/ship.log" >>"$log" 2>&1 || true

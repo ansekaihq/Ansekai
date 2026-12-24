@@ -517,6 +517,23 @@ def start_node(index, wait=True, **values):
     return process, f"http://127.0.0.1:{port}"
 
 
+def start_node_on(database, index):
+    """A server on a database that is there already, start_node() makes an empty one."""
+    port = PORT + 10 * (index + 1)
+    files = tempfile.TemporaryDirectory()
+    environment = {**server_environment, "DATABASE_URL": f"postgresql://postgres@localhost:5432/{database}", "ANSEKAI_PORT": str(port), "ANSEKAI_TLS_CERT": "",
+                   "ANSEKAI_TCP_PORT": str(port + 3), "ANSEKAI_UDP_PORT": str(port + 4), "ANSEKAI_GOSSIP_PORT": str(port + 5), "ANSEKAI_PEER_PORT": str(port + 6),
+                   "ANSEKAI_STORAGE_PATH": files.name, "ANSEKAI_CACHE_PATH": f"{files.name}/cache", "ANSEKAI_UPDATE_PATH": f"{files.name}/update",
+                   "ANSEKAI_MEMBERS_FILE": f"{files.name}/members"}
+    process = subprocess.Popen([sys.argv[1]], env=environment)
+    process.files = files
+    process.environment = environment
+    nodes.append(process)
+    wait_for_node(port)
+
+    return process, f"http://127.0.0.1:{port}"
+
+
 def join_code(admin, path, name=""):
     """A code for one new server from the network page of the main, it is good once."""
     status, _, text = call("POST", "/api/admin/network/invite", {"name": name}, cookie=admin, extra={"X-Ansekai-Admin": path})
@@ -533,8 +550,8 @@ def forget_member(admin, path, name):
 
 
 def wait_for_node(port):
-    # A port that takes connections isn't enough, the server must answer
-    for _ in range(100):
+    # A port that takes connections isn't enough, the server must answer. A machine with other work needs longer for the migrations of an empty database
+    for _ in range(400):
         try:
             if call("GET", "/api/site", base=f"http://127.0.0.1:{port}")[0] == 200:
                 return

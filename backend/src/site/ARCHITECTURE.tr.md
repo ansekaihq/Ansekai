@@ -69,9 +69,9 @@ router -> handler -> (admin) admin_of(): X-Ansekai-Admin başlığı == admin_pa
 herhangi bir thread: alerts::raise/clear/tell  -> events kuyruğu (en çok 1000, bellekte)
                     |
 alerts::run thread'i, her 5 sn
-   check()   her 30 sn: disk, os güncellemeleri, veritabanı, scylla, 5xx, yavaş, ölü member (main)
+   check()   her 30 sn: disk, os güncellemeleri, yedek, veritabanı, scylla, 5xx, yavaş, ölü member (main)
    deliver():  main -> take(event)       node -> main'e POST /api/network/alert
-                                                 (hata: kalanı geri koy, sonraki turda dene)
+                                                 (bir olay söylenince kuyruktan çıkar)
    remind():   sadece main  "Problem" / "Still a problem" (30 dk) / "Resolved"
    send():     her admin'e e-posta + Telegram + Discord
 ```
@@ -163,7 +163,7 @@ Kilitler:
 ## 5. Nasıl bozulur, nasıl toparlanır
 
 - **Veritabanı kapalı**: `database_answers()` (2 sn) başarısız olur, `database` uyarısı yükselir, `/api/health` 503 döner. `record_acceptance` fırlatır, yani kayıt ya da satın alma başarısız olur (bilerek).
-- **Node main'e ulaşamıyor**: `deliver` olayları geri koyar ve her turda sonsuza kadar sessizce dener. 1000 olay birikince yenileri düşer.
+- **Node main'e ulaşamıyor**: `deliver` olayları geri koyar ve her turda sonsuza kadar sessizce dener. 1000 olay birikince yenileri düşer. Main'in adı bellekte tutulur; böylece veritabanı giden bir node bunu yine de söyler.
 - **Çökme**: işaret dosyası kalır; sonraki `started()` bir "started again" bildirimi kuyruğa koyar.
 - **Uyarı belleği**: yeniden başlatma `raised` ve `active`'i unutur; hâlâ süren sorunları `check` tekrar yükseltir.
 - **Telegram**: ağ hataları `call_bot`'tan null döndürür; döngü loglar ("the telegram bot failed") ve devam eder. Yeniden başlatma eski güncellemeleri tekrar getirebilir; bağlantı kodları tek kullanımlıktır.
@@ -208,7 +208,7 @@ Neyi kontrol eder:
 Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/` altındaki Python testleriyle:
 
 - `website.py`: `test_setup`, `test_site`, `test_docs`, `test_status`, `test_pre_registration`, `test_numbers`.
-- `alerts.py`: `test_alerts`, `test_watchdog`, `test_telegram` (sahte Telegram ve Discord alıcısı; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
+- `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (sahte Telegram ve Discord alıcısı; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `FakeOutside` ile `test_operations` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member tarafı (gossip, sayılar, node'lardan uyarılar); `billing.py`, `oauth.py`, `native.py`, `faults.py` gate ve ayarlara dokunur. Giriş noktası: `__main__.py`.
 - `ANSEKAI_STATUS_MINUTE` testlerde durum döngüsünü hızlandırır.

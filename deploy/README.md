@@ -56,7 +56,7 @@ A port another program holds stops the run before it builds anything, with the o
 
 ## Updates
 
-`install.sh` remembers its options in `/etc/ansekai/install.conf`, a run without options takes them. From your computer the same `push.sh` command again, on the server `install.sh` alone. It copies what changed, builds again and restarts. An option given again replaces the remembered one, `--no-docs` takes the docs away. `/etc/ansekai/ansekai.env` keeps what you wrote in it, only the address of the site and the ports follow the options.
+`install.sh` remembers its options in `/etc/ansekai/install.conf`, a run without options takes them. From your computer the same `push.sh` command again, on the server `install.sh` alone. It copies what changed, builds again, brings the database to the new build while the old server still runs, and restarts. An option given again replaces the remembered one, `--no-docs` takes the docs away. `/etc/ansekai/ansekai.env` keeps what you wrote in it, only the address of the site and the ports follow the options.
 
 ## Releases for many servers
 
@@ -103,7 +103,7 @@ On the main, after `git pull` in the clone:
 sudo Ansekai/deploy/install.sh --release
 ```
 
-`install.sh --release` builds, signs and installs the release on the main first. Then the main takes it to the nodes by itself, a rollout: the node with the fewest games first, the canary, and once it ran the release for 30 minutes the rest five at a time. The network page of the admin shows every node of the rollout, pauses it, changes both numbers, tries a failed node again or skips one. A node that doesn't answer after its update goes back to the release before by itself, and the rollout stops there until the admin decides. A newer release replaces a rollout that still goes on, a node that waits for its rooms takes the newest once they ended.
+`install.sh --release` builds, signs and installs the release on the main first. The nodes get to see it once the server and the panel answered on it there; a release that doesn't answer goes back on the main and goes nowhere else. Then the main takes it to the nodes by itself, a rollout: the node with the fewest games first, the canary, and once it ran the release for 30 minutes the rest five at a time. The network page of the admin shows every node of the rollout, pauses it, changes both numbers, tries a failed node again or skips one. A node that doesn't answer after its update, or answers and dies again, goes back to the release before by itself, and the rollout stops there until the admin decides. The others also wait while the first node is down or back on an older release when its time is over. A newer release replaces a rollout that still goes on, a node that waits for its rooms takes the newest once they ended.
 
 The main asks a node with a call, the node writes `/var/lib/ansekai/update/take.json`, and `ansekai-release-take.path` runs `ansekai-release take` as root: the server itself can't install anything. Its log is `/var/lib/ansekai-release/take.log`.
 
@@ -115,9 +115,13 @@ sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
 
 A server lets its rooms end before it installs, so no player is cut off. It takes no new rooms and tells the network: matching sends players to another server of the region, or to the next region the game picked, never to one it didn't pick. Its empty rooms close after ten minutes, the rest by a deadline of 24 hours, and each runs its `stop`. The network page of the admin shows how many rooms are left and ends them in an hour or now. Then the release installs and the server takes rooms again, also when the install failed.
 
+The migrations of a release run before anything switches to it, while the server before it still answers. They wait for a table in use without holding anybody back, half an hour at most, and never beside the nightly backup; one that fails ends the install and nothing has changed. The server before keeps running on the changed database, so a migration only adds.
+
+Until the server and the panel answered on the new release for ten seconds it is on trial. An install that stops in between, at Caddy for example, puts the release before back. When the machine goes down in the middle, its next start checks the release and goes back if it has to, and an update the main asked for goes on.
+
 `install.sh --release` waits for the rooms of the main the same way, and `ship.sh` shows the servers that wait every five minutes. The install runs on the server as the unit `ansekai-ship`, a lost SSH doesn't stop it; its log is `/var/lib/ansekai-release/ship.log`. A fix that can't wait installs at once with `--now` on both; the rooms still run `stop` as the server stops, for a few seconds at most. Before a reboot of the machine, `ansekai-release drain` empties a server by hand and the next start takes rooms again.
 
-A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
+A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. It only gets a release whose first node ran it long enough: one that is still tried, paused or stopped by a failure waits for the rollout. After the start `ansekai-release-confirm` checks the release like an install does, and the node goes back when it doesn't answer; the next start leaves that one alone. A renewed certificate restarts the server without looking for a release. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
 
 Caddy of Debian and Ubuntu is too old for the keys of browsers that a quantum computer can't open later, X25519MLKEM768 came in Caddy 2.10. `install.sh --release --update-caddy` on the main removes it and installs the newest from the repository of Caddy, which keeps it up to date from then on through the updates of the system. Every release the main signs after that carries it, so each node switches the same way when it installs the next one, by a rollout or by `ship.sh`. `--update-caddy` without `--release` does it on one server alone.
 
@@ -135,13 +139,14 @@ A server that installs releases can't build in place anymore, `push.sh` and a pl
 
 ### Going back
 
-On one server, `ansekai-release rollback` goes back to the release before. For every server, give the release before a new sequence on the main, it goes out in a rollout like a new one:
+On one server, `ansekai-release rollback` goes back to the release before, one step and not two. The next start doesn't take the release it left; it comes again when the admin tries the node again on the network page, or with `ansekai-release update`. For every server, go back on the main and give that release a new sequence, it goes out in a rollout like a new one. A node that never left it only takes the new number, nothing restarts there:
 
 ```sh
+ansekai-release rollback                 # on the main, when it runs the bad one
 ansekai-release announce                 # the release before, or name one: ansekai-release announce 20261208-101500
 ```
 
-The main keeps three releases. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it.
+`announce` takes only a release that answered on the main. The main keeps the release it runs, the one before and one more. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it.
 
 ### When the release key leaks
 
@@ -210,9 +215,10 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 - a server gossip calls dead, PostgreSQL or ScyllaDB that doesn't answer, a disk over 85 %
 - many errors or slow requests in half a minute
 - rooms that can't reach the servers of their games, data of players taken back without an answer
+- a backup of the database that failed, or none for two nights
 - a start after a crash, a charge of use that failed for good, a chargeback, Paddle's notifications refused or never arriving
 
-A node tells the main, the main tells the admins. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
+A node tells the main, also that its own PostgreSQL is away, and the main tells the admins. A message no channel took goes again a minute later. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
 
 ## Operations
 
@@ -261,7 +267,7 @@ Without the token `/metrics` answers only the panel of the server itself. A requ
 Every server gets limits for one address, so a single machine can't take it down. With `--cloudflare` the addresses of Cloudflare are free of them on 80 and 443, where they carry every visitor of the site; on the game ports they are addresses like any other:
 
 - The kernel answers a SYN flood with cookies and follows two million connections (`/etc/sysctl.d/90-ansekai.conf`).
-- `ansekai-guard` (nftables, `/etc/ansekai/guard.nft`) drops more than 50 new connections a second from one address, more than 1024 open at once, and more than 5000 UDP packets a second. A room at 128 ticks sends about 130 a second per player, a whole office behind one address stays far below it. `nft list table inet ansekai_guard` shows the counters of what was dropped.
+- `ansekai-guard` (nftables, `/etc/ansekai/guard.nft`) drops more than 50 new connections a second from one address, more than 1024 open at once, and more than 5000 UDP packets a second. Of IPv6 a /64, what a home or a phone gets, counts as one address, and the /48 around it has ten times each limit. A room at 128 ticks sends about 130 a second per player, a whole office behind one address stays far below it. `nft list table inet ansekai_guard` shows the counters of what was dropped.
 - The server closes a connection that holds part of a request for 30 seconds or nothing for 5 minutes, and lets one address make 600 requests a minute to the site and the panel, 20 of them sign ins, sign ups or codes. Games follow the limits their developers set.
 
 A flood from many machines at once fills the line of the server before any of this sees it. Cloudflare's free plan stops those in front of the site, the panel and the API:
@@ -301,7 +307,8 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `/etc/ansekai/ansekai.env` | Settings of the server, written once |
 | `/etc/ansekai/panel.env`, `docs.env` | Addresses of the panel and the docs, written on every run |
 | `/var/lib/ansekai/storage` | Files of the Storage module |
-| `/var/backups/ansekai` | The database every night at 4, the last 14. Only root reads and writes here |
+| `/var/backups/ansekai` | The database every night at 4, the last 14 days. Only root reads and writes here |
+| `/var/lib/ansekai-release` | What `release.sh` knows of this server: the release it runs, tries and went back from, the logs of an update, and how the last backup ended |
 
 ## Services
 
@@ -316,6 +323,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
 | `apt-daily-upgrade.timer` | Off: updates of the system go in with a release, after the rooms ended, instead of restarting PostgreSQL and the server under the games |
 | `ansekai-release-check` | Takes the release of the network before the server starts, on a node |
+| `ansekai-release-confirm` | Checks that release once the server runs, and goes back when it doesn't answer |
 | `ansekai-release-take.path` | Takes a release when the rollout of the main asks, on a node |
 | `ansekai-os-check.timer` | Counts the security updates that wait, every six hours; one that waits a week is an alert to the admins, a release installs it |
 
@@ -323,7 +331,20 @@ Logs: `journalctl -u ansekai-backend -f`.
 
 ## Backups
 
-The backups stay on the same machine. Copy `/var/backups/ansekai` and `/var/lib/ansekai/storage` to another one, a disk that dies takes both with it. Older versions kept the backups in `/var/lib/ansekai/backups`: what is left there goes after its 14 days, and a copy job you set up needs the new folder.
+A backup starts only with room for it: the size of the last one and a quarter more, plus 1 GB that stays free. The ones older than 14 days go before the new one is written, the newest three always stay. The admins get an alert when a backup fails, and when no good one came for two nights.
+
+The backups stay on the same machine. Copy `/var/backups/ansekai` and `/var/lib/ansekai/storage` to another one, a disk that dies takes both with it. Bytes of a deleted or replaced file stay on the server for two days (`ANSEKAI_KEEP_DELETED`, seconds), so a copy of the files made within two days after a backup has every file the backup names.
+
+A copy of the files is good when nothing writes to them meanwhile. A snapshot of the disk is, by the provider or by LVM or ZFS. Without one copy them twice: once while the server runs, which takes long, and once while it is stopped, which takes seconds:
+
+```sh
+rsync -a --delete /var/lib/ansekai/storage/ you@backup:ansekai/storage/
+systemctl stop ansekai-backend
+rsync -a --delete /var/lib/ansekai/storage/ you@backup:ansekai/storage/
+systemctl start ansekai-backend
+```
+
+Older versions kept the backups in `/var/lib/ansekai/backups`: what is left there goes after its 14 days, and a copy job you set up needs the new folder.
 
 Put a backup back as the user of the server and not as `postgres`, so nothing in it runs with more rights than the server has:
 
@@ -337,7 +358,9 @@ pg_restore -h 127.0.0.1 -U ansekai -d ansekai --no-owner --exit-on-error /var/ba
 systemctl start ansekai-backend
 ```
 
-The secrets in it open only with the `/etc/ansekai/secret.key` they were locked with.
+The files go back the same way, into `/var/lib/ansekai/storage` while the server is stopped, they belong to the user `ansekai`. The server compares files and database ten minutes after its start and once a day: files whose bytes are missing are an alert to the admins, and bytes no row names go after six days. When the wrong backup was put back there is time to put the right one there.
+
+The secrets in the backup open only with the `/etc/ansekai/secret.key` they were locked with.
 
 ## ScyllaDB with a password
 

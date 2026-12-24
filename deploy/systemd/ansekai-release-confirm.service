@@ -1,0 +1,9 @@
+[Unit]
+Description=Ansekai checks the release it started on, and goes back when it doesn't answer
+# Started by ansekai-release-check when a start put a new release in place, or found one that was never checked
+After=ansekai-backend.service ansekai-panel.service ansekai-docs.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ansekai-release confirm
+TimeoutStartSec=15min

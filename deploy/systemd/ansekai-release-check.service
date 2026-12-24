@@ -1,7 +1,7 @@
 [Unit]
 Description=Ansekai takes the release of its network before it starts
 # A node that was off while a release went out takes it before it serves anyone, the main first and members when it doesn't answer
-# It runs again with every start or restart of the server, not when systemd brings a crashed one back
+# It runs again with every start or restart of the server, also when systemd brings a crashed one back
 After=network-online.target postgresql.service
 Wants=network-online.target
 Before=ansekai-backend.service ansekai-panel.service ansekai-docs.service

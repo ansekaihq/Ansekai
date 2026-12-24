@@ -143,8 +143,9 @@ What servers send each other (gossip packets, calls, tickets, certificates) has 
 - `readable(format)`: constexpr, true if oldest <= format <= newest.
 - `overlaps(oldest, newest)`: constexpr, do two ranges share a format. Used in `network.cpp`.
 - `sending()`: the format to send in: the minimum `newest` of every member not dead (a member that never said counts as 1), but never below `kOldest`, so today it always gives 2.
-- `software()`: the build this server runs (version, plus the release number when installed from one).
-- `read_release(state_path)`: read the release this server was installed from; call once at start before any thread asks for `software`.
+- `software()`: the build this server runs (version, plus the release number when it runs one), read again now and then.
+- `read_release(state_path)`: find the release this server runs, from the folder its program lies in; call once at start.
+- `release_of(software)`: the release number in what a server says of its build, -1 without one.
 - `of(request)`: the format a call says it is in; no header means 1; unreadable header text gives 0.
 
 ### `backend/include/ansekai/network/quic_client.hpp` — QUIC client to a member (implementation: `quic_client.cpp`, another part)
@@ -158,7 +159,9 @@ What servers send each other (gossip packets, calls, tickets, certificates) has 
 - `add_routes(router, config)`: routes that give a member the release of this server and its package, only to a member that knows the network key. The asker trusts nothing: `release.sh` checks the signatures against its own root key.
 
 ### `backend/include/ansekai/network/rollouts.hpp` — taking releases to nodes (implementation: `rollouts.cpp`)
-The main takes every release it signs to its nodes: one node first (the canary), then a few at once. A node is asked through a call, takes the newest release as root when its rooms ended, and is done when gossip shows it. A node that fails stops the rollout until the admin retries or skips it; a newer release replaces the rollout.
+The main takes every release it signed and runs itself to its nodes: one node first (the canary), then a few at once. A node is asked through a call, takes the newest release as root when its rooms ended, and is done when it says it passed its health check. A node that fails stops the rollout until the admin retries or skips it; a newer release replaces the rollout.
+- `approved(database)`: the newest release whose canary ran it long enough, what a node takes on its own start. Used by `releases.cpp`.
+- `stopped(database)`: whether the newest rollout is paused or stopped by a failure.
 - `run(stop, config)`: watch releases and carry them on the current thread until stop; only a main does anything. Called in a jthread by `main.cpp`.
 - `add_routes(router)`: rollout routes on the admin network page.
 

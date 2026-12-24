@@ -70,13 +70,16 @@ Returns the format to send in. It starts at `kNewest`, then looks at the gossip 
 Reads the `X-Ansekai-Protocol` header of a request. No header means the call is from before formats had numbers, so it returns 1. If the header is not a number it returns 0 (which is never readable). Uses `std::from_chars`. Caller: `site.cpp` (it refuses a network call whose format is not readable).
 
 #### `software()` — in `protocol.cpp`
-Returns the build text of this server. It starts as `ANSEKAI_VERSION` (a compile-time macro). After `read_release` it may become `"<version> · release <n>"`. The string is a plain global, so it must be set once at start before other threads read it.
+Returns the build text of this server: `ANSEKAI_VERSION` (a compile-time macro), and `" · release <n>"` after it on a server from a release. The number is read again every 10 seconds (`kReadEvery`), under a mutex: the main may give the release that runs here a new number without an install (`renumber` in `release.sh`), and gossip then tells the new one. It returns a copy, any thread may call it.
 
 #### `read_release(const std::string &state_path)` — in `protocol.cpp`
-Opens `<state_path>/manifest.json` (written by `release.sh` when a server was installed from a release). If it is an object with an integer `sequence`, it sets the software text to the version plus `" · release <sequence>"`. A server built from source has no manifest and keeps the plain version. A broken or missing file is silently ignored. Called once from `main.cpp` with `config.release_state_path`.
+Remembers where the release of this program is and reads its number the first time. `folder_of_release` takes the path of the process itself (`/proc/self/exe`): in `<release>/src/Ansekai/backend/build/ansekai` the folder of the release is five steps up, and it counts when it holds a file `version`. The link `current` isn't asked, it may point at another release by now. `running_release` then takes the `sequence` of `manifest.json` in that folder; when an older `release.sh` unpacked it there is none, and `<state_path>/manifest.json` counts as long as it names the same version. So a server that went back to the release before says that one, whatever was installed last. A server built from source has neither and keeps the plain version. Called once from `main.cpp` with `config.release_state_path`.
 
-#### anonymous `software_text`
-The global string that `software()` returns, initialised to `ANSEKAI_VERSION`.
+#### `release_of(std::string_view software)` — in `protocol.cpp`
+The number behind `kReleaseMark` (`" · release "`) in what a server says of its build, -1 for one built from source or not heard of yet. Used by `rollouts.cpp` and `releases.cpp`.
+
+#### anonymous `release_folder`, `release_state`, `software_text`, `read_at`
+The folder of the release, the state folder of `release.sh`, the text `software()` returns and when it was read, all under `mutex`.
 
 ### `backend/include/ansekai/network/network.hpp` — the public face of network.cpp
 
@@ -520,7 +523,7 @@ Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling 
 - Using up a code and inserting the member are one transaction in `join`. Keep them together: a join that fails must leave the code good, and one code must never make two members.
 - The key in the code is the root of trust of a new member. Nothing of the answer counts before `join_main` compared the ticket key with it.
 - `store_join` and `take_key` use a `Transaction` object; if you return before `commit()`, it rolls back. `site::load(database)` must be called after changing `site_settings`, or the cached settings stay old (and `peers::set_transport` is not updated).
-- `read_release` must run before any other thread calls `software()`, because the string is not locked.
+- `read_release` runs once at the start: before it `software()` gives the version without a release.
 - `sending()` copies the whole gossip health map every time; do not call it in a tight loop.
 - Anything the Tsunagi loop does (`take_hello`, `take_frames`, `send_frame`) must never touch the database; that is why `known_key` reads gossip only. Routes run on the pool thread, which may use the database.
 - In `TcpLink::call`, the frame is sealed and written under `writing_`, which also guards the counter. Sealing and writing must stay together, or frames get the wrong nonce and the link dies. Take `writing_` before `mutex_`, and never write while holding `mutex_`.

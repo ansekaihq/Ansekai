@@ -69,9 +69,9 @@ router -> handler -> (admin) admin_of(): header X-Ansekai-Admin == admin_path (c
 any thread: alerts::raise/clear/tell  -> events queue (max 1000, in memory)
                     |
 alerts::run thread, every 5 s
-   check()   each 30 s: disk, os updates, database, scylla, 5xx, slow, dead members (main)
+   check()   each 30 s: disk, os updates, backup, database, scylla, 5xx, slow, dead members (main)
    deliver():  main -> take(event)       node -> POST /api/network/alert to the main
-                                                 (fail: put the rest back, retry next round)
+                                                 (an event leaves the queue once it was told)
    remind():   main only  "Problem" / "Still a problem" (30 min) / "Resolved"
    send():     e-mail to every admin + Telegram + Discord
 ```
@@ -163,7 +163,7 @@ Locks:
 ## 5. How it fails and recovers
 
 - **Database down**: `database_answers()` (2 s) fails, `database` alert is raised, `/api/health` answers 503. `record_acceptance` throws, so sign up or purchase fails (intended).
-- **Node cannot reach main**: `deliver` puts the events back and retries every round forever, silently. After 1000 queued events new ones are dropped.
+- **Node cannot reach main**: the events stay in the queue and `deliver` retries every round forever, silently. The name of the main is kept in memory, so a node whose database is away still tells it that. After 1000 queued events new ones are dropped.
 - **Crash**: the marker file is left; the next `started()` queues a "started again" notice.
 - **Alerts memory**: a restart forgets `raised` and `active`; still-true problems are raised again by `check`.
 - **Telegram**: network errors give null from `call_bot`; the loop logs ("the telegram bot failed") and goes on. A restart may re-deliver old updates; link codes are single use.
@@ -208,7 +208,7 @@ What it checks:
 There is no C++ unit test for this module. It is tested end to end, with Python tests in `backend/tests/e2e/`:
 
 - `website.py`: `test_setup`, `test_site`, `test_docs`, `test_status`, `test_pre_registration` (also covers plan requests), `test_numbers`.
-- `alerts.py`: `test_alerts`, `test_watchdog`, `test_telegram` (a fake Telegram and Discord receiver; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
+- `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (a fake Telegram and Discord receiver; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `test_operations` with `FakeOutside` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member side (gossip, numbers, alerts from nodes); `billing.py`, `oauth.py`, `native.py`, `faults.py` touch the gate and settings. Entry point: `__main__.py`.
 - `ANSEKAI_STATUS_MINUTE` makes the status loop fast in tests.

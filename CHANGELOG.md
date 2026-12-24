@@ -26,6 +26,17 @@
 - Deploy: the docs run as a user of their own without the secret of the frontend, Caddy gives them their pages on `127.0.0.1:3002`, `--docs-api-port` moves it.
 - Deploy: with `--cloudflare` its addresses are free of the limits on 80 and 443 only. The Caddyfile is replaced once Caddy takes the new one. `uninstall.sh --purge` takes every user, script and folder along.
 - Deploy: `ansekai.env` has `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`.
+- Releases: the nodes get a release only once it answered on the main itself, and a server gives another one only what passed its health check there. `install.sh --release` that fails or waits for its rooms shows nothing to the network, and `announce` takes only a release that answered on the main.
+- Releases: a server says it runs what it runs, also after it went back to the release before, and a node counts as done in a rollout only when it says its health check passed. The rest waits while no node that took the release runs it. **Try again** installs the same release once more.
+- Releases: a node that starts takes only a release whose canary ran it long enough, checks it and goes back by itself. A renewed certificate restarts the server without looking for a release.
+- Releases: the migrations of a release run before the switch, while the server before still answers. They hold nobody back while they wait for a table, and a release whose migrations fail changes nothing. `ansekai --migrate` does the same by hand.
+- Releases: an install that stops half way, a power cut included, ends on a release that answers. An update the main asked for goes on after a restart of the machine, and two updates at once wait for each other without cutting rooms.
+- Releases: health means that the server and the panel answer for ten seconds from one process, a server that keeps dying is no longer taken for a good one.
+- Releases: a node that has the release of an `announce` already only takes its new number, a rollback of the network no longer stops at it.
+- Alerts: a backup of the database that failed, or none for two nights, is told. A node whose PostgreSQL is away tells the main, an alert no channel took goes again after a minute, and one that goes wrong takes no other along.
+- Deploy: a backup looks for room before it writes, takes the ones older than 14 days away first and always leaves the newest three.
+- Deploy: the limits of `ansekai-guard` count an IPv6 /64 as one address, with ten times the limit for the /48 around it.
+- Deploy: `push.sh` stops at a server that installs releases before it copies a file.
 - CLI: `url` in `ansekai.json` is enough only for a site you named once with `--url` or `ANSEKAI_URL`, for another one it asks. A link in the repository that leads out or nowhere is refused.
 - CI and builds: Node.js, Godot, the actions, the images, the Python of the tests and the keys of the apt repositories are named by their hashes.
 - Kumi: a control character before a digit in a text stays a character of its own in the code Kumi writes.

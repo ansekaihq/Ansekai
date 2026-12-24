@@ -207,32 +207,47 @@ If this thread has no connection, `throw_if_away()`, then creates `Database(g_ur
 
 ### `include/ansekai/db/migrations.hpp` — migration entry point
 
-Includes `database.hpp` and `<string>`. Declares one function.
+Includes `database.hpp`, `<chrono>` and `<string>`. Declares two functions.
 
-#### `void run_migrations(Database &database, const std::string &folder)`
-"Run the `.sql` files of the folder that didn't run yet, in the order of their names."
+#### `void run_migrations(Database &database, const std::string &folder, std::chrono::seconds wait_at_most)`
+"Run the `.sql` files of the folder that didn't run yet, in the order of their names; with none left it touches and waits for nothing."
+
+#### `bool migrate(const std::string &folder, std::chrono::seconds wait_at_most)`
+The same as a step of its own, for `ansekai --migrate`: a release brings the database to its build before it takes over from the server that runs. True when every file of the folder ran.
 
 ### `src/db/migrations.cpp` — the migration runner
 
-A migration is a `.sql` file that changes the database structure (create a table, add a column). The folder in the repo is `Ansekai/backend/migrations` (files like `001_accounts.sql`, `002_games.sql`). Main passes `ANSEKAI_SOURCE_DIR "/migrations"`, so the files are read from the source tree at start.
+A migration is a `.sql` file that changes the database structure (create a table, add a column). The folder in the repo is `Ansekai/backend/migrations` (files like `001_accounts.sql`, `002_games.sql`). Main passes `ANSEKAI_SOURCE_DIR "/migrations"` at the start, `--migrate` a folder of its own.
 
 #### `kCreateTable`
 SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`. This table records the file names that ran.
 
 #### `kLock`, `kUnlock`
-`SELECT pg_advisory_lock(7262341)` and `pg_advisory_unlock(7262341)`. A PostgreSQL advisory lock is a lock on a number you choose, held per connection. It stops two servers from running the same files at once. The second server waits at the lock, then sees the files are already recorded and skips them.
+`SELECT pg_try_advisory_lock(7262341)` and `pg_advisory_unlock(7262341)`. A PostgreSQL advisory lock is a lock on a number you choose, held per connection. It stops two servers from running the same files at once. The second one asks again every 2 seconds, then sees the files are already recorded and skips them.
 
-#### `kMigrationTimeout`
-24 hours. A migration may rewrite a big table, or wait for the lock another server holds, so it does not use the normal request timeout.
+#### `kStayWithUs`, `kBegin`
+`kStayWithUs` sets `client_connection_check_interval` to 5 s: PostgreSQL notices during a long statement that its server was stopped and lets go of everything, instead of going on alone. `kBegin` starts the transaction of a file with `lock_timeout = '3s'`: a statement that waits for a table holds back everyone who comes after it, so it gives up after 3 seconds, lets them through and tries again.
 
-#### `void ansekai::db::run_migrations(Database &database, const std::string &folder)`
-1. Takes the advisory lock (`query` with the 24 h timeout).
-2. Creates `schema_migrations` if missing.
-3. Lists files in `folder` whose extension is `.sql` with `std::filesystem::directory_iterator` (throws `filesystem_error` if the folder is missing), and sorts the paths. The sort is by full path text, so names like `001_...` must keep zero-padded numbers to order right.
-4. For each file: if its name is already in `schema_migrations`, skip. Otherwise read the whole file, then `BEGIN`, run the file with `execute` (many statements allowed), insert the name into `schema_migrations`, `COMMIT`. On any exception it runs `ROLLBACK` and rethrows. So a file runs whole or not at all (PostgreSQL DDL is transactional). Then it prints `migration applied: <name>`.
-5. Releases the lock with `kUnlock`.
+#### `kMigrationTimeout`, `kTryAgain`, `kTellEvery`
+24 hours: a migration may rewrite a big table, so it doesn't use the timeout of a request. 2 seconds between two tries. Every 30 seconds a line says what is waited for.
 
-Edge cases: if a migration throws, the function exits without running `kUnlock`; the lock is held until the connection closes (the exception normally stops server start-up, so the process ends). The `ROLLBACK` itself uses the default timeout. A migration file containing its own `COMMIT` or `BEGIN` would break the "whole or not at all" rule. If the file cannot be opened, the stream is empty and an empty SQL is run and recorded as applied (unclear: no check for open failure in the code). Caller: `src/main.cpp` only.
+#### `class Patience`
+A deadline for all waiting of one run. `wait(why)` sleeps `kTryAgain` and tells `why` now and then, false when the time is up. `left()` is what remains.
+
+#### `waiting_files(database, folder)`, `text_of(path)`, `run_file(database, name, sql)`
+`waiting_files`: the `.sql` files of the folder that aren't in `schema_migrations`, sorted by name (a database without that table has them all to run); it only reads. `text_of`: the text of a file; one that can't be read or is empty throws, it would count as done otherwise. `run_file`: `kBegin`, the file, its row in `schema_migrations`, `COMMIT`; on any exception a `ROLLBACK`, whose own failure is ignored so the first error is the one that is told.
+
+#### `void ansekai::db::run_migrations(...)`
+1. `waiting_files`: none, and it returns. No lock is taken, so a server without anything to run starts while another one runs the files of a newer release.
+2. Sets `kStayWithUs` (a system where PostgreSQL can't do it goes on without), takes the lock, waiting as long as the patience lasts.
+3. Creates `schema_migrations` if missing and reads the list again: the other server may have run them.
+4. Runs each file with `run_file`. A table somebody else holds (`too_slow`) or a deadlock is waited for and tried again; when the time is up, or on any other error, it names the file and throws. Then it prints `migration applied: <name>`.
+5. Releases the lock.
+
+A file runs whole or not at all (PostgreSQL DDL is transactional). A migration file with its own `COMMIT` or `BEGIN` would break that. Callers: `src/main.cpp` (24 hours, a start without its migrations is no start) and `migrate`.
+
+#### `bool ansekai::db::migrate(...)`
+Calls `run_migrations` on the connection of this thread. When PostgreSQL goes away in the middle (`unavailable`) it connects again and goes on until the time is up; what a file did is undone with its connection. Any other error is printed and gives false.
 
 ## Settings, constants and limits
 
@@ -265,12 +280,12 @@ Edge cases: if a migration throws, the function exits without running `kUnlock`;
 - Code that catches a `DatabaseError` in the middle of a transaction can't go on as if nothing was: `thread_connection()` or `commit()` throws after it. To try something that may fail, put a `Transaction` of its own around it, its savepoint takes only that part back.
 - Migrations are append-only (project rule): never edit a file that may have run; add the next number. The runner only checks the file name, never the content.
 - Migration file names sort as text: keep three-digit zero padding.
-- A failing migration stops start-up and leaves the advisory lock until the connection closes.
+- A failing migration stops start-up; the advisory lock goes with its connection.
 - `execute()` is not counted in metrics, `query()` is.
 
 ## How to change it
 
-- **Add a new table or column:** create a new file in `Ansekai/backend/migrations/` with the next number (for example the one after the highest `NNN_name.sql`). Do not change old files. Do not put `BEGIN`/`COMMIT` in it. It runs at the next start through `run_migrations`.
+- **Add a new table or column:** create a new file in `Ansekai/backend/migrations/` with the next number (for example the one after the highest `NNN_name.sql`). Do not change old files. Do not put `BEGIN`/`COMMIT` in it. It runs at the next start, or before a release takes over, through `run_migrations`: the server before it goes on serving on the changed tables, and may come back, so a file only adds. What it takes away goes with a later release.
 - **Run code atomically:** `auto &db = ansekai::db::thread_connection(); ansekai::db::Transaction tx(db); db.query(...); db.query(...); tx.commit();`
 - **Keep a limit when requests come at once:** open a `Transaction`, call `line_up(db, "things:" + game)`, count, insert, commit.
 - **Handle a "name taken" case:** wrap the `INSERT` in `try { ... } catch (const ansekai::db::DatabaseError &error) { if (!error.unique_violation()) throw; ... }`, as in `src/auth/accounts.cpp`.

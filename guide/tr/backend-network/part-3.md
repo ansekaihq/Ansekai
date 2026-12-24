@@ -21,7 +21,7 @@ admin / install.sh --release on main
    v
 rollouts::run (main only, every rollout_check_seconds)
    step(): latest() newer than rollouts table?  -> open_rollout()  (rollouts + rollout_members rows)
-           for every open member: removed? done (gossip shows release)? follow()?
+           for every open member: removed? done (gossip shows release for a while)? follow()?
            first the canary: ask() it
            later waves: ask() up to `wave` nodes at once
    ask() --POST /api/network/release/take (ticket "-","-")--> node: releases.cpp take()
@@ -219,9 +219,18 @@ Bir dosyanın tamamını ikili modda okur. Açılamazsa hiçbir şey döndürmez
 
 Baytları küçük harfli hex metnine çevirir. İkili imzaları JSON'a koymak için kullanılır.
 
-#### `manifest_path(config)`
+#### `signed_manifest(path)`, `most_run(path)`
 
-Hangi manifest'in sunulacağını seçer. Önce `releases_path/latest.json` (main'in imzaladığı en yeni), sonra `release_state_path/manifest.json` (bu üyenin kurduğu) denenir. Dosyası ve `.sig` dosyası birlikte bulunan ilki kazanır. Hiçbiri yoksa hiçbir şey döndürmez.
+`signed_manifest`: bir manifest ve `.sig` dosyası yerindeyse gerçek yolu. `latest.json` bağlantısı bir kez izlenir; böylece `release.sh` bağlantıyı çevirirken metin ve imza aynı sürümündür. `most_run`: gossip'in bildiği sunucuların en az yarısı bir manifest'in sürümünü çalıştırıyor mu.
+
+#### `manifest_path(request, config)`
+
+Hangi manifest'in sunulacağını seçer. `want` sorgu değeri, soranın neye ihtiyacı olduğunu söyler: main'in ya da bir admin'in istediği kurulum için `latest`, açılan bir node için `approved`.
+
+- Main'de (`releases_path/latest.json` vardır): `latest` onu alır. `approved`, `rollouts::approved` sonucunun `release-<n>.json` dosyasını alır, ya da hiçbir şey. Önceki bir `release.sh` bir şey söylemez: o da en yenisini alır, ama rollout `stopped` iken onaylanmış olanı.
+- Node'da: `release_state_path/manifest.json`, yani kendi kurduğu. `trying` dosyası oradayken (sağlık kontrolü sürüyor) vermez; `approved` için yalnızca `most_run` ise verir: main yokken açılan bir node, ağın çalıştırdığını alır, canary'nin denediğini değil.
+
+Hiçbiri yoksa hiçbir şey döndürmez, route 404 ile cevap verir.
 
 #### `release(request, config)`
 
@@ -258,7 +267,7 @@ Yalnızca main üzerinde çalışır. Durumunu, `113_rollouts.sql` migration'ın
 - `rollouts`: her sürüm `sequence` için bir satır: `version`, `state` (`running`, `paused`, `failed`, `done`, `replaced`), `wave` (varsayılan 5), `canary_minutes` (varsayılan 30), başlangıç ve bitiş zamanları.
 - `rollout_members`: rollout başına her node için bir satır: `position` (ilki canary), `state` (`waiting`, `asked`, `done`, `failed`, `skipped`), `progress` (node'un söylediği gibi checking, draining veya installing), `message`, `ask_id`, `asked_at`, `finished_at`.
 
-Sabitler: `kReleaseMark = " · release "` (gossip'in bir release yapısında taşıdığı software metninin parçası, örneğin "1.2.0 · release 57"), `kMaxWave = 50`, `kMaxCanaryMinutes = 7 * 24 * 60` (bir hafta).
+Sabitler: `kMaxWave = 50`, `kMaxCanaryMinutes = 7 * 24 * 60` (bir hafta), `kSteadyChecks = 30` (kimsenin istemediği bir node, gossip onu bu kadar kontrol boyunca üst üste bu sürümde gösterince biter, yedi buçuk dakika: sağlık kontrolünden geçemeyen de geri dönene kadar sürümü çalıştırır ve o kontrol dakikalar sürebilir). `Health`, `gossip::health()` haritasının kısa adıdır.
 
 #### `struct Release`, `struct Member`
 
@@ -272,13 +281,13 @@ Sabitler: `kReleaseMark = " · release "` (gossip'in bir release yapısında ta�
 
 İsteğe bağlı bir metni (bir veritabanı hücresi) `from_chars` ile `int64_t` değerine çevirir. Eksik ya da sayı olmayan değer 0 verir.
 
-#### `release_of(software)`
+#### `runs(health, name, sequence)`, `steady(name, sequence, on_it)`
 
-Bir gossip software dizgisinden sürüm numarasını okur. `kReleaseMark` değerini bulur ve ondan sonraki sayıyı ayrıştırır. Kaynaktan derlenmiş bir yapı (işaret yok) ya da duyulmamış bir üye için -1 döndürür.
+`runs`: gossip bir üyeyi duyuyor mu (`dead` değil) ve üye bu sürümü ya da daha yenisini çalıştırdığını söylüyor mu (`protocol::release_of`). `steady`, bunun bu sürüm için üst üste kaç kontrolde böyle olduğunu statik bir haritada sayar ve `kSteadyChecks` sayısından itibaren true döner.
 
 #### `latest(config)`
 
-`releases_path/latest.json` dosyasını okur. Tamsayı `sequence` ve dize `version` içeren bir nesne olmalıdır; aksi halde hiçbir şey döndürmez. `Release` döndürür.
+`releases_path/latest.json` dosyasını okur; `release.sh` onu bir sürüme ancak o sürüm main'in kendisinde cevap verdikten sonra çevirir. Tamsayı `sequence` ve dize `version` içeren bir nesne olmalıdır; aksi halde hiçbir şey döndürmez. `Release` döndürür.
 
 #### `open_rollout(database, release)`
 
@@ -292,9 +301,9 @@ Tek bir üye satırını günceller. Yeni durum `done`, `failed` veya `skipped` 
 
 Bir node'dan sürümü almasını ister: user `-`, game `-` için 60 saniyelik bir ticket ile `homes::call_member(name, "POST", "/api/network/release/take", {sequence, id}, ...)` çağırır. `id`, `now_ms()` değeridir ve bu isteği eski bir istekten ayırt etmek için sonradan kullanılır. Sonuçlar: durum 200 ise state `asked` olur, progress ve message temizlenir, `ask_id` ve `asked_at` saklanır. Durum 404 böyle bir route'u olmayan eski bir yapı demektir: üye `old_build` mesajıyla `failed` olur ve tüm rollout `failed` olur (yorum, `ship.sh` betiğinin sürümü o node'a bir kez götürmesi gerektiğini söyler). Diğer her şey (cevap yok, başka durum) yalnızca `unreachable` mesajını ayarlar; node bir sonraki adımda tekrar istenir.
 
-#### `follow(database, sequence, member)`
+#### `follow(database, sequence, member, on_it)`
 
-`asked` durumundaki bir node için: ona `GET /api/network/release/take` çağırır. Kullanılabilir cevap yoksa ya da cevabın `id` değeri üyenin `ask_id` değerine eşit değilse geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez, gossip söyleyecektir). Durum `failed`, `held` veya `nothing` ise üye `failed` olur (mesaj: `failed` için node'un mesajı, aksi halde durum kelimesi) ve rollout `failed` olur. Aksi halde durum metni değiştiyse `progress` olarak saklanır. Bu alanları node yazar: başka türde bir alan yok sayılır, durum 40, mesaj 500 harfte kesilir.
+`asked` durumundaki bir node için: ona `GET /api/network/release/take` çağırır. Kullanılabilir cevap yoksa ya da cevabın `id` değeri üyenin `ask_id` değerine eşit değilse geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez). `done`, node'un sağlık kontrolünden geçtiği anlamına gelir: `sequence` bu sürüm ya da daha yenisiyse üye `done` olur. `nothing` de aynı şekilde sayılır, node'da sürüm zaten vardır; daha eski bir `release.sh` orada numara vermez, o zaman `on_it` (gossip onu bu sürümde gösteriyor) karar verir. Aksi halde `failed`, `held`, `nothing` ve daha eski bir sürümle gelen `done` (main node'a cevap vermedi, geride kalan bir üye verdi) üyeyi `failed` yapar (mesaj: `failed` için node'un mesajı, aksi halde bir kelime) ve rollout `failed` olur. Aksi halde durum metni değiştiyse `progress` olarak saklanır. Bu alanları node yazar: başka türde bir alan yok sayılır, durum 40, mesaj 500 harfte kesilir.
 
 #### `unblock(database, sequence)`
 
@@ -310,12 +319,12 @@ Bir rollout'un üyelerini `position` sırasıyla `Member` yapılarına okur.
 
 1. `latest.json` içindeki `sequence`, `rollouts` tablosundaki en büyük değerden yüksekse `open_rollout` çağrılır.
 2. `running`, `paused` veya `failed` durumundaki en yeni rollout alınır. Yoksa: geri dön.
-3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip yazılımının bu sürümde ya da daha yenisinde olduğunu gösteriyorsa (`release_of >= sequence`) `done` işaretlenir; değilse ve `asked` olup gossip'te `dead` değilse `follow` çağrılır. Oradaki bir istisna loglanır ve sıradaki üyeyle devam edilir.
+3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip onu `kSteadyChecks` kontrol boyunca üst üste bu sürümde ya da daha yenisinde gösterdiyse (`runs`, `steady`) `done` işaretlenir: sürümü kendi açılışında ya da `ship.sh` ile almıştır; değilse ve `asked` olup gossip'te `dead` değilse `follow` çağrılır. İstenmiş bir node için gossip tek başına beklemeyi hemen bitirmez, sağlık kontrolü sürerken de o sürümü gösterir. Oradaki bir istisna loglanır ve sıradaki üyeyle devam edilir.
 4. `unblock` çağrılır.
 5. Rollout durumu yeniden okunur; `running` değilse (paused veya failed) yalnızca izler ve geri döner.
 6. Her üye `done` veya `skipped` ise rollout `done` işaretlenir ve bir satır yazdırılır.
 7. Canary kuralı: henüz kimse `done` değilse, atlanmamış ilk üye `waiting` ise istenir ve geri dönülür.
-8. İlk `done` olan üye `canary_minutes` süresinden daha az önce bitirdiyse geri dön (bekle).
+8. İlk `done` olan üye `canary_minutes` süresinden daha az önce bitirdiyse geri dön (bekle). `done` üyelerden hiçbiri şu an sürümü çalıştırmıyorsa da geri dön: açılıp sonra ölen ya da elle geri alınan bir canary, devam etmek için sebep değildir.
 9. Aksi halde `asked` üyelerin sayısı `wave` değerine ulaşana kadar `waiting` üyeler sırayla istenir.
 
 Uç durumlar: `asked` olan bir canary için yalnızca beklenir. `wave` en az 1'dir (`std::max`). Tüm üyeler `skipped` ise all_of kontrolü rollout'u done olarak bitirir.
@@ -338,6 +347,10 @@ Route `POST /api/admin/network/rollout`. Admin değilse: 404. Aktif (`running`, 
 - başka her şey: 400 `invalid_action`.
 
 Sonra `admin_rollout(request)` ile cevap verir.
+
+#### `rollouts::approved(database)`, `rollouts::stopped(database)`
+
+`approved`: onaydan geçmiş en yüksek sequence: en az bir `done` node'u olan (ya da hiç node'u olmayan) `done` durumunda bir rollout, ya da bir node'u `canary_minutes` süresinden beri `done` olan `running` durumunda bir rollout. Yoksa hiçbir şey. `stopped`: en yeni rollout `paused` ya da `failed` mi. İkisini de `releases.cpp` sorar.
 
 #### `rollouts::run(stop, config)`
 
@@ -399,7 +412,7 @@ Deadline'ı daha erkene çeker. `network.cpp` içindeki admin route'ları taraf�
 | poll wait | max 1000 ms | worker'ın en uzun uyuyabildiği süre |
 | `kKeyHeader` | `X-Ansekai-Network-Key` | release route'ları için ağ anahtarını taşıyan header |
 | `kPieceBytes` | 256 KiB | bir paketin tek okuması |
-| `kReleaseMark` | ` · release ` | gossip software metnindeki işaret |
+| `kSteadyChecks` | 30 | bir node'un bitmiş sayılması için gossip'in onu üst üste kaç kontrolde bu sürümde gösterdiği |
 | `kMaxWave` | 50 | aynı anda istenen en çok node |
 | `kMaxCanaryMinutes` | 10080 | bir hafta |
 | default wave / canary | 5 / 30 min | `rollouts` sütun varsayılanları |

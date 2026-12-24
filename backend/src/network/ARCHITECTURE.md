@@ -104,7 +104,7 @@ homes::call_member
 ### 2.6 A release reaches a node
 
 ```
-main: latest.json (+ .sig) in releases_path
+main: latest.json (+ .sig) in releases_path, release.sh turns it once the release answered on the main
 rollouts::step every rollout_check_seconds
    open_rollout (newer sequence) -> rollouts + rollout_members rows
    canary: ask() first node -> POST /api/network/release/take (ticket "-","-")
@@ -112,8 +112,9 @@ rollouts::step every rollout_check_seconds
          -> it fetches GET /api/network/release and /release/package (network key header)
          -> verifies signatures with its own root key, installs
    node: updating::refresh reads request.json -> no new rooms, close at deadline, writes status.json
-   main: follow() reads GET /api/network/release/take; gossip shows "release N" -> member done
-   after canary_minutes: ask up to `wave` waiting nodes at once; failure -> rollout 'failed'
+   main: follow() reads GET /api/network/release/take; done after the health check of the node,
+         or gossip shows "release N" for 30 checks -> member done
+   after canary_minutes, while a done node still runs it: ask up to `wave` waiting nodes at once; failure -> rollout 'failed'
 ```
 
 ## 3. State and where it lives

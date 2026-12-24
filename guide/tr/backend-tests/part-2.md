@@ -25,7 +25,7 @@ __main__.py
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
   Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
-       test_start_waits_for_database, test_file_limit
+       test_start_waits_for_database, test_migrations_wait, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
 ```
@@ -166,6 +166,9 @@ ScyllaDB docker konteyneri içinde `cqlsh -e` çalıştırır, `E2E_SCYLLA_LOGIN
 #### `scylla_rows(statement)`
 cqlsh tablosunu ayrıştırır: kesikli çizgi ile `(n rows)` satırı arasındaki satırlar, `|` ile bölünür.
 
+#### `start_node_on(database, index)`
+Zaten var olan bir veritabanında bir sunucu; `start_node` boş bir tane yapar. `(process, url)` döndürür.
+
 #### `start_node_again(process, index)`
 Aynı komutu aynı ortam ve klasörle tekrar başlatır (bir node'un yeniden başlatılması). `(process, url)` döndürür.
 
@@ -282,6 +285,9 @@ PostgreSQL geri gelmeden önce başlayan bir sunucunun veritabanı portu.
 
 #### `test_start_waits_for_database()`
 Veritabanı proxy'si `down` olan bir node başlatır: 3 sn sonra hâlâ yaşıyordur (bekler); `up` olunca başlar. Sonra yine `down` ile ve `ANSEKAI_DATABASE_WAIT=2`, sahte bir `NOTIFY_SOCKET` ve `WATCHDOG_USEC` ile, ikili dosya 20 sn içinde sıfırdan farklı kodla ve stderr'de "startup failed" ile çıkmalıdır (watchdog'da takılma yok).
+
+#### `test_migrations_wait()`
+Kendi veritabanında ve migration klasörünün bir kopyasıyla `ansekai --migrate`; programın bilmediği bir seçenek 2 ile biter ve sunucu başlatmaz. Boş bir veritabanı her dosyayı alır. Bir oturum `users` tablosunu okurken (yedek gibi) onu değiştiren yeni bir dosya: diğerleri tabloyu yine saniyeler içinde okur, bu sırada bir sunucu açılır ve oturum bitince dosya çalışır. Tablosunu hiç alamayan, `ANSEKAI_MIGRATE_SECONDS` sonra vazgeçer ve geride hiçbir şey bırakmaz; öldürülen hiçbir şey tutmaz; aynı anda iki tanesi bir dosyayı bir kez çalıştırır. Çalıştıracak bir şeyi olmayan bir sunucu, biri migration kilidini tutarken de açılır. Yanlış bir dosyanın adı söylenir, boş bir dosya yapılmış sayılmaz.
 
 #### `test_file_limit()`
 Node 1'i başlatır, `prlimit` ile descriptor limitini mevcut+40'a düşürür, 300'e kadar bağlantı açar, sonra sunucunun yaşadığını, 3 sn'de 1 sn'den az CPU kullandığını (boşa dönmediğini) ve sel kapandıktan sonra `/api/site`'a tekrar cevap verdiğini kanıtlar. Node'u `ubsan-no-descriptors.supp` ile çalışır: UBSan bir nesnenin tipini kontrol etmek için bir pipe açar; her descriptor kullanımdayken açamaz ve ilk kez kontrol ettiği her nesne için yanlış tip bildirir. Bu yüzden vptr kontrolü yalnızca bu sunucuda kapalıdır.

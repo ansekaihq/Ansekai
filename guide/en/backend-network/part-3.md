@@ -21,7 +21,7 @@ admin / install.sh --release on main
    v
 rollouts::run (main only, every rollout_check_seconds)
    step(): latest() newer than rollouts table?  -> open_rollout()  (rollouts + rollout_members rows)
-           for every open member: removed? done (gossip shows release)? follow()?
+           for every open member: removed? done (gossip shows release for a while)? follow()?
            first the canary: ask() it
            later waves: ask() up to `wave` nodes at once
    ask() --POST /api/network/release/take (ticket "-","-")--> node: releases.cpp take()
@@ -219,9 +219,18 @@ Reads a whole file in binary mode. Returns nothing if it cannot be opened. Used 
 
 Turns bytes into lowercase hex text. Used to put binary signatures into JSON.
 
-#### `manifest_path(config)`
+#### `signed_manifest(path)`, `most_run(path)`
 
-Chooses which manifest to serve. It tries `releases_path/latest.json` first (the newest one the main signed), then `release_state_path/manifest.json` (the one this member installed). The first one for which both the file and its `.sig` exist wins. Returns nothing if none.
+`signed_manifest`: the real path of a manifest when it and its `.sig` are there. The link `latest.json` is followed once, so the text and the signature are of one release while `release.sh` turns the link. `most_run`: whether at least half of the servers gossip knows run the release of a manifest.
+
+#### `manifest_path(request, config)`
+
+Chooses which manifest to serve. The query value `want` says what the asker needs: `latest` for an install the main or an admin asked for, `approved` for a node that starts.
+
+- On a main (`releases_path/latest.json` is there): `latest` gets that one. `approved` gets `release-<n>.json` of `rollouts::approved`, or nothing. A `release.sh` from before says nothing: it gets the latest one too, but the approved one while the rollout is `stopped`.
+- On a node: `release_state_path/manifest.json`, the one it installed. Not while the file `trying` is there (its health check still runs), and for `approved` only when `most_run`: while the main is away a node that starts takes what the network runs, not what its canary tries.
+
+Returns nothing if there is none, the route then answers 404.
 
 #### `release(request, config)`
 
@@ -258,7 +267,7 @@ Runs only on a main. It keeps its state in two database tables made by migration
 - `rollouts`: one row per release `sequence`: `version`, `state` (`running`, `paused`, `failed`, `done`, `replaced`), `wave` (default 5), `canary_minutes` (default 30), start and finish times.
 - `rollout_members`: one row per node per rollout: `position` (the first is the canary), `state` (`waiting`, `asked`, `done`, `failed`, `skipped`), `progress` (checking, draining or installing, as the node says), `message`, `ask_id`, `asked_at`, `finished_at`.
 
-Constants: `kReleaseMark = " · release "` (the part of the software text that gossip carries on a release build, like "1.2.0 · release 57"), `kMaxWave = 50`, `kMaxCanaryMinutes = 7 * 24 * 60` (one week).
+Constants: `kMaxWave = 50`, `kMaxCanaryMinutes = 7 * 24 * 60` (one week), `kSteadyChecks = 30` (a node nobody asked is done once gossip showed it on the release at this many checks in a row, seven minutes and a half: one whose health check fails runs the release too until it goes back, and that check may take minutes). `Health` is short for the map of `gossip::health()`.
 
 #### `struct Release`, `struct Member`
 
@@ -272,13 +281,13 @@ Wall-clock milliseconds since 1970.
 
 Turns an optional text (a database cell) into `int64_t` with `from_chars`. Missing or not a number gives 0.
 
-#### `release_of(software)`
+#### `runs(health, name, sequence)`, `steady(name, sequence, on_it)`
 
-Reads the release number from a gossip software string. Finds `kReleaseMark` and parses the number after it. Returns -1 for a build from source (no mark) or a member not heard of.
+`runs`: whether gossip hears a member (not `dead`) and it says it runs the release or a newer one (`protocol::release_of`). `steady` counts in a static map at how many checks in a row that was so, for this release, and is true from `kSteadyChecks` on.
 
 #### `latest(config)`
 
-Reads `releases_path/latest.json`. It must be an object with integer `sequence` and string `version`; otherwise nothing. Returns `Release`.
+Reads `releases_path/latest.json`, which `release.sh` points at a release once it answered on the main itself. It must be an object with integer `sequence` and string `version`; otherwise nothing. Returns `Release`.
 
 #### `open_rollout(database, release)`
 
@@ -292,9 +301,9 @@ Updates one member row. `finished_at` is set to now when the new state is `done`
 
 Asks one node to take the release: calls `homes::call_member(name, "POST", "/api/network/release/take", {sequence, id}, ...)` with a 60-second ticket for user `-`, game `-`. The `id` is `now_ms()`, used later to tell this ask from an old one. Outcomes: status 200 sets state `asked`, clears progress and message, stores `ask_id` and `asked_at`. Status 404 means an old build with no such route: the member becomes `failed` with message `old_build` and the whole rollout becomes `failed` (the comment says `ship.sh` must take the release to that node once). Anything else (no answer, other status) only sets message `unreachable`; the node is asked again at the next step.
 
-#### `follow(database, sequence, member)`
+#### `follow(database, sequence, member, on_it)`
 
-For an `asked` node: calls `GET /api/network/release/take` on it. If there is no usable answer, or the answer's `id` is not the member's `ask_id`, it returns and waits (a node restarting to install does not answer, gossip will tell). If the state is `failed`, `held` or `nothing`, the member becomes `failed` (message: the node's message for `failed`, otherwise the state word) and the rollout becomes `failed`. Otherwise, if the state text changed, it stores it as `progress`. The node writes these fields: one of another kind counts as missing, the state is cut to 40 letters and the message to 500.
+For an `asked` node: calls `GET /api/network/release/take` on it. If there is no usable answer, or the answer's `id` is not the member's `ask_id`, it returns and waits (a node restarting to install does not answer). `done` means the node passed its health check: with a `sequence` of this release or a newer one the member becomes `done`. `nothing` counts the same way, the node has the release already; an older `release.sh` gives no number there, then `on_it` (gossip shows it on the release) decides. Otherwise `failed`, `held`, `nothing` and a `done` with an older release (the main didn't answer the node and a member behind it did) make the member `failed` (message: the node's message for `failed`, otherwise a word) and the rollout `failed`. Otherwise, if the state text changed, it stores it as `progress`. The node writes these fields: one of another kind counts as missing, the state is cut to 40 letters and the message to 500.
 
 #### `unblock(database, sequence)`
 
@@ -310,12 +319,12 @@ One check, called by `run`. In order:
 
 1. If `latest.json` has a `sequence` higher than the max in `rollouts`, call `open_rollout`.
 2. Take the newest rollout in state `running`, `paused` or `failed`. None: return.
-3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip shows its software on this release or newer (`release_of >= sequence`) mark it `done`; else if it is `asked` and not `dead` in gossip, call `follow`. An exception there is logged and the next member goes on.
+3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip showed it on this release or newer for `kSteadyChecks` checks in a row (`runs`, `steady`) mark it `done`: it got it on its own start or from `ship.sh`; else if it is `asked` and not `dead` in gossip, call `follow`. Gossip alone doesn't end the wait for an asked node at once, it shows the release while the health check still runs. An exception there is logged and the next member goes on.
 4. Call `unblock`.
 5. Re-read the rollout state; if not `running` (paused or failed) it only watches and returns.
 6. If every member is `done` or `skipped`, mark the rollout `done` and print a line.
 7. Canary rule: if nobody is `done` yet, ask the first non-skipped member if it is `waiting`, and return.
-8. If the first done member finished less than `canary_minutes` ago, return (wait).
+8. If the first done member finished less than `canary_minutes` ago, return (wait). Return as well when none of the `done` members runs the release now: a canary that came up and died later, or went back by hand, is no reason to go on.
 9. Otherwise ask `waiting` members in order until the number of `asked` members reaches `wave`.
 
 Edge cases: a canary that is `asked` is just waited for. `wave` is at least 1 (`std::max`). If all members were `skipped` the all_of check ends the rollout as done.
@@ -338,6 +347,10 @@ Route `POST /api/admin/network/rollout`. Not an admin: 404. Needs an active (`ru
 - anything else: 400 `invalid_action`.
 
 It then answers with `admin_rollout(request)`.
+
+#### `rollouts::approved(database)`, `rollouts::stopped(database)`
+
+`approved`: the highest sequence that is through: a rollout in state `done` with at least one `done` node (or without any node), or a `running` one with a node that is `done` since `canary_minutes`. Nothing when there is none. `stopped`: whether the newest rollout is `paused` or `failed`. `releases.cpp` asks both.
 
 #### `rollouts::run(stop, config)`
 
@@ -399,7 +412,7 @@ Moves the deadline sooner. Called by the admin routes in `network.cpp`. Returns 
 | poll wait | max 1000 ms | longest the worker sleeps |
 | `kKeyHeader` | `X-Ansekai-Network-Key` | header with the network key for release routes |
 | `kPieceBytes` | 256 KiB | one read of a package |
-| `kReleaseMark` | ` · release ` | marker in gossip software text |
+| `kSteadyChecks` | 30 | checks in a row gossip shows a node on the release before it counts as done |
 | `kMaxWave` | 50 | most nodes asked at once |
 | `kMaxCanaryMinutes` | 10080 | one week |
 | default wave / canary | 5 / 30 min | column defaults of `rollouts` |

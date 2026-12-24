@@ -166,7 +166,11 @@ Bellekte bekleyeni veritabanına yazar: önce `usage::meter().flush(...)` (fatur
 #### `background(std::jthread thread)` (anonim namespace)
 Sunucu yaşadıkça çalışan bir iş parçacığını saklar ve ona bir referans verir. Liste asla yok edilmez, yani bu iş parçacıklarını kimse beklemez: sunucu `std::_Exit` ile biter ve kaydedilmesi gerekenler ondan önce durma dizisinde yazılır. `main`'in yerel değişkeni olan bir iş parçacığı, bir hata onun kapsamından çıkınca beklenirdi ve çoğu hiç bitmez.
 
-#### `int main()`
+#### `usage()`, `migrate_only(folder)`
+`usage`, programı çağırmanın iki yolunu yazar ve 2 verir. `migrate_only`, `ansekai --migrate [folder]` komutudur: ayarları yükler, bağlanır ve klasörde (verilmezse kaynak ağacının migration'larında) `db::migrate` çalıştırır; sabrı `ANSEKAI_MIGRATE_SECONDS` ya da 30 dakikadır (`kMigrateStep`). Her migration çalıştıysa 0, yoksa 1 verir; hiçbir port ve depo açmaz. Bir sürüm devralmadan önce `deploy/scripts/migrate.sh` çağırır.
+
+#### `int main(int argc, char **argv)`
+`--migrate` dışında bir argüman `usage` ile biter: bu build'in bilmediği bir seçenek, çalışan sunucunun yanında ikinci bir sunucu başlatmamalıdır.
 
 İlk port açılmadan önce başlangıç bir `std::exception` fırlatırsa `EXIT_FAILURE` döndürür (`startup failed: ...` yazar). Ondan sonraki bir hata `the server ends: ...` yazar ve `std::_Exit(EXIT_FAILURE)` ile çıkar, böylece systemd sunucuyu hemen yeniden başlatır: o ana kadar çalışmaya başlayan iş parçacıkları hiç bitmez. Normal hayatta asla dönmez: `server.run()` bloklar ve durma yolu `std::_Exit(EXIT_SUCCESS)` ile biter.
 
@@ -176,13 +180,13 @@ Adım adım:
 
 2. **Ayarlar.** `core::load_env_file(ANSEKAI_SOURCE_DIR "/.env")` .env dosyasını yükler, sonra `core::load_config()` ortamdan bir `Config` nesnesi kurar. `http::set_frontend_secret(config.frontend_secret)`, Caddy'nin (web vekili, proxy) ve panelin (web yönetim sitesi) ziyaretçilerini adlandırmak için kullandığı ortak sırrı saklar. Boşsa stderr'e bir uyarı gider: kimse "bu makine" olarak tanınamaz, bu yüzden kurulum açılamaz ve özel bir site hiç kimseye görünmez. Metin, `install.sh` dosyasının bunu yazdığını söyler.
 
-3. **Ağ ayarları.** `network::protocol::read_release(config.release_state_path)` kayıtlı sürüm durumunu okur; `network::updating::configure(config)` ve `network::configure(config)` bu modüllere ayarlarını verir.
+3. **Ağ ayarları.** `network::protocol::read_release(config.release_state_path)` bu sunucunun çalıştırdığı sürümü, programının bulunduğu klasörden bulur; `network::updating::configure(config)` ve `network::configure(config)` bu modüllere ayarlarını verir.
 
 4. **curl.** `curl_global_init(CURL_GLOBAL_DEFAULT)`. Herhangi bir iş parçacığı curl kullanmadan önce çalışmalıdır, bu yüzden erkendir, aşağıdaki iş parçacıklarından önce.
 
 5. **Watchdog iş parçacığı.** Bir `std::jthread`, `core::watchdog::run(stop, config)` çalıştırır. systemd sunucu takılınca onu yeniden başlatır (`WATCHDOG_USEC` değerini okur ve `WATCHDOG=1` mesajları gönderir, bkz. `core/watchdog.cpp`). Veritabanı işinden önce başlar, böylece yavaş migration'lar takılma değil "başlıyor" sayılır.
 
-6. **Veritabanı.** `db::configure(url, timeout)`, sonra `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL aynı anda yeniden başlıyor olabilir, örneğin kendi güncellemesinden sonra, bu yüzden başlangıç başarısız olmak yerine bekler), sonra `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations")` `backend/migrations` içindeki SQL dosyalarını uygular.
+6. **Veritabanı.** `db::configure(url, timeout)`, sonra `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL aynı anda yeniden başlıyor olabilir, örneğin kendi güncellemesinden sonra, bu yüzden başlangıç başarısız olmak yerine bekler), sonra `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` `backend/migrations` içindeki, henüz çalışmamış SQL dosyalarını uygular. Bir sürümden kurulmuş sunucuda bunlar geçişten önce çalışmıştır ve yapılacak bir şey kalmamıştır.
 
 7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`.
 

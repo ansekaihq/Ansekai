@@ -146,6 +146,7 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | D | Slow or stuck join | pending game creations are retried every 10 s and dropped after 2 minutes (`sweep_pending`) |
 | E | Stolen member secret | the secret alone gets no keys, the question is signed with the member key too; `admin_remove` and `admin_renew` make the shared keys new |
 | D | Alerts of one node bury the others | 20 open problems, 20 new ones and 20 notices in an hour per node, the title says which node speaks (`site/alerts.cpp`) |
+| D | A node goes quiet with its trouble | events wait in memory until the main took them, the name of the main is kept for when the database of the node is away (`site/alerts.cpp`) |
 | D | A node answers nonsense during a rollout | fields of the wrong kind count as missing, one node stops nothing for the others (`network/rollouts.cpp`) |
 | E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls` |
 
@@ -396,7 +397,7 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 
 ### Storage (`storage/`, files in Kura, rows in PostgreSQL)
 
-- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`: an upload that never ended after 1 day, a deleted file after 2 days so a backup of the database still finds it, both sooner when the disk is short of space; compaction about every 10 minutes). The sweep asks the database first and never takes bytes a row still names. Once a day the store is compared with the database.
+- A file exists only if its `storage_files` row exists; a Kura key without a row is garbage swept later (`storage_trash`: an upload that never ended after 3 days, a deleted file after 2 days so a backup of the database still finds it, both sooner when the disk is short of space; compaction about every 10 minutes). The sweep asks the database first and never takes bytes a row still names. Once a day the store is compared with the database.
 - Identity: game key plus token for players; `auth::request_user` plus `games::find_game` for the panel; a node checks the main's ticket; wrong home gives 421.
 - Authorization: private files of another player look like missing files (`readable`); `not_your_file` for update/delete; only own files can be replaced by clients; private files are filtered in SQL before paging so cursors leak nothing.
 - Input: `is_uuid` before any `::uuid` cast; `valid_name`, `clean_folder`, `valid_content_type`; header safety (no control characters or quotes; CR and LF refused in the tunnel).
@@ -485,16 +486,18 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 ### Install and update
 
 - `install.sh` (also `push.sh`, `ship.sh`) is run as root by the owner; each step is repeatable. First checks: root, ports, OS, kernel 6.0+, OpenSSL 3.5+.
-- Nodes pull: `find_release` asks the main, then up to 8 members, and keeps the highest sequence. The name of a member must be an address (`url_of`), an answer counts only when its signatures hold (`holds`), **before any field of it is used**, and a package only with the hash of the manifest, else the next member is asked. Then it verifies, drains rooms, installs, checks health and rolls back on failure. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
+- Nodes pull: `find_release` asks the main, then up to 8 members, and keeps the highest sequence. The name of a member must be an address (`url_of`), an answer counts only when its signatures hold (`holds`), **before any field of it is used**, and a package only with the hash of the manifest, else the next member is asked. Then it verifies, drains rooms, installs, checks health and rolls back on failure. A node that starts by itself gets only a release whose canary ran it long enough (`want=approved`, `network/releases.cpp`), and checks it the same way after the start. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
 - Root code treats what the server writes as input, its folders and its database: `put` and `server_file` (`O_NOFOLLOW`, `O_NONBLOCK`, plain files only), `.part` files with rename, queries as the role of the server with a limit of time and size, URLs after `--`. `deploy/test/run.sh` attacks this with links, FIFOs and names of members.
 - What root runs is root's: packages are packed and unpacked with owner 0, `ship.sh` copies into a private `mktemp` folder, a build on a server starts without the `.next` of the pages.
 - Downloads are checked against hashes and key fingerprints kept in the repository.
 - Names and numbers: `release_name` regex, no `..`; `count` accepts only whole numbers from 0 up to 2^53; `seen` accepts 1 to 18 digits; JSON shape of a member's answer is checked before anything is written.
 - Secrets never go in command-line arguments; network key to members goes through a header file by process substitution.
-- Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; the panel runs as `ansekai-web`, the docs as `ansekai-docs`, both with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; the docs have no secret of the frontend, Caddy adds it to `GET /api/docs` and `/api/docs/page` on `127.0.0.1:3002`; Caddy admin API on a unix socket; nft guard per-address limits and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
+- Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; the panel runs as `ansekai-web`, the docs as `ansekai-docs`, both with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; the docs have no secret of the frontend, Caddy adds it to `GET /api/docs` and `/api/docs/page` on `127.0.0.1:3002`; Caddy admin API on a unix socket; nft guard per-address limits, for IPv6 per /64 with a higher one per /48, and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
 - `hold-release` flag stops updates on a server by hand.
+- A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start. What a server says it runs comes from the folder of its program.
+- The migrations of a release run as the user of the server before the switch, the password of the database stays in the environment.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 18 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
+- `deploy/test/run.sh` runs 26 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -503,12 +506,12 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 | T | Server user swaps files for root | `O_NOFOLLOW`, `O_NONBLOCK`, plain files only, `.part` plus rename, limits of time and size, strict names |
 | R | Who shipped a release | signed manifests, sequences |
 | I | Root key leak | key off server, passphrase |
-| D | Bad release takes the fleet down | canary then waves; health check; `rollback`; downgrade only through a new higher sequence; `ship.sh` stops later waves on a failure |
+| D | Bad release takes the fleet down | first the main itself, then a canary, then waves; health check of ten steady seconds everywhere, also after a start; a node is done only when it says it passed; the waves wait while no node that took it runs it; `rollback`; downgrade only through a new higher sequence; `ship.sh` stops later waves on a failure |
 | D | Drain never ends | deadline + 2 min, or no status after 30 s, or stale status: install goes on |
 | E | Compromised release key | key list can revoke (`--revoke`) |
 | E | Compromised main signs a bad release | the main holds the release key, not the root key |
 
-Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days. They are restored as the role `ansekai`.
+Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days, the newest three always. One that fails, or none for two nights, is an alert. They are restored as the role `ansekai`.
 
 This document was written from the state of the code on 2026-12-22. Update it when a trust boundary, a route or a limit changes.
 

@@ -13,6 +13,7 @@ Words: **Ansekai** is the game backend (C++ server plus Next.js site and panel).
 | Key tool | `release-keys.sh` | owner's computer only | Root key, signed list of release keys |
 | Roll-out | `ship.sh` | main | Push a release to other servers |
 | Timers | `scripts/backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | every server | Backup, member ports, update counter, certificate copy |
+| Migrations | `scripts/migrate.sh` | every server | The database for a release before anything switches to it |
 | Units | `systemd/*` | every server | Services, timers, path |
 | Templates | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | filled in by `install.sh` | Config files |
 | Test | `test/run.sh`, `test/stub/*` | a developer machine with docker | End-to-end test |
@@ -26,6 +27,7 @@ Units (all copied by `install.sh` into `/etc/systemd/system`):
 | `ansekai-panel.service`, `ansekai-docs.service` | Next.js sites as the users `ansekai-web` and `ansekai-docs`; `InaccessiblePaths` hides `/etc/ansekai`, `/var/lib/ansekai`, `/var/lib/ansekai-release`. |
 | `ansekai-guard.service` | Loads `/etc/ansekai/guard.nft` (table `inet ansekai_guard`) before the network and the server; deletes the table on stop. |
 | `ansekai-release-check.service` | Runs `ansekai-release update --boot` before backend/panel/docs; `PartOf` the backend; failure is ignored (`-`), 10 min timeout. |
+| `ansekai-release-confirm.service` | `ansekai-release confirm` after backend/panel/docs: the health check of a release a start put in place or found unchecked. `ansekai-release-check` starts it, nothing else does. |
 | `ansekai-release-take.path` / `.service` | The path unit waits for `/var/lib/ansekai/update/take.json`; the service runs `ansekai-release take` with no timeout. |
 | `ansekai-certs.timer` / `.service` | `ansekai-sync-certs` 5 min after boot, then hourly; a run ends after 2 min at most. |
 | `ansekai-backup.timer` / `.service` | `ansekai-backup` at 04:00 plus up to 30 min random delay, `Persistent=true`. |
@@ -44,16 +46,16 @@ The Caddy unit comes from the Caddy package, not from this folder.
  main
    install.sh --release
       release.sh build  --podman--> container (debian:13): install.sh --build-only
-      release.sh sign_manifest  -> /opt/ansekai/releases/{ansekai-<t>.tar.gz, release-N.json(.sig), latest.json}
-      release.sh drain / apply / health / rollback
+      release.sh sign_manifest  -> /opt/ansekai/releases/{ansekai-<t>.tar.gz, release-N.json(.sig), built.json}
+      release.sh drain / apply / confirm (-> latest.json, or back)
    ship.sh --scp+ssh--> node: release.sh verify (main's copy) -> systemd-run release.sh install
 
  node (self service)
    ansekai-release-check (boot) / ansekai-release-take.path
       release.sh update -> find_release -> ask main, then up to 8 members
-                              GET <url>/api/network/release   (header X-Ansekai-Network-Key)
+                              GET <url>/api/network/release?want=approved|latest   (header X-Ansekai-Network-Key)
                               GET <url>/api/network/release/package?name=...
-      -> verify -> drain -> install_release -> install.sh --package -> health
+      -> verify -> drain -> install_release -> install.sh --package -> confirm
 
  server (C++)  <--files in /var/lib/ansekai/update-->  release.sh
    request.json (root writes: drain deadline)   status.json (server writes: rooms, at, deadline)
@@ -81,10 +83,14 @@ install.sh: options -> checks (root, ports, OS, kernel 6.0+, OpenSSL 3.5+)
 
 ```
 install.sh --release
-  release.sh build   (container builds; pack; sign_manifest: sequence = release.sequence + 1)
+  release.sh build   (container builds; pack; sign_manifest: sequence = last_sequence + 1; built.json)
   release.sh drain   (request.json -> wait for status.json rooms=0)
-  release.sh apply <manifest> no   (verify -> unpack -> switch current symlink)
-  services + Caddy restart -> release.sh health ; fail -> release.sh rollback
+  install.lock, database role
+  release.sh apply <manifest> no   (verify -> unpack -> migrate.sh -> trying -> switch current symlink)
+  services + Caddy restart -> release.sh confirm
+     healthy: trying goes, latest.json leads to the release: the rollout starts
+     not:     go_back (previous, went-back), the nodes never see it
+  stopped in between: abandon (trap), or the next start confirms
 ```
 
 ### 3.3 Roll-out by `ship.sh` (push)
@@ -98,7 +104,7 @@ per server: mktemp -d there -> scp 7 files -> remote script: verify with the MAI
 
 ### 3.4 Pull by a node
 
-`find_release` reads the network id, secret and role from the `site_settings` table (through `network`, using the server's own database role); a secret the server locked (`enc1:`) is opened by `unlock` with `$ETC/secret.key` and `python3-cryptography`, which install.sh puts on every server. Only role `node` goes on. It asks the main first, then up to 8 members ordered by `last_seen`. A name that is no address (`url_of`) is left out, and so is an answer whose signatures don't hold (`holds`); of the others the highest sequence counts. It takes a newer key list first, downloads the package if missing, asks the next member when one gives something else than the package the manifest names, then `verify`.
+`find_release` reads the network id, secret and role from the `site_settings` table (through `network`, using the server's own database role); a secret the server locked (`enc1:`) is opened by `unlock` with `$ETC/secret.key` and `python3-cryptography`, which install.sh puts on every server. Only role `node` goes on. It asks the main first, then up to 8 members ordered by `last_seen`. A name that is no address (`url_of`) is left out, and so is an answer whose signatures don't hold (`holds`); of the others the highest sequence counts. A start asks for the `approved` release: the main gives the one whose canary ran it long enough, or answers 404, and then nobody else is asked; members give theirs only when most of the network runs it. An install that the main or an admin asked for gets the `latest`. It takes a newer key list first, downloads the package if missing, asks the next member when one gives something else than the package the manifest names, then `verify`.
 
 ### 3.5 Watching
 
@@ -115,8 +121,10 @@ Cloudflare cron every minute -> `watch()` -> `check` each server (3 tries, 20 s 
 | Certificate | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Root public key, key list | `/etc/ansekai/root.pub`, `release-keys.json(.sig)` | root | by hand, `release.sh keys` |
 | Release key pair, sequence | `/etc/ansekai/release.key`, `release.pub`, `release.sequence` | root (main only) | `release_key`, `sign_manifest` |
-| Highest seen sequences | `/var/lib/ansekai-release/{release,keys,previous,moved}` + copied manifests | root | `apply`, `own_state` |
-| Release folders | `/opt/ansekai/releases/<version>`, `current` symlink, `src` and `deps` symlinks | root | `apply`, `switch` (3 folders + 3 packages kept) |
+| Highest seen sequences | `/var/lib/ansekai-release/{release,keys,previous,moved}` + copied manifests | root | `confirm` (`release`), `apply`, `own_state` |
+| A release on trial, the one this server went back from, a take that went on after a start | `/var/lib/ansekai-release/{trying,went-back,resumed}` | root | `apply`, `go_back`, `start_update` |
+| How the last backup ended | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; the server reads it for its alerts |
+| Release folders | `/opt/ansekai/releases/<version>`, `current` symlink, `src` and `deps` symlinks | root | `apply`, `switch`; each has its `version` and its `manifest.json`, the server reads from them what it runs. The one that runs, the one before, the one of `latest.json` and one more stay |
 | Build cache | `/opt/ansekai/build` | root | `release.sh build` |
 | Drain files | `/var/lib/ansekai/update/*.json` | server user | see section 2 |
 | Database | PostgreSQL `ansekai` | role `ansekai` | server; dumps in `/var/backups/ansekai`, `root:root` 700 (the secrets in them are locked; `secret.key` is not in a dump) |
@@ -131,10 +139,12 @@ Nothing lives in the memory of the scripts; every run reads its state from files
 ## 5. Threads, locks, concurrency
 
 - No threads in the scripts. Concurrency is: `ship.sh` starts one background job per server in a wave and waits for each; `run_wave` waits for all.
-- There is no lock file. Two things stop double runs: the unit name `ansekai-ship` (the remote script refuses if it is already active) and the drain request (an earlier `request.json` is kept, so its deadline holds).
+- `install.lock` in `/var/lib/ansekai-release`: one install from the switch to its health check. Another install waits for it, a start of the server doesn't and leaves the release to it. Waiting for the rooms is before the lock, so `--now` gets past an update that waits.
+- `database.lock` there: the migrations of a release and the nightly backup, one after the other. `build.lock` in `/opt/ansekai/build`: one build.
+- The unit name `ansekai-ship` (the remote script refuses if it is already active) and the drain request (an earlier `request.json` is kept, so its deadline holds; one that vanishes under a drain is written again).
 - `take` copies `release.sh` to a temp file and runs the copy, because the install replaces the installed script while it runs.
-- Atomic switches: `switch` renames `current.next` over `current` with `mv -T`; files are written as `.part` then renamed. The Caddyfile is a new file too, which replaces the old one once `caddy validate` takes it.
-- Trap on exit: `install_release` and `update` set `trap undrain EXIT`, so the server takes rooms again on any failure.
+- Atomic switches: `switch` renames `current.next` over `current` with `mv -T`; files of root are written as `.part`, synced and renamed (`record`, `place`); a release is synced before it gets its name. The Caddyfile is a new file too, which replaces the old one once `caddy validate` takes it.
+- Trap on exit: `install_release` and `update` set `trap undrain EXIT`, so the server takes rooms again on any failure; `finish` of `install.sh` also takes back a release that nobody checked.
 - The Worker runs one scheduled invocation per minute; the checks of all servers run in parallel inside it.
 
 ## 6. Security boundaries
@@ -158,7 +168,7 @@ What is checked:
 - **Network key** for member calls is sent as a header file through process substitution.
 - **Downloads**: nghttp3, ngtcp2, the Cassandra driver and Node.js have their sha256 in `install.sh`, Debian of the build container its digest in `release.sh`, the keys of the apt repositories of LLVM and Caddy their fingerprints (`apt_key`). In `.github` the actions are named by commit, the images by digest, Godot by sha512 and the Python packages by the hashes of `e2e-requirements.txt`.
 - **Panel and docs** run as `ansekai-web` and `ansekai-docs` and cannot read settings, data or each other. The frontend secret (`ANSEKAI_FRONTEND_SECRET`) proves to the server that a request came through Caddy / the panel; `docs.env` doesn't have it.
-- **Guard** (`guard.nft.template`): per-address limits in table `inet ansekai_guard` for 80, 443, TLS port, TCP port (new connections 50/s with burst 100, at most 1024 open) and UDP on 443, TLS port, UDP port (5000 packets/s, burst 10000). Cloudflare ranges are accepted first on 80 and 443, on the game ports they are addresses like any other. `sysctl.conf` sets SYN cookies, backlog, `rp_filter`, and `nf_conntrack_max`.
+- **Guard** (`guard.nft.template`): per-address limits in table `inet ansekai_guard` for 80, 443, TLS port, TCP port (new connections 50/s with burst 100, at most 1024 open) and UDP on 443, TLS port, UDP port (5000 packets/s, burst 10000). Of IPv6 a /64 counts as one address, and the /48 around it has ten times each limit. Cloudflare ranges are accepted first on 80 and 443, on the game ports they are addresses like any other. `sysctl.conf` sets SYN cookies, backlog, `rp_filter`, and `nf_conntrack_max`.
 - **Firewall**: ufw rules; SSH ports from `sshd -T` are allowed first; with Cloudflare, 443 is allowed only from Cloudflare ranges.
 - **Caddy admin API** is on a unix socket, not port 2019 (tested).
 
@@ -168,19 +178,23 @@ What is checked:
 | --- | --- |
 | A port is taken | `check_own_ports` / `check_ports` stop before any build, name the holder and the option to move it. |
 | Any command fails in `install.sh` | `set -e` stops. Every step is repeatable, so run again. |
-| New release does not answer | `apply ... yes` or `install.sh` runs `release.sh rollback` (switch back to `previous`, restart, health) and fails. |
-| Database down | `health` still counts 503 as alive, so a good release is not rolled back. |
+| New release does not answer, or answers and dies again | `release.sh confirm` goes back (`previous`, its manifest, restart, health) and fails. A start doesn't take that release again, the admin's "Try again" does. |
+| The install stops after the switch | `finish` runs `release.sh abandon`: the release before is in place again, a restart only if something ran on the new one. |
+| Power lost in the middle of an install | Before the switch nothing changed. After it `trying` is there: the next start runs `confirm`. A take the main asked for goes on after the start, once. |
+| A migration fails or its table stays busy | Before the switch: the install ends, the server never stopped. |
+| Power lost, disk full while root writes a file | The old file is there, whole. |
+| Database down | `health` still counts 503 as alive, so a good release is not rolled back. A node still tells the main of it. |
 | Server hangs | systemd kills it after 60 s without watchdog and restarts it (`Restart=always`). |
 | Drain never ends | deadline + 2 min, or no status after 30 s, or status older than 60 s: install goes on. |
 | `ship.sh` loses SSH | The install runs under `systemd-run`; the watch gives up after 20 lost reads (5 min) but the install continues. |
 | A `ship.sh` server fails | The `failed` array stops all later waves. Run it again: a server already on the release works again. |
-| Node is off during a release | `ansekai-release-check` takes it at boot; failure to reach the network keeps the current release and the server still starts. |
+| Node is off during a release | `ansekai-release-check` takes it at boot once the main approved it, and `ansekai-release-confirm` checks it; failure to reach the network keeps the current release and the server still starts. |
 | Cloudflare IP list fails | The last copy is kept; with none, `install.sh` fails. |
 | Caddy reload hangs | 120 s timeout, then a real restart; still not active: last 15 journal lines and fail. |
 | Certificate not ready | Install tries 36 x 5 s, then prints a hint; the hourly timer tries again. |
 | A lying member | Its answer is left out when the signatures don't hold, its package when the hash doesn't, and the next member is asked. |
 | A Caddyfile that Caddy doesn't take | The old one stays, `install.sh` fails with what Caddy says. |
-| Backup fails | The `.part` file is removed; old dumps are kept for 14 days. |
+| Backup fails | The `.part` file is removed, the newest three dumps stay whatever their age, and the admins get an alert; so they do when no good one came for two nights. |
 | Alert noise | The Worker tells once, reminds every 30 min, tells once on recovery. |
 
 Rollback to other servers: sequences never go down, so `release.sh announce` signs a new manifest (higher sequence) for the old package.
@@ -190,7 +204,7 @@ Rollback to other servers: sequences never go down, so `release.sh announce` sig
 - First build is long (three libraries, server, panel); builds need about 4 cores and 8 GB (see [README.md](README.md)).
 - A release package is about 60 MB (see [README.md](README.md)).
 - Drain can wait up to 24 hours by default; `--now` skips it.
-- `health`: 45 tries, 2 s apart. Server unit: 1,048,576 open files, `TasksMax=infinity`.
+- `health`: 50 tries, 2 s apart, until six in a row are good. Server unit: 1,048,576 open files, `TasksMax=infinity`.
 - Guard limits and sysctl numbers: section 6. `nf_conntrack_max` 2,097,152.
 - Worker: free KV allows about 1000 writes a day, so it writes only on change.
 - `ship.sh --wave` default 5 servers in parallel.
@@ -199,7 +213,7 @@ Rollback to other servers: sequences never go down, so `release.sh announce` sig
 
 | Test | What it covers |
 | --- | --- |
-| `test/run.sh` | 18 steps in two Debian 13 containers (`main`, `node`) with systemd: first install with its setup code and the owners of its files, waiting for rooms, `--now`, broken release, restart cleanup, repeat run, forged package, firewall members, roll-out by `take.json`, upstream Caddy, lying members, member names that aren't addresses, lying `status.json`, old-state tricks, symlink swapper, FIFOs, backup and restore, Caddy admin socket, panel and docs isolation. |
+| `test/run.sh` | 26 steps in two Debian 13 containers (`main`, `node`) with systemd: first install with its setup code and the owners of its files, waiting for rooms, `--now`, releases that never answer or keep dying, a failing migration, half an install, power cuts, rollback by hand, restart cleanup, repeat run, forged package, firewall members, `push.sh` on a release server, IPv6 blocks, roll-out by `take.json`, starts with approved, held back and broken releases, a take over a reboot, two updates at once, upstream Caddy, lying members, member names that aren't addresses, lying `status.json`, old-state tricks, symlink swapper, FIFOs, backup and restore, Caddy admin socket, panel and docs isolation, and `install.sh --release` on the main: a good release goes to the nodes, a broken one stays there. |
 | `test/stub/main.py` | Fake main on port 8080 (`PORT`) serving `/api/network/release` and the package; `/tmp/lie.json` (`LIE`) makes it lie. |
 | `test/stub/server.mjs`, `docs.mjs` | Fake panel, fake docs that ask the server for their pages. |
 | `watch/worker.test.mjs` | Alert once / remind after 30 min / resolved; 3 asks; 503 with `failing`. Run: `node --test`. |
@@ -217,4 +231,4 @@ Rule: after any deploy change run `test/run.sh`. It asserts on log lines, not ti
 7. **Newer Node.js**: take `SHASUMS256.txt.asc` of the version from nodejs.org, check it with the keys of [nodejs/release-keys](https://github.com/nodejs/release-keys) (`gpg --verify`), and put the version and the sums of `linux-x64.tar.xz` and `linux-arm64.tar.xz` in `install.sh`. CI reads them from there.
 8. **Newer images**: the digest is the one the registry gives for the tag (`docker buildx imagetools inspect debian:13`). Debian is in `release.sh` and in `.github/workflows/backend.yml`, the other two only there.
 
-Do not: write the server's folders with plain `>`; read them or the database without the checks above; put secrets in arguments; make `ship.sh` use the package's own `release.sh`; let `firewall.sh` follow links; make `health` stricter than "any HTTP answer".
+Do not: write the server's folders with plain `>`; read them or the database without the checks above; put secrets in arguments; make `ship.sh` use the package's own `release.sh`; let `firewall.sh` follow links; make `health` stricter than "any HTTP answer"; end an install without `confirm`, `go_back` or `abandon`; write a migration that takes something away the release before still uses.

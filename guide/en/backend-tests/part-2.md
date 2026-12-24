@@ -25,7 +25,7 @@ __main__.py
   Step content.test_content, test_content_module, test_content_storage
   Step kumi.test_kumi
   Step faults.test_database_outage, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
-       test_start_waits_for_database, test_file_limit
+       test_start_waits_for_database, test_migrations_wait, test_file_limit
   Step fuzz.test_network_fuzz   (only when named: "... fuzz")
   Step faults.test_disk_full, then faults.test_main_crash  (last: main becomes another process)
 ```
@@ -166,6 +166,9 @@ Runs `cqlsh -e` inside the ScyllaDB docker container, with `-u` and `-p` when `E
 #### `scylla_rows(statement)`
 Parses the cqlsh table: rows between the dashed line and the `(n rows)` line, split on `|`.
 
+#### `start_node_on(database, index)`
+A server on a database that is there already, `start_node` makes an empty one. Returns `(process, url)`.
+
 #### `start_node_again(process, index)`
 Starts the same command with the same environment and folder again (a restart of a node). Returns `(process, url)`.
 
@@ -282,6 +285,9 @@ Database port of a server that starts before PostgreSQL is back.
 
 #### `test_start_waits_for_database()`
 Starts a node whose database proxy is `down`: after 3 s it is still alive (it waits); when `up` it starts. Then with `down` again and `ANSEKAI_DATABASE_WAIT=2`, a fake `NOTIFY_SOCKET` and `WATCHDOG_USEC`, the binary must exit non-zero within 20 s with "startup failed" in stderr (no hang on the watchdog).
+
+#### `test_migrations_wait()`
+`ansekai --migrate` on a database of its own with a copy of the migrations folder; an option the program doesn't know ends with 2 and starts no server. An empty database gets every file. A new file that changes `users` while a session reads it (like the backup): others still read the table within seconds, a server starts meanwhile, and the file runs once the session ends. One that never gets its table gives up after `ANSEKAI_MIGRATE_SECONDS` and leaves nothing behind; one that is killed holds nothing; two at once run a file once. A server without anything to run starts while somebody holds the lock of the migrations. A wrong file is named, an empty one isn't taken for done.
 
 #### `test_file_limit()`
 Starts node 1, lowers its descriptor limit with `prlimit` to current+40, opens up to 300 connections, then proves the server stays alive, uses under 1 s CPU in 3 s (does not spin), and answers `/api/site` again after the flood closes. Its node runs with `ubsan-no-descriptors.supp`: UBSan opens a pipe to check the type of an object, with every descriptor in use it can't and reports a wrong type for every object it checks the first time, so the vptr check is off for this one server.

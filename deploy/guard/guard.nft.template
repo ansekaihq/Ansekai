@@ -1,6 +1,8 @@
 #!/usr/sbin/nft -f
 # Written by install.sh: one address can't flood the server; ufw opens the ports, this table limits what one address sends to them.
 # The limits are far above a player: a room at 128 ticks sends about 130 packets a second, a family or an office behind one address a few times that
+# Of v6 a home or a phone has a whole /64, so that is what counts as one address there. A provider hands out bigger blocks as easily: the /48 around it
+# has ten times the limit, enough for the many phones of a carrier in one
 
 table inet ansekai_guard
 delete table inet ansekai_guard
@@ -13,14 +15,17 @@ table inet ansekai_guard {
     # New connections a second of one address, TCP of games and HTTPS of the site
     set new4 { type ipv4_addr; flags dynamic, timeout; timeout 1m; size 262144; }
     set new6 { type ipv6_addr; flags dynamic, timeout; timeout 1m; size 262144; }
+    set new48 { type ipv6_addr; flags dynamic, timeout; timeout 1m; size 262144; }
 
     # Connections one address holds at once
     set open4 { type ipv4_addr; flags dynamic; size 262144; }
     set open6 { type ipv6_addr; flags dynamic; size 262144; }
+    set open48 { type ipv6_addr; flags dynamic; size 262144; }
 
     # UDP packets a second of one address, rooms and WebTransport
     set udp4 { type ipv4_addr; flags dynamic, timeout; timeout 1m; size 262144; }
     set udp6 { type ipv6_addr; flags dynamic, timeout; timeout 1m; size 262144; }
+    set udp48 { type ipv6_addr; flags dynamic, timeout; timeout 1m; size 262144; }
 
     chain input {
         type filter hook input priority filter - 10; policy accept;
@@ -31,12 +36,15 @@ table inet ansekai_guard {
         ip6 saddr @cloudflare6 tcp dport { 80, 443 } accept
 
         tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new4 { ip saddr limit rate over 50/second burst 100 packets } counter drop
-        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new6 { ip6 saddr limit rate over 50/second burst 100 packets } counter drop
+        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } counter drop
+        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @new48 { ip6 saddr & ffff:ffff:ffff:: limit rate over 500/second burst 1000 packets } counter drop
 
         tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @open4 { ip saddr ct count over 1024 } counter reject with tcp reset
-        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @open6 { ip6 saddr ct count over 1024 } counter reject with tcp reset
+        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @open6 { ip6 saddr & ffff:ffff:ffff:ffff:: ct count over 1024 } counter reject with tcp reset
+        tcp dport { 80, 443, @TLS_PORT@, @TCP_PORT@ } ct state new add @open48 { ip6 saddr & ffff:ffff:ffff:: ct count over 10240 } counter reject with tcp reset
 
         udp dport { 443, @TLS_PORT@, @UDP_PORT@ } add @udp4 { ip saddr limit rate over 5000/second burst 10000 packets } counter drop
-        udp dport { 443, @TLS_PORT@, @UDP_PORT@ } add @udp6 { ip6 saddr limit rate over 5000/second burst 10000 packets } counter drop
+        udp dport { 443, @TLS_PORT@, @UDP_PORT@ } add @udp6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 5000/second burst 10000 packets } counter drop
+        udp dport { 443, @TLS_PORT@, @UDP_PORT@ } add @udp48 { ip6 saddr & ffff:ffff:ffff:: limit rate over 50000/second burst 100000 packets } counter drop
     }
 }

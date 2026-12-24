@@ -54,8 +54,8 @@ depth n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SAVEP
 Migrations:
 
 ```
-pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
- -> sorted *.sql files -> skip names already in schema_migrations
+sorted *.sql files not in schema_migrations -> none: done, no lock
+pg_try_advisory_lock(7262341), again every 2 s -> CREATE TABLE IF NOT EXISTS schema_migrations -> the list again
  -> BEGIN; execute(file); INSERT name; COMMIT   (any exception: ROLLBACK, rethrow)
  -> pg_advisory_unlock
 ```
@@ -69,7 +69,7 @@ pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
 | `t_connection` | `thread_local std::unique_ptr<Database>` | one connection per thread |
 | `broken_`, `transaction_depth` | inside each `Database` | one thread only |
 | applied migrations | database table `schema_migrations` (`name`, `applied_at`) | the runner checks names only |
-| migration SQL | files in `backend/migrations/` | read at start from the source tree |
+| migration SQL | files in `backend/migrations/` | read at start from the source tree, or by `ansekai --migrate` from a release |
 
 The module writes no other files.
 
@@ -94,6 +94,8 @@ The module writes no other files.
 - `Transaction` destructor rolls back and swallows `DatabaseError`. A rollback that couldn't be sent marks the connection `broken_`, its open transaction must not end up in the next one.
 - `commit()` throws (`25P02`) when a statement of the transaction failed before, also when the code caught that error.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
+- A migration that needs a table somebody else holds, like the nightly backup, waits 3 s for it (`lock_timeout`), lets the others through and tries again, 24 h at the start of a server and half an hour as a step of a release. PostgreSQL ends the statement of a server that is gone within 5 s.
+- A server with nothing to run waits for no lock, so the release before opens while or after a newer one changed the database.
 
 ## Security boundaries
 

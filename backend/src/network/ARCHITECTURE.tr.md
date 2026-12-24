@@ -104,7 +104,7 @@ homes::call_member
 ### 2.6 Bir release bir node'a ulaşır
 
 ```
-main: releases_path içinde latest.json (+ .sig)
+main: releases_path içinde latest.json (+ .sig), release.sh onu sürüm main'de cevap verince çevirir
 rollouts::step her rollout_check_seconds
    open_rollout (daha yeni sequence) -> rollouts + rollout_members satırları
    canary: ilk node'a ask() -> POST /api/network/release/take (ticket "-","-")
@@ -112,8 +112,9 @@ rollouts::step her rollout_check_seconds
          -> GET /api/network/release ve /release/package alır (network key başlığıyla)
          -> kendi root anahtarıyla imzaları doğrular, kurar
    node: updating::refresh request.json okur -> yeni oda yok, deadline'da kapat, status.json yazar
-   main: follow() GET /api/network/release/take okur; gossip "release N" gösterir -> üye done
-   canary_minutes sonra: bekleyen node'lardan en çok `wave` tanesini aynı anda ister; hata -> rollout 'failed'
+   main: follow() GET /api/network/release/take okur; node'un sağlık kontrolünden sonra done,
+         ya da gossip 30 kontrol boyunca "release N" gösterir -> üye done
+   canary_minutes sonra, done bir node onu hâlâ çalıştırıyorken: bekleyen node'lardan en çok `wave` tanesini aynı anda ister; hata -> rollout 'failed'
 ```
 
 ## 3. Durum ve nerede yaşadığı

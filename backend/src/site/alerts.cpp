@@ -1,6 +1,7 @@
 #include "ansekai/site/alerts.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/mail/mail.hpp"
@@ -44,9 +45,12 @@ using Clock = std::chrono::steady_clock;
  */
 constexpr std::chrono::seconds kSendEvery(5);
 constexpr std::chrono::minutes kRemindEvery(30); // A problem that holds is told again this often
+constexpr std::chrono::minutes kSendAgain(1);    // A message no channel took goes again after this
+constexpr int kNoticeTries = 12;                 // Rounds a notice waits for a channel before the ones behind it go on
 constexpr double kDiskFull = 0.85;
 constexpr int64_t kSecurityWaits = 7 * 24 * 3600; // A security update of the system that waited this long for a release is a problem
 constexpr double kDiskBroken = 0.95; // The health of the server fails above this
+constexpr int64_t kBackupOld = 50 * 3600; // The backup runs every night, two nights without a good one are a problem
 constexpr uint64_t kFailedRequests = 10;  // 5xx in half a minute that make a problem, when they are 5 % of the requests or more
 constexpr uint64_t kSlowRequests = 15;    // Requests over a second in half a minute
 constexpr long kSendSeconds = 10;
@@ -69,8 +73,9 @@ namespace
     {
         std::string title;
         std::string detail;
-        Clock::time_point told_at{};
+        Clock::time_point told_at{}; // The last try, also one that failed
         bool told = false;
+        bool failed = false; // No channel took the last message about it
         bool over = false;
     };
 
@@ -83,6 +88,7 @@ namespace
     std::vector<std::filesystem::path> folders;
     std::filesystem::path marker;
     std::filesystem::path os_updates; // What ansekai-os-check counted: the security updates that wait and since when
+    std::filesystem::path backup;     // How the last backup of the database ended, ansekai-backup writes it
 
     std::string server_name()
     {
@@ -102,7 +108,7 @@ namespace
     bool post_json(const std::string &url, const json &body)
     {
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        std::string text = body.dump();
+        std::string text = body.dump(-1, ' ', false, json::error_handler_t::replace);
         std::string answer;
         long status = 0;
         curl_slist *list = curl_slist_append(nullptr, "Content-Type: application/json");
@@ -129,7 +135,7 @@ namespace
 
     json channels()
     {
-        json read = json::parse(ansekai::site::settings()->alerts, nullptr, false);
+        json read = ansekai::core::parse_json(ansekai::site::settings()->alerts);
 
         return read.is_object() ? read : json::object();
     }
@@ -177,13 +183,34 @@ namespace
         return sent;
     }
 
-    // What the main does with a problem, of its own or of a node
-    void take(const Event &event)
+    // Whether a message reached somebody, or there is no channel it could go to
+    bool reached(const json &sent)
+    {
+        return sent.empty() || std::ranges::any_of(sent, [](const json &took) { return took == true; });
+    }
+
+    // The start of a text, never half a letter of it
+    std::string start_of(std::string text, std::size_t most)
+    {
+        if (text.size() > most)
+        {
+            while (most > 0 && (static_cast<unsigned char>(text[most]) & 0xC0) == 0x80)
+            {
+                most--;
+            }
+
+            text.resize(most);
+        }
+
+        return text;
+    }
+
+    // What the main does with a problem, of its own or of a node, false when no channel took a notice
+    bool take(const Event &event)
     {
         if (event.action == "tell")
         {
-            send("Notice", event.title, event.detail);
-            return;
+            return reached(send("Notice", event.title, event.detail));
         }
 
         std::scoped_lock lock(mutex);
@@ -200,6 +227,8 @@ namespace
         {
             found->second.over = true;
         }
+
+        return true;
     }
 
     void queue(Event event)
@@ -212,32 +241,64 @@ namespace
         }
     }
 
+    // The first event of the line was told, only the thread of the alerts takes one away
+    void told()
+    {
+        std::scoped_lock lock(mutex);
+
+        events.pop_front();
+    }
+
+    // The name of the main as the database told it last: a node whose database is away still knows whom to tell of that
+    std::string main_name()
+    {
+        static std::string known; // Only the thread of the alerts comes here
+
+        try
+        {
+            auto rows = ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1", {}, std::chrono::seconds(2));
+            known = rows.empty() ? "" : *rows.front()[0];
+        }
+        catch (const ansekai::db::DatabaseError &)
+        {
+        }
+
+        return known;
+    }
+
     // Events of this server leave: to the admins on the main, to the main on a node; one the main didn't take waits for the next round
     void deliver()
     {
-        std::deque<Event> waiting;
-
-        {
-            std::scoped_lock lock(mutex);
-            waiting.swap(events);
-        }
-
         bool main = ansekai::site::settings()->role != "node";
-        std::string home;
+        std::string home = main ? "" : main_name();
 
-        if (!main)
+        while (true)
         {
-            auto rows = ansekai::db::thread_connection().query("SELECT name FROM network_members WHERE role = 'main' LIMIT 1");
-            home = rows.empty() ? "" : *rows.front()[0];
-        }
+            Event event;
 
-        for (std::size_t index = 0; index < waiting.size(); index++)
-        {
-            const Event &event = waiting[index];
+            {
+                std::scoped_lock lock(mutex);
+
+                if (events.empty())
+                {
+                    return;
+                }
+
+                // A copy: it leaves the line once it was told, whatever goes wrong on the way
+                event = events.front();
+            }
 
             if (main)
             {
-                take(event);
+                static int tries = 0;
+
+                if (!take(event) && ++tries < kNoticeTries)
+                {
+                    return;
+                }
+
+                tries = 0;
+                told();
                 continue;
             }
 
@@ -247,56 +308,75 @@ namespace
                                                                        std::chrono::seconds(5));
 
             // The main has enough of this server for now, it keeps nothing back for that
-            if (!answer && answer.error().status == 429)
+            if (!answer && answer.error().status != 429)
             {
-                continue;
-            }
-
-            if (!answer)
-            {
-                std::scoped_lock lock(mutex);
-
-                events.insert(events.begin(), waiting.begin() + static_cast<long>(index), waiting.end());
                 return;
             }
+
+            told();
         }
     }
 
     // On the main: a problem is told when it starts and every half hour while it holds, the end of a told one once
     void remind()
     {
-        std::vector<std::tuple<std::string, std::string, std::string>> messages;
+        struct Message
+        {
+            std::string key;
+            std::string state;
+            std::string title;
+            std::string detail;
+            bool over;
+        };
+
+        std::vector<Message> messages;
 
         {
             std::scoped_lock lock(mutex);
 
             for (auto problem = active.begin(); problem != active.end();)
             {
-                if (problem->second.over)
-                {
-                    if (problem->second.told)
-                    {
-                        messages.emplace_back("Resolved", problem->second.title, "");
-                    }
+                Active &about = problem->second;
+                auto since = Clock::now() - about.told_at;
 
+                if (about.over && !about.told)
+                {
                     problem = active.erase(problem);
                     continue;
                 }
 
-                if (!problem->second.told || Clock::now() - problem->second.told_at >= kRemindEvery)
+                if (about.failed ? since >= kSendAgain : about.over || !about.told || since >= kRemindEvery)
                 {
-                    messages.emplace_back(problem->second.told ? "Still a problem" : "Problem", problem->second.title, problem->second.detail);
-                    problem->second.told = true;
-                    problem->second.told_at = Clock::now();
+                    messages.push_back({problem->first, about.over ? "Resolved" : about.told ? "Still a problem" : "Problem", about.title, about.over ? "" : about.detail, about.over});
                 }
 
                 ++problem;
             }
         }
 
-        for (const auto &[state, title, detail] : messages)
+        for (const Message &message : messages)
         {
-            send(state, title, detail);
+            bool took = reached(send(message.state, message.title, message.detail));
+            std::scoped_lock lock(mutex);
+            auto found = active.find(message.key);
+
+            if (found == active.end())
+            {
+                continue;
+            }
+
+            Active &about = found->second;
+
+            if (took && message.over && about.over)
+            {
+                active.erase(found);
+                continue;
+            }
+
+            // A problem that came back while its end was told is a new one
+            about.told = took ? !message.over : about.told;
+            about.failed = !took;
+            about.told_at = Clock::now();
         }
     }
 
@@ -320,6 +400,38 @@ namespace
         catch (const std::exception &)
         {
             return false;
+        }
+    }
+
+    // A backup that failed is only seen on the day it is needed, so it is told. A server that never made one has no file and nothing to tell
+    void check_backup(const std::string &self, int64_t now)
+    {
+        std::ifstream file(backup);
+        json last = file ? json::parse(file, nullptr, false) : json();
+
+        if (!last.is_object())
+        {
+            return;
+        }
+
+        bool ok = !last.contains("ok") || !last["ok"].is_boolean() || last["ok"].get<bool>();
+        int64_t good = last.contains("good") && last["good"].is_number_integer() ? last["good"].get<int64_t>() : 0;
+        std::string message = last.contains("message") && last["message"].is_string() ? start_of(last["message"].get<std::string>(), 300) : "";
+        int64_t age = std::abs(now - good); // A clock that jumped back makes the last good one lie ahead
+
+        if (!ok)
+        {
+            ansekai::site::alerts::raise("backup", "The backup of the database failed on " + self,
+                                         (message.empty() ? "" : message + ". ") + (good > 0 ? "The last good one is " + std::to_string(age / 86400) + " days old" : "There is no good one yet") +
+                                             ", see journalctl -u ansekai-backup");
+        }
+        else if (good > 0 && age >= kBackupOld)
+        {
+            ansekai::site::alerts::raise("backup", "The database of " + self + " has no new backup", "The last one is " + std::to_string(age / 86400) + " days old, see systemctl status ansekai-backup.timer");
+        }
+        else
+        {
+            ansekai::site::alerts::clear("backup");
         }
     }
 
@@ -360,6 +472,8 @@ namespace
         {
             ansekai::site::alerts::clear("security updates");
         }
+
+        check_backup(self, now);
 
         if (database_answers())
         {
@@ -523,7 +637,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -634,7 +748,7 @@ namespace
     Response from_member(const Request &request)
     {
         auto member = ansekai::rooms::network::caller(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!member || !body.is_object() || ansekai::site::settings()->role == "node")
         {
@@ -655,7 +769,7 @@ namespace
         }
 
         // The admin reads who says it: the message comes from the main, the words are of the member
-        take({action, *member + " " + text("key"), *member + " says: " + text("title").substr(0, 300), text("detail").substr(0, 1000)});
+        take({action, *member + " " + text("key"), *member + " says: " + start_of(text("title"), 300), start_of(text("detail"), 1000)});
 
         return {.body = "{}"};
     }
@@ -681,6 +795,7 @@ void ansekai::site::alerts::configure(const core::Config &config)
 
     marker = (folders.empty() ? std::filesystem::path(".") : folders.front()) / ".running";
     os_updates = config.os_updates_path;
+    backup = std::filesystem::path(config.release_state_path) / "backup.json";
 
     if (const char *api = std::getenv("ANSEKAI_TELEGRAM_API"); api != nullptr && *api != '\0')
     {

@@ -78,7 +78,29 @@ old_tcp_port=$tcp_port
 old_udp_port=$udp_port
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
-fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+fail() { reason=$*; printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# However this run ends: a release that is in place and was never checked goes, the release before comes back, and the server takes rooms again
+# Without it the next start of the server would be the first on a release nobody looked at
+reason=""
+drained=false                  # The server was asked to take no new rooms
+unchecked=false                # The new release is in place and its health check didn't come yet
+finish() {
+    local code=$?
+    trap - EXIT
+
+    # One that failed before it was in place said why itself
+    if $unchecked && [[ -f /var/lib/ansekai-release/trying ]]; then
+        "$RELEASE" abandon || true
+        # The last line is what the admin of the main reads about a node that failed
+        printf '\033[31merror:\033[0m the install stopped before the release was checked: %s\n' "${reason:-the lines above say why}" >&2
+        ((code != 0)) || code=1
+    fi
+
+    ! $drained || "$RELEASE" undrain || true
+    exit "$code"
+}
+trap finish EXIT
 
 # The program that listens on a port as "name pid", empty when none does, TCP unless udp is given
 port_owner() {
@@ -366,7 +388,7 @@ elif [[ $mode != build ]] && $update_caddy; then
 fi
 
 if [[ $mode != build ]] && [[ -f $CADDY_LIST ]]; then
-    caddy_version=$(caddy version | grep -oE '^v[0-9]+\.[0-9]+' | tr -d v)
+    caddy_version=$(caddy version | grep -oE '^v[0-9]+\.[0-9]+' | tr -d v || true)
     [[ $(printf '%s\n2.10\n' "$caddy_version" | sort -V | head -1) == "2.10" ]] || fail "Caddy 2.10 or newer is needed for X25519MLKEM768, this is $(caddy version)"
 fi
 
@@ -517,12 +539,13 @@ chmod 640 "$ETC/secret.key"
 if [[ $mode == release ]]; then
     say "Release"
     "$RELEASE" build "$here"
-    manifest=/opt/ansekai/releases/latest.json
+    # The nodes don't see it yet, latest.json moves to it once it answers here
+    manifest=$(readlink -f /opt/ansekai/releases/built.json)
 
     # The rooms of the main end before it installs like on any server, it takes rooms again whatever happens next
     if [[ $now == false ]]; then
         say "Rooms"
-        trap '"$RELEASE" undrain' EXIT
+        drained=true
         "$RELEASE" drain
     fi
 fi
@@ -534,9 +557,12 @@ if [[ $mode != build ]]; then
     ! command -v /usr/local/sbin/ansekai-os-check >/dev/null || /usr/local/sbin/ansekai-os-check || true
 fi
 
+# From here to the health check one install runs at a time, a restart of the server in between takes no release of its own
 if [[ $mode == release || $mode == package ]]; then
-    say "Install the release"
-    "$RELEASE" apply "$manifest" --no-restart
+    mkdir -p /var/lib/ansekai-release
+    exec 8>/var/lib/ansekai-release/install.lock
+    flock -n 8 || { echo "another install runs here, this one waits for it"; flock -w 7200 8 || fail "the other install doesn't end"; }
+    export ANSEKAI_INSTALL_LOCK=1
 fi
 
 say "PostgreSQL"
@@ -546,7 +572,7 @@ if [[ ! -f "$ETC/ansekai.env" ]]; then
     # Written once, the mail server and Google go in here by hand and stay
     # A secret is never an argument of a program: ps shows those to every user of the server. Bash puts it in, a builtin isn't a process
     umask 027
-    env_text=$(sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" "$DEPLOY/ansekai.env.template")
+    env_text=$(sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" "$(dirname "$RELEASE")/ansekai.env.template")
     printf '%s\n' "${env_text//@PASSWORD@/$(openssl rand -hex 24)}" >"$ETC/ansekai.env"
     umask 022
     chown root:ansekai "$ETC/ansekai.env"
@@ -566,6 +592,13 @@ else
 fi
 
 runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || runuser -u postgres -- createdb -O ansekai ansekai
+
+# After the database, the release brings it to its build before anything switches: the server that runs goes on until then
+if [[ $mode == release || $mode == package ]]; then
+    say "Install the release"
+    unchecked=true
+    "$RELEASE" apply "$manifest" --no-restart
+fi
 
 # The address and the ports follow the options, everything else in the file stays as it was written.
 # The value goes through the environment of awk, not its arguments: the secret of the frontend is one of them
@@ -643,6 +676,9 @@ chmod 600 "$ETC/panel.env" "$ETC/docs.env"
 if [[ $mode == source ]]; then
     build_code
 
+    say "Database"
+    bash "$DEPLOY/scripts/migrate.sh" /opt/ansekai
+
     # The pages write their own cache while they run
     chown -R ansekai-web:ansekai-web "$SRC/Ansekai/frontend/.next"
     [[ -z "$docs" ]] || chown -R ansekai-docs:ansekai-docs "$SRC/Docs/.next"
@@ -690,6 +726,10 @@ sysctl -q --system >/dev/null || true
 for unit in "$DEPLOY"/systemd/*; do
     install -m 644 "$unit" /etc/systemd/system/
 done
+
+# The nights count from here, a timer that never runs is told to the admins as well
+[[ -f /var/lib/ansekai-release/backup.json ]] ||
+    { mkdir -p /var/lib/ansekai-release && printf '{"at": 0, "ok": true, "good": %s, "message": ""}\n' "$(date +%s)" >/var/lib/ansekai-release/backup.json; }
 
 systemctl daemon-reload
 systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
@@ -829,10 +869,9 @@ systemctl start ansekai-certs.timer ansekai-backup.timer
 # A release that doesn't answer goes back to the one before, the server never stays down on a bad release
 if [[ $mode == release || $mode == package ]]; then
     say "Health"
-    if ! "$RELEASE" health; then
-        "$RELEASE" rollback || true
-        fail "the new release didn't answer and the one before runs again, look at journalctl -u ansekai-backend"
-    fi
+    # It goes back by itself and says so, and on the main the nodes get the release from here on
+    unchecked=false
+    "$RELEASE" confirm || exit 1
     echo "the release answers"
 fi
 

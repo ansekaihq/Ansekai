@@ -54,8 +54,8 @@ derinlik n: SAVEPOINT ansekai_n ... RELEASE SAVEPOINT ansekai_n / ROLLBACK TO SA
 Migration'lar:
 
 ```
-pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
- -> sıralı *.sql dosyaları -> adı schema_migrations'ta olanları atla
+schema_migrations'ta olmayan sıralı *.sql dosyaları -> hiç yok: bitti, kilit yok
+pg_try_advisory_lock(7262341), 2 sn'de bir yeniden -> CREATE TABLE IF NOT EXISTS schema_migrations -> liste yeniden
  -> BEGIN; execute(dosya); INSERT ad; COMMIT   (istisna olursa: ROLLBACK, tekrar fırlat)
  -> pg_advisory_unlock
 ```
@@ -69,7 +69,7 @@ pg_advisory_lock(7262341) -> CREATE TABLE IF NOT EXISTS schema_migrations
 | `t_connection` | `thread_local std::unique_ptr<Database>` | thread başına bir bağlantı |
 | `broken_`, `transaction_depth` | her `Database`'in içinde | tek thread kullanır |
 | uygulanmış migration'lar | veritabanı tablosu `schema_migrations` (`name`, `applied_at`) | çalıştırıcı yalnızca adlara bakar |
-| migration SQL'i | `backend/migrations/` dosyaları | başlangıçta kaynak ağacından okunur |
+| migration SQL'i | `backend/migrations/` dosyaları | başlangıçta kaynak ağacından, ya da `ansekai --migrate` ile bir sürümden okunur |
 
 Modül başka dosya yazmaz.
 
@@ -94,6 +94,8 @@ Modül başka dosya yazmaz.
 - `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar. Gönderilemeyen bir geri alma bağlantıyı `broken_` diye işaretler, açık kalan transaction bir sonrakine karışmamalıdır.
 - `commit()`, transaction'ın bir ifadesi daha önce başarısız olduysa fırlatır (`25P02`), kod o hatayı yakalamış olsa bile.
 - Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
+- Başkasının, örneğin gece yedeğinin tuttuğu bir tabloya ihtiyaç duyan migration onu 3 sn bekler (`lock_timeout`), diğerlerine yol verir ve yeniden dener; sunucu başlangıcında 24 saat, bir sürümün adımı olarak yarım saat boyunca. PostgreSQL, giden bir sunucunun ifadesini 5 sn içinde bitirir.
+- Çalıştıracak bir şeyi olmayan sunucu hiçbir kilidi beklemez; böylece önceki sürüm, daha yenisi veritabanını değiştirirken ya da değiştirdikten sonra da açılır.
 
 ## Güvenlik sınırları
 

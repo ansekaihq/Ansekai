@@ -143,8 +143,9 @@ Sunucuların birbirine gönderdiği şeyler (gossip paketleri, çağrılar, tick
 - `readable(format)`: constexpr, oldest <= format <= newest ise true.
 - `overlaps(oldest, newest)`: constexpr, iki aralığın ortak bir formatı var mı. `network.cpp` içinde kullanılır.
 - `sending()`: gönderilecek format: ölü olmayan her üyenin en küçük `newest` değeri (hiç söylemeyen bir üye 1 sayılır), ancak asla `kOldest` altına inmez, bu yüzden bugün her zaman 2 verir.
-- `software()`: bu sunucunun çalıştırdığı build (sürüm, bir sürümden kurulmuşsa artı release numarası).
-- `read_release(state_path)`: bu sunucunun kurulduğu release'i okur; hiçbir thread `software` sormadan önce başlangıçta bir kez çağırın.
+- `software()`: bu sunucunun çalıştırdığı build (sürüm, bir release çalıştırıyorsa artı numarası); arada bir yeniden okunur.
+- `read_release(state_path)`: bu sunucunun çalıştırdığı release'i, programının bulunduğu klasörden bulur; başlangıçta bir kez çağırın.
+- `release_of(software)`: bir sunucunun build'i için söylediği metindeki release numarası, yoksa -1.
 - `of(request)`: bir çağrının kendisinin olduğunu söylediği format; başlık yoksa 1; okunamayan başlık metni 0 verir.
 
 ### `backend/include/ansekai/network/quic_client.hpp` — bir üyeye QUIC istemcisi (uygulama: `quic_client.cpp`, başka bir bölüm)
@@ -158,7 +159,9 @@ Sunucuların birbirine gönderdiği şeyler (gossip paketleri, çağrılar, tick
 - `add_routes(router, config)`: bir üyeye bu sunucunun release'ini ve paketini veren route'lar, yalnızca ağ anahtarını bilen üyeye. Soran hiçbir şeye güvenmez: `release.sh` imzaları kendi root anahtarına göre kontrol eder.
 
 ### `backend/include/ansekai/network/rollouts.hpp` — release'leri node'lara taşımak (uygulama: `rollouts.cpp`)
-Main, imzaladığı her release'i node'larına götürür: önce bir node (canary), sonra aynı anda birkaçı. Node'a bir çağrıyla sorulur, odaları bitince en yeni release'i root olarak alır ve gossip bunu gösterdiğinde iş biter. Başarısız olan bir node, yönetici yeniden deneyene veya atlayana kadar rollout'u durdurur; daha yeni bir release rollout'un yerini alır.
+Main, imzalayıp kendisi de çalıştırdığı her release'i node'larına götürür: önce bir node (canary), sonra aynı anda birkaçı. Node'a bir çağrıyla sorulur, odaları bitince en yeni release'i root olarak alır ve sağlık kontrolünden geçtiğini söylediğinde iş biter. Başarısız olan bir node, yönetici yeniden deneyene veya atlayana kadar rollout'u durdurur; daha yeni bir release rollout'un yerini alır.
+- `approved(database)`: canary'nin yeterince uzun çalıştırdığı en yeni release; bir node'un kendi açılışında aldığı budur. `releases.cpp` kullanır.
+- `stopped(database)`: en yeni rollout duraklatılmış ya da bir hatayla durmuş mu.
 - `run(stop, config)`: release'leri izler ve durdurulana kadar mevcut thread üzerinde taşır; yalnızca bir main bir şey yapar. `main.cpp` tarafından bir jthread içinde çağrılır.
 - `add_routes(router)`: yönetici ağ sayfasındaki rollout route'ları.
 

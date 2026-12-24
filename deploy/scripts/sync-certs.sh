@@ -43,5 +43,8 @@ chmod 640 "$ETC/tls.env"
 chown root:ansekai "$ETC/tls.env"
 echo "new certificate for $domain"
 
-# Rooms that run now end, a renewal comes about every two months
+# Rooms that run now end, a renewal comes about every two months. The restart is about the certificate: ansekai-release-check runs with it and
+# takes no release of the network while this file is there
+trap 'rm -rf "$work"; rm -f /run/ansekai-keep-release' EXIT
+touch /run/ansekai-keep-release
 systemctl try-restart ansekai-backend

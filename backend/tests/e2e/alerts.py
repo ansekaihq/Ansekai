@@ -13,6 +13,7 @@ import time
 from harness import *  # noqa: F401,F403
 
 ALERTS_PORT = PORT + 9
+NODE_PROXY_PORT = PORT + 48  # The database of a node of the tests, it breaks here
 TOKEN = "123456789:AAtestTOKENtestTOKENtestTOKENtest123"
 OS_UPDATES = os.path.join(tempfile.mkdtemp(), "os-updates.json")  # What ansekai-os-check would count on the main
 received = []
@@ -107,6 +108,24 @@ def test_alerts(admin, path):
     counted(0, 0)
     check(waited("discord", "Resolved: 3 security updates wait on") is not None, "and the release that installed them")
 
+    # A backup that failed, one that stopped coming, and the good one after them; ansekai-backup writes how it ended
+    def backed_up(**result):
+        os.makedirs(server_environment["ANSEKAI_RELEASE_STATE"], exist_ok=True)
+        path_ = f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json"
+        json.dump(result, open(path_ + ".part", "w"))
+        os.replace(path_ + ".part", path_)
+
+    now = int(time.time())
+    # The text ends in the middle of a letter once it is cut, the message has to go out all the same
+    backed_up(at=now, ok=False, good=now - 3 * 86400, message="x" * 299 + "ğ")
+    failed = waited("discord", "Problem: The backup of the database failed on")
+    check(failed is not None and "3 days old" in failed["text"], f"a backup that failed is told with the age of the last good one, got {failed}")
+    backed_up(at=now, ok=True, good=now, message="")
+    check(waited("discord", "Resolved: The backup of the database failed on") is not None, "and the good one after it")
+    backed_up(at=now - 4 * 86400, ok=True, good=now - 4 * 86400, message="")
+    check(waited("discord", "has no new backup") is not None, "backups that stopped coming are told as well")
+    os.remove(f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json")
+
     # A node that stops is down until it comes back, the admins hear both
     node, node_url = start_node(0)
     code = forget_member(admin, path, node_url)
@@ -145,6 +164,34 @@ def test_alerts(admin, path):
         check(waited("discord", "started again after it stopped without a shutdown", seconds=40) is not None, "a crash is told when the node starts again")
     finally:
         stop_node(node)
+
+
+def test_database_alert(admin, path):
+    # A node whose database is away tells the main of just that: it knows the name of the main from before, and nothing is lost on the way
+    from faultproxy import FaultProxy
+
+    call("POST", "/api/admin/alerts", {"email": True, "discordWebhook": f"http://127.0.0.1:{ALERTS_PORT}/discord"}, cookie=admin, extra={"X-Ansekai-Admin": path})
+    proxy = FaultProxy(NODE_PROXY_PORT, 5432)
+    node, node_url = start_node(0, DATABASE_URL=f"postgresql://postgres@127.0.0.1:{NODE_PROXY_PORT}/{NODE_DATABASES[0]}")
+
+    try:
+        code = forget_member(admin, path, node_url)
+        check(call("POST", "/api/setup", {"role": "node", "code": code, "name": node_url, "language": "en", "region": "Europe"}, base=node_url)[0] == 201, "a node joins")
+        time.sleep(8)  # Its alerts look at the network once while the database is there
+
+        # Hanging is the harder one: every statement waits for its timeout
+        for mode in ("down", "hang"):
+            received.clear()
+            proxy.set("down")
+            proxy.set(mode)
+            check(waited("discord", f"PostgreSQL doesn't answer {node_url}", seconds=60) is not None,
+                  f"a database that is away ({mode}) is told, got {[message['text'] for message in received]}")
+            proxy.set("down")
+            proxy.set("up")
+            check(waited("discord", f"Resolved: {node_url} says: PostgreSQL doesn't answer", seconds=60) is not None, "and that it is back")
+    finally:
+        stop_node(node)
+        proxy.close()
 
 
 def test_watchdog():

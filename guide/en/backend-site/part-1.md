@@ -51,7 +51,7 @@ any code:  alerts::raise(key,title,detail) / clear(key) / tell(title,detail)
               |  put an Event in the in-memory queue `events`
               v
 alerts::run loop (every 5 s)
-   check()   (every check_every = 30 s) -> raise/clear for disk, os updates, database,
+   check()   (every check_every = 30 s) -> raise/clear for disk, os updates, backup, database,
                                            scylla, 5xx errors, slow requests, dead members
    deliver() -> on the main: take(event)      -> active map or send() for "tell"
                 on a node:   POST /api/network/alert to the main (from_member -> take)
@@ -363,15 +363,15 @@ Registers: `GET /api/account/telegram`, `POST /api/account/telegram/link`, `POST
 
 ### `src/site/alerts.cpp` — problems of the servers to the admins
 
-Constants: `kSendEvery = 5 s` (loop step), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` in seconds, `kDiskBroken = 0.95` (health fails), `kFailedRequests = 10` (5xx in half a minute), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (open problems of one node), `kNoticesOfMember = 20` (its notices and its new problems in an hour, each).
+Constants: `kSendEvery = 5 s` (loop step), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` in seconds, `kBackupOld = 50 h` (two nights without a good backup), `kSendAgain = 1 min` (a message no channel took goes again after this), `kNoticeTries = 12`, `kDiskBroken = 0.95` (health fails), `kFailedRequests = 10` (5xx in half a minute), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (open problems of one node), `kNoticesOfMember = 20` (its notices and its new problems in an hour, each).
 
-State (all behind one `mutex`): `events` (queue, max 1000), `raised` (key to title, the keys of this server that hold now, so the same problem goes once), `active` (on the main: every problem of the network, with `told_at`, `told`, `over`), `telegram_api`, `check_every` (30 s by default), `folders`, `marker`, `os_updates`. `wait_mutex` inside `run` is separate.
+State (all behind one `mutex`): `events` (queue, max 1000), `raised` (key to title, the keys of this server that hold now, so the same problem goes once), `active` (on the main: every problem of the network, with `told_at`, `told`, `failed`, `over`), `telegram_api`, `check_every` (30 s by default), `folders`, `marker`, `os_updates`, `backup`. `wait_mutex` inside `run` is separate.
 
 #### `struct Event { action, key, title, detail }`
 `action` is `raise`, `clear` or `tell`.
 
-#### `struct Active { title, detail, told_at, told, over }`
-A problem the main knows of.
+#### `struct Active { title, detail, told_at, told, failed, over }`
+A problem the main knows of. `told_at` is the last try, also one that failed; `failed` says that no channel took it.
 
 #### `server_name()`
 `node_name` or `"this server"`.
@@ -388,17 +388,21 @@ Parses `settings()->alerts` into an object; `{}` if broken.
 #### `send(state, title, detail)`
 One message to every channel set. Returns JSON with what each channel answered. Text is `state: title\ndetail\nnodeName`. Email: default on (`set.value("email", true)`), sends `mail::templates::kAlert` to every admin user that has an email; the mail goes to a PostgreSQL queue, so a missing database is caught and logged ("the mail of an alert failed") and `email` is false. Telegram: needs `telegramToken` and `telegramChat`. Discord: `discordWebhook`, body `{content}`. Blocks up to 10 s per channel; it is only called from the worker thread or the test route.
 
+#### `reached(sent)`, `start_of(text, most)`
+`reached`: whether at least one channel took a message, or there is none it could go to. `start_of`: the first bytes of a text, cut between two letters and never inside one.
+
 #### `take(event)`
-On the main: `tell` goes out at once as state "Notice". `raise` creates or updates the entry in `active` and sets `over = false`; `clear` marks an existing entry `over`. Takes the lock.
+On the main: `tell` goes out at once as state "Notice", and false comes back when no channel took it. `raise` creates or updates the entry in `active` and sets `over = false`; `clear` marks an existing entry `over`. Takes the lock.
 
 #### `queue(event)`
 Adds to `events` unless 1000 are waiting (then the event is dropped silently).
 
-#### `deliver()`
-Swaps the queue out under the lock. On the main each event goes to `take`. On a node it finds the main's name (`network_members` where role `main`) and POSTs `/api/network/alert` with `rooms::network::call` (5 s). On a failure it puts the unsent rest back at the front of the queue and returns, so order is kept and it retries next round. If there is no main row, it counts as failure. An answer 429 means the main has enough of this server for now: that event is let go and the next one is sent.
+#### `told()`, `main_name()`, `deliver()`
+`told` takes the first event out of the queue. `main_name` is the name of the main (`network_members` where role `main`, 2 s at most) as the database told it last: while the database of a node is away the name from before counts, or the node could never say that its database is away.
+`deliver` takes a copy of the first event, tells it and only then removes it, so whatever goes wrong on the way, an exception too, loses nothing. On the main the event goes to `take`; a notice no channel took stays for the next rounds, `kNoticeTries` at most, then the ones behind it go on. On a node it POSTs `/api/network/alert` to the main with `rooms::network::call` (5 s); a failure ends the round, order is kept and the next round tries again. Without a main row that is a failure as well. An answer 429 means the main has enough of this server for now: that event is let go and the next one is sent.
 
 #### `remind()`
-On the main only. Walks `active`: an `over` problem that was told gives "Resolved" and is erased (one never told is erased silently); a problem not told yet, or told 30 min ago, gives "Problem" or "Still a problem". Messages are collected under the lock and sent after it is released (sending blocks).
+On the main only. Walks `active`: an `over` problem that was told gives "Resolved" (one never told is erased silently); a problem not told yet, or told 30 min ago, gives "Problem" or "Still a problem". Messages are collected under the lock and sent after it is released (sending blocks). When a channel took one, the problem counts as told and a resolved one is erased; when none did, `failed` is set and the same message goes again after `kSendAgain`.
 
 #### `used_of(folder)`
 Share of a disk in use via `filesystem::space`; 0 on error.
@@ -406,8 +410,11 @@ Share of a disk in use via `filesystem::space`; 0 on error.
 #### `database_answers()`
 `SELECT 1` with a 2 s limit; false on any exception. Short on purpose: systemd asks `/api/health` and waits only so long.
 
+#### `check_backup(self, now)`
+Reads `backup.json`, where `ansekai-backup` writes how it ended (`ok`, `good` = when the last good one was, `message`). Raises `backup` when the last one failed, with the reason and the age of the last good one, or when the last good one is older than `kBackupOld`; clears it otherwise. No file, nothing to tell: a server on a developer's machine has none, `install.sh` makes the first one.
+
 #### `check(scylla_misses)`
-Every 30 s. Raises or clears: `disk <folder>` at 85 %; `security updates` when the file at `os_updates` (JSON `security` count, `since` epoch seconds) says updates wait 7 days or more; `database`; `scylla` (only when `scylla::enabled()`; needs two misses in a row; `scylla_misses` is kept by the caller); `errors` (from `http::take_counts()`: at least 10 failed and at least 5 % of requests; cleared when none failed or under 5 %); `slow` (15 or more over a second). A node returns here. The main also looks at `gossip::health()`: a member `dead` for at least `2 * check_every` (kept in a static `dead_since` map) raises `member <name>`; `alive` clears it; other states (suspect...) leave it as is. `take_counts` resets counters, so only this function should call it.
+Every 30 s. Raises or clears: `disk <folder>` at 85 %; `security updates` when the file at `os_updates` (JSON `security` count, `since` epoch seconds) says updates wait 7 days or more; `backup` through `check_backup`; `database`; `scylla` (only when `scylla::enabled()`; needs two misses in a row; `scylla_misses` is kept by the caller); `errors` (from `http::take_counts()`: at least 10 failed and at least 5 % of requests; cleared when none failed or under 5 %); `slow` (15 or more over a second). A node returns here. The main also looks at `gossip::health()`: a member `dead` for at least `2 * check_every` (kept in a static `dead_since` map) raises `member <name>`; `alive` clears it; other states (suspect...) leave it as is. `take_counts` resets counters, so only this function should call it.
 
 #### `health(request)`
 `GET /api/health`, public, for outside watchers. 200 `{status:"ok"}` or 503 `{status:"failing", failing:[...]}` where the list can contain `database`, `scylla` (enabled but not connected), `disk` (a folder at 95 %).
@@ -431,10 +438,10 @@ Regex check: https on discord.com, discordapp.com, ptb. or canary. discord.com a
 May this node raise or tell one more thing. A `raise` is fine for a problem that is open already. A new one needs fewer than `kProblemsOfMember` open ones of the node and fewer than `kNoticesOfMember` new ones in the last hour, because a problem that comes and goes is a message each time. A `tell` needs fewer than `kNoticesOfMember` in the last hour, counted apart; a `clear` is always fine. So one node that goes wrong doesn't bury the alerts of the others.
 
 #### `from_member(request)`
-`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 chars and detail at 1000. The title starts with `<member> says: `, so the admin reads which server the words are from. 429 `too_many_alerts` when `may_alert` says no.
+`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 bytes and detail at 1000 with `start_of`. The title starts with `<member> says: `, so the admin reads which server the words are from. 429 `too_many_alerts` when `may_alert` says no.
 
 #### `configure(config)` (public)
-Collects `config.storage_path` (default `"storage"`) and `config.cache_path` (default `"cache"`) via `weakly_canonical`, deduplicated, into `folders`. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`. Env `ANSEKAI_TELEGRAM_API` overrides the Telegram address; env `ANSEKAI_ALERTS_EVERY` (seconds, at least 1) sets `check_every` (for tests). Not thread safe; call before the threads start.
+Collects `config.storage_path` (default `"storage"`) and `config.cache_path` (default `"cache"`) via `weakly_canonical`, deduplicated, into `folders`. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`, `backup` = `backup.json` in `config.release_state_path`. Env `ANSEKAI_TELEGRAM_API` overrides the Telegram address; env `ANSEKAI_ALERTS_EVERY` (seconds, at least 1) sets `check_every` (for tests). Not thread safe; call before the threads start.
 
 #### `raise`, `clear`, `tell` (public)
 See the header. `raise` records `raised[key] = title` and queues only if new or the title changed. `clear` queues only if the key was raised. `tell` always queues. Safe from any thread; they never block on the network.
@@ -486,6 +493,8 @@ Backup: back the key file up apart from the database backups, a backup that leak
 | alerts `kDiskFull` | 0.85 | Disk problem raised |
 | alerts `kDiskBroken` | 0.95 | `/api/health` fails |
 | alerts `kSecurityWaits` | 7 days | Old security updates become a problem |
+| alerts `kBackupOld` | 50 h | No good backup for this long is a problem |
+| alerts `kSendAgain` / `kNoticeTries` | 1 min / 12 rounds | A message no channel took goes again; a notice waits this long at most |
 | alerts `kFailedRequests` | 10 | 5xx per window (and 5 % of requests) to raise `errors` |
 | alerts `kSlowRequests` | 15 | Requests over a second per window |
 | alerts queue size | 1000 | Events beyond are dropped |
@@ -519,7 +528,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 - `alerts::raise` dedupes by key and title together. If the title carries a changing number (like the disk percent) every change goes out as a new event, and each is told at once. Keep titles stable if you do not want that.
 - `http::take_counts()` resets the counters; only `check()` should call it, or the error and slow alerts go blind.
 - The queue drops events after 1000; a node that cannot reach the main for a long time loses the rest silently.
-- On a node, `deliver` retries forever without logging.
+- On a node, `deliver` retries forever without logging. An event leaves the queue only after it was told.
 - `raise` on a node prefixes the key with the node's name on the main (`from_member`); a `clear` from the node must use the same key.
 - `send` blocks for up to 10 s per channel. Never call it from a request thread; use `raise` or `tell`, which only queue.
 - `notify::tell` with `once = true` marks the event as told before sending; a failed send is not retried. You must call `clear` when the condition ends or the user will never hear of it again.

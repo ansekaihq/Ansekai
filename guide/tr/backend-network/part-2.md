@@ -70,13 +70,16 @@ Göndermek için kullanılacak biçimi döndürür. `kNewest` ile başlar, sonra
 Bir isteğin `X-Ansekai-Protocol` başlığını okur. Başlık yoksa çağrı, biçimlerin numarası olmadığı zamandan gelmiştir, bu yüzden 1 döner. Başlık sayı değilse 0 döner (0 hiçbir zaman okunabilir değildir). `std::from_chars` kullanır. Çağıran: `site.cpp` (biçimi okunabilir olmayan bir ağ çağrısını reddeder).
 
 #### `software()` — `protocol.cpp` içinde
-Bu sunucunun yapı (build) metnini döndürür. `ANSEKAI_VERSION` (derleme zamanı makrosu) ile başlar. `read_release` sonrasında `"<version> · release <n>"` olabilir. Metin düz bir global değişkendir, bu yüzden diğer thread'ler okumadan önce başlangıçta bir kez ayarlanmalıdır.
+Bu sunucunun yapı (build) metnini döndürür: `ANSEKAI_VERSION` (derleme zamanı makrosu) ve sürümden (release) kurulmuş bir sunucuda ardından `" · release <n>"`. Numara, bir mutex altında her 10 saniyede bir (`kReadEvery`) yeniden okunur: main, burada çalışan sürüme kurulum olmadan yeni bir numara verebilir (`release.sh` içindeki `renumber`) ve gossip o zaman yenisini söyler. Kopya döndürür, her thread çağırabilir.
 
 #### `read_release(const std::string &state_path)` — `protocol.cpp` içinde
-`<state_path>/manifest.json` dosyasını açar (sunucu bir sürümden (release) kurulduğunda `release.sh` yazar). Dosya, tamsayı bir `sequence` alanı olan bir nesneyse yazılım metnini sürüm artı `" · release <sequence>"` yapar. Kaynaktan derlenen bir sunucuda manifest yoktur ve düz sürümü korur. Bozuk ya da eksik dosya sessizce yok sayılır. `main.cpp` içinden `config.release_state_path` ile bir kez çağrılır.
+Bu programın sürümünün nerede olduğunu aklında tutar ve numarasını ilk kez okur. `folder_of_release` sürecin kendi yolunu (`/proc/self/exe`) alır: `<release>/src/Ansekai/backend/build/ansekai` içinde sürümün klasörü beş adım yukarıdadır ve içinde bir `version` dosyası varsa sayılır. `current` bağlantısına bakılmaz, o sırada başka bir sürümü gösteriyor olabilir. Sonra `running_release` o klasördeki `manifest.json` dosyasının `sequence` değerini alır; klasörü daha eski bir `release.sh` açtıysa orada manifest yoktur ve aynı version'ı adlandırdığı sürece `<state_path>/manifest.json` sayılır. Böylece önceki sürüme dönen bir sunucu, en son ne kurulmuş olursa olsun çalıştırdığını söyler. Kaynaktan derlenen bir sunucuda ikisi de yoktur ve düz sürümü korur. `main.cpp` içinden `config.release_state_path` ile bir kez çağrılır.
 
-#### anonim `software_text`
-`software()` fonksiyonunun döndürdüğü global metin; `ANSEKAI_VERSION` ile başlatılır.
+#### `release_of(std::string_view software)` — `protocol.cpp` içinde
+Bir sunucunun yapısı için söylediği metinde `kReleaseMark` (`" · release "`) işaretinin ardındaki numara; kaynaktan derlenmiş ya da henüz duyulmamış biri için -1. `rollouts.cpp` ve `releases.cpp` kullanır.
+
+#### anonim `release_folder`, `release_state`, `software_text`, `read_at`
+Sürümün klasörü, `release.sh`'nin durum klasörü, `software()` fonksiyonunun döndürdüğü metin ve ne zaman okunduğu; hepsi `mutex` altında.
 
 ### `backend/include/ansekai/network/network.hpp` — network.cpp'nin dış yüzü
 
@@ -522,7 +525,7 @@ Bir üyeye giden bağlantıları dinlendirmeden bırakır. Bir üye çıkarıld�
 - `join` içinde kodu kullanmak ve üyeyi eklemek tek bir transaction'dır. İkisini birlikte tutun: başarısız bir katılma kodu geçerli bırakmalı, tek bir kod asla iki üye yapmamalıdır.
 - Koddaki anahtar, yeni bir üyenin güveninin köküdür. `join_main` bilet anahtarını onunla karşılaştırmadan cevabın hiçbir parçası sayılmaz.
 - `store_join` ve `take_key` bir `Transaction` nesnesi kullanır; `commit()` öncesi dönerseniz geri alınır. `site_settings` değiştikten sonra `site::load(database)` çağrılmalıdır, yoksa önbellekteki ayarlar eski kalır (ve `peers::set_transport` güncellenmez).
-- `read_release`, başka herhangi bir thread `software()` çağırmadan önce çalışmalıdır, çünkü metin kilitli değildir.
+- `read_release` başlangıçta bir kez çalışır: ondan önce `software()` sürüm (release) numarası olmadan version'ı verir.
 - `sending()` her seferinde tüm gossip sağlık haritasını kopyalar; sıkı bir döngüde çağırmayın.
 - Tsunagi döngüsünün yaptığı hiçbir şey (`take_hello`, `take_frames`, `send_frame`) veritabanına dokunmamalıdır; `known_key` bu yüzden yalnızca gossip okur. Rotalar, veritabanını kullanabilen havuz thread'inde çalışır.
 - `TcpLink::call` içinde frame, sayacı da koruyan `writing_` altında mühürlenir ve yazılır. Mühürleme ve yazma birlikte kalmalıdır, yoksa frame'ler yanlış nonce alır ve bağlantı ölür. `writing_`'i `mutex_`'ten önce al ve `mutex_`'i tutarken asla yazma.

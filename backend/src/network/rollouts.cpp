@@ -1,5 +1,6 @@
 #include "ansekai/network/rollouts.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -34,9 +36,10 @@ using json = nlohmann::json;
 /**
  * Constants
  */
-constexpr std::string_view kReleaseMark = " · release "; // protocol::software() says "1.2.0 · release 57" on a server from a release
 constexpr int kMaxWave = 50;
 constexpr int kMaxCanaryMinutes = 7 * 24 * 60;
+constexpr int kSteadyChecks = 30; // A node nobody asked is done once gossip showed it on the release this often in a row, seven minutes and a half: one whose
+                                  // health check fails runs the release too until it goes back, and that check may take minutes
 
 namespace
 {
@@ -72,22 +75,30 @@ namespace
         return result;
     }
 
-    // The release a member runs as gossip tells it, -1 for one built from source or not heard of yet
-    int64_t release_of(const std::string &software)
+    using Health = std::map<std::string, ansekai::network::gossip::Health>;
+
+    // Whether gossip hears a member and it says it runs the release, or a newer one
+    bool runs(const Health &health, const std::string &name, int64_t sequence)
     {
-        auto at = software.find(kReleaseMark);
-        int64_t sequence = -1;
+        auto found = health.find(name);
 
-        if (at != std::string::npos)
-        {
-            std::string_view text = std::string_view(software).substr(at + kReleaseMark.size());
-            std::from_chars(text.data(), text.data() + text.size(), sequence);
-        }
-
-        return sequence;
+        return found != health.end() && found->second.status != "dead" && ansekai::network::protocol::release_of(found->second.software) >= sequence;
     }
 
-    // The newest release the main signed, install.sh --release points latest.json at it
+    // Whether a member ran the release at enough checks in a row
+    bool steady(const std::string &name, int64_t sequence, bool on_it)
+    {
+        static std::map<std::string, std::pair<int64_t, int>> seen; // Only the thread of the rollout comes here
+
+        auto &[of, checks] = seen[name];
+
+        checks = on_it ? (of == sequence ? checks + 1 : 1) : 0;
+        of = sequence;
+
+        return checks >= kSteadyChecks;
+    }
+
+    // The newest release the main signed and runs itself, release.sh points latest.json at it once it answered here
     std::optional<Release> latest(const ansekai::core::Config &config)
     {
         std::ifstream file(std::filesystem::path(config.releases_path) / "latest.json");
@@ -154,12 +165,13 @@ namespace
         }
     }
 
-    // What an asked node does: the state ansekai-release take writes there, a failure stops the rollout
-    void follow(Database &database, int64_t sequence, const Member &member)
+    // What an asked node does: the state ansekai-release take writes there. It says done after the node passed its health check, gossip alone
+    // shows the release while that check still runs; a failure stops the rollout
+    void follow(Database &database, int64_t sequence, const Member &member, bool on_it)
     {
         auto answer = ansekai::network::homes::call_member(member.name, "GET", "/api/network/release/take", "", "",
                                                            ansekai::network::homes::ticket("-", "-", member.name, std::chrono::seconds(60)));
-        json state = answer && answer->status == 200 ? json::parse(answer->body, nullptr, false) : json();
+        json state = answer && answer->status == 200 ? ansekai::core::parse_json(answer->body) : json();
 
         // A node that restarts to install doesn't answer for a while, gossip tells when it runs the release
         // It says what it wants: a field of another kind is one that isn't there
@@ -171,10 +183,17 @@ namespace
         }
 
         std::string progress = text("state", 40);
+        int64_t has = state.contains("sequence") && state["sequence"].is_number_integer() ? state["sequence"].get<int64_t>() : 0;
 
-        if (progress == "failed" || progress == "held" || progress == "nothing")
+        // Nothing to take is good news when the node has the release already, an older release.sh doesn't say which one it has
+        if ((progress == "done" || progress == "nothing") && (has >= sequence || (has == 0 && on_it)))
         {
-            set_member(database, sequence, member.name, "failed", progress == "failed" ? text("message", 500) : progress);
+            set_member(database, sequence, member.name, "done", "");
+        }
+        else if (progress == "failed" || progress == "held" || progress == "nothing" || progress == "done")
+        {
+            // Done with an older one: the main didn't answer the node and a member behind it did
+            set_member(database, sequence, member.name, "failed", progress == "failed" ? text("message", 500) : progress == "done" ? "nothing" : progress);
             database.query("UPDATE rollouts SET state = 'failed' WHERE sequence = $1::bigint AND state = 'running'", {std::to_string(sequence)});
         }
         else if (progress != member.progress)
@@ -227,7 +246,8 @@ namespace
         std::string text = std::to_string(sequence);
         auto health = ansekai::network::gossip::health();
 
-        // A node is done when gossip shows it on this release or a newer one, however it got there: asked, or on its own start
+        // A node is done when it says its install is, or when gossip shows it on this release or a newer one for a while: it got it on its own start or
+        // from ship.sh
         for (const auto &member : members_of(database, sequence))
         {
             auto found = health.find(member.name);
@@ -238,11 +258,14 @@ namespace
                 continue;
             }
 
+            bool on_it = runs(health, member.name, sequence);
+            bool stays = steady(member.name, sequence, on_it);
+
             if (database.query("SELECT 1 FROM network_members WHERE name = $1", {member.name}).empty())
             {
                 set_member(database, sequence, member.name, "skipped", "removed");
             }
-            else if (found != health.end() && release_of(found->second.software) >= sequence)
+            else if (stays)
             {
                 set_member(database, sequence, member.name, "done", "");
             }
@@ -251,7 +274,7 @@ namespace
                 // One node that answers nonsense stops nothing for the others
                 try
                 {
-                    follow(database, sequence, member);
+                    follow(database, sequence, member, on_it);
                 }
                 catch (const std::exception &error)
                 {
@@ -306,6 +329,12 @@ namespace
         }
 
         if (now_ms() - first_done < canary_ms)
+        {
+            return;
+        }
+
+        // A canary that came up and died later, or went back by hand, is no reason to go on: one of the nodes that took the release still runs it
+        if (std::ranges::none_of(members, [&](const Member &member) { return member.state == "done" && runs(health, member.name, sequence); }))
         {
             return;
         }
@@ -386,7 +415,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string action = body.is_object() ? body.value("action", "") : "";
         auto &database = ansekai::db::thread_connection();
         auto rows = database.query("SELECT sequence, state FROM rollouts WHERE state IN ('running', 'paused', 'failed') ORDER BY sequence DESC LIMIT 1");
@@ -445,6 +474,33 @@ namespace
         return admin_rollout(request);
     }
 } // namespace
+
+/**
+ * The release a node takes without being asked
+ */
+std::optional<int64_t> ansekai::network::rollouts::approved(Database &database)
+{
+    // Through when every node took it or was skipped, or while it goes out and the canary had its time. One where every node was skipped ran nowhere,
+    // a main without nodes has nobody to wait for
+    auto rows = database.query("SELECT sequence FROM rollouts r WHERE "
+                               "(state = 'done' AND (EXISTS (SELECT 1 FROM rollout_members m WHERE m.sequence = r.sequence AND m.state = 'done') "
+                               "OR NOT EXISTS (SELECT 1 FROM rollout_members m WHERE m.sequence = r.sequence))) "
+                               "OR (state = 'running' AND EXISTS (SELECT 1 FROM rollout_members m WHERE m.sequence = r.sequence AND m.state = 'done' "
+                               "AND m.finished_at <= now() - make_interval(mins => r.canary_minutes))) "
+                               "ORDER BY sequence DESC LIMIT 1");
+
+    return rows.empty() ? std::nullopt : std::optional(number(rows.front()[0]));
+}
+
+/**
+ * Whether the newest release was stopped
+ */
+bool ansekai::network::rollouts::stopped(Database &database)
+{
+    auto rows = database.query("SELECT state FROM rollouts ORDER BY sequence DESC LIMIT 1");
+
+    return !rows.empty() && (*rows.front()[0] == "paused" || *rows.front()[0] == "failed");
+}
 
 /**
  * Watch the releases of the main

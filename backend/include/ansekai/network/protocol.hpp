@@ -2,6 +2,7 @@
 
 #include "ansekai/http/request.hpp"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -35,10 +36,15 @@ namespace ansekai::network::protocol
     int sending();
 
     // The build this server runs: the version, and the number of the release when it was installed from one
-    const std::string &software();
+    // The number is read again now and then: the main may give the release that runs here a new one, without an install
+    std::string software();
 
-    // Read the release this server was installed from, once at the start before any thread asks for software
+    // Find the release this server runs, once at the start before any thread asks for software
+    // The folder its program lies in says which it is, not what was installed last: that one may have gone back since
     void read_release(const std::string &state_path);
+
+    // The release in what a server says of its build, -1 for one built from source or not heard of yet
+    int64_t release_of(std::string_view software);
 
     // The format a call between servers says it is in, a call without one is from before formats had numbers and is 1
     int of(const http::Request &request);

@@ -51,7 +51,7 @@ any code:  alerts::raise(key,title,detail) / clear(key) / tell(title,detail)
               |  put an Event in the in-memory queue `events`
               v
 alerts::run loop (every 5 s)
-   check()   (every check_every = 30 s) -> raise/clear for disk, os updates, database,
+   check()   (every check_every = 30 s) -> raise/clear for disk, os updates, backup, database,
                                            scylla, 5xx errors, slow requests, dead members
    deliver() -> on the main: take(event)      -> active map or send() for "tell"
                 on a node:   POST /api/network/alert to the main (from_member -> take)
@@ -363,15 +363,15 @@ Kaydeder: `GET /api/account/telegram`, `POST /api/account/telegram/link`, `POST 
 
 ### `src/site/alerts.cpp` — sunucuların sorunları admin'lere
 
-Sabitler: `kSendEvery = 5 s` (döngü adımı), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` saniye olarak, `kDiskBroken = 0.95` (sağlık başarısız olur), `kFailedRequests = 10` (yarım dakikada 5xx), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (bir node'un açık sorunları), `kNoticesOfMember = 20` (bir saatteki bildirimleri ve yeni sorunları, her biri ayrı).
+Sabitler: `kSendEvery = 5 s` (döngü adımı), `kRemindEvery = 30 min`, `kDiskFull = 0.85`, `kSecurityWaits = 7 days` saniye olarak, `kBackupOld = 50 h` (iyi bir yedek olmadan iki gece), `kSendAgain = 1 min` (hiçbir kanalın almadığı bir mesaj bu kadar sonra yeniden gider), `kNoticeTries = 12`, `kDiskBroken = 0.95` (sağlık başarısız olur), `kFailedRequests = 10` (yarım dakikada 5xx), `kSlowRequests = 15`, `kSendSeconds = 10`, `kProblemsOfMember = 20` (bir node'un açık sorunları), `kNoticesOfMember = 20` (bir saatteki bildirimleri ve yeni sorunları, her biri ayrı).
 
-Durum (hepsi tek bir `mutex` arkasında): `events` (kuyruk, en fazla 1000), `raised` (key'den title'a, bu sunucunun şu an süren key'leri, böylece aynı sorun bir kez gider), `active` (main'de: ağın her sorunu, `told_at`, `told`, `over` ile), `telegram_api`, `check_every` (varsayılan 30 sn), `folders`, `marker`, `os_updates`. `run` içindeki `wait_mutex` ayrıdır.
+Durum (hepsi tek bir `mutex` arkasında): `events` (kuyruk, en fazla 1000), `raised` (key'den title'a, bu sunucunun şu an süren key'leri, böylece aynı sorun bir kez gider), `active` (main'de: ağın her sorunu, `told_at`, `told`, `failed`, `over` ile), `telegram_api`, `check_every` (varsayılan 30 sn), `folders`, `marker`, `os_updates`, `backup`. `run` içindeki `wait_mutex` ayrıdır.
 
 #### `struct Event { action, key, title, detail }`
 `action` `raise`, `clear` ya da `tell` değerindedir.
 
-#### `struct Active { title, detail, told_at, told, over }`
-Main'in bildiği bir sorun.
+#### `struct Active { title, detail, told_at, told, failed, over }`
+Main'in bildiği bir sorun. `told_at` son denemedir, başarısız olan da sayılır; `failed`, onu hiçbir kanalın almadığını söyler.
 
 #### `server_name()`
 `node_name` ya da `"this server"`.
@@ -388,17 +388,21 @@ libcurl ile JSON POST, 10 sn zaman aşımı. Curl çalıştıysa ve durum 2xx is
 #### `send(state, title, detail)`
 Tanımlı her kanala bir mesaj. Her kanalın ne cevapladığını içeren JSON döndürür. Metin `state: title\ndetail\nnodeName` şeklindedir. Email: varsayılan açık (`set.value("email", true)`), e-postası olan her admin kullanıcıya `mail::templates::kAlert` gönderir; posta bir PostgreSQL kuyruğuna gider, bu yüzden eksik bir veritabanı yakalanır ve loglanır ("the mail of an alert failed") ve `email` false olur. Telegram: `telegramToken` ve `telegramChat` ister. Discord: `discordWebhook`, gövde `{content}`. Kanal başına en fazla 10 sn bekler; yalnızca çalışan (worker) iş parçacığından ya da test rotasından çağrılır.
 
+#### `reached(sent)`, `start_of(text, most)`
+`reached`: bir mesajı en az bir kanal aldı mı, ya da gidebileceği bir kanal hiç yok mu. `start_of`: bir metnin ilk baytları; iki harfin arasından kesilir, asla bir harfin içinden değil.
+
 #### `take(event)`
-Main'de: `tell` hemen "Notice" durumuyla gider. `raise`, `active` içinde kayıt oluşturur ya da günceller ve `over = false` yapar; `clear` var olan bir kaydı `over` olarak işaretler. Kilidi alır.
+Main'de: `tell` hemen "Notice" durumuyla gider; hiçbir kanal almadıysa false döner. `raise`, `active` içinde kayıt oluşturur ya da günceller ve `over = false` yapar; `clear` var olan bir kaydı `over` olarak işaretler. Kilidi alır.
 
 #### `queue(event)`
 1000 tane beklemiyorsa `events` içine ekler (bekliyorsa olay sessizce atılır).
 
-#### `deliver()`
-Kuyruğu kilit altında değiştirerek (swap) alır. Main'de her olay `take`'e gider. Bir node'da main'in adını bulur (`network_members` içinde role `main`) ve `rooms::network::call` ile (5 sn) `/api/network/alert` adresine POST eder. Başarısızlıkta gönderilmemiş kalanı kuyruğun başına geri koyar ve döner; böylece sıra korunur ve bir sonraki turda yeniden dener. Main satırı yoksa başarısızlık sayılır. 429 cevabı, main'in şimdilik bu sunucudan yeterince aldığı anlamına gelir: o olay bırakılır ve sıradaki gönderilir.
+#### `told()`, `main_name()`, `deliver()`
+`told` ilk olayı kuyruktan çıkarır. `main_name`, main'in adıdır (`network_members` içinde role `main`, en fazla 2 sn), veritabanının onu en son söylediği hâliyle: bir node'un veritabanı yokken önceki ad sayılır, yoksa node veritabanının gittiğini hiç söyleyemezdi.
+`deliver` ilk olayın bir kopyasını alır, söyler ve ancak ondan sonra kuyruktan çıkarır; böylece yolda ne ters giderse gitsin, bir istisna da olsa, hiçbir şey kaybolmaz. Main'de olay `take`'e gider; hiçbir kanalın almadığı bir bildirim sonraki turlara kalır, en fazla `kNoticeTries` tur, sonra arkasındakiler devam eder. Bir node'da `rooms::network::call` ile (5 sn) main'in `/api/network/alert` adresine POST eder; başarısızlık turu bitirir, sıra korunur ve sonraki tur yeniden dener. Main satırı yoksa bu da başarısızlıktır. 429 cevabı, main'in şimdilik bu sunucudan yeterince aldığı anlamına gelir: o olay bırakılır ve sıradaki gönderilir.
 
 #### `remind()`
-Yalnızca main'de. `active` içinde gezer: told olmuş bir `over` sorun "Resolved" verir ve silinir (hiç söylenmemiş olan sessizce silinir); henüz söylenmemiş ya da 30 dk önce söylenmiş bir sorun "Problem" ya da "Still a problem" verir. Mesajlar kilit altında toplanır ve kilit bırakıldıktan sonra gönderilir (göndermek bloklar).
+Yalnızca main'de. `active` içinde gezer: söylenmiş bir `over` sorun "Resolved" verir (hiç söylenmemiş olan sessizce silinir); henüz söylenmemiş ya da 30 dk önce söylenmiş bir sorun "Problem" ya da "Still a problem" verir. Mesajlar kilit altında toplanır ve kilit bırakıldıktan sonra gönderilir (göndermek bloklar). Bir kanal mesajı aldıysa sorun söylenmiş sayılır ve çözülmüş olan silinir; hiçbiri almadıysa `failed` işaretlenir ve aynı mesaj `kSendAgain` sonra yeniden gider.
 
 #### `used_of(folder)`
 `filesystem::space` ile bir diskin kullanılan payı; hatada 0.
@@ -406,8 +410,11 @@ Yalnızca main'de. `active` içinde gezer: told olmuş bir `over` sorun "Resolve
 #### `database_answers()`
 2 sn sınırlı `SELECT 1`; herhangi bir istisnada false. Bilerek kısa: systemd `/api/health` adresini sorar ve yalnızca o kadar bekler.
 
+#### `check_backup(self, now)`
+`ansekai-backup`'ın nasıl bittiğini yazdığı `backup.json` dosyasını okur (`ok`, `good` = son iyi yedeğin zamanı, `message`). Sonuncusu başarısızsa sebebi ve son iyi yedeğin yaşıyla, ya da son iyi yedek `kBackupOld` süresinden eskiyse `backup` yükseltir; aksi halde temizler. Dosya yoksa söylenecek bir şey de yoktur: geliştirici makinesindeki bir sunucuda bu dosya olmaz, ilkini `install.sh` yapar.
+
 #### `check(scylla_misses)`
-Her 30 sn'de. Yükseltir (raise) ya da temizler (clear): %85'te `disk <folder>`; `os_updates` konumundaki dosya (JSON `security` sayısı, `since` epoch saniye) güncellemelerin 7 gün ya da daha uzun süredir beklediğini söylüyorsa `security updates`; `database`; `scylla` (yalnızca `scylla::enabled()` iken; art arda iki kaçırma gerekir; `scylla_misses` çağıran tarafından tutulur); `errors` (`http::take_counts()` kaynaklı: en az 10 başarısız ve isteklerin en az %5'i; hiçbiri başarısız olmadığında ya da %5'in altındayken temizlenir); `slow` (bir saniyeyi aşan 15 ya da daha fazla). Bir node burada döner. Main ayrıca `gossip::health()` değerine de bakar: en az `2 * check_every` süredir `dead` olan bir üye (statik bir `dead_since` haritasında tutulur) `member <name>` yükseltir; `alive` temizler; diğer durumlar (suspect...) olduğu gibi bırakır. `take_counts` sayaçları sıfırlar, bu yüzden yalnızca bu fonksiyon çağırmalıdır.
+Her 30 sn'de. Yükseltir (raise) ya da temizler (clear): %85'te `disk <folder>`; `os_updates` konumundaki dosya (JSON `security` sayısı, `since` epoch saniye) güncellemelerin 7 gün ya da daha uzun süredir beklediğini söylüyorsa `security updates`; `check_backup` ile `backup`; `database`; `scylla` (yalnızca `scylla::enabled()` iken; art arda iki kaçırma gerekir; `scylla_misses` çağıran tarafından tutulur); `errors` (`http::take_counts()` kaynaklı: en az 10 başarısız ve isteklerin en az %5'i; hiçbiri başarısız olmadığında ya da %5'in altındayken temizlenir); `slow` (bir saniyeyi aşan 15 ya da daha fazla). Bir node burada döner. Main ayrıca `gossip::health()` değerine de bakar: en az `2 * check_every` süredir `dead` olan bir üye (statik bir `dead_since` haritasında tutulur) `member <name>` yükseltir; `alive` temizler; diğer durumlar (suspect...) olduğu gibi bırakır. `take_counts` sayaçları sıfırlar, bu yüzden yalnızca bu fonksiyon çağırmalıdır.
 
 #### `health(request)`
 `GET /api/health`, herkese açık, dış izleyiciler için. 200 `{status:"ok"}` ya da 503 `{status:"failing", failing:[...]}`; listede `database`, `scylla` (etkin ama bağlı değil), `disk` (bir klasör %95'te) olabilir.
@@ -431,10 +438,10 @@ Regex kontrolü: discord.com, discordapp.com, ptb. ya da canary. discord.com üz
 Bu node bir şey daha bildirebilir mi. `raise`, zaten açık olan bir sorun için geçer. Yeni bir sorun için node'un `kProblemsOfMember`'dan az açık sorunu ve son bir saatte `kNoticesOfMember`'dan az yeni sorunu olmalıdır, çünkü gelip giden bir sorun her seferinde bir mesajdır. `tell` için son bir saatte `kNoticesOfMember`'dan az bildirim gerekir, ayrı sayılır; `clear` her zaman geçer. Böylece bozulan tek bir node diğerlerinin uyarılarını gömmez.
 
 #### `from_member(request)`
-`POST /api/network/alert`, node'lar için. `rooms::network::caller(request)` bir üyeyi tanımlamalıdır (imzalı çağrı) ve bu sunucu bir node olmamalıdır; aksi halde 404. `action` `raise|clear|tell` olmalıdır (400). `take` fonksiyonunu `"<member> <key>"` key'i ile çağırır (böylece farklı node'lardaki eşit key'ler ayrı kalır), title 300 karaktere ve detail 1000 karaktere kesilir. Title `<member> says: ` ile başlar; admin sözlerin hangi sunucudan olduğunu okur. `may_alert` hayır derse 429 `too_many_alerts`.
+`POST /api/network/alert`, node'lar için. `rooms::network::caller(request)` bir üyeyi tanımlamalıdır (imzalı çağrı) ve bu sunucu bir node olmamalıdır; aksi halde 404. `action` `raise|clear|tell` olmalıdır (400). `take` fonksiyonunu `"<member> <key>"` key'i ile çağırır (böylece farklı node'lardaki eşit key'ler ayrı kalır), title 300 bayta ve detail 1000 bayta `start_of` ile kesilir. Title `<member> says: ` ile başlar; admin sözlerin hangi sunucudan olduğunu okur. `may_alert` hayır derse 429 `too_many_alerts`.
 
 #### `configure(config)` (herkese açık)
-`config.storage_path` (varsayılan `"storage"`) ve `config.cache_path` (varsayılan `"cache"`) değerlerini `weakly_canonical` ile toplar, tekrarları eler ve `folders` içine koyar. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`. Env `ANSEKAI_TELEGRAM_API` Telegram adresini geçersiz kılar; env `ANSEKAI_ALERTS_EVERY` (saniye, en az 1) `check_every` değerini ayarlar (testler için). İş parçacığı güvenli değildir; iş parçacıkları başlamadan önce çağrılmalıdır.
+`config.storage_path` (varsayılan `"storage"`) ve `config.cache_path` (varsayılan `"cache"`) değerlerini `weakly_canonical` ile toplar, tekrarları eler ve `folders` içine koyar. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`, `backup` = `config.release_state_path` içindeki `backup.json`. Env `ANSEKAI_TELEGRAM_API` Telegram adresini geçersiz kılar; env `ANSEKAI_ALERTS_EVERY` (saniye, en az 1) `check_every` değerini ayarlar (testler için). İş parçacığı güvenli değildir; iş parçacıkları başlamadan önce çağrılmalıdır.
 
 #### `raise`, `clear`, `tell` (herkese açık)
 Başlık dosyasına bakın. `raise`, `raised[key] = title` kaydeder ve yalnızca yeniyse ya da title değiştiyse kuyruğa koyar. `clear` yalnızca key raise edilmişse kuyruğa koyar. `tell` her zaman kuyruğa koyar. Her iş parçacığından güvenlidir; ağ üzerinde asla beklemezler.
@@ -486,6 +493,8 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 | alerts `kDiskFull` | 0.85 | Disk sorunu yükseltilir |
 | alerts `kDiskBroken` | 0.95 | `/api/health` başarısız olur |
 | alerts `kSecurityWaits` | 7 days | Eski güvenlik güncellemeleri sorun olur |
+| alerts `kBackupOld` | 50 h | Bu kadar süredir iyi bir yedek olmaması sorundur |
+| alerts `kSendAgain` / `kNoticeTries` | 1 min / 12 tur | Hiçbir kanalın almadığı mesaj yeniden gider; bir bildirim en fazla bu kadar bekler |
 | alerts `kFailedRequests` | 10 | `errors` yükseltmek için pencere başına 5xx (ve isteklerin %5'i) |
 | alerts `kSlowRequests` | 15 | Pencere başına bir saniyeyi aşan istekler |
 | alerts kuyruk boyutu | 1000 | Fazlası atılır |
@@ -519,7 +528,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 - `alerts::raise` key ve title'a birlikte göre tekrarı eler. Title değişen bir sayı taşırsa (disk yüzdesi gibi) her değişiklik yeni bir olay olarak gider ve her biri hemen söylenir. Bunu istemiyorsanız title'ları sabit tutun.
 - `http::take_counts()` sayaçları sıfırlar; yalnızca `check()` çağırmalıdır, yoksa hata ve yavaşlık uyarıları kör kalır.
 - Kuyruk 1000'den sonra olay atar; main'e uzun süre ulaşamayan bir node kalanı sessizce kaybeder.
-- Bir node'da `deliver` loglamadan sonsuza kadar yeniden dener.
+- Bir node'da `deliver` loglamadan sonsuza kadar yeniden dener. Bir olay kuyruktan ancak söylendikten sonra çıkar.
 - Bir node'daki `raise`, main'de key'in başına node'un adını koyar (`from_member`); node'dan gelen bir `clear` aynı key'i kullanmalıdır.
 - `send`, kanal başına 10 sn'ye kadar bekler. Asla bir istek iş parçacığından çağırmayın; yalnızca kuyruğa koyan `raise` ya da `tell` kullanın.
 - `once = true` ile `notify::tell`, olayı göndermeden önce söylenmiş olarak işaretler; başarısız bir gönderim yeniden denenmez. Koşul bittiğinde `clear` çağırmalısınız, yoksa kullanıcı bunu bir daha asla duymaz.

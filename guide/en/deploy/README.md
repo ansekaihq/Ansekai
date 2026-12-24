@@ -44,12 +44,13 @@ Cloudflare Worker  ---- GET /api/health ---> every server
 | `release-keys.sh` | Root key tool: `init`, `sign`, `show` | [part-1](part-1.md#ansekaideployrelease-keyssh--the-root-key-tool-runs-on-the-owners-computer-never-on-a-server) |
 | `release.sh` | Build, sign, verify, apply, drain, rollback, find and take releases | [part-1](part-1.md#ansekaideployreleasesh--build-sign-verify-install-roll-back-and-roll-out-releases) |
 | `scripts/backup.sh` | Nightly PostgreSQL dump, 14 days kept | [part-1](part-1.md#ansekaideployscriptsbackupsh--nightly-postgresql-dump-keeps-14-days) |
+| `scripts/migrate.sh` | Runs the migrations of a release before anything switches to it | [part-1](part-1.md#ansekaideployscriptsmigratesh--the-migrations-of-a-release-before-anything-switches-to-it) |
 | `scripts/firewall.sh` | Opens gossip and peer ports to members | [part-1](part-1.md#ansekaideployscriptsfirewallsh--open-gossip-and-member-call-ports-to-the-other-servers) |
 | `scripts/os-check.sh` | Counts waiting security updates | [part-1](part-1.md#ansekaideployscriptsos-checksh--counts-waiting-security-updates) |
 | `scripts/sync-certs.sh` | Copies Caddy's certificate to the game ports | [part-1](part-1.md#ansekaideployscriptssync-certssh--copy-caddys-certificate-to-the-game-ports) |
 | `ship.sh` | Sends the main's latest release to other servers (canary, then waves) | [part-1](part-1.md#ansekaideployshipsh--send-the-mains-latest-release-to-other-servers) |
 | `uninstall.sh` | Takes Ansekai off a server (`--purge` removes data too) | [part-1](part-1.md#ansekaideployuninstallsh--take-ansekai-off-a-server) |
-| `test/run.sh` | End-to-end test in two Debian containers (18 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
+| `test/run.sh` | End-to-end test in two Debian containers (26 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
 | `test/stub/main.py` | Fake main that serves `/api/network/release` | [part-1](part-1.md#ansekaideployteststubmainpy--fake-main-for-the-rollout-test) |
 | `test/stub/server.mjs` | Fake panel (answers "panel") | [part-1](part-1.md#ansekaideployteststubservermjs--fake-panel) |
 | `test/stub/docs.mjs` | Fake docs (ask the server for their pages) | [part-1](part-1.md#ansekaideployteststubdocsmjs--fake-docs) |
@@ -70,6 +71,8 @@ Not in `part-1.md` as separate entries, only mentioned where a script reads them
 - **Drain**: before an install the server takes no new rooms and waits (default up to 24 hours, `--now` skips it).
 - **Root does not trust what the server writes**: `/var/lib/ansekai/*` belongs to the `ansekai` user and so does the database, so root code opens files with `O_NOFOLLOW` and `O_NONBLOCK`, writes `.part` files and renames, and checks a value of the database before a program gets it.
 - **Setup code**: a new server makes `ANSEKAI_SETUP_TOKEN`, `install.sh` shows it at the end and the setup page asks for it.
+- **On trial**: a release that is in place counts only once the server and the panel answered on it for ten seconds (`confirm`). Until then the file `trying` is there, and whatever stops the install, the release before comes back or the next start finishes the check.
+- **Approved**: a node that starts takes only a release whose canary ran it long enough; the main gives a release out once it answered there itself.
 - **Health**: any HTTP answer counts as alive, only "no connection" is down.
 
 ## Reading order for a newcomer

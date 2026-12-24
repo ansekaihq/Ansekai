@@ -1,9 +1,14 @@
 #include "ansekai/network/releases.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
+#include "ansekai/db/database.hpp"
 #include "ansekai/http/stream.hpp"
+#include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
+#include "ansekai/network/protocol.hpp"
+#include "ansekai/network/rollouts.hpp"
 #include "ansekai/site/site.hpp"
 
 #include "tsunagi/tsunagi.hpp"
@@ -65,20 +70,68 @@ namespace
         return text;
     }
 
-    // The manifest this server gives: the newest one the main signed, or the one this member installed
-    std::optional<std::filesystem::path> manifest_path(const ansekai::core::Config &config)
+    // A manifest that is there with its signature. Of a link the file it points at: release.sh turns latest.json to the next release while
+    // this reads, the text and the signature have to be of one release
+    std::optional<std::filesystem::path> signed_manifest(const std::filesystem::path &path)
     {
-        for (auto path : {std::filesystem::path(config.releases_path) / "latest.json", std::filesystem::path(config.release_state_path) / "manifest.json"})
-        {
-            std::error_code error;
+        std::error_code error;
+        auto real = std::filesystem::canonical(path, error);
 
-            if (std::filesystem::exists(path, error) && std::filesystem::exists(path.string() + ".sig", error))
-            {
-                return path;
-            }
+        return !error && std::filesystem::exists(real.string() + ".sig", error) ? std::optional(real) : std::nullopt;
+    }
+
+    // Whether most servers of the network run the release of a manifest
+    bool most_run(const std::filesystem::path &path)
+    {
+        auto text = file_text(path);
+        json manifest = text ? ansekai::core::parse_json(*text) : json();
+
+        if (!manifest.is_object() || !manifest.contains("sequence") || !manifest["sequence"].is_number_integer())
+        {
+            return false;
         }
 
-        return std::nullopt;
+        auto health = ansekai::network::gossip::health();
+        int64_t sequence = manifest["sequence"].get<int64_t>();
+        auto on_it = std::ranges::count_if(health, [sequence](const auto &member) { return ansekai::network::protocol::release_of(member.second.software) >= sequence; });
+
+        return on_it * 2 >= static_cast<std::ptrdiff_t>(health.size());
+    }
+
+    // The manifest this server gives: the newest one the main signed and runs, or the one this member installed and that passed its health check
+    // A node that starts wants the approved one, a release whose canary still runs it alone or that was stopped isn't for it.
+    // A release.sh from before that says nothing of what it wants, for it a stopped release is held back as well
+    std::optional<std::filesystem::path> manifest_path(const Request &request, const ansekai::core::Config &config)
+    {
+        std::string want = request.query_value("want");
+        std::filesystem::path releases = config.releases_path;
+
+        if (auto latest = signed_manifest(releases / "latest.json"))
+        {
+            auto &database = ansekai::db::thread_connection();
+
+            if (want != "approved" && (!want.empty() || !ansekai::network::rollouts::stopped(database)))
+            {
+                return latest;
+            }
+
+            auto sequence = ansekai::network::rollouts::approved(database);
+
+            return sequence ? signed_manifest(releases / ("release-" + std::to_string(*sequence) + ".json")) : std::nullopt;
+        }
+
+        std::filesystem::path state = config.release_state_path;
+        std::error_code error;
+        auto installed = signed_manifest(state / "manifest.json");
+
+        // Still under its health check, it may go back in a moment
+        if (!installed || std::filesystem::exists(state / "trying", error))
+        {
+            return std::nullopt;
+        }
+
+        // While the main is away a node that starts takes what the network runs, not what its canary tries
+        return want != "approved" || most_run(*installed) ? installed : std::nullopt;
     }
 
     // The bytes go as they are, a signature is over the exact text
@@ -89,7 +142,7 @@ namespace
             return error_response(403, "wrong_key");
         }
 
-        auto path = manifest_path(config);
+        auto path = manifest_path(request, config);
         auto manifest = path ? file_text(*path) : std::nullopt;
         auto signature = path ? file_text(path->string() + ".sig") : std::nullopt;
         auto keys = file_text(config.release_keys_path);
@@ -184,7 +237,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!body.is_object() || !body.contains("sequence") || !body["sequence"].is_number_integer() || !body.contains("id") || !body["id"].is_number_integer())
         {
@@ -220,7 +273,7 @@ namespace
         }
 
         auto text = file_text(std::filesystem::path(config.update_path) / "take-state.json");
-        json state = text ? json::parse(*text, nullptr, false) : json::object();
+        json state = text ? ansekai::core::parse_json(*text) : json::object();
         std::error_code error;
 
         if (!state.is_object())

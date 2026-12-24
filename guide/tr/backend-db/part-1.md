@@ -207,32 +207,47 @@ Bu thread'in bağlantısı yoksa `throw_if_away()` çağırır, sonra `Database(
 
 ### `include/ansekai/db/migrations.hpp` — migration giriş noktası
 
-`database.hpp` ve `<string>` dosyalarını include eder. Tek bir fonksiyon bildirir.
+`database.hpp`, `<chrono>` ve `<string>` dosyalarını include eder. İki fonksiyon bildirir.
 
-#### `void run_migrations(Database &database, const std::string &folder)`
-"Klasördeki henüz çalışmamış `.sql` dosyalarını, isimlerinin sırasına göre çalıştır."
+#### `void run_migrations(Database &database, const std::string &folder, std::chrono::seconds wait_at_most)`
+"Klasördeki henüz çalışmamış `.sql` dosyalarını, isimlerinin sırasına göre çalıştır; kalmadıysa hiçbir şeye dokunmaz ve hiçbir şeyi beklemez."
+
+#### `bool migrate(const std::string &folder, std::chrono::seconds wait_at_most)`
+Aynısı, `ansekai --migrate` için ayrı bir adım olarak: bir sürüm, çalışan sunucunun yerini almadan önce veritabanını kendi build'ine getirir. Klasördeki her dosya çalıştıysa true.
 
 ### `src/db/migrations.cpp` — migration çalıştırıcısı
 
-Migration, veritabanı yapısını değiştiren bir `.sql` dosyasıdır (tablo oluşturmak, sütun eklemek). Repodaki klasör `Ansekai/backend/migrations` olup dosyalar `001_accounts.sql`, `002_games.sql` gibidir. Main `ANSEKAI_SOURCE_DIR "/migrations"` geçirir, yani dosyalar başlangıçta kaynak ağacından okunur.
+Migration, veritabanı yapısını değiştiren bir `.sql` dosyasıdır (tablo oluşturmak, sütun eklemek). Repodaki klasör `Ansekai/backend/migrations` olup dosyalar `001_accounts.sql`, `002_games.sql` gibidir. Main başlangıçta `ANSEKAI_SOURCE_DIR "/migrations"` geçirir, `--migrate` kendi klasörünü.
 
 #### `kCreateTable`
 SQL: `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`. Bu tablo, çalışmış dosya adlarını kaydeder.
 
 #### `kLock`, `kUnlock`
-`SELECT pg_advisory_lock(7262341)` ve `pg_advisory_unlock(7262341)`. PostgreSQL advisory lock, sizin seçtiğiniz bir sayı üzerindeki, bağlantı başına tutulan bir kilittir. İki sunucunun aynı dosyaları aynı anda çalıştırmasını engeller. İkinci sunucu kilitte bekler, sonra dosyaların zaten kayıtlı olduğunu görüp atlar.
+`SELECT pg_try_advisory_lock(7262341)` ve `pg_advisory_unlock(7262341)`. PostgreSQL advisory lock, sizin seçtiğiniz bir sayı üzerindeki, bağlantı başına tutulan bir kilittir. İki sunucunun aynı dosyaları aynı anda çalıştırmasını engeller. İkincisi 2 saniyede bir yeniden sorar, sonra dosyaların zaten kayıtlı olduğunu görüp atlar.
 
-#### `kMigrationTimeout`
-24 saat. Bir migration büyük bir tabloyu yeniden yazabilir ya da başka bir sunucunun tuttuğu kilidi bekleyebilir, bu yüzden normal istek zaman aşımını kullanmaz.
+#### `kStayWithUs`, `kBegin`
+`kStayWithUs`, `client_connection_check_interval` değerini 5 sn yapar: PostgreSQL uzun bir ifade sırasında sunucusunun durdurulduğunu fark eder ve tek başına devam etmek yerine tuttuğu her şeyi bırakır. `kBegin`, bir dosyanın transaction'ını `lock_timeout = '3s'` ile başlatır: bir tabloyu bekleyen ifade, kendisinden sonra gelen herkesi de bekletir; bu yüzden 3 saniye sonra vazgeçer, onlara yol verir ve yeniden dener.
 
-#### `void ansekai::db::run_migrations(Database &database, const std::string &folder)`
-1. Advisory lock'u alır (24 saatlik zaman aşımıyla `query`).
-2. `schema_migrations` yoksa oluşturur.
-3. `std::filesystem::directory_iterator` ile `folder` içinde uzantısı `.sql` olan dosyaları listeler (klasör yoksa `filesystem_error` fırlatır) ve yolları sıralar. Sıralama tam yol metnine göredir, bu yüzden `001_...` gibi isimlerin doğru sıralanması için sıfırla doldurulmuş numaralar korunmalıdır.
-4. Her dosya için: adı `schema_migrations` içinde zaten varsa atlar. Değilse tüm dosyayı okur, sonra `BEGIN`, dosyayı `execute` ile çalıştırır (birçok ifade serbest), adı `schema_migrations` içine ekler, `COMMIT`. Herhangi bir istisnada `ROLLBACK` çalıştırır ve yeniden fırlatır. Yani bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i transaction'lıdır). Ardından `migration applied: <name>` yazdırır.
-5. Kilidi `kUnlock` ile bırakır.
+#### `kMigrationTimeout`, `kTryAgain`, `kTellEvery`
+24 saat: bir migration büyük bir tabloyu yeniden yazabilir, bu yüzden bir isteğin zaman aşımını kullanmaz. İki deneme arasında 2 saniye. Her 30 saniyede bir satır, neyin beklendiğini söyler.
 
-Sınır durumları: bir migration fırlatırsa fonksiyon `kUnlock` çalıştırmadan çıkar; kilit bağlantı kapanana kadar tutulur (istisna normalde sunucu başlangıcını durdurur, yani süreç biter). `ROLLBACK` kendisi varsayılan zaman aşımını kullanır. Kendi `COMMIT` ya da `BEGIN` komutunu içeren bir migration dosyası, "bütün ya da hiç" kuralını bozar. Dosya açılamazsa akış boştur ve boş bir SQL çalıştırılıp uygulanmış olarak kaydedilir (belirsiz: kodda açma hatası kontrolü yok). Çağıran: yalnızca `src/main.cpp`.
+#### `class Patience`
+Bir çalıştırmanın bütün beklemeleri için tek bir son an. `wait(why)`, `kTryAgain` kadar uyur ve arada bir `why` metnini yazar, süre dolduysa false döner. `left()` kalan süredir.
+
+#### `waiting_files(database, folder)`, `text_of(path)`, `run_file(database, name, sql)`
+`waiting_files`: klasördeki, `schema_migrations` içinde olmayan `.sql` dosyaları, ada göre sıralı (bu tablosu olmayan bir veritabanında hepsi çalışacaktır); yalnızca okur. `text_of`: bir dosyanın metni; okunamayan ya da boş olan hata fırlatır, yoksa yapılmış sayılırdı. `run_file`: `kBegin`, dosya, `schema_migrations` içindeki satırı, `COMMIT`; herhangi bir istisnada `ROLLBACK`; onun kendi hatası yok sayılır, böylece söylenen hata ilk hatadır.
+
+#### `void ansekai::db::run_migrations(...)`
+1. `waiting_files`: hiç yoksa döner. Kilit alınmaz; böylece çalıştıracak bir şeyi olmayan sunucu, bir başkası daha yeni bir sürümün dosyalarını çalıştırırken de açılır.
+2. `kStayWithUs` ayarlanır (PostgreSQL'in bunu yapamadığı bir sistemde onsuz devam eder), kilit alınır; sabır sürdükçe bekler.
+3. `schema_migrations` yoksa oluşturulur ve liste yeniden okunur: diğer sunucu onları çalıştırmış olabilir.
+4. Her dosya `run_file` ile çalıştırılır. Başkasının tuttuğu bir tablo (`too_slow`) ya da bir deadlock beklenir ve yeniden denenir; süre dolduğunda ya da başka bir hatada dosyanın adını yazar ve fırlatır. Ardından `migration applied: <name>` yazdırır.
+5. Kilit bırakılır.
+
+Bir dosya ya bütün olarak çalışır ya da hiç çalışmaz (PostgreSQL DDL'i transaction'lıdır). Kendi `COMMIT` ya da `BEGIN` komutunu içeren bir migration dosyası bunu bozar. Çağıranlar: `src/main.cpp` (24 saat; migration'ları olmayan bir başlangıç, başlangıç değildir) ve `migrate`.
+
+#### `bool ansekai::db::migrate(...)`
+`run_migrations` fonksiyonunu bu thread'in bağlantısında çağırır. PostgreSQL ortada giderse (`unavailable`) yeniden bağlanır ve süre dolana kadar devam eder; bir dosyanın yaptığı, bağlantısıyla birlikte geri alınmıştır. Başka her hata yazdırılır ve false döner.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -265,12 +280,12 @@ Sınır durumları: bir migration fırlatırsa fonksiyon `kUnlock` çalıştırm
 - Bir transaction'ın ortasında `DatabaseError` yakalayan kod, hiçbir şey olmamış gibi devam edemez: ondan sonra `thread_connection()` ya da `commit()` fırlatır. Başarısız olabilecek bir şeyi denemek için etrafına kendi `Transaction`'ını koyun, savepoint'i yalnız o bölümü geri alır.
 - Migration'lar yalnızca eklenir (append-only, proje kuralı): çalışmış olabilecek bir dosyayı asla düzenlemeyin; bir sonraki numarayı ekleyin. Çalıştırıcı yalnızca dosya adını kontrol eder, içeriği asla.
 - Migration dosya adları metin olarak sıralanır: üç haneli sıfır dolgusunu koruyun.
-- Başarısız bir migration başlangıcı durdurur ve advisory lock'u bağlantı kapanana kadar bırakmaz.
+- Başarısız bir migration başlangıcı durdurur; advisory lock bağlantısıyla birlikte gider.
 - `execute()` metriklere sayılmaz, `query()` sayılır.
 
 ## Nasıl değiştirilir
 
-- **Yeni bir tablo ya da sütun eklemek:** `Ansekai/backend/migrations/` içinde bir sonraki numarayla yeni bir dosya oluşturun (örneğin en yüksek `NNN_name.sql` dosyasından sonraki numara). Eski dosyaları değiştirmeyin. İçine `BEGIN`/`COMMIT` koymayın. Bir sonraki başlangıçta `run_migrations` ile çalışır.
+- **Yeni bir tablo ya da sütun eklemek:** `Ansekai/backend/migrations/` içinde bir sonraki numarayla yeni bir dosya oluşturun (örneğin en yüksek `NNN_name.sql` dosyasından sonraki numara). Eski dosyaları değiştirmeyin. İçine `BEGIN`/`COMMIT` koymayın. Bir sonraki başlangıçta ya da bir sürüm devralmadan önce `run_migrations` ile çalışır: önceki sunucu değişen tablolarla hizmet vermeyi sürdürür ve geri de gelebilir, bu yüzden bir dosya yalnızca ekler. Kaldırılacak olan, daha sonraki bir sürümle gider.
 - **Kodu atomik çalıştırmak:** `auto &db = ansekai::db::thread_connection(); ansekai::db::Transaction tx(db); db.query(...); db.query(...); tx.commit();`
 - **İstekler aynı anda geldiğinde bir limiti tutmak:** bir `Transaction` açın, `line_up(db, "things:" + game)` çağırın, sayın, ekleyin, commit edin.
 - **"İsim alınmış" durumunu ele almak:** `INSERT` ifadesini `try { ... } catch (const ansekai::db::DatabaseError &error) { if (!error.unique_violation()) throw; ... }` içine alın, `src/auth/accounts.cpp` içindeki gibi.

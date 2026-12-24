@@ -339,6 +339,119 @@ def test_start_waits_for_database():
               f"a start that gives up ends at once and says why, got {done.returncode} in {took:.1f} s: {done.stderr[-300:]}")
 
 
+def test_migrations_wait():
+    # release.sh brings the database to a release before it takes over, while the server before it serves and the backup may read every table
+    import shutil
+    import tempfile
+
+    database = NODE_DATABASES[2]
+    subprocess.run(["dropdb", *ADMIN, "--if-exists", database], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["createdb", *ADMIN, database], check=True)
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "migrations")
+    url = f"postgresql://postgres@localhost:5432/{database}"
+
+    def migrate(folder, seconds=60):
+        return subprocess.Popen([sys.argv[1], "--migrate", folder], env={**server_environment, "DATABASE_URL": url, "ANSEKAI_MIGRATE_SECONDS": str(seconds)},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def session(statement):
+        # A session that keeps what it took until it is closed
+        process = subprocess.Popen(["psql", *ADMIN, "-d", database, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        process.stdin.write(statement + "\n\\echo held\n")
+        process.stdin.flush()
+
+        while process.stdout.readline().strip() != "held":
+            check(process.poll() is None, "the session of the test holds its lock")
+
+        return process
+
+    def close(process):
+        process.stdin.close()
+        process.wait()
+
+    check(subprocess.run([sys.argv[1], "--help"], capture_output=True, timeout=20).returncode == 2, "an option this build doesn't know starts no server")
+
+    with tempfile.TemporaryDirectory() as folder:
+        for name in os.listdir(source):
+            if name.endswith(".sql"):
+                shutil.copy(os.path.join(source, name), folder)
+
+        first = migrate(folder)
+        output = first.communicate(timeout=120)[0]
+        count = len(os.listdir(folder))
+        check(first.returncode == 0 and sql(database, "SELECT count(*) FROM schema_migrations") == str(count), f"an empty database gets every file, got {output[-300:]}")
+
+        # A release with a new file, while something like pg_dump reads the table it changes
+        with open(f"{folder}/900_wait.sql", "w") as file:
+            file.write("ALTER TABLE users ADD COLUMN waited INTEGER;")
+
+        reader = session("BEGIN; SELECT count(*) FROM users;")
+        waiting = migrate(folder)
+        time.sleep(2)
+        slowest = 0
+
+        # Whoever comes after a migration that waits for its table would wait behind it: it lets them through every few seconds
+        for _ in range(6):
+            started = time.monotonic()
+            sql(database, "SELECT count(*) FROM users")
+            slowest = max(slowest, time.monotonic() - started)
+            time.sleep(0.5)
+
+        check(slowest < 5 and waiting.poll() is None, f"the others still read the table while it waits, the slowest took {slowest:.1f} s")
+
+        # The server before it starts again in the middle of this: it has nothing to run, so it waits for nobody
+        old, _ = start_node_on(database, 2)
+        stop_node(old)
+        close(reader)
+        output = waiting.communicate(timeout=60)[0]
+        check(waiting.returncode == 0 and "needs a table somebody else holds" in output, f"it runs once the table is free, got {output[-300:]}")
+
+        # One that never gets its table gives up and changed nothing
+        with open(f"{folder}/901_never.sql", "w") as file:
+            file.write("CREATE TABLE half (id INTEGER);\nALTER TABLE users ADD COLUMN never INTEGER;")
+
+        reader = session("BEGIN; SELECT count(*) FROM users;")
+        gave_up = migrate(folder, 6)
+        output = gave_up.communicate(timeout=60)[0]
+        check(gave_up.returncode == 1 and sql(database, "SELECT to_regclass('half') IS NULL") == "t", f"one that gives up leaves nothing behind, got {gave_up.returncode} {output[-300:]}")
+
+        # Killed while it waits, PostgreSQL lets go of what it held: the next one isn't kept out
+        killed = migrate(folder)
+        time.sleep(3)
+        killed.kill()
+        killed.wait()
+        close(reader)
+        again = migrate(folder)
+        output = again.communicate(timeout=60)[0]
+        check(again.returncode == 0 and sql(database, "SELECT count(*) FROM schema_migrations WHERE name = '901_never.sql'") == "1", f"the next one runs it, got {output[-300:]}")
+
+        # Two at once: one runs the files, the other finds them done
+        with open(f"{folder}/902_two.sql", "w") as file:
+            file.write("SELECT pg_sleep(2);\nCREATE TABLE two (id INTEGER);")
+
+        both = [migrate(folder), migrate(folder)]
+        outputs = [process.communicate(timeout=60)[0] for process in both]
+        check([process.returncode for process in both] == [0, 0] and sum("applied: 902" in output for output in outputs) == 1, f"two at once run a file once, got {outputs}")
+
+        # A server of the release before opens on a database a newer one changed, also while somebody holds the lock of the migrations
+        holder = session("SELECT pg_advisory_lock(7262341);")
+        old, _ = start_node_on(database, 2)
+        stop_node(old)
+        close(holder)
+
+        # A file that is wrong stops the step with its reason, and an empty one isn't taken for done
+        with open(f"{folder}/903_wrong.sql", "w") as file:
+            file.write("ALTER TABLE nowhere ADD COLUMN x INTEGER;")
+
+        wrong = migrate(folder)
+        output = wrong.communicate(timeout=60)[0]
+        check(wrong.returncode == 1 and "903_wrong.sql" in output and "nowhere" in output, f"a wrong file is named, got {output[-300:]}")
+        open(f"{folder}/903_wrong.sql", "w").close()
+        empty = migrate(folder)
+        output = empty.communicate(timeout=60)[0]
+        check(empty.returncode == 1 and "can't be read" in output, f"an empty file isn't a migration, got {output[-300:]}")
+
+
 def test_file_limit():
     # A server out of file descriptors, from a flood of connections: it waits instead of spinning and takes connections again once they close
     import socket

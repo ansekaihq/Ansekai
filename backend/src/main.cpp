@@ -62,12 +62,16 @@
 #include <iostream>
 #include <mutex>
 #include <stop_token>
+#include <string>
+#include <string_view>
 #include <thread>
 
 using ansekai::http::Request;
 using ansekai::http::Response;
 
 constexpr std::chrono::seconds kTickPeriod(5);
+constexpr std::chrono::hours kMigrationsWait(24); // A start without its migrations is no start, so it waits for whoever holds a table
+constexpr std::chrono::minutes kMigrateStep(30);  // As a step of its own it waits this long, the server before it serves meanwhile
 constexpr int kLastWriteTries = 4; // The writes at the stop, each a second apart
 constexpr std::chrono::seconds kRoomsStopFor(20); // systemd waits 90 seconds for a stop, the last writes come after the rooms
 
@@ -105,10 +109,48 @@ namespace
 
         return threads.emplace_back(std::move(thread));
     }
+
+    int usage()
+    {
+        std::cerr << "ansekai                       runs the server, its settings come from the environment\n"
+                     "ansekai --migrate [folder]    brings the database to this build and ends, release.sh does it before a release takes over\n";
+
+        return 2;
+    }
+
+    // Bring the database to the build of a folder while another one still serves, 0 when every migration of it ran
+    int migrate_only(const std::string &folder)
+    {
+        try
+        {
+            ansekai::core::load_env_file(ANSEKAI_SOURCE_DIR "/.env");
+
+            ansekai::core::Config config = ansekai::core::load_config();
+
+            // A server that starts gives up sooner than an install, it can go on with the release it has
+            const char *seconds = std::getenv("ANSEKAI_MIGRATE_SECONDS");
+
+            ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
+
+            return ansekai::db::migrate(folder, seconds != nullptr && *seconds != '\0' ? std::chrono::seconds(std::atoi(seconds)) : kMigrateStep) ? 0 : 1;
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "the migrations failed: " << error.what() << std::endl;
+
+            return 1;
+        }
+    }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    // An option this build doesn't know must not start a server beside the one that runs
+    if (argc > 1)
+    {
+        return std::string_view(argv[1]) == "--migrate" && argc <= 3 ? migrate_only(argc == 3 ? argv[2] : ANSEKAI_SOURCE_DIR "/migrations") : usage();
+    }
+
     // Every thread made from here on leaves SIGTERM and SIGINT to the one that waits for them
     sigset_t stop_signals;
 
@@ -143,7 +185,7 @@ int main()
         ansekai::db::configure(config.database_url, std::chrono::seconds(config.database_timeout_seconds));
         // PostgreSQL may restart with the server, like after an update of it, the start waits for it instead of failing at once
         ansekai::db::wait_for_database(std::chrono::seconds(config.database_wait_seconds));
-        ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations");
+        ansekai::db::run_migrations(ansekai::db::thread_connection(), ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait);
         ansekai::site::set_second_step_required(config.admin_second_step);
         ansekai::site::secrets::configure(config.secret_key_path);
         ansekai::site::secrets::seal_stored(ansekai::db::thread_connection());

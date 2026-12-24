@@ -1,12 +1,32 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''':'
+# A program of its release like the real one: the Python that runs it lies beside it, or with the migrations when the main built the release
+here=$(dirname "$(readlink -f "$0")")
+[ -x "$here/python3" ] || here=$here/../migrations
+exec env PYTHONHOME=/usr "$here/python3" "$0" "$@"
+'''
 # A stand-in for the server in the test of the deploy: it answers health, keeps systemd's watchdog fed and plays the part of
 # an update like the real one: with a request it counts its rooms down and writes the status release.sh waits for
-import http.server, json, os, socket, threading, time
+# With --migrate it only says so in the database, and fails when its release brings a migration that doesn't run
+import http.server, json, os, socket, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# A release the main built has only the program there, its marks are with the migrations
+HERE = HERE if os.path.exists(os.path.join(HERE, "rooms")) else os.path.join(HERE, "..", "migrations")
+
+if len(sys.argv) > 1:
+    wrong = sys.argv[1] != "--migrate" or os.path.exists(os.path.join(HERE, "migrate-fails"))
+    print("stub migrates " + sys.argv[2], flush=True)
+    # How many servers answer meanwhile: the one before still serves
+    alive = subprocess.run(["curl", "-s", "-o", "/dev/null", "http://127.0.0.1:4000/api/health"]).returncode == 0
+    subprocess.run(["psql", "-X", "-q", "-d", os.environ["DATABASE_URL"], "-c", "CREATE TABLE IF NOT EXISTS stub_migrated (folder TEXT, alive BOOLEAN)",
+                    "-c", f"INSERT INTO stub_migrated VALUES ('{sys.argv[2]}', {alive})"], check=True, stderr=subprocess.DEVNULL)
+    sys.exit(1 if wrong else 0)
 
 PORT = int(os.environ.get("ANSEKAI_PORT", "4000"))
 UPDATE = os.environ.get("ANSEKAI_UPDATE_PATH", "/var/lib/ansekai/update")
-ROOMS = int(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rooms")).read()) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rooms")) else 0
-HEALTHY = not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "broken"))
+ROOMS = int(open(os.path.join(HERE, "rooms")).read()) if os.path.exists(os.path.join(HERE, "rooms")) else 0
+HEALTHY = not os.path.exists(os.path.join(HERE, "broken"))
 
 
 def notify(message):
@@ -69,6 +89,14 @@ if HEALTHY:
 else:
     # A broken release: it never answers, the health check sends the server back
     print("stub of a broken release", flush=True)
+
+    # One that comes up, answers and dies again
+    if open(os.path.join(HERE, "broken")).read().strip() == "crashes":
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        time.sleep(5)
+        os._exit(1)
+
     while True:
         notify("WATCHDOG=1")
         time.sleep(5)

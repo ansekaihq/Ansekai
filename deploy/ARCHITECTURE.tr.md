@@ -13,6 +13,7 @@ Kelimeler: **Ansekai** oyun backend'idir (C++ sunucusu, Next.js sitesi ve panel)
 | Anahtar aracı | `release-keys.sh` | sadece sahibin bilgisayarı | Kök anahtar, imzalı release anahtarı listesi |
 | Dağıtım | `ship.sh` | main | Sürümü diğer sunuculara iter |
 | Zamanlayıcılar | `scripts/backup.sh`, `firewall.sh`, `os-check.sh`, `sync-certs.sh` | her sunucu | Yedek, üye portları, güncelleme sayacı, sertifika kopyası |
+| Migration'lar | `scripts/migrate.sh` | her sunucu | Bir sürüme geçilmeden önce veritabanı |
 | Unit'ler | `systemd/*` | her sunucu | Servisler, zamanlayıcılar, path |
 | Şablonlar | `Caddyfile.template`, `Caddyfile.docs.template`, `ansekai.env.template`, `errors/502.html`, `guard/guard.nft.template`, `guard/sysctl.conf` | `install.sh` doldurur | Ayar dosyaları |
 | Test | `test/run.sh`, `test/stub/*` | docker olan geliştirici makinesi | Uçtan uca test |
@@ -26,6 +27,7 @@ Unit'ler (hepsini `install.sh` `/etc/systemd/system` içine kopyalar):
 | `ansekai-panel.service`, `ansekai-docs.service` | `ansekai-web` ve `ansekai-docs` kullanıcılarıyla Next.js siteleri; `InaccessiblePaths` `/etc/ansekai`, `/var/lib/ansekai`, `/var/lib/ansekai-release` yollarını gizler. |
 | `ansekai-guard.service` | `/etc/ansekai/guard.nft` dosyasını (tablo `inet ansekai_guard`) ağdan ve sunucudan önce yükler; durunca tabloyu siler. |
 | `ansekai-release-check.service` | backend/panel/docs'tan önce `ansekai-release update --boot` çalıştırır; backend'in `PartOf` parçasıdır; hata yok sayılır (`-`), 10 dk zaman aşımı. |
+| `ansekai-release-confirm.service` | backend/panel/docs'tan sonra `ansekai-release confirm`: bir başlangıcın yerine koyduğu ya da kontrol edilmemiş bulduğu sürümün sağlık kontrolü. Onu yalnızca `ansekai-release-check` başlatır. |
 | `ansekai-release-take.path` / `.service` | Path unit `/var/lib/ansekai/update/take.json` dosyasını bekler; servis `ansekai-release take` çalıştırır, zaman aşımı yok. |
 | `ansekai-certs.timer` / `.service` | `ansekai-sync-certs`: açılıştan 5 dk sonra, sonra saatlik; bir çalışma en geç 2 dk sonra biter. |
 | `ansekai-backup.timer` / `.service` | `ansekai-backup`: 04:00 artı en çok 30 dk rastgele gecikme, `Persistent=true`. |
@@ -44,16 +46,16 @@ Caddy unit'i bu klasörden değil, Caddy paketinden gelir.
  main
    install.sh --release
       release.sh build  --podman--> konteyner (debian:13): install.sh --build-only
-      release.sh sign_manifest  -> /opt/ansekai/releases/{ansekai-<t>.tar.gz, release-N.json(.sig), latest.json}
-      release.sh drain / apply / health / rollback
+      release.sh sign_manifest  -> /opt/ansekai/releases/{ansekai-<t>.tar.gz, release-N.json(.sig), built.json}
+      release.sh drain / apply / confirm (-> latest.json, or back)
    ship.sh --scp+ssh--> node: release.sh verify (main'in kopyası) -> systemd-run release.sh install
 
  node (kendi kendine)
    ansekai-release-check (açılış) / ansekai-release-take.path
       release.sh update -> find_release -> önce main'e, sonra en çok 8 üyeye sorar
-                              GET <url>/api/network/release   (başlık X-Ansekai-Network-Key)
+                              GET <url>/api/network/release?want=approved|latest   (başlık X-Ansekai-Network-Key)
                               GET <url>/api/network/release/package?name=...
-      -> verify -> drain -> install_release -> install.sh --package -> health
+      -> verify -> drain -> install_release -> install.sh --package -> confirm
 
  sunucu (C++)  <--/var/lib/ansekai/update içindeki dosyalar-->  release.sh
    request.json (root yazar: drain son tarihi)   status.json (sunucu yazar: rooms, at, deadline)
@@ -81,10 +83,14 @@ install.sh: seçenekler -> kontroller (root, portlar, OS, kernel 6.0+, OpenSSL 3
 
 ```
 install.sh --release
-  release.sh build   (konteyner derler; paketle; sign_manifest: sequence = release.sequence + 1)
+  release.sh build   (konteyner derler; paketle; sign_manifest: sequence = last_sequence + 1; built.json)
   release.sh drain   (request.json -> status.json rooms=0 olana kadar bekle)
-  release.sh apply <manifest> no   (verify -> aç -> current symlink'ini değiştir)
-  servisler + Caddy yeniden başlar -> release.sh health ; hata -> release.sh rollback
+  install.lock, veritabanı rolü
+  release.sh apply <manifest> no   (verify -> aç -> migrate.sh -> trying -> current symlink'ini değiştir)
+  servisler + Caddy yeniden başlar -> release.sh confirm
+     sağlıklı: trying gider, latest.json sürüme götürür: dağıtım başlar
+     değil:    go_back (previous, went-back), node'lar onu hiç görmez
+  arada durursa: abandon (trap), ya da bir sonraki başlangıç confirm eder
 ```
 
 ### 3.3 `ship.sh` ile dağıtım (itme)
@@ -98,7 +104,7 @@ sunucu başına: 7 dosya scp -> uzak betik: MAIN'in release.sh'i ile verify
 
 ### 3.4 Node'un çekmesi
 
-`find_release` ağ id'sini, gizli anahtarı ve rolü `site_settings` tablosundan okur (`network` ile, sunucunun kendi veritabanı rolüyle); sunucunun kilitlediği bir sır (`enc1:`) `unlock` ile `$ETC/secret.key` ve install.sh'ın her sunucuya kurduğu `python3-cryptography` kullanılarak açılır. Sadece rolü `node` olan devam eder. Önce main'e sorar, sonra `last_seen` sırasıyla en çok 8 üyeye. Adres olmayan bir ad (`url_of`) ve imzaları tutmayan bir cevap (`holds`) sayılmaz; kalanların en yüksek sequence'ı geçerlidir. Daha yeni anahtar listesi varsa önce onu alır, paket yoksa indirir, bir üye manifestin adını verdiği paketten başka bir şey verirse sıradakine sorar, sonra `verify`.
+`find_release` ağ id'sini, gizli anahtarı ve rolü `site_settings` tablosundan okur (`network` ile, sunucunun kendi veritabanı rolüyle); sunucunun kilitlediği bir sır (`enc1:`) `unlock` ile `$ETC/secret.key` ve install.sh'ın her sunucuya kurduğu `python3-cryptography` kullanılarak açılır. Sadece rolü `node` olan devam eder. Önce main'e sorar, sonra `last_seen` sırasıyla en çok 8 üyeye. Adres olmayan bir ad (`url_of`) ve imzaları tutmayan bir cevap (`holds`) sayılmaz; kalanların en yüksek sequence'ı geçerlidir. Bir başlangıç `approved` sürümü ister: main, canary'nin yeterince uzun çalıştırdığını verir ya da 404 der ve o zaman başka kimseye sorulmaz; üyeler kendilerininkini ancak ağın çoğu onu çalıştırıyorsa verir. Main'in ya da bir admin'in istediği kurulum `latest` olanı alır. Daha yeni anahtar listesi varsa önce onu alır, paket yoksa indirir, bir üye manifestin adını verdiği paketten başka bir şey verirse sıradakine sorar, sonra `verify`.
 
 ### 3.5 İzleme
 
@@ -115,8 +121,10 @@ Cloudflare cron her dakika -> `watch()` -> her sunucuya `check` (3 deneme, 20 sn
 | Sertifika | `/etc/ansekai/tls/{cert,key}.pem`, `tls.env` | `root:ansekai` 640 | `sync-certs.sh` |
 | Kök açık anahtar, anahtar listesi | `/etc/ansekai/root.pub`, `release-keys.json(.sig)` | root | elle, `release.sh keys` |
 | Release anahtar çifti, sequence | `/etc/ansekai/release.key`, `release.pub`, `release.sequence` | root (sadece main) | `release_key`, `sign_manifest` |
-| Görülen en yüksek sequence'lar | `/var/lib/ansekai-release/{release,keys,previous,moved}` + kopyalanan manifest'ler | root | `apply`, `own_state` |
-| Sürüm klasörleri | `/opt/ansekai/releases/<version>`, `current` symlink, `src` ve `deps` symlink'leri | root | `apply`, `switch` (3 klasör + 3 paket kalır) |
+| Görülen en yüksek sequence'lar | `/var/lib/ansekai-release/{release,keys,previous,moved}` + kopyalanan manifest'ler | root | `confirm` (`release`), `apply`, `own_state` |
+| Denemedeki sürüm, bu sunucunun geri döndüğü sürüm, bir başlangıçtan sonra süren alım | `/var/lib/ansekai-release/{trying,went-back,resumed}` | root | `apply`, `go_back`, `start_update` |
+| Son yedeğin nasıl bittiği | `/var/lib/ansekai-release/backup.json` | root 644 | `backup.sh`; sunucu uyarıları için okur |
+| Sürüm klasörleri | `/opt/ansekai/releases/<version>`, `current` symlink, `src` ve `deps` symlink'leri | root | `apply`, `switch`; her birinin `version` ve `manifest.json` dosyası vardır, sunucu ne çalıştırdığını onlardan okur. Çalışan, önceki, `latest.json`'ınki ve bir tane daha kalır |
 | Derleme önbelleği | `/opt/ansekai/build` | root | `release.sh build` |
 | Drain dosyaları | `/var/lib/ansekai/update/*.json` | sunucu kullanıcısı | 2. bölüme bak |
 | Veritabanı | PostgreSQL `ansekai` | rol `ansekai` | sunucu; dökümler `/var/backups/ansekai` içinde, `root:root` 700 (içlerindeki sırlar kilitlidir; `secret.key` bir dökümde yoktur) |
@@ -131,10 +139,12 @@ Betiklerin belleğinde durum yoktur; her çalışma durumunu yeniden dosyalardan
 ## 5. Thread'ler, kilitler, eşzamanlılık
 
 - Betiklerde thread yok. Eşzamanlılık şu: `ship.sh` bir dalgadaki her sunucu için bir arka plan işi başlatır ve her birini bekler; `run_wave` hepsini bekler.
-- Kilit dosyası yok. Çift çalışmayı iki şey durdurur: `ansekai-ship` unit adı (uzak betik zaten aktifse reddeder) ve drain isteği (önceki `request.json` korunur, böylece son tarihi geçerli kalır).
+- `/var/lib/ansekai-release` içinde `install.lock`: geçişten sağlık kontrolüne kadar tek kurulum. Başka bir kurulum onu bekler; sunucunun bir başlangıcı beklemez, sürümü ona bırakır. Room'ları beklemek kilitten öncedir, böylece `--now` bekleyen bir güncellemenin önüne geçer.
+- Aynı yerde `database.lock`: bir sürümün migration'ları ve gece yedeği, sırayla. `/opt/ansekai/build` içinde `build.lock`: tek derleme.
+- `ansekai-ship` unit adı (uzaktaki betik zaten aktifse reddeder) ve drain isteği (daha önceki bir `request.json` korunur, son tarihi geçerlidir; bir drain sürerken kaybolan istek yeniden yazılır).
 - `take`, `release.sh` dosyasını geçici bir dosyaya kopyalar ve kopyayı çalıştırır; çünkü kurulum çalışırken kurulu betiği değiştirir.
-- Atomik geçişler: `switch`, `current.next` dosyasını `mv -T` ile `current` üstüne yeniden adlandırır; dosyalar `.part` olarak yazılıp yeniden adlandırılır. Caddyfile da yeni bir dosyadır, `caddy validate` kabul edince eskisinin yerine geçer.
-- Çıkışta trap: `install_release` ve `update` `trap undrain EXIT` kurar, böylece her hatada sunucu yine room alır.
+- Atomik geçişler: `switch`, `current.next` dosyasını `mv -T` ile `current` üstüne yeniden adlandırır; root'un dosyaları `.part` olarak yazılır, diske işlenir ve yeniden adlandırılır (`record`, `place`); bir sürüm adını almadan önce diske işlenir. Caddyfile da yeni bir dosyadır, `caddy validate` kabul edince eskisinin yerine geçer.
+- Çıkışta trap: `install_release` ve `update` `trap undrain EXIT` kurar, böylece her hatada sunucu yine room alır; `install.sh`'nin `finish`'i, kimsenin kontrol etmediği bir sürümü de geri alır.
 - Worker dakikada bir zamanlanmış çağrı çalıştırır; tüm sunucuların kontrolleri onun içinde paralel koşar.
 
 ## 6. Güvenlik sınırları
@@ -158,7 +168,7 @@ Neler kontrol edilir:
 - **Ağ anahtarı** (üye çağrıları için) başlık dosyası olarak process substitution ile gönderilir.
 - **İndirilenler**: nghttp3, ngtcp2, Cassandra sürücüsü ve Node.js'in sha256'sı `install.sh` içinde, derleme konteynerinin Debian'ının digest'i `release.sh` içinde, LLVM ve Caddy apt depolarının anahtarlarının parmak izleri `install.sh` içindedir (`apt_key`). `.github` içinde action'lar commit ile, imajlar digest ile, Godot sha512 ile, Python paketleri `e2e-requirements.txt` içindeki hash'lerle adlandırılır.
 - **Panel ve docs** `ansekai-web` ve `ansekai-docs` olarak çalışır; ayarları, veriyi ve birbirlerini okuyamaz. Frontend sırrı (`ANSEKAI_FRONTEND_SECRET`) sunucuya isteğin Caddy / panelden geldiğini kanıtlar; `docs.env` içinde yoktur.
-- **Guard** (`guard.nft.template`): `inet ansekai_guard` tablosunda adres başına sınırlar; 80, 443, TLS portu, TCP portu için (saniyede 50 yeni bağlantı, burst 100, en çok 1024 açık) ve 443, TLS portu, UDP portu üstünde UDP için (saniyede 5000 paket, burst 10000). Cloudflare aralıkları 80 ve 443'te önce kabul edilir, oyun portlarında başka her adres gibidir. `sysctl.conf` SYN cookie, backlog, `rp_filter` ve `nf_conntrack_max` ayarlar.
+- **Guard** (`guard.nft.template`): `inet ansekai_guard` tablosunda adres başına sınırlar; 80, 443, TLS portu, TCP portu için (saniyede 50 yeni bağlantı, burst 100, en çok 1024 açık) ve 443, TLS portu, UDP portu üstünde UDP için (saniyede 5000 paket, burst 10000). IPv6'da bir /64 tek adres sayılır, çevresindeki /48'in her sınırı on katıdır. Cloudflare aralıkları 80 ve 443'te önce kabul edilir, oyun portlarında başka her adres gibidir. `sysctl.conf` SYN cookie, backlog, `rp_filter` ve `nf_conntrack_max` ayarlar.
 - **Güvenlik duvarı**: ufw kuralları; `sshd -T` SSH portları önce açılır; Cloudflare ile 443 sadece Cloudflare aralıklarına açılır.
 - **Caddy admin API** 2019 portunda değil, unix soketindedir (testi var).
 
@@ -168,19 +178,23 @@ Neler kontrol edilir:
 | --- | --- |
 | Bir port dolu | `check_own_ports` / `check_ports` hiçbir derleme olmadan durur, tutanı ve taşıyan seçeneği söyler. |
 | `install.sh` içinde bir komut hata verir | `set -e` durdurur. Her adım tekrarlanabilir, yeniden çalıştır. |
-| Yeni sürüm cevap vermez | `apply ... yes` ya da `install.sh`, `release.sh rollback` çalıştırır (`previous`'a geri geç, yeniden başlat, health) ve hata verir. |
-| Veritabanı kapalı | `health` 503'ü hâlâ yaşıyor sayar, iyi bir sürüm geri alınmaz. |
+| Yeni sürüm cevap vermez, ya da cevap verip yeniden ölür | `release.sh confirm` geri döner (`previous`, manifesti, yeniden başlatma, health) ve hata verir. Bir başlangıç o sürümü yeniden almaz, admin'in "Tekrar dene"si alır. |
+| Kurulum geçişten sonra durur | `finish`, `release.sh abandon` çalıştırır: önceki sürüm yine yerindedir; yalnızca yenisinde bir şey çalıştıysa yeniden başlatılır. |
+| Kurulumun ortasında elektrik gider | Geçişten önce hiçbir şey değişmemiştir. Sonrasında `trying` oradadır: bir sonraki başlangıç `confirm` çalıştırır. Main'in istediği bir alım başlangıçtan sonra bir kez devam eder. |
+| Bir migration başarısız olur ya da tablosu dolu kalır | Geçişten önce: kurulum biter, sunucu hiç durmamıştır. |
+| Root bir dosya yazarken elektrik gider, disk dolar | Eski dosya bütün olarak yerindedir. |
+| Veritabanı kapalı | `health` 503'ü hâlâ yaşıyor sayar, iyi bir sürüm geri alınmaz. Bir node bunu main'e yine de söyler. |
 | Sunucu takılır | systemd 60 sn watchdog gelmezse öldürüp yeniden başlatır (`Restart=always`). |
 | Drain hiç bitmez | son tarih + 2 dk, ya da 30 sn status yok, ya da status 60 sn'den eski: kurulum devam eder. |
 | `ship.sh` SSH'ı kaybeder | Kurulum `systemd-run` altında çalışır; izleme 20 kayıp okumadan (5 dk) sonra bırakır ama kurulum sürer. |
 | `ship.sh`'de bir sunucu hata verir | `failed` dizisi sonraki bütün dalgaları durdurur. Yeniden çalıştır: sürümü olan sunucu yine sorunsuz geçer. |
-| Node sürüm çıkarken kapalıydı | `ansekai-release-check` açılışta alır; ağa ulaşılamazsa mevcut sürüm kalır ve sunucu yine başlar. |
+| Node sürüm çıkarken kapalıydı | Main onayladıysa `ansekai-release-check` açılışta alır, `ansekai-release-confirm` kontrol eder; ağa ulaşılamazsa mevcut sürüm kalır ve sunucu yine başlar. |
 | Cloudflare IP listesi inmez | Son kopya tutulur; hiç yoksa `install.sh` hata verir. |
 | Caddy reload takılır | 120 sn zaman aşımı, sonra gerçek restart; hâlâ aktif değilse son 15 journal satırı ve hata. |
 | Sertifika hazır değil | Kurulum 36 x 5 sn dener, sonra ipucu yazar; saatlik zamanlayıcı yine dener. |
 | Yalancı bir üye | İmzaları tutmayan cevabı, hash'i tutmayan paketi sayılmaz ve sıradaki üyeye sorulur. |
 | Caddy'nin almadığı bir Caddyfile | Eskisi kalır, `install.sh` Caddy'nin söylediğiyle hata verir. |
-| Yedek başarısız | `.part` dosyası silinir; eski dökümler 14 gün kalır. |
+| Yedek başarısız | `.part` dosyası silinir, en yeni üç döküm yaşları ne olursa olsun kalır ve admin'ler uyarı alır; iki gece iyi bir yedek gelmezse de alırlar. |
 | Uyarı gürültüsü | Worker bir kez haber verir, 30 dk'da bir hatırlatır, düzelince bir kez haber verir. |
 
 Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh announce` eski paket için yeni (daha yüksek sequence'lı) bir manifest imzalar.
@@ -190,7 +204,7 @@ Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh anno
 - İlk derleme uzundur (üç kütüphane, sunucu, panel); derleme yaklaşık 4 çekirdek ve 8 GB ister ([README.md](README.md) içine bak).
 - Bir sürüm paketi yaklaşık 60 MB'dır ([README.md](README.md) içine bak).
 - Drain varsayılan olarak 24 saate kadar bekleyebilir; `--now` atlar.
-- `health`: 45 deneme, 2 sn arayla. Sunucu unit'i: 1.048.576 açık dosya, `TasksMax=infinity`.
+- `health`: 50 deneme, 2 sn arayla, üst üste altısı iyi olana kadar. Sunucu unit'i: 1.048.576 açık dosya, `TasksMax=infinity`.
 - Guard sınırları ve sysctl sayıları: 6. bölüm. `nf_conntrack_max` 2.097.152.
 - Worker: ücretsiz KV günde yaklaşık 1000 yazmaya izin verir, bu yüzden sadece değişince yazar.
 - `ship.sh --wave` varsayılan 5 sunucu paralel.
@@ -199,7 +213,7 @@ Diğer sunuculara geri alma: sequence asla düşmez, bu yüzden `release.sh anno
 
 | Test | Ne kapsar |
 | --- | --- |
-| `test/run.sh` | systemd'li iki Debian 13 konteynerinde (`main`, `node`) 18 adım: kurulum kodu ve dosya sahipleriyle ilk kurulum, room'ları bekleme, `--now`, bozuk sürüm, restart temizliği, tekrar çalıştırma, sahte paket, firewall üyeleri, `take.json` ile dağıtım, upstream Caddy, yalancı üyeler, adres olmayan üye adları, yalancı `status.json`, eski durum hileleri, symlink değiştirici, FIFO'lar, yedek ve geri yükleme, Caddy admin soketi, panel ve docs yalıtımı. |
+| `test/run.sh` | systemd'li iki Debian 13 konteynerinde (`main`, `node`) 26 adım: kurulum kodu ve dosya sahipleriyle ilk kurulum, room'ları bekleme, `--now`, hiç cevap vermeyen ya da ölüp duran sürümler, başarısız bir migration, yarım kurulum, elektrik kesintileri, elle geri dönüş, restart temizliği, tekrar çalıştırma, sahte paket, firewall üyeleri, sürüm kuran sunucuda `push.sh`, IPv6 blokları, `take.json` ile dağıtım, onaylı, bekletilen ve bozuk sürümlerle başlangıçlar, yeniden başlatmayı aşan alım, aynı anda iki güncelleme, upstream Caddy, yalancı üyeler, adres olmayan üye adları, yalancı `status.json`, eski durum hileleri, symlink değiştirici, FIFO'lar, yedek ve geri yükleme, Caddy admin soketi, panel ve docs yalıtımı, ve main'de `install.sh --release`: iyi bir sürüm node'lara gider, bozuk olan orada kalır. |
 | `test/stub/main.py` | 8080 portunda (`PORT`) `/api/network/release` ve paketi sunan sahte main; `/tmp/lie.json` (`LIE`) onu yalan söyletir. |
 | `test/stub/server.mjs`, `docs.mjs` | Sahte panel, sayfalarını sunucudan isteyen sahte docs. |
 | `watch/worker.test.mjs` | Bir kez uyar / 30 dk sonra hatırlat / çözüldü; 3 deneme; `failing` ile 503. Çalıştır: `node --test`. |
@@ -217,4 +231,4 @@ Kural: her deploy değişikliğinden sonra `test/run.sh` çalıştır. Zamana de
 7. **Daha yeni Node.js**: sürümün `SHASUMS256.txt.asc` dosyasını nodejs.org'dan al, [nodejs/release-keys](https://github.com/nodejs/release-keys) anahtarlarıyla doğrula (`gpg --verify`), sürümü ve `linux-x64.tar.xz` ile `linux-arm64.tar.xz` toplamlarını `install.sh` içine yaz. CI onları oradan okur.
 8. **Daha yeni imajlar**: digest, registry'nin etiket için verdiğidir (`docker buildx imagetools inspect debian:13`). Debian hem `release.sh` hem `.github/workflows/backend.yml` içindedir, diğer ikisi sadece orada.
 
-Yapma: sunucunun klasörlerine düz `>` ile yazma; onları ya da veritabanını yukarıdaki kontroller olmadan okuma; sırları argümana koyma; `ship.sh`'i paketin kendi `release.sh`'ini kullanacak şekilde değiştirme; `firewall.sh`'in linkleri izlemesine izin verme; `health`'i "herhangi bir HTTP cevabı"ndan daha katı yapma.
+Yapma: sunucunun klasörlerine düz `>` ile yazma; onları ya da veritabanını yukarıdaki kontroller olmadan okuma; sırları argümana koyma; `ship.sh`'i paketin kendi `release.sh`'ini kullanacak şekilde değiştirme; `firewall.sh`'in linkleri izlemesine izin verme; `health`'i "herhangi bir HTTP cevabı"ndan daha katı yapma; bir kurulumu `confirm`, `go_back` ya da `abandon` olmadan bitirme; önceki sürümün hâlâ kullandığı bir şeyi kaldıran bir migration yazma.
