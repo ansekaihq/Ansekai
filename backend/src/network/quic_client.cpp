@@ -1,5 +1,7 @@
 #include "ansekai/network/quic_client.hpp"
 
+#include "ansekai/network/sockets.hpp"
+
 #include <ngtcp2/ngtcp2.h>
 #include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_ossl.h>
@@ -9,12 +11,12 @@
 #include <openssl/x509v3.h>
 
 #include <arpa/inet.h>
-#include <netdb.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -27,6 +29,7 @@
 /**
  * Usings
  */
+using ansekai::network::peers::Missed;
 using ansekai::network::quic::Client;
 
 /**
@@ -37,10 +40,12 @@ constexpr std::size_t kMaxPacket = 1452;
 constexpr std::size_t kMaxAnswer = 32 * 1024 * 1024;
 constexpr uint64_t kWindow = 16 << 20;
 constexpr std::chrono::seconds kIdleTimeout(30);
+constexpr std::chrono::seconds kLookupTimeout(5);        // For the name server
+constexpr std::chrono::milliseconds kLookupStep(50);     // How soon a client that is let go meanwhile notices
 
 namespace
 {
-    using Promise = std::promise<std::optional<std::string>>;
+    using Promise = std::promise<std::expected<std::string, Missed>>;
 
     ngtcp2_tstamp now_ns()
     {
@@ -84,6 +89,7 @@ namespace ansekai::network::quic
         std::string request;
         std::size_t written = 0;
         bool blocked = false; // The window of its stream is full until the other side opens it
+        bool over = false;    // It has its answer or gets none; its request stays until the stream closes, a lost packet is sent again from it
         std::string answer;
     };
 
@@ -93,6 +99,7 @@ namespace ansekai::network::quic
         uint16_t port = 0;
         bool verify = true;
         std::atomic<bool> alive{true};
+        std::atomic<bool> full{false}; // The other side allows no more streams now, a build from before 1.19 never allows more than its first ones
         int fd = -1;
         int wake = -1;
         std::thread thread;
@@ -153,6 +160,16 @@ namespace
         return static_cast<State *>(ref->user_data)->conn;
     }
 
+    // A call ends once, whatever comes on its stream after that
+    void settle(Call &call, std::expected<std::string, Missed> answer)
+    {
+        if (!call.over)
+        {
+            call.over = true;
+            call.promise->set_value(std::move(answer));
+        }
+    }
+
     int on_stream_data(ngtcp2_conn *conn, uint32_t flags, int64_t stream_id, uint64_t, const uint8_t *data, std::size_t size, void *user_data, void *)
     {
         auto &state = *static_cast<State *>(user_data);
@@ -162,24 +179,28 @@ namespace
 
         auto found = state.streams.find(stream_id);
 
-        if (found == state.streams.end())
+        if (found == state.streams.end() || found->second.over)
         {
             return 0;
         }
 
-        found->second.answer.append(reinterpret_cast<const char *>(data), size);
+        Call &call = found->second;
 
-        if (found->second.answer.size() > kMaxAnswer)
+        if (size > kMaxAnswer - call.answer.size())
         {
-            found->second.promise->set_value(std::nullopt);
-            state.streams.erase(found);
+            settle(call, std::unexpected(Missed::Unanswered));
+            call.answer = {};
+
+            // Nothing more of it is wanted, the member stops sending
+            ngtcp2_conn_shutdown_stream(conn, 0, stream_id, 0);
             return 0;
         }
+
+        call.answer.append(reinterpret_cast<const char *>(data), size);
 
         if ((flags & NGTCP2_STREAM_DATA_FLAG_FIN) != 0)
         {
-            found->second.promise->set_value(std::move(found->second.answer));
-            state.streams.erase(found);
+            settle(call, std::move(call.answer));
         }
 
         return 0;
@@ -191,7 +212,7 @@ namespace
 
         if (auto found = state.streams.find(stream_id); found != state.streams.end())
         {
-            found->second.promise->set_value(std::nullopt);
+            settle(found->second, std::unexpected(Missed::Unanswered));
             state.streams.erase(found);
         }
 
@@ -233,35 +254,35 @@ namespace
 
     bool connect_socket(State &state)
     {
-        addrinfo hints{};
-        addrinfo *found = nullptr;
+        // The name server may take long, a client that is let go doesn't wait for it: who lets it go waits for this thread
+        auto lookup = ansekai::network::sockets::lookup(state.host, state.port, SOCK_DGRAM);
+        auto until = std::chrono::steady_clock::now() + kLookupTimeout;
 
-        hints.ai_socktype = SOCK_DGRAM;
-
-        if (getaddrinfo(state.host.c_str(), std::to_string(state.port).c_str(), &hints, &found) != 0 || found == nullptr)
+        while (lookup.wait_for(kLookupStep) != std::future_status::ready)
         {
-            return false;
+            if (!state.alive || std::chrono::steady_clock::now() >= until)
+            {
+                return false;
+            }
         }
 
-        for (addrinfo *item = found; item != nullptr && state.fd < 0; item = item->ai_next)
+        for (const auto &address : lookup.get().value_or(std::vector<ansekai::network::sockets::Address>()))
         {
-            state.fd = ::socket(item->ai_family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            state.fd = ::socket(address.value.ss_family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 
-            if (state.fd >= 0 && ::connect(state.fd, item->ai_addr, item->ai_addrlen) != 0)
+            if (state.fd >= 0 && ::connect(state.fd, reinterpret_cast<const sockaddr *>(&address.value), address.size) != 0)
             {
                 ::close(state.fd);
                 state.fd = -1;
-                continue;
             }
 
             if (state.fd >= 0)
             {
-                std::memcpy(&state.remote, item->ai_addr, item->ai_addrlen);
-                state.remote_size = item->ai_addrlen;
+                state.remote = address.value;
+                state.remote_size = address.size;
+                break;
             }
         }
-
-        freeaddrinfo(found);
 
         if (state.fd < 0)
         {
@@ -474,7 +495,7 @@ namespace
 
         for (auto &[id, call] : state.streams)
         {
-            call.promise->set_value(std::nullopt);
+            settle(call, std::unexpected(Missed::Unanswered));
         }
 
         state.streams.clear();
@@ -483,7 +504,7 @@ namespace
 
         for (Call &call : state.outbox)
         {
-            call.promise->set_value(std::nullopt);
+            settle(call, std::unexpected(Missed::Unsent));
         }
 
         state.outbox.clear();
@@ -530,6 +551,8 @@ namespace
                     state.streams.emplace(stream_id, std::move(next));
                     state.outbox.pop_front();
                 }
+
+                state.full = ngtcp2_conn_get_streams_bidi_left(state.conn) == 0;
             }
 
             if (!flush(state))
@@ -611,13 +634,13 @@ Client::~Client()
 
 bool Client::alive() const
 {
-    return state_->alive;
+    return state_->alive && !state_->full;
 }
 
 /**
  * Send a request on a stream of its own
  */
-std::optional<std::string> Client::call(std::string request, std::chrono::milliseconds timeout)
+std::expected<std::string, Missed> Client::call(std::string request, std::chrono::milliseconds timeout)
 {
     auto promise = std::make_shared<Promise>();
     auto future = promise->get_future();
@@ -627,7 +650,7 @@ std::optional<std::string> Client::call(std::string request, std::chrono::millis
 
         if (!state_->alive || state_->outbox_bytes + request.size() > kMaxWaiting)
         {
-            return std::nullopt;
+            return std::unexpected(Missed::Unsent);
         }
 
         Call call;
@@ -644,7 +667,19 @@ std::optional<std::string> Client::call(std::string request, std::chrono::millis
 
     if (future.wait_for(timeout) != std::future_status::ready)
     {
-        return std::nullopt;
+        std::scoped_lock lock(state_->mutex);
+        auto waiting = std::ranges::find_if(state_->outbox, [&promise](const Call &call) { return call.promise == promise; });
+
+        if (waiting == state_->outbox.end())
+        {
+            return std::unexpected(Missed::Unanswered);
+        }
+
+        // It still waited for the connection or for a stream: it must not leave later, whoever asked goes on without it
+        state_->outbox_bytes -= waiting->request.size();
+        state_->outbox.erase(waiting);
+
+        return std::unexpected(Missed::Unsent);
     }
 
     return future.get();

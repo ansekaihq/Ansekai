@@ -108,6 +108,8 @@ Dosyanın başında özel sabitler ve yardımcılardan oluşan anonim bir namesp
 - `kDefaultRegion` = `"Default"`.
 - `kMaxName` = 253: en uzun alan adı.
 - `kTimeoutSeconds` = 10: `post_json` için curl zaman aşımı.
+- `kLookupTimeout` = 3 saniye: `write_members`'ın tüm üyeler için ad sunucusuna birlikte verdiği süre.
+- `kKeepAddress` = 10 dakika: bir adın artık göstermediği adres bu kadar daha açık kalır; bazı adlar adreslerini sırayla verir.
 
 #### `struct Key { id, secret }` (özel)
 Ayrıştırılmış bir ağ anahtarı. `parse_key` döndürür.
@@ -160,11 +162,8 @@ Bu sunucu bir ağ kurarken kullandığı ad: `config.node_name`, boşsa `config.
 #### `port_field(body, name)` (özel)
 En fazla 65535 olan işaretsiz bir tamsayıyı `uint16_t` olarak okur, aksi halde 0. `gossipPort` için kullanılır.
 
-#### `collect(...)` (özel)
-libcurl'ün yazma geri çağrısı (write callback): alınan baytları bir `std::string` içine ekler.
-
 #### `post_json(url, body)` (özel)
-libcurl ile JSON gönderir ve `{status, body}` döndürür; status `0` hiçbir şeyin cevap vermediği anlamına gelir (curl hatası). `Content-Type`, protokol başlığı (`protocol::sending()`), 10 saniyelik zaman aşımı ve `CURLOPT_NOSIGNAL` (thread'lerde gerekli) ayarlar. Çağıran thread'i bloke eder. TLS ayarlarını kendisi DENETLEMEZ: curl'ün varsayılanlarını kullanır, yani HTTPS normal şekilde denetlenir. Çağıranlar: `join_main`, `refresh_key`.
+Gövde `http::collect` üzerinden okunur; 32 MiB'ı aşan bir cevap cevap sayılmaz. libcurl ile JSON gönderir ve `{status, body}` döndürür; status `0` hiçbir şeyin cevap vermediği anlamına gelir (curl hatası). `Content-Type`, protokol başlığı (`protocol::sending()`), 10 saniyelik zaman aşımı ve `CURLOPT_NOSIGNAL` (thread'lerde gerekli) ayarlar. Çağıran thread'i bloke eder. TLS ayarlarını kendisi DENETLEMEZ: curl'ün varsayılanlarını kullanır, yani HTTPS normal şekilde denetlenir. Çağıranlar: `join_main`, `refresh_key`.
 
 #### `join_main(invite, name, region, gossip_port, own)` (özel)
 `std::expected<json, Response>` döndürür. Katılma isteğini kodun söylediği main'e gönderir: ağ id'si, kodun sırrı, ad, bölge, gossip portu, protokol aralığı ve bu sunucunun yeni üye açık anahtarı. Cevabı yalnızca bunların HEPSİ doğruysa kabul eder: status 200; cevaptaki `network` kodunkiyle aynı; bir üye dizisi var; gossip anahtarı 64 hex harf; bilet anahtarı koddaki anahtara eşit; sertifika bu anahtarla bu ad, `node` rolü ve bu bölge için `certified(...)`; sertifikadaki üye anahtarı kendi açık anahtarımıza eşit; ve üye sırrı 64 harf. Başka bir anahtarla imzalanmış bir cevap, hangi adresten gelirse gelsin başkasındandır. Biçimi örtüşmeyen iyi bir cevap 426 `protocol_unsupported` verir.
@@ -270,7 +269,7 @@ Main, her node'u (`role = 'node'`) `/api/network/rekey` adresinden gossip anahta
 Yalnızca yönetici. (Not: üzerindeki iki yorum satırı "The admin takes a member out" ile başlar; bu `admin_remove`'a aittir, yorum yanlış yerdedir.) Gövde: `name` ve tamsayı `deadline`. Ad bu sunucuysa `updating::set_deadline` doğrudan çağrılır (güncelleme yoksa 409 `not_updating`). Ad `network_members` içinde değilse: 404 `member_not_found`. Aksi halde o üyenin `/api/network/update` adresini çağırır: cevap yoksa 502 `member_unreachable`; status 200 ise `{}`; 409 `not_updating` olarak iletilir; başka her status 502 `member_failed` verir.
 
 #### `admin_remove(request)` (özel rota işleyicisi, `POST /api/admin/network/remove`)
-Yalnızca yönetici. Bir üyeyi çıkarır. `name` boş olmamalı ve bu sunucu olmamalıdır (400 `invalid_name`); üye var olmalıdır (404 `member_not_found`). `forget: true` seçeneği adı yeniden serbest bırakır (diski kaybolup temiz olarak dönen bir sunucu için). `forget` ile, üye hâlâ silinmemiş oyunlara sahipse çağrı 409 `member_has_games` ve bir `games` sayısıyla başarısız olur. Tek bir transaction içinde: `forget` olmadan `take_out` (ad bir daha asla kabul edilmez); `forget` ile üyenin anahtarı `network_forgotten` içine girer ve satır silinir (ad serbesttir, eski anahtar hiçbir şeyi açmaz); ve HEM `gossip_key` HEM DE `network_secret` değerlerini yeni rastgele olanlarla değiştirir (çıkarılan üye ikisini de biliyordu). Commit sonrası: `load_forgotten` ve ayarları yeniden yükler; `forget` için `gossip::drop(name)`, aksi halde `gossip::forget(name)`; `push_keys`. Çıkarılan adı ve kaç oyuna home olduğunu döndürür (`games` sayısı silinmiş oyunları da içerir, çünkü o sorguda `deleted_at` filtresi yoktur).
+Yalnızca yönetici. Bir üyeyi çıkarır. `name` boş olmamalı ve bu sunucu olmamalıdır (400 `invalid_name`); üye var olmalıdır (404 `member_not_found`). `forget: true` seçeneği adı yeniden serbest bırakır (diski kaybolup temiz olarak dönen bir sunucu için). `forget` ile, üye hâlâ silinmemiş oyunlara sahipse çağrı 409 `member_has_games` ve bir `games` sayısıyla başarısız olur. Tek bir transaction içinde: `forget` olmadan `take_out` (ad bir daha asla kabul edilmez); `forget` ile üyenin anahtarı `network_forgotten` içine girer ve satır silinir (ad serbesttir, eski anahtar hiçbir şeyi açmaz); ve HEM `gossip_key` HEM DE `network_secret` değerlerini yeni rastgele olanlarla değiştirir (çıkarılan üye ikisini de biliyordu). Commit sonrası: `load_forgotten`, ayarların yeniden yüklenmesi ve `homes::load_members` (bundan sonra ona hiçbir şey gönderilmez ve kimse oraya yönlendirilmez); `forget` için `gossip::drop(name)`, aksi halde `gossip::forget(name)`; `peers::drop(name)` ona giden bağlantıları bırakır; `push_keys`. Çıkarılan adı ve kaç oyuna home olduğunu döndürür (`games` sayısı silinmiş oyunları da içerir, çünkü o sorguda `deleted_at` filtresi yoktur).
 
 #### `admin_renew(request)` (özel rota işleyicisi, `POST /api/admin/network/renew`)
 Yalnızca yönetici, main üzerinde (409 `not_the_main`). Her üyenin paylaştığı anahtarları yeniler: gossip anahtarı ve sürümlerin istendiği ağ sırrı. Birinin bir sunucuya girmesinden sonrası içindir. `site::load`, sonra `push_keys`; uzakta olan bir node onları kendisi ister. Mevcut üyeler kalır. `{}` döndürür.
@@ -278,26 +277,29 @@ Yalnızca yönetici, main üzerinde (409 `not_the_main`). Her üyenin paylaştı
 #### `url_of(name)` — public
 Ad `://` içeriyorsa olduğu gibi kullanılır, yoksa önüne `https://` konur. Her yerde kullanılır: üyelere çağrılar, yönlendirmeler (redirect), QUIC istemcisi (sertifikanın denetlenip denetlenmeyeceğine karar vermek için).
 
-#### ikinci anonim namespace: `members_file`, `addresses_of(name, into)`
-`members_file`, `configure` tarafından ayarlanan yoldur. `addresses_of` bir üye adını alır, şemayı, yolu ve portu ayıklar (`[ipv6]` işlenir), `getaddrinfo` ile çözümler (her adresi bir kez almak için UDP soket tipi) ve her sayısal IPv4/IPv6 adresini bir `std::set` içine ekler. Çözümleme hataları sessizce atlanır. DNS'te bloke olabilir.
+#### ikinci anonim namespace: `members_file`, `addresses_seen`, `host_of(name)`, `lines_of(text)`
+`members_file`, `configure` tarafından ayarlanan yoldur. `addresses_seen` her üye için görüldüğü adresleri ve zamanlarını tutar; onu yalnızca bakım döngüsü kullanır. `host_of` bir üye adından host'u alır (şema, yol, port ve IPv6 köşeli parantezleri gider). `lines_of` bir metnin satırlarını boşlar ve yorumlar olmadan verir.
 
 #### `configure(config)` — public
 `config.members_path` değerini hatırlar. Başlangıçta `main.cpp` tarafından çağrılır.
 
+#### `open_addresses(seen, found, listed, now)` — public
+Bir üyenin dosyada kalan adresleri. `found`, ad sunucusunun verdiğidir: cevap vermediyse hiçbir şey, adın adresi yoksa boş bir liste. Bulunan adresler zamanıyla `seen` içine yazılır; `kKeepAddress` boyunca görülmeyenler gider. Cevap yokken `seen` içindeki her şey kalır: ad sunucusu çalışmıyor diye bir üye ağdan ayrılmış olmaz. Hiçbir şey görülmemişse ve cevap da yoksa (süreç yeni başladı), dosyada önceden duran tüm adresler (`listed`) kalır, biri bu üyenin olabilir. `tests/members_test.cpp` içinde test edilir.
+
 #### `write_members(database)` — public
-Her satırda bir IP adresi olan bir dosya yazar (dosyayı kimin yazdığını ve kimin okuduğunu söyleyen, `#` ile başlayan bir ilk yorum satırından sonra); bu, diğer HER üyenin adresleridir ve root olarak çalışan `ansekai-firewall`'un gossip ve üye portlarını açması içindir. Yol ayarlanmamışsa ya da ağ yoksa hiçbir şey yapmaz. Yeni metin dosyayla aynıysa hiçbir şey yapmaz (dosya zamanı değişmez). Aksi halde `<path>.part` yazar ve dosyanın üzerine `rename` eder; böylece root bir dosyanın yarısını hiç okumaz. `homes.cpp` içindeki bakım döngüsü tarafından her dakika çağrılır. Yazma hatası sessizce yok sayılır.
+Her satırda bir IP adresi olan bir dosya yazar (dosyayı kimin yazdığını ve kimin okuduğunu söyleyen, `#` ile başlayan bir ilk yorum satırından sonra); bu, diğer HER üyenin adresleridir ve root olarak çalışan `ansekai-firewall`'un gossip ve üye portlarını açması içindir. Yol ayarlanmamışsa ya da ağ yoksa hiçbir şey yapmaz. Bütün adlar `sockets::lookup` ile aynı anda sorulur ve `kLookupTimeout` süresini paylaşır; bir üyenin hangi adreslerinin kalacağına `open_addresses` karar verir. Yeni metin dosyayla aynıysa hiçbir şey yapmaz (dosya zamanı değişmez). Aksi halde `<path>.part` yazar ve dosyanın üzerine `rename` eder; böylece root bir dosyanın yarısını hiç okumaz. `homes.cpp` içindeki bakım döngüsü tarafından her dakika çağrılır. Yazma hatası sessizce yok sayılır.
 
 #### `clean_region(text)` — public
 Kırpar, sonra yalnızca ASCII harf/rakam, boşluk, `-_.()` ve 127'nin üstündeki herhangi bir bayttan (`ü` gibi UTF-8 harfler) oluşan 1..40 karakteri kabul eder. Geçersizse `""` döner. Not: UTF-8'in düzgün biçimlendirilmiş olup olmadığını denetlemez.
 
-#### `certify(private_key, name, role, region, key = "")` — public
-Sertifika JSON metnini üretir. İmzalanan metin `ansekai-member\n<name>\n<role>\n<region>\n<issued>` biçimindedir. Alanlar: name, role, region, issued (Unix saniyesi), signature. Bir üye `key` verilirse ayrıca `key` ve `keySignature` ekler (aynı metin artı `\n<key>` üzerinde imza). İkinci imza anahtarı üyeye bağlar; üye anahtarlarından önceki sürümler yalnızca ilkini denetler. Çağıranlar: `create`, `join`, `key_for_member`, `certify_members`.
+#### `certify(private_key, name, role, region, key = "", before = null)` — public
+Sertifika JSON metnini üretir. İmzalanan metin `ansekai-member\n<name>\n<role>\n<region>\n<issued>` biçimindedir. Alanlar: name, role, region, issued (Unix saniyesi), signature. Bir üye `key` verilirse ayrıca `key` ve `keySignature` ekler (aynı metin artı `\n<key>` üzerinde imza). İkinci imza anahtarı üyeye bağlar; üye anahtarlarından önceki sürümler yalnızca ilkini denetler. `before`, üyenin önceki sertifikasıdır: yenisi ondan en az bir saniye sonradır, main'in saati bu arada geri alınmış olsa bile; çünkü üyeler yalnızca bildiklerinden sonra imzalanmış bir sertifikayı alır. Çağıranlar: `create`, `join`, `key_for_member`, `certify_members`.
 
 #### `certificate_key(certificate)` — public
 Bir sertifika JSON nesnesinin `key` metni ya da `""`. Hiçbir şeyi doğrulamaz; yalnızca `certified` sonrasında kullanın.
 
 #### `certified(certificate, name, role, region, public_key)` — public
-Bir sertifikanın tam olarak bu ad, rol ve bölge için main'in gerçek kartı olduğunu denetler: tüm alanlar eşleşir, `issued` bir tamsayıdır, açık anahtar boş değildir, imza doğrulanır (`auth::verify_signature`). Bir `key` varsa 64 hex harf olmalı ve `keySignature` değeri de doğrulanmalıdır; kimsenin imzalamadığı bir anahtar tüm sertifikayı geçersiz kılar ("anahtarsız bir sertifika" sayılmaz); adminin unuttuğu bir üyenin anahtarı da öyle (`is_forgotten`). Çağıranlar: `join_main`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
+Bir sertifikanın tam olarak bu ad, rol ve bölge için main'in gerçek kartı olduğunu denetler: tüm alanlar eşleşir ve doğru türdedir (herhangi bir üyeden gelebilir; yanlış bir tür onu sertifika olmaktan çıkarır, hiçbir zaman hata üretmez), `issued` bir tamsayıdır, açık anahtar boş değildir, imza doğrulanır (`auth::verify_signature`). Bir `key` varsa 64 hex harf olmalı ve `keySignature` değeri de doğrulanmalıdır; kimsenin imzalamadığı bir anahtar tüm sertifikayı geçersiz kılar ("anahtarsız bir sertifika" sayılmaz); adminin unuttuğu bir üyenin anahtarı da öyle (`is_forgotten`). Çağıranlar: `join_main`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
 
 #### `member_key(name)` — public
 Bu sunucunun bildiği şekliyle üye açık anahtarı. Önce gossip sağlığından (hızlı, veritabanı yok); gossip adı bilmiyorsa (başlamamış ya da bilinmiyor) `network_members` içindeki sertifikadan. Hiçbiri yoksa `""` döner; bu "bu üye hâlâ üye anahtarlarından önceki gibi konuşuyor" anlamına gelir.
@@ -347,6 +349,8 @@ TCP tel biçimi (wire format). Çağıranın hello'su: sihirli değer (magic, `A
 
 QUIC'te baytları TLS mühürler ve her çağrı kendi hello'suyla başlar: 1 baytlık ad uzunluğu, ad, 128 harflik imza (hex). İmza; ağ, ad ve yalnızca bu TLS bağlantısının iki ucunun dışa verebildiği gizli bir değer üzerindedir, yani başka bir bağlantıda işe yaramaz.
 
+`Missed`, bir çağrının neden cevapsız kaldığını söyler: `Unsent` (üye onun tamamını hiç almadı, HTTP üstlenir) ya da `Unanswered` (orada çalışmış olabilir; bu yüzden yalnızca iki kez çalışabilen bir çağrı HTTP'den de gider).
+
 #### Sabitler
 - `kMagic` = `"AKP1"`: eski hello (yalnızca gossip anahtarı).
 - `kSignedMagic` = `"AKP2"`: anahtar değişimli imzalı hello.
@@ -358,6 +362,8 @@ QUIC'te baytları TLS mühürler ve her çağrı kendi hello'suyla başlar: 1 ba
 - `kServerThreads` = 8, `kServerQueue` = 4096: gelen çağrıları çalıştıran havuz (pool). `kThreadsOfMember` = 6: bir üyenin aynı anda kullandığı thread; kuyruğun çeyreği de bir üyeye kadardır.
 - `kHelloLife` = 5 saniye: hello demeyen bir bağlantı kapatılır.
 - `kMaxStrangers` = 256: hello'yu henüz bitirmemiş en fazla bağlantı sayısı; fazlası accept sırasında bırakılır.
+- `kMaxOfMember` = 16: bir üyenin aynı anda sahip olduğu bağlantı; normal bir üyenin bir ya da iki tane olur.
+- `kMaxUnread` = 64 MiB: bir üyenin okumadığı cevaplar; bunu aşınca bağlantısı kapanır.
 
 #### `current_transport` (özel atomic)
 Ağın transport'u, `Tcp` ile başlar. `site::load` bunu ayarlardaki `peer_transport` değerinden ayarlar.
@@ -401,27 +407,25 @@ Tersi; bayt kısa ya da bozuksa boş döner.
 #### `run_request(router, data, peer)`
 Bir isteği çözer ve HTTP sunucusunun yapacağı gibi router üzerinden çalıştırır. Bozuk biçim ya da 64'ten fazla başlık 400 `bad_request` verir. `Content-Type` ve `Content-Length` başlıklarını ekler, hedefi `?` işaretinden böler, `request.secure = true` ayarlar (mühürlü ya da QUIC üzerinden geldi) ve `request.peer` değerini çağıranın IP'si yapar. Rota bir `Stream` rotasıysa 501 `peer_unsupported` döndürür (çağıran bunun üzerine HTTP kullanır). Aksi halde `router.handle`. TCP için bir havuz thread'inde çalışır, bu yüzden rotalar veritabanını kullanabilir. TCP ve `answer_request` tarafından kullanılır.
 
-#### `write_all(fd, data)` ve `read_all(fd, data, size)` (özel)
-Tüm baytlar gönderilene/alınana kadar döner (gönderirken `MSG_NOSIGNAL`). Hata ya da kapalı soket durumunda false döner. Bloke ederler.
-
-#### `connect_tcp(host, port)` (özel)
-Ana bilgisayarı çözümler, her adresi bloke etmeyen (non-blocking) bir connect ile dener ve en fazla 3 saniye bekler (`poll`). Başarıda `TCP_NODELAY` ayarlar ve soketi bloke eden moda geri döndürür. Başarısızlıkta -1 döner. (`fcntl` kullanır — dosya `<fcntl.h>` dosyasını doğrudan include etmez; diğer başlıklar üzerinden çalışır.)
+#### Soketler
+Bu dosyadaki her soket beklemesi `sockets.cpp` içindedir ve biteceği bir zamanı vardır.
 
 #### `class TcpLink` (özel)
 Bir üyeye tek bir TCP bağlantısının istemci tarafı. Birçok thread aynı anda çağırabilir; cevapları bir okuyucu thread okur.
-- Constructor üye adını, ana bilgisayarı ve portu alır. Destructor kapatır ve okuyucu thread'i join eder.
-- `open()`: bir gossip anahtarı gerekir. Bağlanır, 3 saniyelik alma zaman aşımı ayarlar, hello'yu kurar. Yalnızca bu sunucunun bir üye özel anahtarı varsa, diğer üyenin anahtarını gossip'ten biliyorsa ve kendi sertifikası kendi açık anahtarını taşıyorsa "imzalar" (AKP2 biçimini kullanır). Bunlar yoksa `readable(1)` (bugün false) olmadıkça reddeder, yani çağrı HTTP'ye gider. Ad uzunluğu bir bayta yazılır, bu yüzden 255 karakterden uzun bir node adı `open()` işlevini başarısız kılar. Hello'yu gönderir, sabit uzunluktaki welcome'u okur, magic'i denetler, sonra karşı tarafın imzasını diğer üyenin anahtarıyla `signed_welcome` üzerinde doğrular; hatalar bağlantıyı kapatır. Sonra `send_key_` ve `receive_key_` değerlerini türetir. Alma zaman aşımını temizler, bağlantıyı açık olarak işaretler ve okuyucu thread'i başlatır. Başarıda true döner.
+- Constructor üye adını, ana bilgisayarı ve portu alır. Destructor kapatır, okuyucu thread'i join eder ve tanımlayıcıyı ancak ondan sonra kapatır: hâlâ yazan bir thread bağlantıyı elinde tutar ve kapatılmış bir soketin numarası başka birinin olabilir.
+- `open(until)`: bir gossip anahtarı gerekir. Bağlanmanın ve bütün hello'nun süresi o zamana, en çok 3 saniyeye kadardır; baytların tek tek gelmesi bunu uzatmaz. Yalnızca bu sunucunun bir üye özel anahtarı varsa, diğer üyenin anahtarını gossip'ten biliyorsa ve kendi sertifikası kendi açık anahtarını taşıyorsa "imzalar" (AKP2 biçimini kullanır). Bunlar yoksa `readable(1)` (bugün false) olmadıkça reddeder, yani çağrı HTTP'ye gider. Ad uzunluğu bir bayta yazılır, bu yüzden 255 karakterden uzun bir node adı `open()` işlevini başarısız kılar. Hello'yu gönderir, sabit uzunluktaki welcome'u okur, magic'i denetler, sonra karşı tarafın imzasını diğer üyenin anahtarıyla `signed_welcome` üzerinde doğrular; hatalar bağlantıyı kapatır. Sonra `send_key_` ve `receive_key_` değerlerini türetir, bağlantıyı açık olarak işaretler ve okuyucu thread'i başlatır. Başarıda true döner.
 - `alive()`: atomic `open_` bayrağını kilitsiz okur.
-- `call(request, timeout)`: bir promise oluşturur, kilidi alır, çağrıya bir id verir, promise'i `waiting_` içinde saklar, `id + request` değerini ChaCha20-Poly1305 ve sıradaki gönderme sayacıyla mühürler, frame'i yazar. Yazma hatası tüm bağlantıyı başarısız kılar. Sonra future için `timeout` süresine kadar bekler; zaman aşımı bekleyen girdiyi siler ve boş döner (geç gelen cevap yok sayılır). Yazmalar kilit altında yapılır, bu yüzden frame'ler ve sayaçlar karışamaz.
-- `close()`: kilidi alır ve `fail_locked` çağırır.
-- `fail_locked()` (özel): kapalı olarak işaretler, soketi `shutdown` eder (okuyucuyu uyandırır) ve bekleyen her çağrıya boş bir cevap verir, böylece hepsi HTTP'ye gider.
-- `read_answers()` (özel, okuyucu thread): frame okuyarak döner. 32 MiB'yi aşan boyut, okuma hatası, başarısız şifre çözme ya da kötü bir id döngüyü bitirir. Bilinen bir id için promise'i çözülmüş cevapla ayarlar. Döngüden sonra tüm bekleyen çağrıları başarısız kılar, tanımlayıcıyı (descriptor) kapatır ve -1 yapar.
+- `call(request, until)`: `writing_`'i alır (süreli bir mutex: yavaş bir yazanın arkasındakiler yalnızca kendi çağrılarının süresi kadar bekler), çağrıya bir id verir ve promise'ini `mutex_` altında `waiting_` içinde saklar, `id + request` değerini ChaCha20-Poly1305 ve sıradaki gönderme sayacıyla mühürler, frame'i `sockets::write_all` ile yazar. Tamamı çıkmayan bir frame bağlantıyı bitirir ve çağrı `Unsent` olur. Sonra cevabı aynı zamana kadar bekler; gelmezse çağrı `Unanswered` olur.
+- `close()`: `mutex_`'i alır ve `fail_locked` çağırır.
+- `fail_locked()` (özel): kapalı olarak işaretler, soketi `shutdown` eder (okuyucuyu ve yazanı uyandırır) ve bekleyen her çağrıyı bitirir.
+- `read_answers()` (özel, okuyucu thread): frame okuyarak döner. 32 MiB'yi aşan boyut, okuma hatası, başarısız şifre çözme ya da kötü bir id döngüyü bitirir. Bilinen bir id için promise'i çözülmüş cevapla ayarlar. Döngüden sonra bağlantıyı kapatır.
+- İki kilit, her zaman bu sırayla: sayaç ve giden baytlar için `writing_`, kimin beklediği için `mutex_`. Ağ yavaşken kimse `mutex_`'i tutmaz, bu yüzden bir yazma takılıyken cevaplar gelmeyi sürdürür.
 
 #### `struct Links` ve `links()` (özel)
 Bir mutex ve üç map içeren tek bir global nesne: TCP bağlantıları, QUIC istemcileri ve üye başına "şu zamana kadar dinleniyor" zamanları.
 
-#### `tcp_link(member, host, port)` (özel)
-Kilit altında: üye dinleniyorsa (resting) null döner; canlı bir bağlantı varsa onu döner; yoksa yeni bir `TcpLink` yapar ve map'e koyar. Kilidin dışında `open()` çağırır (kilidi tutmaması gereken yavaş bir işlem). Open başarısız olursa üye 10 saniye dinlenir ve bağlantı kaldırılır. İki thread aynı anda açabilir; ikisi de çalışır ve sonraki map'te kalır.
+#### `tcp_link(member, host, port, until)` (özel)
+Kilit altında: üye dinleniyorsa (resting) null döner; canlı bir bağlantı varsa onu döner; yoksa yeni bir `TcpLink` yapar ve map'e koyar. Kilidin dışında eski bağlantıyı bırakır ve `open(until)` çağırır (kilidi tutmaması gereken yavaş işlemler). Open başarısız olursa üye 10 saniye dinlenir ve bu bağlantı map'ten çıkar. İki thread aynı anda açabilir; ikisi de çalışır ve sonraki map'te kalır.
 
 #### `signed_quic(network, name, secret)` (özel)
 Bir üyenin QUIC'te imzaladığı metin: `peer-quic`, ağın id'si, adı ve bağlantının gizli değerinin SHA-256'sı.
@@ -432,20 +436,20 @@ Bu sunucunun çağrılarının başını yapar: adının boyutu, adı ve `sign(m
 #### `quic_link(member, host, port)` (özel)
 QUIC için aynı fikir, ama yalnızca `quic::Client` nesnesini oluşturur (kendi başına bağlanır). İstemci sertifikayı yalnızca üyenin URL'si `https://` ile başlıyorsa denetler.
 
-#### `rest(member)` (özel)
-Bir üyeyi 10 saniye dinleniyor olarak işaretler ve TCP ile QUIC bağlantılarını bırakır.
+#### `let_go(member, rests)` (özel)
+Bir üyenin TCP ve QUIC bağlantılarını map'ten çıkarır; `rests` true ise onu 10 saniye dinleniyor olarak işaretler. Bağlantılar kilit bırakıldıktan sonra biter: biten bir istemci thread'ini bekler ve diğer üyelere giden çağrılar onunla birlikte beklemez.
 
 #### `struct Incoming` (özel)
-Sunucu tarafında kabul edilen bir TCP bağlantısı: stream, peer IP'si, hello dedikten sonra üyenin adı `member`, ayrıştırılmamış baytlar `pending`, ne zaman açıldığı, hello'nun bitip bitmediği, iki anahtar ve iki sayaç.
+Sunucu tarafında kabul edilen bir TCP bağlantısı: stream, peer IP'si, hello dedikten sonra üyenin adı `member` ve imzaladığı `key`, ayrıştırılmamış baytlar `pending`, ne zaman açıldığı, hello'nun bitip bitmediği, iki anahtar ve iki sayaç.
 
 #### `struct TcpServer` (özel)
 Olay döngüsünü, router'ı, bir thread havuzunu (8 thread, kuyruk 4096, bir üye için en çok 1024 bekleyen iş ve 6 thread) ve id'ye göre bir bağlantı map'ini tutar. `connections` map'ine yalnızca döngü thread'i dokunur.
 
 #### `send_frame(server, id, plain)` (özel)
-Bir bağlantıya tek bir frame mühürleyip yazar (döngü thread'inde). Bağlantı gitmişse döner. Bir buffer ayrılamazsa bağlantıyı siler.
+Bir bağlantıya tek bir frame mühürleyip yazar (döngü thread'inde). Bağlantı gitmişse döner. Bir buffer ayrılamazsa ya da okumayan bir üye için `kMaxUnread` bayttan fazlası bekliyorsa bağlantıyı siler.
 
 #### `take_hello(server, id, connection)` (özel)
-Şimdiye kadar toplanan hello baytlarını ayrıştırır. Eksikse daha fazla bayt için bekler (true döner). false dönüşü "bu bağlantıyı kapat" demektir. Kurallar: `readable(1)` olmadıkça imzalı magic gerekir; bir gossip anahtarı var olmalıdır; zaman 60 saniye içinde olmalıdır; imzalı hello için çağıranın anahtarı gossip'ten bilinmeli, `signed_hello` üzerindeki imzası doğrulanmalı ve bir anahtar değişimi çalışmalıdır. İmzalı bir welcome ile cevap verir ve anahtarları türetir (sunucuda yönlerin yer değiştirdiğine dikkat edin). Eski hello için üyenin anahtarının olmamasını şart koşar (anahtarı olan bir üye zayıf hello'yu kullanamaz) ve doğru bir MAC ister. Başarıda hello baytlarını `pending` içinden siler, adı `member` içinde tutar, `ready` ayarlar ve welcome'u yazar. `id` parametresi kullanılmaz.
+Şimdiye kadar toplanan hello baytlarını ayrıştırır. Eksikse daha fazla bayt için bekler (true döner). false dönüşü "bu bağlantıyı kapat" demektir. Kurallar: `readable(1)` olmadıkça imzalı magic gerekir; bir gossip anahtarı var olmalıdır; zaman 60 saniye içinde olmalıdır; imzalı hello için çağıranın anahtarı gossip'ten bilinmeli, `signed_hello` üzerindeki imzası doğrulanmalı ve bir anahtar değişimi çalışmalıdır. İmzalı bir welcome ile cevap verir ve anahtarları türetir (sunucuda yönlerin yer değiştirdiğine dikkat edin). Eski hello için üyenin anahtarının olmamasını şart koşar (anahtarı olan bir üye zayıf hello'yu kullanamaz) ve doğru bir MAC ister. Zaten `kMaxOfMember` bağlantısı olan bir üye yenisini alamaz. Başarıda hello baytlarını `pending` içinden siler, adı `member`, anahtarı `key` içinde tutar, `ready` ayarlar ve welcome'u yazar. `id` parametresi kullanılmaz.
 
 #### `take_frames(server, id, connection)` (özel)
 `pending` içindeki tüm tam frame'leri okur. Çok büyük bir boyut false döndürür. Her frame bir sonraki alma sayacıyla çözülür; şifre çözme hatası ya da eksik id false döndürür (kapat). İstek sonra thread havuzuna, üyesinin şeridine gider; worker cevabı `answer_request` ile üretir ve mühürlü cevabı `loop.post` ile döngü thread'ine geri gönderir. Havuz doluysa hemen `busy_response` gönderir ve bağlantı kaybolmuşsa false döner.
@@ -468,11 +472,14 @@ Atomic mevcut transport'u okur ve yazar.
 #### `counts(transport)` — public
 Çağrıları, geri dönülen çağrıları ve ortalama mikrosaniyeyi döndürür (`micros / calls`, çağrı yoksa 0). Not: `micros` yalnızca başarılı çağrılar için eklenir, ama tüm çağrılara bölünür, bu yüzden başarısız çağrılar ortalamayı aşağı çeker.
 
+#### `drop(member)` — public
+Bir üyeye giden bağlantıları dinlendirmeden bırakır. Bir üye çıkarıldığında ya da unutulduğunda `network.cpp` çağırır.
+
 #### `call(member, method, target, headers, body, content_type, timeout = 15 s)` — public
-Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağrı sayar ve boş döner. Aksi halde: adresi arar (yoksa: bir geri dönüş sayar, boş döner); isteği kodlar; bir TCP bağlantısı (ya da QUIC istemcisi) alır ve gönderir; cevap yoksa ya da cevap gövdesinde `peer_unsupported` bulunan bir 501 ise bir geri dönüş sayar ve boş döner; cevap yoksa ayrıca üye dinlenmeye alınır. Başarıda geçen süreyi ekler. Çağıranlar: `homes::call_member` (`homes.cpp`) ve `rooms/network.cpp`.
+`std::expected<Answer, Missed>` döndürür. Transport `Http` ise bir çağrı sayar ve `Unsent` döner. Aksi halde: adresi arar (yoksa: bir geri dönüş sayar, `Unsent`); isteği kodlar; bir TCP bağlantısı (ya da QUIC istemcisi) alır ve gönderir. Süre her şey için tektir: üyeyi bulmak, bağlanmak, bağlantıyı beklemek, yazmak ve cevap. Gövdesinde `peer_unsupported` bulunan bir 501 geri dönüş sayılır ve `Unsent` olur; cevap yoksa bir geri dönüş sayar, bağlantıları bırakır ve üye dinlenir. Başarıda geçen süreyi ekler. Çağıranlar: `homes::call_member` (`homes.cpp`) ve `rooms/network.cpp`.
 
 #### `serve_tcp(address, port, router)` — public
-Çağıran thread üzerinde bir Tsunagi olay döngüsü çalıştırır (1024 giriş, her biri 16 KiB'lık 1024 buffer) (bloke eder). Dinler ve kabul edilen her bağlantı için: 256 ya da daha fazla bağlantı hello demediyse reddeder; peer IP'siyle bir `Incoming` oluşturur; alınan baytları `pending` içine ekler (EOF, hata ya da 32 MiB + 8'den fazlasında kapatır), sonra `take_hello` ya da `take_frames` çalıştırır. Bir saniyelik bir zamanlayıcı, hello'yu 5 saniyede tamamlamayan bağlantıları kapatır. `members call on tcp <address>:<port>` yazdırır. Çağıran: `main.cpp` içinde bir thread'de, yalnızca `config.peer_port` 0 değilse (aynı kural `serve_quic` için de geçerli; 0 üyeleri yalnızca HTTP'de bırakır).
+Çağıran thread üzerinde bir Tsunagi olay döngüsü çalıştırır (1024 giriş, her biri 16 KiB'lık 1024 buffer) (bloke eder). Dinler ve kabul edilen her bağlantı için: 256 ya da daha fazla bağlantı hello demediyse reddeder; peer IP'siyle bir `Incoming` oluşturur; alınan baytları `pending` içine ekler (EOF, hata ya da 32 MiB + 8'den fazlasında kapatır), sonra `take_hello` ya da `take_frames` çalıştırır. Kabul edilen her soket `sockets::watch` alır. Bir saniyelik bir zamanlayıcı, hello'yu 5 saniyede tamamlamayan bağlantıları ve gossip'in artık tanımadığı ya da şimdi başka bir anahtarla imzalayan bir üyenin bağlantılarını kapatır. `members call on tcp <address>:<port>` yazdırır. Çağıran: `main.cpp` içinde bir thread'de, yalnızca `config.peer_port` 0 değilse (aynı kural `serve_quic` için de geçerli; 0 üyeleri yalnızca HTTP'de bırakır).
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -500,6 +507,8 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 | `kThreadsOfMember` | 6 | bir üyenin aynı anda kullandığı thread, kuyruğun çeyreğiyle |
 | `kHelloLife` | 5 s | hello son tarihi |
 | `kMaxStrangers` | 256 | hello demeyen bağlantılar |
+| `kMaxOfMember` / `kMaxUnread` | 16 / 64 MiB | bir üyenin bağlantıları / okumadan bırakabileceği cevaplar |
+| `kLookupTimeout` / `kKeepAddress` | 3 s / 10 dk | `write_members`'ın ad sunucusu süresi / eski bir adresin açık kalma süresi |
 | `peers::call` varsayılan çağrı zaman aşımı | 15 s | çağıran vermediğinde |
 | Kullanılan Config alanları | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | config modülüne bakın |
 | Kullanılan ayar sütunları | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `scylla_user`, `scylla_password`, `language`, `public`, `landing` | `site_settings` içinde | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` ve `scylla_password` `network.cpp` içinde `site::secrets::seal` ile yazılır ve `site::load` ile açılır; `network_members` içindeki `secret` de main'de aynı şekilde kilitlenir; site rehberine bak.)
@@ -516,14 +525,15 @@ Bir cevap ya da boş döndürür ("HTTP kullan"). Transport `Http` ise bir çağ
 - `read_release`, başka herhangi bir thread `software()` çağırmadan önce çalışmalıdır, çünkü metin kilitli değildir.
 - `sending()` her seferinde tüm gossip sağlık haritasını kopyalar; sıkı bir döngüde çağırmayın.
 - Tsunagi döngüsünün yaptığı hiçbir şey (`take_hello`, `take_frames`, `send_frame`) veritabanına dokunmamalıdır; `known_key` bu yüzden yalnızca gossip okur. Rotalar, veritabanını kullanabilen havuz thread'inde çalışır.
-- `TcpLink::call` içinde soket, sayacı koruyan aynı mutex altında yazılır. Mühürleme ve yazma birlikte kalmalıdır, yoksa frame'ler yanlış nonce alır ve bağlantı ölür.
+- `TcpLink::call` içinde frame, sayacı da koruyan `writing_` altında mühürlenir ve yazılır. Mühürleme ve yazma birlikte kalmalıdır, yoksa frame'ler yanlış nonce alır ve bağlantı ölür. `writing_`'i `mutex_`'ten önce al ve `mutex_`'i tutarken asla yazma.
 - Hello'nun anahtar kuralları asimetriktir: anahtarı olan bir üye imzalı hello'yu KULLANMAK ZORUNDADIR; eski hello onun için reddedilir. Bugün `readable(1)` false olduğundan eski hello herkes için reddedilir.
-- `Transport::Http` ile `call()` her zaman boş döner; HTTP kısmı çağıranın içindedir.
+- `Transport::Http` ile `call()` her zaman `Unsent` döner; HTTP kısmı çağırandadır.
+- `Unanswered` olan bir çağrı karşı tarafta çalışmış olabilir. Yalnızca zararı yoksa yeniden gönder.
 - TCP/QUIC üzerinden bir stream rotası 501 `peer_unsupported` döndürür; çağıranlar HTTP'ye geri dönmelidir.
 - `admin_remove` ve `admin_renew` hem gossip anahtarını hem ağ sırrını yeniler; çevrimdışı bir node onları daha sonra `refresh_key` ile öğrenir ve sürümler o andan sonra yeni ağ anahtarıyla istenir.
 - `take_scylla` yalnızca satırı yazar. Ardından `site::load` ve `scylla::login_changed` çağırın, yoksa sunucu eski girişle devam eder.
 - `allowed_address`, `insecure_network` true olmadıkça IP adreslerini reddeder; `127.0.0.1` üzerindeki bir test kurulumu `ANSEKAI_INSECURE_NETWORK=true` gerektirir.
-- `write_members` her üye için DNS çözümler; DNS yavaşsa yavaş olabilir. Bir istek yolunda değil, bakım döngüsünde çalışır.
+- `write_members` ad sunucusuna her üyeyi aynı anda sorar ve en çok 3 saniye bekler. Bir istek yolunda değil, bakım döngüsünde çalışır.
 - `members_json`, `gossip_port` üzerinde `std::stoi` kullanır; sütun tamsayıdır, bu yüzden güvenlidir.
 
 ## Nasıl değiştirilir

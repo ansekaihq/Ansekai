@@ -70,6 +70,7 @@ Each row links to the part file that explains every function of that file. The p
 | `e2e/latency.py` | rooms on far nodes with a slow network, and node failures | [part 3](part-3.md#ansekaibackendtestse2elatencypy--rooms-on-far-nodes-with-a-slow-network-and-node-failures) |
 | `e2e/load.py` | room load test driver | [part 3](part-3.md#ansekaibackendtestse2eloadpy--room-load-test-driver) |
 | `e2e/load_room.mjs` | one bot process for `load.py` | [part 3](part-3.md#ansekaibackendtestse2eload_roommjs--one-bot-process-for-loadpy) |
+| `e2e/members.py` | a member the test plays: wrong answers, no reading, wrong gossip, taken out | [part 4](part-4.md#ansekaibackendtestse2ememberspy--a-member-that-is-broken-or-in-wrong-hands) |
 | `e2e/metrics.py` | graphs and Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--graphs-and-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot and Unity end-to-end tests | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-and-unity-end-to-end-tests) |
 | `e2e/network.py` | members, gossip, rooms across servers, quotas, holds, releases, rollouts | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) |
@@ -106,6 +107,7 @@ Each row links to the part file that explains every function of that file. The p
 | `http_test.cpp` | HTTP parser, router and response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-and-response-head) |
 | `limits_test.cpp` | rate limiter and IP rules | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-and-ip-rules) |
 | `link_test.cpp` | sessions of TCP and UDP and their limits | [part 8](part-8.md#ansekaibackendtestslink_testcpp--sessions-of-tcp-and-udp-and-their-limits) |
+| `members_test.cpp` | waits between members that end in time, certificates, headers, open addresses | [part 8](part-8.md#ansekaibackendtestsmembers_testcpp--calls-between-members-that-end-in-time) |
 | `realtime_test.cpp` | realtime paths, access rules, WebSocket frames, Hub | [part 8](part-8.md#ansekaibackendtestsrealtime_testcpp--realtime-paths-access-rules-websocket-frames-hub) |
 | `rooms_test.cpp` | wire format, room state replica, hit-check history | [part 8](part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history) |
 | `shares_test.cpp` | time of a game on the threads, the cache of compiled code, ids | [part 8](part-8.md#ansekaibackendtestsshares_testcpp--what-a-game-takes-of-the-server) |
@@ -127,7 +129,7 @@ For a list of every test function with one line about what it proves, see the en
 ## Reading order for a newcomer
 
 1. This file, then [ARCHITECTURE.md](../../../backend/tests/ARCHITECTURE.md) (the big picture).
-2. [Part 8](part-8.md): the small C++ unit tests (`http_test`, `limits_test`, `link_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
+2. [Part 8](part-8.md): the small C++ unit tests (`http_test`, `limits_test`, `link_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). They need no setup and are the easiest to read.
 3. [Part 1](part-1.md): CMake wiring, `auth_test`, `billing_test`, then the e2e runner, accounts, alerts, billing and the test clients.
 4. [Part 2](part-2.md): `harness.py` (the toolbox every e2e file uses), connections, content, fault tests, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): the rest of the e2e suites (network, OAuth/MCP, players, realtime, rooms, security, plugins, storage, soak, stress, native SDKs, latency, load, sync, website, worlds). Read the ones for the area you work on.

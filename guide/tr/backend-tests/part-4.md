@@ -56,6 +56,17 @@ Bu dosyaların diğer dosyalardan aldığı yardımcılar (`from harness import 
 
 ## Dosyalar
 
+### `Ansekai/backend/tests/e2e/members.py` — bozuk ya da yanlış ellerdeki bir üye
+
+#### `raw_public(private)`, `wait_for(condition, what, seconds=15)`
+Bir anahtarın açık yarısı, hex olarak; ve bir şey doğru olana kadar soran ya da testi başarısız kılan bir döngü.
+
+#### `class Member`
+Testin oynadığı bir ağ sunucusu. Main'e bir kodla, `http://127.0.0.1:<PORT + 50>` adıyla katılır, kendi anahtarı ve sertifikası vardır. `answer(path)`, HTTP üzerinden verdiği cevaptır: status, başlıklar ve gövde ya da hiç bitmeyen baytlar için `None`. Üç thread çalışır: bir HTTP sunucusu, gossip (saniyede bir ping, her ping'e bir ack, gelen her mesaj `packets` içinde tutulur) ve gerçek bir üyenin hello'suna cevap verip sonra hiçbir şey okumayan peer portu. `say` tek bir gossip paketi gönderir, `itself` bir paketin başındaki durumdur, `hello` main'in peer portuna gerçek bir üye gibi bağlantı açar.
+
+#### `test_broken_member(admin, path)`
+Sırayla: üyede bir oyun açılır; bir cevap `nosniff` ve `sandbox` ile, çerezi olmadan veri olarak geçer; sayfalar, betikler ve bir yönlendirme 502 `node_failed` verir; bir dosyanın baytları ek olarak gelir; bitmeyen bir cevap 64 MB'ın altında kesilir ve `node_down` verir; okumayı bırakmış bir üyeye giden on dört büyük çağrının hepsi zamanında biter, başka bir adresten gelen istek beklemez ve hiçbir çağrı iki kez varmaz; gossip'te yanlış türde alanlardan sonra main cevap vermeyi sürdürür; üyede olduktan sonra main'in sertifikası paketlerinden çıkar ve başka bir sunucunun haberi en çok 1.400 baytlık paketlerde sertifikasıyla gelir; main bilmediği bir adı sorar; kendisi hakkındaki daha yüksek bir sayının üstünden devam eder ve bunu yazar, uydurma olanı yok sayar; üyenin on yedinci bağlantısı reddedilir; admin onu çıkarınca panel, ticket, oyuncular ve main'in işleri ona dokunmaz ve bağlantıları kapanır.
+
 ### `Ansekai/backend/tests/e2e/network.py` — üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar
 
 Bu dosyada 15 test fonksiyonu ve 5 küçük yardımcı vardır. Paket sahteciliği yaptığı için çok şey import eder (kripto, soketler, subprocess). Import'ları `import worlds` ile (`test_room_network` içinde bir dünya dosyası yüklemek için bir kez kullanılır) ve üç yıldızlı import ile biter. Bu testlerin hepsi tüm test kurulumunu gerektirir (bir main, docker konteynerinde ScyllaDB, node'lar için ikinci ve üçüncü bir Postgres veritabanı, `NODE_DATABASES`). `harness.py` içinde tanımlı diğer kullanılan adlar: `MAIN_NAME` (main'in diğer üyelerce bilinen adresi), `GOSSIP_PORT` (4105), `PEER_PORT` (4107), `BASE`, `DATABASE`, `ADMIN` (psql yönetici argümanları), `server_environment`, `SCYLLA_KEYSPACE`, `SCYLLA_CONTAINER`, `PANEL`.

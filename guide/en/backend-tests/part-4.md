@@ -56,6 +56,17 @@ Helpers that these files take from other files (through `from harness import *`,
 
 ## Files
 
+### `Ansekai/backend/tests/e2e/members.py` — a member that is broken or in wrong hands
+
+#### `raw_public(private)`, `wait_for(condition, what, seconds=15)`
+The public half of a key as hex; and a loop that asks until something is true or fails the test.
+
+#### `class Member`
+A server of the network that the test plays. It joins the main with a code, under `http://127.0.0.1:<PORT + 50>`, and has its own key and certificate. `answer(path)` is what it answers over HTTP: status, headers and body, or `None` for bytes that never end. Three threads run: an HTTP server, gossip (a ping every second, an ack for each ping, every message kept in `packets`) and the peer port, which answers the hello of a real member and then reads nothing. `say` sends one packet of gossip, `itself` is the state a packet starts with, `hello` opens a connection to the peer port of the main like a real member does.
+
+#### `test_broken_member(admin, path)`
+In this order: a game opens on the member; an answer goes on as data with `nosniff` and `sandbox` and without its cookie; pages, scripts and a redirect give 502 `node_failed`; the bytes of a file come as an attachment; an endless answer is cut off below 64 MB and gives `node_down`; fourteen big calls to a member that stopped reading all end in time, a request from another address isn't held up and no call arrives twice; fields of wrong types in gossip leave the main answering; the certificate of the main leaves its packets once the member has it, and the news of another server comes with its certificate in packets of 1,400 bytes at most; the main asks for a name it doesn't know; it goes on above a higher number about itself and writes that down, one that is made up is ignored; the seventeenth connection of the member is refused; and once the admin takes it out the panel, the ticket, the players and the jobs of the main leave it alone and its connections close.
+
 ### `Ansekai/backend/tests/e2e/network.py` — members, gossip, rooms across servers, quotas, holds, releases, rollouts
 
 This file has 15 test functions and 5 small helpers. It imports a lot (crypto, sockets, subprocess) because it forges packets. Its imports end with `import worlds` (used once, in `test_room_network`, to upload a world file) and the three star-imports. All of these tests need the whole test setup (a main, ScyllaDB in a docker container, a second and third Postgres database for nodes, `NODE_DATABASES`). Other names used and defined in `harness.py`: `MAIN_NAME` (the main's address as other members know it), `GOSSIP_PORT` (4105), `PEER_PORT` (4107), `BASE`, `DATABASE`, `ADMIN` (psql admin arguments), `server_environment`, `SCYLLA_KEYSPACE`, `SCYLLA_CONTAINER`, `PANEL`.

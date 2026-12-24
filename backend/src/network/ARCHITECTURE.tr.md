@@ -26,9 +26,10 @@ Bu dosya Ansekai backend'inin network modülünün nasıl kurulduğunu, parçala
 ```
 
 - **gossip**, "kim hayatta" bilgisinin tek sahibidir. Diğer herkes bir kopya olan `gossip::health()` okur. `network.cpp` üyelik değişikliklerini `admit`, `forget` ve `drop` ile içeri verir.
-- **homes**, main'den node'a giden yoldur: `call_member` kendisi imzalamaz, `ticket` veya `member_ticket`'ın yaptığı ticket'ı yollar. Önce `peers::call` dener, olmazsa libcurl HTTPS'ye döner. Üye başına bir circuit breaker (devre kesici) vardır.
+- **homes**, main'den node'a giden yoldur: `call_member` kendisi imzalamaz, `ticket` veya `member_ticket`'ın yaptığı ticket'ı yollar. Önce `peers::call` dener, güvenliyse libcurl HTTPS'ye döner. Üye başına bir circuit breaker (devre kesici) vardır ve ağın dışındaki kimseye soru sormaz. `may_ask` ve `asked`, odaların çağrıları için aynı dinlenmedir.
 - **network**, üyeliği, sertifikaları ve anahtarları `site_settings`, `network_members`, `network_removed`, `network_forgotten` ve `network_invites` içinde tutar. ScyllaDB girişini node'lara verir ve onlara hangi veritabanlarına ulaştıklarını sorar. Transport'u da seçer (`site::load` üzerinden `peers::set_transport`).
 - **peers**, link'leri tutar: üye başına bir `TcpLink` istemcisi (bir okuyucu thread'li) veya bir `quic::Client`; ayrıca TCP sunucusu (`serve_tcp`) ve QUIC sunucusu (`serve_quic`; gerçek sunucu `webtransport/server.cpp` içinde). Bir çağrı HTTP isteğiyle aynı baytlardır; bu yüzden aynı route kodu cevaplar (router üzerinden `run_request`).
+- **sockets**, soketlerdeki ve ad sunucularındaki bloklayan işleri tutar; her fonksiyonun biteceği bir zaman vardır. peers, quic_client, gossip ve network kullanır.
 - **protocol**, `sending()` verir: yaşayan her üyenin okuyabildiği en yeni biçim; gossip health'ten hesaplanır.
 - **releases / rollouts / updating** güncelleme zinciridir: main'in `rollouts::run`'ı bir node'dan ister (`/api/network/release/take`), node'un `releases::take`'i `take.json` yazar, dışarıdaki root program kurar, `updating::refresh` "güncellenmek üzere" durumunu gösterir.
 
@@ -59,6 +60,7 @@ her 1 sn    round(): pick() ile bir üye -> "ping" (MAC + imza)
             400 ms içinde ack yoksa -> en çok 3 yardımcıya "req" (bizim yerimize ping atarlar)
             hâlâ ack yok -> suspect (şüpheli); 5 sn suspect kalırsa -> dead (ölü)
 her 30 sn   "sync": tüm listeyi rastgele bir hayattaki üyeye yolla
+bilinmeyen  sertifikasız gelen bir ad -> "who" -> sertifikayla "told"
 paket gelince receive(): biçim -> MAC -> replay -> JSON -> zaman sapması -> imza
               -> her update için apply() (en yeni incarnation kazanır) -> ack / ilet / relay
 haber       status veya region değişirse -> persist() Worker thread'inde -> network_members
@@ -81,20 +83,22 @@ panel -> games/routes.cpp (main)
 tarayıcı -> main  /api/game/...  (giriş yapmış sahip)
    router.set_forward -> homes::forward
         home ölü -> 503 node_down;  pending -> 503 game_pending
-        değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> cevap aynen geçer
-oyun istemcisi -> main'e uzak oyunun key'i ile -> homes::misdirected -> 421 wrong_home (+ home)
+        değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> passed_on: status ve baytlar, JSON ya da dosya olarak, asla bir sayfa olarak değil
+oyun istemcisi -> main'e uzak oyunun key'i ile -> homes::misdirected -> 421 wrong_home (+ home), home ağın dışındaysa 503 node_down
 ```
 
 ### 2.5 Üyeler arası bir çağrı (peers)
 
 ```
 homes::call_member
-  breaker açık veya 16 çağrı havada? -> hemen 503
-  peers::call(member, ...)  -- transport http: boş döner
+  ağın dışında, breaker açık veya 16 çağrı havada? -> hemen 503
+  peers::call(member, ...)  -- transport http: Unsent
         tcp:  TcpLink (üye anahtarlarıyla imzalı hello, X25519, ChaCha20-Poly1305 frame'ler)
         quic: quic::Client (ALPN ansekai-peer/2), çağrı başına bir stream, önünde [ad][bağlantının gizli değeri üzerinde imza]
-        cevap yok / 501 peer_unsupported -> boş döner, üye 10 sn "dinlenir"
-  boş -> libcurl HTTPS, X-Ansekai-Ticket ve X-Ansekai-Protocol başlıklarıyla
+        bağlanma, yazma ve cevap tek bir süreyi paylaşır (15 sn)
+        üye tamamını hiç almadı / 501 peer_unsupported -> Unsent;  çalışmış olabilir -> Unanswered;  cevap yok: üye 10 sn "dinlenir"
+  Unsent ya da iki kez çalışabilen bir çağrı -> kalan sürede libcurl HTTPS, X-Ansekai-Ticket ve X-Ansekai-Protocol başlıklarıyla
+  cevap yok -> 503 node_down
 ```
 
 ### 2.6 Bir release bir node'a ulaşır
@@ -116,7 +120,7 @@ rollouts::step her rollout_check_seconds
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport`, ScyllaDB girişi | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load`; network secret, gossip key, ticket ve member özel anahtarları, member secret ve ScyllaDB şifresi `site::secrets::seal` ile kilitli yazılır (AES-256-GCM, `site/ARCHITECTURE.tr.md`), `site::load` açar |
+| Ağ id'si, secret, gossip key, role, name, region, ticket anahtarları, kendi sertifikası, member secret ve anahtar çifti, `peer_transport`, ScyllaDB girişi, gossip'in son incarnation'ı | veritabanı tablosu `site_settings` (tek satır), `site::load` ile önbelleğe alınır | `Transaction` içinde değişir, sonra `site::load`; network secret, gossip key, ticket ve member özel anahtarları, member secret ve ScyllaDB şifresi `site::secrets::seal` ile kilitli yazılır (AES-256-GCM, `site/ARCHITECTURE.tr.md`), `site::load` açar |
 | Üyeler, sertifikaları, member secret ve anahtarları | tablo `network_members` | main `join` içinde yazar, secret'ı `seal` ile kilitler ve bir proof'u kontrol etmeden önce `secrets::open` ile açar (`/api/network/key`); `signs_keys`, bir üyenin bu soruyu imzaladığını söyler; node'lar üyeleri `store_join` ile secret olmadan kopyalar |
 | Çıkarılmış isimler | tablo `network_removed` | çıkarılmış isim bir daha kabul edilmez; kullanımını imzaladığı anahtar fatura için saklanır |
 | Unutulan anahtarlar | tablo `network_forgotten`, `certified` için bellekte | isim yeniden serbesttir, eski anahtarlı bir sertifika hiçbir yerde geçmez |
@@ -126,14 +130,15 @@ rollouts::step her rollout_check_seconds
 | Rollout'lar | tablolar `rollouts` ve `rollout_members` (migration `113_rollouts.sql`) | yalnız main |
 | Canlı gossip görünümü | bellek: gossip `State` (loop thread'i) ve `health()` için yayınlanmış kopya | yeniden başlayınca `network_members`'tan kurulur |
 | API key -> home adı | bellek: `homes.cpp` içinde `remote_keys`, `homes::load` doldurur | `keys_mutex` korur |
-| Circuit breaker'lar ve çağrı istatistikleri | bellek: `homes.cpp` içinde `breakers` | `breakers_mutex` korur |
+| Kim ağda | bellek: `homes.cpp` içinde `members`; başlangıçta, her katılma ve çıkarmada ve 10 sn'de bir `network_members`'tan | `keys_mutex` korur; biri geri çevrilmeden önce son sözü veritabanı söyler |
+| Circuit breaker'lar ve çağrı istatistikleri | bellek: `homes.cpp` içinde `breakers` ve `asking` | `breakers_mutex` korur |
 | TCP/QUIC link'leri | bellek: `peers.cpp` içinde `links()` | gerektikçe yeniden kurulur |
 | Updating durumu | bellek: `updating.cpp` içinde atomic'ler; `update_path` içindeki dosyalar destekler | `request.json`, `status.json` |
 | Take emri | `update_path` içinde `take.json`, `take-state.json` dosyaları | `releases::take` yazar (ve dışarıdaki araç) |
 | Release'ler | `releases_path` (`latest.json`, `.sig`, paketler) ve `release_state_path` içindeki dosyalar | bu modül yalnız okur |
 | Firewall listesi | `members_path` dosyası, satır başına bir IP | `write_members` bir root program için yazar |
 
-Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla düzenlenmez): bkz. [migration rehberi](../../../guide/tr/backend-migrations/README.md). Bölümlerde görülen adlar: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`.
+Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla düzenlenmez): bkz. [migration rehberi](../../../guide/tr/backend-migrations/README.md). Bölümlerde görülen adlar: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`, `175_gossip_incarnation`.
 
 ## 4. Thread'ler ve kilitler
 
@@ -147,22 +152,26 @@ Bu modülün kullandığı migration'lar (yalnız eklenir; yazılmış olan asla
 | QUIC peer sunucusu | `peers::serve_quic` çalıştıran thread | `peers = &router` ve imzayı denetleyen `member` ile `webtransport::Server` |
 | TCP link okuyucusu | her `TcpLink` için bir tane | cevapları okur, promise'leri tamamlar |
 | QUIC istemci worker'ı | her `quic::Client` için bir tane | tüm ngtcp2 işi; diğer thread'ler `outbox` ve eventfd kullanır |
+| ad arama | `sockets::lookup`, ad başına bir tane, en çok 256 | yalnızca `getaddrinfo`; soran istediğinden uzun beklemez |
 | route thread'leri | router, `RouteMode::Blocking` route'lar için | bu modülün tüm route'ları Blocking'dir, veritabanı kullanabilir; release paketi route'u bir stream route'tur, dosyayı blocking havuzu ile okur |
 | main tick | `main.cpp` | `updating::refresh(rooms::running())` |
 
 Kilitler ve kurallar:
 
 - Gossip `State` yalnız loop thread'inindir. Diğer thread'ler `loop.post` yapar veya `health()`'i `shared_mutex` altında okur. Loop'u asla bloklama; veritabanı ve DNS `Worker`'a gider.
-- `homes.cpp`: `keys_mutex` (uzak key'ler), `breakers_mutex` (breaker'lar). `misdirected` cevabını `keys_mutex` altında kurar; kısa tut. Her thread'in kendi libcurl handle'ı vardır (`thread_local`).
-- `peers.cpp`: bir `TcpLink`'in sayaç, bekleme map'i ve soket yazımı için tek mutex'i vardır (mühürleme ve yazma birlikte kalır). TCP sunucusunun `connections` map'ine yalnız loop thread'i dokunur. Loop kodu veritabanına dokunmaz (`known_key` yalnız gossip okur).
+- `homes.cpp`: `keys_mutex` (uzak key'ler, üyeler), `breakers_mutex` (breaker'lar). İkisi de yalnızca bir map'e bakmak için tutulur, bir çağrı ya da sorgu boyunca asla. Her thread'in kendi libcurl handle'ı vardır (`thread_local`).
+- `peers.cpp`: bir `TcpLink`'in iki kilidi vardır. Süreli olan `writing_` sayaç ve soket yazımı içindir (mühürleme ve yazma birlikte kalır), `mutex_` kimin cevap beklediği içindir; `mutex_`'i tutarken asla yazma. `links()`'in mutex'i bir bağlantı açılırken ya da biterken hiç tutulmaz. TCP sunucusunun `connections` map'ine yalnız loop thread'i dokunur. Loop kodu veritabanına dokunmaz (`known_key` yalnız gossip okur).
 - `quic_client.cpp`: `streams` ve ngtcp2 nesneleri yalnız worker'ındır; `outbox` istemci mutex'i altındadır.
 - `updating.cpp`: durum için atomic'ler, ticker ile `set_deadline` arasında `request.json` için `file_mutex`.
 - Veritabanı isteyen her thread `db::thread_connection()` kullanır; bağlantı asla paylaşılmaz.
 
 ## 5. Nasıl bozulur, nasıl toparlanır
 
-- **Bir üye ölür**: gossip önce suspect, `kSuspectTimeout` (5 sn) sonra dead işaretler. Her 5. turda ölü üyeye dönmüş olabilir diye yine ping atar. Yeniden başlayan üye incarnation'ını artırır (şimdiki ms), eski haber kazanmaz. Bizim hakkımızdaki yanlış "suspect" kendi incarnation'ımızı artırarak çürütülür.
-- **Bir çağrı başarısız olur**: `peers::call` boş döner, çağıran HTTP kullanır; başarısız üye 10 sn dinlenir (`kRestAfterFailure`). `homes::call_member` 3 hatadan sonra breaker'ını 10 sn açar ve aynı anda 16 çağrıya izin verir; açıkken çağrı yapmadan 503 `node_down` döner.
+- **Bir üye ölür**: gossip önce suspect, `kSuspectTimeout` (5 sn) sonra dead işaretler. Her 5. turda ölü üyeye dönmüş olabilir diye yine ping atar. Yeniden başlayan üye, önceden yazdığı incarnation'ın üstünden ya da daha yüksekse şimdiki ms'den devam eder; eski haber de önceden ileri olan bir saat de kazanmaz. Bizim hakkımızdaki yanlış "suspect" onun bir üstüne çıkılarak çürütülür.
+- **Bir çağrı başarısız olur**: `peers::call`, üyenin onu almış olup olamayacağını söyler (`Missed`); başarısız üye 10 sn dinlenir (`kRestAfterFailure`) ve çağrılarını HTTP üstlenir. Varmış olabilecek bir değişiklik yeniden gönderilmez, sahibi `node_down` görür. `homes::call_member` 3 hatadan sonra breaker'ını 10 sn açar, ondan sonra bir çağrı cevap alana kadar her tek hatada yeniden açar ve aynı anda 16 çağrıya izin verir; açıkken çağrı yapmadan 503 `node_down` döner.
+- **Bir üye okumayı bırakır ya da arada bir bayt alır**: 5 sn hiçbir şey ilerlemezse ya da çağrının süresi biterse yazma vazgeçer; bağlantı biter ve sonraki çağrılar HTTP'den gider.
+- **Bir ad sunucusu cevap vermez**: çağrılar en çok 3 sn bekler, üyelerin adresleri güvenlik duvarı listesinde kalır, gossip yeniden dener.
+- **Admin bir üyeyi çıkarır**: commit'ten itibaren `call_member` ona hiçbir şey göndermez, onun için ticket yapılmaz ve kimse oraya yönlendirilmez; bağlantıları bir saniye içinde kapanır. Oyunları `down` kalır.
 - **Oyun açılamadı**: `pending` kalır; 10 sn'lik iş tekrar dener; 2 dakika sonra silinir ve home'a bırakması söylenir. `node_create` `ON CONFLICT DO NOTHING` kullanır, yani kaybolmuş cevaptan sonra tekrar güvenlidir.
 - **Node bir hesap değişikliğini kaçırdı**: `account_deliveries.revision`, `users.account_revision`'dan eskidir; sonraki iş turu tekrar teslim eder.
 - **Node anahtarlar değişirken kapalıydı**: yeni anahtarları yaklaşık bir dakika içinde `refresh_key` ile alır; eski gossip key 2 dakika daha paketleri açar (`kOldKeyFor`).
@@ -181,11 +190,12 @@ Neye güvenir:
 
 Neyi kontrol eder:
 
-- Gossip: biçim okunabilir mi, MAC (güncel veya eski anahtar), replay belleği, JSON şekli, 60 sn zaman sapması, üye anahtarıyla imza (biçim 2), bilinmeyen üye veya değişen role/region için sertifika, üyenin kendi build bilgisi yalnız kendisinden, "down" iddiası için 30 sn içinde iki suçlayan, başkasının ilettiği "alive" için üyenin kendi damgası.
+- Gossip: biçim okunabilir mi, MAC (güncel veya eski anahtar), replay belleği, JSON şekli, 60 sn zaman sapması, üye anahtarıyla imza (biçim 2), bilinmeyen üye veya değişen role/region için sertifika, üyenin kendi build bilgisi yalnız kendisinden, "down" iddiası için 30 sn içinde iki suçlayan, başkasının ilettiği "alive" için üyenin kendi damgası. Başka türde bir alan eksik sayılır; okunamayan bir paket kaybolur, başka bir şey olmaz.
 - Katılma: kullanılmamış, bir saatten genç ve bu isim için olan bir kod, yalnızca main üzerinde; alınmış ya da çıkarılmış bir isim, kod ne olursa olsun reddedilir.
 - Anahtar istekleri: member secret ile network, name ve zaman üzerinde HMAC proof (60 sn) ve aynısı üzerinde member key ile imza; yeni member key eski key ile imzalanmalı; çıkarılmış isimler reddedilir. Unutulan bir üyenin anahtarı hiçbir şeyi açmaz.
 - Ticket'lar: imza, süre, üye hash'i, amaç; bir `t2` hiçbir `t3` route'unu açmaz. Yalnız `/api/storage/file` adresinde ticket alabilir. Oyun id'leri `is_uuid`'den geçer. Üye route'ları kendilerini gizlemek için 403 değil 404 döner.
-- Peers TCP: 60 sn zaman penceresiyle imzalı hello, X25519 anahtar değişimi, yön başına anahtarlar, nonce olarak sayaçlar, 32 MiB'a kadar frame, hello yapmamış en çok 256 bağlantı, hello için 5 sn.
+- Peers TCP: 60 sn zaman penceresiyle imzalı hello, X25519 anahtar değişimi, yön başına anahtarlar, nonce olarak sayaçlar, 32 MiB'a kadar frame, hello yapmamış en çok 256 bağlantı, hello için 5 sn, bir üyenin 16 bağlantısı ve okumadığı 64 MiB cevap; çıkarılan ya da yeni anahtarı olan bir üye eski bağlantılarını kaybeder.
+- Üyelerin cevapları: her transport'ta en çok 32 MiB. Panelin bir node'dan aldığı JSON ya da bir dosyanın baytlarıdır; `nosniff` ve hiçbir şeyin çalışmasına izin vermeyen bir politikayla, node'un başlıkları ve yönlendirmeleri olmadan.
 - Peers QUIC: her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; gossip'in bildiği anahtarla doğrulanır. Ondan önce en çok 64 KiB tutulur, 5 sn; bağlantı başına 32 MiB çağrı, adres başına 256 bağlantı.
 - Release paketi: network key başlığı, sıkı isim regex'i `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, `..` yok. Modül release'e güvenmez: kurucu imzaları kendi root anahtarıyla doğrular, sunucu kendisi hiçbir şey kurmaz.
 - Admin route'ları: `site::admin_of`, yoksa 404.
@@ -199,7 +209,7 @@ Bir sunucuya girildiğinde: `admin_remove` onu çıkarır, `admin_renew` her üy
 | Gossip ping | üye başına saniyede 1; paket en çok 1400 bayt |
 | Tüm liste sync | her 30 sn bir üyeye |
 | Replay belleği | en çok 200000 paket |
-| Üye başına havadaki çağrı | 16 (`kMaxInFlight`); çağrı zaman aşımı 15 sn, bağlanma 3 sn |
+| Üye başına havadaki çağrı | 16 (`kMaxInFlight`); bir çağrı için bütün yollarıyla 15 sn, bağlanma 3 sn |
 | TCP frame | en çok 32 MiB, üstündeki cevap 507 `answer_too_large`; sunucu havuzu 8 thread, kuyruk 4096, bir üye için 1024'ü ve 6 thread |
 | QUIC cevabı | en çok 32 MiB, üstünde 507 `answer_too_large`; en çok 64 MiB çağrı bekler; stream başına akış penceresi 16 MiB; boşta 30 sn |
 | Release paketi okuma | 256 KiB parçalar, akıtılır |
@@ -207,11 +217,11 @@ Bir sunucuya girildiğinde: `admin_remove` onu çıkarır, `admin_renew` her üy
 | Bekleyen oyun | her 10 sn denenir, 2 dakikada bırakılır |
 | Silinen oyun verisi | 60 gün sonra purge |
 
-`protocol::sending()` her çağrıda tüm gossip health map'ini kopyalar; sıkı bir döngüde çağırma. `write_members` her üye için DNS çözer (DNS yavaşsa yavaş), bu yüzden istek yolunda değil 10 sn'lik işte çalışır.
+`protocol::sending()` her çağrıda tüm gossip health map'ini kopyalar; sıkı bir döngüde çağırma. `write_members` bütün üyeleri aynı anda arar ve en çok 3 sn bekler; istek yolunda değil 10 sn'lik işte çalışır.
 
 ## 8. Nasıl test edilir
 
-Bu modül için ayrı bir unit test dosyası yok. Uçtan uca [`backend/tests/e2e/network.py`](../../tests/e2e/network.py) ile test edilir; bu dosya bir main ve node'lar başlatır. Test fonksiyonları: `test_network` (katılım kodları, katılma, gossip, sertifikalar, çıkarma), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (sahte paketler), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Ağdan söz eden diğer suite'ler (tek tek kontrol edilmedi): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` ve `fuzz.py` (`backend/tests/e2e` altında). `backend/tests/fuzz` içindeki fuzzer'lar bu modülü kapsamaz (HTTP, WebSocket, wire, Luau, fizik, world kapsar). Okuma: [backend-tests bölüm 4](../../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) ve [testlerin mimarisi](../../tests/ARCHITECTURE.tr.md).
+[`backend/tests/members_test.cpp`](../../tests/members_test.cpp) birim testleridir: zamanında biten yazma, okuma ve bağlantılar, bir cevabın sınırı, bir üyenin dinlenmesi, sertifikalar, açık kalan adresler. [`backend/tests/e2e/members.py`](../../tests/e2e/members.py) bir üyeyi kendisi oynar, yanlış cevap verir, yanlış okur ve yanlış konuşur, sonra onu çıkarır. Geri kalanı uçtan uca [`backend/tests/e2e/network.py`](../../tests/e2e/network.py) ile test edilir; bu dosya bir main ve node'lar başlatır. Test fonksiyonları: `test_network` (katılım kodları, katılma, gossip, sertifikalar, çıkarma), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (sahte paketler), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Ağdan söz eden diğer suite'ler (tek tek kontrol edilmedi): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` ve `fuzz.py` (`backend/tests/e2e` altında). `backend/tests/fuzz` içindeki fuzzer'lar bu modülü kapsamaz (HTTP, WebSocket, wire, Luau, fizik, world kapsar). Okuma: [backend-tests bölüm 4](../../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) ve [testlerin mimarisi](../../tests/ARCHITECTURE.tr.md).
 
 ## 9. Nasıl eklenir veya değiştirilir
 

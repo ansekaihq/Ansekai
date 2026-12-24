@@ -17,6 +17,7 @@ ctest
   |-- http_test         -> HTTP parser, Router, response head
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
+  |-- members_test      -> waits between members that end in time, certificates, headers
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
   |-- shares_test       -> time of a game on the threads, the cache of compiled code, ids
@@ -24,7 +25,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `http_test` `ok`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -212,6 +213,37 @@ Merkezi `a` olan `Kind::Sphere` türünde bir `Shape` döndüren özel yardımc�
 
 #### `main()`
 Dört testi çalıştırır ve `rooms tests passed` yazar.
+
+### `Ansekai/backend/tests/members_test.cpp` — üyeler arasında zamanında biten çağrılar
+
+`ansekai/network/sockets.hpp`, `ansekai/http/collect.hpp`, `response_head`, `ansekai/network/homes.hpp` içindeki üye dinlenmesi ve `ansekai/network/network.hpp` içindeki `certify`, `certified` ve `open_addresses`'i test eder. `Pair` bir bağlantının iki ucudur, `timed` bir şeyin ne kadar sürdüğünü söyler.
+
+#### `writes_end_in_time()`, `slow_readers_end_too()`
+Hiçbir şey okumayan bir tarafa ve 20 ms'de bir 4 KB alan bir tarafa 16 MB: `write_all` süresi bitince vazgeçer.
+
+#### `writes_break_and_arrive()`
+Ortada ayrılan bir taraf yazmayı hemen bitirir. Kalırsa 8 MB eksiksiz varır.
+
+#### `reads_end_in_time()`
+20 ms'de bir bayt süreyi uzatmaz, sessizlik de uzatmaz ve erken biten bir bağlantı tam bir okuma değildir.
+
+#### `connects()`
+`connect` bir adres ve bir ad alır, kimsenin dinlemediği bir port için hemen -1 verir; `lookup` kendisine verilen aileye uyar.
+
+#### `answers_have_a_limit()`, `headers_stay_one_line()`
+`collect` on baytlık bir sınırla on bayt alır, sonrasında hiçbirini almaz. Bir gövdenin türündeki ya da bir başlıktaki satır sonu boşluğa dönüşür.
+
+#### `members_rest()`
+Arka arkaya üçüncü cevapsız çağrı bir üyeyi dinlendirir, cevap alan bir çağrı sayımı baştan başlatır ve başka bir üye etkilenmez.
+
+#### `certificates()`
+Bir sertifikanın herhangi bir alanındaki sayı, null, liste ya da nesne onu sertifika olmaktan çıkarır, istisna fırlatmadan. Öncesinde 2100 yılından bir sertifika varken `certify` ondan bir saniye sonrasını verir.
+
+#### `addresses_stay()`
+Adım adım `open_addresses`: ad sunucusunun cevap vermemesi bilineni, hiçbir şey bilinmiyorsa bütün listeyi tutar; yeni bir adres eskisini on dakika daha tutar; adresi olmayan bir ad başkalarının hiçbir şeyini açık tutmaz.
+
+#### `main()`
+Onları çalıştırır ve `members tests passed` yazar.
 
 ### `Ansekai/backend/tests/shares_test.cpp` — bir oyunun sunucudan aldığı
 

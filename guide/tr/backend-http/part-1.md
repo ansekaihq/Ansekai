@@ -148,11 +148,15 @@ Bir istisna (`std::runtime_error`). Yer bulamayan işler fırlatır, örneğin b
 Bir durumun neden ifadesi (reason phrase). Bilinenler: 200, 201, 302, 400, 401, 404, 405, 409, 431, 500, 501, 503. Başka her şey `"Unknown"` verir (yani 403, 429 vb. "Unknown" olarak gönderilir; istemciler bunu kabul eder ama tuhaf görünür).
 
 #### `response_head`
-`HTTP/1.1 <status> <text>`, `Content-Type`, `Content-Length` (`length` ayarlıysa o, yoksa gövde boyutu), `Connection: keep-alive|close`, sonra ek başlıklar, sonra boş bir satır üretir. Ek bir başlığın adındaki ya da değerindeki kontrol karakteri boşluğa çevrilir; istekten gelen bir değer (örneğin yönlendirilecek adres) yeni bir başlık başlatamaz.
+`HTTP/1.1 <status> <text>`, `Content-Length` (`length` ayarlıysa o, yoksa gövde boyutu), `Connection: keep-alive|close`, `Content-Type`, sonra ek başlıklar, sonra boş bir satır üretir. Gövdenin türündeki ya da ek bir başlığın adındaki veya değerindeki kontrol karakteri boşluğa çevrilir; istekten (örneğin yönlendirilecek adres) ya da başka bir sunucudan gelen bir değer yeni bir başlık başlatamaz.
 
 ### `backend/src/http/response.cpp` — gerçeklemeler
 
 `status_text`, `error_response`, `redirect_response`, `busy_response`, `response_head` tanımlarını içerir; yukarıda anlatıldığı gibidir. `busy_response` için bir yorum var: yüzlerce oyuncunun aynı anda başladığı bir lansmanda oyuncular hata görmek yerine bir saniye bekler.
+
+### `backend/include/ansekai/http/collect.hpp` ve `backend/src/http/collect.cpp` — başka bir sunucunun cevabı
+
+`Collected`, curl'ün okuduğu bir cevabın gövdesini ve 32 MiB'lık `limit`'ini tutar. `collect`, `CURLOPT_WRITEDATA` olarak bir `Collected` alan `CURLOPT_WRITEFUNCTION` callback'idir: baytları ekler, limiti aşınca hiçbirini almaz ve bu aktarımı bitirir (`curl_easy_perform` başarısız olur). Üyeler arasındaki çağrılar kullanır (`network/homes.cpp`, `network/network.cpp`, `rooms/network.cpp`). `tests/members_test.cpp` içinde test edilir.
 
 ### `backend/include/ansekai/http/router.hpp` — rotalar
 
@@ -504,7 +508,7 @@ Son olarak `loop.run()`.
 - Rotalar kilitli değildir: `run()` öncesinde ekleyin. `set_gate` bloklamamalıdır. Bekleyen bir `Inline` işleyici, o worker'ın her bağlantısını dondurur.
 - Bir `Stream` rotasının `handler` değeri yoktur. Ona yalnızca `serve` ulaşabilir (`open_stream` üzerinden).
 - `Router::handle` yalnızca `std::exception` yakalar. `Busy` ve `DatabaseError::unavailable()` 503 verir (yeniden denenebilir); diğer hatalar 500 ve bir stderr satırı verir.
-- `error_response` kaçış (escape) yapmaz: bir koda asla kullanıcı metni koymayın. `response_head` yalnızca ek başlıklardaki kontrol karakterlerini boşluğa çevirir, içeriklerine bakmaz.
+- `error_response` kaçış (escape) yapmaz: bir koda asla kullanıcı metni koymayın. `response_head` yalnızca başlıklardaki kontrol karakterlerini boşluğa çevirir, içeriklerine bakmaz.
 - Yalnızca listelenen `kLargeRequestPaths` büyük gövde kabul eder, o da yalnızca POST'ta. Büyük gövdeli yeni bir rota orada bir girdi gerektirir (önek eşleşmesi), yoksa 431 alır.
 - Chunked gövdeler (`Transfer-Encoding`) desteklenmez: 501.
 - `X-Ansekai-Client` / `X-Ansekai-Frontend` güven kuralı: `from_frontend` söylemedikçe istemci adresi başlığına asla güvenmeyin.

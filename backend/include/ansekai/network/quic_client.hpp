@@ -1,10 +1,12 @@
 #pragma once
 
+#include "ansekai/network/peers.hpp"
+
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 
 // A QUIC connection to a member for its calls, every call on a stream of its own so a slow one holds nothing back
@@ -35,10 +37,11 @@ namespace ansekai::network::quic
         Client(const Client &) = delete;
         Client &operator=(const Client &) = delete;
 
+        // Does it take another call, false once it ended or the other side allows no more streams: the calls on it go on, the next one makes a new connection
         bool alive() const;
 
-        // Send the bytes of a request with the end of the stream, the bytes of the answer come back, nothing when they didn't in time
-        std::optional<std::string> call(std::string request, std::chrono::milliseconds timeout);
+        // Send the bytes of a request with the end of the stream, the bytes of the answer come back, or why they didn't in time
+        std::expected<std::string, peers::Missed> call(std::string request, std::chrono::milliseconds timeout);
 
         struct State;
 

@@ -108,6 +108,8 @@ At the top, the file defines private constants and an anonymous namespace of hel
 - `kDefaultRegion` = `"Default"`.
 - `kMaxName` = 253: the longest domain name.
 - `kTimeoutSeconds` = 10: the curl timeout of `post_json`.
+- `kLookupTimeout` = 3 seconds: the time `write_members` gives the name server for all members together.
+- `kKeepAddress` = 10 minutes: an address a name no longer points to stays open this long, some names give their addresses in turns.
 
 #### `struct Key { id, secret }` (private)
 A parsed network key. Returned by `parse_key`.
@@ -160,11 +162,8 @@ Reads `network_members` ordered by role, join time, name, and returns a JSON arr
 #### `port_field(body, name)` (private)
 Reads an unsigned integer that is at most 65535 as `uint16_t`, else 0. Used for `gossipPort`.
 
-#### `collect(...)` (private)
-The libcurl write callback: appends received bytes to a `std::string`.
-
 #### `post_json(url, body)` (private)
-Posts JSON with libcurl and returns `{status, body}`; status `0` means nothing answered (a curl error). It sets `Content-Type`, the protocol header (`protocol::sending()`), a 10-second timeout and `CURLOPT_NOSIGNAL` (needed in threads). It blocks the calling thread. It does NOT check TLS settings itself: it uses curl's defaults, so HTTPS is checked normally. Callers: `join_main`, `refresh_key`.
+Posts JSON with libcurl and returns `{status, body}`; status `0` means nothing answered (a curl error). It sets `Content-Type`, the protocol header (`protocol::sending()`), a 10-second timeout and `CURLOPT_NOSIGNAL` (needed in threads). The body goes through `http::collect`, an answer above 32 MiB counts as none. It blocks the calling thread. It does NOT check TLS settings itself: it uses curl's defaults, so HTTPS is checked normally. Callers: `join_main`, `refresh_key`.
 
 #### `join_main(invite, name, region, gossip_port, own)` (private)
 Returns `std::expected<json, Response>`. Posts the join request to the main the code names: network id, secret of the code, name, region, gossip port, protocol range, and this server's new member public key. It accepts the answer only if ALL of these hold: status 200; the answer's `network` is the one of the code; there is a members array; the gossip key has 64 hex letters; the ticket key equals the key in the code; the certificate is `certified(...)` by that key for this name, role `node` and this region; the certificate's member key equals our own public key; and the member secret has 64 letters. An answer signed with another key is from somebody else, whatever address it came from. A good answer whose format doesn't overlap gives 426 `protocol_unsupported`.
@@ -270,7 +269,7 @@ The main calls every node (`role = 'node'`) at `/api/network/rekey` with the gos
 Admin only. (Note: the two comment lines above it start with "The admin takes a member out", which belongs to `admin_remove`; the comment is misplaced.) Body: `name` and integer `deadline`. If the name is this server, it calls `updating::set_deadline` directly (409 `not_updating` if no update). If the name is not in `network_members`: 404 `member_not_found`. Otherwise it calls that member's `/api/network/update`: no answer gives 502 `member_unreachable`; status 200 gives `{}`; 409 is passed on as `not_updating`; any other status gives 502 `member_failed`.
 
 #### `admin_remove(request)` (private route handler, `POST /api/admin/network/remove`)
-Admin only. Takes a member out. `name` must be non-empty and not this server (400 `invalid_name`); the member must exist (404 `member_not_found`). Option `forget: true` leaves the name free again (for a server whose disk was lost and returns fresh). With `forget`, if the member still holds non-deleted games the call fails with 409 `member_has_games` and a `games` count. In one transaction: without `forget`, `take_out` (the name is never admitted again); with it, the key of the member goes into `network_forgotten` and the row is deleted (the name is free, the old key opens nothing); and replace BOTH `gossip_key` and `network_secret` with new random ones (the removed member knew both). After commit: `load_forgotten` and reload settings; `gossip::drop(name)` for forget, `gossip::forget(name)` otherwise; `push_keys`. Returns the removed name and how many games it homed (`games` count includes deleted games, because that query has no `deleted_at` filter).
+Admin only. Takes a member out. `name` must be non-empty and not this server (400 `invalid_name`); the member must exist (404 `member_not_found`). Option `forget: true` leaves the name free again (for a server whose disk was lost and returns fresh). With `forget`, if the member still holds non-deleted games the call fails with 409 `member_has_games` and a `games` count. In one transaction: without `forget`, `take_out` (the name is never admitted again); with it, the key of the member goes into `network_forgotten` and the row is deleted (the name is free, the old key opens nothing); and replace BOTH `gossip_key` and `network_secret` with new random ones (the removed member knew both). After commit: `load_forgotten`, reload settings and `homes::load_members` (from here on nothing is sent to it and nobody is sent there); `gossip::drop(name)` for forget, `gossip::forget(name)` otherwise; `peers::drop(name)` lets the connections to it go; `push_keys`. Returns the removed name and how many games it homed (`games` count includes deleted games, because that query has no `deleted_at` filter).
 
 #### `admin_renew(request)` (private route handler, `POST /api/admin/network/renew`)
 Admin only, on the main (409 `not_the_main`). Makes the keys every member shares new: the key of gossip and the network secret releases are asked with. For after somebody was in a server. `site::load`, then `push_keys`; a node that is away asks for them itself. Existing members stay. Returns `{}`.
@@ -278,26 +277,29 @@ Admin only, on the main (409 `not_the_main`). Makes the keys every member shares
 #### `url_of(name)` — public
 If the name contains `://` it is used as is, else `https://` is put in front. Used all over: calls to members, redirects, QUIC client (to decide if the certificate is checked).
 
-#### second anonymous namespace: `members_file`, `addresses_of(name, into)`
-`members_file` is the path set by `configure`. `addresses_of` takes a member name, strips scheme, path, and port (handles `[ipv6]`), resolves it with `getaddrinfo` (UDP socket type to get each address once), and inserts every numeric IPv4/IPv6 address into a `std::set`. Resolution errors are skipped silently. It may block on DNS.
+#### second anonymous namespace: `members_file`, `addresses_seen`, `host_of(name)`, `lines_of(text)`
+`members_file` is the path set by `configure`. `addresses_seen` keeps for every member the addresses it was seen at and when; only the maintenance loop uses it. `host_of` takes the host out of a member name (scheme, path, port and the brackets of IPv6 go). `lines_of` gives the lines of a text without the empty ones and the comments.
 
 #### `configure(config)` — public
 Remembers `config.members_path`. Called from `main.cpp` at start.
 
+#### `open_addresses(seen, found, listed, now)` — public
+The addresses of one member that stay in the file. `found` is what the name server gave: nothing when it didn't answer, an empty list when the name has no address. Addresses that were found are written into `seen` with the time; the ones not seen for `kKeepAddress` go. Without an answer everything in `seen` stays: a member doesn't leave because a name server is down. When nothing was ever seen and there is no answer either (this process just started), all addresses of the file from before (`listed`) stay, one of them may be this member's. Tested in `tests/members_test.cpp`.
+
 #### `write_members(database)` — public
-Writes a file with one IP address per line (after one first comment line that starts with `#` and says who writes the file and who reads it), the addresses of every OTHER member, for the root-run `ansekai-firewall` to open gossip and member ports to. Does nothing if no path is set or no network exists. If the new text equals the file, it does nothing (the file time stays). Otherwise it writes `<path>.part` and `rename`s it over the file, so root never reads half of a file. Called every minute by the maintenance loop in `homes.cpp`. A write failure is ignored silently.
+Writes a file with one IP address per line (after one first comment line that starts with `#` and says who writes the file and who reads it), the addresses of every OTHER member, for the root-run `ansekai-firewall` to open gossip and member ports to. Does nothing if no path is set or no network exists. All names are asked at once with `sockets::lookup` and share `kLookupTimeout`; `open_addresses` decides which addresses of a member stay. If the new text equals the file, it does nothing (the file time stays). Otherwise it writes `<path>.part` and `rename`s it over the file, so root never reads half of a file. Called every minute by the maintenance loop in `homes.cpp`. A write failure is ignored silently.
 
 #### `clean_region(text)` — public
 Trims, then accepts only 1..40 characters made of ASCII letters/digits, space, `-_.()`, and any byte above 127 (UTF-8 letters like `ü`). Returns `""` if invalid. Note: it does not check that the UTF-8 is well formed.
 
-#### `certify(private_key, name, role, region, key = "")` — public
-Makes the certificate JSON text. Signed text is `ansekai-member\n<name>\n<role>\n<region>\n<issued>`. Fields: name, role, region, issued (Unix seconds), signature. If a member `key` is given it also adds `key` and `keySignature` (signature over the same text plus `\n<key>`). The second signature ties the key to the member; builds from before member keys only check the first. Callers: `create`, `join`, `key_for_member`, `certify_members`.
+#### `certify(private_key, name, role, region, key = "", before = null)` — public
+Makes the certificate JSON text. Signed text is `ansekai-member\n<name>\n<role>\n<region>\n<issued>`. Fields: name, role, region, issued (Unix seconds), signature. If a member `key` is given it also adds `key` and `keySignature` (signature over the same text plus `\n<key>`). The second signature ties the key to the member; builds from before member keys only check the first. `before` is the certificate the member had: the new one is at least a second later than that, also when the clock of the main went back meanwhile, because members only take a certificate that was signed later than the one they know. Callers: `create`, `join`, `key_for_member`, `certify_members`.
 
 #### `certificate_key(certificate)` — public
 The `key` string of a certificate JSON object, or `""`. It does not verify anything; use it only after `certified`.
 
 #### `certified(certificate, name, role, region, public_key)` — public
-Checks that a certificate is a real card of the main for exactly this name, role and region: all fields match, `issued` is an integer, the public key is not empty, the signature verifies (`auth::verify_signature`). If a `key` is present, it must be 64 hex letters and its `keySignature` must verify too; a key nobody signed makes the whole certificate invalid (not "a certificate without a key"), and so does the key of a member the admin forgot (`is_forgotten`). Callers: `join_main`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
+Checks that a certificate is a real card of the main for exactly this name, role and region: all fields match and have the right type (it may come from any member, a wrong type makes it no certificate and never an error), `issued` is an integer, the public key is not empty, the signature verifies (`auth::verify_signature`). If a `key` is present, it must be 64 hex letters and its `keySignature` must verify too; a key nobody signed makes the whole certificate invalid (not "a certificate without a key"), and so does the key of a member the admin forgot (`is_forgotten`). Callers: `join_main`, `store_join`, `certify_members`, `refresh_key`, `gossip.cpp`.
 
 #### `member_key(name)` — public
 The member public key as this server knows it. First from gossip health (fast, no database); if gossip does not know the name (not started, or unknown), from the certificate in `network_members`. Returns `""` if none, which means "this member still speaks as before member keys".
@@ -335,11 +337,11 @@ Registers the fifteen routes (all `Blocking`): `POST /api/network/join`, `POST /
 
 ### `backend/include/ansekai/network/peers.hpp` — the public face of peers.cpp
 
-Declares `Transport`, `Answer`, `Headers`, `Counts` and the functions below.
+Declares `Transport`, `Answer`, `Headers`, `Missed`, `Counts` and the functions below. `Missed` says why a call has no answer: `Unsent` (the member never had all of it, HTTP takes it) or `Unanswered` (it may have run there, so only a call that may run twice goes over HTTP too).
 
 ### `backend/src/network/peers.cpp` — the fast road between members
 
-Idea: keep one connection open per member and send many calls through it side by side, instead of making a new HTTPS request each time. A call is exactly the HTTP request it would have been, with its signature and ticket, so the routes can't tell the difference. When anything goes wrong, `call()` returns empty and the caller makes the normal HTTP call.
+Idea: keep one connection open per member and send many calls through it side by side, instead of making a new HTTPS request each time. A call is exactly the HTTP request it would have been, with its signature and ticket, so the routes can't tell the difference. When anything goes wrong, `call()` says whether the member may have had the call, and the caller makes the normal HTTP call when it is safe.
 
 There are three transports: `Http` (not handled here: `call()` returns empty at once), `Tcp` (one TCP connection, sealed with ChaCha20-Poly1305), and `Quic` (one QUIC connection, each call on its own stream; the client is in `quic_client.cpp`, the server side is in `webtransport/server.cpp`).
 
@@ -358,6 +360,8 @@ On QUIC, TLS seals the bytes and every call starts with a hello of its own: 1 by
 - `kServerThreads` = 8, `kServerQueue` = 4096: the pool that runs incoming calls. `kThreadsOfMember` = 6: threads one member has at once, and a quarter of the queue is for one member.
 - `kHelloLife` = 5 seconds: a connection that has not said hello is closed.
 - `kMaxStrangers` = 256: most connections that have not yet finished the hello; more are dropped at accept.
+- `kMaxOfMember` = 16: connections one member has at once, a normal one has one or two.
+- `kMaxUnread` = 64 MiB: answers a member doesn't read, past them its connection closes.
 
 #### `current_transport` (private atomic)
 The transport of the network, starts as `Tcp`. `site::load` sets it from `peer_transport` in settings.
@@ -401,27 +405,25 @@ The reverse; returns empty if the bytes are short or broken.
 #### `run_request(router, data, peer)`
 Decodes a request and runs it through the router like the HTTP server would. A bad shape or more than 64 headers gives 400 `bad_request`. It adds `Content-Type` and `Content-Length` headers, splits the target at `?`, sets `request.secure = true` (it came sealed or over QUIC) and `request.peer` to the caller's IP. If the route is a `Stream` route it returns 501 `peer_unsupported` (the caller then uses HTTP). Otherwise `router.handle`. It runs on a pool thread for TCP, so routes may use the database. Used by TCP and by `answer_request`.
 
-#### `write_all(fd, data)` and `read_all(fd, data, size)` (private)
-Loop until all bytes are sent/received (`MSG_NOSIGNAL` on send). They return false on error or on closed socket. They block.
-
-#### `connect_tcp(host, port)` (private)
-Resolves the host, tries each address with a non-blocking connect and waits up to 3 seconds (`poll`). On success it sets `TCP_NODELAY` and returns the socket to blocking mode. Returns -1 on failure. (It uses `fcntl` — the file does not include `<fcntl.h>` directly; it works through other headers.)
+#### Sockets
+Every wait on a socket of this file is in `sockets.cpp`, with a time it ends at.
 
 #### `class TcpLink` (private)
 The client side of one TCP connection to one member. Many threads can call it at once; one reader thread reads the answers.
-- Constructor takes member name, host and port. Destructor closes and joins the reader thread.
-- `open()`: needs a gossip key. Connects, sets a 3-second receive timeout, builds the hello. It "signs" (uses format AKP2) only if this server has a member private key, knows the other member's key from gossip, and its own certificate carries its own public key. Without that it refuses unless `readable(1)` (false today), meaning the call goes to HTTP. The name length is written in one byte, so a node name longer than 255 characters makes `open()` fail. It sends the hello, reads the welcome of fixed length, checks the magic, then verifies the other side's signature over `signed_welcome` with the other member's key; failures close the link. It then derives `send_key_` and `receive_key_`. It clears the receive timeout, marks the link open and starts the reader thread. Returns true on success.
-- `alive()`: reads the atomic `open_` flag without the lock.
-- `call(request, timeout)`: creates a promise, takes the lock, gives the call an id, stores the promise in `waiting_`, seals `id + request` with ChaCha20-Poly1305 and the next send counter, writes the frame. A write failure fails the whole link. Then it waits for the future up to `timeout`; a timeout removes the waiting entry and returns empty (the late answer is ignored). Writes happen under the lock, so frames and counters can't mix.
-- `close()`: takes the lock and calls `fail_locked`.
-- `fail_locked()` (private): marks closed, `shutdown`s the socket (which wakes the reader), and gives every waiting call an empty answer so they all go to HTTP.
-- `read_answers()` (private, reader thread): loops reading frames. A size over 32 MiB, a read error, a failed decryption or a bad id ends the loop. For a known id it sets the promise with the decoded answer. After the loop it fails all waiting calls, closes the descriptor and sets it to -1.
+- Constructor takes member name, host and port. The destructor closes, joins the reader thread and only then closes the descriptor: a thread that still writes holds the link, and the number of a closed socket may belong to another one.
+- `open(until)`: needs a gossip key. Connecting and the whole hello have until then, 3 seconds at most, one byte at a time doesn't make it longer. It "signs" (uses format AKP2) only if this server has a member private key, knows the other member's key from gossip, and its own certificate carries its own public key. Without that it refuses unless `readable(1)` (false today), meaning the call goes to HTTP. The name length is written in one byte, so a node name longer than 255 characters makes `open()` fail. It sends the hello, reads the welcome of fixed length, checks the magic, then verifies the other side's signature over `signed_welcome` with the other member's key; failures close the link. It then derives `send_key_` and `receive_key_`, marks the link open and starts the reader thread. Returns true on success.
+- `alive()`: reads the atomic `open_` flag without a lock.
+- `call(request, until)`: takes `writing_` (a timed mutex: the ones behind a slow writer wait only as long as their own call may take), gives the call an id and stores its promise in `waiting_` under `mutex_`, seals `id + request` with ChaCha20-Poly1305 and the next send counter, and writes the frame with `sockets::write_all`. A frame that didn't go out whole ends the link and the call is `Unsent`. Then it waits for the answer until the same time; without one the call is `Unanswered`.
+- `close()`: takes `mutex_` and calls `fail_locked`.
+- `fail_locked()` (private): marks closed, `shutdown`s the socket (which wakes the reader and a writer), and ends every waiting call.
+- `read_answers()` (private, reader thread): loops reading frames. A size over 32 MiB, a read error, a failed decryption or a bad id ends the loop. For a known id it sets the promise with the decoded answer. After the loop it closes the link.
+- Two locks, always in this order: `writing_` for the counter and the bytes that go out, `mutex_` for who waits. Nobody holds `mutex_` while the network is slow, so answers come in while a write hangs.
 
 #### `struct Links` and `links()` (private)
 One global object with a mutex and three maps: TCP links, QUIC clients, and "resting until" times per member.
 
-#### `tcp_link(member, host, port)` (private)
-Under the lock: if the member is resting, return null; if a live link exists, return it; else make a new `TcpLink` and put it in the map. Outside the lock it calls `open()` (a slow operation that must not hold the lock). If open fails, the member rests for 10 seconds and the link is removed. Two threads may open at once; both work, and the later one stays in the map.
+#### `tcp_link(member, host, port, until)` (private)
+Under the lock: if the member is resting, return null; if a live link exists, return it; else make a new `TcpLink` and put it in the map. Outside the lock it lets the old link go and calls `open(until)` (slow operations that must not hold the lock). If open fails, the member rests for 10 seconds and this link leaves the map. Two threads may open at once; both work, and the later one stays in the map.
 
 #### `signed_quic(network, name, secret)` (private)
 The text a member signs over QUIC: `peer-quic`, the network id, its name and the SHA-256 of the secret of the connection.
@@ -432,20 +434,20 @@ Makes the start of the calls of this server: the size of its name, the name and 
 #### `quic_link(member, host, port)` (private)
 Same idea for QUIC, but it only creates the `quic::Client` object (it connects on its own). The client checks the certificate only if the member's URL starts with `https://`.
 
-#### `rest(member)` (private)
-Marks a member as resting for 10 seconds and drops its TCP and QUIC links.
+#### `let_go(member, rests)` (private)
+Takes the TCP and QUIC links of a member out of the map, and marks it as resting for 10 seconds when `rests` is true. The links end after the lock is free: a client that ends waits for its thread, and the calls to other members don't wait along.
 
 #### `struct Incoming` (private)
-One accepted TCP connection on the server side: the stream, the peer IP, the name of the `member` once it said hello, the unparsed bytes `pending`, when it opened, whether the hello is done, the two keys and two counters.
+One accepted TCP connection on the server side: the stream, the peer IP, the name of the `member` once it said hello and the `key` it signed with, the unparsed bytes `pending`, when it opened, whether the hello is done, the two keys and two counters.
 
 #### `struct TcpServer` (private)
 Holds the event loop, the router, a thread pool (8 threads, queue 4096, at most 1024 waiting jobs and 6 threads for one member) and a map of connections by id. Only the loop thread touches `connections`.
 
 #### `send_frame(server, id, plain)` (private)
-Seals and writes one frame to a connection (on the loop thread). If the connection is gone it returns. If a buffer can't be allocated it erases the connection.
+Seals and writes one frame to a connection (on the loop thread). If the connection is gone it returns. If a buffer can't be allocated, or more than `kMaxUnread` bytes wait for a member that doesn't read, it erases the connection.
 
 #### `take_hello(server, id, connection)` (private)
-Parses the hello bytes collected so far. It waits for more bytes if incomplete (returns true). A false return means "close this connection". Rules: the signed magic is required unless `readable(1)`; a gossip key must exist; the time must be within 60 seconds; for the signed hello the caller's key must be known from gossip and its signature over `signed_hello` must verify and a key exchange must work. It answers with a signed welcome and derives the keys (note the directions are swapped on the server). For the old hello it requires that the member has no key (a member with a key may not use the weak hello) and a correct MAC. On success it removes the hello bytes from `pending`, keeps the name in `member`, sets `ready` and writes the welcome. The `id` parameter is unused.
+Parses the hello bytes collected so far. It waits for more bytes if incomplete (returns true). A false return means "close this connection". Rules: the signed magic is required unless `readable(1)`; a gossip key must exist; the time must be within 60 seconds; for the signed hello the caller's key must be known from gossip and its signature over `signed_hello` must verify and a key exchange must work. It answers with a signed welcome and derives the keys (note the directions are swapped on the server). For the old hello it requires that the member has no key (a member with a key may not use the weak hello) and a correct MAC. A member that has `kMaxOfMember` connections already gets no other one. On success it removes the hello bytes from `pending`, keeps the name in `member` and the key in `key`, sets `ready` and writes the welcome. The `id` parameter is unused.
 
 #### `take_frames(server, id, connection)` (private)
 Reads as many complete frames as `pending` holds. Too large a size returns false. Each frame is decrypted with the next receive counter; a failure to decrypt or a missing id returns false (close). The request then goes to the thread pool, in the lane of its member; the worker builds the answer with `answer_request` and posts the sealed answer back to the loop thread with `loop.post`. If the pool is full, it sends `busy_response` at once and returns false if the connection vanished.
@@ -468,11 +470,14 @@ Read and write the atomic current transport.
 #### `counts(transport)` — public
 Returns calls, fell-back calls and average microseconds (`micros / calls`, or 0 if no calls). Note: `micros` is only added for calls that succeeded, but it is divided by all calls, so failed calls pull the average down.
 
+#### `drop(member)` — public
+Lets the links to a member go without a rest. `network.cpp` calls it when a member was taken out or forgotten.
+
 #### `call(member, method, target, headers, body, content_type, timeout = 15 s)` — public
-Returns an answer or empty ("use HTTP"). If the transport is `Http` it counts a call and returns empty. Otherwise: look up the address (none: count a fall back, return empty); encode the request; get a TCP link (or QUIC client) and send; if no answer, or the answer is 501 with `peer_unsupported` in the body, count a fall back and return empty; no answer also makes the member rest. On success it adds the elapsed time. Callers: `homes::call_member` (`homes.cpp`) and `rooms/network.cpp`.
+Returns `std::expected<Answer, Missed>`. If the transport is `Http` it counts a call and returns `Unsent`. Otherwise: look up the address (none: count a fall back, `Unsent`); encode the request; get a TCP link (or QUIC client) and send. The timeout is one time for everything: finding the member, connecting, waiting for the link, writing and the answer. An answer that is 501 with `peer_unsupported` in the body is a fall back and `Unsent`; without an answer it counts a fall back, lets the links go and the member rests. On success it adds the elapsed time. Callers: `homes::call_member` (`homes.cpp`) and `rooms/network.cpp`.
 
 #### `serve_tcp(address, port, router)` — public
-Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling thread (blocks). It listens, and for each accepted connection: refuses it if 256 or more connections have not said hello; makes an `Incoming` with the peer IP; on received bytes appends them to `pending` (closing on EOF, error, or more than 32 MiB + 8), then runs `take_hello` or `take_frames`. A one-second timer closes connections that did not complete the hello in 5 seconds. Prints `members call on tcp <address>:<port>`. Caller: `main.cpp` in a thread, only when `config.peer_port` is not 0 (the same rule for `serve_quic`; 0 leaves members on HTTP only).
+Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling thread (blocks). It listens, and for each accepted connection: refuses it if 256 or more connections have not said hello; makes an `Incoming` with the peer IP; on received bytes appends them to `pending` (closing on EOF, error, or more than 32 MiB + 8), then runs `take_hello` or `take_frames`. Each accepted socket gets `sockets::watch`. A one-second timer closes connections that did not complete the hello in 5 seconds, and the ones of a member that gossip no longer knows or that signs with another key now. Prints `members call on tcp <address>:<port>`. Caller: `main.cpp` in a thread, only when `config.peer_port` is not 0 (the same rule for `serve_quic`; 0 leaves members on HTTP only).
 
 ## Settings, constants and limits
 
@@ -500,6 +505,8 @@ Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling 
 | `kThreadsOfMember` | 6 | threads one member has at once, with a quarter of the queue |
 | `kHelloLife` | 5 s | hello deadline |
 | `kMaxStrangers` | 256 | connections without hello |
+| `kMaxOfMember` / `kMaxUnread` | 16 / 64 MiB | connections of one member / answers it may leave unread |
+| `kLookupTimeout` / `kKeepAddress` | 3 s / 10 min | name server time of `write_members` / how long an old address stays open |
 | default call timeout of `peers::call` | 15 s | when the caller gives none |
 | Config fields used | `members_path`, `node_name`, `public_url`, `region`, `network_key`, `gossip_port`, `insecure_network`, `release_state_path`, `peer_port`, `gossip_address`, `tls_certificate`, `tls_key` | see the config module |
 | Settings columns used | `setup_done`, `role`, `network_id`, `network_secret`, `node_name`, `gossip_key`, `region`, `ticket_private`, `ticket_public`, `certificate`, `member_secret`, `member_private`, `member_public`, `peer_transport`, `scylla_user`, `scylla_password`, `language`, `public`, `landing` | in `site_settings` | (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private` and `scylla_password` are written with `site::secrets::seal` in `network.cpp` and opened by `site::load`; the `secret` of `network_members` is sealed the same way on the main; see the site guide.)
@@ -516,14 +523,15 @@ Runs a Tsunagi event loop (1024 entries, 1024 buffers of 16 KiB) on the calling 
 - `read_release` must run before any other thread calls `software()`, because the string is not locked.
 - `sending()` copies the whole gossip health map every time; do not call it in a tight loop.
 - Anything the Tsunagi loop does (`take_hello`, `take_frames`, `send_frame`) must never touch the database; that is why `known_key` reads gossip only. Routes run on the pool thread, which may use the database.
-- In `TcpLink::call`, the socket is written under the same mutex that guards the counter. Sealing and writing must stay together, or frames get the wrong nonce and the link dies.
+- In `TcpLink::call`, the frame is sealed and written under `writing_`, which also guards the counter. Sealing and writing must stay together, or frames get the wrong nonce and the link dies. Take `writing_` before `mutex_`, and never write while holding `mutex_`.
 - The hello's key rules are asymmetric: a member that has a key MUST use the signed hello; the old hello is refused for it. Today the old hello is refused for everyone since `readable(1)` is false.
-- `call()` with `Transport::Http` always returns empty; the HTTP part is in the caller.
+- `call()` with `Transport::Http` always returns `Unsent`; the HTTP part is in the caller.
+- A call that is `Unanswered` may have run on the other side. Send it again only when that does no harm.
 - A streaming route over TCP/QUIC returns 501 `peer_unsupported`; callers must fall back to HTTP.
 - `admin_remove` and `admin_renew` make both the gossip key and the network secret new; a node that is offline learns them later through `refresh_key`, and releases are asked with the new network key from then on.
 - `take_scylla` only writes the row. Call `site::load` and `scylla::login_changed` after it, or the server goes on with the old login.
 - `allowed_address` refuses IP addresses unless `insecure_network` is true; a test setup on `127.0.0.1` needs `ANSEKAI_INSECURE_NETWORK=true`.
-- `write_members` resolves DNS for every member; it can be slow when DNS is slow. It runs in the maintenance loop, not on a request path.
+- `write_members` asks the name server for every member at once and waits 3 seconds at most. It runs in the maintenance loop, not on a request path.
 - `members_json` uses `std::stoi` on `gossip_port`; the column is an integer so this is safe.
 
 ## How to change it

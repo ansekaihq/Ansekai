@@ -245,9 +245,12 @@ def test_network(admin, path):
             time.sleep(2)
             check(statuses()[second_url] == "dead", "a member can't say that another one is alive")
 
-            # It comes back with a higher incarnation and everyone takes it
+            # It comes back with a higher incarnation and everyone takes it, also when its clock was an hour ahead the last time
+            ahead = int(time.time() * 1000) + 3600_000
+            sql(NODE_DATABASES[1], f"UPDATE site_settings SET gossip_incarnation = {ahead}")
             second, _ = start_node_again(second, 1)
             wait_until(lambda: statuses()[second_url] == "alive", 15, "a node that came back is alive")
+            check(int(sql(NODE_DATABASES[1], "SELECT gossip_incarnation FROM site_settings")) > ahead, "with a higher number than the one before")
 
             test_gossip_attacks(network, node_url)
 
@@ -512,11 +515,14 @@ def test_peer_transports(admin, path, node_url, remote_game):
         check(pick(transport) == (200, {"transport": transport}), f"pick {transport}")
         before = network()["transports"][transport]
 
-        for _ in range(3):
+        # A connection of QUIC opens 64 streams at first, the calls go on after them
+        rounds = 150 if transport == "quic" else 3
+
+        for _ in range(rounds):
             check(game_detail(admin, remote_game)["id"] == remote_game, f"the panel reaches a game on the node over {transport}")
 
         after = network()["transports"][transport]
-        check(after["calls"] >= before["calls"] + 3 and after["fellBack"] == before["fellBack"], f"the calls went over {transport}, got {before} then {after}")
+        check(after["calls"] >= before["calls"] + rounds and after["fellBack"] == before["fellBack"], f"the calls went over {transport}, got {before} then {after}")
 
     check(pick("tcp")[0] == 200, "back to TCP")
 
@@ -732,8 +738,7 @@ end)
     # The tick reads what it wrote before the home has it, the writes reach the home in order
     wait_for(lambda: (read("net/ticks") or 0) >= 20, "the writes of the ticks reach the home")
     first = read("net/ticks")
-    time.sleep(0.5)
-    check(read("net/ticks") > first, "and keep coming, each tick counts on the one before")
+    wait_for(lambda: read("net/ticks") > first, "and keep coming, each tick counts on the one before")
 
     # A change on the home reaches the copy of the node by itself
     check(call("POST", "/api/game/realtime/set", {"gameId": game_id, "path": "net/outside", "value": 7}, cookie=owner)[0] == 200, "the panel writes on the home")

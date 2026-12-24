@@ -54,6 +54,7 @@ Neyi çağırır: Tsunagi (loop, TCP akışları, zamanlayıcılar), `core::Thre
 | `src/http/request.cpp` | ayrıştırıcı ve özel yardımcıları, `Request::header/keep_alive/cookie/query_value`, `size_limit` | [bölüm 1](part-1.md#backendsrchttprequestcpp--ayrıştırıcı) |
 | `include/ansekai/http/response.hpp` | `Response`, `error_response`, `redirect_response`, `busy_response`, `Busy`, `status_text`, `response_head` | [bölüm 1](part-1.md#backendincludeansekaihttpresponsehpp--cevap-tipi) |
 | `src/http/response.cpp` | yukarıdakilerin tanımları | [bölüm 1](part-1.md#backendsrchttpresponsecpp--gerçeklemeler) |
+| `include/ansekai/http/collect.hpp`, `src/http/collect.cpp` | `Collected`, `collect`: başka bir sunucunun cevabı, bir sınırla | [bölüm 1](part-1.md#backendincludeansekaihttpcollecthpp-ve-backendsrchttpcollectcpp--başka-bir-sunucunun-cevabı) |
 | `include/ansekai/http/router.hpp` | `Handler`, `RouteMode`, `Route`, `Router` | [bölüm 1](part-1.md#backendincludeansekaihttprouterhpp--rotalar) |
 | `src/http/router.cpp` | `Router::add`, `add_stream`, `find`, `handle`, `set_gate`, `set_forward`, `gate` | [bölüm 1](part-1.md#backendsrchttproutercpp--router-kodu) |
 | `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `Returning`, `StreamOpen` | [bölüm 1](part-1.md#backendincludeansekaihttpstreamhpp--akış-arayüzü) |

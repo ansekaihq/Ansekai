@@ -1,6 +1,7 @@
 #include "ansekai/network/peers.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/http/request.hpp"
 #include "ansekai/http/response.hpp"
@@ -11,19 +12,17 @@
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/network/quic_client.hpp"
+#include "ansekai/network/sockets.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/webtransport/server.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -42,6 +41,7 @@
 using ansekai::network::peers::Answer;
 using ansekai::network::peers::Counts;
 using ansekai::network::peers::Headers;
+using ansekai::network::peers::Missed;
 using ansekai::network::peers::Transport;
 using Clock = std::chrono::steady_clock;
 
@@ -61,6 +61,8 @@ constexpr std::chrono::seconds kRestAfterFailure(10);      // A member that coul
 constexpr unsigned kServerThreads = 8;
 constexpr std::chrono::seconds kHelloLife(5);              // A member says hello at once, a connection that doesn't is closed
 constexpr std::size_t kMaxStrangers = 256;                 // Connections that haven't said hello yet, more are closed as they come
+constexpr std::size_t kMaxOfMember = 16;                   // Connections of one member, it needs one and a second while two calls open it at once
+constexpr std::size_t kMaxUnread = 2 * kMaxFrame;          // Answers a member doesn't read, past them its connection closes
 constexpr std::size_t kServerQueue = 4096;
 constexpr unsigned kThreadsOfMember = 6; // Slow calls of one member leave the others some
 
@@ -338,95 +340,12 @@ namespace ansekai::network::peers
 
 namespace
 {
+    namespace sockets = ansekai::network::sockets;
+
     using ansekai::network::peers::decode_answer;
     using ansekai::network::peers::encode_answer;
     using ansekai::network::peers::encode_request;
     using ansekai::network::peers::run_request;
-
-    bool write_all(int fd, std::string_view data)
-    {
-        while (!data.empty())
-        {
-            ssize_t written = ::send(fd, data.data(), data.size(), MSG_NOSIGNAL);
-
-            if (written <= 0)
-            {
-                return false;
-            }
-
-            data.remove_prefix(static_cast<std::size_t>(written));
-        }
-
-        return true;
-    }
-
-    bool read_all(int fd, char *data, std::size_t size)
-    {
-        while (size > 0)
-        {
-            ssize_t got = ::recv(fd, data, size, 0);
-
-            if (got <= 0)
-            {
-                return false;
-            }
-
-            data += got;
-            size -= static_cast<std::size_t>(got);
-        }
-
-        return true;
-    }
-
-    int connect_tcp(const std::string &host, uint16_t port)
-    {
-        addrinfo hints{};
-        addrinfo *found = nullptr;
-
-        hints.ai_socktype = SOCK_STREAM;
-
-        if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || found == nullptr)
-        {
-            return -1;
-        }
-
-        int fd = -1;
-
-        for (addrinfo *item = found; item != nullptr && fd < 0; item = item->ai_next)
-        {
-            fd = ::socket(item->ai_family, item->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, item->ai_protocol);
-
-            if (fd < 0)
-            {
-                continue;
-            }
-
-            int result = ::connect(fd, item->ai_addr, item->ai_addrlen);
-            pollfd wait{fd, POLLOUT, 0};
-            int error = 0;
-            socklen_t size = sizeof(error);
-
-            if (result != 0 && (errno != EINPROGRESS || ::poll(&wait, 1, static_cast<int>(std::chrono::milliseconds(kConnectTimeout).count())) != 1 ||
-                                getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error != 0))
-            {
-                ::close(fd);
-                fd = -1;
-            }
-        }
-
-        freeaddrinfo(found);
-
-        if (fd >= 0)
-        {
-            int flags = 1;
-
-            // Back to blocking for the reader thread, and no waiting for small frames
-            ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flags, sizeof(flags));
-            ::fcntl(fd, F_SETFL, 0);
-        }
-
-        return fd;
-    }
 
     // One TCP connection to a member, calls from any thread share it and a thread reads the answers
     class TcpLink
@@ -444,9 +363,16 @@ namespace
             {
                 reader_.join();
             }
+
+            // Only here: a thread that still writes holds the link, and the number of a closed socket may be of another one by then
+            if (fd_ >= 0)
+            {
+                ::close(fd_);
+            }
         }
 
-        bool open()
+        // The other side has until then for the whole hello, one byte at a time doesn't make it longer
+        bool open(Clock::time_point until)
         {
             auto settings = ansekai::site::settings();
 
@@ -455,16 +381,13 @@ namespace
                 return false;
             }
 
-            fd_ = connect_tcp(host_, port_);
+            until = std::min(until, Clock::now() + kConnectTimeout);
+            fd_ = sockets::connect(host_, port_, until);
 
             if (fd_ < 0)
             {
                 return false;
             }
-
-            timeval wait{static_cast<time_t>(kConnectTimeout.count()), 0};
-
-            ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
 
             // Both members have keys: each signs its half of an exchange, the key of the connection needs that exchange and the key of gossip,
             // so a member can't stand in for another or read what two others say, and a stranger has nothing without the key of gossip
@@ -473,7 +396,7 @@ namespace
             int64_t time = now_seconds();
             std::string other = known_key(member_);
             bool signs = !settings->member_private.empty() && !other.empty() &&
-                         ansekai::network::certificate_key(nlohmann::json::parse(settings->certificate, nullptr, false)) == settings->member_public;
+                         ansekai::network::certificate_key(ansekai::core::parse_json(settings->certificate)) == settings->member_public;
             auto exchange = signs ? ansekai::auth::exchange_keys() : ansekai::auth::SigningKeys{};
 
             // Without keys on both sides the call takes HTTP, signed there, once nobody reads the hello of the key of gossip alone
@@ -495,7 +418,7 @@ namespace
 
             std::string welcome(kMagic.size() + kNonceSize + (signs ? kExchangeSize + kSignatureSize : kMacSize * 2), '\0');
 
-            if (settings->node_name.size() > 255 || !write_all(fd_, hello) || !read_all(fd_, welcome.data(), welcome.size()) ||
+            if (settings->node_name.size() > 255 || !sockets::write_all(fd_, hello, until) || !sockets::read_all(fd_, welcome.data(), welcome.size(), until) ||
                 !welcome.starts_with(signs ? kSignedMagic : kMagic))
             {
                 close();
@@ -531,9 +454,6 @@ namespace
                 receive_key_ = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
             }
 
-            timeval forever{0, 0};
-
-            ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &forever, sizeof(forever));
             open_ = true;
             reader_ = std::thread([this] { read_answers(); });
 
@@ -545,22 +465,33 @@ namespace
             return open_;
         }
 
-        std::optional<Answer> call(std::string_view request, std::chrono::milliseconds timeout)
+        std::expected<Answer, Missed> call(std::string_view request, Clock::time_point until)
         {
             auto promise = std::make_shared<std::promise<std::optional<Answer>>>();
             auto future = promise->get_future();
             uint32_t id = 0;
 
             {
-                std::scoped_lock lock(mutex_);
+                // One call writes at a time and in the order of the counter. A member that stops reading holds up who writes, the ones behind it
+                // wait only as long as their own call may take, and the answers go on meanwhile
+                std::unique_lock writing(writing_, until);
 
-                if (!open_)
+                if (!writing.owns_lock())
                 {
-                    return std::nullopt;
+                    return std::unexpected(Missed::Unsent);
                 }
 
-                id = next_id_++;
-                waiting_[id] = promise;
+                {
+                    std::scoped_lock lock(mutex_);
+
+                    if (!open_)
+                    {
+                        return std::unexpected(Missed::Unsent);
+                    }
+
+                    id = next_id_++;
+                    waiting_[id] = promise;
+                }
 
                 std::string plain;
 
@@ -573,23 +504,25 @@ namespace
                 put_u32(frame, static_cast<uint32_t>(sealed.size()));
                 frame += sealed;
 
-                if (!write_all(fd_, frame))
+                // A frame that went out in part opens for nobody and nothing can follow it
+                if (!sockets::write_all(fd_, frame, until))
                 {
-                    waiting_.erase(id);
-                    fail_locked();
-                    return std::nullopt;
+                    close();
+                    return std::unexpected(Missed::Unsent);
                 }
             }
 
-            if (future.wait_for(timeout) != std::future_status::ready)
+            if (future.wait_until(until) != std::future_status::ready)
             {
                 std::scoped_lock lock(mutex_);
 
                 waiting_.erase(id);
-                return std::nullopt;
+                return std::unexpected(Missed::Unanswered);
             }
 
-            return future.get();
+            auto answer = future.get();
+
+            return answer ? std::expected<Answer, Missed>(std::move(*answer)) : std::unexpected(Missed::Unanswered);
         }
 
         void close()
@@ -600,7 +533,7 @@ namespace
         }
 
     private:
-        // Every call that waits goes to HTTP, the link is done
+        // Every call that waits is without its answer, the link is done
         void fail_locked()
         {
             open_ = false;
@@ -626,7 +559,7 @@ namespace
             {
                 char head[4];
 
-                if (!read_all(fd_, head, sizeof(head)))
+                if (!sockets::read_all(fd_, head, sizeof(head)))
                 {
                     break;
                 }
@@ -643,7 +576,7 @@ namespace
 
                 std::string sealed(size, '\0');
 
-                if (!read_all(fd_, sealed.data(), size))
+                if (!sockets::read_all(fd_, sealed.data(), size))
                 {
                     break;
                 }
@@ -667,11 +600,7 @@ namespace
                 }
             }
 
-            std::scoped_lock lock(mutex_);
-
-            fail_locked();
-            ::close(fd_);
-            fd_ = -1;
+            close();
         }
 
         std::string member_;
@@ -683,7 +612,8 @@ namespace
         uint64_t send_counter_ = 0;
         uint32_t next_id_ = 1;
         std::atomic<bool> open_ = false; // Read without the lock to pick a link, the reader thread clears it when the link breaks
-        std::mutex mutex_;
+        std::timed_mutex writing_; // The counter and the bytes that go out, taken before the other one
+        std::mutex mutex_;         // Who waits for which answer, nobody holds it while the network is slow
         std::map<uint32_t, std::shared_ptr<std::promise<std::optional<Answer>>>> waiting_;
         std::thread reader_;
     };
@@ -704,10 +634,11 @@ namespace
         return value;
     }
 
-    std::shared_ptr<TcpLink> tcp_link(const std::string &member, const std::string &host, uint16_t port)
+    std::shared_ptr<TcpLink> tcp_link(const std::string &member, const std::string &host, uint16_t port, Clock::time_point until)
     {
         Links &all = links();
         std::shared_ptr<TcpLink> link;
+        std::shared_ptr<TcpLink> before; // Goes once the lock is free, its thread may still be busy
 
         {
             std::scoped_lock lock(all.mutex);
@@ -723,16 +654,24 @@ namespace
             }
 
             link = std::make_shared<TcpLink>(member, host, port);
-            all.tcp[member] = link;
+            before = std::exchange(all.tcp[member], link);
         }
 
+        before.reset();
+
         // Two callers may open at once, both links work and the later one stays in the map
-        if (!link->open())
+        if (!link->open(until))
         {
             std::scoped_lock lock(all.mutex);
 
             all.resting[member] = Clock::now() + kRestAfterFailure;
-            all.tcp.erase(member);
+
+            // The link of the other caller may have opened meanwhile, it stays
+            if (auto found = all.tcp.find(member); found != all.tcp.end() && found->second == link)
+            {
+                all.tcp.erase(found);
+            }
+
             return nullptr;
         }
 
@@ -761,6 +700,7 @@ namespace
     std::shared_ptr<ansekai::network::quic::Client> quic_link(const std::string &member, const std::string &host, uint16_t port)
     {
         Links &all = links();
+        std::shared_ptr<ansekai::network::quic::Client> before; // Goes once the lock is free, it waits for its thread
         std::scoped_lock lock(all.mutex);
 
         if (auto resting = all.resting.find(member); resting != all.resting.end() && resting->second > Clock::now())
@@ -776,19 +716,37 @@ namespace
         // The certificate is checked like HTTPS checks it, a member over plain HTTP on a machine of a developer has none
         auto client = std::make_shared<ansekai::network::quic::Client>(host, port, ansekai::network::url_of(member).starts_with("https://"), quic_hello);
 
-        all.quic[member] = client;
+        before = std::exchange(all.quic[member], client);
 
         return client;
     }
 
-    void rest(const std::string &member)
+    // Take the links to a member out of the map, whoever still uses one keeps it until its call is over
+    void let_go(const std::string &member, bool rests)
     {
         Links &all = links();
+        std::shared_ptr<TcpLink> tcp;
+        std::shared_ptr<ansekai::network::quic::Client> quic;
+
+        // A link that ends waits for its thread, the calls to other members don't wait along
         std::scoped_lock lock(all.mutex);
 
-        all.resting[member] = Clock::now() + kRestAfterFailure;
-        all.tcp.erase(member);
-        all.quic.erase(member);
+        if (rests)
+        {
+            all.resting[member] = Clock::now() + kRestAfterFailure;
+        }
+
+        if (auto found = all.tcp.find(member); found != all.tcp.end())
+        {
+            tcp = std::move(found->second);
+            all.tcp.erase(found);
+        }
+
+        if (auto found = all.quic.find(member); found != all.quic.end())
+        {
+            quic = std::move(found->second);
+            all.quic.erase(found);
+        }
     }
 
     // A connection of another member on the TCP server
@@ -801,6 +759,7 @@ namespace
         tsunagi::net::tcp::Stream stream;
         std::string ip;
         std::string member;
+        std::string key; // What the member signed its hello with
         std::string pending;
         Clock::time_point opened = Clock::now();
         bool ready = false;
@@ -838,6 +797,13 @@ namespace
 
         put_u32(frame, static_cast<uint32_t>(sealed.size()));
         frame += sealed;
+
+        // A member that calls and never reads its answers would keep all of them here
+        if (connection.stream.pending_bytes() + frame.size() > kMaxUnread)
+        {
+            server.connections.erase(found);
+            return;
+        }
 
         auto buffer = server.loop.allocate(frame.size());
 
@@ -890,8 +856,9 @@ namespace
         std::string server_nonce = ansekai::auth::random_token(kNonceSize / 2);
         std::string key = known_key(name);
         std::string welcome;
+        int64_t now = now_seconds();
 
-        if (std::abs(now_seconds() - time) > kHandshakeLife)
+        if (time < now - kHandshakeLife || time > now + kHandshakeLife)
         {
             return false;
         }
@@ -927,8 +894,16 @@ namespace
             connection.receive_key = direction_key(settings->gossip_key, "peer-request", client_nonce + server_nonce);
             connection.send_key = direction_key(settings->gossip_key, "peer-answer", client_nonce + server_nonce);
         }
+
+        // One member can't take the descriptors and the memory of the others
+        if (std::ranges::count_if(server.connections, [&name](const auto &entry) { return entry.second.ready && entry.second.member == name; }) >= static_cast<std::ptrdiff_t>(kMaxOfMember))
+        {
+            return false;
+        }
+
         connection.pending.erase(0, size);
         connection.member = name;
+        connection.key = key;
         connection.ready = true;
 
         auto buffer = server.loop.allocate(welcome.size());
@@ -1092,9 +1067,17 @@ Counts ansekai::network::peers::counts(Transport transport)
 }
 
 /**
+ * Let the connections to a member go
+ */
+void ansekai::network::peers::drop(const std::string &member)
+{
+    let_go(member, false);
+}
+
+/**
  * Send a request to a member over the transport of the network
  */
-std::optional<Answer> ansekai::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
+std::expected<Answer, Missed> ansekai::network::peers::call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
                                                     std::string_view content_type, std::chrono::milliseconds timeout)
 {
     Transport using_transport = transport();
@@ -1102,48 +1085,60 @@ std::optional<Answer> ansekai::network::peers::call(const std::string &member, s
     if (using_transport == Transport::Http)
     {
         counters[0].calls++;
-        return std::nullopt;
+        return std::unexpected(Missed::Unsent);
     }
 
     Counter &counter = counters[static_cast<std::size_t>(using_transport)];
     auto address = peer_address(member);
     auto started = Clock::now();
+    auto until = started + timeout;
 
     counter.calls++;
 
     if (!address)
     {
         counter.fell_back++;
-        return std::nullopt;
+        return std::unexpected(Missed::Unsent);
     }
 
     std::string request = encode_request(method, target, headers, body, content_type);
-    std::optional<Answer> answer;
+    std::expected<Answer, Missed> answer = std::unexpected(Missed::Unsent);
 
     if (using_transport == Transport::Tcp)
     {
-        if (auto link = tcp_link(member, address->first, address->second))
+        if (auto link = tcp_link(member, address->first, address->second, until))
         {
-            answer = link->call(request, timeout);
+            answer = link->call(request, until);
         }
     }
     else if (auto client = quic_link(member, address->first, address->second))
     {
-        auto bytes = client->call(request, timeout);
+        auto bytes = client->call(request, std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()));
 
-        answer = bytes ? decode_answer(*bytes) : std::nullopt;
+        if (!bytes)
+        {
+            answer = std::unexpected(bytes.error());
+        }
+        else if (auto decoded = decode_answer(*bytes))
+        {
+            answer = std::move(*decoded);
+        }
+        else
+        {
+            answer = std::unexpected(Missed::Unanswered);
+        }
     }
 
-    // A streaming route takes HTTP, a member that didn't answer rests a while and HTTP takes the call
+    // A streaming route takes HTTP, a member that didn't answer rests a while
     if (!answer || (answer->status == 501 && answer->body.find("peer_unsupported") != std::string::npos))
     {
         if (!answer)
         {
-            rest(member);
+            let_go(member, true);
         }
 
         counter.fell_back++;
-        return std::nullopt;
+        return std::unexpected(answer ? Missed::Unsent : answer.error());
     }
 
     counter.micros += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
@@ -1175,6 +1170,9 @@ void ansekai::network::peers::serve_tcp(const std::string &address, uint16_t por
 
         uint64_t id = server.next++;
         std::string ip = ansekai::http::peer_address(accepted->fd());
+
+        ansekai::network::sockets::watch(accepted->fd());
+
         auto &connection = server.connections.try_emplace(id, std::move(*accepted), std::move(ip)).first->second;
 
         connection.stream.on_recv([&server, id](tsunagi::net::tcp::RecvResult data)
@@ -1215,7 +1213,22 @@ void ansekai::network::peers::serve_tcp(const std::string &address, uint16_t por
 
     sweep.every(std::chrono::seconds(1), [&server]
     {
-        std::erase_if(server.connections, [now = Clock::now()](const auto &entry) { return !entry.second.ready && now - entry.second.opened > kHelloLife; });
+        auto health = ansekai::network::gossip::health();
+
+        // A member that was taken out, or that signs with another key now, has no connection here from before
+        std::erase_if(server.connections, [&health, now = Clock::now()](const auto &entry)
+        {
+            const Incoming &connection = entry.second;
+
+            if (!connection.ready)
+            {
+                return now - connection.opened > kHelloLife;
+            }
+
+            auto known = health.find(connection.member);
+
+            return known == health.end() || known->second.key != connection.key;
+        });
     });
 
     std::cout << "members call on tcp " << address << ":" << port << std::endl;

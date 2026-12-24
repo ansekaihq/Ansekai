@@ -17,6 +17,7 @@ ansekai_add_test(thread_pool_test thread_pool_test.cpp)
 ansekai_add_test(link_test link_test.cpp)
 ansekai_add_test(shares_test shares_test.cpp)
 ansekai_add_test(cache_test cache_test.cpp)
+ansekai_add_test(members_test members_test.cpp)
 
 # Needs a local PostgreSQL that trusts the postgres user
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

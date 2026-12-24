@@ -237,6 +237,10 @@ New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `
 
 `cluster`: how a server joins with a code, that only the main admits and its key comes with the code, what happens to a name, the login and TLS of ScyllaDB, signed rows, which databases the Network page shows, calls that are for one member and good once, format 3. `configuration`: `ANSEKAI_NETWORK_KEY` takes a join code, `ANSEKAI_NETWORK_SEEDS` is gone, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`. `installing`: a game node joins with a code.
 
+### `175_gossip_incarnation.sql` — the number a server says it is alive with
+
+`site_settings.gossip_incarnation` (bigint, 0): the last incarnation this server told the others. The next start goes on above it, also when the clock was ahead before and went back.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |

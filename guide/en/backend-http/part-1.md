@@ -148,11 +148,15 @@ An exception (`std::runtime_error`). Thrown by work that finds no room, for exam
 Reason phrase of a status. Known: 200, 201, 302, 400, 401, 404, 405, 409, 431, 500, 501, 503. Anything else gives `"Unknown"` (so 403, 429 etc. would be sent as "Unknown", which clients accept but looks odd).
 
 #### `response_head`
-Builds `HTTP/1.1 <status> <text>`, `Content-Type`, `Content-Length` (`length` if set, else body size), `Connection: keep-alive|close`, then the extra headers, then an empty line. A control character in the name or value of an extra header becomes a space, so a value that came from a request (like an address to go on to) can't start another header.
+Builds `HTTP/1.1 <status> <text>`, `Content-Length` (`length` if set, else body size), `Connection: keep-alive|close`, `Content-Type`, then the extra headers, then an empty line. A control character in the type of the body or in the name or value of an extra header becomes a space, so a value that came from a request (like an address to go on to) or from another server can't start another header.
 
 ### `backend/src/http/response.cpp` — implementations
 
 Holds the definitions of `status_text`, `error_response`, `redirect_response`, `busy_response`, `response_head`, as described above. `busy_response` has a comment: a launch where hundreds of players start at once waits one second instead of seeing an error.
+
+### `backend/include/ansekai/http/collect.hpp` and `backend/src/http/collect.cpp` — the answer of another server
+
+`Collected` holds the body of an answer that curl reads and its `limit`, 32 MiB. `collect` is the write callback for `CURLOPT_WRITEFUNCTION` with a `Collected` as `CURLOPT_WRITEDATA`: it appends the bytes, and past the limit it takes none, which ends the transfer (`curl_easy_perform` fails). The calls between members use it (`network/homes.cpp`, `network/network.cpp`, `rooms/network.cpp`). Tested in `tests/members_test.cpp`.
 
 ### `backend/include/ansekai/http/router.hpp` — routes
 
@@ -504,7 +508,7 @@ Finally `loop.run()`.
 - Routes are not locked: add them before `run()`. `set_gate` must not block. An `Inline` handler that waits freezes every connection of that worker.
 - A `Stream` route has no `handler`. Only `serve` may reach it (through `open_stream`).
 - `Router::handle` catches `std::exception` only. `Busy` and `DatabaseError::unavailable()` give 503 (retryable); other errors give 500 and a stderr line.
-- `error_response` does not escape: never put user text in a code. `response_head` only turns control characters of the extra headers into spaces, it doesn't check what they say.
+- `error_response` does not escape: never put user text in a code. `response_head` only turns control characters of the headers into spaces, it doesn't check what they say.
 - Only listed `kLargeRequestPaths` accept big bodies, and only on POST. A new big-body route needs an entry there (prefix match) or it gets 431.
 - Chunked bodies (`Transfer-Encoding`) are not supported: 501.
 - The `X-Ansekai-Client` / `X-Ansekai-Frontend` trust rule: never trust the client address header unless `from_frontend` says so.

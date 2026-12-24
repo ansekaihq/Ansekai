@@ -54,6 +54,7 @@ What it calls: Tsunagi (loop, TCP streams, timers), `core::ThreadPool`, the `tls
 | `src/http/request.cpp` | the parser and its private helpers, `Request::header/keep_alive/cookie/query_value`, `size_limit` | [part 1](part-1.md#backendsrchttprequestcpp--the-parser) |
 | `include/ansekai/http/response.hpp` | `Response`, `error_response`, `redirect_response`, `busy_response`, `Busy`, `status_text`, `response_head` | [part 1](part-1.md#backendincludeansekaihttpresponsehpp--response-type) |
 | `src/http/response.cpp` | the definitions of the above | [part 1](part-1.md#backendsrchttpresponsecpp--implementations) |
+| `include/ansekai/http/collect.hpp`, `src/http/collect.cpp` | `Collected`, `collect`: the answer of another server with a limit | [part 1](part-1.md#backendincludeansekaihttpcollecthpp-and-backendsrchttpcollectcpp--the-answer-of-another-server) |
 | `include/ansekai/http/router.hpp` | `Handler`, `RouteMode`, `Route`, `Router` | [part 1](part-1.md#backendincludeansekaihttprouterhpp--routes) |
 | `src/http/router.cpp` | `Router::add`, `add_stream`, `find`, `handle`, `set_gate`, `set_forward`, `gate` | [part 1](part-1.md#backendsrchttproutercpp--router-code) |
 | `include/ansekai/http/stream.hpp` | `Exchange`, `StreamContext`, `Returning`, `StreamOpen` | [part 1](part-1.md#backendincludeansekaihttpstreamhpp--streaming-interface) |

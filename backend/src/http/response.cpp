@@ -75,19 +75,25 @@ ansekai::http::Response ansekai::http::busy_response()
 std::string ansekai::http::response_head(const Response &response, bool keep_alive)
 {
     std::string head = std::format("HTTP/1.1 {} {}\r\n"
-                                   "Content-Type: {}\r\n"
                                    "Content-Length: {}\r\n"
                                    "Connection: {}\r\n",
-                                   response.status, status_text(response.status), response.content_type,
-                                   response.length.value_or(response.body.size()), keep_alive ? "keep-alive" : "close");
+                                   response.status, status_text(response.status), response.length.value_or(response.body.size()), keep_alive ? "keep-alive" : "close");
 
-    for (const auto &[name, value] : response.headers)
+    // A value may have come from a request, like the address a client is sent on to, or from another server, like the type of what it sent:
+    // a line break in it would start another header
+    auto add = [&head](std::string_view name, std::string_view value)
     {
-        // A value may have come from a request, like the address a client is sent on to: a line break in it would start another header
         std::string line = std::format("{}: {}", name, value);
 
         std::ranges::replace_if(line, [](unsigned char letter) { return letter < 0x20 || letter == 0x7f; }, ' ');
         head += line + "\r\n";
+    };
+
+    add("Content-Type", response.content_type);
+
+    for (const auto &[name, value] : response.headers)
+    {
+        add(name, value);
     }
 
     head += "\r\n";

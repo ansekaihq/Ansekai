@@ -416,9 +416,6 @@ Remembers the nonces of the calls that came in the last 120 s (two times `kSigna
 #### `addresses(member, now)`
 Remembers the members that signed a call for a receiver once. From then on nothing without a receiver is taken in their name.
 
-#### `collect(data, size, count, output)`
-libcurl write callback; appends to a `std::string`.
-
 #### `handle()`
 Returns a thread-local curl handle (reset every use), so connections stay open and calls do not pay TLS each time. A handle is never shared between threads.
 

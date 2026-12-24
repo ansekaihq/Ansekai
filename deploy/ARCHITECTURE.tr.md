@@ -153,7 +153,7 @@ Neler kontrol edilir:
 - **Yedekler** sadece root'un ulaştığı bir klasördedir. Bir yedek sunucunun rolüyle geri yüklenir, [README.md](README.md) içine bak.
 - **Python** her betikte `-I` ile çalışır, root'un o an bulunduğu klasörden hiçbir dosya yüklenmez.
 - **Kurulum sayfası** `ANSEKAI_SETUP_TOKEN` ister: makinede bir hesap, sunucuyu kurmaya yetmez. Yeni bir sunucunun kodunun göründüğü `ship.log`, `root` 600'dür.
-- **Üyeler**: `firewall.sh` sadece IP kabul eder; IPv4 ön eki /16..32, IPv6 /48..128; 256 satırdan fazlası dosyanın yok sayılması demektir; ufw'nin almadığı bir satır atlanır.
+- **Üyeler**: `firewall.sh` sadece IP kabul eder ve her birini tek biçimde yazar, bir adresin iki yazılışı tek adrestir; IPv4 ön eki /16..32, IPv6 /48..128; 256 satırdan fazlası dosyanın yok sayılması demektir; ufw'nin almadığı bir satır atlanır.
 - **Sırlar** komut satırı argümanına girmez (`ps` gösterirdi); ortam değişkeni, stdin ya da bash ile geçer.
 - **Ağ anahtarı** (üye çağrıları için) başlık dosyası olarak process substitution ile gönderilir.
 - **İndirilenler**: nghttp3, ngtcp2, Cassandra sürücüsü ve Node.js'in sha256'sı `install.sh` içinde, derleme konteynerinin Debian'ının digest'i `release.sh` içinde, LLVM ve Caddy apt depolarının anahtarlarının parmak izleri `install.sh` içindedir (`apt_key`). `.github` içinde action'lar commit ile, imajlar digest ile, Godot sha512 ile, Python paketleri `e2e-requirements.txt` içindeki hash'lerle adlandırılır.

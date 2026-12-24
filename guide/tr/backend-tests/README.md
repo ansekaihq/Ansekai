@@ -70,6 +70,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/latency.py` | yavaş ağda uzak node'lardaki odalar ve node arızaları | [part 3](part-3.md#ansekaibackendtestse2elatencypy--yavaş-ağda-uzak-nodelardaki-odalar-ve-node-arızaları) |
 | `e2e/load.py` | oda yük testi sürücüsü | [part 3](part-3.md#ansekaibackendtestse2eloadpy--oda-yük-testi-sürücüsü) |
 | `e2e/load_room.mjs` | `load.py` için tek bir bot süreci | [part 3](part-3.md#ansekaibackendtestse2eload_roommjs--loadpy-için-tek-bir-bot-süreci) |
+| `e2e/members.py` | testin oynadığı bir üye: yanlış cevaplar, okumama, yanlış gossip, ağdan çıkarılma | [part 4](part-4.md#ansekaibackendtestse2ememberspy--bozuk-ya-da-yanlış-ellerdeki-bir-üye) |
 | `e2e/metrics.py` | grafikler ve Prometheus `/metrics` | [part 3](part-3.md#ansekaibackendtestse2emetricspy--grafikler-ve-prometheus-metrics) |
 | `e2e/native.py` | native SDK, Godot ve Unity uçtan uca testleri | [part 3](part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-ve-unity-uçtan-uca-testleri) |
 | `e2e/network.py` | üyeler, gossip, sunucular arası odalar, kotalar, hold'lar, sürümler, rollout'lar | [part 4](part-4.md#ansekaibackendtestse2enetworkpy--üyeler-gossip-sunucular-arası-odalar-kotalar-holdlar-sürümler-rolloutlar) |
@@ -106,6 +107,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `http_test.cpp` | HTTP parser, router ve response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head) |
 | `limits_test.cpp` | rate limiter ve IP kuralları | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları) |
 | `link_test.cpp` | TCP ve UDP oturumları ve sınırları | [part 8](part-8.md#ansekaibackendtestslink_testcpp--tcp-ve-udp-oturumları-ve-sınırları) |
+| `members_test.cpp` | üyeler arasında zamanında biten beklemeler, sertifikalar, başlıklar, açık adresler | [part 8](part-8.md#ansekaibackendtestsmembers_testcpp--üyeler-arasında-zamanında-biten-çağrılar) |
 | `realtime_test.cpp` | gerçek zamanlı yollar, erişim kuralları, WebSocket çerçeveleri, Hub | [part 8](part-8.md#ansekaibackendtestsrealtime_testcpp--gerçek-zamanlı-yollar-erişim-kuralları-websocket-çerçeveleri-hub) |
 | `rooms_test.cpp` | wire formatı, oda durumu replica'sı, vuruş kontrolü geçmişi | [part 8](part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi) |
 | `shares_test.cpp` | bir oyunun thread'lerdeki zamanı, derlenmiş kod önbelleği, kimlikler | [part 8](part-8.md#ansekaibackendtestsshares_testcpp--bir-oyunun-sunucudan-aldığı) |
@@ -127,7 +129,7 @@ Her test fonksiyonunun ne kanıtladığını gösteren tek satırlık liste içi
 ## Yeni gelen için okuma sırası
 
 1. Bu dosya, sonra [ARCHITECTURE.tr.md](../../../backend/tests/ARCHITECTURE.tr.md) (büyük resim).
-2. [Part 8](part-8.md): küçük C++ birim testleri (`http_test`, `limits_test`, `link_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
+2. [Part 8](part-8.md): küçük C++ birim testleri (`http_test`, `limits_test`, `link_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
 3. [Part 1](part-1.md): CMake bağlantısı, `auth_test`, `billing_test`, sonra e2e çalıştırıcı, hesaplar, uyarılar, faturalama ve test istemcileri.
 4. [Part 2](part-2.md): `harness.py` (her e2e dosyasının kullandığı alet çantası), connections, content, hata testleri, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): diğer e2e takımları (network, OAuth/MCP, players, realtime, rooms, security, plugin'ler, storage, soak, stress, native SDK'lar, latency, load, sync, website, worlds). Üzerinde çalıştığınız alana ait olanı okuyun.

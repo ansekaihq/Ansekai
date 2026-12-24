@@ -10,18 +10,18 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-10 unit programs           e2e runner  <--------------+
+11 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
- shares_test,                |
+ shares_test, members_test,  |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
  ansekai_core                +--> wire.py      binary room format, QUIC varints
  (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
-                             +--> 28 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 29 suite files  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Node scripts that play the Web SDK
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -141,8 +141,8 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
@@ -332,11 +332,17 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 [part 3](../../guide/en/backend-tests/part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-and-unity-end-to-end-tests)
 
+### `e2e/members.py`
+
+- `test_broken_member`: The test plays a member itself (`Member`): it joined with a code, has its own key, answers over HTTP, speaks gossip and takes links. Proves what the main makes of it: pages, scripts and redirects of a node never reach the browser, an endless answer is cut off, calls to a member that stops reading end in time and aren't sent twice, fields of another type in gossip end nothing, news comes with certificates and unknown names are asked for, the main goes on above a higher number about itself, one member has 16 connections, and a member that was taken out gets no call, no ticket, no player and no connection.
+
+[part 4](../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--a-member-that-is-broken-or-in-wrong-hands)
+
 ### `e2e/network.py`
 
 - `test_network`: The big story test. `admin` is the admin cookie, `path` is the hidden admin path (sent in the header `X-Ansekai-Admin`).
 - `test_updates`: Proves the "update drain" works. A node that is asked to take a new release opens no new rooms, lets running rooms end, and installs when they are gone.
-- `test_peer_transports`: Proves members can call each other over TCP, QUIC or HTTP and the routes do not care.
+- `test_peer_transports`: Proves members can call each other over TCP, QUIC or HTTP and the routes do not care. 150 calls go over QUIC, more than one connection opens streams at first.
 - `test_peer_strangers`: Proves the peer port is safe against strangers. Opens 300 plain TCP connections without a hello; no more than 256 may stay open (`held <= 256`); a connection that sends HTTP garbage is closed at once; members still reach each other; all silent connections are closed after a few seconds.
 - `test_room_network`: The longest test: a game of the main runs rooms on a node of another region. Helpers: `player`, `panel`, `client`, `listing`, `read`, `wait_for`, `say` (send one WebSocket message and wait for its reply, buffering events), `event` (wait for a named event), `outside`, `steps`, `graphs`, `flag`, ...
 - `test_homes`: Returns `{"local": id, "remote": id}`. Gives the admin plan `live`.
@@ -597,6 +603,17 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `history_looks_back`: `History(4)` keeps 4 frames (the argument is the frame count; the test shows the oldest kept is 1.25 after frames 0 to 2.25 at 0.25 s).
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-format-room-state-replica-hit-check-history)
+
+### `members_test.cpp`
+
+- `writes_end_in_time`, `slow_readers_end_too`, `writes_break_and_arrive`, `reads_end_in_time`, `connects`: The functions of `network/sockets.hpp` end when their time is over, also when the other side takes or gives a byte now and then, notice a side that leaves, and carry everything when nothing goes wrong.
+- `answers_have_a_limit`: `http::collect` takes no byte past its limit.
+- `headers_stay_one_line`: A line break in the type of a body or in a header starts no other header.
+- `members_rest`: Three calls without an answer let a member rest, others go on.
+- `certificates`: A field of a wrong type makes no certificate, and a new certificate is later than the one before it.
+- `addresses_stay`: The addresses of a member stay open while the name server doesn't answer, and ten minutes after a change.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsmembers_testcpp--calls-between-members-that-end-in-time)
 
 ### `shares_test.cpp`
 

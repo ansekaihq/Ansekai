@@ -26,9 +26,10 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 ```
 
 - **gossip** is the only owner of "who is alive". Everyone else reads `gossip::health()`, a copy. `network.cpp` pushes membership changes in with `admit`, `forget` and `drop`.
-- **homes** is the road for the main to a node: `call_member` signs nothing itself but sends a ticket made by `ticket` or `member_ticket`. It tries `peers::call` first and falls back to libcurl HTTPS. It has a circuit breaker per member.
+- **homes** is the road for the main to a node: `call_member` signs nothing itself but sends a ticket made by `ticket` or `member_ticket`. It tries `peers::call` first and falls back to libcurl HTTPS when that is safe. It has a circuit breaker per member and asks nobody who is out of the network. `may_ask` and `asked` are the same rest for the calls of rooms.
 - **network** holds membership, certificates and keys in `site_settings`, `network_members`, `network_removed`, `network_forgotten` and `network_invites`. It hands the login of ScyllaDB to the nodes and asks them which databases they reach. It also chooses the transport (`peers::set_transport` through `site::load`).
 - **peers** keeps links: a `TcpLink` client (one reader thread) or a `quic::Client` per member, and the TCP server (`serve_tcp`) and QUIC server (`serve_quic`, whose real server is in `webtransport/server.cpp`). A call is the same bytes as the HTTP request, so the same route code answers it (`run_request` through the router).
+- **sockets** has the blocking work on sockets and name servers, every function with a time it ends at. peers, quic_client, gossip and network use it.
 - **protocol** gives `sending()`: the newest format every living member can read, computed from gossip health.
 - **releases / rollouts / updating** are the update chain: the main's `rollouts::run` asks a node (`/api/network/release/take`), the node's `releases::take` writes `take.json`, an outside root program installs, and `updating::refresh` shows the "about to update" state.
 
@@ -59,6 +60,7 @@ every 1 s   round(): pick() one member -> "ping" (MAC + signature)
             after 400 ms with no ack -> "req" to up to 3 helpers (they ping for us)
             still no ack -> suspect; suspect for 5 s -> dead
 every 30 s  "sync": send the whole list to one random alive member
+unknown     a name that came without its certificate -> "who" -> "told" with the certificate
 on packet   receive(): format -> MAC -> replay -> JSON -> time skew -> signature
               -> apply() each update (newest incarnation wins) -> ack / forward / relay
 news about  status or region change -> persist() on the Worker thread -> network_members
@@ -81,20 +83,22 @@ panel -> games/routes.cpp (main)
 browser -> main  /api/game/...  (signed-in owner)
    router.set_forward -> homes::forward
         home down -> 503 node_down;  pending -> 503 game_pending
-        else call_member(home, same method/path/body, 60 s ticket) -> answer passed through
-game client -> main with a key of a remote game -> homes::misdirected -> 421 wrong_home (+ home)
+        else call_member(home, same method/path/body, 60 s ticket) -> passed_on: status and bytes, as JSON or a file and never as a page
+game client -> main with a key of a remote game -> homes::misdirected -> 421 wrong_home (+ home), 503 node_down when the home is out of the network
 ```
 
 ### 2.5 A call between members (peers)
 
 ```
 homes::call_member
-  breaker open or 16 in flight? -> 503 at once
-  peers::call(member, ...)  -- transport http: empty
+  out of the network, breaker open or 16 in flight? -> 503 at once
+  peers::call(member, ...)  -- transport http: Unsent
         tcp:  TcpLink (hello signed with member keys, X25519, ChaCha20-Poly1305 frames)
         quic: quic::Client (ALPN ansekai-peer/2), one stream per call, [name][signature over the secret of the connection] in front
-        no answer / 501 peer_unsupported -> empty, member "rests" 10 s
-  empty -> libcurl HTTPS with X-Ansekai-Ticket and X-Ansekai-Protocol
+        connecting, writing and the answer share one time (15 s)
+        the member never had all of it / 501 peer_unsupported -> Unsent;  it may have run -> Unanswered;  no answer: the member "rests" 10 s
+  Unsent, or a call that may run twice -> libcurl HTTPS with X-Ansekai-Ticket and X-Ansekai-Protocol, in the time that is left
+  no answer -> 503 node_down
 ```
 
 ### 2.6 A release reaches a node
@@ -116,7 +120,7 @@ rollouts::step every rollout_check_seconds
 
 | State | Where | Notes |
 |---|---|---|
-| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport`, login of ScyllaDB | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load`; the network secret, gossip key, ticket and member private keys, member secret and the password of ScyllaDB are written locked with `site::secrets::seal` (AES-256-GCM, `site/ARCHITECTURE.md`) and `site::load` opens them |
+| Network id, secret, gossip key, role, name, region, ticket keys, own certificate, member secret and key pair, `peer_transport`, login of ScyllaDB, the last incarnation of gossip | database table `site_settings` (one row), cached by `site::load` | changed inside a `Transaction`, then `site::load`; the network secret, gossip key, ticket and member private keys, member secret and the password of ScyllaDB are written locked with `site::secrets::seal` (AES-256-GCM, `site/ARCHITECTURE.md`) and `site::load` opens them |
 | Members, their certificates, member secrets and keys | table `network_members` | the main writes it in `join`, the secret locked with `seal`, and opens it with `secrets::open` before it checks a proof (`/api/network/key`); `signs_keys` says that a member signs that question; nodes copy the members in `store_join` without secrets |
 | Removed names | table `network_removed` | a removed name is never admitted again; the key it signed its use with is kept for the bill |
 | Forgotten keys | table `network_forgotten`, in memory for `certified` | the name is free again, a certificate with the old key isn't good anywhere |
@@ -126,14 +130,15 @@ rollouts::step every rollout_check_seconds
 | Rollouts | tables `rollouts` and `rollout_members` (migration `113_rollouts.sql`) | main only |
 | Live gossip view | memory: gossip `State` (loop thread) and a published copy for `health()` | rebuilt after restart from `network_members` |
 | API key to home name | memory: `remote_keys` in `homes.cpp`, filled by `homes::load` | guarded by `keys_mutex` |
-| Circuit breakers and call statistics | memory: `breakers` in `homes.cpp` | guarded by `breakers_mutex` |
+| Who is in the network | memory: `members` in `homes.cpp`, from `network_members` at start, with every join and removal and every 10 s | guarded by `keys_mutex`; the database has the last word before one is turned away |
+| Circuit breakers and call statistics | memory: `breakers` and `asking` in `homes.cpp` | guarded by `breakers_mutex` |
 | TCP/QUIC links | memory: `links()` in `peers.cpp` | rebuilt on demand |
 | Updating state | memory atomics in `updating.cpp`, backed by files in `update_path` | `request.json`, `status.json` |
 | Take order | files `take.json`, `take-state.json` in `update_path` | written by `releases::take` (and by the outside tool) |
 | Releases | files in `releases_path` (`latest.json`, `.sig`, packages) and `release_state_path` | read only by this module |
 | Firewall list | file `members_path`, one IP per line | written by `write_members` for a root program |
 
-Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`.
+Migrations used by this module (append-only; never edit a written one): see the [migrations guide](../../../guide/en/backend-migrations/README.md). Names seen in the parts: `024_network`, `025_gossip`, `026_regions`, `031_member_certificates`, `033_account_deliveries`, `113_rollouts`, `135_member_keys`, `173_join_codes`, `175_gossip_incarnation`.
 
 ## 4. Threads and locks
 
@@ -147,22 +152,26 @@ Migrations used by this module (append-only; never edit a written one): see the 
 | QUIC peer server | thread running `peers::serve_quic` | `webtransport::Server` with `peers = &router` and `member`, the check of the signature |
 | TCP link reader | one per `TcpLink` | reads answers, completes promises |
 | QUIC client worker | one per `quic::Client` | all ngtcp2 work; other threads use `outbox` and an eventfd |
+| name lookup | `sockets::lookup`, one for each name, 256 at most | `getaddrinfo` and nothing else, who asked doesn't wait longer than it wants |
 | route threads | the router, for `RouteMode::Blocking` routes | all routes of this module are Blocking, so they may use the database; the release package route is a stream route reading files through the blocking pool |
 | main tick | `main.cpp` | `updating::refresh(rooms::running())` |
 
 Locks and rules:
 
 - Gossip `State` belongs to the loop thread only. Other threads call `loop.post` or read `health()` under `shared_mutex`. Never block the loop; the database and DNS go to the `Worker`.
-- `homes.cpp`: `keys_mutex` (remote keys), `breakers_mutex` (breakers). `misdirected` builds its answer under `keys_mutex`; keep that short. Each thread has its own libcurl handle (`thread_local`).
-- `peers.cpp`: a `TcpLink` has one mutex over its counter, waiting map and socket write (sealing and writing stay together). The TCP server's `connections` map is touched by its loop thread only. The loop code never touches the database (`known_key` reads gossip only).
+- `homes.cpp`: `keys_mutex` (remote keys, members), `breakers_mutex` (breakers). Both are held for a look into a map and never over a call or a query. Each thread has its own libcurl handle (`thread_local`).
+- `peers.cpp`: a `TcpLink` has two locks. `writing_`, a timed one, is over the counter and the socket write (sealing and writing stay together), `mutex_` over who waits for an answer; never write while holding `mutex_`. The mutex of `links()` is never held while a link opens or ends. The TCP server's `connections` map is touched by its loop thread only. The loop code never touches the database (`known_key` reads gossip only).
 - `quic_client.cpp`: `streams` and ngtcp2 objects are worker-only; `outbox` is under the client mutex.
 - `updating.cpp`: atomics for state and `file_mutex` for `request.json` between the ticker and `set_deadline`.
 - Each thread that needs the database uses `db::thread_connection()`; never share a connection.
 
 ## 5. How it fails and recovers
 
-- **A member dies**: gossip marks it suspect, then dead after `kSuspectTimeout` (5 s). Every 5th round it still pings a dead member in case it returns. A restarted member raises its incarnation (current ms), so old news does not win. A false "suspect" about us is refuted by raising our own incarnation.
-- **A call fails**: `peers::call` returns empty and the caller uses HTTP; a failed member rests 10 s (`kRestAfterFailure`). `homes::call_member` opens its breaker after 3 failures for 10 s and allows 16 calls in flight; while open it answers 503 `node_down` without a call.
+- **A member dies**: gossip marks it suspect, then dead after `kSuspectTimeout` (5 s). Every 5th round it still pings a dead member in case it returns. A restarted member goes on above the incarnation it wrote down before, or at the current ms when that is higher, so old news does not win and neither does a clock that was ahead. A false "suspect" about us is refuted by going one above it.
+- **A call fails**: `peers::call` says whether the member may have had it (`Missed`); a failed member rests 10 s (`kRestAfterFailure`) and HTTP takes its calls. A change that may have arrived isn't sent again, the owner sees `node_down`. `homes::call_member` opens its breaker after 3 failures for 10 s, then after every single one until a call is answered, and allows 16 calls in flight; while open it answers 503 `node_down` without a call.
+- **A member stops reading, or takes a byte now and then**: a write gives up when nothing moved for 5 s or the time of the call is over; the link ends and the next calls go over HTTP.
+- **A name server doesn't answer**: calls wait 3 s at most, addresses of members stay in the firewall list, and gossip tries again.
+- **The admin takes a member out**: from the commit on `call_member` sends it nothing, no ticket is made for it and nobody is sent there; its connections close within a second. Its games stay `down`.
 - **A game could not be created**: it stays `pending`; the 10 s job retries it; after 2 minutes it is deleted and the home is told to drop it. `node_create` uses `ON CONFLICT DO NOTHING`, so a retry after a lost answer is safe.
 - **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again.
 - **A node was offline when the keys changed**: it fetches the new keys through `refresh_key` within about a minute; the old gossip key still opens packets for 2 minutes (`kOldKeyFor`).
@@ -181,11 +190,12 @@ What it trusts:
 
 What it checks:
 
-- Gossip: format readable, MAC (current or old key), replay memory, JSON shape, time skew of 60 s, signature with the member key (format 2), certificate for unknown members or changed role/region, a member's own build info only from itself, "down" claims need two accusers in 30 s, an "alive" relayed by someone else needs the member's own stamp.
+- Gossip: format readable, MAC (current or old key), replay memory, JSON shape, time skew of 60 s, signature with the member key (format 2), certificate for unknown members or changed role/region, a member's own build info only from itself, "down" claims need two accusers in 30 s, an "alive" relayed by someone else needs the member's own stamp. A field of another type counts as missing, and a packet that can't be read is lost and nothing else.
 - Join: a code that is unused, less than an hour old and for this name, on the main only; a name that is taken or removed is refused, whatever the code.
 - Key requests: HMAC proof with the member secret over network, name and time (60 s) and a signature with the member key over the same; a new member key must be signed by the old key; removed names are refused. The key of a forgotten member opens nothing.
 - Tickets: signature, expiry, member hash, purpose; a `t2` never opens a `t3` route. Only `/api/storage/file` may take a ticket in its address. Game ids go through `is_uuid`. Member routes answer 404 (not 403) to hide themselves.
-- Peers TCP: signed hello with time window of 60 s, X25519 key exchange, per-direction keys, counters as nonces, frames up to 32 MiB, at most 256 connections without hello, hello within 5 s.
+- Peers TCP: signed hello with time window of 60 s, X25519 key exchange, per-direction keys, counters as nonces, frames up to 32 MiB, at most 256 connections without hello, hello within 5 s, 16 connections of one member and 64 MiB of answers it doesn't read; a member that is out or has a new key loses the connections it had.
+- Answers of members: 32 MiB at most on every transport. What the panel gets of a node is JSON or the bytes of a file, with `nosniff` and a policy that lets nothing run, without headers or redirects of the node.
 - Peers QUIC: every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection, checked with the key gossip knows. Before that at most 64 KiB are kept, for 5 s; 32 MiB of calls per connection, 256 connections per address.
 - Release package: network key header, strict name regex `ansekai-[A-Za-z0-9._-]+\.tar\.gz`, no `..`. The module never trusts the release: the installer verifies signatures with its own root key, and the server never installs anything itself.
 - Admin routes: `site::admin_of`, else 404.
@@ -199,7 +209,7 @@ When a server was broken into: `admin_remove` takes it out and `admin_renew` kee
 | Gossip ping | 1 per second per member; packet at most 1400 bytes |
 | Full list sync | every 30 s to one member |
 | Replay memory | at most 200000 packets |
-| Calls in flight per member | 16 (`kMaxInFlight`); call timeout 15 s, connect 3 s |
+| Calls in flight per member | 16 (`kMaxInFlight`); 15 s for a call on all its ways, connect 3 s |
 | TCP frame | at most 32 MiB, an answer above it is 507 `answer_too_large`; server pool 8 threads, queue 4096, 1024 of it and 6 threads for one member |
 | QUIC answer | at most 32 MiB, above it 507 `answer_too_large`; 64 MiB of calls wait at most; flow window 16 MiB per stream; idle 30 s |
 | Release package read | 256 KiB pieces, streamed |
@@ -207,11 +217,11 @@ When a server was broken into: `admin_remove` takes it out and `admin_renew` kee
 | Pending game | retried every 10 s, dropped after 2 minutes |
 | Deleted game data | purged after 60 days |
 
-`protocol::sending()` copies the whole gossip health map on each call; do not call it in a tight loop. `write_members` resolves DNS for every member (slow if DNS is slow), so it runs in the 10 s job, not on a request path.
+`protocol::sending()` copies the whole gossip health map on each call; do not call it in a tight loop. `write_members` looks all members up at once and waits 3 s at most; it runs in the 10 s job, not on a request path.
 
 ## 8. How it is tested
 
-There is no unit test file for this module. It is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join codes, join, gossip, certificates, removal), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
+[`backend/tests/members_test.cpp`](../../tests/members_test.cpp) has the unit tests: writes, reads and connections that end in time, the limit of an answer, the rest of a member, certificates, the addresses that stay open. [`backend/tests/e2e/members.py`](../../tests/e2e/members.py) plays a member itself and lets it answer, read and speak wrongly, then takes it out. The rest is tested end to end by [`backend/tests/e2e/network.py`](../../tests/e2e/network.py), which starts a main and nodes. Its test functions: `test_network` (join codes, join, gossip, certificates, removal), `test_databases`, `test_scylla_login`, `test_updates`, `test_peer_transports`, `test_peer_strangers`, `test_room_network`, `test_homes`, `test_quotas`, `test_member_keys`, `test_gossip_attacks` (forged packets), `test_delete_games`, `test_holds`, `test_releases`, `test_rollouts`. Other suites that mention the network (not checked one by one): `faults.py`, `latency.py`, `operations.py`, `alerts.py`, `connections.py`, `website.py` and `fuzz.py` (under `backend/tests/e2e`). The fuzzers in `backend/tests/fuzz` do not cover this module (they cover HTTP, WebSocket, wire, Luau, physics, world). Reading: [backend-tests part 4](../../../guide/en/backend-tests/part-4.md#ansekaibackendtestse2enetworkpy--members-gossip-rooms-across-servers-quotas-holds-releases-rollouts) and [the tests architecture](../../tests/ARCHITECTURE.md).
 
 ## 9. How to add or change
 

@@ -416,9 +416,6 @@ Son 120 sn'de (`kSignatureLife`'ın iki katı) gelen çağrıların nonce'ların
 #### `addresses(member, now)`
 Bir kez alıcı için imzalı çağrı yapmış üyeleri hatırlar. O andan sonra onların adına alıcısız hiçbir şey kabul edilmez.
 
-#### `collect(data, size, count, output)`
-libcurl write callback'i; bir `std::string`'e ekler.
-
 #### `handle()`
 Thread-local bir curl handle'ı döndürür (her kullanımda sıfırlanır), böylece bağlantılar açık kalır ve çağrılar her seferinde TLS ödemez. Bir handle hiçbir zaman thread'ler arasında paylaşılmaz.
 

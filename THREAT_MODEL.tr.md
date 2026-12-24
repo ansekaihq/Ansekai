@@ -110,14 +110,14 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 
 - **Main**: panel, admin, hesap veritabanı, bilet imzalama, sürümler.
 - **Node**: oyunları barındırır (oyunun **home**'u ömür boyu sabittir), sahibin hesap kopyası vardır, site yoktur. Node; oyun route'u, ağ route'u, biletli panel çağrısı veya `/api/site` olmayan her şeye 404 verir (`site::gate`).
-- **Home**: oyunun verisinin ve plugin'lerinin çalıştığı üye. Main, uzak bir oyun için panel çağrılarını 60 sn'lik biletle iletir (`network/homes.cpp`). Yanlış üyeye ulaşan istemci 421 `wrong_home` alır.
+- **Home**: oyunun verisinin ve plugin'lerinin çalıştığı üye. Main, uzak bir oyun için panel çağrılarını 60 sn'lik biletle iletir (`network/homes.cpp`) ve cevabı JSON ya da bir dosyanın baytları olarak, `nosniff` ve hiçbir şeyin çalışmasına izin vermeyen bir politikayla, node'un başlıkları olmadan geçirir. Yanlış üyeye ulaşan istemci 421 `wrong_home` alır.
 
 ### İmzalı node çağrıları
 
 - Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
 - Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır.
-- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256 bağlantı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
+- Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
 - Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
 - ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`).
@@ -125,7 +125,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 
 ### Gossip
 
-SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar belleği, 60 sn zaman sapması sınırı ve format 2'de üye anahtarıyla imza var. Bilinmeyen üyeler veya değişen rol/bölge için sertifika gerekir; üyenin kendi build bilgisi yalnız kendisinden kabul edilir; "down" iddiası 30 sn içinde iki suçlayan ister; başkasının ilettiği "alive" üyenin kendi damgasını ister (`network/ARCHITECTURE.md` bölüm 6).
+SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar belleği, 60 sn zaman sapması sınırı ve format 2'de üye anahtarıyla imza var. Bilinmeyen üyeler veya değişen rol/bölge için sertifika gerekir; üyenin kendi build bilgisi yalnız kendisinden kabul edilir; "down" iddiası 30 sn içinde iki suçlayan ister; başkasının ilettiği "alive" üyenin kendi damgasını ister. Başka türdeki alanlar eksik sayılır ve okunamayan bir paket hiçbir şeyi bitirmez. Bir sunucu, ayakta olduğunu söylediği sayıyı yeniden başlatmanın ötesinde tutar, saati ne yaparsa yapsın (`network/ARCHITECTURE.md` bölüm 6).
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -140,6 +140,9 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | R | Üye bir eylemi inkâr eder | imzalar üyeyi adlandırır |
 | I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, sürümler için ağ anahtarı, ScyllaDB girişi, üye listesi |
 | D | Ölü veya yalancı üye | üye başına devre kesici, en fazla 16 uçuşta çağrı, cevapsızlıktan sonra 10 sn "dinlenme" (`homes.cpp`); `down` 2 suçlayan ister |
+| D | Takılan, hiç okumayan ya da göndermeyi hiç bırakmayan üye | bir çağrının bağlanması, yazması ve cevabı için tek bir süre, ilerlemeyen yazma 5 sn sonra biter; her taşımada en çok 32 MiB cevap (`network/sockets.cpp`, `http/collect.cpp`) |
+| E | Node panele bir sayfa ya da betikle cevap verir | yalnız JSON ve bir dosyanın baytları geçer, `nosniff`, `sandbox`, node'un başlıkları ve yönlendirmeleri olmadan (`network/homes.cpp` içindeki `passed_on`) |
+| I | Adminin çıkardığı bir sunucu | o andan sonra ona hiçbir çağrı, bilet ya da istemci gitmez, bağlantıları kapanır (`network/homes.cpp`, `network/peers.cpp`) |
 | D | Yavaş veya takılı katılım | bekleyen oyun oluşturmalar 10 sn'de bir denenir, 2 dakika sonra bırakılır (`sweep_pending`) |
 | E | Çalınmış üye sırrı | sır tek başına anahtar almaz, soru üye anahtarıyla da imzalanır; `admin_remove` ve `admin_renew` ortak anahtarları yeniler |
 | D | Tek node'un uyarıları diğerlerini gömer | node başına 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim, başlık hangi node'un konuştuğunu söyler (`site/alerts.cpp`) |

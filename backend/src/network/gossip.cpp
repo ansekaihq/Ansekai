@@ -1,15 +1,16 @@
 #include "ansekai/network/gossip.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/network/sockets.hpp"
 #include "ansekai/network/updating.hpp"
 #include "ansekai/site/site.hpp"
 
 #include "tsunagi/tsunagi.hpp"
 
-#include <netdb.h>
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -53,6 +55,12 @@ constexpr std::chrono::seconds kSyncPeriod(30);               // Every member tr
 constexpr std::size_t kIndirectProbes = 3;
 constexpr uint64_t kDeadProbeEvery = 5;                       // Every fifth round pings a dead member, it may be back
 constexpr std::size_t kMaxPacket = 1400;                      // Fits in one frame of most links
+constexpr std::size_t kMaxAsked = 8;                          // Names a member asks for in one packet
+constexpr std::size_t kMaxSoftware = 64;                      // Letters of the name of a build
+constexpr std::chrono::seconds kLookupTimeout(5);             // For a name server
+constexpr std::chrono::minutes kLookAgain(1);                 // How often the name of a member that is down is looked up, it may have moved
+constexpr uint64_t kUnwritten = 1000;                         // Incarnations of the last run that may not have reached the database
+constexpr int64_t kMaxAhead = 7 * 24 * 60 * 60 * 1000LL;      // A clock that was wrong by more than a week isn't believed when others tell about it
 constexpr std::size_t kMacSize = 16;
 constexpr std::size_t kSignatureSize = 128;                   // Ed25519 as hex, a member signs each packet of the second format with its own key
 constexpr int64_t kMaxSkew = 60'000;                          // An older packet is a replay or a clock that is too far off
@@ -62,7 +70,7 @@ constexpr std::chrono::minutes kOldKeyFor(2);            // After a new key the 
 constexpr std::size_t kMaxSeen = 200'000;                // Packets remembered against replays, a minute of them
 constexpr unsigned kEntries = 256;
 constexpr unsigned kBufferCount = 64;
-constexpr unsigned kBufferSize = 2048;
+constexpr unsigned kBufferSize = 4096;
 
 namespace
 {
@@ -84,6 +92,7 @@ namespace
         Clock::time_point suspect_since;
         int64_t last_seen = 0;
         bool resolving = false;
+        Clock::time_point looked;                           // When its name was looked up again while it was down
         std::string certificate;                            // JSON, the main signed its name, role and region
         std::string key;                                    // From the certificate, empty for a member from before member keys
         std::string stamp;                                  // Its own signature on its last alive, passed on with the news
@@ -91,6 +100,7 @@ namespace
         std::string software;                               // The build it runs and the formats it reads, as it told
         int oldest = 0;
         int newest = 0;
+        std::string holds;                                  // The certificate of this server it surely has, it answered a packet with it
         uint16_t peer = 0;                                  // Where it takes calls of members over TCP and QUIC, as it told
         int64_t update = 0;                                 // The deadline of its update, 0 when it isn't updating, as it told
         int64_t rooms = 0;
@@ -192,6 +202,7 @@ namespace
         Worker &worker;
         bool v6;
         bool ready = false;
+        bool starting = false;         // The database is asked for what this server remembers
         std::string name = {};
         std::string role = {};
         std::string network = {};
@@ -219,6 +230,7 @@ namespace
         uint64_t rounds = 0;
         uint64_t seq = 0;
         std::optional<std::pair<std::string, uint64_t>> probe = {};
+        std::string probed_with = {};  // The certificate of this server in the ping of the probe, empty when it went without
         bool acked = false;
         std::map<uint64_t, Relay> relays = {};
         std::mt19937_64 random{std::random_device{}()};
@@ -265,7 +277,7 @@ namespace
 
         if (!update.certificate.empty())
         {
-            value["c"] = json::parse(update.certificate, nullptr, false);
+            value["c"] = ansekai::core::parse_json(update.certificate);
         }
 
         if (!update.stamp.empty())
@@ -319,7 +331,7 @@ namespace
         {
             const json &build = value["v"];
 
-            update.software = build.value("software", "");
+            update.software = build.contains("software") && build["software"].is_string() ? build["software"].get<std::string>().substr(0, kMaxSoftware) : "";
             update.oldest = build.contains("oldest") && build["oldest"].is_number_integer() ? build["oldest"].get<int>() : 0;
             update.newest = build.contains("newest") && build["newest"].is_number_integer() ? build["newest"].get<int>() : 0;
             update.peer = build.contains("peer") && build["peer"].is_number_unsigned() && build["peer"].get<uint64_t>() <= 65535 ? build["peer"].get<uint16_t>() : 0;
@@ -369,22 +381,24 @@ namespace
         return std::string(name.substr(0, name.find(':')));
     }
 
-    std::optional<Address> resolve(const std::string &name, uint16_t port, bool v6)
+    // The first address a lookup gives until then, with the port of gossip
+    std::optional<Address> first_of(std::future<ansekai::network::sockets::Found> &lookup, uint16_t port, Clock::time_point until)
     {
-        addrinfo hints{};
-        addrinfo *found = nullptr;
-
-        hints.ai_family = v6 ? AF_INET6 : AF_INET;
-        hints.ai_socktype = SOCK_DGRAM;
-
-        if (getaddrinfo(host_of(name).c_str(), nullptr, &hints, &found) != 0 || found == nullptr)
+        if (lookup.wait_until(until) != std::future_status::ready)
         {
             return std::nullopt;
         }
 
-        std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> guard(found, freeaddrinfo);
+        auto found = lookup.get();
 
-        return Address(Address(found->ai_addr, found->ai_addrlen).ip(), port);
+        return !found || found->empty() ? std::nullopt : std::optional(Address(Address(reinterpret_cast<const sockaddr *>(&found->front().value), found->front().size).ip(), port));
+    }
+
+    std::optional<Address> resolve(const std::string &name, uint16_t port, bool v6)
+    {
+        auto lookup = ansekai::network::sockets::lookup(host_of(name), port, SOCK_DGRAM, v6 ? AF_INET6 : AF_INET);
+
+        return first_of(lookup, port, Clock::now() + kLookupTimeout);
     }
 
     std::string mac(const State &state, std::string_view body, const std::string &key)
@@ -413,13 +427,29 @@ namespace
         return std::min(2, ansekai::network::protocol::kNewest);
     }
 
-    // Every packet tells who sent it and its own state first, news fills the rest of the room
-    void send(State &state, uint16_t port, const Address &to, json message, const std::string &target, bool news)
+    // Does a member surely have the certificate of this server, it opens packets without it then
+    bool holds_ours(const State &state, const std::string &target)
     {
-        json updates = json::array({update_json(self_update(state, port))});
+        auto member = state.members.find(target);
+
+        return member != state.members.end() && !state.certificate.empty() && member->second.holds == state.certificate;
+    }
+
+    // Every packet tells who sent it and its own state first, news fills the rest of the room
+    // The certificate of this server takes half a packet: it goes along unless the target surely has it and there is news in its place.
+    // True when it went along
+    bool send(State &state, uint16_t port, const Address &to, json message, const std::string &target, bool news)
+    {
+        auto member = state.members.find(target);
+        bool full = !holds_ours(state, target) || (news && state.broadcasts.empty() && message["t"] == "ping");
+        Update self = self_update(state, port);
+
+        self.certificate = full ? self.certificate : "";
+
+        json updates = json::array({update_json(self)});
 
         // A member we think is down hears it, so it can say it isn't
-        if (auto member = state.members.find(target); member != state.members.end() && member->second.status != Status::Alive)
+        if (member != state.members.end() && member->second.status != Status::Alive)
         {
             updates.push_back(update_json({target, member->second.role, member->second.region, member->second.port, member->second.status, member->second.incarnation}));
         }
@@ -432,6 +462,9 @@ namespace
 
         if (news)
         {
+            // The packet as it is for a member that has the certificate of this server
+            std::size_t bare = size - self.certificate.size();
+
             std::ranges::sort(state.broadcasts, {}, &Broadcast::sent);
 
             for (auto &broadcast : state.broadcasts)
@@ -439,9 +472,17 @@ namespace
                 json value = update_json(broadcast.update);
                 std::size_t extra = value.dump().size() + 1;
 
+                // With long names a certificate fits in no packet at all, who doesn't know the member asks for it
+                if (bare + extra > kMaxPacket)
+                {
+                    value.erase("c");
+                    extra = value.dump().size() + 1;
+                }
+
+                // One that doesn't fit now waits for a packet with more room and doesn't hold back the ones behind it
                 if (size + extra > kMaxPacket)
                 {
-                    break;
+                    continue;
                 }
 
                 size += extra;
@@ -470,6 +511,8 @@ namespace
         auto packet = std::make_shared<std::string>(head + mac(state, head + signature + body, state.key) + signature + body);
 
         state.socket.send_to(*packet, to, [packet](tsunagi::net::udp::SendResult) {});
+
+        return full;
     }
 
     // The whole list, split into packets that fit
@@ -485,14 +528,20 @@ namespace
             updates.push_back(update_json(update));
         }
 
+        // What every part starts with: the head of the packet, the message without its list and this server itself
+        Update self = self_update(state, port);
+
+        self.certificate = holds_ours(state, target) ? "" : self.certificate;
+
+        std::size_t first = 300 + state.name.size() + target.size() + update_json(self).dump().size();
         std::size_t index = 0;
 
         do
         {
             json part = json::array();
-            std::size_t size = 300;
+            std::size_t size = first;
 
-            for (; index < updates.size() && size + updates[index].dump().size() < kMaxPacket; index++)
+            for (; index < updates.size() && (part.empty() || size + updates[index].dump().size() < kMaxPacket); index++)
             {
                 size += updates[index].dump().size() + 1;
                 part.push_back(updates[index]);
@@ -502,6 +551,27 @@ namespace
 
             send(state, port, to, std::move(message), target, false);
         } while (index < updates.size());
+    }
+
+    // A member that heard a name it doesn't know gets the certificate of it, each in a packet of its own
+    void send_told(State &state, uint16_t port, const Address &to, const std::string &target, const json &names)
+    {
+        std::size_t told = 0;
+
+        for (const auto &name : names)
+        {
+            auto member = name.is_string() ? state.members.find(name.get<std::string>()) : state.members.end();
+
+            if (told < kMaxAsked && member != state.members.end() && member->second.status == Status::Alive && !member->second.certificate.empty())
+            {
+                const Member &known = member->second;
+                Update update{member->first, known.role, known.region, known.port, known.status, known.incarnation, known.certificate};
+
+                update.stamp = known.stamp;
+                send(state, port, to, {{"t", "told"}, {"x", json::array({update_json(update)})}}, target, false);
+                told++;
+            }
+        }
     }
 
     void publish(const State &state)
@@ -535,6 +605,15 @@ namespace
                                                    "certificate = CASE WHEN $6 = '' THEN network_members.certificate ELSE $6 END, "
                                                    "gossip_port = CASE WHEN $3::int = 0 THEN network_members.gossip_port ELSE $3::int END",
                                                    {update.name, update.role, std::to_string(update.port), status_text(update.status), update.region, update.certificate});
+        });
+    }
+
+    // The number this server says it is alive with stays known over a restart
+    void write_incarnation(State &state)
+    {
+        state.worker.push([incarnation = state.incarnation]
+        {
+            ansekai::db::thread_connection().query("UPDATE site_settings SET gossip_incarnation = GREATEST(gossip_incarnation, $1::bigint)", {std::to_string(incarnation)});
         });
     }
 
@@ -585,6 +664,41 @@ namespace
         });
     }
 
+    // A member that is down may be somewhere else by now. One that lives says so from where it is, unless this server moved at the same time
+    void look_again(State &state, const std::string &name)
+    {
+        auto &member = state.members.at(name);
+
+        if (member.resolving || member.port == 0 || Clock::now() - member.looked < kLookAgain)
+        {
+            return;
+        }
+
+        member.looked = Clock::now();
+        member.resolving = true;
+        state.worker.push([&state, name, port = member.port, v6 = state.v6]
+        {
+            auto address = resolve(name, port, v6);
+
+            state.loop.post([&state, name, address]
+            {
+                auto member = state.members.find(name);
+
+                if (member == state.members.end())
+                {
+                    return;
+                }
+
+                member->second.resolving = false;
+
+                if (address && member->second.status == Status::Dead)
+                {
+                    member->second.address = address;
+                }
+            });
+        });
+    }
+
     void tell(State &state, const Update &update)
     {
         std::erase_if(state.broadcasts, [&update](const Broadcast &broadcast) { return broadcast.update.name == update.name; });
@@ -593,20 +707,20 @@ namespace
 
     bool certified(const State &state, const Update &update)
     {
-        return ansekai::network::certified(json::parse(update.certificate, nullptr, false), update.name, update.role, update.region, state.public_key);
+        return ansekai::network::certified(ansekai::core::parse_json(update.certificate), update.name, update.role, update.region, state.public_key);
     }
 
     std::string key_in(const std::string &certificate)
     {
-        return ansekai::network::certificate_key(json::parse(certificate, nullptr, false));
+        return ansekai::network::certificate_key(ansekai::core::parse_json(certificate));
     }
 
     // A certificate replaces the one known only when the main signed it later, and one with a key is never replaced by one without:
     // an old certificate of a member is still signed, with it someone could speak for that member as if it had no key
     bool newer_certificate(const std::string &current, const std::string &offered)
     {
-        json known = json::parse(current, nullptr, false);
-        json next = json::parse(offered, nullptr, false);
+        json known = ansekai::core::parse_json(current);
+        json next = ansekai::core::parse_json(offered);
 
         if (!known.is_object() || !known.contains("issued") || !known["issued"].is_number_integer())
         {
@@ -640,12 +754,13 @@ namespace
 
         if (update.name == state.name)
         {
-            // Someone thinks this server is down, a higher incarnation says it isn't
-            // Only this server raises it: a higher one than it ever said is made up, and the highest number would wrap it around to nothing
-            if (update.status != Status::Alive && update.incarnation == state.incarnation)
+            // Someone thinks this server is down, a higher incarnation says it isn't. Every packet of this server starts with it
+            // The others may know a higher one than it has now, from when its clock was ahead. Far above the clock it is made up,
+            // the highest number would wrap it around to nothing
+            if (update.status != Status::Alive && update.incarnation >= state.incarnation && update.incarnation < static_cast<uint64_t>(now_ms() + kMaxAhead))
             {
-                state.incarnation++;
-                tell(state, self_update(state, state.port));
+                state.incarnation = update.incarnation + 1;
+                write_incarnation(state);
             }
 
             return;
@@ -705,7 +820,9 @@ namespace
         auto [found, added] = state.members.try_emplace(update.name);
         Member &member = found->second;
 
-        if (!update.certificate.empty() && (added || offered))
+        bool renewed = !update.certificate.empty() && (added || offered) && member.certificate != update.certificate;
+
+        if (renewed)
         {
             set_certificate(member, update.certificate);
         }
@@ -730,11 +847,17 @@ namespace
 
             if (!newer)
             {
+                // Its new key would be gone after a restart, and its packets opened with the old one
+                if (renewed)
+                {
+                    persist(state, {update.name, member.role, member.region, member.port, member.status, member.incarnation, member.certificate});
+                }
+
                 return;
             }
         }
 
-        bool changed = added || member.status != update.status;
+        bool changed = added || renewed || member.status != update.status;
 
         if (update.status == Status::Suspect && member.status != Status::Suspect)
         {
@@ -769,7 +892,8 @@ namespace
             member.stamp = update.stamp;
         }
 
-        Update news{update.name, update.role, member.region, member.port, update.status, update.incarnation, member.certificate};
+        // The certificate goes along while it is new, the others have it or ask for it
+        Update news{update.name, update.role, member.region, member.port, update.status, update.incarnation, renewed ? member.certificate : ""};
 
         news.stamp = update.status == Status::Alive ? member.stamp : "";
         tell(state, news);
@@ -793,7 +917,105 @@ namespace
         }
     }
 
-    // The members this server remembers, then the whole list traded with each of them
+    // What the database remembers, on the worker: first the incarnation, this server takes part from then on, then the members with their addresses.
+    // The whole list is traded with each of them
+    void remember(State &state, uint16_t port, const std::string &name, bool v6)
+    {
+        auto &database = ansekai::db::thread_connection();
+
+        // Higher after every restart, news from before it is older. The clock alone doesn't promise that, it may have been ahead the last time
+        auto kept = database.query("UPDATE site_settings SET gossip_incarnation = GREATEST($1::bigint, gossip_incarnation + $2::bigint) RETURNING gossip_incarnation",
+                                   {std::to_string(now_ms()), std::to_string(kUnwritten)});
+        auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate FROM network_members WHERE name <> $1", {name});
+        std::set<std::string> removed;
+
+        for (const auto &row : database.query("SELECT name FROM network_removed"))
+        {
+            removed.insert(*row[0]);
+        }
+
+        std::vector<Update> remembered;
+
+        for (const auto &row : rows)
+        {
+            remembered.push_back({*row[0], *row[1], *row[4], static_cast<uint16_t>(std::stoi(*row[2])), parse_status(*row[3]).value_or(Status::Alive), 0, *row[5]});
+        }
+
+        state.loop.post([&state, remembered, removed = std::move(removed), incarnation = std::stoull(*kept.front()[0])]
+        {
+            state.removed.insert(removed.begin(), removed.end());
+            state.incarnation = std::max(state.incarnation, static_cast<uint64_t>(incarnation));
+            state.ready = true;
+
+            for (const Update &update : std::exchange(state.admitted, {}))
+            {
+                apply(state, update);
+            }
+
+            for (const Update &update : remembered)
+            {
+                auto [found, added] = state.members.try_emplace(update.name);
+
+                if (added)
+                {
+                    found->second.role = update.role;
+                    found->second.region = update.region;
+                    found->second.port = update.port;
+                    found->second.status = update.status;
+                    found->second.resolving = update.port != 0; // Its address comes next
+                    set_certificate(found->second, update.certificate);
+                }
+            }
+
+            publish(state);
+        });
+
+        // All names at once, a name server that doesn't answer holds this up only once
+        std::vector<std::future<ansekai::network::sockets::Found>> lookups;
+
+        for (const Update &update : remembered)
+        {
+            lookups.push_back(ansekai::network::sockets::lookup(host_of(update.name), update.port, SOCK_DGRAM, v6 ? AF_INET6 : AF_INET));
+        }
+
+        auto until = Clock::now() + kLookupTimeout;
+        std::vector<std::pair<std::string, std::optional<Address>>> addresses;
+
+        for (std::size_t index = 0; index < remembered.size(); index++)
+        {
+            uint16_t member_port = remembered[index].port;
+
+            addresses.emplace_back(remembered[index].name, member_port == 0 ? std::nullopt : first_of(lookups[index], member_port, until));
+        }
+
+        state.loop.post([&state, port, addresses = std::move(addresses)]
+        {
+            for (const auto &[name, address] : addresses)
+            {
+                auto member = state.members.find(name);
+
+                if (member == state.members.end())
+                {
+                    continue;
+                }
+
+                member->second.resolving = false;
+
+                // One that wrote meanwhile is where its packet came from
+                if (!member->second.address)
+                {
+                    member->second.address = address;
+                }
+
+                if (member->second.address)
+                {
+                    send_all(state, port, *member->second.address, name, "sync");
+                }
+            }
+        });
+    }
+
+    // Take part once this server has a network
     void start(State &state, uint16_t port)
     {
         auto settings = ansekai::site::settings();
@@ -803,7 +1025,12 @@ namespace
             return;
         }
 
-        state.ready = true;
+        if (state.starting)
+        {
+            return;
+        }
+
+        state.starting = true;
         state.name = settings->node_name;
         state.role = settings->role;
         state.network = settings->network_id;
@@ -813,59 +1040,19 @@ namespace
         state.public_key = settings->ticket_public;
         state.private_key = settings->member_private;
         state.signs = !state.private_key.empty() && key_in(state.certificate) == settings->member_public;
-        state.incarnation = static_cast<uint64_t>(now_ms()); // Higher after every restart, news from before it is older
 
         state.worker.push([&state, port, name = state.name, v6 = state.v6]
         {
-            auto &database = ansekai::db::thread_connection();
-            auto rows = database.query("SELECT name, role, gossip_port, status, region, certificate FROM network_members WHERE name <> $1", {name});
-            std::vector<std::pair<Update, std::optional<Address>>> remembered;
-            std::set<std::string> removed;
-
-            for (const auto &row : rows)
+            try
             {
-                auto member_port = static_cast<uint16_t>(std::stoi(*row[2]));
-
-                remembered.push_back({{*row[0], *row[1], *row[4], member_port, parse_status(*row[3]).value_or(Status::Alive), 0, *row[5]},
-                                      member_port == 0 ? std::nullopt : resolve(*row[0], member_port, v6)});
+                remember(state, port, name, v6);
             }
-
-            for (const auto &row : database.query("SELECT name FROM network_removed"))
+            catch (const std::exception &)
             {
-                removed.insert(*row[0]);
+                // The database didn't answer, the next round asks again
+                state.loop.post([&state] { state.starting = false; });
+                throw;
             }
-
-            state.loop.post([&state, port, remembered = std::move(remembered), removed = std::move(removed)]
-            {
-                state.removed.insert(removed.begin(), removed.end());
-
-                for (const Update &update : std::exchange(state.admitted, {}))
-                {
-                    apply(state, update);
-                }
-
-                for (const auto &[update, address] : remembered)
-                {
-                    auto [found, added] = state.members.try_emplace(update.name);
-
-                    if (added)
-                    {
-                        found->second.role = update.role;
-                        found->second.region = update.region;
-                        found->second.port = update.port;
-                        found->second.status = update.status;
-                        found->second.address = address;
-                        set_certificate(found->second, update.certificate);
-                    }
-
-                    if (address)
-                    {
-                        send_all(state, port, *address, update.name, "sync");
-                    }
-                }
-
-                publish(state);
-            });
         });
     }
 
@@ -887,7 +1074,11 @@ namespace
 
             if (!dead.empty())
             {
-                return dead[std::uniform_int_distribution<std::size_t>(0, dead.size() - 1)(state.random)];
+                const std::string &chosen = dead[std::uniform_int_distribution<std::size_t>(0, dead.size() - 1)(state.random)];
+
+                look_again(state, chosen);
+
+                return chosen;
             }
         }
 
@@ -944,7 +1135,7 @@ namespace
             state.private_key = settings->member_private;
             state.signs = !state.private_key.empty() && key_in(state.certificate) == settings->member_public;
             state.incarnation++;
-            tell(state, self_update(state, port));
+            write_incarnation(state);
         }
 
         // The main took a member out and gave the rest a new key
@@ -958,6 +1149,8 @@ namespace
         state.public_key = settings->ticket_public;
 
         auto now = Clock::now();
+
+        // Every packet starts with this server itself, news about it needs no room of its own
 
         // Nobody reached the last one, not even through others
         if (state.probe && !state.acked)
@@ -990,7 +1183,7 @@ namespace
 
             state.probe = {*target, seq};
             state.acked = false;
-            send(state, port, *state.members.at(*target).address, {{"t", "ping"}, {"q", seq}}, *target, true);
+            state.probed_with = send(state, port, *state.members.at(*target).address, {{"t", "ping"}, {"q", seq}}, *target, true) ? state.certificate : "";
 
             // No answer soon, a few others try, the target may only be cut off from this server
             state.indirect.after(kAckTimeout, [&state, port, target = *target, seq]
@@ -998,6 +1191,12 @@ namespace
                 if (!state.probe || state.probe->second != seq || state.acked)
                 {
                     return;
+                }
+
+                // It may have lost what it knew of this server, then it opens no packet without the certificate
+                if (auto member = state.members.find(target); member != state.members.end())
+                {
+                    member->second.holds.clear();
                 }
 
                 std::vector<std::string> helpers;
@@ -1094,10 +1293,10 @@ namespace
 
         state.seen_order.emplace_back(now, tag);
 
-        json message = json::parse(body, nullptr, false);
+        json message = ansekai::core::parse_json(body);
 
         if (!message.is_object() || !message.contains("t") || !message["t"].is_string() || !message.contains("f") || !message["f"].is_string() ||
-            !message.contains("ts") || !message["ts"].is_number_integer() || std::abs(message["ts"].get<int64_t>() - now_ms()) > kMaxSkew)
+            !message.contains("ts") || !message["ts"].is_number_integer() || message["ts"].get<int64_t>() < now_ms() - kMaxSkew || message["ts"].get<int64_t>() > now_ms() + kMaxSkew)
         {
             return;
         }
@@ -1122,6 +1321,8 @@ namespace
             return;
         }
 
+        json unknown = json::array();
+
         for (const char *field : {"u", "x"})
         {
             if (message.contains(field) && message[field].is_array())
@@ -1131,9 +1332,21 @@ namespace
                     if (auto update = parse_update(value))
                     {
                         apply(state, *update, from);
+
+                        // Most news comes without the certificate of its member, one this server never heard of can't be taken like that
+                        if (update->certificate.empty() && update->status == Status::Alive && update->name != state.name && !state.members.contains(update->name) &&
+                            !state.removed.contains(update->name) && unknown.size() < kMaxAsked)
+                        {
+                            unknown.push_back(update->name);
+                        }
                     }
                 }
             }
+        }
+
+        if (!unknown.empty())
+        {
+            send(state, port, packet.from, {{"t", "who"}, {"x", unknown}}, from, false);
         }
 
         // The sender is reachable where its packet came from, that beats any DNS
@@ -1152,6 +1365,12 @@ namespace
             if (state.probe && state.probe->second == seq)
             {
                 state.acked = true;
+
+                // Its own answer to a ping with the certificate: it has it now
+                if (auto member = state.members.find(from); from == state.probe->first && member != state.members.end() && !state.probed_with.empty())
+                {
+                    member->second.holds = state.probed_with;
+                }
             }
             else if (auto relay = state.relays.find(seq); relay != state.relays.end())
             {
@@ -1171,8 +1390,18 @@ namespace
                 send(state, port, *target->second.address, {{"t", "ping"}, {"q", own}}, target->first, true);
             }
         }
+        else if (type == "who" && message.contains("x") && message["x"].is_array())
+        {
+            send_told(state, port, packet.from, from, message["x"]);
+        }
         else if (type == "sync")
         {
+            // A member trades its list when it starts, it may know less than before
+            if (auto member = state.members.find(from); member != state.members.end())
+            {
+                member->second.holds.clear();
+            }
+
             send_all(state, port, packet.from, from, "synced");
         }
     }
@@ -1197,9 +1426,19 @@ void ansekai::network::gossip::run(const Config &config)
 
     socket.on_recv([&state, port](tsunagi::net::udp::RecvResult packet)
     {
-        if (packet)
+        if (!packet)
+        {
+            return;
+        }
+
+        // Whatever a packet holds, it is one packet that is lost and never gossip itself: without it this server sees nobody die
+        try
         {
             receive(state, port, *packet);
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "gossip: a packet that can't be read, " << error.what() << std::endl;
         }
     });
 

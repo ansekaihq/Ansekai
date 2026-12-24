@@ -42,6 +42,13 @@ namespace ansekai::network::homes
     std::expected<Answer, http::Response> call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
                                                       std::string_view content_type, const std::string &ticket);
 
+    // May this server ask a member now: false while the member rests, a few calls in a row to it got no answer
+    // For the calls between servers that don't go through call_member, like the data and the signals of rooms; they rest apart from the calls of the panel
+    bool may_ask(const std::string &member);
+
+    // How such a call went. After 3 without an answer in a row the member rests for 10 s, then one more without an answer lets it rest again
+    void asked(const std::string &member, bool answered);
+
     // What the calls of this server to a member did since it started
     struct CallStats
     {
@@ -77,13 +84,17 @@ namespace ansekai::network::homes
     bool games_differ(const http::Request &request);
 
     // On the main: a request of the panel for a game on another member goes there, empty means that it runs here
+    // What comes back is data under the address of the main, JSON or the bytes of a file, never a page: a browser runs nothing a node sends
     std::optional<http::Response> forward(const http::Request &request);
 
     // On the main: a game client that came here for a game on another member learns its home, it doesn't block
     std::optional<http::Response> misdirected(const http::Request &request);
 
-    // Remember the keys of games on other members, at start
+    // Remember the keys of games on other members and who is in the network, at start
     void load(db::Database &database);
+
+    // Remember who is in the network: when a member joins or is taken out, and in the jobs of run()
+    void load_members(db::Database &database);
 
     // Pick the healthy member of a region with the fewest games, empty region means the region of this server
     std::expected<Placement, http::Response> place(db::Database &database, const std::string &region);
@@ -102,7 +113,7 @@ namespace ansekai::network::homes
     // Give one home the account as it is now, false when the home didn't take it
     bool deliver_account(db::Database &database, const std::string &user_id, const std::string &home);
 
-    // Is the home of a game down as far as gossip knows
+    // Is the home of a game down as far as gossip knows, or no member of the network anymore: nobody asks such a server or sends anyone there
     bool down(const std::string &home);
 
     // The jobs of the main on the current thread until the stop: games that stayed pending

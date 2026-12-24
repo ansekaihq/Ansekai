@@ -153,7 +153,7 @@ What is checked:
 - **Backups** are in a folder only root reaches. One goes back as the role of the server, see [README.md](README.md).
 - **Python** runs with `-I` in every script, so no file of the folder root stands in is loaded.
 - **The setup page** asks for `ANSEKAI_SETUP_TOKEN`: an account on the machine isn't enough to set the server up. `ship.log`, where it shows for a new server, is `root` 600.
-- **Members**: `firewall.sh` accepts only IPs; IPv4 prefixes /16..32, IPv6 /48..128; more than 256 lines means the file is ignored; a line ufw doesn't take is skipped.
+- **Members**: `firewall.sh` accepts only IPs and writes each one way, so two spellings of one address are one; IPv4 prefixes /16..32, IPv6 /48..128; more than 256 lines means the file is ignored; a line ufw doesn't take is skipped.
 - **Secrets** never go in command-line arguments (they would show in `ps`); they go through env vars, stdin or bash.
 - **Network key** for member calls is sent as a header file through process substitution.
 - **Downloads**: nghttp3, ngtcp2, the Cassandra driver and Node.js have their sha256 in `install.sh`, Debian of the build container its digest in `release.sh`, the keys of the apt repositories of LLVM and Caddy their fingerprints (`apt_key`). In `.github` the actions are named by commit, the images by digest, Godot by sha512 and the Python packages by the hashes of `e2e-requirements.txt`.

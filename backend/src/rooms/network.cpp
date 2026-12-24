@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/data/leases.hpp"
+#include "ansekai/http/collect.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
@@ -202,13 +203,6 @@ namespace
         }
 
         return members.contains(member);
-    }
-
-    std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
-    {
-        static_cast<std::string *>(output)->append(data, size * count);
-
-        return size * count;
     }
 
     // One handle for each thread, it keeps its connections open so the calls of rooms don't pay for TLS every time
@@ -1055,7 +1049,7 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     std::string sign = ansekai::network::protocol::readable(1) ? ansekai::auth::hmac_sha256_hex(settings->gossip_key, signed_text(settings->node_name, time, path, text)) : "";
     std::string signature = settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, signed_text(settings->node_name, time, path, text));
     std::string url = address(member) + std::string(path);
-    std::string answer;
+    ansekai::http::Collected answer;
     long status = 0;
     ansekai::network::peers::Headers headers = {{std::string(kMemberHeader), settings->node_name}, {std::string(kTimeHeader), time}};
 
@@ -1115,7 +1109,7 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(kConnectSeconds * 1000, static_cast<long>(left.count())));
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, ansekai::http::collect);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer);
 
     if (curl_easy_perform(curl) != CURLE_OK)
@@ -1125,7 +1119,7 @@ std::expected<json, Failure> ansekai::rooms::network::call(const std::string &me
 
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
 
-    return finish(status, answer);
+    return finish(status, answer.body);
 }
 
 /**

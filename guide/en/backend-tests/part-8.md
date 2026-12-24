@@ -17,6 +17,7 @@ ctest
   |-- http_test         -> HTTP parser, Router, response head
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
+  |-- members_test      -> waits between members that end in time, certificates, headers
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
   |-- shares_test       -> time of a game on the threads, the cache of compiled code, ids
@@ -24,7 +25,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `http_test` prints `ok`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -212,6 +213,37 @@ Private helper that returns a `Shape` of `Kind::Sphere` with a center `a`. The n
 
 #### `main()`
 Runs the four tests and prints `rooms tests passed`.
+
+### `Ansekai/backend/tests/members_test.cpp` — calls between members that end in time
+
+Tests `ansekai/network/sockets.hpp`, `ansekai/http/collect.hpp`, `response_head`, the rest of a member in `ansekai/network/homes.hpp`, and `certify`, `certified` and `open_addresses` of `ansekai/network/network.hpp`. `Pair` is two ends of one connection, `timed` tells how long something took.
+
+#### `writes_end_in_time()`, `slow_readers_end_too()`
+16 MB to a side that reads nothing, and to one that takes 4 KB every 20 ms: `write_all` gives up when its time is over.
+
+#### `writes_break_and_arrive()`
+A side that leaves in the middle ends the write at once. 8 MB arrive whole when it stays.
+
+#### `reads_end_in_time()`
+A byte every 20 ms doesn't make the time longer, silence neither, and a connection that ends early is no whole read.
+
+#### `connects()`
+`connect` takes an address and a name, gives -1 at once for a port nobody listens on, and `lookup` keeps to the family it was given.
+
+#### `answers_have_a_limit()`, `headers_stay_one_line()`
+`collect` takes ten bytes with a limit of ten and none after them. A line break in the type of a body or in a header becomes spaces.
+
+#### `members_rest()`
+The third call in a row without an answer lets a member rest, an answered one starts the count again, and another member isn't touched.
+
+#### `certificates()`
+A number, null, a list or an object in any field of a certificate makes it none, without an exception. `certify` with a certificate of the year 2100 before it gives one that is a second later.
+
+#### `addresses_stay()`
+`open_addresses` step by step: no answer of the name server keeps what is known or, with nothing known, the whole list; a new address keeps the old one for ten minutes; a name without an address keeps nothing of others open.
+
+#### `main()`
+Runs them and prints `members tests passed`.
 
 ### `Ansekai/backend/tests/shares_test.cpp` — what a game takes of the server
 

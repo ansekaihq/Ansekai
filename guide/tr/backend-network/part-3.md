@@ -49,6 +49,45 @@ Adım adım:
 
 ## Dosyalar
 
+### `backend/include/ansekai/network/sockets.hpp` ve `backend/src/network/sockets.cpp` — zamanında biten soketler
+
+Üyeler arasındaki bir sokette bloke eden işler. Karşı taraf ya da bir ad sunucusu ne yaparsa yapsın her fonksiyonun biteceği bir zaman vardır. `peers.cpp`, `quic_client.cpp`, `gossip.cpp` ve `network.cpp` kullanır; `tests/members_test.cpp` içinde test edilir.
+
+#### Sabitler (sockets.cpp)
+
+- `kStalled` = 5 s: karşı taraf bu süre boyunca tek bayt almadıysa yazma vazgeçer.
+- `kProbeAfter`, `kProbeEvery`, `kProbes` = 15 s, 5 s, 3: sessiz bir bağlantının keepalive ayarı.
+- `kUnacknowledged` = 10.000 ms: gönderilen baytların karşı taraftan ses beklediği süre (`TCP_USER_TIMEOUT`).
+- `kMaxLookups` = 256: aynı anda bir ad sunucusunu bekleyen thread.
+
+#### `struct Address`, `Found`
+
+`Address`, boyutuyla birlikte bir soket adresidir. `Found`, bir aramanın verdiğidir: adreslerin listesi; adın adresi yoksa boş; ad sunucusu cevap vermediyse hiçbir şey.
+
+#### `lookup(host, port, type, family)`
+
+Bir `Found` future'ı verir. Bir IP ad sunucusu istemez ve hemen hazırdır. Bir ad, kendi promise'inden başka hiçbir şeye dokunmayan ayrı bir thread'de `getaddrinfo` ile aranır; çağıran istediği kadar bekler ve ayrılır.
+
+#### `connect(host, port, until)`
+
+Host'u arar ve adreslerini bloke etmeyen bir connect ile sırayla dener; her birine kalan süreden bir pay düşer, böylece her şeyi yutan bir adres sonrakilere fırsat bırakır. `TCP_NODELAY` ve `watch` ayarlar. Tanımlayıcıyı ya da -1 döner.
+
+#### `watch(fd)`
+
+Keepalive ve `TCP_USER_TIMEOUT`: haber vermeden giden bir taraf fark edilir.
+
+#### `write_all(fd, data, until)`
+
+Her şeyi yazar. Süre bittiğinde, karşı taraf `kStalled` boyunca hiçbir şey almadığında ya da bağlantı koptuğunda false döner; o zaman baytların bir kısmı yolda olabilir ve arkalarından hiçbir şey gelemez.
+
+#### `read_all(fd, data, size, until)`
+
+Tam bu kadar bayt okur. Zaman verilmezse bağlantı yaşadıkça bekler, `shutdown` onu uyandırır.
+
+#### `addresses`, `left`, `wait_for` (anonim namespace)
+
+`Found` olarak `getaddrinfo`, bir zamana kadar kalan milisaniye (`poll` için) ve bir sinyalden sonra devam eden tek olaylık bir `poll`.
+
 ### `backend/src/network/quic_client.cpp` — kendi thread'inde çalışan QUIC istemcisi, çağrı başına bir stream
 
 QUIC bağlantısı, UDP üzerinde aynı anda birçok bağımsız "stream" (akış) taşıyabilen şifreli bir bağlantıdır. Bu dosya TLS için OpenSSL ile birlikte `ngtcp2` kütüphanesini kullanır. Her `Client` nesnesi tek bir üyeye giden tek bir bağlantıya ve tek bir worker thread'e sahiptir. Bağlantıyla ilgili her şeyi (soketler, zamanlayıcılar, paketler) bu thread yapar. Diğer thread'ler yalnızca bir posta kutusuna (`outbox`) çağrı bırakır ve thread'i bir eventfd ile uyandırır. Her çağrı kendi stream'ini alır, bu yüzden yavaş bir çağrı diğerlerini geciktirmez. Karşı taraf 30 saniye sessiz kalırsa ya da el sıkışma (handshake) başarısız olursa istemci kendini ölü olarak işaretler ve çağıran bir sonraki çağrı için yenisini oluşturur.
@@ -77,11 +116,11 @@ Paylaşılan bir TLS bağlamı (`SSL_CTX`) döndürür. `std::call_once` ile bir
 
 #### `struct Call` (`ansekai::network::quic` içinde)
 
-Cevabını bekleyen tek bir istek. Alanlar: `promise` (paylaşılan bir `std::promise<optional<string>>`, çağıran bunu bekler), `request` (gönderilecek baytlar), `written` (stream'e şimdiye kadar verilen bayt sayısı), `blocked` (stream penceresi dolu, karşı taraf büyütene kadar bekle), `answer` (şimdiye kadar toplanan baytlar).
+Cevabını bekleyen tek bir istek. Alanlar: `promise` (paylaşılan; cevabı ya da bir `peers::Missed` taşır, çağıran bunu bekler), `request` (gönderilecek baytlar), `written` (stream'e şimdiye kadar verilen bayt sayısı), `blocked` (stream penceresi dolu, karşı taraf büyütene kadar bekle), `over` (cevabını aldı ya da almayacak), `answer` (şimdiye kadar toplanan baytlar). İstek, stream kapanana kadar yerinde durur: ngtcp2 kaybolan bir paketi bu baytlardan yeniden gönderir, bu yüzden biten bir çağrı `streams`'ten daha erken çıkmamalıdır.
 
 #### `struct Client::State`
 
-Tek bir bağlantının tüm verisi: `host`, `port`, `verify`, atomik bir `alive` bayrağı, UDP soketi `fd`, eventfd `wake`, worker `thread`, bir `mutex` ve `outbox` deque'si (diğer thread'lerin mutex altında dokunabildiği tek şeyler) ile isteklerinin toplamı `outbox_bytes`, `make_hello` (imzalayan fonksiyon) ve `hello` (bu bağlantı için yaptığı), `streams` (stream id'den `Call`'a harita, yalnızca worker dokunur), ngtcp2 bağlantısı `conn`, OpenSSL `ssl`, kripto yapıştırıcısı `crypto`, `ref` (ngtcp2'nin SSL nesnesinden bağlantıyı bulmak için kullandığı nesne), yerel ve uzak adresler ve `ready` (el sıkışma tamamlanınca ayarlanır).
+Tek bir bağlantının tüm verisi: `host`, `port`, `verify`, atomik bir `alive` bayrağı, `full` (karşı taraf şu an başka stream'e izin vermiyor), UDP soketi `fd`, eventfd `wake`, worker `thread`, bir `mutex` ve `outbox` deque'si (diğer thread'lerin mutex altında dokunabildiği tek şeyler) ile isteklerinin toplamı `outbox_bytes`, `make_hello` (imzalayan fonksiyon) ve `hello` (bu bağlantı için yaptığı), `streams` (stream id'den `Call`'a harita, yalnızca worker dokunur), ngtcp2 bağlantısı `conn`, OpenSSL `ssl`, kripto yapıştırıcısı `crypto`, `ref` (ngtcp2'nin SSL nesnesinden bağlantıyı bulmak için kullandığı nesne), yerel ve uzak adresler ve `ready` (el sıkışma tamamlanınca ayarlanır).
 
 Yıkıcı (destructor) ngtcp2 bağlantısını, SSL nesnesini (önce uygulama verisini temizleyerek), kripto bağlamını serbest bırakır ve iki dosya tanıtıcısını da kapatır. `State` bir `shared_ptr` ile tutulur ve worker thread de bir tane tutar, bu yüzden gerekirse `Client`'tan daha uzun yaşar.
 
@@ -89,13 +128,17 @@ Yıkıcı (destructor) ngtcp2 bağlantısını, SSL nesnesini (önce uygulama ve
 
 ngtcp2_crypto için callback: `ref` verildiğinde bağlantıyı (`State::conn`) döndürür. TLS katmanı yalnızca SSL nesnesini bildiği için gereklidir.
 
+#### `settle(call, answer)`
+
+Bir çağrıya cevabını ya da neden cevapsız kaldığını bir kez verir: stream'inde sonra ne gelirse gelsin hiçbir şey değişmez.
+
 #### `on_stream_data(...)`
 
-Bir cevabın baytları geldiğinde ngtcp2'nin çağırdığı callback. Önce akış kontrolü kredisini geri verir (`ngtcp2_conn_extend_max_stream_offset` ve `ngtcp2_conn_extend_max_offset`), böylece gönderen devam edebilir. Stream bilinen bir çağrıya aitse baytları ekler. Cevap `kMaxAnswer` değerini aşarsa promise'i boş olarak tamamlar ve çağrıyı unutur. FIN bayrağı ayarlıysa (stream sonu) promise'i tüm cevapla tamamlar ve çağrıyı kaldırır. Her zaman 0 döndürür.
+Bir cevabın baytları geldiğinde ngtcp2'nin çağırdığı callback. Önce akış kontrolü kredisini geri verir (`ngtcp2_conn_extend_max_stream_offset` ve `ngtcp2_conn_extend_max_offset`), böylece gönderen devam edebilir. Stream bitmemiş bir çağrıya aitse baytları ekler. Cevap `kMaxAnswer` değerini aşacaksa çağrı `Unanswered` olarak biter, baytları gider ve stream kapatılır (`ngtcp2_conn_shutdown_stream`). FIN bayrağı ayarlıysa (stream sonu) çağıran bütün cevabı alır. Çağrının kendisi `on_stream_close`'a kadar `streams` içinde kalır. Her zaman 0 döndürür.
 
 #### `on_stream_close(...)`
 
-Bir stream kapandığında çağrılan callback. Çağrısı hâlâ bekliyorsa (FIN olmadan kapanmış, örneğin sıfırlanmış), promise boş olarak tamamlanır ve çağrı kaldırılır.
+Bir stream kapandığında çağrılan callback: iki taraf da bitmiştir ve her bayt onaylanmıştır, ya da stream sıfırlanmıştır. Çağrı yalnızca burada `streams`'ten çıkar ve isteği serbest kalır. Hâlâ bekleyen bir çağrı (FIN olmadan kapanmış) `Unanswered` olarak biter.
 
 #### `on_extend_max_stream_data(...)`
 
@@ -111,7 +154,7 @@ Karşı taraf bir stream'in penceresini yükselttiğinde çağrılan callback. O
 
 #### `connect_socket(state)`
 
-Host'u `getaddrinfo` ile (UDP) çözer ve her adres için bloklamayan (non-blocking), close-on-exec bir UDP soketi oluşturup `connect()` eder (UDP için bu yalnızca uzak adresi sabitler). Çalışan ilk adres kazanır; adresi `state.remote` içine kopyalanır. Ardından `getsockname`, `state.local` alanını doldurur. Çözümleme, soket oluşturma veya connect tüm adreslerde başarısız olursa false döndürür. Not: `getaddrinfo` çalışırken çağıranı değil worker thread'i bloklar.
+Host'u `sockets::lookup` ile arar ve onu `kLookupStep` (50 ms) adımlarla, en çok `kLookupTimeout` (5 s) kadar bekler: bu sırada bırakılan bir istemci hemen biter, çünkü onu bırakan bu thread'i bekler. Her adres için bloklamayan, close-on-exec bir UDP soketi oluşturup `connect()` eder (UDP için bu yalnızca uzak adresi sabitler). Çalışan ilk adres kazanır; `state.remote` içinde tutulur. Ardından `getsockname`, `state.local` alanını doldurur. Arama, soket oluşturma veya connect tüm adreslerde başarısız olursa false döndürür.
 
 #### `path_of(state)`
 
@@ -131,13 +174,13 @@ El sıkışmadan sonra, ilk çağrıdan önce: bu TLS bağlantısının gizli de
 
 #### `fail_all(state)`
 
-`alive = false` yapar ve bekleyen her promise'i boş olarak tamamlar: önce stream'lerdeki çağrılar (yalnızca worker'ın verisi), sonra mutex altında `outbox`; `outbox_bytes` da 0 olur. Bekleyen her çağıran bağlantının öldüğünü böyle öğrenir.
+`alive = false` yapar ve bekleyen her çağrıyı bitirir: önce stream'lerdekiler `Unanswered` olarak (yalnızca worker'ın verisi), sonra mutex altında `outbox` içindekiler `Unsent` olarak; `outbox_bytes` da 0 olur. Bekleyen her çağıran bağlantının öldüğünü böyle öğrenir.
 
 #### `run(shared)`
 
 Worker thread'in gövdesi. `start` ve ilk `flush` çağrılır; biri başarısız olursa `fail_all` çağrılır ve thread biter. Sonra, `alive` iken döngü:
 
-1. `ready` ise bir kez `say_hello` çağrılır; sonra mutex altında çağrılar `outbox`'tan `streams`'e taşınır; her biri yeni bir çift yönlü stream üzerindedir (`ngtcp2_conn_open_bidi_stream`) ve isteğinin önünde `hello` durur. Karşı taraf henüz daha fazla stream'e izin vermiyorsa durur ve bir sonraki turda tekrar dener.
+1. `ready` ise bir kez `say_hello` çağrılır; sonra mutex altında çağrılar `outbox`'tan `streams`'e taşınır; her biri yeni bir çift yönlü stream üzerindedir (`ngtcp2_conn_open_bidi_stream`) ve isteğinin önünde `hello` durur. Karşı taraf henüz daha fazla stream'e izin vermiyorsa durur ve bir sonraki turda tekrar dener. Sonra `full`, açılabilecek stream kalıp kalmadığını söyler.
 2. `flush`. Başarısız olursa döngüden çıkılır.
 3. Bekleme süresi `ngtcp2_conn_get_expiry` ile hesaplanır (en fazla 1000 ms) ve UDP soketi ile wake eventfd'si üzerinde `poll` yapılır.
 4. Uyandırıldıysa eventfd sayacı boşaltılır.
@@ -156,7 +199,7 @@ State'i oluşturur, çağrıların başı için `hello`'yu saklar, eventfd'yi ya
 
 #### `Client::alive() const`
 
-Atomik `alive` bayrağını döndürür. `peers.cpp`, ölü bir istemci yerine yenisini oluşturmaya karar vermek için bunu kullanır.
+Bir çağrı daha alıp almadığı: `alive` ve `full` değil. Almıyorsa `peers.cpp` yeni bir istemci yapar; eskisindeki çağrılar bitene kadar sürer. 1.18'e kadar olan bir sunucu bir bağlantıya ömrü boyunca 64 stream verir, bu yüzden orada her 64 çağrı yeni bir bağlantıdan gider.
 
 #### `Client::call(request, timeout)`
 

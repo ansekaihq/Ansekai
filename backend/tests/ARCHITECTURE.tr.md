@@ -10,18 +10,18 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-10 birim programı          e2e çalıştırıcı <----------+
+11 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
  billing_test, link_test,    |                  fuzz/machine.hpp, check.hpp
- shares_test,                |
+ shares_test, members_test,  |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
  ansekai_core                +--> wire.py      ikili oda biçimi, QUIC varint'leri
  (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
-                             +--> 28 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> 29 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Web SDK'yı oynayan Node betikleri
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -141,8 +141,8 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
@@ -332,11 +332,17 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 [part 3](../../guide/tr/backend-tests/part-3.md#ansekaibackendtestse2enativepy--native-sdk-godot-ve-unity-uçtan-uca-testleri)
 
+### `e2e/members.py`
+
+- `test_broken_member`: Test bir üyeyi kendisi oynar (`Member`): bir kodla katılmıştır, kendi anahtarı vardır, HTTP üzerinden cevap verir, gossip konuşur ve bağlantı alır. Main'in ondan ne çıkardığını kanıtlar: bir node'un sayfaları, betikleri ve yönlendirmeleri tarayıcıya hiç ulaşmaz, bitmeyen bir cevap kesilir, okumayı bırakan bir üyeye giden çağrılar zamanında biter ve iki kez gönderilmez, gossip'te başka türde alanlar hiçbir şeyi bitirmez, haberler sertifikayla gelir ve bilinmeyen adlar sorulur, main kendisi hakkındaki daha yüksek bir sayının üstünden devam eder, bir üyenin 16 bağlantısı olur ve çıkarılan bir üye ne çağrı, ne ticket, ne oyuncu, ne de bağlantı alır.
+
+[part 4](../../guide/tr/backend-tests/part-4.md#ansekaibackendtestse2ememberspy--bozuk-ya-da-yanlış-ellerdeki-bir-üye)
+
 ### `e2e/network.py`
 
 - `test_network`: Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yoludur (`X-Ansekai-Admin` başlığında gönderilir).
 - `test_updates`: "Update drain" (güncelleme boşaltma) mekanizmasının çalıştığını kanıtlar. Yeni bir sürüm almak istenen node yeni oda açmaz, çalışan odaların bitmesine izin verir ve odalar bitince kurulum yapar.
-- `test_peer_transports`: Üyelerin birbirini TCP, QUIC ya da HTTP üzerinden çağırabildiğini ve rotaların bunu umursamadığını kanıtlar.
+- `test_peer_transports`: Üyelerin birbirini TCP, QUIC ya da HTTP üzerinden çağırabildiğini ve rotaların bunu umursamadığını kanıtlar. QUIC üzerinden 150 çağrı gider, bir bağlantının başta açtığı stream'den fazla.
 - `test_peer_strangers`: Peer portunun yabancılara karşı güvenli olduğunu kanıtlar. Hello göndermeden 300 düz TCP bağlantısı açar; 256'dan fazlası açık kalamaz (`held <= 256`); HTTP çöpü gönderen bir bağlantı hemen kapatılır; üyeler birbirine hâlâ ulaşır; tüm sessiz bağlantılar birkaç saniye sonra kapatılır.
 - `test_room_network`: En uzun test: main'in bir oyunu, başka bir bölgedeki bir node üzerinde oda çalıştırır.
 - `test_homes`: `{"local": id, "remote": id}` döndürür. Yöneticiye `live` planı verir.
@@ -597,6 +603,17 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `history_looks_back`: `History(4)` 4 kare tutar (argüman kare sayısıdır; test, 0.25 sn aralıkla 0 ile 2.25 arasındaki karelerden sonra tutulan en eskinin 1.25 olduğunu gösterir).
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsrooms_testcpp--wire-formatı-oda-durumu-replicası-vuruş-kontrolü-geçmişi)
+
+### `members_test.cpp`
+
+- `writes_end_in_time`, `slow_readers_end_too`, `writes_break_and_arrive`, `reads_end_in_time`, `connects`: `network/sockets.hpp` fonksiyonları süreleri bitince biter, karşı taraf arada bir bayt alıp verse bile; ayrılan bir tarafı fark eder ve bir sorun yoksa her şeyi taşır.
+- `answers_have_a_limit`: `http::collect` sınırının ötesinde bayt almaz.
+- `headers_stay_one_line`: Bir gövdenin türündeki ya da bir başlıktaki satır sonu yeni bir başlık başlatmaz.
+- `members_rest`: Cevapsız üç çağrı bir üyeyi dinlendirir, diğerleri devam eder.
+- `certificates`: Yanlış türde bir alan sertifika olmaz ve yeni bir sertifika öncekinden sonradır.
+- `addresses_stay`: Bir üyenin adresleri ad sunucusu cevap vermezken ve bir değişiklikten sonra on dakika açık kalır.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsmembers_testcpp--üyeler-arasında-zamanında-biten-çağrılar)
 
 ### `shares_test.cpp`
 

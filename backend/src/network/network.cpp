@@ -2,10 +2,13 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/json.hpp"
+#include "ansekai/http/collect.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
+#include "ansekai/network/sockets.hpp"
 #include "ansekai/network/updating.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/alerts.hpp"
@@ -29,11 +32,13 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <map>
 #include <set>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <sstream>
 #include <string_view>
 #include <vector>
 
@@ -70,9 +75,13 @@ constexpr int64_t kMaxProofAge = 60; // Seconds, a proof of a member is good for
 constexpr const char *kDefaultRegion = "Default";
 constexpr std::size_t kMaxName = 253;                    // The longest domain
 constexpr long kTimeoutSeconds = 10;
+constexpr std::chrono::seconds kLookupTimeout(3);       // For the addresses of all members together
+constexpr std::chrono::minutes kKeepAddress(10);         // An address a name no longer points to stays open this long, some names give their addresses in turns
 
 namespace
 {
+    namespace sockets = ansekai::network::sockets;
+
     struct Key
     {
         std::string id;
@@ -284,7 +293,7 @@ namespace
                                {"joinedAt", *row[2]},
                                {"gossipPort", std::stoi(*row[3])},
                                {"region", *row[4]},
-                               {"certificate", json::parse(*row[5], nullptr, false)}});
+                               {"certificate", ansekai::core::parse_json(*row[5])}});
         }
 
         return members;
@@ -297,13 +306,6 @@ namespace
         return field != body.end() && field->is_number_unsigned() && field->get<uint64_t>() <= 65535 ? static_cast<uint16_t>(field->get<uint64_t>()) : 0;
     }
 
-    std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
-    {
-        static_cast<std::string *>(output)->append(data, size * count);
-
-        return size * count;
-    }
-
     // Post JSON and get the status with the body, a status of 0 means that nothing answered
     std::pair<long, std::string> post_json(const std::string &url, const std::string &body)
     {
@@ -311,14 +313,14 @@ namespace
         std::string format = std::string(ansekai::network::protocol::kHeader) + ": " + std::to_string(ansekai::network::protocol::sending());
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(curl_slist_append(nullptr, "Content-Type: application/json"), format.c_str()),
                                                                             curl_slist_free_all);
-        std::string answer;
+        ansekai::http::Collected answer;
 
         curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
         curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.c_str());
         curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, kTimeoutSeconds);
         curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, collect);
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, ansekai::http::collect);
         curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &answer);
 
         long status = 0;
@@ -330,7 +332,7 @@ namespace
 
         curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
 
-        return {status, std::move(answer)};
+        return {status, std::move(answer.body)};
     }
 
     // Ask the main to admit this server. The code names the main and the key it signs with: an answer signed with another one is from somebody else
@@ -340,7 +342,7 @@ namespace
                                    {"memberKey", own.public_key}}
                                   .dump();
         auto [status, text] = post_json(ansekai::network::url_of(invite.main) + "/api/network/join", request);
-        json answer = json::parse(text, nullptr, false);
+        json answer = ansekai::core::parse_json(text);
 
         if (status == 200 && answer.is_object() && text_field(answer, "network") == invite.network && answer.contains("members") && answer["members"].is_array() &&
             text_field(answer, "gossipKey").size() == kGossipKeyBytes * 2 && text_field(answer, "ticketKey") == invite.ticket_key && answer.contains("certificate") &&
@@ -447,7 +449,7 @@ namespace
             return error_response(404, "not_the_main");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -541,6 +543,7 @@ namespace
             transaction.commit();
         }
 
+        ansekai::network::homes::load_members(database);
         ansekai::network::gossip::admit(name, "node", region, gossip_port, certificate);
         ansekai::site::alerts::tell("A server joined the network", name + " in " + region + ". If you made no code for it, take it out on the network page.");
 
@@ -638,7 +641,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string name = body.is_object() ? trim_name(text_field(body, "name")) : "";
         auto settings = ansekai::site::settings();
 
@@ -692,7 +695,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string id = body.is_object() ? text_field(body, "id") : "";
 
         if (!hex(id, 16) || ansekai::db::thread_connection().query("DELETE FROM network_invites WHERE left(code_hash, 16) = $1 AND used_at IS NULL RETURNING 1", {id}).empty())
@@ -750,7 +753,7 @@ namespace
             asked.emplace_back(*row[0], std::async(std::launch::async, [name = *row[0], ticket = ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60))]() -> json
             {
                 auto answer = ansekai::network::homes::call_member(name, "GET", "/api/network/databases", "", "", ticket);
-                json state = answer && answer->status == 200 ? json::parse(answer->body, nullptr, false) : json(nullptr);
+                json state = answer && answer->status == 200 ? ansekai::core::parse_json(answer->body) : json(nullptr);
 
                 if (!state.is_object())
                 {
@@ -781,7 +784,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string user = body.is_object() ? text_field(body, "user") : "";
         std::string password = body.is_object() ? text_field(body, "password") : "";
 
@@ -817,7 +820,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string transport = body.is_object() ? text_field(body, "transport") : "";
 
         if (!ansekai::auth::is_json(request) || !ansekai::network::peers::transport_from(transport))
@@ -842,7 +845,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("public") || !body["public"].is_boolean() || !body.contains("landing") ||
             !body["landing"].is_boolean())
@@ -959,7 +962,7 @@ namespace
 
         for (const auto &row : database.query("SELECT certificate FROM network_members WHERE name = $1", {name}))
         {
-            key = ansekai::network::certificate_key(json::parse(*row[0], nullptr, false));
+            key = ansekai::network::certificate_key(ansekai::core::parse_json(*row[0]));
         }
 
         database.query("INSERT INTO network_removed (name, member_key) VALUES ($1, $2) ON CONFLICT DO NOTHING", {name, key});
@@ -985,6 +988,7 @@ namespace
             {
                 take_out(database, name.get<std::string>());
                 ansekai::network::gossip::forget(name.get<std::string>());
+                ansekai::network::peers::drop(name.get<std::string>());
             }
         }
 
@@ -998,10 +1002,11 @@ namespace
             {
                 for (const auto &row : database.query("SELECT certificate FROM network_members WHERE name = $1", {name}))
                 {
-                    if (ansekai::network::certificate_key(json::parse(*row[0], nullptr, false)) == key)
+                    if (ansekai::network::certificate_key(ansekai::core::parse_json(*row[0])) == key)
                     {
                         database.query("DELETE FROM network_members WHERE name = $1", {name});
                         ansekai::network::gossip::drop(name);
+                        ansekai::network::peers::drop(name);
                     }
                 }
             }
@@ -1016,7 +1021,7 @@ namespace
     Response node_rekey(const Request &request)
     {
         auto ticket = ansekai::network::homes::read_ticket(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (ansekai::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
         {
@@ -1041,7 +1046,7 @@ namespace
     Response node_update(const Request &request)
     {
         auto ticket = ansekai::network::homes::read_ticket(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (ansekai::site::settings()->role != "node" || !ticket || ticket->user != "-" || ticket->game != "-")
         {
@@ -1065,7 +1070,7 @@ namespace
     Response key_for_member(const Request &request)
     {
         auto settings = ansekai::site::settings();
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (settings->role != "main" || settings->network_id.empty())
         {
@@ -1124,7 +1129,7 @@ namespace
 
         if (member_key_text(member_key) && member_key != kept_key)
         {
-            certificate = ansekai::network::certify(settings->ticket_private, name, *rows.front()[1], *rows.front()[2], member_key);
+            certificate = ansekai::network::certify(settings->ticket_private, name, *rows.front()[1], *rows.front()[2], member_key, ansekai::core::parse_json(certificate));
             database.query("UPDATE network_members SET member_key = $1, certificate = $2 WHERE name = $3", {member_key, certificate, name});
         }
 
@@ -1134,7 +1139,7 @@ namespace
                              {"forgotten", forgotten_keys(database)},
                              {"scylla", scylla_json(*settings)},
                              {"peerTransport", settings->peer_transport},
-                             {"certificate", json::parse(certificate, nullptr, false)}}
+                             {"certificate", ansekai::core::parse_json(certificate)}}
                             .dump()};
     }
 
@@ -1166,7 +1171,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string name = body.is_object() ? text_field(body, "name") : "";
 
         if (name.empty() || !body.contains("deadline") || !body["deadline"].is_number_integer())
@@ -1204,7 +1209,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string name = body.is_object() ? text_field(body, "name") : "";
         auto settings = ansekai::site::settings();
         auto &database = ansekai::db::thread_connection();
@@ -1253,6 +1258,7 @@ namespace
 
         load_forgotten(database);
         ansekai::site::load(database);
+        ansekai::network::homes::load_members(database);
 
         if (forget)
         {
@@ -1263,6 +1269,7 @@ namespace
             ansekai::network::gossip::forget(name);
         }
 
+        ansekai::network::peers::drop(name);
         push_keys(database);
 
         auto games = database.query("SELECT count(*) FROM games WHERE home = $1", {name});
@@ -1306,40 +1313,36 @@ namespace
 {
     std::filesystem::path members_file;
 
-    // Every address a member name points to, v4 and v6: the firewall must know the one the member calls from
-    void addresses_of(const std::string &name, std::set<std::string> &into)
+    // The addresses each member was seen at and when, only the jobs of the network use it
+    std::map<std::string, std::map<std::string, std::chrono::steady_clock::time_point>> addresses_seen;
+
+    // The host in the name of a member
+    std::string host_of(std::string_view name)
     {
-        std::string_view host = name;
-
-        if (std::size_t scheme = host.find("://"); scheme != std::string_view::npos)
+        if (std::size_t scheme = name.find("://"); scheme != std::string_view::npos)
         {
-            host.remove_prefix(scheme + 3);
+            name.remove_prefix(scheme + 3);
         }
 
-        host = host.substr(0, host.find('/'));
-        host = host.starts_with('[') ? host.substr(1, host.find(']') - 1) : host.substr(0, host.find(':'));
+        name = name.substr(0, name.find('/'));
 
-        addrinfo hints{};
-        addrinfo *found = nullptr;
+        return std::string(name.starts_with('[') ? name.substr(1, name.find(']') - 1) : name.substr(0, name.find(':')));
+    }
 
-        hints.ai_socktype = SOCK_DGRAM;
+    std::vector<std::string> lines_of(const std::string &text)
+    {
+        std::istringstream stream(text);
+        std::vector<std::string> lines;
 
-        if (getaddrinfo(std::string(host).c_str(), nullptr, &hints, &found) != 0)
+        for (std::string line; std::getline(stream, line);)
         {
-            return;
-        }
-
-        std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> guard(found, freeaddrinfo);
-
-        for (addrinfo *entry = found; entry != nullptr; entry = entry->ai_next)
-        {
-            char text[NI_MAXHOST];
-
-            if (getnameinfo(entry->ai_addr, entry->ai_addrlen, text, sizeof(text), nullptr, 0, NI_NUMERICHOST) == 0)
+            if (!line.empty() && !line.starts_with('#'))
             {
-                into.insert(text);
+                lines.push_back(line);
             }
         }
+
+        return lines;
     }
 } // namespace
 
@@ -1349,6 +1352,34 @@ namespace
 void ansekai::network::configure(const core::Config &config)
 {
     members_file = config.members_path;
+}
+
+/**
+ * The addresses of a member that stay open
+ */
+std::set<std::string> ansekai::network::open_addresses(std::map<std::string, std::chrono::steady_clock::time_point> &seen, const std::optional<std::vector<std::string>> &found,
+                                                       const std::vector<std::string> &listed, std::chrono::steady_clock::time_point now)
+{
+    // Without an answer the addresses of the last one stay, the member didn't go anywhere because a name server did.
+    // As long as it has none, one of the listed ones may be its own and none of them goes
+    if (!found && seen.empty())
+    {
+        return {listed.begin(), listed.end()};
+    }
+
+    if (found)
+    {
+        for (const std::string &address : *found)
+        {
+            seen[address] = now;
+        }
+
+        std::erase_if(seen, [now](const auto &entry) { return now - entry.second > kKeepAddress; });
+    }
+
+    auto names = seen | std::views::keys;
+
+    return {names.begin(), names.end()};
 }
 
 /**
@@ -1363,11 +1394,49 @@ void ansekai::network::write_members(Database &database)
         return;
     }
 
-    std::set<std::string> addresses;
+    std::string before;
+
+    if (std::ifstream current(members_file); current)
+    {
+        before.assign((std::istreambuf_iterator<char>(current)), std::istreambuf_iterator<char>());
+    }
+
+    // Every address a member name points to, v4 and v6: the firewall must know the one the member calls from. All names are asked at once
+    std::vector<std::pair<std::string, std::future<sockets::Found>>> asked;
 
     for (const auto &row : database.query("SELECT name FROM network_members WHERE name <> $1", {settings->node_name}))
     {
-        addresses_of(*row[0], addresses);
+        asked.emplace_back(*row[0], sockets::lookup(host_of(*row[0]), 0, SOCK_DGRAM));
+    }
+
+    std::erase_if(addresses_seen, [&asked](const auto &entry) { return std::ranges::none_of(asked, [&entry](const auto &item) { return item.first == entry.first; }); });
+
+    auto until = std::chrono::steady_clock::now() + kLookupTimeout;
+    std::set<std::string> addresses;
+
+    for (auto &[name, answer] : asked)
+    {
+        auto answered = answer.wait_until(until) == std::future_status::ready ? answer.get() : std::nullopt;
+        std::optional<std::vector<std::string>> found;
+
+        for (const sockets::Address &address : answered ? *answered : std::vector<sockets::Address>())
+        {
+            char text[NI_MAXHOST];
+
+            if (getnameinfo(reinterpret_cast<const sockaddr *>(&address.value), address.size, text, sizeof(text), nullptr, 0, NI_NUMERICHOST) == 0)
+            {
+                found = found ? std::move(found) : std::vector<std::string>();
+                found->push_back(text);
+            }
+        }
+
+        // The name exists without an address, that is an answer too
+        if (answered && !found)
+        {
+            found.emplace();
+        }
+
+        addresses.merge(open_addresses(addresses_seen[name], found, lines_of(before), std::chrono::steady_clock::now()));
     }
 
     std::string text = "# The addresses of the other members of the network, the server writes them and ansekai-firewall opens its ports to them\n";
@@ -1378,14 +1447,9 @@ void ansekai::network::write_members(Database &database)
     }
 
     // Most minutes nothing changed, the file and its time stay
-    if (std::ifstream current(members_file); current)
+    if (before == text)
     {
-        std::string before((std::istreambuf_iterator<char>(current)), std::istreambuf_iterator<char>());
-
-        if (before == text)
-        {
-            return;
-        }
+        return;
     }
 
     // A file is replaced in one rename, root never reads half of it
@@ -1426,9 +1490,17 @@ std::string ansekai::network::clean_region(const std::string &text)
 /**
  * A certificate of the main for a member
  */
-std::string ansekai::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key)
+std::string ansekai::network::certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key,
+                                      const json &before)
 {
     int64_t issued = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+
+    // Members take a certificate over the one they know only when it was signed later, a clock that was ahead for a while and went back changes nothing about that
+    if (before.is_object() && before.contains("issued") && before["issued"].is_number_integer())
+    {
+        issued = std::max(issued, before["issued"].get<int64_t>() + 1);
+    }
+
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(issued);
     json certificate = {{"name", name}, {"role", role}, {"region", region}, {"issued", issued}, {"signature", ansekai::auth::sign(private_key, text)}};
 
@@ -1455,7 +1527,8 @@ std::string ansekai::network::certificate_key(const json &certificate)
  */
 bool ansekai::network::certified(const json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key)
 {
-    if (!certificate.is_object() || certificate.value("name", "") != name || certificate.value("role", "") != role || certificate.value("region", "") != region ||
+    // It may come from any member: a field of another type makes it no certificate, never an error that ends the thread
+    if (!certificate.is_object() || text_field(certificate, "name") != name || text_field(certificate, "role") != role || text_field(certificate, "region") != region ||
         !certificate.contains("issued") || !certificate["issued"].is_number_integer() || public_key.empty())
     {
         return false;
@@ -1463,7 +1536,7 @@ bool ansekai::network::certified(const json &certificate, const std::string &nam
 
     std::string text = std::string(kCertificatePrefix) + "\n" + name + "\n" + role + "\n" + region + "\n" + std::to_string(certificate["issued"].get<int64_t>());
 
-    if (!ansekai::auth::verify_signature(public_key, text, certificate.value("signature", "")))
+    if (!ansekai::auth::verify_signature(public_key, text, text_field(certificate, "signature")))
     {
         return false;
     }
@@ -1501,7 +1574,7 @@ std::string ansekai::network::member_key(const std::string &name)
     // Gossip hasn't started yet or doesn't know it, the database has what it heard before
     auto rows = ansekai::db::thread_connection().query("SELECT certificate FROM network_members WHERE name = $1", {name});
 
-    return rows.empty() ? "" : certificate_key(json::parse(*rows.front()[0], nullptr, false));
+    return rows.empty() ? "" : certificate_key(ansekai::core::parse_json(*rows.front()[0]));
 }
 
 /**
@@ -1573,14 +1646,14 @@ void ansekai::network::certify_members(Database &database)
 
     for (const auto &row : database.query("SELECT name, role, region, certificate, member_key FROM network_members"))
     {
-        json known = json::parse(*row[3], nullptr, false);
+        json known = ansekai::core::parse_json(*row[3]);
 
         if (certified(known, *row[0], *row[1], *row[2], settings->ticket_public) && certificate_key(known) == *row[4])
         {
             continue;
         }
 
-        std::string certificate = certify(settings->ticket_private, *row[0], *row[1], *row[2], *row[4]);
+        std::string certificate = certify(settings->ticket_private, *row[0], *row[1], *row[2], *row[4], known);
 
         database.query("UPDATE network_members SET certificate = $1 WHERE name = $2", {certificate, *row[0]});
 
@@ -1619,9 +1692,9 @@ void ansekai::network::refresh_key(Database &database)
                  {"memberKey", settings->member_public},
                  {"signature", settings->member_private.empty() ? "" : ansekai::auth::sign(settings->member_private, keys_text(settings->network_id, settings->node_name, time))}};
     auto [status, text] = post_json(url_of(*main.front()[0]) + "/api/network/key", body.dump());
-    json answer = json::parse(text, nullptr, false);
+    json answer = ansekai::core::parse_json(text);
 
-    if (status == 403 && answer.is_object() && answer.value("error", "") == "removed")
+    if (status == 403 && answer.is_object() && text_field(answer, "error") == "removed")
     {
         std::cerr << "the main took this server out of the network" << std::endl;
         return;
@@ -1671,7 +1744,7 @@ void ansekai::network::refresh_key(Database &database)
     // The certificate with the key of this server, gossip carries it to the others from the next round on
     // It is checked with the region the main signed: a region renamed here that the main doesn't know yet mustn't keep this server from signing
     if (answer.contains("certificate") && answer["certificate"].is_object() && answer["certificate"].dump() != settings->certificate &&
-        certified(answer["certificate"], settings->node_name, "node", answer["certificate"].value("region", ""), settings->ticket_public) &&
+        certified(answer["certificate"], settings->node_name, "node", text_field(answer["certificate"], "region"), settings->ticket_public) &&
         certificate_key(answer["certificate"]) == settings->member_public)
     {
         database.query("UPDATE site_settings SET certificate = $1", {answer["certificate"].dump()});

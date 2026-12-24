@@ -6,8 +6,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ansekai::network
 {
@@ -16,7 +21,14 @@ namespace ansekai::network
 
     // Write the addresses of every other member, ansekai-firewall of root opens gossip and the calls of members to them.
     // A server that joins later is let in within a minute on every member, nobody lists addresses by hand
+    // A name server that doesn't answer, or gives another address for a moment, closes nothing: an address stays for a while after it was seen last
     void write_members(db::Database &database);
+
+    // The addresses of a member that stay open, from the ones it was seen at and when, and the ones the name server gave now, nothing when it didn't answer.
+    // Listed are the addresses of all members from before this process started: they stay for a member
+    // nothing else is known of, until the name server answers
+    std::set<std::string> open_addresses(std::map<std::string, std::chrono::steady_clock::time_point> &seen, const std::optional<std::vector<std::string>> &found,
+                                         const std::vector<std::string> &listed, std::chrono::steady_clock::time_point now);
 
     // Run at start, after the settings are loaded
     // A main from before networks gets one, a new server with a join code in .env joins without the setup page
@@ -34,7 +46,9 @@ namespace ansekai::network
 
     // A certificate of the main for a member as JSON text: its name, role and region with the time, signed with the private key of tickets
     // With the key of the member in it, the public half of the pair the member signs gossip and its calls with
-    std::string certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key = "");
+    // The one it had before, when there was one: the new one is always the later one, whatever the clock says
+    std::string certify(const std::string &private_key, const std::string &name, const std::string &role, const std::string &region, const std::string &key = "",
+                        const nlohmann::json &before = nullptr);
 
     // Is it a certificate of the main for exactly this member, a member nobody signed is no member
     bool certified(const nlohmann::json &certificate, const std::string &name, const std::string &role, const std::string &region, const std::string &public_key);

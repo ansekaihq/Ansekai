@@ -20,8 +20,31 @@ command -v ufw >/dev/null && ufw status | grep -q "^Status: active" || exit 0
 # The addresses install.sh was given, they stay open whatever the server writes
 manual=$(sed -n 's/^members=//p' "$conf" 2>/dev/null | tr ',' ' ')
 
+# One way to write every address: ufw shows 10.0.0.5/32 as 10.0.0.5 and 2001:DB8:0::1 as 2001:db8::1, compared as text such a one would
+# be closed and opened again every minute. An IP of v4 or v6 with a range if it has one, nothing else reaches ufw. A wide range isn't a member:
+# 0.0.0.0/0, or two halves of it, would open gossip and the calls of members to everyone, and the file of members is written by the server
+clean() {
+    python3 -I -c '
+import ipaddress, sys
+
+for word in sys.stdin.buffer.read().decode(errors="replace").split():
+    try:
+        net = ipaddress.ip_network(word, strict=False)
+    except ValueError:
+        continue
+
+    if net.version == 6 and net.prefixlen == 128 and net.network_address.ipv4_mapped:
+        net = ipaddress.ip_network(net.network_address.ipv4_mapped)
+
+    if net.prefixlen < (48 if net.version == 6 else 16) or net.network_address.is_multicast or net.network_address.is_unspecified:
+        continue
+
+    print(net.network_address if net.prefixlen == net.max_prefixlen else net)
+'
+}
+
 # Opened once and only read when what was opened is a plain file, the server could swap the name after any check of it
-written=$(python3 -I - "$file" <<'EOF' | { grep -v '^#' || true; } | tr -d '\0'
+written=$(python3 -I - "$file" <<'EOF' | { grep -av '^#' || true; } | tr -d '\0'
 import os, stat, sys
 
 try:
@@ -34,36 +57,25 @@ except OSError:
 EOF
 )
 
-if [[ $(grep -c . <<<"$written" || true) -gt $limit ]]; then
+if [[ $(grep -ac . <<<"$written" || true) -gt $limit ]]; then
     echo "ansekai-firewall: $file lists more than $limit members, it is ignored" >&2
     written=""
 fi
 
 declare -A wanted=()
+cleaned=$(printf '%s\n' $manual $written | clean) # An error ends the script here, no list is no reason to close every port
 
-for address in $manual $written; do
-    # An IP of v4 or v6 with a range if it has one, nothing else reaches ufw. A wide range isn't a member: 0.0.0.0/0, or two halves of it,
-    # would open gossip and the calls of members to everyone, and the file of members is written by the server
-    [[ "$address" =~ ^[0-9a-fA-F.:]+(/([0-9]{1,3}))?$ ]] || continue
-    prefix=${BASH_REMATCH[2]}
-
-    if [[ -n $prefix ]]; then
-        if [[ $address == *:* ]]; then
-            ((prefix >= 48 && prefix <= 128)) || continue
-        else
-            ((prefix >= 16 && prefix <= 32)) || continue
-        fi
-    fi
-
-    wanted[$address]=1
-done
+while read -r address; do
+    [[ -n "$address" ]] && wanted[$address]=1
+done <<<"$cleaned"
 
 # What is open now, by the address of each rule of ours
 declare -A have=()
+shown=$(ufw status) || exit 0 # ufw is busy with another change, the next minute asks again
 
 while read -r address; do
     [[ -n "$address" ]] && have[$address]=1
-done < <(ufw status | awk '/ansekai-member/ { for (i = 2; i <= NF; i++) if ($i == "#") print $(i - 1) }' | sort -u)
+done < <(awk '/ansekai-member/ { for (i = 2; i <= NF; i++) if ($i == "#") print $(i - 1) }' <<<"$shown" | sort -u)
 
 for address in "${!wanted[@]}"; do
     if [[ -z "${have[$address]:-}" ]]; then

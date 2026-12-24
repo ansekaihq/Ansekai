@@ -237,6 +237,10 @@ Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`
 
 `cluster`: bir sunucunun kodla nasıl katıldığı, yalnızca main'in kabul ettiği ve anahtarının kodla geldiği, bir ada ne olduğu, ScyllaDB girişi ve TLS, imzalı satırlar, Ağ sayfasının hangi veritabanlarını gösterdiği, tek bir üye için olan ve bir kez geçerli çağrılar, biçim 3. `configuration`: `ANSEKAI_NETWORK_KEY` bir katılım kodu alır, `ANSEKAI_NETWORK_SEEDS` yoktur, `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` ve `ANSEKAI_SCYLLA_CA`. `installing`: bir oyun node'u kodla katılır.
 
+### `175_gossip_incarnation.sql` — bir sunucunun ayakta olduğunu söylediği sayı
+
+`site_settings.gossip_incarnation` (bigint, 0): bu sunucunun diğerlerine söylediği son incarnation. Bir sonraki başlangıç onun üstünden devam eder, saat önceden ileri olup geri alınmış olsa bile.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |

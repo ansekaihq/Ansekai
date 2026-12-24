@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,10 +42,17 @@ namespace ansekai::network::peers
 
     using Headers = std::vector<std::pair<std::string, std::string>>;
 
-    // Send a request to a member over the transport of the network, empty means that HTTP has to take it
+    // Why a call has no answer
+    enum class Missed
+    {
+        Unsent,     // The member never had all of it, HTTP has to take it
+        Unanswered, // The member may have run it: only a call that may run twice goes over HTTP too
+    };
+
+    // Send a request to a member over the transport of the network
     // The target is the path with its query, like /api/network/rooms/join
-    // A call that can't wait long gives its time, past it the answer counts as missing
-    std::optional<Answer> call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
+    // A call that can't wait long gives its time: finding the member, connecting and writing are part of it, past it the answer counts as missing
+    std::expected<Answer, Missed> call(const std::string &member, std::string_view method, std::string_view target, const Headers &headers, std::string_view body,
                                std::string_view content_type, std::chrono::milliseconds timeout = std::chrono::seconds(15));
 
     // What the calls of this server did on each transport since it started, for the network page
@@ -56,6 +64,9 @@ namespace ansekai::network::peers
     };
 
     Counts counts(Transport transport);
+
+    // Let the connections to a member go, the main took it out of the network
+    void drop(const std::string &member);
 
     // Run the bytes of a call of a member and give the bytes of its answer, the QUIC server uses this for each stream
     std::string answer_request(const http::Router &router, std::string_view request, const std::string &peer);

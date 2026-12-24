@@ -49,6 +49,45 @@ Step by step:
 
 ## Files
 
+### `backend/include/ansekai/network/sockets.hpp` and `backend/src/network/sockets.cpp` — sockets that end in time
+
+Blocking work on a socket between members. Every function has a time it ends at, whatever the other side or a name server does. Used by `peers.cpp`, `quic_client.cpp`, `gossip.cpp` and `network.cpp`; tested in `tests/members_test.cpp`.
+
+#### Constants
+
+- `kStalled` = 5 s: the other side took no byte for this long, a write gives up.
+- `kProbeAfter`, `kProbeEvery`, `kProbes` = 15 s, 5 s, 3: keepalive of a quiet connection.
+- `kUnacknowledged` = 10,000 ms: how long sent bytes wait for a word of the other side (`TCP_USER_TIMEOUT`).
+- `kMaxLookups` = 256: threads that wait for a name server at once.
+
+#### `struct Address`, `Found`
+
+`Address` is a socket address with its size. `Found` is what a lookup gives: a list of them, empty when the name has no address, nothing at all when the name server didn't answer.
+
+#### `lookup(host, port, type, family)`
+
+Gives a future of `Found`. An IP needs no name server and is there at once. A name is looked up with `getaddrinfo` on a thread of its own that touches nothing but its promise, so the caller waits as long as it wants and leaves.
+
+#### `connect(host, port, until)`
+
+Looks the host up and tries its addresses one after the other with a non-blocking connect; each has its share of the time that is left, so an address that swallows everything leaves the next ones a chance. Sets `TCP_NODELAY` and `watch`. The descriptor, or -1.
+
+#### `watch(fd)`
+
+Keepalive and `TCP_USER_TIMEOUT`: a side that went away without a word is noticed.
+
+#### `write_all(fd, data, until)`
+
+Writes everything. False when the time is over, when the other side took nothing for `kStalled` or when the connection broke; some bytes may be on their way then, and nothing can follow them.
+
+#### `read_all(fd, data, size, until)`
+
+Reads exactly this many bytes. Without a time it waits as long as the connection lives, `shutdown` wakes it.
+
+#### `addresses`, `left`, `wait_for` (anonymous namespace)
+
+`getaddrinfo` as a `Found`, the milliseconds until a time for `poll`, and a `poll` for one event that goes on after a signal.
+
 ### `backend/src/network/quic_client.cpp` — a QUIC client on its own thread, one stream per call
 
 A QUIC connection is an encrypted connection over UDP that can carry many independent "streams" at once. This file uses the `ngtcp2` library with OpenSSL for TLS. Each `Client` object owns one connection to one member and one worker thread. The thread does everything with the connection (sockets, timers, packets). Other threads only drop calls in a mailbox (`outbox`) and wake the thread through an eventfd. Each call gets its own stream, so a slow call does not hold back the others. When the other side goes quiet for 30 seconds or the handshake fails, the client marks itself dead, and the caller makes a new one for the next call.
@@ -77,11 +116,11 @@ Returns a shared TLS context (`SSL_CTX`). There are two, made once with `std::ca
 
 #### `struct Call` (in `ansekai::network::quic`)
 
-One request waiting for its answer. Fields: `promise` (a shared `std::promise<optional<string>>`, the caller waits on it), `request` (bytes to send), `written` (how many bytes were already given to the stream), `blocked` (the stream window is full, wait until the other side grows it), `answer` (bytes collected so far).
+One request waiting for its answer. Fields: `promise` (shared, of the answer or a `peers::Missed`, the caller waits on it), `request` (bytes to send), `written` (how many bytes were already given to the stream), `blocked` (the stream window is full, wait until the other side grows it), `over` (it has its answer or gets none), `answer` (bytes collected so far). The request stays where it is until the stream closes: ngtcp2 sends a lost packet again from these bytes, so a call that is over must not leave `streams` earlier.
 
 #### `struct Client::State`
 
-All the data of one connection: `host`, `port`, `verify`, an atomic `alive` flag, the UDP socket `fd`, the eventfd `wake`, the worker `thread`, a `mutex` and the `outbox` deque (the only things other threads may touch, under the mutex) with `outbox_bytes`, the sum of its requests, `make_hello` (the function that signs) and `hello` (what it made for this connection), `streams` (map of stream id to `Call`, only the worker touches it), the ngtcp2 connection `conn`, the OpenSSL `ssl`, the crypto glue `crypto`, `ref` (the object ngtcp2 uses to find the connection from the SSL object), the local and remote addresses, and `ready` (set when the handshake is complete).
+All the data of one connection: `host`, `port`, `verify`, an atomic `alive` flag, `full` (the other side allows no more streams now), the UDP socket `fd`, the eventfd `wake`, the worker `thread`, a `mutex` and the `outbox` deque (the only things other threads may touch, under the mutex) with `outbox_bytes`, the sum of its requests, `make_hello` (the function that signs) and `hello` (what it made for this connection), `streams` (map of stream id to `Call`, only the worker touches it), the ngtcp2 connection `conn`, the OpenSSL `ssl`, the crypto glue `crypto`, `ref` (the object ngtcp2 uses to find the connection from the SSL object), the local and remote addresses, and `ready` (set when the handshake is complete).
 
 The destructor frees the ngtcp2 connection, the SSL object (clearing its app data first), the crypto context and closes both file descriptors. The `State` is held by a `shared_ptr`, and the worker thread holds one too, so it outlives the `Client` if needed.
 
@@ -89,13 +128,17 @@ The destructor frees the ngtcp2 connection, the SSL object (clearing its app dat
 
 Callback for ngtcp2_crypto: given the `ref`, returns the connection (`State::conn`). Needed because the TLS layer only knows the SSL object.
 
+#### `settle(call, answer)`
+
+Gives a call its answer, or why it has none, once: whatever comes on its stream after that changes nothing.
+
 #### `on_stream_data(...)`
 
-ngtcp2 callback when bytes of an answer arrive. It first gives flow-control credit back (`ngtcp2_conn_extend_max_stream_offset` and `ngtcp2_conn_extend_max_offset`) so the sender can continue. If the stream belongs to a known call, it appends the bytes. If the answer grows over `kMaxAnswer`, it completes the promise with nothing and forgets the call. If the FIN flag is set (end of stream), it completes the promise with the whole answer and removes the call. Returns 0 always.
+ngtcp2 callback when bytes of an answer arrive. It first gives flow-control credit back (`ngtcp2_conn_extend_max_stream_offset` and `ngtcp2_conn_extend_max_offset`) so the sender can continue. If the stream belongs to a call that isn't over, it appends the bytes. If the answer would grow over `kMaxAnswer`, the call ends `Unanswered`, its bytes go and the stream is shut down (`ngtcp2_conn_shutdown_stream`). If the FIN flag is set (end of stream), the caller gets the whole answer. The call itself stays in `streams` until `on_stream_close`. Returns 0 always.
 
 #### `on_stream_close(...)`
 
-Callback when a stream closes. If its call is still waiting (closed without FIN, for example reset), the promise is completed with nothing and the call is removed.
+Callback when a stream closes: both ends are done and every byte was acknowledged, or it was reset. Only here the call leaves `streams` and its request is freed. One that is still waiting (closed without FIN) ends `Unanswered`.
 
 #### `on_extend_max_stream_data(...)`
 
@@ -111,7 +154,7 @@ Sets `ready = true`. Only after this does `run` open streams for waiting calls.
 
 #### `connect_socket(state)`
 
-Resolves the host with `getaddrinfo` (UDP), and for each address makes a non-blocking, close-on-exec UDP socket and `connect()`s it (for UDP this only fixes the remote address). The first address that works wins; its address is copied to `state.remote`. Then `getsockname` fills `state.local`. Returns false if resolving, socket creation or connect fails for all addresses. Note: `getaddrinfo` blocks the worker thread (not the caller) while it runs.
+Looks the host up with `sockets::lookup` and waits for it in steps of `kLookupStep` (50 ms), `kLookupTimeout` (5 s) at most: a client that is let go meanwhile ends at once, and who lets it go waits for this thread. For each address it makes a non-blocking, close-on-exec UDP socket and `connect()`s it (for UDP this only fixes the remote address). The first address that works wins; it is kept in `state.remote`. Then `getsockname` fills `state.local`. Returns false if the lookup, socket creation or connect fails for all addresses.
 
 #### `path_of(state)`
 
@@ -131,13 +174,13 @@ After the handshake, before the first call: exports the secret of this TLS conne
 
 #### `fail_all(state)`
 
-Sets `alive = false` and completes every waiting promise with nothing: the calls on streams first (worker-only data), then the `outbox` under the mutex, and sets `outbox_bytes` to 0. This is how every waiting caller learns the connection died.
+Sets `alive = false` and ends every waiting call: the ones on streams first as `Unanswered` (worker-only data), then the ones in the `outbox` as `Unsent` under the mutex, and sets `outbox_bytes` to 0. This is how every waiting caller learns the connection died.
 
 #### `run(shared)`
 
 The worker thread body. It calls `start` and the first `flush`; if either fails it calls `fail_all` and ends. Then the loop, while `alive`:
 
-1. If `ready`, `say_hello` once; then under the mutex move calls from `outbox` to `streams`, each on a new bidirectional stream (`ngtcp2_conn_open_bidi_stream`) with `hello` in front of its request. If the peer does not allow more streams yet, stop and try again next round.
+1. If `ready`, `say_hello` once; then under the mutex move calls from `outbox` to `streams`, each on a new bidirectional stream (`ngtcp2_conn_open_bidi_stream`) with `hello` in front of its request. If the peer does not allow more streams yet, stop and try again next round. Then `full` says whether any stream is left.
 2. `flush`. If it fails, leave the loop.
 3. Compute the wait time from `ngtcp2_conn_get_expiry` (at most 1000 ms) and `poll` the UDP socket and the wake eventfd.
 4. If woken, drain the eventfd counter.
@@ -156,7 +199,7 @@ Marks the client dead, wakes the thread and joins it. This blocks until the thre
 
 #### `Client::alive() const`
 
-Returns the atomic `alive` flag. `peers.cpp` uses it to decide to make a new client for a dead one.
+Does it take another call: `alive` and not `full`. `peers.cpp` makes a new client when it doesn't; the calls on the old one go on until they are done. A server up to 1.18 gives a connection 64 streams for its whole life, so every 64 calls go on a new connection there.
 
 #### `Client::call(request, timeout)`
 

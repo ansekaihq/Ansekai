@@ -4,7 +4,10 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/games/games.hpp"
+#include "ansekai/http/collect.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
@@ -24,12 +27,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string_view>
 #include <vector>
 
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::http::error_response;
 using ansekai::http::Request;
@@ -55,8 +60,9 @@ constexpr std::string_view kMainTicket = "-";        // In place of a user or a 
 constexpr std::size_t kNodeHashSize = 16;             // A ticket names its member by the start of a hash, a name can be long
 constexpr std::chrono::seconds kForwardTicket(60);
 constexpr std::chrono::minutes kPanelTicket(5);       // The file browser asks for a new one before this ends
-constexpr long kConnectSeconds = 3;
-constexpr long kTimeoutSeconds = 15;
+constexpr std::chrono::milliseconds kConnectTimeout(3000);
+constexpr std::chrono::milliseconds kTimeout(15000);  // For a call on every way it takes together
+constexpr std::chrono::milliseconds kLeast(100);      // With less time than this a second way isn't tried
 constexpr int kMaxInFlight = 16;                      // Calls to one member at once, a slow member can't take every worker of the main
 constexpr int kFailuresToOpen = 3;                    // Calls that got no answer in a row before the main stops trying for a while
 constexpr std::chrono::seconds kOpenFor(10);
@@ -69,12 +75,14 @@ namespace
 {
     std::mutex keys_mutex;
     std::map<std::string, std::string, std::less<>> remote_keys; // Key of a game on another member, the name of that member
+    std::optional<std::set<std::string, std::less<>>> members;    // Who is in the network, nothing until the database was asked the first time
 
     // What the main knows about calling one member
     struct Breaker
     {
         int in_flight = 0;
         int failures = 0;
+        Clock::time_point opened = {};
         Clock::time_point open_until = {};
         int64_t calls = 0;          // Since this process started, the observation page shows them
         int64_t failed = 0;         // Calls that got no answer, or were refused here because the member was left alone or busy
@@ -89,30 +97,55 @@ namespace
 
     std::mutex breakers_mutex;
     std::map<std::string, Breaker> breakers;
+    std::map<std::string, Breaker> asking; // For the calls that ask may_ask, a slow room must not close the panel of a game and the other way around
 
-    int64_t now_seconds()
+    // A call got no answer: a few in a row and the member is left alone for a while, after that a single one is enough.
+    // One that started before the member was left alone says nothing new, it only waited longer
+    void count_failure(Breaker &breaker, Clock::time_point started)
     {
-        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        breaker.failed++;
+        breaker.last_failure = wall_ms();
+
+        if (started >= breaker.opened && ++breaker.failures >= kFailuresToOpen)
+        {
+            breaker.failures = kFailuresToOpen - 1;
+            breaker.opened = Clock::now();
+            breaker.open_until = breaker.opened + kOpenFor;
+        }
     }
 
-    bool is_uuid(std::string_view text)
+    // Is this server no member of the network, the admin took it out: as far as this process knows, it doesn't block
+    bool seems_out(const std::string &home)
     {
-        if (text.size() != 36)
+        std::string own = ansekai::site::settings()->node_name;
+        std::scoped_lock lock(keys_mutex);
+
+        return members && home != own && !members->contains(home);
+    }
+
+    // The same, and the database has the last word before a member is turned away: one that joined a moment ago may not be in the list yet
+    bool out(const std::string &home)
+    {
+        if (!seems_out(home))
         {
             return false;
         }
 
-        for (std::size_t index = 0; index < text.size(); index++)
+        if (ansekai::db::thread_connection().query("SELECT 1 FROM network_members WHERE name = $1", {home}).empty())
         {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
+            return true;
         }
 
-        return true;
+        std::scoped_lock lock(keys_mutex);
+
+        members->insert(home);
+
+        return false;
+    }
+
+    int64_t now_seconds()
+    {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
     std::string text_field(const json &body, const char *name)
@@ -146,13 +179,6 @@ namespace
         }
     }
 
-    std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
-    {
-        static_cast<std::string *>(output)->append(data, size * count);
-
-        return size * count;
-    }
-
     // One handle for each worker, it keeps its connections open so a call to a member doesn't pay for TLS every time
     CURL *handle()
     {
@@ -163,7 +189,8 @@ namespace
         return curl.get();
     }
 
-    Answer call(std::string_view method, const std::string &url, std::string_view body, std::string_view content_type, const std::string &ticket)
+    Answer call(std::string_view method, const std::string &url, std::string_view body, std::string_view content_type, const std::string &ticket,
+                std::chrono::milliseconds timeout)
     {
         CURL *curl = handle();
         curl_slist *list = curl_slist_append(nullptr, ("X-Ansekai-Ticket: " + ticket).c_str());
@@ -178,18 +205,24 @@ namespace
 
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
         std::string method_text(method);
+        ansekai::http::Collected collected;
         Answer answer;
 
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
         curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method_text.c_str());
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, kConnectSeconds);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, kTimeoutSeconds);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(std::min(kConnectTimeout, timeout).count()));
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeout.count()));
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer.body);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, ansekai::http::collect);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &collected);
 
-        if (method != "GET")
+        // Its answer names a length that never comes, waiting for the bytes would take the whole time
+        if (method == "HEAD")
+        {
+            curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+        }
+        else if (method != "GET")
         {
             curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
             curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
@@ -205,6 +238,7 @@ namespace
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &answer.status);
         curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &type);
         answer.content_type = type != nullptr ? type : "application/json";
+        answer.body = std::move(collected.body);
 
         return answer;
     }
@@ -212,6 +246,38 @@ namespace
     Response node_down(const std::string &home)
     {
         return {.status = 503, .body = json{{"error", "node_down"}, {"node", home}}.dump()};
+    }
+
+    // A call that may arrive twice without doing anything twice: reading, and the routes between members, whose jobs send them again anyway.
+    // A change the owner of a game makes in the panel isn't one
+    bool repeatable(std::string_view method, std::string_view path)
+    {
+        return method == "GET" || method == "HEAD" || path.starts_with("/api/network/");
+    }
+
+    // What a node answered as the browser of the owner gets it. The node only gives the status and the bytes, it could be in wrong hands:
+    // a page or a script under the address of the main would run with the session of the owner, on every server
+    Response passed_on(Answer answer)
+    {
+        std::string_view type = std::string_view(answer.content_type).substr(0, answer.content_type.find(';'));
+        bool file = type == "application/octet-stream";
+
+        if (answer.status < 200 || answer.status > 599 || (answer.status >= 300 && answer.status < 400) || (!file && type != "application/json"))
+        {
+            return error_response(502, "node_failed");
+        }
+
+        Response response{.status = static_cast<int>(answer.status), .content_type = file ? "application/octet-stream" : "application/json", .body = std::move(answer.body)};
+
+        response.headers.emplace_back("X-Content-Type-Options", "nosniff");
+        response.headers.emplace_back("Content-Security-Policy", "default-src 'none'; sandbox");
+
+        if (file)
+        {
+            response.headers.emplace_back("Content-Disposition", "attachment");
+        }
+
+        return response;
     }
 
     // The account as a node keeps it, without its password, nobody signs in on a node
@@ -266,7 +332,7 @@ namespace
     {
         auto settings = ansekai::site::settings();
         auto ticket = ansekai::network::homes::read_member_ticket(request, "create");
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (settings->role != "node" || !ticket)
         {
@@ -341,7 +407,7 @@ namespace
     Response node_user(const Request &request)
     {
         auto ticket = ansekai::network::homes::read_member_ticket(request, "user");
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (ansekai::site::settings()->role != "node" || !ticket || ticket->game != kMainTicket)
         {
@@ -433,7 +499,7 @@ namespace
     // The file browser of the panel moves files with the home itself, the main can't carry a stream
     Response panel_ticket(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto user = ansekai::auth::request_user(request);
 
         if (!user)
@@ -485,6 +551,12 @@ namespace
         auto settings = ansekai::site::settings();
         const std::string &home = *rows.front()[0];
 
+        // The players of a game sign in on its home, nobody is sent to a server that is out of the network
+        if (out(home))
+        {
+            return node_down(home);
+        }
+
         // Empty tells the SDK to stay where it asked, the main serves its own games under the address of the site
         std::string url = home.empty() || (home == settings->node_name && settings->role == "main") ? "" : ansekai::network::url_of(home);
 
@@ -528,6 +600,12 @@ namespace
 std::expected<Answer, Response> ansekai::network::homes::call_member(const std::string &home, std::string_view method, std::string_view path, std::string_view body,
                                                                  std::string_view content_type, const std::string &ticket)
 {
+    // What this server signs and sends is about accounts and their games, a server the admin took out hears none of it
+    if (out(home))
+    {
+        return std::unexpected(node_down(home));
+    }
+
     {
         std::scoped_lock lock(breakers_mutex);
         Breaker &breaker = breakers[home];
@@ -558,14 +636,18 @@ std::expected<Answer, Response> ansekai::network::homes::call_member(const std::
     Answer answer;
 
     // The transport of the network first, HTTP when it can't take the call
-    if (auto peer = ansekai::network::peers::call(home, method, path, {{"X-Ansekai-Ticket", ticket}, {std::string(ansekai::network::protocol::kHeader), format}}, body, content_type))
+    auto peer = ansekai::network::peers::call(home, method, path, {{"X-Ansekai-Ticket", ticket}, {std::string(ansekai::network::protocol::kHeader), format}}, body, content_type, kTimeout);
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(kTimeout - (Clock::now() - started));
+
+    if (peer)
     {
         answer = {peer->status, peer->content_type, std::move(peer->body)};
     }
-    else
+    else if (left >= kLeast && (peer.error() == ansekai::network::peers::Missed::Unsent || repeatable(method, path)))
     {
-        answer = call(method, ansekai::network::url_of(home) + std::string(path), body, content_type, ticket);
+        answer = call(method, ansekai::network::url_of(home) + std::string(path), body, content_type, ticket, left);
     }
+
     std::scoped_lock lock(breakers_mutex);
     Breaker &breaker = breakers[home];
 
@@ -578,16 +660,37 @@ std::expected<Answer, Response> ansekai::network::homes::call_member(const std::
         return answer;
     }
 
-    breaker.failed++;
-    breaker.last_failure = wall_ms();
-
-    if (++breaker.failures >= kFailuresToOpen)
-    {
-        breaker.failures = 0;
-        breaker.open_until = Clock::now() + kOpenFor;
-    }
+    count_failure(breaker, started);
 
     return std::unexpected(node_down(home));
+}
+
+/**
+ * May a member be asked now
+ */
+bool ansekai::network::homes::may_ask(const std::string &member)
+{
+    std::scoped_lock lock(breakers_mutex);
+    auto found = asking.find(member);
+
+    return found == asking.end() || Clock::now() >= found->second.open_until;
+}
+
+/**
+ * How a call to a member went
+ */
+void ansekai::network::homes::asked(const std::string &member, bool answered)
+{
+    std::scoped_lock lock(breakers_mutex);
+
+    if (answered)
+    {
+        asking.erase(member);
+    }
+    else
+    {
+        count_failure(asking[member], Clock::now());
+    }
 }
 
 /**
@@ -718,7 +821,7 @@ std::string ansekai::network::homes::request_game(const Request &request)
         }
     }
 
-    json body = json::parse(request.body, nullptr, false);
+    json body = ansekai::core::parse_json(request.body);
 
     return body.is_object() ? text_field(body, "gameId") : "";
 }
@@ -743,7 +846,7 @@ bool ansekai::network::homes::games_differ(const Request &request)
     see(request.query_value("id"));
     see(request.query_value("gameId"));
 
-    if (json body = json::parse(request.body, nullptr, false); body.is_object() && body.contains("gameId"))
+    if (json body = ansekai::core::parse_json(request.body); body.is_object() && body.contains("gameId"))
     {
         // A gameId that isn't text is no game a check could have seen
         differ = differ || !body["gameId"].is_string();
@@ -801,7 +904,7 @@ std::optional<Response> ansekai::network::homes::forward(const Request &request)
         return answer.error();
     }
 
-    return Response{.status = static_cast<int>(answer->status), .content_type = answer->content_type, .body = std::move(answer->body)};
+    return passed_on(std::move(*answer));
 }
 
 /**
@@ -827,22 +930,34 @@ std::optional<Response> ansekai::network::homes::misdirected(const Request &requ
         return std::nullopt;
     }
 
-    std::scoped_lock lock(keys_mutex);
-    auto found = remote_keys.find(key);
+    std::string home;
 
-    if (found == remote_keys.end())
     {
-        return std::nullopt;
+        std::scoped_lock lock(keys_mutex);
+        auto found = remote_keys.find(key);
+
+        if (found == remote_keys.end())
+        {
+            return std::nullopt;
+        }
+
+        home = found->second;
+    }
+
+    // Its players sign in there, nobody is sent to a server that is out of the network
+    if (seems_out(home))
+    {
+        return ansekai::players::client_cors(node_down(home));
     }
 
     // A link to a file can be made before the SDK knows the home, an image tag follows a redirect
     if (request.method == "GET" && request.path == "/api/storage/file")
     {
-        return ansekai::http::redirect_response(ansekai::network::url_of(found->second) + std::string(request.path) + "?" + std::string(request.query));
+        return ansekai::http::redirect_response(ansekai::network::url_of(home) + std::string(request.path) + "?" + std::string(request.query));
     }
 
     // 421 is the code of a request that reached a server that doesn't serve it
-    return ansekai::players::client_cors({.status = 421, .body = json{{"error", "wrong_home"}, {"home", ansekai::network::url_of(found->second)}}.dump()});
+    return ansekai::players::client_cors({.status = 421, .body = json{{"error", "wrong_home"}, {"home", ansekai::network::url_of(home)}}.dump()});
 }
 
 /**
@@ -850,6 +965,8 @@ std::optional<Response> ansekai::network::homes::misdirected(const Request &requ
  */
 void ansekai::network::homes::load(Database &database)
 {
+    load_members(database);
+
     auto rows = database.query("SELECT api_key, home FROM games WHERE home <> '' AND home <> (SELECT node_name FROM site_settings)");
     std::scoped_lock lock(keys_mutex);
 
@@ -859,6 +976,26 @@ void ansekai::network::homes::load(Database &database)
     {
         remote_keys.emplace(*row[0], *row[1]);
     }
+}
+
+/**
+ * Remember who is in the network
+ */
+void ansekai::network::homes::load_members(Database &database)
+{
+    // One at a time: the answer of an older question mustn't replace a newer one, a member that just went out would be back
+    static std::mutex loading;
+    std::scoped_lock one(loading);
+    std::set<std::string, std::less<>> names;
+
+    for (const auto &row : database.query("SELECT name FROM network_members"))
+    {
+        names.insert(*row[0]);
+    }
+
+    std::scoped_lock lock(keys_mutex);
+
+    members = std::move(names);
 }
 
 /**
@@ -1050,6 +1187,11 @@ bool ansekai::network::homes::deliver_account(Database &database, const std::str
  */
 bool ansekai::network::homes::down(const std::string &home)
 {
+    if (out(home))
+    {
+        return true;
+    }
+
     auto health = ansekai::network::gossip::health();
     auto found = health.find(home);
 
@@ -1095,6 +1237,7 @@ void ansekai::network::homes::run(std::stop_token stop)
 
             if (ansekai::site::settings()->setup_done)
             {
+                load_members(ansekai::db::thread_connection());
                 purge_deleted(ansekai::db::thread_connection());
             }
 

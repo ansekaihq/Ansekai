@@ -110,14 +110,14 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 - **Main**: panel, admin, account database, ticket signing, releases.
 - **Node**: hosts games (a game's **home** is fixed for life), has a copy of the owner's account, no site. A node answers 404 for anything that is not a game route, a network route, a ticketed panel call or `/api/site` (`site::gate`).
-- **Home**: the member where a game's data and plugins run. The main forwards panel calls for a remote game with a 60 s ticket (`network/homes.cpp`). A client that reaches the wrong member gets 421 `wrong_home`.
+- **Home**: the member where a game's data and plugins run. The main forwards panel calls for a remote game with a 60 s ticket (`network/homes.cpp`) and passes the answer on as JSON or the bytes of a file, with `nosniff` and a policy that lets nothing run, without headers of the node. A client that reaches the wrong member gets 421 `wrong_home`.
 
 ### Signed node calls
 
 - Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
 - Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404.
-- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
+- Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
 - Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
 - ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`).
@@ -125,7 +125,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 ### Gossip
 
-SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memory, a 60 s time skew limit and, in format 2, a signature by the member key. Certificates are needed for unknown members or changed role/region; a member's own build info is accepted only from itself; "down" claims need two accusers in 30 s; an "alive" relayed by another needs the member's own stamp (`network/ARCHITECTURE.md` section 6).
+SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memory, a 60 s time skew limit and, in format 2, a signature by the member key. Certificates are needed for unknown members or changed role/region; a member's own build info is accepted only from itself; "down" claims need two accusers in 30 s; an "alive" relayed by another needs the member's own stamp. Fields of another type count as missing and a packet that can't be read ends nothing. A server keeps the number it says it is alive with over a restart, whatever its clock did (`network/ARCHITECTURE.md` section 6).
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -140,6 +140,9 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | R | A member denies an action | signatures name the member |
 | I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, network key for releases, login of ScyllaDB, member list |
 | D | Dead or lying member | circuit breaker per member, max 16 calls in flight, "rest" 10 s after no answer (`homes.cpp`); `down` needs 2 accusers |
+| D | A member that hangs, reads nothing or never stops sending | one time for connecting, writing and the answer of a call, a write ends after 5 s without progress; answers of 32 MiB at most on every transport (`network/sockets.cpp`, `http/collect.cpp`) |
+| E | A node answers the panel with a page or a script | only JSON and the bytes of a file go on, `nosniff`, `sandbox`, no headers and no redirects of the node (`passed_on` in `network/homes.cpp`) |
+| I | A server the admin took out | from then on no call, no ticket and no client goes to it, and its connections close (`network/homes.cpp`, `network/peers.cpp`) |
 | D | Slow or stuck join | pending game creations are retried every 10 s and dropped after 2 minutes (`sweep_pending`) |
 | E | Stolen member secret | the secret alone gets no keys, the question is signed with the member key too; `admin_remove` and `admin_renew` make the shared keys new |
 | D | Alerts of one node bury the others | 20 open problems, 20 new ones and 20 notices in an hour per node, the title says which node speaks (`site/alerts.cpp`) |
