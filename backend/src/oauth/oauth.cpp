@@ -946,6 +946,13 @@ namespace
 
         std::string code = ansekai::auth::random_token(kSecretBytes);
         ansekai::db::Transaction transaction(database);
+
+        // The session may have ended since it was read, with a new password for one: what it allows then would outlive it
+        if (database.query("SELECT 1 FROM users WHERE id = $1 AND access_epoch = $2 FOR NO KEY UPDATE", {user->id, std::to_string(user->access_epoch)}).empty())
+        {
+            return error_response(401, "unauthorized");
+        }
+
         auto grant = database.query("INSERT INTO oauth_grants (user_id, client_id, scopes, games) VALUES ($1::uuid, $2, " ANSEKAI_LIST("$3") ", CASE WHEN $4 = '' THEN NULL ELSE " ANSEKAI_LIST("NULLIF($4, '')") "::uuid[] END) "
                                     "ON CONFLICT (user_id, client_id) DO UPDATE SET scopes = EXCLUDED.scopes, games = EXCLUDED.games RETURNING id",
                                     {user->id, *(*row)[0], list_text(chosen), games});
@@ -954,6 +961,7 @@ namespace
                        {ansekai::auth::sha256_hex(code), *grant.front()[0], *(*row)[3], *(*row)[5], *(*row)[7], std::to_string(kCodeSeconds)});
         database.query("DELETE FROM oauth_requests WHERE id = $1", {text_field(body, "request")});
         database.query("DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 day'");
+        database.query("DELETE FROM oauth_tokens WHERE refresh_expires_at < now()");
         transaction.commit();
 
         return {.body = json{{"redirect", back_to(*(*row)[3], {{"code", code}, {"state", *(*row)[4]}})}}.dump()};
@@ -1020,14 +1028,50 @@ namespace
         return id;
     }
 
+    // Hold the account of a grant until the transaction ends. Tokens are only made and ended with it held: one that is being made never slips past what
+    // ends them all, and what a query finds after this is what there is
+    void hold_account(Database &database, const std::string &user_id)
+    {
+        database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
+    }
+
+    // A refresh token names its line in front of its secret, 32 hex letters nobody else saw. One whose record is long gone still tells which line it was of
+    std::string family_of(std::string_view token)
+    {
+        constexpr std::size_t kFamilySize = 32;
+
+        if (!token.starts_with(kRefreshPrefix) || token.size() != kRefreshPrefix.size() + kFamilySize + kSecretBytes * 2)
+        {
+            return "";
+        }
+
+        std::string family(token.substr(kRefreshPrefix.size(), kFamilySize));
+
+        return family.find_first_not_of("0123456789abcdef") == std::string::npos ? family : "";
+    }
+
+    // The account of the refresh token of a program: the one of its record, or of its line when the record is gone
+    std::optional<std::string> owner_of(Database &database, const std::string &hash, const std::string &family, const std::string &client)
+    {
+        auto rows = database.query("SELECT g.user_id FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id "
+                                   "WHERE (t.access_hash = $1 OR t.refresh_hash = $1 OR t.family = NULLIF($2, '')::uuid) AND g.client_id = $3 LIMIT 1",
+                                   {hash, family, client});
+
+        return rows.empty() ? std::nullopt : std::optional(*rows.front()[0]);
+    }
+
     // A new access and refresh pair of a grant
     Response issue(Database &database, const std::string &grant, const std::string &family, const std::string &resource)
     {
         std::string access = std::string(kAccessPrefix) + ansekai::auth::random_token(kSecretBytes);
-        std::string refresh = std::string(kRefreshPrefix) + ansekai::auth::random_token(kSecretBytes);
+        std::string line = family;
 
-        database.query("INSERT INTO oauth_tokens (grant_id, family, access_hash, refresh_hash, resource, access_expires_at, refresh_expires_at) "
-                       "VALUES ($1, $2, $3, $4, $5, now() + $6 * interval '1 second', now() + $7 * interval '1 day')",
+        std::erase(line, '-');
+
+        std::string refresh = std::string(kRefreshPrefix) + line + ansekai::auth::random_token(kSecretBytes);
+
+        database.query("INSERT INTO oauth_tokens (grant_id, family, access_hash, refresh_hash, resource, names_family, access_expires_at, refresh_expires_at) "
+                       "VALUES ($1, $2, $3, $4, $5, true, now() + $6 * interval '1 second', now() + $7 * interval '1 day')",
                        {grant, family, ansekai::auth::sha256_hex(access), ansekai::auth::sha256_hex(refresh), resource, std::to_string(kAccessSeconds), std::to_string(kRefreshDays)});
 
         auto rows = database.query("UPDATE oauth_grants SET last_used_at = now() WHERE id = $1 RETURNING to_jsonb(scopes)::text, client_id", {grant});
@@ -1065,9 +1109,19 @@ namespace
         if (grant_type == "authorization_code")
         {
             ansekai::db::Transaction transaction(database);
+            std::string code_hash = ansekai::auth::sha256_hex(body_value(request, body, "code"));
+            auto owner = database.query("SELECT g.user_id FROM oauth_codes c JOIN oauth_grants g ON g.id = c.grant_id WHERE c.code_hash = $1 AND g.client_id = $2", {code_hash, *client});
+
+            if (owner.empty())
+            {
+                return oauth_error(400, "invalid_grant");
+            }
+
+            hold_account(database, *owner.front()[0]);
+
             auto rows = database.query("SELECT c.grant_id, c.redirect_uri, c.challenge, c.resource, c.family, c.used_at IS NOT NULL, c.expires_at < now() "
                                        "FROM oauth_codes c JOIN oauth_grants g ON g.id = c.grant_id WHERE c.code_hash = $1 AND g.client_id = $2 FOR UPDATE OF c",
-                                       {ansekai::auth::sha256_hex(body_value(request, body, "code")), *client});
+                                       {code_hash, *client});
 
             if (rows.empty())
             {
@@ -1093,7 +1147,7 @@ namespace
                 return oauth_error(400, "invalid_grant");
             }
 
-            database.query("UPDATE oauth_codes SET used_at = now() WHERE code_hash = $1", {ansekai::auth::sha256_hex(body_value(request, body, "code"))});
+            database.query("UPDATE oauth_codes SET used_at = now() WHERE code_hash = $1", {code_hash});
 
             Response response = issue(database, *code[0], *code[4], *code[3]);
 
@@ -1105,12 +1159,31 @@ namespace
         if (grant_type == "refresh_token")
         {
             ansekai::db::Transaction transaction(database);
+            std::string token = body_value(request, body, "refresh_token");
+            std::string hash = ansekai::auth::sha256_hex(token);
+            std::string family = family_of(token);
+            auto owner = owner_of(database, hash, family, *client);
+
+            if (!owner)
+            {
+                return oauth_error(400, "invalid_grant");
+            }
+
+            hold_account(database, *owner);
+
             auto rows = database.query("SELECT t.id, t.grant_id, t.family, t.resource, t.rotated_at IS NOT NULL, t.refresh_expires_at < now() "
                                        "FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.refresh_hash = $1 AND g.client_id = $2 FOR UPDATE OF t",
-                                       {ansekai::auth::sha256_hex(body_value(request, body, "refresh_token")), *client});
+                                       {hash, *client});
 
+            // A token of a line that goes on, but none that is known: an old one whose record is gone. It counts like one that came back
             if (rows.empty())
             {
+                if (!family.empty())
+                {
+                    database.query("DELETE FROM oauth_tokens WHERE family = $1::uuid", {family});
+                    transaction.commit();
+                }
+
                 return oauth_error(400, "invalid_grant");
             }
 
@@ -1132,7 +1205,9 @@ namespace
 
             // The old pair is done, its access token too
             database.query("UPDATE oauth_tokens SET rotated_at = now(), access_expires_at = LEAST(access_expires_at, now()) WHERE id = $1", {*old[0]});
-            database.query("DELETE FROM oauth_tokens WHERE family = $1 AND rotated_at < now() - interval '1 day'", {*old[2]});
+
+            // The record of a token that doesn't name its line stays until the token itself runs out, nothing else would tell that it came back
+            database.query("DELETE FROM oauth_tokens WHERE family = $1 AND rotated_at < now() - interval '1 day' AND (names_family OR refresh_expires_at < now())", {*old[2]});
 
             Response response = issue(database, *old[1], *old[2], *old[3]);
 
@@ -1161,11 +1236,20 @@ namespace
             return oauth_error(401, "invalid_client");
         }
 
-        std::string hash = ansekai::auth::sha256_hex(body_value(request, body, "token"));
+        std::string token = body_value(request, body, "token");
+        std::string hash = ansekai::auth::sha256_hex(token);
+        std::string family = family_of(token);
+        auto &database = ansekai::db::thread_connection();
+        ansekai::db::Transaction transaction(database);
 
-        ansekai::db::thread_connection().query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.client_id = $2 AND "
-                                               "t.family IN (SELECT family FROM oauth_tokens WHERE access_hash = $1 OR refresh_hash = $1)",
-                                               {hash, *client});
+        if (auto owner = owner_of(database, hash, family, *client))
+        {
+            hold_account(database, *owner);
+            database.query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.client_id = $2 AND "
+                           "(t.family = NULLIF($3, '')::uuid OR t.family IN (SELECT family FROM oauth_tokens WHERE access_hash = $1 OR refresh_hash = $1))",
+                           {hash, *client, family});
+            transaction.commit();
+        }
 
         return open_to_programs({.body = "{}"});
     }
@@ -1232,7 +1316,14 @@ namespace
 
         json body = ansekai::core::parse_json(request.body);
         std::string client = body.is_object() ? text_field(body, "client") : "";
-        auto rows = ansekai::db::thread_connection().query("DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id", {user->id, client});
+        auto &database = ansekai::db::thread_connection();
+        ansekai::db::Transaction transaction(database);
+
+        hold_account(database, user->id);
+
+        auto rows = database.query("DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id", {user->id, client});
+
+        transaction.commit();
 
         return rows.empty() ? error_response(404, "app_not_found") : Response{.body = "{}"};
     }
@@ -1360,9 +1451,10 @@ const std::string &ansekai::oauth::issuer()
     return public_url;
 }
 
-void ansekai::oauth::end_all(std::string_view user_id)
+void ansekai::oauth::end_all(Database &database, const std::string &user_id)
 {
-    ansekai::db::thread_connection().query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.user_id = $1", {std::string(user_id)});
+    database.query("DELETE FROM oauth_codes c USING oauth_grants g WHERE g.id = c.grant_id AND g.user_id = $1", {user_id});
+    database.query("DELETE FROM oauth_tokens t USING oauth_grants g WHERE g.id = t.grant_id AND g.user_id = $1", {user_id});
 }
 
 /**

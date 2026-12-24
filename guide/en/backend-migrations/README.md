@@ -56,6 +56,8 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `173`, `174` | Join codes, forgotten keys, the login of ScyllaDB, the docs of the network | [part-2, Files](part-2.md#files) |
 | `175` | The number a server says it is alive with | [Part-2, Files](part-2.md#files) |
 | `176` | The pages about deleted files, big sums, rooms whose home is away and calls between servers | [Part-2, Files](part-2.md#files) |
+| `179` | One number that ends everything that opens an account | [Part-2, Files](part-2.md#files) |
+| `180` | Use while payments are off is free | [Part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |

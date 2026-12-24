@@ -161,7 +161,7 @@ What servers send each other (gossip packets, calls, tickets, certificates) has 
 ### `backend/include/ansekai/network/rollouts.hpp` — taking releases to nodes (implementation: `rollouts.cpp`)
 The main takes every release it signed and runs itself to its nodes: one node first (the canary), then a few at once. A node is asked through a call, takes the newest release as root when its rooms ended, and is done when it says it passed its health check. A node that fails stops the rollout until the admin retries or skips it; a newer release replaces the rollout.
 - `approved(database)`: the newest release whose canary ran it long enough, what a node takes on its own start. Used by `releases.cpp`.
-- `stopped(database)`: whether the newest rollout is paused or stopped by a failure.
+- `asking(database)`: whether the newest rollout goes on and a node was asked for its release in the last minutes and isn't done. Used by `releases.cpp`.
 - `run(stop, config)`: watch releases and carry them on the current thread until stop; only a main does anything. Called in a jthread by `main.cpp`.
 - `add_routes(router)`: rollout routes on the admin network page.
 

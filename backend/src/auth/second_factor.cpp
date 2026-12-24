@@ -355,7 +355,8 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto ticket = database.query("UPDATE second_factor_tickets SET attempts = attempts + 1 WHERE ticket_hash = $1 AND expires_at > now() AND attempts < $2 RETURNING user_id",
+        auto ticket = database.query("UPDATE second_factor_tickets SET attempts = attempts + 1 WHERE ticket_hash = $1 AND expires_at > now() AND attempts < $2 "
+                                     "AND access_epoch = (SELECT u.access_epoch FROM users u WHERE u.id = user_id) RETURNING user_id, access_epoch",
                                      {ansekai::auth::sha256_hex(body["ticket"].get<std::string>()), std::to_string(kTicketTries)});
 
         if (ticket.empty())
@@ -379,6 +380,9 @@ namespace
         {
             return error_response(410, "code_expired");
         }
+
+        // The session is of the password this ticket came from, not of one that was set since
+        user->access_epoch = std::stoi(*ticket.front()[1]);
 
         return ansekai::auth::signed_in(config, *user, 200);
     }
@@ -445,7 +449,7 @@ namespace
                             .dump()};
     }
 
-    // The first right code turns it on: recovery codes once, every other session of the admin closes
+    // The first right code turns it on: recovery codes once, everything else that opens the account of the admin ends
     Response admin_confirm(const Request &request)
     {
         auto admin = ansekai::site::admin_before_second_step(request);
@@ -463,10 +467,15 @@ namespace
             return refused(result);
         }
 
+        ansekai::db::Transaction transaction(database);
+
         database.query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL WHERE id = $1", {admin->id});
-        database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", {admin->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
+        ansekai::auth::close_access(database, admin->id, request.cookie(kSessionCookie));
 
         json codes = new_recovery_codes(database, admin->id);
+
+        transaction.commit();
+
         json answer = state_of(database, admin->id);
 
         answer["recoveryCodes"] = codes;
@@ -495,14 +504,22 @@ namespace
 
         if (disable)
         {
+            ansekai::db::Transaction transaction(database);
+
             database.query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = $1", {admin->id});
             database.query("DELETE FROM recovery_codes WHERE user_id = $1", {admin->id});
+            transaction.commit();
+
             ansekai::site::alerts::tell("The second step of the admin " + admin->username + " was turned off", "From the admin side, with a right code.");
 
             return {.body = state_of(database, admin->id).dump()};
         }
 
+        ansekai::db::Transaction transaction(database);
         json codes = new_recovery_codes(database, admin->id);
+
+        transaction.commit();
+
         json answer = state_of(database, admin->id);
 
         answer["recoveryCodes"] = codes;
@@ -522,12 +539,12 @@ bool ansekai::auth::second_factor::required(Database &database, const std::strin
 /**
  * A ticket for the second step
  */
-std::string ansekai::auth::second_factor::ticket_for(Database &database, const std::string &user_id)
+std::string ansekai::auth::second_factor::ticket_for(Database &database, const User &user)
 {
     std::string ticket = ansekai::auth::random_token(32);
 
-    database.query(std::format("INSERT INTO second_factor_tickets (ticket_hash, user_id, expires_at) VALUES ($1, $2::uuid, now() + interval '{} minutes')", kTicketMinutes),
-                   {ansekai::auth::sha256_hex(ticket), user_id});
+    database.query(std::format("INSERT INTO second_factor_tickets (ticket_hash, user_id, access_epoch, expires_at) VALUES ($1, $2::uuid, $3, now() + interval '{} minutes')", kTicketMinutes),
+                   {ansekai::auth::sha256_hex(ticket), user.id, std::to_string(user.access_epoch)});
 
     return ticket;
 }

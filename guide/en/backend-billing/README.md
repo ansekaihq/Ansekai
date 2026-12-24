@@ -53,7 +53,8 @@ What billing calls: Paddle (libcurl), the database (`db::Database`, `db::Transac
 | `backend/include/ansekai/billing/money.hpp` | declarations of the pure money sums and `Outcome` | [part 1](part-1.md#backendincludeansekaibillingmoneyhpp--the-sums-of-billing-no-database) |
 | `backend/include/ansekai/billing/paddle.hpp` | `Answer`, `call`, `call_in`, `problem`, `signed_by_paddle`, `environment` | [part 1](part-1.md#backendincludeansekaibillingpaddlehpp--the-paddle-http-client-and-webhook-check) |
 | `backend/src/billing/billing.cpp` | the whole payments engine: routes, webhook, plan logic, charges, balance, rules, admin controls, background loop | [part 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-plans-top-ups-overage-charges-webhook-admin-payment-controls-and-the-billing-thread) |
-| `backend/src/billing/money.cpp` | pure arithmetic: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome` | [part 3](part-3.md#backendsrcbillingmoneycpp--the-sums-of-billing-no-database) |
+| `backend/src/billing/money.cpp` | pure arithmetic: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [part 3](part-3.md#backendsrcbillingmoneycpp--the-sums-of-billing-no-database) |
+| `backend/src/billing/counted.cpp` | which use has a price: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [part 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | libcurl client for Paddle and the webhook signature check | [part 3](part-3.md#backendsrcbillingpaddlecpp--the-paddle-http-client-and-the-webhook-signature-check) |
 | `backend/src/billing/ARCHITECTURE.md` | how the parts fit, flows, state, threads, failures, tests, recipes | [ARCHITECTURE.md](../../../backend/src/billing/ARCHITECTURE.md) |
 

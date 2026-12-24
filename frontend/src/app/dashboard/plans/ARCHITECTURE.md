@@ -33,7 +33,7 @@ PlanPicker link --> checkout/page.tsx checks --> CheckoutForm
 
 Downgrade to Solo: `CheckoutForm.confirm` --> `POST /api/plan {plan}` --> `/dashboard`.
 
-Subscription actions: `SubscriptionCard.post` --> `POST /api/billing/portal|cancel|resume` --> new tab (portal) or `router.refresh()`.
+Subscription actions: `SubscriptionCard.post` --> `POST /api/billing/portal|cancel|resume` --> new tab (portal) or `router.refresh()`. An account with a second subscription (`otherSubscriptions` of `GET /api/billing`) reads that it pays twice: a cancel ends every one, resume keeps the one that is shown (`subscriptionId`).
 
 Ask the admin: `ApplyForm.send` --> `POST /api/plan-requests` --> notice with status; the admin answers by email (admin side not in this module).
 

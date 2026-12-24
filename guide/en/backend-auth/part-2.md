@@ -126,7 +126,7 @@ Returns the `password_hash` of the account, or nothing if there is no row or the
 Starts an email change. Needs a session. The new email is normalized (empty gives 400 `invalid_email`). If the account has a password, `check_password` must pass (the password proves it is the owner; a stolen session alone is not enough). If it has no password and no email at all (the admin), 409 `password_required`. Then, as in sign up, a taken email answers like a free one (`send_taken` vs `send_code(kEmail, {newEmail, userId})`). An account WITHOUT a password (Google) also gets a second code at its current address, and the answer holds both tickets (`code` and `current`).
 
 #### `change_email_code(request)` — POST /api/account/email/code
-Finishes the change. For an account without password and with an email, `currentTicket` and `currentCode` are checked first (so the new code is not wasted); both tickets must belong to this account. If a current ticket or code is missing, 400 `current_code_required`; the current ticket must also carry this account's id and its current email, else 410 `code_expired`. Then the new code is checked and must belong to this account. Then in one try block: update `users.email` and bump `account_revision`, delete all `login_devices`, delete all sessions except the current one. A unique violation gives 409 `email_taken`; other database errors are rethrown. After that: `homes::push_user` (tell the homes about the change), `oauth::end_all` (end OAuth tokens), and a mail "email changed" to the OLD address. Returns `{email}`.
+Finishes the change. For an account without password and with an email, `currentTicket` and `currentCode` are checked first (so the new code is not wasted); both tickets must belong to this account. If a current ticket or code is missing, 400 `current_code_required`; the current ticket must also carry this account's id and its current email, else 410 `code_expired`. Then the new code is checked and must belong to this account. Then in one transaction: update `users.email` and bump `account_revision` (only while the account is as it was when the code was asked for, else 410), delete all `login_devices`, and `close_access` for everything but the current session. A unique violation gives 409 `email_taken`; other database errors are rethrown. After that: `homes::push_user` (tell the homes about the change) and a mail "email changed" to the OLD address. Returns `{email}`.
 
 #### `lowered(text)`
 The text in small letters, so `Ada@x.com` and `ada@x.com` count as one account.
@@ -150,7 +150,7 @@ Checks the mailed code, loads the user (gone gives 410 `code_expired`), checks b
 Needs sign in to be open. Looks the email up; if an account exists, `send_code(kReset, ...)`. Otherwise it answers with `fake_ticket()`. Always answers the same, so nobody learns which emails exist. An email that got enough mails gets a ticket without another mail, it opens with the code of the newest one.
 
 #### `reset_password(config, request)` — POST /api/auth/reset
-Checks password length first (so a bad password never uses up the code), then the code. Then: new password hash, delete all sessions and devices of the account, `oauth::end_all`, mail "password changed". Then it reloads the user and applies the same ban / closed checks; if the account has a second step it answers with `{secondFactor:{ticket}}` instead of signing in (the inbox proves the email, not the app). Else `signed_in`.
+Checks password length first (so a bad password never uses up the code), then the code. Then in one transaction: the new password hash (only while the account is as it was when the code was asked for, else 410), delete the devices of the account, `close_access`. The mail "password changed" also says how many deploy keys of its games go on working. Then it reloads the user and applies the same ban / closed checks; if the account has a second step it answers with `{secondFactor:{ticket}}` instead of signing in (the inbox proves the email, not the app). Else `signed_in`.
 
 #### `logout(config, request)` — POST /api/auth/logout
 Requires a JSON content type (against cross-site forms). Deletes the session row and clears the cookie.
@@ -165,7 +165,7 @@ Redirects to the Google login URL with a fresh random `state`, and sets the stat
 Every failure redirects to `/login?error=<code>` and clears the state cookie (lambda `failed`). Steps: sign in open; `state` query equals the state cookie (proves the same browser); `google_profile` exchanges the `code` for the profile; normalize email, name defaults to the email prefix. Sign up closed and the Google id is new gives `signup_disabled`. Pre-registration on, and Google id and email both new: `site::pre_register_google` and fail with `pre_registration_pending` or `pre_registration_rejected`. Then `google_user` finds or creates the account (`EmailTaken` gives `email_taken`). A first time sign in records terms acceptance. Banned gives `account_banned`. If a second step is needed it redirects to `/login?second=<ticket>`. Else it sends the sign in mail, creates a session and redirects to `/dashboard` with three cookies (state cleared, session, device).
 
 #### `ansekai::auth::signed_in(config, user, status)` (public)
-Creates a session in the database and returns a response with `{user}` and two cookies: session and device. Used by register, login, reset, and the second step.
+Creates a session in the database and returns a response with `{user}` and two cookies: session and device. When the password changed since `user` was read there is no session, the answer is 410 `code_expired`. Used by register, login, reset, and the second step.
 
 #### `ansekai::auth::check_password(request, user_id, typed)` (public)
 Used when a sensitive step needs the password again. Returns empty if OK or if the account has no password. Empty typed password gives 400 `password_required`; the limiter takes a try (a right password gives it back); too long or wrong gives 401 `wrong_password`. Callers (grep): `change_email` and `second_factor::admin_start`. It is declared in the header so other modules can use it, but none does yet.
@@ -256,7 +256,7 @@ Needs JSON and a string `ticket`. One SQL statement increments `attempts` for a 
 404 if not admin; 409 `already_enabled`; 409 `password_required` if the admin has no password; then `check_password` with the typed `password` (a stolen session must not be able to enable it). Makes a 20 byte secret, stores it in `totp_pending` locked with `site::secrets::seal`, and returns the plain secret as `{secret, uri}` where `uri` is an `otpauth://totp/...` link (the label is the username or email, the issuer is "Ansekai" plus the node name when set; the `escape` lambda percent-encodes anything except letters, digits, `-._`).
 
 #### `admin_confirm(request)` — POST /api/admin/second-factor/confirm
-Checks a code against `totp_pending`. If right: moves pending to `totp_secret` (in SQL, so it stays locked), deletes every other session of the admin, makes recovery codes and returns the state plus `recoveryCodes`. Sends an alert that it was turned on.
+Checks a code against `totp_pending`. If right: moves pending to `totp_secret` (in SQL, so it stays locked), ends everything else that opens the account of the admin with `close_access` (other sessions, programs), makes recovery codes and returns the state plus `recoveryCodes`. Sends an alert that it was turned on.
 
 #### `admin_change(request, disable)` — disable and recovery routes
 Needs a right code from the active secret. `disable` true: clears the secret and pending, deletes recovery codes, sends an alert, returns the state. False: makes new recovery codes and returns them.
@@ -264,8 +264,8 @@ Needs a right code from the active secret. `disable` true: clears the secret and
 #### `ansekai::auth::second_factor::required(database, user_id)` (public)
 True if the account has a `totp_secret`. Called by `login`, `reset_password`, `google_callback`.
 
-#### `ansekai::auth::second_factor::ticket_for(database, user_id)` (public)
-Creates a random ticket, stores its hash with a 5 minute expiry, returns the plain ticket for the browser. A ticket alone opens nothing; it only allows tries.
+#### `ansekai::auth::second_factor::ticket_for(database, user)` (public)
+Creates a random ticket, stores its hash with a 5 minute expiry and the `access_epoch` of the user, returns the plain ticket for the browser. A ticket alone opens nothing; it only allows tries, and none after the password changed.
 
 #### `ansekai::auth::second_factor::add_routes(router, config)` (public)
 Registers POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`, `.../confirm`, `.../disable`, `.../recovery`. All Blocking.

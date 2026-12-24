@@ -109,11 +109,11 @@ std::string ansekai::auth::send_code(Database &database, const char *purpose, co
     std::string token = random_token(kTicketSize);
     std::string code = new_code();
 
-    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, mailed, expires_at) "
-                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, $8, now() + interval '{} minutes')",
+    database.query(std::format("INSERT INTO email_codes (ticket_hash, purpose, email, user_id, display_name, password_hash, code_hash, mailed, access_epoch, expires_at) "
+                               "VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, NULLIF($6, ''), $7, $8, $9, now() + interval '{} minutes')",
                                kLifeMinutes),
                    {sha256_hex(token), purpose, ticket.email, ticket.user_id, ticket.display_name, ticket.password_hash, mailed ? code_hash(purpose, ticket.email, code) : "",
-                    mailed ? "true" : "false"});
+                    mailed ? "true" : "false", std::to_string(ticket.access_epoch)});
 
     if (!mailed)
     {
@@ -164,10 +164,11 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
         return {};
     }
 
-    // A guess takes its try before it is compared, in one statement: guesses sent at once each take one, the sixth finds none left
+    // A guess takes its try before it is compared, in one statement: guesses sent at once each take one, the sixth finds none left.
+    // A ticket of an account whose password or email changed since is gone, however it came to be here
     std::string ticket_hash = sha256_hex(ticket);
     auto rows = database.query("UPDATE email_codes SET attempts = attempts + 1 WHERE ticket_hash = $1 AND purpose = $2 AND expires_at > now() AND attempts < $3 "
-                               "RETURNING email",
+                               "AND (user_id IS NULL OR access_epoch = (SELECT u.access_epoch FROM users u WHERE u.id = user_id)) RETURNING email",
                                {ticket_hash, purpose, std::to_string(kMaxTries)});
 
     if (rows.empty())
@@ -192,7 +193,7 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
 
     // Taking the row is what uses the ticket, two requests with it can't both get it. The code itself opens nothing after that either
     auto taken = database.query("DELETE FROM email_codes WHERE ticket_hash = $1 "
-                                "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, '')",
+                                "RETURNING email, COALESCE(user_id::text, ''), COALESCE(display_name, ''), COALESCE(password_hash, ''), access_epoch",
                                 {ticket_hash});
 
     database.query("UPDATE email_codes SET code_hash = '' WHERE email = $1 AND purpose = $2 AND code_hash = $3", {email, purpose, typed});
@@ -204,7 +205,7 @@ CodeResult ansekai::auth::check_code(Database &database, const char *purpose, co
 
     const auto &row = taken.front();
 
-    return {.check = CodeCheck::Done, .ticket = {*row[0], *row[1], *row[2], *row[3]}};
+    return {.check = CodeCheck::Done, .ticket = {*row[0], *row[1], *row[2], *row[3], std::stoi(*row[4])}};
 }
 
 /**

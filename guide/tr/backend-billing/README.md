@@ -53,7 +53,8 @@ Billing neyi çağırıyor: Paddle (libcurl), veritabanı (`db::Database`, `db::
 | `backend/include/ansekai/billing/money.hpp` | saf para hesaplarının bildirimleri ve `Outcome` | [bölüm 1](part-1.md#backendincludeansekaibillingmoneyhpp--faturalamanın-hesapları-veritabanı-yok) |
 | `backend/include/ansekai/billing/paddle.hpp` | `Answer`, `call`, `call_in`, `problem`, `signed_by_paddle`, `environment` | [bölüm 1](part-1.md#backendincludeansekaibillingpaddlehpp--paddle-http-istemcisi-ve-webhook-kontrolü) |
 | `backend/src/billing/billing.cpp` | bütün ödeme motoru: rotalar, webhook, plan mantığı, tahsilatlar, bakiye, kurallar, admin kontrolleri, arka plan döngüsü | [bölüm 2](part-2.md#ansekaibackendsrcbillingbillingcpp--paddle-planları-top-uplar-aşım-tahsilatları-webhook-admin-ödeme-kontrolleri-ve-billing-threadi) |
-| `backend/src/billing/money.cpp` | saf aritmetik: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome` | [bölüm 3](part-3.md#backendsrcbillingmoneycpp--billing-hesapları-veritabanı-yok) |
+| `backend/src/billing/money.cpp` | saf aritmetik: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`, `counts_since` | [bölüm 3](part-3.md#backendsrcbillingmoneycpp--billing-hesapları-veritabanı-yok) |
+| `backend/src/billing/counted.cpp` | hangi kullanımın fiyatı var: `follow`, `measure_all`, `measure_one`, `priced`, `rest` | [bölüm 2](part-2.md) |
 | `backend/src/billing/paddle.cpp` | Paddle için libcurl istemcisi ve webhook imza kontrolü | [bölüm 3](part-3.md#backendsrcbillingpaddlecpp--paddle-http-istemcisi-ve-webhook-imza-kontrolü) |
 | `backend/src/billing/ARCHITECTURE.tr.md` | parçalar nasıl birleşir, akışlar, durum, thread'ler, hatalar, testler, tarifler | [ARCHITECTURE.tr.md](../../../backend/src/billing/ARCHITECTURE.tr.md) |
 

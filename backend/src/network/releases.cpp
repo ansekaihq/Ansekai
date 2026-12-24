@@ -70,6 +70,23 @@ namespace
         return text;
     }
 
+    // Whether the units, scripts and settings around this server came with the release it runs. install.sh writes down whose they are once it is done with
+    // them: "whole" is this release or a newer one that went back since, "unfinished" an install that was cut off, which the next take finishes, and
+    // "files" one of an older ansekai-release that knows nothing of it and put only the files there
+    std::string_view around(const ansekai::core::Config &config)
+    {
+        int64_t running = ansekai::network::protocol::release_of(ansekai::network::protocol::software());
+        std::ifstream file(std::filesystem::path(config.release_state_path) / "system");
+        int64_t system = -1;
+
+        if (running < 0 || (file >> system && system >= running))
+        {
+            return "whole";
+        }
+
+        return file.is_open() ? "unfinished" : "files";
+    }
+
     // A manifest that is there with its signature. Of a link the file it points at: release.sh turns latest.json to the next release while
     // this reads, the text and the signature have to be of one release
     std::optional<std::filesystem::path> signed_manifest(const std::filesystem::path &path)
@@ -100,7 +117,8 @@ namespace
 
     // The manifest this server gives: the newest one the main signed and runs, or the one this member installed and that passed its health check
     // A node that starts wants the approved one, a release whose canary still runs it alone or that was stopped isn't for it.
-    // A release.sh from before that says nothing of what it wants, for it a stopped release is held back as well
+    // A release.sh from before that says nothing of what it wants and takes only the files of a release when it starts, without the units and scripts
+    // that come with them: it gets one only while the main asks its nodes, those installs are whole
     std::optional<std::filesystem::path> manifest_path(const Request &request, const ansekai::core::Config &config)
     {
         std::string want = request.query_value("want");
@@ -110,7 +128,12 @@ namespace
         {
             auto &database = ansekai::db::thread_connection();
 
-            if (want != "approved" && (!want.empty() || !ansekai::network::rollouts::stopped(database)))
+            if (want.empty())
+            {
+                return ansekai::network::rollouts::asking(database) ? latest : std::nullopt;
+            }
+
+            if (want != "approved")
             {
                 return latest;
             }
@@ -124,8 +147,8 @@ namespace
         std::error_code error;
         auto installed = signed_manifest(state / "manifest.json");
 
-        // Still under its health check, it may go back in a moment
-        if (!installed || std::filesystem::exists(state / "trying", error))
+        // Still under its health check, it may go back in a moment. Whether the main asks its nodes now only the main knows
+        if (!installed || want.empty() || std::filesystem::exists(state / "trying", error))
         {
             return std::nullopt;
         }
@@ -145,8 +168,9 @@ namespace
         auto path = manifest_path(request, config);
         auto manifest = path ? file_text(*path) : std::nullopt;
         auto signature = path ? file_text(path->string() + ".sig") : std::nullopt;
-        auto keys = file_text(config.release_keys_path);
-        auto keys_signature = file_text(config.release_keys_path + ".sig");
+        auto list = signed_manifest(config.release_keys_path); // The same with the list of keys, its name leads to one list with its signature
+        auto keys = list ? file_text(*list) : std::nullopt;
+        auto keys_signature = list ? file_text(list->string() + ".sig") : std::nullopt;
 
         if (!manifest || !signature || !keys || !keys_signature)
         {
@@ -264,7 +288,8 @@ namespace
         return error ? error_response(500, "not_written") : Response{.body = "{}"};
     }
 
-    // What ansekai-release take did last: its state, the release it took and the line it ended with
+    // What ansekai-release take did last: its state, the release it took and the line it ended with, the release this server runs and whether its units
+    // and scripts came with it
     Response take_state(const Request &request, const ansekai::core::Config &config)
     {
         if (!from_main(request))
@@ -281,6 +306,8 @@ namespace
             state = json::object();
         }
 
+        state["system"] = around(config);
+        state["runs"] = ansekai::network::protocol::release_of(ansekai::network::protocol::software());
         // Asked and not started yet, the unit of systemd starts it in a moment
         state["asked"] = std::filesystem::exists(std::filesystem::path(config.update_path) / "take.json", error);
 

@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 import secrets
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -231,6 +233,81 @@ def test_oauth():
     check(form("/oauth/token", fields, extra={"Authorization": f"Basic {basic}"})[0] == 200, "with its secret in Basic it gets tokens")
 
 
+def test_oauth_ends():
+    """What a program holds ends with the password of the account, also while it is being made, and a copied refresh token is found out however old it is."""
+    owner = new_account("oauth.ends@example.com")
+    _, client = register()
+    client = client["client_id"]
+
+    def refresh(token):
+        return form("/oauth/token", {"grant_type": "refresh_token", "refresh_token": token, "client_id": client})
+
+    def new_password(email, password):
+        before = len(code_mails(email, "reset_code"))
+        ticket = json.loads(call("POST", "/api/auth/forgot", {"email": email})[2])["code"]["ticket"]
+        status, headers, text = call("POST", "/api/auth/reset", {"ticket": ticket, "code": new_code(email, "reset_code", before), "password": password})
+        check(status == 200, f"a new password, got {status} {text}")
+        return session_cookie(headers)
+
+    # A code that nobody traded yet
+    verifier = secrets.token_urlsafe(48)
+    status, location = authorize(client, ["games:read"], verifier)
+    request = location_values(location)["request"]
+    code = location_values(json.loads(call("POST", "/api/oauth/approve", {"request": request, "scopes": ["games:read"], "games": "all"}, cookie=owner)[2])["redirect"])["code"]
+    owner = new_password("oauth.ends@example.com", "a second password")
+    status, answer = form("/oauth/token", {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client, "code_verifier": verifier})
+    check(status == 400 and answer["error"] == "invalid_grant", f"a code from before a new password gives nothing, got {status} {answer}")
+
+    # A refresh that is on its way while everything ends: its last statement waits for the program, the end comes meanwhile and takes the new pair too
+    def refreshed_during(what):
+        tokens, _, _ = consent(owner, client, ["games:read"])
+        answers = {}
+        held = threading.Thread(target=main_sql, args=(f"BEGIN; SELECT 1 FROM oauth_clients WHERE id = '{client}' FOR UPDATE; SELECT pg_sleep(2); COMMIT",))
+        asked = threading.Thread(target=lambda: answers.update(refresh=refresh(tokens["refresh_token"])))
+        ends = threading.Thread(target=lambda: answers.update(ends=what(tokens)))
+        held.start()
+        time.sleep(0.6)
+        asked.start()
+        time.sleep(0.6)
+        ends.start()
+
+        for thread in (held, asked, ends):
+            thread.join()
+
+        status, fresh = answers["refresh"]
+
+        if status == 200:
+            check(with_token(fresh["access_token"], "GET", "/api/games")[0] == 401 and refresh(fresh["refresh_token"])[0] == 400, "the pair that was made meanwhile ends too")
+
+        return answers["ends"]
+
+    owner = refreshed_during(lambda tokens: new_password("oauth.ends@example.com", "a third password"))
+    refreshed_during(lambda tokens: form("/oauth/revoke", {"token": tokens["access_token"], "client_id": client}))
+    refreshed_during(lambda tokens: call("POST", "/api/oauth/apps/revoke", {"client": client}, cookie=owner))
+
+    # A refresh token copied weeks ago: its record is long gone, the token still tells whose it was
+    tokens, _, _ = consent(owner, client, ["games:read"])
+    copied = tokens["refresh_token"]
+    status, second = refresh(copied)
+    check(status == 200, "a refresh")
+    main_sql("UPDATE oauth_tokens SET rotated_at = now() - interval '9 days' WHERE rotated_at IS NOT NULL")
+    status, third = refresh(second["refresh_token"])
+    check(status == 200 and main_sql(f"SELECT count(*) FROM oauth_tokens WHERE refresh_hash = '{hashlib.sha256(copied.encode()).hexdigest()}'") == "0", "old records go")
+    check(refresh("ansekai_rt_" + "0" * 96)[0] == 400 and with_token(third["access_token"], "GET", "/api/games")[0] == 200, "a made up token ends nothing")
+    check(refresh(copied)[0] == 400 and with_token(third["access_token"], "GET", "/api/games")[0] == 401, "the copied one gives nothing and ends its line")
+
+    # One from before tokens named their line keeps its record until it runs out
+    tokens, _, _ = consent(owner, client, ["games:read"])
+    older = "ansekai_rt_" + secrets.token_hex(32)
+    main_sql(f"UPDATE oauth_tokens SET refresh_hash = '{hashlib.sha256(older.encode()).hexdigest()}', names_family = false "
+             f"WHERE refresh_hash = '{hashlib.sha256(tokens['refresh_token'].encode()).hexdigest()}'")
+    status, second = refresh(older)
+    check(status == 200, f"an older token still works, got {status} {second}")
+    main_sql("UPDATE oauth_tokens SET rotated_at = now() - interval '9 days' WHERE rotated_at IS NOT NULL")
+    status, third = refresh(second["refresh_token"])
+    check(status == 200 and refresh(older)[0] == 400 and with_token(third["access_token"], "GET", "/api/games")[0] == 401, "and is found out after nine days")
+
+
 def mcp(token, method, params=None, id=1):
     body = {"jsonrpc": "2.0", "method": method, **({"id": id} if id is not None else {}), **({"params": params} if params is not None else {})}
     status, headers, text = call("POST", "/mcp", body, extra={"Authorization": f"Bearer {token}"} if token else None)
@@ -316,6 +393,21 @@ def test_mcp():
     check(not error and "lines" in json.loads(text), f"read_logs, got {text[:300]}")
     error, text = tool(token, "search_docs", {"query": "claude mcp add"})
     check(not error and any(page["slug"] == "ai-assistants" for page in json.loads(text)["pages"]), f"search_docs finds the page of assistants, got {text[:300]}")
+
+    # Letters of more than a byte: a piece and a long page are cut between two of them, wherever the cut falls
+    for shift in range(3):
+        words = "x" * shift + "şığ" * 400 + " zzletters " + "€" * 600
+        main_sql(f"INSERT INTO docs (slug, title, section, body, published) VALUES ('letters-{shift}', 'Harfler', 'Test', '{words}', true)")
+
+    long_page = "a" + "€" * 60000
+    main_sql(f"INSERT INTO docs (slug, title, section, body, published) SELECT 'letters-long', 'Long', 'Test', 'a' || repeat('€', {len(long_page) - 1}), true")
+    error, text = tool(token, "search_docs", {"query": "zzletters"})
+    pieces = [page["piece"] for page in json.loads(text)["pages"]]
+    check(not error and len(pieces) == 3 and all("zzletters" in piece and "\ufffd" not in piece for piece in pieces), f"pieces of whole letters, got {text[:200]}")
+    error, text = tool(token, "read_doc", {"slug": "letters-long"})
+    check(not error and text.endswith("(cut, the answer was longer)") and "\ufffd" not in text, f"a long page is cut after a whole letter, got {text[-80:]}")
+    main_sql("DELETE FROM docs WHERE slug LIKE 'letters-%'")
+    check(mcp(token, "initialize", {"protocolVersion": 5})[0] == 200, "a version that is no text is an unknown one")
     error, text = tool(token, "read_doc", {"slug": "ai-assistants"})
     check(not error and "/mcp" in text, f"read_doc reads it, got {text[:200]}")
     error, text = tool(token, "call_api", {"method": "GET", "path": "/api/game/realtime", "query": {"id": game}})

@@ -1,18 +1,21 @@
 [Unit]
-Description=Ansekai takes the release of its network before it starts
-# A node that was off while a release went out takes it before it serves anyone, the main first and members when it doesn't answer
+Description=Ansekai looks what the last install left before the server starts
+# It puts nothing in place: a release that was never checked gets its check after the start, and a node that was off while a release went out takes it
+# then, with its scripts and units, once its rooms ended
 # It runs again with every start or restart of the server, also when systemd brings a crashed one back
 After=network-online.target postgresql.service
 Wants=network-online.target
 Before=ansekai-backend.service ansekai-panel.service ansekai-docs.service
 PartOf=ansekai-backend.service
+# Each start of the server comes here, also of one that keeps dying: a limit would end with the release that mends it left out
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# A network that doesn't answer leaves the release that is there, it never keeps the server from starting
+# Whatever goes wrong here never keeps the server from starting
 ExecStart=-/usr/local/sbin/ansekai-release update --boot
-TimeoutStartSec=10min
+TimeoutStartSec=2min
 
 [Install]
 WantedBy=multi-user.target

@@ -219,16 +219,20 @@ Reads a whole file in binary mode. Returns nothing if it cannot be opened. Used 
 
 Turns bytes into lowercase hex text. Used to put binary signatures into JSON.
 
+#### `around(config)`
+
+Whether the units, scripts and settings around this server came with the release it runs. `install.sh` writes the sequence of theirs into `release_state_path/system` when it is done with them. `whole`: that release or a newer one that went back since, or a server that isn't from a release. `unfinished`: the file is older or says `none`, an install was cut off and the next take finishes it. `files`: there is no such file, an older `ansekai-release` put only the files of the release there.
+
 #### `signed_manifest(path)`, `most_run(path)`
 
-`signed_manifest`: the real path of a manifest when it and its `.sig` are there. The link `latest.json` is followed once, so the text and the signature are of one release while `release.sh` turns the link. `most_run`: whether at least half of the servers gossip knows run the release of a manifest.
+`signed_manifest`: the real path of a manifest when it and its `.sig` are there. The link `latest.json` is followed once, so the text and the signature are of one release while `release.sh` turns the link. The list of release keys is read the same way. `most_run`: whether at least half of the servers gossip knows run the release of a manifest.
 
 #### `manifest_path(request, config)`
 
 Chooses which manifest to serve. The query value `want` says what the asker needs: `latest` for an install the main or an admin asked for, `approved` for a node that starts.
 
-- On a main (`releases_path/latest.json` is there): `latest` gets that one. `approved` gets `release-<n>.json` of `rollouts::approved`, or nothing. A `release.sh` from before says nothing: it gets the latest one too, but the approved one while the rollout is `stopped`.
-- On a node: `release_state_path/manifest.json`, the one it installed. Not while the file `trying` is there (its health check still runs), and for `approved` only when `most_run`: while the main is away a node that starts takes what the network runs, not what its canary tries.
+- On a main (`releases_path/latest.json` is there): `latest` gets that one. `approved` gets `release-<n>.json` of `rollouts::approved`, or nothing. A `release.sh` up to 1.18 says nothing, and when it starts it takes only the files of a release: it gets the latest one while `rollouts::asking`, the installs the main asks for are whole, and nothing otherwise.
+- On a node: `release_state_path/manifest.json`, the one it installed. Not while the file `trying` is there (its health check still runs), not for an asker that says nothing, and for `approved` only when `most_run`: while the main is away a node that starts takes what the network runs, not what its canary tries.
 
 Returns nothing if there is none, the route then answers 404.
 
@@ -254,7 +258,7 @@ Route `POST /api/network/release/take`. Not from the main: 404 `not_found` (hide
 
 #### `take_state(request, config)`
 
-Route `GET /api/network/release/take`. Only from the main (else 404). Reads `update_path/take-state.json` (what `ansekai-release take` last wrote: state, release, last line). If missing or not a JSON object, uses an empty object. It sets `asked` to whether `take.json` still exists (asked but not started yet). Returns the JSON.
+Route `GET /api/network/release/take`. Only from the main (else 404). Reads `update_path/take-state.json` (what `ansekai-release take` last wrote: state, release, last line). If missing or not a JSON object, uses an empty object. It sets `system` to `around`, `runs` to the number of the release this server runs and `asked` to whether `take.json` still exists (asked but not started yet). Returns the JSON.
 
 #### `releases::add_routes(router, config)`
 
@@ -301,9 +305,14 @@ Updates one member row. `finished_at` is set to now when the new state is `done`
 
 Asks one node to take the release: calls `homes::call_member(name, "POST", "/api/network/release/take", {sequence, id}, ...)` with a 60-second ticket for user `-`, game `-`. The `id` is `now_ms()`, used later to tell this ask from an old one. Outcomes: status 200 sets state `asked`, clears progress and message, stores `ask_id` and `asked_at`. Status 404 means an old build with no such route: the member becomes `failed` with message `old_build` and the whole rollout becomes `failed` (the comment says `ship.sh` must take the release to that node once). Anything else (no answer, other status) only sets message `unreachable`; the node is asked again at the next step.
 
-#### `follow(database, sequence, member, on_it)`
+#### `follow(database, sequence, member, on_it, stays)`
 
-For an `asked` node: calls `GET /api/network/release/take` on it. If there is no usable answer, or the answer's `id` is not the member's `ask_id`, it returns and waits (a node restarting to install does not answer). `done` means the node passed its health check: with a `sequence` of this release or a newer one the member becomes `done`. `nothing` counts the same way, the node has the release already; an older `release.sh` gives no number there, then `on_it` (gossip shows it on the release) decides. Otherwise `failed`, `held`, `nothing` and a `done` with an older release (the main didn't answer the node and a member behind it did) make the member `failed` (message: the node's message for `failed`, otherwise a word) and the rollout `failed`. Otherwise, if the state text changed, it stores it as `progress`. The node writes these fields: one of another kind counts as missing, the state is cut to 40 letters and the message to 500.
+Calls `GET /api/network/release/take` on an `asked` node, and on any open one that stays on the release (`stays`: `kSteadyChecks` in a row). Without a usable answer it returns and waits (a node restarting to install does not answer). A node is `done` only when its units and scripts are of the release as well: its `system` is `whole`, or it says nothing of it, like a server from before. With that:
+
+- a node that stays on the release is `done`, whoever brought it there;
+- `done` with the `id` of this ask means the node passed its health check: with a `sequence` of this release or a newer one the member becomes `done`. `nothing` counts the same way, the node has the release already; an older `release.sh` gives no number there, then `on_it` decides: gossip shows it on the release, or its own answer says so (`runs`), which is newer right after a restart.
+
+Otherwise the member becomes `failed`, and the rollout with it: for `failed` with the message of the node; for a node that ended, or stays, on the release with only its files, with a message that names `ship.sh`; for `held`, `nothing` and a `done` with an older release (the main didn't answer the node and a member behind it did) with that word; and when the node was asked 30 hours ago (`kLongestTake`) and its install doesn't end. If none of these and the state text changed, it is stored as `progress`. The node writes these fields: one of another kind counts as missing, the state is cut to 40 bytes and the message to 500 with `core::start_of`, never inside a letter.
 
 #### `unblock(database, sequence)`
 
@@ -319,7 +328,7 @@ One check, called by `run`. In order:
 
 1. If `latest.json` has a `sequence` higher than the max in `rollouts`, call `open_rollout`.
 2. Take the newest rollout in state `running`, `paused` or `failed`. None: return.
-3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip showed it on this release or newer for `kSteadyChecks` checks in a row (`runs`, `steady`) mark it `done`: it got it on its own start or from `ship.sh`; else if it is `asked` and not `dead` in gossip, call `follow`. Gossip alone doesn't end the wait for an asked node at once, it shows the release while the health check still runs. An exception there is logged and the next member goes on.
+3. Read gossip `health()`. For each member in state `waiting`, `asked` or `failed`: if it is no longer in `network_members` mark it `skipped` (`removed`); else if gossip showed it on this release or newer for `kSteadyChecks` checks in a row (`runs`, `steady`), or it is `asked` and not `dead` in gossip, call `follow`. Gossip alone doesn't end the wait for an asked node at once, it shows the release while the health check still runs. An exception there is logged and the next member goes on.
 4. Call `unblock`.
 5. Re-read the rollout state; if not `running` (paused or failed) it only watches and returns.
 6. If every member is `done` or `skipped`, mark the rollout `done` and print a line.
@@ -348,9 +357,9 @@ Route `POST /api/admin/network/rollout`. Not an admin: 404. Needs an active (`ru
 
 It then answers with `admin_rollout(request)`.
 
-#### `rollouts::approved(database)`, `rollouts::stopped(database)`
+#### `rollouts::approved(database)`, `rollouts::asking(database)`
 
-`approved`: the highest sequence that is through: a rollout in state `done` with at least one `done` node (or without any node), or a `running` one with a node that is `done` since `canary_minutes`. Nothing when there is none. `stopped`: whether the newest rollout is `paused` or `failed`. `releases.cpp` asks both.
+`approved`: the highest sequence that is through: a rollout in state `done` with at least one `done` node (or without any node), or a `running` one with a node that is `done` since `canary_minutes`. Nothing when there is none. `asking`: whether the newest rollout is `running` and one of its nodes was `asked` in the last five minutes (`kMayAsk`), or `ask` calls one at this moment: the node may want the release before the database knows. An old tool comes again once its rooms ended, but goes on with what it got the first time, so the five minutes are enough. `releases.cpp` asks both.
 
 #### `rollouts::run(stop, config)`
 

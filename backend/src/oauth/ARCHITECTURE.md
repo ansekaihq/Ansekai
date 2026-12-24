@@ -20,7 +20,7 @@ An OAuth 2.1 authorization server built into **main** (the central Ansekai serve
  |  endpoints  <->  PostgreSQL (db::thread_connection)         |
  |  kRoutes allow-list + bearer_access / oauth_user            |
  +-------------------------------------------------------------+
-     ^ add_routes (main.cpp)   ^ oauth_user, end_all (auth/routes.cpp)
+     ^ add_routes (main.cpp)   ^ oauth_user (auth/routes.cpp), end_all (auth/accounts.cpp)
      ^ route_scope, bearer_access, reaches_game, token_routes, issuer (mcp/mcp.cpp)
 ```
 
@@ -49,18 +49,18 @@ request + "Authorization: Bearer ansekai_at_..."
      path != /api/games and request_game in access.games -> User
 ```
 
-Refresh: `token` with `refresh_token`: lock row `FOR UPDATE`, if already rotated then delete the whole family and answer `invalid_grant`, else mark rotated, cut its access life, `issue` a new pair in the same family.
+Refresh: `token` with `refresh_token`: hold the account, lock row `FOR UPDATE`, if already rotated, or if the token only names a family of this client, then delete the whole family and answer `invalid_grant`, else mark rotated, cut its access life, `issue` a new pair in the same family.
 
 ## State and where it lives
 
-- **PostgreSQL** (migrations `095_oauth.sql`, `097_oauth_logos.sql`): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. Foreign keys use `ON DELETE CASCADE`, so deleting a user, client or grant removes the rest. Only SHA-256 hashes of codes, tokens and client secrets are stored.
+- **PostgreSQL** (migrations `095_oauth.sql`, `097_oauth_logos.sql`, `178_access_ends_at_once.sql`): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. Foreign keys use `ON DELETE CASCADE`, so deleting a user, client or grant removes the rest. Only SHA-256 hashes of codes, tokens and client secrets are stored.
 - **Memory**: only `public_url` (set once in `add_routes`), and the constant tables `kScopes`, `kRoutes`.
 - **Files**: none.
 - Cleanup happens inside requests: old unused clients (30 days) at `register_client`; expired requests at `authorize`; codes expired over a day at `approve`; rotated tokens over a day at refresh.
 
 ## Threads and locks
 
-Handlers run in `RouteMode::Blocking`, so they may block on the database. Each thread uses its own connection (`db::thread_connection`). No mutex in this file. Races are handled by the database: `SELECT ... FOR UPDATE OF` on the code or token row inside a `db::Transaction`, so two requests with the same code or refresh token cannot both succeed. `public_url` is written once before serving and only read after. (unclear: whether `bearer_access` is also called from non-blocking threads; MCP calls it, see `mcp/mcp.cpp`.)
+Handlers run in `RouteMode::Blocking`, so they may block on the database. Each thread uses its own connection (`db::thread_connection`). No mutex in this file. Races are handled by the database: whatever makes or ends tokens holds the row of the account first (`hold_account`), then `SELECT ... FOR UPDATE OF` on the code or token row inside a `db::Transaction`, so two requests with the same code or refresh token cannot both succeed. `public_url` is written once before serving and only read after. (unclear: whether `bearer_access` is also called from non-blocking threads; MCP calls it, see `mcp/mcp.cpp`.)
 
 ## Failure and recovery
 
@@ -79,7 +79,8 @@ Handlers run in `RouteMode::Blocking`, so they may block on the database. Each t
 - Tokens never admin (`is_admin = false`), banned users refused, nodes refuse tokens.
 - Allow-list: game delete, game secrets, account and admin routes are not in `kRoutes`.
 - A limited-games grant cannot call `/api/games` and needs a valid game id.
-- `end_all` is called on password change.
+- `end_all` runs when the password or the e-mail of the account changes and when its second step is turned on. It takes waiting codes too.
+- A refresh token names its family, so one that comes back is found out as long as its line lives.
 - CORS `*` on token, register, revoke and metadata answers, which use no cookies.
 
 ## Performance limits
@@ -88,7 +89,7 @@ One to a few SQL statements per call. `bearer_access` runs on every token reques
 
 ## Tests
 
-- `backend/tests/e2e/oauth.py`: `test_oauth` (full flow, via helpers `register`, `authorize`, `consent`, `with_token`) and `test_mcp` (MCP with a token). Registered in `backend/tests/e2e/__main__.py`.
+- `backend/tests/e2e/oauth.py`: `test_oauth` (full flow, via helpers `register`, `authorize`, `consent`, `with_token`), `test_oauth_ends` (what ends with a password, also in the middle of a refresh, and old refresh tokens) and `test_mcp` (MCP with a token). Registered in `backend/tests/e2e/__main__.py`.
 - See `backend/tests/ARCHITECTURE.md`. No unit tests for this module (unclear: none found by search).
 
 ## How to add / change

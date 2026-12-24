@@ -1679,8 +1679,8 @@ def test_releases(admin, path):
     folder = server_environment["ANSEKAI_RELEASES_PATH"]
     keys_path = server_environment["ANSEKAI_RELEASE_KEYS"]
 
-    def release(given=None):
-        return call("GET", "/api/network/release", extra={} if given is None else {"X-Ansekai-Network-Key": given})
+    def release(given=None, want="?want=latest"):
+        return call("GET", "/api/network/release" + want, extra={} if given is None else {"X-Ansekai-Network-Key": given})
 
     def package(name, given=key):
         request = urllib.request.Request(f"{BASE}/api/network/release/package?{urllib.parse.urlencode({'name': name})}", headers={"X-Ansekai-Network-Key": given})
@@ -1705,6 +1705,15 @@ def test_releases(admin, path):
     body = json.loads(text) if status == 200 else {}
     check(status == 200 and body["manifest"] == manifest and bytes.fromhex(body["signature"]) == signature and body["keys"] == keys
           and bytes.fromhex(body["keysSignature"]) == keys_signature, f"the release and its keys as they were signed, got {status} {text[:200]}")
+
+    # The way release.sh keeps a list of keys: its name leads to one with its number. A cut between the two names leaves the old signature under the
+    # name, the one beside the list counts
+    open(f"{keys_path}-3", "w").write(keys.replace("2", "3"))
+    open(f"{keys_path}-3.sig", "wb").write(b"3" * 64)
+    os.symlink(f"{keys_path}-3", keys_path + ".next")
+    os.replace(keys_path + ".next", keys_path)
+    body = json.loads(release(key)[2])
+    check(json.loads(body["keys"])["sequence"] == 3 and bytes.fromhex(body["keysSignature"]) == b"3" * 64, f"a list always comes with its own signature, got {body}")
 
     # More than a few pieces of the stream, and a size that isn't a whole number of them
     content = os.urandom(900 * 1024 + 17)
@@ -1773,6 +1782,11 @@ def test_rollouts(admin, path):
     node, node_url = start_node(0, ANSEKAI_RELEASE_STATE=state.name)
     take = f"{node.files.name}/update/take.json"
 
+    def around(text):
+        # Whose units and scripts the node has, install.sh writes it when it is done with them
+        open(f"{state.name}/system.part", "w").write(text)
+        os.replace(f"{state.name}/system.part", f"{state.name}/system")
+
     def answer(asked, progress, message=""):
         os.makedirs(os.path.dirname(take), exist_ok=True)
         json.dump({"id": asked["id"], "state": progress, "message": message, "sequence": asked["sequence"], "at": int(time.time() * 1000)},
@@ -1806,7 +1820,8 @@ def test_rollouts(admin, path):
         wait_for(lambda: (rollout() or {}).get("sequence") == 10, "a new release starts a rollout")
         started = rollout()
         before = given("approved")
-        check(given("latest") == 10 and given() == 10 and before < 10, f"a node that is asked gets it, one that starts gets no release whose canary didn't run it yet, got {before}")
+        check(given("latest") == 10 and before < 10, f"a node that is asked gets it, one that starts gets no release whose canary didn't run it yet, got {before}")
+        check(given() == 0, "an ansekai-release that doesn't say what it wants would take the files alone when it starts, it gets nothing while nobody is asked")
         check(started["state"] == "running" and started["version"] == "20261208-000010" and member(node_url) is not None, f"with every node in it, got {started}")
 
         # Nodes of the tests before are down, they are skipped so the canary is this node
@@ -1824,6 +1839,9 @@ def test_rollouts(admin, path):
         # The node has the file a moment before the main has its answer
         wait_for(lambda: member(node_url)["state"] == "asked", f"for the release of the rollout, got {member(node_url)}")
         check(asked["sequence"] == 10, f"the release of the rollout, got {asked}")
+        check(given() == 10, "once a node is asked it gets the release, whatever its ansekai-release says")
+        main_sql(f"UPDATE rollout_members SET asked_at = asked_at - interval '6 minutes' WHERE sequence = 10 AND name = '{node_url}'")
+        check(given() == 0 and given("latest") == 10, "for a few minutes, another one that starts later gets nothing for it")
         answer(asked, "draining")
         wait_for(lambda: member(node_url)["progress"] == "draining", "the main follows what the node does")
 
@@ -1847,10 +1865,11 @@ def test_rollouts(admin, path):
 
         # A release that fails its health check stops the rollout, the node went back. The admin tries it again
         start_on(9)
-        answer(asked, "failed", "release 20261208-000010 failed its health check, 20261208-000009 runs again")
+        # The text is longer than the main keeps and would be cut in the middle of a letter
+        answer(asked, "failed", "release 20261208-000010 failed its health check, 20261208-000009 runs again".ljust(499) + "ğğ")
         wait_for(lambda: rollout()["state"] == "failed", "a failed node stops the rollout")
-        check(given("latest") == 10 and given("approved") == before and given() == before, "a stopped release goes to nobody who wasn't asked, a release.sh from before included")
-        check(member(node_url)["message"].endswith("runs again"), f"with the reason, got {member(node_url)}")
+        check(given("latest") == 10 and given("approved") == before and given() == 0, "a stopped release goes to nobody who wasn't asked, a release.sh from before included")
+        check(member(node_url)["message"].strip().endswith("runs again"), f"with the reason, got {member(node_url)}")
         check(change({"action": "resume"})[1].get("error") == "rollout_failed", "a failed rollout goes on only after the node is tried again or skipped")
         os.remove(take)
         status, body = change({"action": "retry", "name": node_url})
@@ -1858,9 +1877,23 @@ def test_rollouts(admin, path):
         wait_for(lambda: os.path.exists(take) and json.load(open(take))["id"] != asked["id"], "it is asked once more")
 
         # The node installed the release and passed its health check, the rollout is done
+        # An older ansekai-release took the files at a start and finds nothing newer now: the units and scripts aren't there, only ship.sh brings them
         asked = json.load(open(take))
         wait_for(lambda: member(node_url)["state"] == "asked", "and the main waits for it")
         start_on(10)
+        wait_for(lambda: member(node_url)["software"].endswith("· release 10"), "gossip shows the release", seconds=30)
+        answer(asked, "nothing")
+        # The main leaves a node that didn't answer while it restarted alone for a while
+        ending = time.time() + 90
+        while time.time() < ending and member(node_url)["state"] != "failed":
+            time.sleep(0.2)
+        check(member(node_url)["state"] == "failed" and "ship.sh" in member(node_url)["message"], f"files alone are no release, got {member(node_url)}")
+        os.remove(take)
+        check(change({"action": "retry", "name": node_url})[0] == 200, "the admin tries it again")
+        wait_for(lambda: os.path.exists(take) and json.load(open(take))["id"] != asked["id"], "it is asked once more")
+        asked = json.load(open(take))
+        wait_for(lambda: member(node_url)["state"] == "asked", "and the main waits for it")
+        around("10 20261208-000010")
         answer(asked, "done")
         wait_for(lambda: member(node_url)["state"] == "done", "a node that says it passed is done", seconds=30)
         wait_for(lambda: rollout()["state"] == "done", "and so is the rollout")
@@ -1873,10 +1906,15 @@ def test_rollouts(admin, path):
         status, body = change({"action": "settings", "wave": 3, "canaryMinutes": 0})
         check(status == 200 and body["rollout"]["wave"] == 3 and body["rollout"]["canaryMinutes"] == 0, f"the admin changes the wave, got {status} {body}")
         check(change({"action": "pause"})[1]["rollout"]["state"] == "paused", "and pauses it")
-        check(given() == 10 and given("latest") == 11, "a paused release is only for a node that was asked")
+        check(given() == 0 and given("approved") == 10 and given("latest") == 11, "a paused release is only for a node that was asked")
 
-        # A node that has the release without being asked, like with ship.sh: it says so without a restart, and is done once it stays on it
+        # A node that has the release without being asked, like with ship.sh: it says so without a restart, and is done once it stays on it with the
+        # units and scripts of the release. An install that was cut off has only its files
+        around("none")
         json.dump({"version": "20261208-000011", "sequence": 11}, open(f"{state.name}/manifest.json", "w"))
+        time.sleep(45)
+        check(member(node_url)["state"] in ("waiting", "asked"), f"half an install isn't done, got {member(node_url)}")
+        around("11 20261208-000011")
         wait_for(lambda: member(node_url)["state"] == "done", "a node that runs the release for a while is done", seconds=70)
         check(member(node_url)["software"].endswith("· release 11"), f"gossip tells which it runs, got {member(node_url)}")
         sign(12)

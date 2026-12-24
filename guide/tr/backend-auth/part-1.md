@@ -52,7 +52,7 @@ Her yerde dolaştırılan hesap kaydı. Alanlar: `id` (uuid metni), `email`, `di
 `google_user` sonucu: `Done` ya da `EmailTaken` (e-posta zaten bir parola hesabına ait; birleştirmek o parolanın bu hesaba girmesine izin verirdi, bu yüzden reddedilir).
 
 #### Fonksiyon bildirimleri
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `close_access`, `session_user`, `delete_session`. Her biri aşağıda `accounts.cpp` altında açıklanır.
 
 ### `include/ansekai/auth/codes.hpp` — e-posta kodu API'si
 
@@ -60,7 +60,7 @@ Her yerde dolaştırılan hesap kaydı. Alanlar: `id` (uuid metni), `email`, `di
 `kSignIn = "sign_in"`, `kSignUp = "sign_up"`, `kReset = "reset"`, `kEmail = "email"` (giriş yapmış bir hesabın yeni e-postası). Bunlar bir kodun *amacıdır* (purpose). Bir amacın kodu başka bir amacı asla açmaz.
 
 #### `struct CodeTicket`
-Kod bekleyen şey: `email`, `user_id` (kayıt için boştur, çünkü hesap henüz yoktur), `display_name`, `password_hash` (kayıt, kod gelene kadar adı ve önceden özetlenmiş parolayı burada tutar, böylece ham parola hiç saklanmaz).
+Kod bekleyen şey: `email`, `user_id` (kayıt için boştur, çünkü hesap henüz yoktur), `display_name`, `password_hash` (kayıt, kod gelene kadar adı ve önceden özetlenmiş parolayı burada tutar, böylece ham parola hiç saklanmaz), `access_epoch` (kod istendiği andaki hesap numarası, bkz. `close_access`).
 
 #### `enum class CodeCheck`
 `Done`, `Wrong` (ticket yeniden deneyebilir), `Gone` (bilinmiyor, süresi dolmuş, kullanılmış ya da çok fazla denenmiş).
@@ -104,7 +104,7 @@ Bildirimler: `is_json(request)` (içerik türü JSON ise true; başka bir siteni
 
 ### `include/ansekai/auth/second_factor.hpp` — yönetici ikinci adım API'si (gerçekleme 2. bölümde)
 
-Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: hesap ikinci adımla mı giriş yapıyor. `ticket_for(db, user_id)`: parola doğru olduktan sonra, tarayıcının ikinci adıma kadar tuttuğu bir ticket. `add_routes(router, config)`: `/api/auth/login/second` ve yönetici ayarları. Yorum, bunun bir TOTP kodu (RFC 6238) ya da on kurtarma kodundan biri olduğunu ve posta sunucusu gerektirmediğini söyler; böylece bozuk bir posta sunucusu, onu düzelten kişiyi dışarıda bırakamaz.
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: hesap ikinci adımla mı giriş yapıyor. `ticket_for(db, user)`: parola doğru olduktan sonra, tarayıcının ikinci adıma kadar tuttuğu bir ticket. `add_routes(router, config)`: `/api/auth/login/second` ve yönetici ayarları. Yorum, bunun bir TOTP kodu (RFC 6238) ya da on kurtarma kodundan biri olduğunu ve posta sunucusu gerektirmediğini söyler; böylece bozuk bir posta sunucusu, onu düzelten kişiyi dışarıda bırakamaz.
 
 ### `src/auth/accounts.cpp` — Postgres'te hesaplar ve oturumlar
 
@@ -140,8 +140,11 @@ Yöneticiyi ekler: `display_name` = username, `is_admin` true, plan `live`. Kull
 #### `google_user(database, google_id, email, display_name, user)`
 `identities` tablosunda (sağlayıcı `google`) bağlı kullanıcıyı bulur. Bulursa `user`'ı doldurur ve `Done` döndürür. Bulamazsa bir transaction açar (`BEGIN`), parolasız bir `users` satırı ve bir `identities` satırı ekler, sonra `COMMIT`. Herhangi bir `DatabaseError` olursa `ROLLBACK` yapar; benzersizlik ihlali `EmailTaken` döndürür; diğer hatalar yeniden fırlatılır. Çıktı `user` referansı üzerinden gider. Çağıranlar: `routes.cpp`, `site/pre_registrations.cpp`. Uç durum: hesaptaki hold `user.hold` içinde kalır, karar çağırana aittir.
 
-#### `create_session(database, user_id)`
-Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 days` bitiş süresiyle saklar, ham token'ı döndürür (yalnızca cookie'ye gider). Çağıranlar arasında players kodu da var (`players.cpp`, `players/routes.cpp`); o kendi namespace'inde benzer adlı bir fonksiyon kullanır (belirsiz: bunu çağırmıyor olabilirler).
+#### `create_session(database, user)` -> `optional<string>`
+Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 days` bitiş süresiyle saklar, ham token'ı döndürür (yalnızca cookie'ye gider). Satır yalnızca `users.access_epoch` hâlâ verilen `user` içindeki değerse, hesabın satırını tutan tek bir ifadede (`FOR SHARE`) oluşur. Parola kontrolü saniyenin onda birini alır ve bu arada yeni bir parola gelebilir: o zaman hiçbir şey oluşmaz ve sonuç boştur. Players modülünün oyuncular için aynı adlı kendi fonksiyonu vardır.
+
+#### `close_access(database, user_id, keep = {})`
+Bir hesabı açan her şeyi bitirir: `users.access_epoch` değerini artırır, oturumlarını (token'ı `keep` olan dışında), bekleyen e-posta kodlarını, ikinci adım ticket'larını ve `oauth::end_all` ile programların token ve kodlarını siler. `reset_password`, `change_email_code` ve `admin_confirm` onu hesabı değiştiren transaction içinde çağırır. İşi eksiksiz yapan bu numaradır: bir an sonra yazılan oturum, kod ya da ticket hâlâ eski numarayı taşır ve hiçbir şey açmaz. Önce hesabın satırı, sonra diğer her şey tutulur; böylece bunlardan ikisi birbirini hiç beklemez.
 
 #### `session_user(database, token)`
 `sessions` ile `users` tablolarını token özetine göre ve süresi dolmamış olanları birleştirir. Satır yoksa ya da hesap `banned` ise boş döner (banned, her yerde oturumu kapatmak demektir). Askıya alınmış (suspended) hesap yine de bir `User` alır. Çağıran: `routes.cpp` (`request_user`, yalnızca istekte oturum cookie'si varsa).
@@ -151,7 +154,7 @@ Rastgele bir token üretir, yalnızca `sha256_hex(token)` değerini `now() + 30 
 
 ### `src/auth/codes.cpp` — tek kullanımlık e-posta kodları
 
-Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (bu satır posta gönderdi mi), `expires_at`, `attempts`, `created_at`.
+Tablo `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (bu satır posta gönderdi mi), `expires_at`, `attempts`, `created_at`, `access_epoch`.
 
 #### Sabitler
 `kTicketSize = 32` bayt; `kLifeMinutes = 10`; `kMaxTries = 5` (ticket ölmeden önce yanlış kod sayısı); `kMaxCodes = 5` (bir kod yaşarken bir e-postaya aynı amaçtan giden posta sayısı); `kMaxTickets = 1000` (bir e-postanın bir amaç için aynı anda sahip olabileceği postasız ticket sayısı); `kLetters` (birbirine benzeyenler olmadan 32 büyük harf ve rakam: `0`, `1`, `I`, `O` yok); `kCodeLetters = 8`.
@@ -178,7 +181,7 @@ Her zaman bir ticket token'ı (tarayıcının tuttuğu hex) döndürür. `room_f
 Biri zaten hesabı olan bir e-postayla kayıt olduğunda. Bunu belli etmemek için çağıran, sanki kod gönderilmiş gibi aynı şekilde yanıt verir. Bu fonksiyon e-postanın posta sayısına giren ama kod özeti rastgele olan (hiçbir kod açamaz) bir satır ekler ve `room_for_mail` izin verirse sahibine haber veren `kAccountExists` şablonunu postalar. Her zaman bir ticket token'ı döndürür.
 
 #### `check_code(database, purpose, ticket, code)`
-Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve e-postayı döndürür. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. Ardından `letters_of(code)` amaç ve bu e-postayla özetlenir ve o e-posta ile amacın posta göndermiş her canlı satırının koduyla, ilk eşleşmede durmadan, sabit zamanda (`same_text`) karşılaştırılır: bu adım için gelen kutusunda bekleyen her kod doğrudur, kişi hangi postayı açmış olursa olsun. Eşleşme yoksa `Wrong`. Eşleşme, ticket'ın satırını verisini `RETURNING` ile döndürerek DELETE eder ve kodu tutan satırın `code_hash` değerini boşaltır; böylece kod başka bir ticket'ı da açmaz. Silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
+Boş ticket `Gone` döndürür (varsayılan). Sonra tek bir UPDATE, ticket özeti ve amaç eşleşen, süresi dolmamış ve `attempts < 5` olan satırda `attempts` değerini 1 artırır ve e-postayı döndürür. Bir hesabın ticket'ı ayrıca hesabın şimdiki `access_epoch` değerini taşımalıdır: yeni bir parola ya da e-postadan sonra eskileri `Gone` olur, hesabın bıraktığı bir adrese giden de. Sayımı aynı ifadede yapmak, paralel tahminlerin her birinin bir deneme harcaması demektir. Satır yoksa: `Gone`. Ardından `letters_of(code)` amaç ve bu e-postayla özetlenir ve o e-posta ile amacın posta göndermiş her canlı satırının koduyla, ilk eşleşmede durmadan, sabit zamanda (`same_text`) karşılaştırılır: bu adım için gelen kutusunda bekleyen her kod doğrudur, kişi hangi postayı açmış olursa olsun. Eşleşme yoksa `Wrong`. Eşleşme, ticket'ın satırını verisini `RETURNING` ile döndürerek DELETE eder ve kodu tutan satırın `code_hash` değerini boşaltır; böylece kod başka bir ticket'ı da açmaz. Silme hiçbir şey döndürmediyse (paralel bir istek kazandı) sonuç `Gone`; aksi halde ticket ile `Done`. Yani bir kod tam olarak bir kez çalışır. Not: `loops.cpp` içinde ilgisiz, özel bir `check_code` fonksiyonu vardır; karıştırmayın.
 
 #### `fake_ticket()`
 Hex olarak 32 rastgele bayt döndürür. Route'lar, bir saldırgan hesabın var olup olmadığını anlayamasın diye bilinmeyen e-postalar için bunu verir. Hiçbir şey açmaz.

@@ -29,7 +29,7 @@ Dosyalar:
 
 `__main__.py` (bu parçanın dışında) bir `Step(...)` girdileri listesi kurar. Her adım sırayla bir `test_*` fonksiyonu çalıştırır. Fonksiyonlar, `harness.py` içindeki `check(condition, "what it proves")` fonksiyonunu çağıran düz fonksiyonlardır. `check`, `FAILED in <test>: <name>` yazdırır ve ilk başarısızlıkta tüm süreci 1 durum koduyla sonlandırır. Yani bir test fonksiyonu bir iddialar listesidir ve ilk yanlış çıkan iddia çalışmayı durdurur.
 
-`__main__.py` içindeki sıra (okunduğu haliyle): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, sonra `oauth.test_oauth`, `oauth.test_mcp`, sonra diğer ağ testlerinin çoğunu kendisi çalıştıran ağ grubu `network.test_network`, `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, sonra alerts testleri, sonra `operations.test_operations`. Yönetici çerezi (cookie) gerektirenler `needs="admin"` ile tanımlanır.
+`__main__.py` içindeki sıra (okunduğu haliyle): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, sonra `oauth.test_oauth`, `oauth.test_oauth_ends`, `oauth.test_mcp`, sonra diğer ağ testlerinin çoğunu kendisi çalıştıran ağ grubu `network.test_network`, `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, sonra alerts testleri, sonra `operations.test_operations`. Yönetici çerezi (cookie) gerektirenler `needs="admin"` ile tanımlanır.
 
 ```
 __main__.py
@@ -285,6 +285,10 @@ Bir rotayı `Authorization: Bearer <token>` ile çağırır. `(status, text)` d�
 #### `tool(token, name, arguments)`
 
 MCP `tools/call` çağırır, HTTP 200 ve bir `result` olduğunu doğrular ve `(isError, first text)` döndürür.
+
+#### `test_oauth_ends()`
+
+İddialar: henüz kimsenin değiştirmediği bir kod, yeni bir paroladan sonra hiçbir şey vermez. Bir yenileme son ifadesinde tutulurken (başka bir bağlantı istemcinin satırını kilitler) bir sıfırlama, bir iptal ya da programın geri alınması çalışır: oluşan çift her durumda ölüdür. Kaydı gitmiş bir yenileme token'ı geri gelince zincirini bitirir, uydurulmuş olan hiçbir şeyi bitirmez, ailesini yazmayan eski bir token da dokuz gün sonra fark edilir.
 
 #### `test_mcp()`
 

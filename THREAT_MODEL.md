@@ -85,7 +85,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 | STRIDE | Threat | Mitigation |
 |---|---|---|
 | S | Request forged as coming from the panel or "local" (setup, `/metrics`) | `http::from_frontend` needs loopback and a constant-time secret match, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
-| S | Stolen browser session | cookies store only the SHA-256 of the token; `SameSite`; password asked again for sensitive steps; password or e-mail change ends other sessions and OAuth tokens (`backend/src/auth/ARCHITECTURE.md`) |
+| S | Stolen browser session | cookies store only the SHA-256 of the token; `SameSite`; password asked again for sensitive steps; password or e-mail change ends other sessions, waiting codes and what programs hold, at one moment for all (`close_access`) (`backend/src/auth/ARCHITECTURE.md`) |
 | T | Cross-site form posts | every POST needs a JSON content type; foreign `Origin` with a session cookie on a changing method gives 403 (`site::gate`) |
 | R | Who did what | admin and game events go to logs and alerts (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Account enumeration | same answer for taken and free e-mail; fake Argon2 check for missing accounts (`waste_password_check`) |
@@ -435,7 +435,7 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 - **Browser input**: sign-in, payments on, JSON, ranges (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, stop floors), terms accepted, game ownership; 10 top-up attempts (`kTopupsPerHour`), 20 checkouts and 20 customer pages (`kCallsPerHour`) and 3 tries again of a refused charge (`kRetriesPerHour`) per hour per account, counted before Paddle is asked.
 - **Secrets**: the Paddle API key and webhook secret are never logged; switching payments or prices mails the admin. Card data never reaches Ansekai.
 - **Admin**: payments, prices, revenue and the payments switch are admin routes (404 for anyone else).
-- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`).
+- **Spend control**: plan limits, overage and stops (`usage::over_limit`) stop costly work while sign-in and saves continue (`players/routes.cpp` gate). Use above the plan needs an active subscription. It stops after two refusals of a charge until Paddle says it is paid, after a chargeback until the bank gives the payment back, and on the last day of a subscription, when the last charge is made. What was used under a higher limit stays owed after the limit goes down (`overage_floors`). Use only has a price while payments run (`billing/counted.cpp`), however late a server tells it, and a card never pays a month of Solo.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -447,6 +447,7 @@ Pieces: checkout, subscription state, top-ups, spend limits and stops, webhooks,
 | S | Subscription with a made up customer or account | proof of the checkout, customer made here, price on sale; no plan otherwise |
 | R | Use above the plan that isn't paid | stops after two refusals or a chargeback, floors for lowered limits, one trial per account |
 | D | One account uses up the calls to Paddle | limits per account and hour, before Paddle is asked |
+| D | Paddle hangs | the public prices are read by one thread of their own, no request waits for them; 3 requests at once wait for a purchase or a cancel, the next gets 503 `paddle_busy` |
 | E | Free plan escalation | admin gifts and plan changes are admin routes; `POST /api/plan` is an owner route |
 | E | Payments switched on by mistake | switching mails the admin |
 
@@ -458,7 +459,7 @@ A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp
 
 - **Approval**: only a signed-in cookie user can approve (`panel_user` refuses any `Authorization` header, so a token can never approve). The consent page is `/connect`.
 - **Authorization code**: PKCE S256 only (challenge 43 chars, verifier 43-128), exact redirect match, `good_redirect` rules (https, loopback, app scheme; only letters an address may have; no `@` in host; no `javascript` and similar) at registration, when a sign in starts and each time the waiting request is loaded, resource must be `public_url` or `public_url/mcp`, scopes known and a subset of the offered ones, games owned and not deleted. Codes are single use; reuse kills the token family.
-- **Tokens**: access 1 hour (`kAccessSeconds`), refresh 30 days (`kRefreshDays`); stored as SHA-256; never admin (`is_admin = false`); banned users refused; nodes refuse tokens; `end_all` on password change. Unused dynamic clients are removed after 30 days.
+- **Tokens**: access 1 hour (`kAccessSeconds`), refresh 30 days (`kRefreshDays`); stored as SHA-256; never admin (`is_admin = false`); banned users refused; nodes refuse tokens; `end_all` when the password or the e-mail changes, waiting codes included. A refresh token names its family, so an old one that comes back ends its line however old it is. Unused dynamic clients are removed after 30 days.
 - **Route allow-list**: `kRoutes` (70 routes) maps a route to a scope (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, 12 scopes in `kScopes`). Deleting a game, game secrets, the account and everything of the admin are not in it. A limited-games grant cannot call `/api/games`.
 - **MCP** (`mcp/mcp.cpp`): checks the token before parsing; scope before listing or calling a tool (a tool without scope looks unknown); `call_api` accepts only GET or POST on `/api/games`, `/api/game` or `/api/game/*`; direct database tools filter with `reaches_game` / `owns`; forwards only the `Authorization` header, never cookies; `search_docs` reads only published docs (query at most 200 bytes and 8 words).
 - CORS `*` on token, register, revoke and metadata answers (no cookies there) and on `/mcp`.
@@ -467,7 +468,7 @@ A general OAuth 2.1 server (`backend/src/oauth`) and a remote MCP endpoint `/mcp
 |---|---|---|
 | S | Malicious client pretends to be another app | consent screen shows the client; exact redirect match; PKCE |
 | T | A redirect address that isn't one | addresses are stored and read whole, as JSON; checked again at every step (`good_redirect`); the panel leaves only for a scheme that takes the browser out of the page (`leavesThePage`), its pages carry `base-uri 'self'` and `object-src 'none'` |
-| S | Stolen refresh token | reuse of a code kills the family; revoke endpoints; `end_all` on password change |
+| S | Stolen refresh token | reuse of a code or a refresh token kills the family; revoke endpoints; `end_all` on password and e-mail change |
 | T | Prompt injection through MCP data (logs, docs, game content) makes an assistant change a live game | scope limits what a token can do; `kInstructions` tells the assistant to ask the user |
 | I | Token reaches other games | games checked on every call; limited grants |
 | D | Many MCP calls | normal site limit |
@@ -481,23 +482,26 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 
 ### Chain of trust
 
-`root.pub` (put on the server once by the owner) -> signed key list `release-keys.json(.sig)` (signature, sequence not lower than seen) -> release key in the list (not revoked) -> manifest signature -> package sha256, `arch` equals `uname -m`, `glibc` not newer. Keys are Ed25519; the root key is made by `release-keys.sh init` with an AES-256 encrypted private key, and the script says it must stay on the owner's computer and never on a server. Sequences never go down; a rollback to another server is a new manifest with a higher sequence for the old package (`release.sh announce`).
+`root.pub` (put on the server once by the owner) -> signed key list `release-keys.json(.sig)`, which leads to one numbered file with its signature beside it, (signature, sequence not lower than seen) -> release key in the list (not revoked) -> manifest signature -> package sha256, `arch` equals `uname -m`, `glibc` not newer. Keys are Ed25519; the root key is made by `release-keys.sh init` with an AES-256 encrypted private key, and the script says it must stay on the owner's computer and never on a server. Sequences never go down; a rollback to another server is a new manifest with a higher sequence for the old package (`release.sh announce`).
 
 ### Install and update
 
 - `install.sh` (also `push.sh`, `ship.sh`) is run as root by the owner; each step is repeatable. First checks: root, ports, OS, kernel 6.0+, OpenSSL 3.5+.
-- Nodes pull: `find_release` asks the main, then up to 8 members, and keeps the highest sequence. The name of a member must be an address (`url_of`), an answer counts only when its signatures hold (`holds`), **before any field of it is used**, and a package only with the hash of the manifest, else the next member is asked. Then it verifies, drains rooms, installs, checks health and rolls back on failure. A node that starts by itself gets only a release whose canary ran it long enough (`want=approved`, `network/releases.cpp`), and checks it the same way after the start. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
+- Nodes pull: `find_release` asks the main, then up to 8 members, and keeps the highest sequence. The name of a member must be an address (`url_of`), an answer counts only when its signatures hold (`holds`), **before any field of it is used**, and a package only with the hash of the manifest, else the next member is asked. Then it verifies, drains rooms, installs, checks health and rolls back on failure. A node that starts by itself gets only a release whose canary ran it long enough (`want=approved`, `network/releases.cpp`), and takes it after the start the same way, with its units and scripts. An `ansekai-release` that doesn't say what it wants gets one only in the minutes after the rollout asked a node. The server never installs anything itself: it writes `take.json`; a path unit runs `ansekai-release take` as root.
 - Root code treats what the server writes as input, its folders and its database: `put` and `server_file` (`O_NOFOLLOW`, `O_NONBLOCK`, plain files only), `.part` files with rename, queries as the role of the server with a limit of time and size, URLs after `--`. `deploy/test/run.sh` attacks this with links, FIFOs and names of members.
+- The locks of root are in a folder only root opens, and a program that runs as another user gets none of them open: no service can hold an install, a backup or a way back away. The wait for the rooms ends two minutes after its deadline whatever the server does, and a folder of the server that can't be written is gone on without.
+- Root reads what belongs to the pages with the rights of their user, a link there leads to no file of root.
+- Every file of root is written new, synced and renamed over its name, so a cut leaves the old one or the new one.
 - What root runs is root's: packages are packed and unpacked with owner 0, `ship.sh` copies into a private `mktemp` folder, a build on a server starts without the `.next` of the pages.
 - Downloads are checked against hashes and key fingerprints kept in the repository.
 - Names and numbers: `release_name` regex, no `..`; `count` accepts only whole numbers from 0 up to 2^53; `seen` accepts 1 to 18 digits; JSON shape of a member's answer is checked before anything is written.
 - Secrets never go in command-line arguments; network key to members goes through a header file by process substitution.
 - Services: `ansekai-backend` runs as `ansekai` with `ProtectSystem=strict`, writes only `/var/lib/ansekai`; the panel runs as `ansekai-web`, the docs as `ansekai-docs`, both with `InaccessiblePaths` for `/etc/ansekai` and `/var/lib/*`; the docs have no secret of the frontend, Caddy adds it to `GET /api/docs` and `/api/docs/page` on `127.0.0.1:3002`; Caddy admin API on a unix socket; nft guard per-address limits, for IPv6 per /64 with a higher one per /48, and SYN cookies (`deploy/guard/`); ufw with SSH first; with Cloudflare, 443 only from its ranges; `firewall.sh` accepts only IPs from the member list (more than 256 lines is ignored).
 - `hold-release` flag stops updates on a server by hand.
-- A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start. What a server says it runs comes from the folder of its program.
+- A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start, which also finishes the units and scripts. A lost terminal stops nothing. What a server says it runs comes from the folder of its program.
 - The migrations of a release run as the user of the server before the switch, the password of the database stays in the environment.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 26 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks and the symlink swapper.
+- `deploy/test/run.sh` runs 35 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|
@@ -507,11 +511,12 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 | R | Who shipped a release | signed manifests, sequences |
 | I | Root key leak | key off server, passphrase |
 | D | Bad release takes the fleet down | first the main itself, then a canary, then waves; health check of ten steady seconds everywhere, also after a start; a node is done only when it says it passed; the waves wait while no node that took it runs it; `rollback`; downgrade only through a new higher sequence; `ship.sh` stops later waves on a failure |
-| D | Drain never ends | deadline + 2 min, or no status after 30 s, or stale status: install goes on |
+| D | Drain never ends | deadline + 2 min whatever the server does, or no status after 30 s, a stale status, or a server that keeps dying: install goes on |
+| D | A service holds a lock of root | locks in a folder of root alone, closed for programs of other users |
 | E | Compromised release key | key list can revoke (`--revoke`) |
 | E | Compromised main signs a bad release | the main holds the release key, not the root key |
 
-Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days, the newest three always. One that fails, or none for two nights, is an alert. They are restored as the role `ansekai`.
+Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days, the newest three always. One that fails, a result that can't be read, or none for two nights, is an alert. They are restored as the role `ansekai`.
 
 This document was written from the state of the code on 2026-12-22. Update it when a trust boundary, a route or a limit changes.
 

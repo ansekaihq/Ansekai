@@ -56,6 +56,8 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `173`, `174` | Katılım kodları, unutulan anahtarlar, ScyllaDB girişi, ağın docs sayfaları | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | `175` | Bir sunucunun ayakta olduğunu söylediği sayı | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `176` | Silinen dosyalar, büyük toplamlar, home'u uzakta olan odalar ve sunucular arası çağrılar hakkındaki sayfalar | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `179` | Bir hesabı açan her şeyi bitiren tek numara | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `180` | Ödemeler kapalıyken kullanım ücretsizdir | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |

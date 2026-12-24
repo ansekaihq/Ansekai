@@ -52,7 +52,7 @@ The account record that is passed around everywhere. Fields: `id` (uuid text), `
 Result of `google_user`: `Done`, or `EmailTaken` (the e-mail already belongs to a password account; joining them would let that password into this account, so it is refused).
 
 #### Function declarations
-`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
+`normalize_email`, `create_user`, `create_user_hashed`, `find_user`, `verify_login`, `create_admin`, `google_user`, `create_session`, `close_access`, `session_user`, `delete_session`. Each is explained under `accounts.cpp` below.
 
 ### `include/ansekai/auth/codes.hpp` — e-mail code API
 
@@ -60,7 +60,7 @@ Result of `google_user`: `Done`, or `EmailTaken` (the e-mail already belongs to 
 `kSignIn = "sign_in"`, `kSignUp = "sign_up"`, `kReset = "reset"`, `kEmail = "email"` (a new e-mail of a signed-in account). They are the *purpose* of a code. A code of one purpose never opens another.
 
 #### `struct CodeTicket`
-What waits for a code: `email`, `user_id` (empty for a sign up, because the account does not exist yet), `display_name`, `password_hash` (a sign up keeps the name and the already-hashed password here until the code arrives, so the raw password is never stored).
+What waits for a code: `email`, `user_id` (empty for a sign up, because the account does not exist yet), `display_name`, `password_hash` (a sign up keeps the name and the already-hashed password here until the code arrives, so the raw password is never stored), `access_epoch` (the number of the account when the code was asked for, see `close_access`).
 
 #### `enum class CodeCheck`
 `Done`, `Wrong` (the ticket may try again), `Gone` (unknown, expired, used, or tried too often).
@@ -104,7 +104,7 @@ Declares: `is_json(request)` (true when the content type is JSON; a form of anot
 
 ### `include/ansekai/auth/second_factor.hpp` — admin second step API (implementation in part 2)
 
-Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: does the account sign in with a second step. `ticket_for(db, user_id)`: after the password is right, a ticket the browser holds until the second step. `add_routes(router, config)`: `/api/auth/login/second` and the admin settings. The comment says it is a TOTP code (RFC 6238) or one of ten recovery codes, and needs no mail server, so a broken mail server cannot lock out whoever fixes it.
+Namespace `ansekai::auth::second_factor`. `required(db, user_id)`: does the account sign in with a second step. `ticket_for(db, user)`: after the password is right, a ticket the browser holds until the second step. `add_routes(router, config)`: `/api/auth/login/second` and the admin settings. The comment says it is a TOTP code (RFC 6238) or one of ten recovery codes, and needs no mail server, so a broken mail server cannot lock out whoever fixes it.
 
 ### `src/auth/accounts.cpp` — accounts and sessions in Postgres
 
@@ -140,8 +140,11 @@ Inserts the admin: `display_name` = username, `is_admin` true, plan `live`. Retu
 #### `google_user(database, google_id, email, display_name, user)`
 Finds the user linked in table `identities` (provider `google`). If found, fills `user`, returns `Done`. If not, it opens a transaction (`BEGIN`), inserts a `users` row with no password and an `identities` row, then `COMMIT`. On any `DatabaseError` it `ROLLBACK`s; a unique violation returns `EmailTaken`; other errors rethrow. Output goes through the `user` reference. Callers: `routes.cpp`, `site/pre_registrations.cpp`. Edge: a hold on the account is kept in `user.hold`, the caller decides.
 
-#### `create_session(database, user_id)`
-Makes a random token, stores only `sha256_hex(token)` with expiry `now() + 30 days`, returns the raw token (it goes to the cookie only). Callers also include players code (`players.cpp`, `players/routes.cpp`) which uses a similar named function in its own namespace (unclear: they may not call this one).
+#### `create_session(database, user)` -> `optional<string>`
+Makes a random token, stores only `sha256_hex(token)` with expiry `now() + 30 days`, returns the raw token (it goes to the cookie only). The row is only made while `users.access_epoch` is still the one of the given `user`, in one statement that holds the row of the account (`FOR SHARE`). Checking a password takes a tenth of a second, and a new password can come in that time: then nothing is made and the result is empty. The players module has a function of the same name for players.
+
+#### `close_access(database, user_id, keep = {})`
+Ends everything that opens an account: raises `users.access_epoch`, deletes its sessions (but the one whose token is `keep`), its waiting e-mail codes, its second step tickets, and through `oauth::end_all` the tokens and codes of programs. `reset_password`, `change_email_code` and `admin_confirm` call it inside the transaction that changes the account. The number is what makes it whole: a session, a code or a ticket that is written a moment later still carries the old number and opens nothing. The row of the account is held first, everything else after it, so two of these never wait for each other.
 
 #### `session_user(database, token)`
 Joins `sessions` and `users` by token hash and not expired. Returns empty when no row or when the account is `banned` (banned means signed out everywhere). A suspended account still gets a `User`. Caller: `routes.cpp` (`request_user`, only when the request has a session cookie).
@@ -151,7 +154,7 @@ DELETE by hash. Sign-out.
 
 ### `src/auth/codes.cpp` — one-time e-mail codes
 
-Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (did this row send a mail), `expires_at`, `attempts`, `created_at`.
+Table `email_codes`: `ticket_hash`, `purpose`, `email`, `user_id`, `display_name`, `password_hash`, `code_hash`, `mailed` (did this row send a mail), `expires_at`, `attempts`, `created_at`, `access_epoch`.
 
 #### Constants
 `kTicketSize = 32` bytes; `kLifeMinutes = 10`; `kMaxTries = 5` (wrong codes before the ticket dies); `kMaxCodes = 5` (mails of one purpose an e-mail gets while a code lives); `kMaxTickets = 1000` (tickets without a mail one e-mail has at once for one purpose); `kLetters` (32 capital letters and digits, without the ones that look alike: no `0`, `1`, `I`, `O`); `kCodeLetters = 8`.
@@ -178,7 +181,7 @@ Always returns a ticket token (the hex the browser holds). Asks `room_for_mail` 
 For when someone signs up with an e-mail that already has an account. To not reveal that, the caller answers exactly as if a code was sent. This inserts a row that counts toward the mails of the e-mail but whose code hash is random (no code opens it) and, when `room_for_mail` allows it, mails the `kAccountExists` template telling the owner. Always returns a ticket token.
 
 #### `check_code(database, purpose, ticket, code)`
-Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash and purpose match, not expired and `attempts < 5`, returning the e-mail. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Then it hashes `letters_of(code)` with the purpose and that e-mail and compares it in constant time (`same_text`) with the code of every live row of the e-mail and purpose that sent a mail, without stopping at the first match: any code that waits in the inbox for this step is right, whichever of the mails the person opened. No match gives `Wrong`. A match DELETEs the row of the ticket with `RETURNING` its data, and empties the `code_hash` of the row that held the code, so it opens no other ticket either. If the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
+Empty ticket returns `Gone` (default). Then one UPDATE adds 1 to `attempts` where ticket hash and purpose match, not expired and `attempts < 5`, returning the e-mail. A ticket of an account also needs the `access_epoch` the account has now: after a new password or e-mail the older ones are `Gone`, also one that went to an address the account left. Doing the count in the same statement means parallel guesses each use up a try. No row: `Gone`. Then it hashes `letters_of(code)` with the purpose and that e-mail and compares it in constant time (`same_text`) with the code of every live row of the e-mail and purpose that sent a mail, without stopping at the first match: any code that waits in the inbox for this step is right, whichever of the mails the person opened. No match gives `Wrong`. A match DELETEs the row of the ticket with `RETURNING` its data, and empties the `code_hash` of the row that held the code, so it opens no other ticket either. If the delete returned nothing (a parallel request won) it is `Gone`; else `Done` with the ticket. So a code works exactly once. Note: `loops.cpp` has an unrelated private `check_code` function; do not mix them up.
 
 #### `fake_ticket()`
 Returns 32 random bytes as hex. The routes hand this out for unknown e-mails so an attacker cannot tell if an account exists. It opens nothing.

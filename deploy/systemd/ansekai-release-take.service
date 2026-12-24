@@ -1,7 +1,10 @@
 [Unit]
 Description=Ansekai takes the release of its network, its rooms end first
+# Started by ansekai-release-take.path when the main asks, and by ansekai-release-check after a start: then it takes only what the main approved
 # Not part of the server: the install restarts it, and this must go on through that
-After=network-online.target postgresql.service
+After=network-online.target postgresql.service ansekai-backend.service
+# Each start of the server comes here, also of one that keeps dying: a limit would end with the release that mends it left out
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

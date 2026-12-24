@@ -50,8 +50,8 @@ namespace ansekai::oauth
     // The address of this server as programs see it, the issuer of its tokens
     const std::string &issuer();
 
-    // A token ends with every grant of the account, like when its password changes
-    void end_all(std::string_view user_id);
+    // Every token of the account ends, and every code that waits to become one, like when its password changes. The caller holds the row of the account
+    void end_all(db::Database &database, const std::string &user_id);
 
     // The routes of /oauth, /.well-known and /api/oauth
     void add_routes(http::Router &router, const core::Config &config);

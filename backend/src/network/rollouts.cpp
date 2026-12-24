@@ -1,6 +1,7 @@
 #include "ansekai/network/rollouts.hpp"
 
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <condition_variable>
 #include <filesystem>
@@ -38,6 +40,8 @@ using json = nlohmann::json;
  */
 constexpr int kMaxWave = 50;
 constexpr int kMaxCanaryMinutes = 7 * 24 * 60;
+constexpr int64_t kLongestTake = 30LL * 3600 * 1000; // Milliseconds: the rooms of a node have a day to end and the install waits for another one for hours
+constexpr int kMayAsk = 5; // Minutes a node that was asked has to come for its release when its ansekai-release doesn't say what it wants
 constexpr int kSteadyChecks = 30; // A node nobody asked is done once gossip showed it on the release this often in a row, seven minutes and a half: one whose
                                   // health check fails runs the release too until it goes back, and that check may take minutes
 
@@ -55,8 +59,11 @@ namespace
         std::string state;
         std::string progress;
         int64_t ask_id;
-        int64_t finished_at; // Milliseconds since 1970, 0 until it is done
+        int64_t asked_at;    // Milliseconds since 1970, 0 when it wasn't
+        int64_t finished_at; // The same, 0 until it is done
     };
+
+    std::atomic<bool> asks_now = false; // A node is asked at this moment, it may want the release before the database knows
 
     int64_t now_ms()
     {
@@ -143,6 +150,12 @@ namespace
     // Ask a node to take the release, a node that doesn't answer is asked again on the next check
     void ask(Database &database, int64_t sequence, const std::string &name)
     {
+        struct Asking
+        {
+            Asking() { asks_now = true; }
+            ~Asking() { asks_now = false; }
+        } asking;
+
         int64_t id = now_ms();
         auto answer = ansekai::network::homes::call_member(name, "POST", "/api/network/release/take", json{{"sequence", sequence}, {"id", id}}.dump(), "application/json",
                                                            ansekai::network::homes::ticket("-", "-", name, std::chrono::seconds(60)));
@@ -165,38 +178,79 @@ namespace
         }
     }
 
-    // What an asked node does: the state ansekai-release take writes there. It says done after the node passed its health check, gossip alone
-    // shows the release while that check still runs; a failure stops the rollout
-    void follow(Database &database, int64_t sequence, const Member &member, bool on_it)
+    // What a node says of itself: the state ansekai-release take writes there. It says done after the node passed its health check, gossip alone
+    // shows the release while that check still runs; a failure stops the rollout. A node that stays on the release without being asked is done as well,
+    // it got it on its own start or from ship.sh. Either way only with the units and scripts of the release: one that took no more than its files says so
+    void follow(Database &database, int64_t sequence, const Member &member, bool on_it, bool stays)
     {
         auto answer = ansekai::network::homes::call_member(member.name, "GET", "/api/network/release/take", "", "",
                                                            ansekai::network::homes::ticket("-", "-", member.name, std::chrono::seconds(60)));
         json state = answer && answer->status == 200 ? ansekai::core::parse_json(answer->body) : json();
 
-        // A node that restarts to install doesn't answer for a while, gossip tells when it runs the release
-        // It says what it wants: a field of another kind is one that isn't there
-        auto text = [&state](const char *name, std::size_t most) { return state.contains(name) && state[name].is_string() ? state[name].get<std::string>().substr(0, most) : std::string(); };
-
-        if (!state.is_object() || !state.contains("id") || !state["id"].is_number_integer() || state["id"].get<int64_t>() != member.ask_id)
+        // A node that restarts to install doesn't answer for a while
+        if (!state.is_object())
         {
             return;
         }
 
-        std::string progress = text("state", 40);
-        int64_t has = state.contains("sequence") && state["sequence"].is_number_integer() ? state["sequence"].get<int64_t>() : 0;
+        // It says what it wants: a field of another kind is one that isn't there, and one from before says nothing of its units and scripts
+        auto text = [&state](const char *name, std::size_t most) { return state.contains(name) && state[name].is_string() ? ansekai::core::start_of(state[name].get<std::string>(), most) : std::string(); };
+        std::string system = text("system", 40);
+        bool whole = system != "unfinished" && system != "files";
 
-        // Nothing to take is good news when the node has the release already, an older release.sh doesn't say which one it has
-        if ((progress == "done" || progress == "nothing") && (has >= sequence || (has == 0 && on_it)))
+        if (stays && whole)
         {
             set_member(database, sequence, member.name, "done", "");
+            return;
         }
-        else if (progress == "failed" || progress == "held" || progress == "nothing" || progress == "done")
+
+        if (member.state != "asked")
+        {
+            return;
+        }
+
+        bool ours = state.contains("id") && state["id"].is_number_integer() && state["id"].get<int64_t>() == member.ask_id;
+        std::string progress = ours ? text("state", 40) : std::string();
+        int64_t has = state.contains("sequence") && state["sequence"].is_number_integer() ? state["sequence"].get<int64_t>() : 0;
+        bool ended = progress == "done" || progress == "nothing" || progress == "failed" || progress == "held";
+
+        // The node knows best what it runs, gossip may still tell the release from before its restart
+        on_it = on_it || (state.contains("runs") && state["runs"].is_number_integer() && state["runs"].get<int64_t>() >= sequence);
+
+        std::string problem;
+
+        // Nothing to take is good news when the node has the release already, an older release.sh doesn't say which one it has
+        if ((progress == "done" || progress == "nothing") && (has >= sequence || (has == 0 && on_it)) && whole)
+        {
+            set_member(database, sequence, member.name, "done", "");
+            return;
+        }
+
+        if (progress == "failed")
+        {
+            problem = text("message", 500);
+        }
+        else if (on_it && !whole && (ended || (stays && system == "files")))
+        {
+            // An older ansekai-release put only the files there and finds nothing newer now, ship.sh brings a release with its own
+            problem = "it runs the release with the units and scripts of the one before, install it there once with ship.sh";
+        }
+        else if (ended)
         {
             // Done with an older one: the main didn't answer the node and a member behind it did
-            set_member(database, sequence, member.name, "failed", progress == "failed" ? text("message", 500) : progress == "done" ? "nothing" : progress);
+            problem = progress == "done" ? "nothing" : progress;
+        }
+        else if (now_ms() - member.asked_at > kLongestTake)
+        {
+            problem = "the install there doesn't end, look at journalctl -u ansekai-release-take";
+        }
+
+        if (!problem.empty() || ended)
+        {
+            set_member(database, sequence, member.name, "failed", problem);
             database.query("UPDATE rollouts SET state = 'failed' WHERE sequence = $1::bigint AND state = 'running'", {std::to_string(sequence)});
         }
-        else if (progress != member.progress)
+        else if (ours && progress != member.progress)
         {
             database.query("UPDATE rollout_members SET progress = $3 WHERE sequence = $1::bigint AND name = $2", {std::to_string(sequence), member.name, progress});
         }
@@ -214,11 +268,12 @@ namespace
     {
         std::vector<Member> members;
 
-        for (const auto &row : database.query("SELECT name, state, progress, ask_id, COALESCE((extract(epoch FROM finished_at) * 1000)::bigint, 0) "
+        for (const auto &row : database.query("SELECT name, state, progress, ask_id, COALESCE((extract(epoch FROM asked_at) * 1000)::bigint, 0), "
+                                              "COALESCE((extract(epoch FROM finished_at) * 1000)::bigint, 0) "
                                               "FROM rollout_members WHERE sequence = $1::bigint ORDER BY position",
                                               {std::to_string(sequence)}))
         {
-            members.push_back({*row[0], *row[1], *row[2], number(row[3]), number(row[4])});
+            members.push_back({*row[0], *row[1], *row[2], number(row[3]), number(row[4]), number(row[5])});
         }
 
         return members;
@@ -246,8 +301,7 @@ namespace
         std::string text = std::to_string(sequence);
         auto health = ansekai::network::gossip::health();
 
-        // A node is done when it says its install is, or when gossip shows it on this release or a newer one for a while: it got it on its own start or
-        // from ship.sh
+        // A node is done when it says its install is, or when gossip shows it on this release or a newer one for a while
         for (const auto &member : members_of(database, sequence))
         {
             auto found = health.find(member.name);
@@ -265,16 +319,12 @@ namespace
             {
                 set_member(database, sequence, member.name, "skipped", "removed");
             }
-            else if (stays)
-            {
-                set_member(database, sequence, member.name, "done", "");
-            }
-            else if (member.state == "asked" && (found == health.end() || found->second.status != "dead"))
+            else if (stays || (member.state == "asked" && (found == health.end() || found->second.status != "dead")))
             {
                 // One node that answers nonsense stops nothing for the others
                 try
                 {
-                    follow(database, sequence, member, on_it);
+                    follow(database, sequence, member, on_it, stays);
                 }
                 catch (const std::exception &error)
                 {
@@ -493,13 +543,16 @@ std::optional<int64_t> ansekai::network::rollouts::approved(Database &database)
 }
 
 /**
- * Whether the newest release was stopped
+ * Whether a node was asked a moment ago. It comes for the release right away and again once its rooms ended, but goes on with what it got the first time:
+ * for a day no other node may take the files of a release that is still tried
  */
-bool ansekai::network::rollouts::stopped(Database &database)
+bool ansekai::network::rollouts::asking(Database &database)
 {
-    auto rows = database.query("SELECT state FROM rollouts ORDER BY sequence DESC LIMIT 1");
-
-    return !rows.empty() && (*rows.front()[0] == "paused" || *rows.front()[0] == "failed");
+    return asks_now || !database
+                            .query("SELECT 1 FROM rollouts r JOIN rollout_members m ON m.sequence = r.sequence WHERE m.state = 'asked' AND r.state = 'running' "
+                                   "AND m.asked_at > now() - make_interval(mins => $1::int) AND r.sequence = (SELECT max(sequence) FROM rollouts)",
+                                   {std::to_string(kMayAsk)})
+                            .empty();
 }
 
 /**

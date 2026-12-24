@@ -161,7 +161,7 @@ Sunucuların birbirine gönderdiği şeyler (gossip paketleri, çağrılar, tick
 ### `backend/include/ansekai/network/rollouts.hpp` — release'leri node'lara taşımak (uygulama: `rollouts.cpp`)
 Main, imzalayıp kendisi de çalıştırdığı her release'i node'larına götürür: önce bir node (canary), sonra aynı anda birkaçı. Node'a bir çağrıyla sorulur, odaları bitince en yeni release'i root olarak alır ve sağlık kontrolünden geçtiğini söylediğinde iş biter. Başarısız olan bir node, yönetici yeniden deneyene veya atlayana kadar rollout'u durdurur; daha yeni bir release rollout'un yerini alır.
 - `approved(database)`: canary'nin yeterince uzun çalıştırdığı en yeni release; bir node'un kendi açılışında aldığı budur. `releases.cpp` kullanır.
-- `stopped(database)`: en yeni rollout duraklatılmış ya da bir hatayla durmuş mu.
+- `asking(database)`: en yeni rollout sürüyor ve son dakikalarda bir node'dan sürümü istenmiş ama henüz bitmemiş mi. `releases.cpp` kullanır.
 - `run(stop, config)`: release'leri izler ve durdurulana kadar mevcut thread üzerinde taşır; yalnızca bir main bir şey yapar. `main.cpp` tarafından bir jthread içinde çağrılır.
 - `add_routes(router)`: yönetici ağ sayfasındaki rollout route'ları.
 

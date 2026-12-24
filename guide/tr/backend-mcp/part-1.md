@@ -81,7 +81,10 @@ Metin (string) tipinde bir argümanı okur. Argüman yoksa ya da string değilse
 Metni sorgu dizesi (query string) için yüzde-kodlar (percent-encode). Harfleri, rakamları, `-`, `_`, `.`, `~` karakterlerini korur; diğer her bayt `%XX` olur (büyük harf hex). Sorgu elle birleştirildiği için gereklidir. Örnek: `"a b"` metni `a%20b` olur.
 
 #### `Result clipped(std::string text, bool error = false)`
-`kMaxResultSize` değerinden uzun metni keser ve sonuna `"\n... (cut, the answer was longer)"` ekler; böylece asistan yanıtın kesildiğini bilir. Kesme bayt bazındadır, bu yüzden bir UTF-8 karakterini ya da JSON'u ortadan bölebilir (belirsiz: kodda bunun için bir önlem yok). Hemen hemen her dönüşte kullanılır.
+`kMaxResultSize` değerinden uzun metni keser ve sonuna `"\n... (cut, the answer was longer)"` ekler; böylece asistan yanıtın kesildiğini bilir. Kesim bütün bir harften sonra yapılır (`core::start_of`), JSON'u yine de ortadan bölebilir. Hemen hemen her dönüşte kullanılır.
+
+#### `std::string written(const json &value, int indent = 2)`
+Bir cevabın JSON metni. UTF-8 olmayan bir harf yerine işaret konur, cevap bu yüzden bozulmaz. Tool'lar ve `answer` bununla yazar.
 
 #### `Result call(const Request &original, std::string_view method, std::string path, std::string query = "", const json &body = nullptr)`
 Modülün kalbi. Bir panel route'unu süreç içinde çağırır.
@@ -117,7 +120,7 @@ Yeniden kullanılabilir şema parçaları: oyun id'si string'i (`list_games` ç�
 #### `std::vector<Tool> make_tools()`
 Araç listesini bir kez kurar. Her araç, kaynak koddaki sırayla:
 
-- **`search_docs`** (scope yok, salt okunur). `query` argümanı (1..200 karakter, değilse `missing("query")`). Metni küçük harfe çevirir, boşluk, tab ve `, . ; : ? !` karakterlerinden böler, 2 ve üzeri karakterli kelimeleri tutar, en fazla 8 kelime. Yayımlanmış tüm dokümanları okur (`SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title`). Her sayfa için skor = kelime başına: başlık+bölümde varsa +5, gövdede varsa +2. Skoru 0'dan büyük sayfalar, ilk eşleşmeden yaklaşık 120 bayt önce başlayan 400 baytlık bir gövde parçasıyla birlikte sonuç (hit) olur (`first` bulunan en küçük konumdur). Sonuçlar skora göre sıralanır (kararlı sıralama, yani eşitlikte doküman sırası belirler), ilk 8'i `{"pages": [...]}` olarak döner. Hiçbir şey eşleşmezse: `pages: []`, bir not ve asistanın seçebilmesi için `all` (her sayfanın slug, title, section bilgisi) döner. Uç durum: `first`, konumlar üzerinde `std::min` ile alınır, bu yüzden bulunamayan bir kelime (`npos`) onu düşürmez. Veritabanını bir route üzerinden değil, doğrudan okur.
+- **`search_docs`** (scope yok, salt okunur). `query` argümanı (1..200 karakter, değilse `missing("query")`). Metni küçük harfe çevirir, boşluk, tab ve `, . ; : ? !` karakterlerinden böler, 2 ve üzeri karakterli kelimeleri tutar, en fazla 8 kelime. Yayımlanmış tüm dokümanları okur (`SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title`). Her sayfa için skor = kelime başına: başlık+bölümde varsa +5, gövdede varsa +2. Skoru 0'dan büyük sayfalar, ilk eşleşmeden yaklaşık 120 bayt önce başlayan en fazla 400 baytlık, yalnızca bütün harflerden oluşan bir gövde parçasıyla birlikte sonuç (hit) olur (`first` bulunan en küçük konumdur). Sonuçlar skora göre sıralanır (kararlı sıralama, yani eşitlikte doküman sırası belirler), ilk 8'i `{"pages": [...]}` olarak döner. Hiçbir şey eşleşmezse: `pages: []`, bir not ve asistanın seçebilmesi için `all` (her sayfanın slug, title, section bilgisi) döner. Uç durum: `first`, konumlar üzerinde `std::min` ile alınır, bu yüzden bulunamayan bir kelime (`npos`) onu düşürmez. Veritabanını bir route üzerinden değil, doğrudan okur.
 - **`read_doc`** (scope yok). `slug` argümanı. `GET /api/docs/page?slug=...` çağırır. Docs yolları `call` içindeki scope kontrolünü atlar.
 - **`list_games`** (`games:read`). SQL: token'ın kullanıcısına ait, silinmemiş oyunlar, `created_at` sırasına göre; yalnızca `reaches_game`'in izin verdiği oyunları tutar. `{"games":[{id,name,created (YYYY-MM-DD UTC)}]}` döndürür.
 - **`get_game`** (`games:read`). `gameId`. `GET /api/game?id=`. Bir oyunun ayarları: modüller, kimlik doğrulama (auth), SDK anahtarları, limitler.
@@ -191,7 +194,7 @@ Bir aracın MCP tarifi: name, title, description, `inputSchema` ve `annotations`
 | `kMaxQuerySize` | 200 | en uzun docs arama sorgusu |
 | `kProtocols` | 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 | kabul edilen MCP sürümleri, ilki varsayılandır |
 | search words | en fazla 8, en az 2 karakter | `search_docs` ayrıştırması |
-| search results | en fazla 8 sayfa, 400 baytlık parça | `search_docs` çıktısı |
+| search results | en fazla 8 sayfa, en fazla 400 baytlık parça | `search_docs` çıktısı |
 | title / body score | kelime başına +5 / +2 | `search_docs` sıralaması |
 | CORS max age | 86400 s | preflight önbelleği |
 | default metrics range | `24h` | `get_metrics` |
@@ -217,7 +220,7 @@ Araçların kullandığı scope'lar: `games:read`, `games:write`, `code:read`, `
 ## Nasıl değiştirilir
 
 1. **Bir panel route'unu saran yeni bir araç ekleme.** Önce route'un `oauth` içinde (oauth modülündeki `route_scope` ve `token_routes`) doğru scope ile bir token route'u olduğundan emin olun. Sonra `backend/src/mcp/mcp.cpp` içindeki `make_tools()` fonksiyonuna `tools.push_back({name, title, description, scope, read_only, destructive, object_schema(...), lambda})` ekleyin. Lambda içinde argümanları `text_arg` ile okuyun, `missing(...)` ile doğrulayın ve `call(request, "GET" or "POST", path, query, body)` döndürün. Sorgu değerlerini `escaped` ile kaçırın.
-2. **Veritabanını kendisi okuyan yeni bir araç ekleme.** Yukarıdakiyle aynı, ama `Access` parametresini alın, `owns(access, game)` (veya `reaches_game`) kontrolünü yapın, `$1` parametreleriyle `ansekai::db::thread_connection().query(...)` kullanın ve `clipped(json...dump(2))` döndürün.
+2. **Veritabanını kendisi okuyan yeni bir araç ekleme.** Yukarıdakiyle aynı, ama `Access` parametresini alın, `owns(access, game)` (veya `reaches_game`) kontrolünü yapın, `$1` parametreleriyle `ansekai::db::thread_connection().query(...)` kullanın ve `clipped(written(json...))` döndürün.
 3. **Yeni bir sunucu kodu türü ekleme.** `kKinds` içine bir satır ekleyin (ve `std::array<Kind, 3>` değerini 4 yapın), adı `kKind` içindeki `enum`'a ekleyin ve ilgili panel route'larının var olduğundan emin olun (`list`, `detail`, `base/create|save|test|publish|delete`). `test_code`'un `room` değerini reddeden kendi kontrolü ve kendi `plugin` dalı vardır, ona da bakın.
 4. **Yeni bir MCP protokol sürümünü destekleme.** Metni `kProtocols` listesinin başına ekleyin (ilki yedektir). Yanıtların o sürüme hâlâ uyduğunu kontrol edin.
 5. **Yanıt boyutunu değiştirme.** `kMaxResultSize` değerini değiştirin. `search_docs` ve `read_code` araçlarının zaten `clipped` kullandığını unutmayın.

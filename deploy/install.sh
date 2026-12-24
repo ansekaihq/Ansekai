@@ -72,6 +72,21 @@ update_caddy=false             # Caddy from its own repository, asked once: the 
 mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
 manifest=""
 
+# The terminal may go at any point, like with a lost SSH, and the run goes on to its end: the work writes to a log, and only the program that shows
+# the log knows of the terminal. Ctrl+C still stops the work itself, which then cleans up. What a unit or ship.sh started has no terminal to lose
+if [[ $EUID -eq 0 && " $* " != *" --build-only "* && -z ${ANSEKAI_LOGGED:-}${INVOCATION_ID:-} && ! -f /dev/stdout ]]; then
+    log=/var/lib/ansekai-release/install.log
+    mkdir -p "${log%/*}"
+    [[ ! -f $log ]] || mv -f "$log" "$log.1"
+    # A new server is told its setup code at the end, only root reads it
+    install -m 600 /dev/null "$log"
+    export ANSEKAI_LOGGED=1
+    trap '' HUP
+    set +e
+    bash "$0" "$@" 2>&1 | (trap '' INT TERM; exec tee --output-error=warn -a "$log" 2>/dev/null)
+    exit "${PIPESTATUS[0]}"
+fi
+
 # The game ports of the last run, the firewall closes them when they move
 old_tls_port=$tls_port
 old_tcp_port=$tcp_port
@@ -101,6 +116,66 @@ finish() {
     exit "$code"
 }
 trap finish EXIT
+
+# Write stdin to a file whole, with its mode and its owner before it gets its name: a run that is cut off anywhere, by a power cut too, leaves the file
+# of before or the new one, never half of one. A file the admin made a link stays one, and one that leads to /dev/null is switched off, like a masked
+# unit, and stays that
+put() {
+    local path=$1 part
+
+    if [[ -L $path ]]; then
+        path=$(readlink -f "$1" || true)
+        [[ $path != /dev/null ]] || { cat >/dev/null; echo "$1 is switched off with a link to /dev/null, it stays off"; return 0; }
+        [[ -f $path ]] || fail "$1 is a link to ${path:-nothing}, which is no file"
+    fi
+
+    part=$(mktemp "$path.XXXXXXXXXX")
+    # Nothing to write is a program before the pipe that failed
+    cat >"$part" && [[ -s "$part" ]] && chown "$3" "$part" && chmod "$2" "$part" && sync "$part" && mv -T "$part" "$path" && return 0
+    unlink "$part"
+    fail "$path can't be written, the lines above say why or the disk is full"
+}
+
+# A download that ends: a line that carries nothing for a minute is a failed one. One that broke is tried again, whatever broke it
+fetch() { curl -fsSL --connect-timeout 15 --retry 4 --retry-delay 3 --retry-all-errors --speed-limit 1000 --speed-time 60 "$@"; }
+
+# The system looks for its own updates at any time, most of all after a start: the lock of apt is waited for, not a failed install
+# On Ubuntu needrestart restarts what uses a library that changed, PostgreSQL and the server under every game too: it only lists it here
+apt-get() {
+    local try
+    local -x NEEDRESTART_MODE=l
+    [[ "$1" == update ]] || { command apt-get -o DPkg::Lock::Timeout=600 "$@"; return; }
+    for try in 1 2 3 4 5 6 7 8; do
+        ! command apt-get "$@" || return 0
+        echo "the lists of packages can't be read now, once more in a moment"
+        sleep 15
+    done
+    command apt-get "$@"
+}
+
+# Units of systemd: one the admin masked stays off, and what systemd counted of the starts before goes, after a few it refuses the next one
+masked() { [[ "$(systemctl is-enabled "$1" 2>/dev/null || true)" == masked* ]]; }
+
+turn_on() {
+    local unit
+    local -a now=()
+    [[ $1 != --now ]] || { now=(--now); shift; }
+
+    for unit in "$@"; do
+        ! masked "$unit" || { echo "$unit is masked, it stays off"; continue; }
+        systemctl reset-failed "$unit" 2>/dev/null || true
+        systemctl enable "${now[@]}" "$unit"
+    done
+}
+
+start_anew() {
+    ! masked "$1" || { echo "$1 is masked, it stays off"; return 0; }
+    systemctl reset-failed "$1" 2>/dev/null || true
+    systemctl restart "$1"
+}
+
+# Programs that run as another user start without the lock of the install (8): what holds an open file holds its lock
+as_postgres() { runuser -u postgres -- "$@" 8>&-; }
 
 # The program that listens on a port as "name pid", empty when none does, TCP unless udp is given
 port_owner() {
@@ -242,6 +317,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID -eq 0 ]] || fail "run as root"
+# Before anything is written: the settings of the next release around the one that stays would fit neither
+[[ $mode != release && $mode != package || ! -f $ETC/hold-release ]] || fail "$ETC/hold-release is there, this server keeps its release: take the file away first"
 [[ $mode == build || -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
 # Cloudflare carries only HTTPS on 443: game ports, WebTransport and the calls of members need a name that isn't proxied
 ! $cloudflare || [[ -n "$game_domain" && "$game_domain" != "$domain" ]] || fail "--cloudflare needs --game-domain, a name of this server that Cloudflare doesn't proxy"
@@ -271,7 +348,7 @@ RELEASE="$(dirname "$(readlink -f "$0")")/release.sh"
 
 if [[ $mode != build ]]; then
 mkdir -p "$ETC"
-cat >"$CONF" <<EOF
+put "$CONF" 644 root:root <<EOF
 # The options of the last run of install.sh, the next run without options takes them
 domain=$domain
 email=$email
@@ -344,9 +421,10 @@ case "$mode" in
     build) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg xz-utils python3 \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev ;;
     # Only what runs, the release brings what was built; the development packages pull the libraries the server links with
-    package | release) apt-get install -y -q curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
+    # What is there already stays at its version: rooms may still run here, a newer PostgreSQL would restart under them. It comes with the updates below
+    package | release) apt-get install -y -q --no-upgrade curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
-    *) apt-get install -y -q build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
+    *) apt-get install -y -q --no-upgrade build-essential cmake ninja-build pkg-config git curl ca-certificates gnupg rsync xz-utils python3 python3-cryptography \
         libssl-dev libpq-dev libcurl4-openssl-dev liburing-dev libuv1-dev zlib1g-dev postgresql caddy ;;
 esac
 
@@ -358,10 +436,10 @@ openssl_version=$(pkg-config --modversion openssl)
 apt_key() {
     local url=$1 fingerprint=$2 file=$3 key found
     key=$(mktemp)
-    curl -fsSL "$url" -o "$key"
+    fetch "$url" -o "$key"
     found=$(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '$1 == "pub" { key = 1 } $1 == "fpr" && key { print $10; key = 0 }')
     [[ "$found" == "$fingerprint" ]] || fail "$url gives the key ${found:-of nobody}, this script knows $fingerprint"
-    gpg --dearmor --yes -o "$file" "$key"
+    gpg --dearmor <"$key" | put "$file" 644 root:root
     rm -f "$key"
 }
 
@@ -377,7 +455,7 @@ fi
 if [[ $mode != build ]] && $update_caddy && [[ ! -f $CADDY_LIST ]]; then
     say "Caddy"
     apt_key https://dl.cloudsmith.io/public/caddy/stable/gpg.key "$CADDY_KEY" "$CADDY_KEYRING"
-    echo "deb [signed-by=$CADDY_KEYRING] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" >"$CADDY_LIST"
+    echo "deb [signed-by=$CADDY_KEYRING] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" | put "$CADDY_LIST" 644 root:root
     apt-get update -q
     # Downloaded first, a server without the network after the removal would stay without its site
     apt-get install -y -q --download-only caddy
@@ -394,9 +472,9 @@ fi
 
 # apt.llvm.org has a new release of the distribution some months after it came out, until then its own clang builds
 if [[ $mode == source || $mode == build ]] && ! command -v "clang++-$CLANG" >/dev/null; then
-    if curl -fsI "https://apt.llvm.org/$codename/dists/llvm-toolchain-$codename-$CLANG/Release" >/dev/null; then
+    if curl -fsI --max-time 30 "https://apt.llvm.org/$codename/dists/llvm-toolchain-$codename-$CLANG/Release" >/dev/null; then
         apt_key https://apt.llvm.org/llvm-snapshot.gpg.key "$LLVM_KEY" /usr/share/keyrings/llvm.gpg
-        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$CLANG main" >/etc/apt/sources.list.d/llvm.list
+        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$CLANG main" | put /etc/apt/sources.list.d/llvm.list 644 root:root
         apt-get update -q
         apt-get install -y -q "clang-$CLANG"
     else
@@ -426,7 +504,7 @@ build_library() {
     fi
 
     local archive="/opt/ansekai/downloads/$name-$version.tar"
-    curl -fsSL "$url" -o "$archive"
+    fetch "$url" -o "$archive"
     echo "$sha  $archive" | sha256sum -c -
 
     local work
@@ -461,7 +539,7 @@ if [[ ! -O "$NODE/bin/node" || "$("$NODE/bin/node" --version 2>/dev/null)" != "v
     # A new server installed from a package has no folder of downloads, only a build makes it before this
     mkdir -p /opt/ansekai/downloads
     node_archive=/opt/ansekai/downloads/node-v$NODE_VERSION-linux-$node_arch.tar.xz
-    curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/${node_archive##*/}" -o "$node_archive"
+    fetch "https://nodejs.org/dist/v$NODE_VERSION/${node_archive##*/}" -o "$node_archive"
     echo "$node_sha  $node_archive" | sha256sum -c -
     # The folder is emptied, not removed: in the container of release.sh it is a mount of the main and can't go
     mkdir -p "$NODE"
@@ -528,9 +606,7 @@ chmod 750 "$ETC" "$ETC/tls"
 # The key that locks the secrets in the database. An existing one stays: what it locked can't be opened without it. Back it up, but not next to the
 # backups of the database: a backup that leaks with its key gives both
 if [[ ! -s "$ETC/secret.key" ]]; then
-    umask 077
-    openssl rand -hex 32 >"$ETC/secret.key"
-    umask 022
+    openssl rand -hex 32 | put "$ETC/secret.key" 640 root:ansekai
     echo "wrote $ETC/secret.key, back it up apart from the backups of the database"
 fi
 chown root:ansekai "$ETC/secret.key"
@@ -553,14 +629,16 @@ fi
 # The system takes its updates now, the rooms ended and everything restarts after this anyway; nothing restarts on its own
 if [[ $mode != build ]]; then
     say "Updates of the system"
-    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -y -q -o Dpkg::Options::=--force-confold upgrade
+    apt-get -y -q -o Dpkg::Options::=--force-confold upgrade
     ! command -v /usr/local/sbin/ansekai-os-check >/dev/null || /usr/local/sbin/ansekai-os-check || true
 fi
 
 # From here to the health check one install runs at a time, a restart of the server in between takes no release of its own
 if [[ $mode == release || $mode == package ]]; then
-    mkdir -p /var/lib/ansekai-release
-    exec 8>/var/lib/ansekai-release/install.lock
+    # A folder of root alone, whoever can open a lock file can hold its lock
+    install -d -m 755 /var/lib/ansekai-release
+    install -d -m 700 /var/lib/ansekai-release/locks
+    exec 8>/var/lib/ansekai-release/locks/install
     flock -n 8 || { echo "another install runs here, this one waits for it"; flock -w 7200 8 || fail "the other install doesn't end"; }
     export ANSEKAI_INSTALL_LOCK=1
 fi
@@ -571,12 +649,8 @@ systemctl enable --now postgresql
 if [[ ! -f "$ETC/ansekai.env" ]]; then
     # Written once, the mail server and Google go in here by hand and stay
     # A secret is never an argument of a program: ps shows those to every user of the server. Bash puts it in, a builtin isn't a process
-    umask 027
     env_text=$(sed -e "s|@DOMAIN@|$domain|g" -e "s|@REGION@|$region|g" "$(dirname "$RELEASE")/ansekai.env.template")
-    printf '%s\n' "${env_text//@PASSWORD@/$(openssl rand -hex 24)}" >"$ETC/ansekai.env"
-    umask 022
-    chown root:ansekai "$ETC/ansekai.env"
-    chmod 640 "$ETC/ansekai.env"
+    printf '%s\n' "${env_text//@PASSWORD@/$(openssl rand -hex 24)}" | put "$ETC/ansekai.env" 640 root:ansekai
     echo "wrote $ETC/ansekai.env, put the mail server in it"
 fi
 
@@ -585,19 +659,22 @@ password=$(sed -n 's|^DATABASE_URL=postgresql://ansekai:\([^@]*\)@.*|\1|p' "$ETC
 [[ -n "$password" ]] || fail "DATABASE_URL in $ETC/ansekai.env isn't postgresql://ansekai:<password>@..., install.sh only looks after its own role"
 
 # The password goes to psql on its input, as an argument ps would show it
-if runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'ansekai'" | grep -q 1; then
-    runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 <<<"ALTER ROLE ansekai LOGIN PASSWORD '$password'"
+if as_postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'ansekai'" | grep -q 1; then
+    as_postgres psql -q -v ON_ERROR_STOP=1 <<<"ALTER ROLE ansekai LOGIN PASSWORD '$password'"
 else
-    runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 <<<"CREATE ROLE ansekai LOGIN PASSWORD '$password'"
+    as_postgres psql -q -v ON_ERROR_STOP=1 <<<"CREATE ROLE ansekai LOGIN PASSWORD '$password'"
 fi
 
-runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || runuser -u postgres -- createdb -O ansekai ansekai
+as_postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | grep -q 1 || as_postgres createdb -O ansekai ansekai
 
 # After the database, the release brings it to its build before anything switches: the server that runs goes on until then
 if [[ $mode == release || $mode == package ]]; then
     say "Install the release"
     unchecked=true
     "$RELEASE" apply "$manifest" --no-restart
+    # The settings, scripts and units around the server change from here on. Until they are done they are of no release: whatever stops this run, the next
+    # start of the server or the next update does them again
+    "$RELEASE" system changes
 fi
 
 # The address and the ports follow the options, everything else in the file stays as it was written.
@@ -607,12 +684,13 @@ set_env() {
 
     if grep -q "^$1=" "$ETC/ansekai.env"; then
         text=$(NAME="$1" VALUE="$2" awk 'index($0, ENVIRON["NAME"] "=") == 1 { print ENVIRON["NAME"] "=" ENVIRON["VALUE"]; next } { print }' "$ETC/ansekai.env")
-        printf '%s\n' "$text" >"$ETC/ansekai.env"
     else
-        # A file edited by hand may end without the end of its last line
-        [[ -z "$(tail -c 1 "$ETC/ansekai.env")" ]] || echo >>"$ETC/ansekai.env"
-        printf '%s=%s\n' "$1" "$2" >>"$ETC/ansekai.env"
+        text=$(cat "$ETC/ansekai.env")
+        text+=$'\n'"$1=$2"
     fi
+
+    # The mail server and the keys of Paddle are in it and nowhere else
+    [[ "$text" == "$(cat "$ETC/ansekai.env")" ]] || printf '%s\n' "$text" | put "$ETC/ansekai.env" 640 root:ansekai
 }
 
 set_env ANSEKAI_PUBLIC_URL "https://$domain"
@@ -651,27 +729,15 @@ if [[ -z "$setup_token" ]] && waits_for_setup; then
     set_env ANSEKAI_SETUP_TOKEN "$setup_token"
 fi
 
-# The panel and the docs only know addresses, they are written again every time.
+# The panel and the docs only know addresses, they are written again every time, the ones of the docs once Caddy has their door.
 # The panel holds the secret of the frontend: systemd reads the file as root before it starts the pages, nothing else needs it.
-# The docs don't: they read their pages through Caddy, which adds the secret to that and nothing else, see Caddyfile.docs.template
-umask 077
-cat >"$ETC/panel.env" <<EOF
+put "$ETC/panel.env" 600 root:root <<EOF
 PORT=$panel_port
 HOSTNAME=127.0.0.1
 ANSEKAI_BACKEND_URL=http://127.0.0.1:$server_port
 ANSEKAI_TRUST_PROXY=true
 ANSEKAI_FRONTEND_SECRET=$frontend_secret
 EOF
-cat >"$ETC/docs.env" <<EOF
-PORT=$docs_port
-HOSTNAME=127.0.0.1
-ANSEKAI_BACKEND_URL=http://127.0.0.1:$docs_api_port
-ANSEKAI_TRUST_PROXY=true
-ANSEKAI_SITE_URL=https://$domain
-EOF
-umask 022
-chown root:root "$ETC/panel.env" "$ETC/docs.env"
-chmod 600 "$ETC/panel.env" "$ETC/docs.env"
 
 if [[ $mode == source ]]; then
     build_code
@@ -685,14 +751,20 @@ if [[ $mode == source ]]; then
 fi
 
 say "Services"
-install -m 755 "$DEPLOY/scripts/sync-certs.sh" /usr/local/sbin/ansekai-sync-certs
-install -m 755 "$DEPLOY/scripts/backup.sh" /usr/local/sbin/ansekai-backup
-[[ ! -f "$DEPLOY/release.sh" ]] || install -m 755 "$DEPLOY/release.sh" /usr/local/sbin/ansekai-release
-echo "$domain" >"$ETC/domain"
+# The release tool and the units come first, a start after a run that was cut off finishes the rest with them
+put /usr/local/sbin/ansekai-release 755 root:root <"$DEPLOY/release.sh"
+for unit in "$DEPLOY"/systemd/*; do
+    put "/etc/systemd/system/${unit##*/}" 644 root:root <"$unit"
+done
+put /usr/local/sbin/ansekai-sync-certs 755 root:root <"$DEPLOY/scripts/sync-certs.sh"
+put /usr/local/sbin/ansekai-backup 755 root:root <"$DEPLOY/scripts/backup.sh"
+put /usr/local/sbin/ansekai-os-check 755 root:root <"$DEPLOY/scripts/os-check.sh"
+put /usr/local/sbin/ansekai-firewall 755 root:root <"$DEPLOY/scripts/firewall.sh"
+put "$ETC/domain" 644 root:root <<<"$domain"
 
 # The certificate of the game ports is the one of the name game clients reach them on
 if [[ -n "$game_domain" ]]; then
-    echo "$game_domain" >"$ETC/game-domain"
+    put "$ETC/game-domain" 644 root:root <<<"$game_domain"
 else
     rm -f "$ETC/game-domain"
 fi
@@ -702,7 +774,7 @@ if $cloudflare; then
     for family in v4 v6; do
         if curl -fsS --max-time 20 "https://www.cloudflare.com/ips-$family" -o "$ETC/cloudflare-ips-$family.new" && [[ -s "$ETC/cloudflare-ips-$family.new" ]] &&
             ! grep -qvE '^([0-9a-fA-F.:]+/[0-9]{1,3})?$' "$ETC/cloudflare-ips-$family.new"; then
-            mv "$ETC/cloudflare-ips-$family.new" "$ETC/cloudflare-ips-$family"
+            put "$ETC/cloudflare-ips-$family" 644 root:root <"$ETC/cloudflare-ips-$family.new"
         fi
 
         [[ -s "$ETC/cloudflare-ips-$family" ]] || fail "the addresses of Cloudflare can't be read from https://www.cloudflare.com/ips-$family"
@@ -712,7 +784,7 @@ fi
 cloudflare_ranges() { cat "$ETC/cloudflare-ips-v4" "$ETC/cloudflare-ips-v6" | tr -s ' \n' ' '; }
 
 # The kernel holds up under floods, one address can't take the game ports for itself
-install -m 644 "$DEPLOY/guard/sysctl.conf" /etc/sysctl.d/90-ansekai.conf
+put /etc/sysctl.d/90-ansekai.conf 644 root:root <"$DEPLOY/guard/sysctl.conf"
 sysctl -q --system >/dev/null || true
 {
     sed -e "s|@TLS_PORT@|$tls_port|g" -e "s|@TCP_PORT@|$tcp_port|g" -e "s|@UDP_PORT@|$udp_port|g" "$DEPLOY/guard/guard.nft.template"
@@ -721,36 +793,31 @@ sysctl -q --system >/dev/null || true
         echo "add element inet ansekai_guard cloudflare4 { $(paste -sd, "$ETC/cloudflare-ips-v4") }"
         echo "add element inet ansekai_guard cloudflare6 { $(paste -sd, "$ETC/cloudflare-ips-v6") }"
     fi
-} >"$ETC/guard.nft"
-
-for unit in "$DEPLOY"/systemd/*; do
-    install -m 644 "$unit" /etc/systemd/system/
-done
+} | put "$ETC/guard.nft" 644 root:root
 
 # The nights count from here, a timer that never runs is told to the admins as well
 [[ -f /var/lib/ansekai-release/backup.json ]] ||
-    { mkdir -p /var/lib/ansekai-release && printf '{"at": 0, "ok": true, "good": %s, "message": ""}\n' "$(date +%s)" >/var/lib/ansekai-release/backup.json; }
+    { mkdir -p /var/lib/ansekai-release && printf '{"at": 0, "ok": true, "good": %s, "message": ""}\n' "$(date +%s)" | put /var/lib/ansekai-release/backup.json 644 root:root; }
 
 systemctl daemon-reload
-systemctl enable ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
+turn_on ansekai-backend ansekai-panel ansekai-certs.timer ansekai-backup.timer ansekai-guard ansekai-release-check
 # The rollout of the main asks a node for its release through a file, a unit of root takes it
-systemctl enable --now ansekai-release-take.path
+systemctl reset-failed ansekai-release-take.service 2>/dev/null || true
+turn_on --now ansekai-release-take.path
 
 # Updates of the system go in with a release, after the rooms ended: unattended-upgrades restarted PostgreSQL and the server
 # under every game at once. apt-daily.timer still fetches the lists, ansekai-os-check counts the security updates that wait
 # and the server alerts the admins when one waits a week
 rm -f /etc/systemd/system/apt-daily-upgrade.timer.d/ansekai.conf
 systemctl disable --now apt-daily-upgrade.timer 2>/dev/null || true
-install -m 755 "$DEPLOY/scripts/os-check.sh" /usr/local/sbin/ansekai-os-check
-install -m 755 "$DEPLOY/scripts/firewall.sh" /usr/local/sbin/ansekai-firewall
 systemctl daemon-reload
-systemctl enable --now ansekai-os-check.timer ansekai-firewall.timer
+turn_on --now ansekai-os-check.timer ansekai-firewall.timer
 command -v nft >/dev/null || apt-get install -y -q nftables
-systemctl restart ansekai-guard
+start_anew ansekai-guard
 
 # --no-docs after a run with docs stops them
 if [[ -n "$docs" ]]; then
-    systemctl enable ansekai-docs
+    turn_on ansekai-docs
 else
     systemctl disable --now ansekai-docs 2>/dev/null || true
 fi
@@ -759,7 +826,7 @@ say "Caddy"
 
 # The page Caddy shows while the panel or the server is away, with the docs when this server has them
 mkdir -p /opt/ansekai/errors
-sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" >/opt/ansekai/errors/502.html
+sed -e "s|@DOCS_URL@|${docs:+https://$docs}|g" "$DEPLOY/errors/502.html" | put /opt/ansekai/errors/502.html 644 root:root
 
 # It holds the secret of the frontend, only Caddy reads it. A new file beside the old one: that one came with the package of Caddy and is
 # open to everyone, and it stays in use until Caddy says the new one is good
@@ -786,6 +853,7 @@ chmod 640 "$caddyfile"
     fi
 } >"$caddyfile"
 caddy validate --config "$caddyfile" --adapter caddyfile || { rm -f "$caddyfile"; fail "Caddy doesn't take the settings made for it, the lines above say why"; }
+sync "$caddyfile"
 mv "$caddyfile" /etc/caddy/Caddyfile
 check_ports
 systemctl enable caddy
@@ -794,6 +862,7 @@ systemctl enable caddy
 # Neither may hang the install: a reload waited forever on a certificate ACME kept refusing
 if ! timeout 120 systemctl reload-or-restart caddy || ! systemctl is-active --quiet caddy; then
     echo "Caddy didn't reload in time, it restarts"
+    systemctl reset-failed caddy 2>/dev/null || true
     timeout 120 systemctl restart caddy || true
 fi
 
@@ -803,6 +872,16 @@ if ! systemctl is-active --quiet caddy; then
     journalctl -u caddy --no-pager -n 15 -o cat
     fail "the lines above say why, fix that and run this again: the builds are done and go fast now"
 fi
+
+# The docs hold no secret: they read their pages through a door of Caddy, which adds it to that and nothing else, see Caddyfile.docs.template. Their
+# settings change only once Caddy has the door, the ones of before lead to the server itself or to the same door and work until then
+put "$ETC/docs.env" 600 root:root <<EOF
+PORT=$docs_port
+HOSTNAME=127.0.0.1
+ANSEKAI_BACKEND_URL=http://127.0.0.1:$docs_api_port
+ANSEKAI_TRUST_PROXY=true
+ANSEKAI_SITE_URL=https://$domain
+EOF
 
 if $firewall; then
     say "Firewall"
@@ -849,29 +928,33 @@ if $firewall; then
 
     # The other servers of the network: gossip and the calls of members, from their addresses only. The server writes where the
     # members are and ansekai-firewall follows it every minute, --members adds addresses on top; this run opens what is known now
-    /usr/local/sbin/ansekai-firewall
+    /usr/local/sbin/ansekai-firewall 8>&-
 fi
 
 say "Certificate"
 # Caddy gets it once the domain points here, the game ports start with it
 for _ in $(seq 1 36); do
-    /usr/local/sbin/ansekai-sync-certs && break
+    /usr/local/sbin/ansekai-sync-certs 8>&- && break
     sleep 5
 done
 
 [[ -f "$ETC/tls.env" ]] || echo "no certificate yet: check that $domain points to this server, ansekai-certs.timer tries again every hour"
 
-systemctl restart ansekai-backend
-systemctl restart ansekai-panel
-[[ -z "$docs" ]] || systemctl restart ansekai-docs
-systemctl start ansekai-certs.timer ansekai-backup.timer
+[[ $mode != release && $mode != package ]] || "$RELEASE" system done
+
+# Of a release the health check below decides, it takes the one before back
+for unit in ansekai-backend ansekai-panel ${docs:+ansekai-docs}; do
+    start_anew "$unit" || [[ $mode == release || $mode == package ]] || fail "$unit doesn't start, look at journalctl -u $unit"
+done
+turn_on --now ansekai-certs.timer ansekai-backup.timer
 
 # A release that doesn't answer goes back to the one before, the server never stays down on a bad release
 if [[ $mode == release || $mode == package ]]; then
     say "Health"
-    # It goes back by itself and says so, and on the main the nodes get the release from here on
-    unchecked=false
+    # It goes back by itself and says so, and on the main the nodes get the release from here on. A run that is stopped before that ended takes the
+    # release back like at any point before
     "$RELEASE" confirm || exit 1
+    unchecked=false
     echo "the release answers"
 fi
 
@@ -883,11 +966,14 @@ The docs: https://$docs}
 EOF
 
 if [[ -n "$setup_token" ]] && waits_for_setup; then
+    # The code goes to who installs, and to logs of root alone. An install the server started itself writes to the journal as well
+    shown=$setup_token
+    [[ -z "${ANSEKAI_HIDE_CODE:-}" && ( -z "${INVOCATION_ID:-}" || -f /dev/stdout ) ]] || shown="(ANSEKAI_SETUP_TOKEN, only root reads it)"
     cat <<EOF
 Until the setup is done the site only answers this machine. From your computer:
   ssh -L $panel_port:127.0.0.1:$panel_port root@<this server>
 then open http://localhost:$panel_port/setup. The page asks for the setup code of this server:
-  $setup_token
+  $shown
 It is ANSEKAI_SETUP_TOKEN in $ETC/ansekai.env. Pick Main and keep the address of the admin side it shows, or Node with a one-time code
 from the Network page of the main for a server that joins its network.
 

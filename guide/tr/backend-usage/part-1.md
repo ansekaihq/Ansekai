@@ -71,7 +71,9 @@ Bir oyunun son tam saniyedeki CPU süresi, yüzde olarak. 100, tam bir çekirdek
 #### `struct SpendRules`
 Ana sunucunun bir hesabın harcaması hakkında tüm sunuculara söylediği şey. Alanlar:
 - `enforced` (varsayılan false): ödemeler yokken ve sınırsız planda kapalıdır.
-- `credit` (sent): planın ay başına zaten ödediği kullanım.
+- `credit` (sent): ayın kimsenin ödemediği kullanımı: planın içerdiği, artı `free`.
+- `free` (sent): hesabın bu ay ödemeler kapalıyken kullandığı.
+- `waiting` (sunucudan sente map): ödemeler çalışmadan önce saydığını henüz söylememiş sunucular. Aydan çıkarılırlar, yerlerine bu sentler konur.
 - `account` (sent): hesabın krediden fazla ne kadar izin verdiği. 0, hiçbir şeyin ücretlendirilemeyeceği anlamına gelir.
 - `games` (oyun id'sinden sente map): aynısı oyun bazında. Listede olmayan oyuna hiçbir şey için izin verilmez.
 - `hard` (varsayılan -1): krediden fazla sent cinsinden, çalışan loop'ların ve odaların da durduğu eşik. Bunun altında limit yalnızca yeni şeyleri durdurur. -1, "account ile aynı" demektir (pratikte parser bunu en az `account` yapar).
@@ -85,7 +87,7 @@ Burada bildirilir, `spend.cpp` içinde tanımlanır.
 Bir hesabın kurallarını okur.
 
 #### `struct Standing`
-Bir hesabın bu ayki durumu, sent cinsinden: `used`, `credit`, `overage`, `reached`.
+Bir hesabın bu ayki durumu, sent cinsinden: `used`, `credit`, `free` (kredinin ödemeler kapalıyken oluşan kısmı), `overage`, `reached`.
 
 #### `Standing standing_of(db::Database &, const std::string &user_id)`
 Burada bildirilir.
@@ -117,7 +119,13 @@ Bellekte sayar. Tek bir değişiklik birçok dinleyiciye ulaşabilir, bu yüzden
 Bu sürecin tek meter'ı.
 
 #### `struct MonthSpend`
-`total` (dolar: her sunucudaki her oyun, silinmiş olanlar da dahil), `extra` (ücretsiz olanların üstündeki bölgelerden gelen kısım, çarpanla), `games` (bu sunucudaki oyunların, planın içerdiği çalıştırmalar hariç, her birinin kullandığı miktarın map'i; aşımı bununla paylaştırmak için kullanılır).
+`total` (dolar: her sunucudaki her oyun, silinmiş olanlar da dahil) ve `games` (bu sunucudaki oyunların, planın içerdiği çalıştırmalar hariç, her birinin kullandığı miktarın map'i; aşımı bununla paylaştırmak için kullanılır).
+
+#### `struct Use`, `struct Told`, `struct Measured`
+`Use`, kullanılanın fiyattan önceki sayılarıdır (bayt, çalıştırma, CPU süresi, tick ve benzeri); `+`, `above` (sıfırın altına inmez), `most` ve `any` sayı sayı çalışır, `use_json` ve `use_from` onu sunucuların kullandığı adlarla yazar ve okur. `Told`, bir `Use` ve sunucusunun onu ne zaman söylediğidir. `Measured`, bunun hesap ve sunucuya göre halidir, bu sunucu boş adla durur; ScyllaDB cevap vermezken `whole` false olur.
+
+#### `measure(...)`, `told_until()`, `price_of(...)`
+Burada bildirilir, billing kullanır.
 
 #### `month_spend(...)`
 Burada bildirilir. Ay `2026-11` gibi görünür.
@@ -242,7 +250,7 @@ Burada bir oyunu olan her hesap için (home boş veya bu sunucu) güncel baytlar
 Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve imzalı `saves` satırlarını `shared::heard` ile, `account_usage` tablosunu bir `IN (...)` listesiyle sorar. Biri başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve diğer üyelerin imzalı baytları `others` içine toplanır. İmzasız bir satır yalnızca imzalı satırlardan önceki bir üye için sayılır (`shared::from_before`), kendi satırı ise yalnızca bir sunucu olarak. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
 
 #### `void tell_months(Database &, self)`
-Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote_month` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler.
+Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler. Her satır yazıldıysa bir tane daha, bu sunucunun her şeyi ne zamana kadar söylediğini yazar (`kEverybody` kimliği altında `kTold`): satırı olmayan bir hesap o zamana kadar burada hiçbir şey kullanmamıştır.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Planı arar (sonucu kontrol etmeden dereference eder, bu yüzden plan id'si geçerli olmalıdır). Hesap hakkında hiçbir şey duyulmamışsa planın `storage_bytes` değerini döndürür (yumuşak). Sayılar tazeyse (15 s'den az) `max(plan - others.total(), 0)` döndürür. Eskiyse (diğerlerinden kopmuşsa) burada saklananı artı kalanın eşit bir payını döndürür: `here + left / servers`. `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp` tarafından kullanılır.
@@ -320,8 +328,11 @@ SQL metin parçaları. `ANSEKAI_MONTH_COLUMNS` dokuz `COALESCE` sütununu sıral
 #### `Month local_month(Database &, account, Running &)`
 Hesabın bu sunucudaki her oyunu için (silinmiş olanlar da, çünkü kullanımları faturada kalır) pending ile birlikte `month_from` değerlerini toplar ve her oyunun `loops::live` belleğini, tick'lerini ve mikrosaniyelerini `running` içine ekler.
 
-#### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
-Diğer node'ların bildirdiğini ScyllaDB'ye sorar: ayın imzalı satırları (`shared::heard`), `monthly_usage` ve `monthly_compute` ise yalnızca imzalı satırlardan önceki üyeler için (`shared::from_before`). Node'un adı yoksa veya ScyllaDB bağlı değilse boş döner. Bu node'un satırları atlanır. `extra` verilmişse ve satırın node'u `paid` içindeyse, kullanımı onun yerine `extra`'ya gider.
+#### `Measured remote(accounts, month_name)`, `Month remote_month(account, month_name)`
+`remote`, diğer sunucuların hesaplar için bir ayda söylediklerini ScyllaDB'ye sorar; sunucu sunucu ve ne zaman söyledikleriyle: imzalı satırlar (`shared::heard`), `monthly_usage` ve `monthly_compute` ise yalnızca imzalı satırlardan önceki üyeler varken (`shared::any_before`). Bu sunucunun adı yoksa veya ScyllaDB bağlı değilse boştur; bir cevap eksikse `whole` false olur, ScyllaDB'si olmayan bir sunucuda eksik bir şey yoktur. `remote_month` bunu tek hesap için toplar.
+
+#### `paid_servers(database, account, month)`
+Bir hesabın ücretsiz bölgelerinin dışındaki sunucular: bu sunucunun kendi bölgesi, her oyunun ilk `room_regions` girdisi ve home'unun bölgesi ücretsizdir. Canlı bir oyun sayılır; silinmiş bir oyun da, bu ayda ya da daha sonra silindiyse ve en az 7 gün yaşadıysa sayılır.
 
 #### `Response game_usage(const Request &)`
 `GET /api/game/usage?id=<game id>` için handler.
@@ -362,14 +373,17 @@ Flush edilmemiş sayıların kopyası (hiç yoksa boş).
 #### `Meter &meter()`
 Fonksiyon içi statik `Meter`.
 
-#### `MonthSpend month_spend(Database &, account, month, included_runs, multiplier = 1)`
-Bir hesabın bir ayda kullandığı doları hesaplar.
-- `month` mevcut UTC ayıysa `running` true olur; yalnızca o zaman meter'ın pending sayısı dahil edilir.
-- Yerel okuma boyunca `hold_flush()` tutar.
-- Hesabın her oyununu (silinmişler de) o ay için kapalı ay join'leriyle okur. `spend.games[game]` değerini `costs_of(game, 0).total()` ile doldurur (dahil çalıştırma yok, aşımı paylaştırmak için).
-- Çarpan en fazla 1 ise: toplam `costs_of(used + remote_month(...), included_runs)` olur.
-- Çarpan 1'in üstündeyse: "ücretsiz" bölgelerin kümesini kurar: bu sunucunun kendi bölgesi, artı her oyunun ilk `room_regions` girdisi ve home node'unun bölgesi. Canlı bir oyun sayılır; silinmiş bir oyun da, bu ayda ya da daha sonra silindiyse ve en az 7 gün yaşadıysa sayılır. `network_members` içinde bölgesi ücretsiz olmayan node'lar `paid` olur. Ücretli node'ların kullanımı `extra` içinde toplanır ve çarpanla ücretlendirilir; `spend.extra` bu kısmı tutar, `total` taban artı extra'dır.
-- `check_limits`, `standing_of` ve `billing/billing.cpp` tarafından çağrılır.
+#### `MonthSpend month_spend(Database &, account, month, included_runs, multiplier = 1, left_out = {})`
+Bir hesabın bir ayda kullandığı doları hesaplar: bu sunucunun saydığı (hesabın her oyunu, silinmişler de; süren ayda meter'ın pending sayılarıyla, `hold_flush()` altında okunur) ve `remote`'un diğerleri için söylediği, `price_of` ile fiyatlanır. `left_out` içindeki sunucular toplamda yoktur. `spend.games[game]` değerini `costs_of(game, 0).total()` ile doldurur. `check_limits` ve `standing_of` çağırır.
+
+#### `price_of(database, account, month, servers, included_runs, multiplier = 1)` -> dolar
+Planın çalıştırmaları düşülür. Çarpan 1'in üstündeyse `paid_servers` kullanımı onunla sayılır.
+
+#### `measure(database, accounts, month)` -> `Measured`
+Hesapların her sunucuda kullandığı, yüzer hesap: `remote` ve bu sunucunun payı, okunduğu anla.
+
+#### `told_until()` -> `optional<map<server, ms>>`
+Diğer her sunucunun saydığı her şeyi ne zamana kadar söylediği. ScyllaDB cevap vermediyse boştur.
 
 #### `bool fits_plan(Database &, game_id, old_bytes, new_bytes)`
 Yazma büyümüyorsa true döndürür. Aksi hâlde sahibin `storage_bytes + file_bytes` değerini, planı ve id'yi okur ve `saves_fit` döndürür. Yorum, yazmanın trigger'ının hesabın satırını tuttuğunu, bu yüzden sayının kıpırdayamayacağını söyler. Çağıranlar: `data/data.cpp`, `realtime/realtime.cpp`, `content/content.cpp`.

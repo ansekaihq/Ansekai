@@ -113,7 +113,7 @@ rollouts::step her rollout_check_seconds
          -> kendi root anahtarıyla imzaları doğrular, kurar
    node: updating::refresh request.json okur -> yeni oda yok, deadline'da kapat, status.json yazar
    main: follow() GET /api/network/release/take okur; node'un sağlık kontrolünden sonra done,
-         ya da gossip 30 kontrol boyunca "release N" gösterir -> üye done
+         ya da gossip 30 kontrol boyunca "release N" gösterir, ikisi de yalnızca sürümün unit'leri ve betikleriyle -> üye done
    canary_minutes sonra, done bir node onu hâlâ çalıştırıyorken: bekleyen node'lardan en çok `wave` tanesini aynı anda ister; hata -> rollout 'failed'
 ```
 
@@ -176,7 +176,7 @@ Kilitler ve kurallar:
 - **Oyun açılamadı**: `pending` kalır; 10 sn'lik iş tekrar dener; 2 dakika sonra silinir ve home'a bırakması söylenir. `node_create` `ON CONFLICT DO NOTHING` kullanır, yani kaybolmuş cevaptan sonra tekrar güvenlidir.
 - **Node bir hesap değişikliğini kaçırdı**: `account_deliveries.revision`, `users.account_revision`'dan eskidir; sonraki iş turu tekrar teslim eder.
 - **Node anahtarlar değişirken kapalıydı**: yeni anahtarları yaklaşık bir dakika içinde `refresh_key` ile alır; eski gossip key 2 dakika daha paketleri açar (`kOldKeyFor`).
-- **Rollout başarısız olur**: 404 cevaplayan (eski build) veya `failed`, `held`, `nothing` bildiren node rollout'u başarısız yapar; admin o node'u retry veya skip yapana ya da node release'e kendi başına ulaşana kadar (`unblock`) istek durur. Daha yeni release rollout'un yerini alır.
+- **Rollout başarısız olur**: 404 cevaplayan (eski build) veya `failed`, `held`, `nothing` bildiren node rollout'u başarısız yapar; sürümün yalnızca dosyalarına sahip olan (cevabındaki `system`) ve kurulumu 30 saatte bitmeyen node da; admin o node'u retry veya skip yapana ya da node release'e kendi başına ulaşana kadar (`unblock`) istek durur. Daha yeni release rollout'un yerini alır.
 - **Güncellenirken sunucu yeniden başlar**: `request.json` her tick'te tekrar okunur; istek kalkınca `status.json` silinir.
 - **Katılırken main cevap vermez ya da başka bir şey cevap verir**: `502 main_unreachable`; main onunla bir üye yapmadıkça kod geçerli kalır, sunucu yine de başlar, kurulum sayfası tekrar deneyebilir.
 - **Bilinmesi gereken sessiz hatalar**: `updating::write_file` sessizce başarısız olur; main kapalıyken `refresh_key` sessizce döner.

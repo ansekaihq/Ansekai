@@ -20,8 +20,8 @@ namespace ansekai::network::rollouts
     // The newest release whose canary ran it long enough: what a node takes on its own start, nothing when no rollout came that far
     std::optional<int64_t> approved(db::Database &database);
 
-    // Whether the newest rollout is paused or stopped by a failure
-    bool stopped(db::Database &database);
+    // Whether the newest rollout goes on and a node was asked for its release in the last minutes and isn't done
+    bool asking(db::Database &database);
 
     // Add the routes of the rollout on the network page of the admin side
     void add_routes(http::Router &router);

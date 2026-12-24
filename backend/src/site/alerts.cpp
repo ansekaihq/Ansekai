@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/mail/mail.hpp"
@@ -32,6 +33,7 @@
 /**
  * Usings
  */
+using ansekai::core::start_of;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -187,22 +189,6 @@ namespace
     bool reached(const json &sent)
     {
         return sent.empty() || std::ranges::any_of(sent, [](const json &took) { return took == true; });
-    }
-
-    // The start of a text, never half a letter of it
-    std::string start_of(std::string text, std::size_t most)
-    {
-        if (text.size() > most)
-        {
-            while (most > 0 && (static_cast<unsigned char>(text[most]) & 0xC0) == 0x80)
-            {
-                most--;
-            }
-
-            text.resize(most);
-        }
-
-        return text;
     }
 
     // What the main does with a problem, of its own or of a node, false when no channel took a notice
@@ -403,19 +389,28 @@ namespace
         }
     }
 
-    // A backup that failed is only seen on the day it is needed, so it is told. A server that never made one has no file and nothing to tell
+    // A backup that failed is only seen on the day it is needed, so it is told, and so is one nobody can tell how it ended. A server that never made one
+    // has no file and nothing to tell
     void check_backup(const std::string &self, int64_t now)
     {
         std::ifstream file(backup);
-        json last = file ? json::parse(file, nullptr, false) : json();
 
-        if (!last.is_object())
+        if (!file)
         {
             return;
         }
 
-        bool ok = !last.contains("ok") || !last["ok"].is_boolean() || last["ok"].get<bool>();
-        int64_t good = last.contains("good") && last["good"].is_number_integer() ? last["good"].get<int64_t>() : 0;
+        json last = json::parse(file, nullptr, false);
+
+        if (!last.is_object() || !last.contains("ok") || !last["ok"].is_boolean() || !last.contains("good") || !last["good"].is_number_integer())
+        {
+            ansekai::site::alerts::raise("backup", "How the last backup of the database on " + self + " ended can't be read",
+                                         backup.string() + " isn't what ansekai-backup writes, see journalctl -u ansekai-backup");
+            return;
+        }
+
+        bool ok = last["ok"].get<bool>();
+        int64_t good = last["good"].get<int64_t>();
         std::string message = last.contains("message") && last["message"].is_string() ? start_of(last["message"].get<std::string>(), 300) : "";
         int64_t age = std::abs(now - good); // A clock that jumped back makes the last good one lie ahead
 
@@ -458,12 +453,19 @@ namespace
 
         // Updates of the system go in with releases, a server that gets none keeps its holes
         std::ifstream counted(os_updates);
-        json waiting = counted ? json::parse(counted, nullptr, false) : json();
-        int64_t security = waiting.is_object() ? waiting.value("security", int64_t(0)) : 0;
-        int64_t since = waiting.is_object() ? waiting.value("since", int64_t(0)) : 0;
+        json waiting = counted ? json::parse(counted, nullptr, false) : json({{"security", 0}, {"since", 0}});
+        auto whole = [&waiting](const char *name) { return waiting.is_object() && waiting.contains(name) && waiting[name].is_number_integer(); };
+        bool readable = whole("security") && whole("since");
+        int64_t security = readable ? waiting["security"].get<int64_t>() : 0;
+        int64_t since = readable ? waiting["since"].get<int64_t>() : 0;
         int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
-        if (security > 0 && since > 0 && now - since >= kSecurityWaits)
+        if (!readable)
+        {
+            ansekai::site::alerts::raise("security updates", "The security updates that wait on " + self + " can't be counted",
+                                         os_updates.string() + " isn't what ansekai-os-check writes, see journalctl -u ansekai-os-check");
+        }
+        else if (security > 0 && since > 0 && now - since >= kSecurityWaits)
         {
             ansekai::site::alerts::raise("security updates", std::to_string(security) + " security updates wait on " + self,
                                          "The oldest waits " + std::to_string((now - since) / 86400) + " days, a release installs them: install.sh --release and ship.sh");

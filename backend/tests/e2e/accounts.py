@@ -193,7 +193,7 @@ def test_codes():
     check(call("POST", "/api/auth/reset", {"ticket": tickets[7], "code": wrong, "password": "a newer password"})[0] == 401, "a ticket without a mail isn't open")
     status, headers, _ = call("POST", "/api/auth/reset", {"ticket": tickets[7], "code": code, "password": "a newer password"})
     check(status == 200 and session_cookie(headers), f"the last ticket takes the code of the newest mail, got {status}")
-    check(call("POST", "/api/auth/reset", {"ticket": tickets[6], "code": code, "password": "a stolen password"})[0] == 401, "the code opens nothing after that")
+    check(call("POST", "/api/auth/reset", {"ticket": tickets[6], "code": code, "password": "a stolen password"})[0] == 410, "the code opens nothing after that, and neither do the other tickets")
     check(call("POST", "/api/auth/login/code", {"ticket": tickets[5], "code": code})[0] == 410, "and never another step")
     main_sql(f"DELETE FROM email_codes WHERE email = '{email}'")
 
@@ -205,6 +205,65 @@ def test_codes():
     check(waiting > 0, "the code passes the mails that waited longer")
     check(code_mails("late@example.com", "sign_in_code") == [], "a code that ran out stays here")
     main_sql("DELETE FROM mail_outbox WHERE to_address LIKE 'flood%' OR to_address = 'late@example.com'")
+
+
+def test_access_ends():
+    """A new password and a new email end everything that opened the account before, also what was still on its way."""
+    password = "a good password"
+
+    def session_of(headers):
+        return session_cookie(headers)
+
+    def first(path, body, kind, address, cookie=None):
+        before = len(code_mails(address, kind))
+        status, _, text = call("POST", path, body, cookie=cookie)
+        check(status == 202, f"{path} waits for a code, got {status} {text}")
+        return json.loads(text)["code"]["ticket"], new_code(address, kind, before)
+
+    # A sign in and a move that wait for their codes, then a new password: neither code opens anything
+    address = "ends.reset@example.com"
+    owner = new_account(address)
+    waiting, waiting_code = first("/api/auth/login", {"email": address, "password": password}, "sign_in_code", address)
+    moving, moving_code = first("/api/account/email", {"email": "ends.moved@example.com", "password": password}, "email_code", "ends.moved@example.com", owner)
+    ticket, code = first("/api/auth/forgot", {"email": address}, "reset_code", address)
+    status, headers, _ = call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a new password"})
+    fresh = session_of(headers)
+    check(status == 200 and fresh, "a new password")
+    check(call("POST", "/api/auth/login/code", {"ticket": waiting, "code": waiting_code})[0] == 410, "a sign in with the old password doesn't end after the new one")
+    check(call("POST", "/api/account/email/code", {"ticket": moving, "code": moving_code}, cookie=fresh)[0] == 410, "nor does a move that was asked for before it")
+    changed = mail_to(address, "password_changed")
+    check("deploy" not in mail_text(changed).lower(), "an account without keys hears nothing of keys")
+
+    # The code went to the old address, then the account moved: whoever reads that inbox now sets no password
+    ticket, code = first("/api/auth/forgot", {"email": address}, "reset_code", address)
+    moving, moving_code = first("/api/account/email", {"email": "ends.moved@example.com", "password": "a new password"}, "email_code", "ends.moved@example.com", fresh)
+    check(call("POST", "/api/account/email/code", {"ticket": moving, "code": moving_code}, cookie=fresh)[0] == 200, "the account moves")
+    check(call("GET", "/api/auth/me", cookie=fresh)[0] == 200, "the session that moved it stays")
+    check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a stolen password"})[0] == 410, "a code of the old address is over")
+    check(sign_in({"email": "ends.moved@example.com", "password": "a new password"})[0] == 200, "the password is the one of the owner")
+
+    # The access ends while a sign in is on its last step: it holds the account, then finds that it changed
+    user = main_sql("SELECT id FROM users WHERE email = 'ends.moved@example.com'")
+    ticket, code = first("/api/auth/login", {"email": "ends.moved@example.com", "password": "a new password"}, "sign_in_code", "ends.moved@example.com")
+    before = main_sql(f"SELECT count(*) FROM sessions WHERE user_id = '{user}'")
+    held = threading.Thread(target=main_sql, args=(f"BEGIN; UPDATE users SET access_epoch = access_epoch + 1 WHERE id = '{user}'; SELECT pg_sleep(1.5); COMMIT",))
+    held.start()
+    time.sleep(0.5)
+    status, headers, text = call("POST", "/api/auth/login/code", {"ticket": ticket, "code": code})
+    held.join()
+    check(status == 410 and not session_of(headers) and main_sql(f"SELECT count(*) FROM sessions WHERE user_id = '{user}'") == before,
+          f"no session is made with a password that ended meanwhile, got {status} {text}")
+
+    # The keys of its games go on, the mail says how many
+    address = "ends.keys@example.com"
+    owner = new_account(address)
+    game = json.loads(create_game(owner, "Ends Keys")[2])["game"]["id"]
+    status, _, text = call("POST", "/api/deploy-keys/create", {"gameId": game, "name": "CI", "scopes": ["read"]}, cookie=owner)
+    secret = json.loads(text)["secret"]
+    ticket, code = first("/api/auth/forgot", {"email": address}, "reset_code", address)
+    check(call("POST", "/api/auth/reset", {"ticket": ticket, "code": code, "password": "a new password"})[0] == 200, "a new password for the owner of a key")
+    check(call("GET", "/api/deploy/whoami", extra={"Authorization": f"Bearer {secret}"})[0] == 200, "a tool goes on with its key")
+    check("Deploy keys of your games that still work: 1" in mail_text(mail_to(address, "password_changed")), "and the owner hears of it")
 
 
 def test_cors():

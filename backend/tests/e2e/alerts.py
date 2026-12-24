@@ -97,8 +97,9 @@ def test_alerts(admin, path):
 
     # Security updates of the system go in with releases, one that waits a week is a problem until a release installs it
     def counted(security, days):
-        with open(OS_UPDATES, "w") as file:
+        with open(OS_UPDATES + ".part", "w") as file:
             json.dump({"security": security, "since": int(time.time()) - days * 86400 if security else 0}, file)
+        os.replace(OS_UPDATES + ".part", OS_UPDATES)
 
     counted(3, 6)
     time.sleep(5)
@@ -107,6 +108,10 @@ def test_alerts(admin, path):
     check(waited("discord", "Problem: 3 security updates wait on") is not None, f"a week is told, got {[message['text'] for message in received]}")
     counted(0, 0)
     check(waited("discord", "Resolved: 3 security updates wait on") is not None, "and the release that installed them")
+    # A count nobody can read isn't a good one
+    open(OS_UPDATES, "w").write("half of")
+    check(waited("discord", "can't be counted") is not None, f"a file that isn't a count is told, got {[message['text'] for message in received]}")
+    counted(0, 0)
 
     # A backup that failed, one that stopped coming, and the good one after them; ansekai-backup writes how it ended
     def backed_up(**result):
@@ -124,6 +129,13 @@ def test_alerts(admin, path):
     check(waited("discord", "Resolved: The backup of the database failed on") is not None, "and the good one after it")
     backed_up(at=now - 4 * 86400, ok=True, good=now - 4 * 86400, message="")
     check(waited("discord", "has no new backup") is not None, "backups that stopped coming are told as well")
+    backed_up(at=now, ok=True, good=now, message="")
+    check(waited("discord", "Resolved: The database of") is not None, "a new one ends that")
+    time.sleep(5)
+    # Half a letter in the text made a file no server reads, and the failure stayed untold
+    with open(f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json", "w") as file:
+        file.write('{"at": 1, "ok": false, "good": 1, "message": "half a letter \\udcc4"}')
+    check(waited("discord", "How the last backup of the database on") is not None, "a result nobody can read is told")
     os.remove(f"{server_environment['ANSEKAI_RELEASE_STATE']}/backup.json")
 
     # A node that stops is down until it comes back, the admins hear both

@@ -50,7 +50,7 @@ Cloudflare Worker  ---- GET /api/health ---> every server
 | `scripts/sync-certs.sh` | Copies Caddy's certificate to the game ports | [part-1](part-1.md#ansekaideployscriptssync-certssh--copy-caddys-certificate-to-the-game-ports) |
 | `ship.sh` | Sends the main's latest release to other servers (canary, then waves) | [part-1](part-1.md#ansekaideployshipsh--send-the-mains-latest-release-to-other-servers) |
 | `uninstall.sh` | Takes Ansekai off a server (`--purge` removes data too) | [part-1](part-1.md#ansekaideployuninstallsh--take-ansekai-off-a-server) |
-| `test/run.sh` | End-to-end test in two Debian containers (26 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
+| `test/run.sh` | End-to-end test in two Debian containers (35 steps) | [part-1](part-1.md#ansekaideploytestrunsh--the-deploy-end-to-end-in-two-debian-containers) |
 | `test/stub/main.py` | Fake main that serves `/api/network/release` | [part-1](part-1.md#ansekaideployteststubmainpy--fake-main-for-the-rollout-test) |
 | `test/stub/server.mjs` | Fake panel (answers "panel") | [part-1](part-1.md#ansekaideployteststubservermjs--fake-panel) |
 | `test/stub/docs.mjs` | Fake docs (ask the server for their pages) | [part-1](part-1.md#ansekaideployteststubdocsmjs--fake-docs) |

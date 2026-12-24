@@ -16,7 +16,10 @@ HERE = HERE if os.path.exists(os.path.join(HERE, "rooms")) else os.path.join(HER
 
 if len(sys.argv) > 1:
     wrong = sys.argv[1] != "--migrate" or os.path.exists(os.path.join(HERE, "migrate-fails"))
-    print("stub migrates " + sys.argv[2], flush=True)
+    # A lock of root this process has open would stay locked for as long as it wants
+    held = sorted({os.readlink(f"/proc/self/fd/{name}") for name in os.listdir("/proc/self/fd") if os.path.lexists(f"/proc/self/fd/{name}")})
+    locks = [path for path in held if "lock" in os.path.basename(os.path.dirname(path)) or path.endswith("lock")]
+    print(f"stub migrates {sys.argv[2]} and holds {locks or 'nothing'}", flush=True)
     # How many servers answer meanwhile: the one before still serves
     alive = subprocess.run(["curl", "-s", "-o", "/dev/null", "http://127.0.0.1:4000/api/health"]).returncode == 0
     subprocess.run(["psql", "-X", "-q", "-d", os.environ["DATABASE_URL"], "-c", "CREATE TABLE IF NOT EXISTS stub_migrated (folder TEXT, alive BOOLEAN)",

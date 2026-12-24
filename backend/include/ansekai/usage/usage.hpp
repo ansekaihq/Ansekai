@@ -3,13 +3,18 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/router.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ansekai::usage
 {
@@ -88,16 +93,84 @@ namespace ansekai::usage
     Meter &meter();
 
     // The use of an account in a month, in dollars
+    // What was used, counted before it has a price
+    struct Use
+    {
+        double read = 0;
+        double write = 0;
+        double downloads = 0;
+        double runs = 0;
+        double plugin_cpu_micros = 0;
+        double plugin_byte_seconds = 0;
+        double ticks = 0;
+        double loop_cpu_micros = 0;
+        double loop_byte_seconds = 0;
+
+        // Put one next to another number by number
+        template <typename Pair>
+        Use with(const Use &other, Pair pair) const
+        {
+            return {pair(read, other.read),
+                    pair(write, other.write),
+                    pair(downloads, other.downloads),
+                    pair(runs, other.runs),
+                    pair(plugin_cpu_micros, other.plugin_cpu_micros),
+                    pair(plugin_byte_seconds, other.plugin_byte_seconds),
+                    pair(ticks, other.ticks),
+                    pair(loop_cpu_micros, other.loop_cpu_micros),
+                    pair(loop_byte_seconds, other.loop_byte_seconds)};
+        }
+
+        Use operator+(const Use &other) const;
+
+        // What is more here than there, no number goes below zero
+        Use above(const Use &other) const;
+
+        // The larger of each number
+        Use most(const Use &other) const;
+
+        bool any() const;
+        bool operator==(const Use &) const = default;
+    };
+
+    nlohmann::json use_json(const Use &use);
+    Use use_from(const nlohmann::json &numbers);
+
+    // What a server says it counted for an account in a month, and when it said so in milliseconds since 1970
+    struct Told
+    {
+        Use use;
+        int64_t at = 0;
+    };
+
+    // What accounts used on each server in a month, by account and server, this server under the empty name. Whole is false while ScyllaDB doesn't answer,
+    // only this server is in it then
+    struct Measured
+    {
+        std::map<std::string, std::map<std::string, Told>> accounts;
+        bool whole = true;
+    };
+
+    Measured measure(db::Database &database, const std::vector<std::string> &accounts, const std::string &month);
+
+    // Until when each other server told everything it counted, in milliseconds since 1970: use of an account it has no number for is none until then.
+    // Empty when ScyllaDB didn't answer. A member of an older build isn't in it
+    std::optional<std::map<std::string, int64_t>> told_until();
+
+    // What use costs on each server, in dollars: the runs of a plan are taken off, and with a multiplier above 1 the servers outside the free regions of the
+    // account count at it, as those regions are now
+    double price_of(db::Database &database, const std::string &account, const std::string &month, const std::map<std::string, Use> &servers, int64_t included_runs, double multiplier = 1);
+
     struct MonthSpend
     {
         double total = 0;                     // Every game on every server, deleted ones too
-        double extra = 0;                     // The part of it from regions above the free ones, at the multiplier
         std::map<std::string, double> games; // Games of this server, what each used without the runs the plan includes, to share the overage by
     };
 
     // The month is like 2026-11, games on other servers count with what they told ScyllaDB, the month that runs with what is still in the meter
-    // A multiplier above 1 counts the use of servers outside the free regions at it: the first region each game picked, where it lives and this server
-    MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier = 1);
+    // Servers that are left out aren't in the total. A multiplier above 1 counts the use of servers outside the free regions at it: the first region each game picked, where it lives and this server
+    MonthSpend month_spend(db::Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier = 1,
+                           const std::set<std::string> &left_out = {});
 
     // Does a write fit the plan, it runs after the write inside its transaction, a write that makes things smaller always fits
     bool fits_plan(db::Database &database, const std::string &game_id, int64_t old_bytes, int64_t new_bytes);

@@ -29,7 +29,7 @@ async function Plans() {
 
   return (
     <>
-      {billing.enabled && <SubscriptionCard subscription={subscription} charges={billing.charges} offers={billing.offers} />}
+      {billing.enabled && <SubscriptionCard subscription={subscription} others={billing.otherSubscriptions} charges={billing.charges} offers={billing.offers} />}
       <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} />
     </>
   );

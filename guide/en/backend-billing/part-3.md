@@ -78,6 +78,9 @@ A prepaid balance (cents the account loaded in advance) pays debts, oldest month
 
 Example: owed `{2026-10: 300, 2026-11: 500}`, balance 400 gives `{2026-10: 300, 2026-11: 100}`. Pure function. Called in `billing.cpp` after the months are computed, with `balance_of(database, user_id)`.
 
+#### `counts_since(int64_t started, int64_t margin, int64_t since)` returns `bool`
+Has what a server counted since a moment a price? True when payments ran before anybody kept it (`started` 0), or when the moment is a margin after they started. All in milliseconds. Caller: `has_price` in `counted.cpp`.
+
 #### `enum class Outcome { Charged, Refused, Unknown }`
 
 What became of a charge request:
@@ -140,6 +143,9 @@ Steps:
 8. For a non-2xx status it logs `paddle <verb> <path> answered <status>: <problem text>` to `std::cerr`.
 
 Side effects: one blocking HTTP request (up to 20 s), so do not call it while holding a lock you cannot afford to hold, or on a thread that must not block. The API key is never logged. Edge cases: the key can be empty (not configured), then Paddle answers 401 or 403. A body that is not JSON leaves `body` null with the real status kept. The path is put in the URL as is; callers must percent-encode user input (billing.cpp has `percent_encode` for the customers lookup). Since the same path and verb appear in the log, never put secrets in the path.
+
+#### `silent()` returns `bool`
+Did the last call get no answer at all, less than a minute ago. The rounds of charges stop then.
 
 #### `problem(const Answer &answer)` returns `std::string`
 

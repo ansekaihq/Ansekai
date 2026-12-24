@@ -76,7 +76,7 @@ run(): kind_of, text_arg kontrolleri  --kötü--> missing(...) (isError)
 run(): argümanları doğrula
   list_games / read_logs: oauth::reaches_game + owner_id kontrolü (SQL)
   search_docs: yayınlanmış tüm docs'u SELECT et, bellekte puanla (kelime başına +5 başlık, +2 gövde)
-  clipped(json.dump(2))
+  clipped(written(json))
 ```
 
 ## 3. Durum ve nerede durur
@@ -108,7 +108,7 @@ run(): argümanları doğrula
 | `call` içinde scope eksik | scope adıyla `isError`, asistan kullanıcıya söyleyebilsin diye |
 | Panel route'u 401/403 döner | `isError`, "Not allowed ... connect again" |
 | Panel route'u 400 ve üstü döner | `isError`, `Error <status>: <body>` |
-| Cevap 60 KB'tan uzun | 60 KB bayttan kesilir, not eklenir (JSON'u ya da bir UTF-8 karakterini bozabilir) |
+| Cevap 60 KB'tan uzun | 60 KB içinde bütün bir harften sonra kesilir, not eklenir (JSON'u bozabilir) |
 
 Onarılacak durum yok; toparlanma "asistan tekrar sorar"dır. `set_sign_in_methods` işin yarısını yapabilir: `emailPassword` başarılı olup `guest` başarısız olursa ilk değişiklik kalır. (unclear: bir tool içinde veritabanı exception'ı fırlarsa ne olur; `mcp.cpp` içinde try/catch yok, dıştaki HTTP katmanı karar verir.)
 
@@ -147,7 +147,7 @@ Yapmadıkları: yalnızca `Authorization` başlığını iletir, cookie'yi asla.
 ## 9. Nasıl eklenir ya da değiştirilir
 
 1. **Panel route'unu saran tool.** Route'un `oauth` içinde doğru scope ile token route'u olduğundan emin ol (`route_scope` ve `token_routes`). `make_tools()` içine `tools.push_back({name, title, description, scope, read_only, destructive, object_schema(...), lambda})` ekle. Lambda'da: `text_arg`, `missing(...)` ile doğrula, `return call(request, "GET" ya da "POST", path, query, body)`. Her sorgu değeri için `escaped` kullan. `test_mcp`'ye bir kontrol ekle.
-2. **Veritabanını okuyan tool.** `Access` parametresini al, `owns(access, game)` ya da `reaches_game` ile kontrol et, `ansekai::db::thread_connection()` ile `$1` parametreli sorgu yap, `clipped(json.dump(2))` döndür.
+2. **Veritabanını okuyan tool.** `Access` parametresini al, `owns(access, game)` ya da `reaches_game` ile kontrol et, `ansekai::db::thread_connection()` ile `$1` parametreli sorgu yap, `clipped(written(json))` döndür.
 3. **Yeni sunucu kodu türü.** `kKinds`'e bir satır ekle ve `std::array<Kind, 3>`'ü 4 yap. `kKind` içindeki `enum`'a adı ekle. `list`, `detail`, `base/create|save|test|publish|delete` route'larının var olduğundan emin ol. `test_code`'a bak: `room`'u reddeder ve yalnızca plugin için bir dalı var.
 4. **Yeni MCP sürümü.** Metni `kProtocols`'in başına koy (ilki yedektir), cevapların hâlâ uyduğunu kontrol et.
 5. **Cevap boyutunu değiştirmek.** `kMaxResultSize`'ı değiştir.

@@ -40,7 +40,7 @@ buying a plan (browser + Paddle.js)
         subscription.*     -> store_subscription (a new one shows its proof) -> settle_account -> users.plan
         transaction.completed -> take_transaction (-> keep_transaction, take_topup)
         adjustment.*       -> take_adjustment (refunds, chargebacks)
-        COMMIT, then refresh_rules, end_second_trial, notices, announce
+        COMMIT, then refresh_rules, look_at_trial, notices, announce
 
 money above the plan
   limits (set_account_limit / set_game_limit) -> refresh_rules -> rules_for -> users.spend_rules -> homes
@@ -54,6 +54,11 @@ safety nets (run -> run_once)
   failed webhooks            -> replay_failed
   unsure charges             -> settle_unsure
   second trial still running -> end_second_trials
+
+payments switched (admin side, or keys in the env file and a restart)
+  counted::follow ends the span that runs and begins a new one, let_everyone_go takes the limits off
+  counted::measure_all measures every account once, from then on use has a price and the limits hold
+  every minute it measures again: what is new counts when its server told last after the start
 ```
 
 The "answer then settle" pattern appears everywhere: do the database changes of one event in ONE transaction, commit, and only then do the slow things (calls to Paddle, mails, pushes to homes). That is why `take_answer`, `webhook` and `cancel_plan` look like "transaction block, then a list of follow-up calls".
@@ -81,7 +86,7 @@ Global constants (all in the table later too):
 - `kRetriesPerHour` = 3. How often per hour a developer may send a refused charge again.
 - `kOldPriceFor` = 24 hours. A checkout that was opened before the admin replaced its price still ends well this long.
 - `kPaymentsNoteMax` = 500. Length of the "payments are off" note.
-- `kOffersFor` = 10 minutes. How long Paddle's prices are cached.
+- `kOffersFor` = 10 minutes. How long Paddle's prices are cached. `kOffersAgain` = 1 minute, the wait after Paddle did not answer. `kOffersWait` = 2 seconds and `kOffersWaiting` = 2: how long, and how many, requests wait for the very first prices.
 - `kRunEvery` = 5 seconds. Tick of the billing thread.
 - `kMonthNames`. English month names, used in invoice line text in `send_charge`.
 
@@ -170,24 +175,27 @@ Is the free trial of this plan on? The admin sets `{plan: bool}` in `site settin
 #### `offers_for(bool trial_used)` -> json
 Prices as one viewer should see them: the cached offers with `trial` set to null for a plan whose trial is off, or when `trial_used` (the account already had a subscription). Called by `public_offers` (false) and `state`.
 
-#### `had_subscription(database, user_id, but)` -> bool
-Did the account have any subscription in this environment other than the one named `but`? (Pass `""` to ask "any".) Used to decide the trial: only the first subscription gets one.
+#### `had_subscription(database, user_id)` -> bool
+Did the account ever have a subscription in this environment? Then it is offered no trial. `ANSEKAI_BEGAN_BEFORE` is the other question, for one that is there: did another subscription of the account begin before it.
+
+#### `running_subscriptions(database, user_id)` -> `vector<Subscription>`
+Every subscription of the account that is in `ANSEKAI_RUNNING` states in this environment. There is one, but two checkouts that are open at the same time make two. The first of the list is the one that counts for charges and the panel: an `active` one before others, one that goes on before one with a cancel, the dearer plan, then the one that began first. Nothing in this order changes when a cancel is made for both.
 
 #### `running_subscription(database, user_id)` -> `optional<Subscription>`
-The newest subscription of the account that is in `ANSEKAI_RUNNING` states in this environment, or nothing. Newest by `updated_at`. Used almost everywhere.
+The first of them, or nothing. Used almost everywhere.
 
 #### `subscription_json(const Subscription &)` -> json
 The shape the panel sees: `id, status, plan, interval, startedAt, periodStartsAt, periodEndsAt, cancelAt, paidPlan, paidUntil` (empty text becomes null; `paidUntil` is null when there is no `paidPlan`).
 
 #### `settle_account(database, user_id)` -> `optional<string>`
 The heart of plan logic. It decides which plan the account should have and updates `users.plan`. Steps:
-1. If the account never had a subscription (any environment) nor a gift, do nothing (keeps plans from before gifts existed).
-2. Start with `solo`. For each subscription of this environment in a running state, the plan is the subscription plan, or its `paid_plan` when that is dearer and still paid. Keep the best by `rank`.
-3. Add active gifts (`starts_at <= now() < ends_at`).
-4. Lock the user row (`FOR UPDATE`). If the user has `unlimited` (admin gave everything) or already has `best`, change nothing.
-5. Else write the new plan, bump `account_revision` (so other servers notice) and return the new plan name.
+1. Lock the user row (`FOR NO KEY UPDATE`) before anything is read. An end and a gift at the same moment run one after the other, and the second one sees what the first did.
+2. If the account never had a subscription (any environment) nor a gift, do nothing (keeps plans from before gifts existed).
+3. Start with `solo`. For each subscription of this environment in a running state, the plan is the subscription plan, or its `paid_plan` when that is dearer and still paid. Keep the best by `rank`.
+4. Add gifts that run now. The time is `clock_timestamp()` and not `now()`: `now()` is when the transaction began, and a gift that was given while it waited for the lock would not have started yet.
+5. If the user has `unlimited` (admin gave everything) or already has `best`, change nothing. Else write the new plan, bump `account_revision` (so other servers notice) and return the new plan name.
 
-Returns nothing when nothing changed. The caller must be inside a Transaction (the `FOR UPDATE` lock lives until commit). Callers: `take_answer`, `webhook`, `end_gifts`, `run_once`, `switch_payments`, `give_plan`, `cancel_plan`.
+Returns nothing when nothing changed. The caller must be inside a Transaction (the lock lives until commit). Callers: `take_answer`, `webhook`, `end_gifts`, `run_once`, `switch_payments`, `give_plan`, `cancel_plan`.
 
 #### `announce(database, changed)`
 After a plan change was committed: for each `(user, plan)` it runs `games::enforce_game_limit` (lock games above the new plan's game limit, or unlock when the plan grew), `loops::apply_plan` (loops take new limits), `network::homes::push_user` (tell the home servers), and sends the `kPlanChanged` mail. Order matters: games are locked BEFORE the homes hear of the account. Never call it inside the transaction (mail and network).
@@ -205,6 +213,7 @@ Saves a subscription object from Paddle into `billing_subscriptions` and returns
 - `cancel_at` is set only when `scheduled_change.action == "cancel"`.
 - The insert is an UPSERT with `WHERE billing_subscriptions.updated_at <= EXCLUDED.updated_at`: an OLDER copy never overwrites a newer one (webhooks can arrive out of order). Then nothing is returned (RETURNING empty) and the function returns nothing.
 - `was_past_due` is remembered: true if the new status is `past_due`, or the subscription leaves good states after having been past due.
+- A new one that runs next to another of the account is kept, both are paid for. The reason goes to `second_subscription` and the admin hears of it after the commit.
 - Subscriptions `canceled` or `paused` clear `paid_plan` and `paid_until`.
 Must run inside the caller's transaction.
 
@@ -212,16 +221,19 @@ Must run inside the caller's transaction.
 Defined later.
 
 #### `refresh_rules(database, user_id)`
-Recomputes `rules_for` as JSON and writes it to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`). When it did change, it bumps `account_revision` and calls `homes::push_user`. Why compare: no needless pushes. Called after almost every money change.
+In a transaction: lock the user row, `write_rules`, commit; when the rules changed it calls `homes::push_user`. With the account held while the rules are computed, rules from before a top-up never land on those from after it. Called after almost every money change.
 
-#### `end_second_trial` (forward declared)
-Defined below.
+#### `write_rules(database, user_id)` -> bool
+Writes `rules_for` as JSON to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`), and bumps `account_revision` then. Why compare: no needless pushes. The caller holds the account (`refresh_rules`, `refresh_limits`).
+
+#### `look_at_trial` (forward declared)
+`look_at_trial` puts a subscription that came in its trial in a list for the billing thread, no request waits for Paddle for it. Defined below.
 
 #### `take_answer(database, subscription)`
-Use a subscription JSON that Paddle ANSWERED (not a webhook): in one transaction `store_subscription` and `settle_account`; after commit `tell_left`, `refresh_rules`, `announce`, and `end_second_trial`. Callers: `cancel`, `cancel_plan`, `end_second_trial`, `end_second_trials`, `check_overdue`.
+Use a subscription JSON that Paddle ANSWERED (not a webhook): in one transaction `store_subscription` and `settle_account`; after commit `tell_left`, `refresh_rules`, `announce`, and `look_at_trial`. Callers: `cancel`, `cancel_plan`, `end_second_trial`, `end_second_trials`, `check_overdue`.
 
-#### `end_second_trial(database, user_id, subscription)`
-A trial is only for the FIRST subscription of an account (and only when the admin has the plan's trial on). If a subscription is `trialing` but the account had another before (or the plan's trial is off), Paddle is told `POST /subscriptions/{id}/activate`, which ends the trial and charges now. On a 2xx with a non-trialing status the answer is stored by `take_answer`. Else it asks `GET /subscriptions/{id}`; when that one isn't trialing anymore, another event was faster and nothing is left to do. When it still is and Paddle's code is `subscription_payment_declined`, the subscription is canceled at once (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) and the answer is stored: a card that can't pay gets no second trial. Any other no isn't the fault of the buyer: the admin is alerted (`alerts::tell`) and `end_second_trials` tries again. Note the recursion: `take_answer` -> `end_second_trial`; it stops because the stored status is no longer `trialing`.
+#### `end_second_trial(database, subscription)`
+A trial is only for the FIRST subscription of an account (and only when the admin has the plan's trial on). If a subscription is `trialing` but another one of the account began before it (or the plan's trial is off), Paddle is told `POST /subscriptions/{id}/activate`, which ends the trial and charges now. The first subscription keeps its trial whatever comes next to it, and one with a cancel ends by itself and is never charged for it. On a 2xx with a non-trialing status the answer is stored by `take_answer`. Else it asks `GET /subscriptions/{id}`; when that one isn't trialing anymore, another event was faster and nothing is left to do. When it still is and Paddle's code is `subscription_payment_declined`, the subscription is canceled at once (`POST /subscriptions/{id}/cancel`, `effective_from: immediately`) and the answer is stored: a card that can't pay gets no second trial. Any other no isn't the fault of the buyer: the admin is alerted (`alerts::tell`) and `end_second_trials` tries again. Only the billing thread calls it, for what `look_at_trial` collected.
 
 #### `percent_encode(std::string_view)` -> string
 URL percent-encoding (keeps letters, digits and `- _ . ~`). Used for the email in the customer lookup.
@@ -231,6 +243,9 @@ Gets the Paddle customer id of an account, making one the first time. Looks in `
 
 #### `may_call(user_id, what, per_hour)` -> bool
 Counts the calls of one account that reach Paddle, by kind (`topup`, `checkout`, `portal`, `retry`), with one `limits::Limiter` in memory over an hour. False when the number is reached. Paddle has one limit of calls for the whole server, and the weekly charges need it too. It counts before Paddle is asked, so many requests at the same moment don't all get through.
+
+#### `struct PaddlePlace`, `paddle_busy()`
+A request that calls Paddle holds a thread that serves everybody, up to 20 seconds when Paddle hangs. `kPaddlePlaces` (3) of them wait at once: checkout of an account without a customer, cancel, resume, portal, retry and top-up. The next one gets 503 `paddle_busy` with `Retry-After` at once, before anything of the account is counted for it.
 
 #### `paddle_failed(const paddle::Answer &)` -> Response
 HTTP 502 with `{"error":"paddle_error","message": paddle::problem(answer)}`.
@@ -242,7 +257,13 @@ A checked buy request: the `User` and the chosen `Price`.
 Validates a checkout request. Order of checks and answers: payments off -> 404 `payments_off`; body not JSON object or wrong content type -> 400 `invalid_request`; not signed in -> 401 `not_signed_in`; plan/interval not sold -> 400 `invalid_plan`; terms box not ticked (`site::accepted_terms`) -> 400 `terms_required`. Gives either the `Choice` or the error `Response`. Caller: `checkout`.
 
 #### `current_offers()` -> json
-The cached price list from Paddle. Holds `offers_mutex` for the WHOLE function, including the HTTP calls (`GET /prices/{id}` per sold price). If the cache is fresh and for the same environment, returns it. If Paddle fails for any price, the cache time is pushed one minute and the OLD offers are returned (or null if they were for another environment). Each offer: `{cents, currency, trial: null | {interval, frequency}}`. Callers: `offers_for`, `admin_revenue`, `trials_json`. Edge case: `std::stoll` of the amount; an empty amount is treated as 0.
+The price list of Paddle as it was read last, null while there is none for the environment in use. It never calls Paddle itself. When the list is older than `kOffersFor` it wakes `keep_offers` and gives the old one meanwhile. When there is none at all, the first `kOffersWaiting` requests wait up to `kOffersWait` for it, everybody else gets null at once and the site shows its own prices. Each offer: `{cents, currency, trial: null | {interval, frequency}}`. Callers: `offers_for`, `admin_revenue`, `trials_json`.
+
+#### `read_offers(environment, sold)` -> `optional<json>`
+Asks Paddle for every price that is sold (`GET /prices/{id}`). Nothing when one of them did not come. An empty amount is treated as 0.
+
+#### `keep_offers(std::stop_token)`
+A thread of its own inside `run`: waits until somebody wants prices, reads them without a lock and keeps them. After a failure the old ones stay and it is not tried again for `kOffersAgain`. When the admin picked other prices or the environment changed while it read (`offers_changed`), what it read is dropped and it reads again. A Paddle that hangs holds this thread and no other.
 
 #### `public_offers(const Request &)` -> Response
 Route `GET /api/billing/offers` for the landing page. No account needed. Answers `{enabled:false}` when payments are off, else `{enabled:true, intervals, offers}` where `intervals` maps plan -> list of intervals.
@@ -287,10 +308,10 @@ Route `POST /api/billing/extra-regions` body `{gameId, on}`. For Solo games: ope
 Route `POST /api/billing/stops` body `{regionsCents, gameCents}`. Where Solo stops spending balance: first the extra regions, then the game. Floors: regions >= 100, game >= 50, both <= 100000 (400 `invalid_amount`); regions must be >= game (400 `regions_below_game`). Writes both on `users`, `refresh_rules`, answers `{balance}`. (It does not check that payments are on.)
 
 #### `spend(const Request &)` -> Response
-Route `GET /api/billing/spend`. Data for the spend curve chart: hourly `samples` of this month from `spend_samples`, `monthStart`, `days` of the month, `usedCents`, `lastMonthCents`, the `curve` (5 points) and `drawn` (true when the user drew it). Uses `last_month_cents`, `curve_of`.
+Route `GET /api/billing/spend`. Data for the spend curve chart: hourly `samples` of this month from `spend_samples`, `monthStart`, `days` of the month, `usedCents`, `lastMonthCents`, the `curve` (5 points) and `drawn` (true when the user drew it). `usedCents` is `used_this_month`, what the panel shows and has a price. Uses `last_month_cents`, `curve_of`.
 
 #### `state(const Request &)` -> Response
-Route `GET /api/billing`. The main data of the billing page. 401 if not signed in. With payments off it answers `{enabled:false, note}`. Otherwise: `environment`, `clientToken`, `intervals`, `offers` (trial removed when `trialUsed`), `trialUsed`, current `subscription`, last 20 `charges` (including `reason`, `months`, `refundedCents` and `fromBalance` = whether it was paid from balance), `overage`, `balance`.
+Route `GET /api/billing`. The main data of the billing page. 401 if not signed in. With payments off it answers `{enabled:false, note}`. Otherwise: `environment`, `clientToken`, `intervals`, `offers` (trial removed when `trialUsed`), `trialUsed`, current `subscription`, `otherSubscriptions` (more that run next to it), last 20 `charges` (including `reason`, `months`, `refundedCents` and `fromBalance` = whether it was paid from balance), `overage`, `balance`.
 
 #### `checkout(const Request &)` -> Response
 Route `POST /api/billing/checkout` body `{plan, interval, terms...}`. First subscription flow. After `read_choice`: refuses 409 `already_subscribed` when a subscription runs, 409 `email_required` when no email, 429 `rate_limited` after `kCallsPerHour` calls in an hour. Makes the Paddle customer (`customer_of`), records the acceptance, and answers `{customerId, priceId, userId, proof, trial}`. `priceId` is the `again` price (no trial) when no trial applies and one exists. `proof` is `checkout_proof`. The browser then opens Paddle.js with the user id and the proof in the custom data. The subscription is NOT created here: the webhook places it by its customer, and only with this proof. If a trial was opened anyway, `end_second_trial` fixes it.
@@ -299,10 +320,10 @@ Route `POST /api/billing/checkout` body `{plan, interval, terms...}`. First subs
 Route `POST /api/billing/retry`, the **Try again** button of the panel: the card is good again, so what it refused is charged once more now. 401 without a sign-in, 404 `payments_off`, 409 `not_subscribed` unless the running subscription is `active`, 429 `rate_limited` after `kRetriesPerHour` calls in an hour. Every `failed` and `uncollectible` charge of the account becomes `failed` and goes to `send_charge`. A failed one keeps at most `kPausesAfter` attempts, so it gets its tries back; an uncollectible one gets exactly that many, so it stays unpaid until Paddle says it is paid. Then `refresh_rules`. Answers `{overage: ...}`, whose `unpaid`, `takenBack` and `asking` tell the panel what became of it.
 
 #### `cancel(const Request &, bool stop)` -> Response
-Routes `POST /api/billing/cancel` (stop=true) and `/api/billing/resume` (stop=false). Needs a running subscription (409 `not_subscribed`). When stopping, first it tries to charge what is owed above the plan (`add_charge` then `send_charge`), because a subscription surely takes a charge now; failure there does not stop the cancel. Then Paddle: cancel at `next_billing_period`, or `PATCH` with `scheduled_change: null` to resume. Non-200 -> 502. The answer goes through `take_answer`. Replies with the subscription as it is now (null if it ended at once).
+Routes `POST /api/billing/cancel` (stop=true) and `/api/billing/resume` (stop=false). Needs a running subscription (409 `not_subscribed`). When stopping, first it tries to charge what is owed above the plan (`add_charge` then `send_charge`), because a subscription surely takes a charge now; failure there does not stop the cancel. Then Paddle: a cancel at `next_billing_period` for every subscription that runs and has none yet, or `PATCH` with `scheduled_change: null` to resume, only for one: the panel names the one it showed (`subscriptionId` in the body, 409 when the account has no such one), without it the first. So an account that has two gets rid of one with a cancel and a resume. All of them are asked even when one fails, then the answer is 502. Each answer of Paddle goes through `take_answer`. Replies with the subscription as it is now (null if it ended at once).
 
 #### `portal(const Request &)` -> Response
-Route `POST /api/billing/portal`. Makes a Paddle customer-portal session (links live a short time) for the invoices and card change. 409 `not_subscribed` when the account has no customer, 429 `rate_limited` after `kCallsPerHour` calls in an hour. Answers `{url, paymentUrl}`; `paymentUrl` is the update-payment-method link of the running subscription, or empty.
+Route `POST /api/billing/portal`. Makes a Paddle customer-portal session (links live a short time) for the invoices and card change, with every subscription that runs. 409 `not_subscribed` when the account has no customer, 429 `rate_limited` after `kCallsPerHour` calls in an hour. Answers `{url, paymentUrl}`; `paymentUrl` is the update-payment-method link of the running subscription, or empty.
 
 #### `amount_of(const json &totals, const char *name)` -> int64
 Reads an amount that comes as text. Only digits and `-` are accepted, anything else gives 0.
@@ -323,10 +344,10 @@ Answers "was this transaction a top-up?". If a `balance_topups` row is `pending`
 After a refund or chargeback: updates `balance_topups.refunded_cents` of a `paid` top-up from the adjustments, and writes one `balance_entries` row of kind `refund` (negative cents, source `refund:<transaction>`) with `ON CONFLICT (source) DO UPDATE` so it follows the latest total.
 
 #### `take_transaction(database, transaction)`
-For event `transaction.completed`: `keep_transaction`; then `take_topup` (stop if it was a top-up). For a subscription charge (`origin == subscription_charge` with a subscription id) it finds the oldest `overage_charges` row of that subscription with the same cents, no transaction id yet, and status `charged` or `unsure` (`unsure` goes last), and sets its `transaction_id` and status `charged` (only if that transaction id is not used already). Why: Paddle does not give the transaction id when it takes the charge, so we match by subscription and amount. Then `refund_of`.
+For event `transaction.completed`: `line_up_transaction` first (one advisory lock for each transaction of Paddle, `take_adjustment` takes it too: a payment and its refund at the same moment are taken one after the other and see each other), then `keep_transaction`; then `take_topup`. If it was a top-up, `refund_topup` follows and it stops: a refund that arrived before its payment is taken off now. For a subscription charge (`origin == subscription_charge` with a subscription id) it finds the oldest `overage_charges` row of that subscription with the same cents, no transaction id yet, and status `charged` or `unsure` (`unsure` goes last), and sets its `transaction_id` and status `charged` (only if that transaction id is not used already). Why: Paddle does not give the transaction id when it takes the charge, so we match by subscription and amount. Then `refund_of`.
 
 #### `take_adjustment(database, adjustment)`
-For events `adjustment.*` (refund, credit, chargeback). Upserts `billing_adjustments` (only if not older), finds the owner via subscription or customer, then `refund_of` and `refund_topup`. A refund of a PLAN does nothing else: the subscription runs until it is canceled in Paddle, which comes as its own event. A `chargeback` is logged and the admin is alerted (`alerts::tell`). Returns early if id, transaction id or time is missing.
+For events `adjustment.*` (refund, credit, chargeback). Takes the line of its transaction, upserts `billing_adjustments` (only if not older), finds the owner via subscription or customer, then `refund_of` and `refund_topup`. A refund of a PLAN does nothing else: the subscription runs until it is canceled in Paddle, which comes as its own event. A `chargeback` is logged and the admin is alerted (`alerts::tell`). Returns early if id, transaction id or time is missing.
 
 #### `webhook(const Request &)` -> Response
 Route `POST /api/billing/paddle`. Steps:
@@ -336,7 +357,7 @@ Route `POST /api/billing/paddle`. Steps:
 4. A good signature resets the counter and clears that alert.
 5. Needs `event_id`, `event_type`, `occurred_at`, and object `data`, else 400 `invalid_event`.
 6. In ONE transaction: `INSERT INTO billing_events ... ON CONFLICT DO NOTHING RETURNING` decides `fresh` (each event is processed once). Fresh `subscription.*` -> `store_subscription` + `settle_account`; `transaction.completed` -> `take_transaction`; `adjustment.*` -> `take_adjustment`. Commit.
-7. After commit: `tell_left`; `refresh_rules` for a subscription owner; `end_second_trial` (only for `subscription.*` events); notices for paid top-ups ("$x was added to your balance"); then `refresh_rules` of every account that has a top-up, a charge or an adjustment with this transaction; `announce(changed)`.
+7. After commit: `tell_left`; `refresh_rules` for a subscription owner; `look_at_trial` (only for `subscription.*` events); notices for paid top-ups ("$x was added to your balance"); then `refresh_rules` of every account that has a top-up, a charge or an adjustment with this transaction; `announce(changed)`.
 8. Answer `{}`.
 If anything throws, the transaction rolls back, the error becomes a non-2xx and Paddle sends the event again, so nothing stays half done. Note the event is recorded as seen in the same transaction, so a rollback also forgets it.
 
@@ -346,30 +367,71 @@ True when the subscription has a cancel less than a day away (or behind it). `ch
 #### `rules_for(database, user_id)` -> json
 Builds the spend rules.
 - No such user: `{}`.
-- Payments off, unknown plan, or `unlimited`: `{"enforced": false}`.
-- **Solo**: `{enforced, credit, account, hard, games, multiplier, extraRegions}`. `taken` = what this month's balance charges already took (`overage_charges` with `transaction_id LIKE 'balance:%'`, summed from the `months` JSON for the current month). `allowed` = taken + (balance - stop_game), at least 0 extra; `hard` = taken + max(balance, 0). Every live game gets `allowed`. `extraRegions` lists games with extra regions ONLY while balance is above the regions stop. `multiplier` is `usage::region_multiplier(regions)` when any game has extra regions, else 1.0.
+- Payments off, use that isn't counted yet (`counting`), unknown plan, or `unlimited`: `{"enforced": false}`.
+- `credit` is the credit of the plan plus `free`, what the account used this month while payments were off. The servers compare the whole month with it, so use from before holds nothing back. `waiting` names servers that did not tell their part yet with the cents that count there; every server leaves the rest of them out.
+- **Solo**: `{enforced, credit, free, waiting, account, hard, games, multiplier, extraRegions}`. `taken` = what this month's balance charges already took (`overage_charges` with `transaction_id LIKE 'balance:%'`, summed from the `months` JSON for the current month). `allowed` = taken + (balance - stop_game), at least 0 extra; `hard` = taken + max(balance, 0). Every live game gets `allowed`. `extraRegions` lists games with extra regions ONLY while balance is above the regions stop. `multiplier` comes from `multiplier_of`.
 - **Paid plans**: if the running subscription is `active`, not `on_last_day`, and `unpaid_of` finds nothing, account and games get their limits; else 0. So nothing above the credit is allowed while no card can be charged (no subscription, trial, or past due), while something used before is unpaid, and after the last charge before a cancel.
 
 #### `refresh_everyone(database)`
-`refresh_rules` for every owner of a live game. Used when payments are turned on/off or moved, and once at start by `run`.
+`refresh_rules` for every owner of a live game. Only the billing thread does it: at its start, when `measure_all` says so, and at the first round of a month (the credit starts again and `free` of the month before ends).
+
+#### `let_everyone_go(database)`, `tell_homes(database)`, `wake_billing()`
+A switch of payments takes the limits off every account with one statement. `tell_homes` lets the billing thread tell the homes of those accounts, `wake_billing` makes it do so at once.
 
 #### `open_months(database)` -> `vector<string>`
 The current month and the two before, as `YYYY-MM`, oldest first.
 
+#### `running_environment()`, `counting(database)`
+`running_environment` is the environment payments run in, empty while they are off. `counting` is the span that runs in it once every account was measured. Without it `rules_for` enforces nothing.
+
+#### `month_now`, `multiplier_of`, `cents_of`, `floor_name`
+`month_now` is the month that runs. `multiplier_of` is above 1 only for Solo with a game that opens rooms in every region. `cents_of` rounds dollars. `floor_name` names a month in `overage_floors`, with the sandbox apart from production.
+
+#### `plan_of_month(database, user_id, month, current)`
+The plan a month is charged against: `money::plan_of_month` of the plans in `plan_history`.
+
 #### `used_above(database, user_id)` -> `map<month, cents>`
-What the account used above its plan, per open month, before anything charged is taken off. For each month: finds the plans the account had in it (`plan_history`) and picks one with `money::plan_of_month` (so a month on Live then moved to Solo keeps the credit of Live); skips `unlimited`/unknown; gets `used` from `usage::month_spend` (dollars to cents with `llround`); then `money::owed_for_month(used, included, limit, 0)`. The limit is the higher one of the account's overage limit and the floor of that month in `overage_floors`. Solo gets a huge limit (it pays from balance only). Used by `keep_used` and `owed`.
+What the account used above its plan, per open month, before anything charged is taken off. For each month: finds the plans the account had in it (`plan_history`) and picks one with `money::plan_of_month` (so a month on Live then moved to Solo keeps the credit of Live); skips `unlimited`/unknown; prices what `counted::priced` has for the month with `usage::price_of`; then `money::owed_for_month(used, included, limit, 0)`. The limit is the higher one of the account's overage limit and the floor of that month in `overage_floors`. Solo gets a huge limit (it pays from balance only). Used by `keep_used` and `owed`.
+
+### `include/ansekai/billing/counted.hpp` and `src/billing/counted.cpp` — which use has a price
+
+Servers count use by the month and tell the whole number every time (`usage`). The main keeps for each account, month and server what it saw last and until when (`overage_use`). What came on top of it has a price only when payments ran all that time. So a switch of payments is one row and no account is measured for it, and a server that was away tells its part later without making a debt.
+
+#### `struct Span`
+Payments that run in an environment: `started` in milliseconds (empty until every account was measured once, 0 for payments that ran before this was kept), `created`, `measured` (when the numbers of every server were in last). `running(database)` reads the one that is open from `billing_spans`.
+
+#### `follow(database, environment)`
+Compares the environment payments run in (empty while they are off) with the open span. When they differ it ends that span and begins a new one, in one short transaction. Called by the switches of the admin and by every round of `run`, so keys that came with the env file and a restart count too. The first start of a build that keeps this leaves payments that run as they were: everything of the open months counts. When payments stop while ScyllaDB is away, the admins hear since when the use on the other servers isn't charged; what was measured before that stays owed.
+
+#### `measure_all(database)` -> bool
+Once a minute: `usage::told_until`, then `usage::measure` for a hundred accounts at a time, and `note` writes what changed. The first round of a span needs the numbers of every server. Until it went through nothing is charged or held back, and after 20 minutes the admins hear that it waits for ScyllaDB. A round that fails in the middle is done again. True when the rules of the accounts change: use has a price from now on, or a server told its part.
+
+#### `note(...)` (private)
+For each server of an account: what is new since `seen`. It goes to `counted` of the environment when `money::counts_since` says that payments ran since the server was heard last (`seen_at`, or `billing_servers.told_at` for an account that did nothing since), else it stays free. A server counts from a minute after the start (`kMargin`): clocks differ a little and use waits some seconds in memory. One line per account (`db::line_up`), and none once the span ended.
+
+#### `waiting_of(...)`, `tell_late(...)` (private)
+Members that didn't tell everything since the start. Their part of an account is left out of the limits. The admins hear of one that lives and is late for 20 minutes.
+
+#### `measure_one(database, user_id)`
+The same for one account at once, before something of it is charged.
+
+#### `priced(...)`, `rest(...)`
+`priced` is what has a price in an environment, by server. `rest` is for the limits: what is free on each server, and the servers that wait. Both are numbers and not dollars, so regions that count more do so as they are now, for the free part too.
 
 #### `keep_used(database, user_id)`
 Called by `set_account_limit` before a lower limit is written, under the lock of the user row. Writes what each open month used above the plan until now into `overage_floors` (`GREATEST` keeps the higher value). So a lower limit holds only what comes after it, what was used before stays owed whenever the next charge comes.
 
 #### `owed(database, user_id)` -> `map<month, cents>`
-What the account still owes above its plan, per open month: `used_above` minus what was already charged. Only positive amounts are returned. Already charged amounts come from the `months` JSON of `overage_charges` (summed over all of the account's charges, the query does not filter by environment).
+What the account still owes above its plan, per open month: `used_above` minus what was already charged. Only positive amounts are returned. Already charged amounts come from the `months` JSON of `overage_charges` (the charges of the environment in use, and older ones from before use was kept by environment). What was owed before payments stopped is owed again as soon as they run.
 
 #### `pay_from_balance(database, user_id, reason)` -> `map<month, cents>`
-Pays owed use from the balance first. In a transaction: lock the user, compute `owed`, `money::pay_oldest_first(months, balance)` (oldest months first). If something was paid: insert an `overage_charges` row `status='charged'`, detail "paid from the balance", set `transaction_id = "balance:<id>"` (so it never matches a Paddle transaction), then spend the oldest top-ups first by inserting `balance_entries` of kind `use` (source `use:<charge>:<topup>`) limited by what each top-up still has (cents - refunded + uses). A rest with no top-up (for example a won chargeback) is one entry with source `use:<charge>`. Commit and return what is STILL owed. Callers: `add_charge`, `charge_solo`.
+Pays owed use from the balance first. In a transaction: lock the user, `counted::measure_one`, compute `owed`, `money::pay_oldest_first(months, balance)` (oldest months first). If something was paid: insert an `overage_charges` row `status='charged'`, detail "paid from the balance", set `transaction_id = "balance:<id>"` (so it never matches a Paddle transaction), then spend the oldest top-ups first by inserting `balance_entries` of kind `use` (source `use:<charge>:<topup>`) limited by what each top-up still has (cents - refunded + uses). A rest with no top-up (for example a won chargeback) is one entry with source `use:<charge>`. Commit and return what is STILL owed. Callers: `add_charge`, `charge_solo`.
+
+#### `leave_to_balance(database, user_id, months)`
+Takes the months of Solo out of what a card pays. Solo has no card: what its balance did not cover waits for a top-up, and a card that comes with a later plan never pays it.
 
 #### `add_charge(database, user_id, reason)` -> `optional<int64_t>`
-Makes the card charge row for what is still owed after the balance. The account is locked until the row is written, so two calls at once (two cancels, or a cancel and the weekly run) never double-charge. Under `kMinimumCents` it commits and returns nothing (waits for next week). Else inserts `overage_charges` with `months` JSON and returns its id. It does NOT contact Paddle.
+Makes the card charge row for what is still owed after the balance, without months of Solo (`leave_to_balance`). The account is locked until the row is written, so two calls at once (two cancels, or a cancel and the weekly run) never double-charge. Under `kMinimumCents` it commits and returns nothing (waits for next week). Else inserts `overage_charges` with `months` JSON and returns its id. It does NOT contact Paddle.
 
 #### `send_charge(database, charge_id)` -> bool
 Sends a charge to Paddle. Rules:
@@ -391,7 +453,7 @@ Runs on every usage pass of `run_once` (every `usage_every`, 600 s by default; t
 `"$12.34"` formatting.
 
 #### `last_month_cents(database, user_id)` -> int64
-What last month cost, via `usage::month_spend` with the plan's included runs and the account's multiplier. 0 for an unknown user.
+What last month cost, of the use that has a price (`counted::priced`), with the plan's included runs and the account's multiplier. 0 for an unknown user and for a month without payments.
 
 #### `curve_of(database, user_id, drawn)` -> `vector<int64_t>`
 The five points of the spend curve (start, quarters, end). If the user drew 5 points they are used. Otherwise a straight line to last month's cost plus a quarter, at least 1000 cents ($10).
@@ -400,19 +462,19 @@ The five points of the spend curve (start, quarters, end). If the user drew 5 po
 The value of the curve now: how far through the month we are (from the database clock) times 4 picks the segment, then linear interpolation.
 
 #### `check_notices(database)`
-For every account with balance entries or an active/past_due subscription in this environment, tells things the account asked to hear of (`site::notify`): balance low (`kBalanceLow`), regions stopped (`kRegionsStopped`, Solo with extra regions at or below the regions stop), game stopped (`kGameStopped`, when `standing.reached`), spending faster than the curve (`kSpendFast`, used >= 100 and above the curve now). Each is `tell`-ed and `clear`-ed so it is told once and again only after it cleared. It also stores an hourly `spend_samples` row (only if none in the last hour) and deletes samples older than 40 days.
+For every account with balance entries or an active/past_due subscription in this environment, tells things the account asked to hear of (`site::notify`): balance low (`kBalanceLow`), regions stopped (`kRegionsStopped`, Solo with extra regions at or below the regions stop), game stopped (`kGameStopped`, when `standing.reached`), spending faster than the curve (`kSpendFast`, used >= 100 and above the curve now). Each is `tell`-ed and `clear`-ed so it is told once and again only after it cleared. The mails and the samples count `used_this_month`, without use from while payments were off. It also stores an hourly `spend_samples` row (only if none in the last hour) and deletes samples older than 40 days.
 
 #### `settle_unsure(database)`
-For charges `unsure` for at least 10 minutes: list the subscription's transactions in Paddle. If one is a `subscription_charge` created after the send time (minus a minute), with the same subtotal, and not used by another charge, the charge becomes `charged` with it. If none: the charge becomes `failed` ("it goes again") with `updated_at` pushed back by one hour per attempt so the retry waits properly. If Paddle can't be asked (not 200) it waits. At the end `refresh_rules` of every account it settled.
+For charges `unsure` for at least 10 minutes: list the subscription's transactions in Paddle. If one is a `subscription_charge` created after the send time (minus a minute), with the same subtotal, and not used by another charge, the charge becomes `charged` with it, less a refund that is here already. If none: the charge becomes `failed` ("it goes again") with `updated_at` pushed back by one hour per attempt so the retry waits properly. If Paddle can't be asked (not 200) it waits. At the end `refresh_rules` of every account it settled.
 
 #### `charge_usage(database)`
-The weekly overage charging. Finds active/past_due subscriptions whose week is due (`overage_weeks.next_at` null, past, or the last day before a cancel). For each: on the last look before a cancel `refresh_rules` first, so nothing above the plan is used after the last charge. If it is not the first sight (`next_at` null means the first time: only schedules), `add_charge` with reason `end` (last look before cancel) or `week`, then `send_charge`. Writes the next time (`now + settings.week`); after the last look before a cancel it moves next time past the cancel so it is not charged twice. Then `settle_unsure`, and then retries charges `waiting`/`failed` with attempts under the max after waiting `attempts` hours.
+The weekly overage charging. Finds active/past_due subscriptions whose week is due (`overage_weeks.next_at` null, past, or the last day before a cancel). For each: on the last look before a cancel `refresh_rules` first, so nothing above the plan is used after the last charge. If it is not the first sight (`next_at` null means the first time: only schedules), `add_charge` with reason `end` (last look before cancel) or `week`, then `send_charge`. Writes the next time (`now + settings.week`); after the last look before a cancel it moves next time past the cancel so it is not charged twice. Then `settle_unsure`, and then retries charges `waiting`/`failed` with attempts under the max after waiting `attempts` hours. The round ends early when Paddle gave no answer in the last minute (`paddle::silent`) or payments were turned off meanwhile: the next one goes on, and a switch doesn't wait behind hundreds of calls.
 
 #### `check_overdue(database)`
 A safety net for lost webhooks. For running subscriptions whose period ended more than a day ago or whose cancel passed an hour ago, and not checked in 6 hours (max 100 per run): `GET /subscriptions/{id}`, set `checked_at`, and `take_answer` it.
 
 #### `end_second_trials(database)`
-Subscriptions that are still `trialing` although their account has another one in this environment (max 100 per run): `GET /subscriptions/{id}` and `take_answer` it, which calls `end_second_trial` again. For the time when Paddle or this server was away while the event came.
+Subscriptions that are still `trialing`, have no cancel and began after another one of their account (max 100 per run): `GET /subscriptions/{id}` and `take_answer` it, the next round ends the trial. For the time when Paddle or this server was away while the event came.
 
 #### `replay_failed(database)`
 Asks Paddle for failed notifications (`GET /notifications?status=failed&per_page=200`) and replays them (`POST /notifications/{id}/replay`). It only replays real events (`origin == "event"`) of types `subscription.*`, `transaction.completed`, `adjustment.*`; skips events already in `billing_events`; at most `kMaxReplays` = 5 times per notification (counted in `billing_replays`). After 5 it logs and alerts the admin.
@@ -435,7 +497,7 @@ For each sold plan: `{on, trial}` where `trial` is what Paddle's price has. Show
 Route `GET /api/admin/payments`, admin only. `environment`, `enabled`, `note`, `requests` (plan request form open), `trials`, `sandbox`/`production` (are they configured), `adminEmail` (does the admin have an email). Also the answer returned by all admin changes.
 
 #### `turn_payments(request, admin, wanted)`
-Turns payments on/off. Needs a boolean (400 `invalid_enabled`), an admin email (409 `admin_email_required`), and when turning on the environment must be configured (409 `payments_not_configured`). If the value did not change it just answers. Otherwise updates `site_settings.payments_enabled`, `site::load`, `refresh_everyone`, mails the admin (`kPaymentsChanged` with time and IP), logs. Why the mail: a silent switch is the quietest way to take the money.
+Turns payments on/off. Needs a boolean (400 `invalid_enabled`), an admin email (409 `admin_email_required`), and when turning on the environment must be configured (409 `payments_not_configured`). If the value did not change it just answers. Otherwise updates `site_settings.payments_enabled`, `site::load`, `counted::follow` (use until now is free), `let_everyone_go`, mails the admin (`kPaymentsChanged` with time and IP), logs. Why the mail: a silent switch is the quietest way to take the money.
 
 #### `set_payments_note(request, wanted)`
 Sets the text the checkout shows while payments are off. A string up to `kPaymentsNoteMax` (400 `invalid_note`). No admin email is required since it sells nothing.
@@ -459,7 +521,7 @@ Route `GET /api/admin/payments/prices?environment=sandbox|production`. For each 
 Body `{environment, sell: [{plan, interval, id, again}] | null}`. Null goes back to the env file prices. A `sell` that is not an array, or is empty, gives 400 `invalid_prices`; a bad environment 400 `invalid_environment`; a missing admin email 409 `admin_email_required`; an environment without keys 409 `payments_not_configured`. Needs the admin email and a configured environment with keys. Validation: places must be valid and not repeated; ids start with `pri_`; `again` differs from `id`. Each price is checked live in Paddle: active, same interval, frequency 1 (400 `price_not_sold`); the `again` price must have no trial and the same amount and currency (400 `price_not_same`). Prices that were sold before and are not now become `old` with the time in `replacedAt` (deduplicated, newest place first) so existing subscriptions keep their plan and a checkout that is open at this moment still ends well (`still_sold`). Saves into `site_settings.prices`, reloads, clears the offers cache (`offers_environment.clear()`), mails the admin, logs.
 
 #### `switch_payments(const Request &)` -> Response
-Route `POST /api/admin/payments`. One route, many jobs picked by a key in the JSON body: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; `trials` -> `set_trials`; `sell` -> `set_prices`; otherwise `environment` switches between sandbox and production. A switch needs an admin email, a configured target, and does nothing if it already runs. It writes `site_settings.paddle_environment`, reloads, re-settles every account that ever had a subscription (the plans now follow the new environment), `refresh_everyone`, `announce`, mails the admin and logs. Non-admins get 404.
+Route `POST /api/admin/payments`. One route, many jobs picked by a key in the JSON body: `enabled` -> `turn_payments`; `note` -> `set_payments_note`; `requests` -> `open_plan_requests`; `trials` -> `set_trials`; `sell` -> `set_prices`; otherwise `environment` switches between sandbox and production. A switch needs an admin email, a configured target, and does nothing if it already runs. It writes `site_settings.paddle_environment`, reloads, `counted::follow`, `let_everyone_go`, re-settles every account that ever had a subscription (the plans now follow the new environment), `announce`, mails the admin and logs. Non-admins get 404.
 
 #### Public functions
 
@@ -506,7 +568,7 @@ Registers all routes, all `RouteMode::Blocking` (they may wait on the database o
 | POST | `/api/admin/payments` | `switch_payments` |
 
 #### `ansekai::billing::run(std::stop_token)`
-The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunEvery` (5 s) with a condition variable that wakes on stop. Each tick, only on the main (`site::settings()->role == "main"`): once, `refresh_everyone` (a flag `synced` makes it succeed once, retrying after an exception); every tick `end_gifts`; then, if payments are enabled, `run_once`. Nodes skip all of it. Each part is in its own try/catch, an error is logged and the loop goes on.
+The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunEvery` (5 s) with a condition variable that wakes on stop and on `wake_billing`. Each round is `run_round`. Each tick, only on the main (`site::settings()->role == "main"`): `counted::follow`, `tell_homes`, `counted::measure_all`, and `refresh_everyone` when that says so or the month is another one than the last time (`synced`, empty at the start); then `end_gifts`; then, if payments are enabled, `run_once`. Nodes skip all of it. Each part is in its own try/catch, an error is logged and the loop goes on. It also starts the thread of `keep_offers`.
 
 ## Settings, constants and limits
 
@@ -520,6 +582,7 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 | `kMaxChargeAttempts` | 6 | Tries for a failed overage charge |
 | `kPausesAfter` | 2 | Refusals of one charge before use above the plan stops until it is paid |
 | `kCallsPerHour` | 20 | Checkouts, and customer pages, per hour per account |
+| `kPaddlePlaces` | 3 | Requests that wait for Paddle at once |
 | `kRetriesPerHour` | 3 | Tries again of refused charges per hour per account |
 | `kOldPriceFor` | 24 h | How long a replaced price may still start a subscription |
 | `kPaymentsNoteMax` | 500 | Max length of the "payments off" note |
@@ -544,7 +607,9 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 ## Things that bite
 
 - **Transaction, then slow work.** `store_subscription`, `settle_account`, `take_*` must run inside a Transaction. Calls to Paddle, mail, `announce` and `homes::push_user` must run AFTER commit. Do not call Paddle while holding the user row lock if you can avoid it.
-- **`settle_account` needs the lock.** It reads then writes `users.plan` with `FOR UPDATE`; calling it without a Transaction makes the lock end at once.
+- **`settle_account` needs the lock.** It holds the user row with `FOR NO KEY UPDATE` and then reads and writes; calling it without a Transaction makes the lock end at once.
+- **`FOR NO KEY UPDATE`, not `FOR UPDATE`.** Writing a row that names the account (a subscription, a gift) already holds the account a little. Two webhooks that both did that and then asked for `FOR UPDATE` would wait for each other.
+- **Use has a price only while payments run.** Anything new that turns payments on, off or to another environment must end in `counted::follow`, and anything new that charges must take its numbers from `counted::priced`, after `measure_one`.
 - **User row lock order.** `add_charge` locks the user, calls `pay_from_balance` which locks again (same transaction, fine, nested as a savepoint). Keep every money function locking the user row first so two threads do not deadlock.
 - **Webhooks arrive out of order and twice.** Idempotency comes from `billing_events` (insert once), `ON CONFLICT` upserts guarded by `updated_at`, and `source` uniqueness in `balance_entries`. Keep those guards when changing a handler.
 - **Events of the other environment** are answered `{ignored}` on purpose; never turn that into an error or Paddle will retry forever.
@@ -552,7 +617,7 @@ The billing thread (started in `main.cpp` as a `std::jthread`). It sleeps `kRunE
 - **Custom data proves nothing by itself.** The browser writes what Paddle carries. A new subscription is placed by `checkout_proof`, so keep `proof` in every checkout the panel opens. A new webhook secret makes the proofs of checkouts that are open at that moment invalid.
 - **Charge matching by amount.** `take_transaction` matches a Paddle transaction to a charge by subscription and subtotal, oldest first. Two equal charges at once are matched in order.
 - **`balance:` transaction ids** mark charges paid from the balance. Several queries use `transaction_id LIKE 'balance:%'` (`rules_for`, `state`). Do not use that prefix for anything else.
-- **`current_offers` holds the mutex during HTTP calls.** All callers wait while Paddle answers (can take seconds). `set_prices` clears the cache by setting `offers_environment` empty.
+- **Paddle is never called with `offers_mutex` held.** Only `keep_offers` reads prices. `set_prices` empties `offers_environment` and `offers_tried` and raises `offers_changed`, so a read from before is not kept.
 - **Prices in two places.** Env file (`env_prices`) and admin-picked (`site_settings.prices`). The admin value wins when its `sell` list is not empty. Replaced prices stay in `old` so existing subscriptions still resolve (`price_by_id`); removing them would make `store_subscription` skip those subscriptions.
 - **Admin routes return 404 to non-admins** on purpose (hide the path).
 - **Rules default to "allow nothing".** Without an `active` subscription, with something unpaid (`unpaid_of`), or on the last day before a cancel, a paid plan's rules give account and game limits 0.

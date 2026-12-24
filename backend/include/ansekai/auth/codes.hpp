@@ -25,6 +25,7 @@ namespace ansekai::auth
         std::string user_id; // Empty for a sign up
         std::string display_name;
         std::string password_hash;
+        int access_epoch = 0; // Of the account when the code was asked for, a code from before its access ended opens nothing
     };
 
     enum class CodeCheck

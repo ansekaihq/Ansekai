@@ -33,7 +33,7 @@ PlanPicker linki --> checkout/page.tsx kontrolleri --> CheckoutForm
 
 Solo'ya geçiş: `CheckoutForm.confirm` --> `POST /api/plan {plan}` --> `/dashboard`.
 
-Abonelik işlemleri: `SubscriptionCard.post` --> `POST /api/billing/portal|cancel|resume` --> yeni sekme (portal) veya `router.refresh()`.
+Abonelik işlemleri: `SubscriptionCard.post` --> `POST /api/billing/portal|cancel|resume` --> yeni sekme (portal) veya `router.refresh()`. İkinci bir aboneliği olan hesap (`GET /api/billing` içindeki `otherSubscriptions`) iki kez ödediğini okur: iptal hepsini bitirir, resume gösterileni tutar (`subscriptionId`).
 
 Admin'den isteme: `ApplyForm.send` --> `POST /api/plan-requests` --> durum bildirimi; admin cevabı e-postayla verir (admin tarafı bu modülde değil).
 

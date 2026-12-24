@@ -231,7 +231,7 @@ namespace
         ansekai::site::load(database);
 
         // The email is only kept once its code comes back, a server without a mail server writes the code in its log
-        auto ticket = ansekai::auth::send_code(database, ansekai::auth::codes::kEmail, {email, admin->id, "", ""});
+        auto ticket = ansekai::auth::send_code(database, ansekai::auth::codes::kEmail, {email, admin->id, "", "", admin->access_epoch});
         Response response = ansekai::auth::signed_in(config, *admin, 201);
         json answer = ansekai::core::parse_json(response.body);
 

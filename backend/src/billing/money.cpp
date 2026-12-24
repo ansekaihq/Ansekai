@@ -78,6 +78,14 @@ std::map<std::string, int64_t> ansekai::billing::money::pay_oldest_first(const s
 }
 
 /**
+ * Did payments run since a moment
+ */
+bool ansekai::billing::money::counts_since(int64_t started, int64_t margin, int64_t since)
+{
+    return started == 0 || since >= started + margin;
+}
+
+/**
  * What became of a charge
  */
 ansekai::billing::money::Outcome ansekai::billing::money::charge_outcome(long status)

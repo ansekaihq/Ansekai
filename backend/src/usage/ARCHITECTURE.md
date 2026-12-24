@@ -35,7 +35,7 @@ share() thread, every 2 s (kSharePeriod)
   ScyllaDB connected and node named?
     tell()        -> signed_usage "saves"   (whole bytes, rewrite all every 60 s)
     learn()       -> elsewhere{others, here, servers, fetched}
-    tell_months() -> signed_usage of the month (every 30 s)
+    tell_months() -> signed_usage of the month (every 30 s), then a row "told" that says until when everything was told
     unsigned copies in account_usage, monthly_usage, monthly_compute for members from before format 3
   every spend_every s:
     check_limits(db)

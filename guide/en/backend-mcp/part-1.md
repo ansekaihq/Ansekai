@@ -81,7 +81,10 @@ Reads a string argument. Returns the empty string if missing or not a string. So
 Percent-encodes text for a query string. Keeps letters, digits, `-`, `_`, `.`, `~`; every other byte becomes `%XX` (uppercase hex). Needed because the query is put together by hand. Example: `"a b"` becomes `a%20b`.
 
 #### `Result clipped(std::string text, bool error = false)`
-Cuts text longer than `kMaxResultSize` and appends `"\n... (cut, the answer was longer)"`, so the assistant knows it was cut. Cutting is by bytes, so it may split a UTF-8 character or JSON (unclear: no handling for that in the code). Used for nearly every return.
+Cuts text longer than `kMaxResultSize` and appends `"\n... (cut, the answer was longer)"`, so the assistant knows it was cut. The cut falls after a whole letter (`core::start_of`), it may still split JSON. Used for nearly every return.
+
+#### `std::string written(const json &value, int indent = 2)`
+An answer as JSON text. A letter that is no UTF-8 becomes a replacement mark, it doesn't end the answer. The tools and `answer` write with it.
 
 #### `Result call(const Request &original, std::string_view method, std::string path, std::string query = "", const json &body = nullptr)`
 The heart of the module. Calls a panel route in process.
@@ -117,7 +120,7 @@ If `args.settings` is an object, copies each key into `body` (overwriting same k
 #### `std::vector<Tool> make_tools()`
 Builds the list of tools once. Each tool, in source order:
 
-- **`search_docs`** (no scope, read-only). Argument `query` (1..200 chars, else `missing("query")`). Lowercases it, splits on space, tab and `, . ; : ? !`, keeps words of 2+ characters, at most 8 words. Reads all published docs (`SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title`). For each page score = per word: +5 if in title+section, +2 if in body. Pages with score above 0 are hits with a 400-byte piece of the body starting about 120 bytes before the first match (`first` is the smallest found position). Hits sorted by score (stable, so docs order breaks ties), top 8 returned as `{"pages": [...]}`. If nothing matched: returns `pages: []`, a note, and `all` (slug, title, section of every page) so the assistant can choose. Edge: `first` is taken with `std::min` over positions, so a word not found (`npos`) does not lower it. Reads the database directly, not through a route.
+- **`search_docs`** (no scope, read-only). Argument `query` (1..200 chars, else `missing("query")`). Lowercases it, splits on space, tab and `, . ; : ? !`, keeps words of 2+ characters, at most 8 words. Reads all published docs (`SELECT slug, title, section, body FROM docs WHERE published ORDER BY position, title`). For each page score = per word: +5 if in title+section, +2 if in body. Pages with score above 0 are hits with a piece of the body of at most 400 bytes, whole letters only, starting about 120 bytes before the first match (`first` is the smallest found position). Hits sorted by score (stable, so docs order breaks ties), top 8 returned as `{"pages": [...]}`. If nothing matched: returns `pages: []`, a note, and `all` (slug, title, section of every page) so the assistant can choose. Edge: `first` is taken with `std::min` over positions, so a word not found (`npos`) does not lower it. Reads the database directly, not through a route.
 - **`read_doc`** (no scope). Argument `slug`. Calls `GET /api/docs/page?slug=...`. Docs paths skip the scope check in `call`.
 - **`list_games`** (`games:read`). SQL: games owned by the token's user, not deleted, ordered by `created_at`; keeps only games `reaches_game` allows. Returns `{"games":[{id,name,created (YYYY-MM-DD UTC)}]}`.
 - **`get_game`** (`games:read`). `gameId`. `GET /api/game?id=`. Settings of a game: modules, auth, SDK keys, limits.
@@ -191,7 +194,7 @@ Sets `router = &routes` and registers `POST /mcp` (`RouteMode::Blocking`, becaus
 | `kMaxQuerySize` | 200 | longest docs search query |
 | `kProtocols` | 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 | accepted MCP versions, first is the default |
 | search words | max 8, min 2 chars | `search_docs` parsing |
-| search results | max 8 pages, 400-byte piece | `search_docs` output |
+| search results | max 8 pages, a piece of at most 400 bytes | `search_docs` output |
 | title / body score | +5 / +2 per word | `search_docs` ranking |
 | CORS max age | 86400 s | preflight cache |
 | default metrics range | `24h` | `get_metrics` |
@@ -217,7 +220,7 @@ Scopes used by tools: `games:read`, `games:write`, `code:read`, `code:write`, `c
 ## How to change it
 
 1. **Add a new tool that wraps a panel route.** First make sure the route is a token route in `oauth` (`route_scope` and `token_routes`, in the oauth module) with the right scope. Then in `make_tools()` in `backend/src/mcp/mcp.cpp` add a `tools.push_back({name, title, description, scope, read_only, destructive, object_schema(...), lambda})`. In the lambda read arguments with `text_arg`, validate with `missing(...)`, and return `call(request, "GET" or "POST", path, query, body)`. Escape query values with `escaped`.
-2. **Add a new tool that reads the database itself.** Same as above, but take the `Access` parameter, check `owns(access, game)` (or `reaches_game`), use `ansekai::db::thread_connection().query(...)` with `$1` parameters, and return `clipped(json...dump(2))`.
+2. **Add a new tool that reads the database itself.** Same as above, but take the `Access` parameter, check `owns(access, game)` (or `reaches_game`), use `ansekai::db::thread_connection().query(...)` with `$1` parameters, and return `clipped(written(json...))`.
 3. **Add a new kind of server code.** Add a row to `kKinds` (and change `std::array<Kind, 3>` to 4), add the name to the `enum` in `kKind`, and make sure the matching panel routes exist (`list`, `detail`, `base/create|save|test|publish|delete`). `test_code` has its own check that rejects `room` and its own `plugin` branch, so look at it too.
 4. **Support a new MCP protocol version.** Add the string to the front of `kProtocols` (first is the fallback). Check that the answers still fit that version.
 5. **Change the answer size.** Change `kMaxResultSize`. Remember `search_docs` and `read_code` already use `clipped`.

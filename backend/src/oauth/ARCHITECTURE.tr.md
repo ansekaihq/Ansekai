@@ -20,7 +20,7 @@ Sembol bazında ayrıntılı notlar: [part-1.md](../../../guide/tr/backend-oauth
  |  endpoint'ler  <->  PostgreSQL (db::thread_connection)      |
  |  kRoutes izin listesi + bearer_access / oauth_user          |
  +-------------------------------------------------------------+
-     ^ add_routes (main.cpp)   ^ oauth_user, end_all (auth/routes.cpp)
+     ^ add_routes (main.cpp)   ^ oauth_user (auth/routes.cpp), end_all (auth/accounts.cpp)
      ^ route_scope, bearer_access, reaches_game, token_routes, issuer (mcp/mcp.cpp)
 ```
 
@@ -49,18 +49,18 @@ istek + "Authorization: Bearer ansekai_at_..."
      path != /api/games ve request_game access.games içinde -> User
 ```
 
-Yenileme: `refresh_token` ile `token`: satırı `FOR UPDATE` ile kilitle. Zaten rotate edilmişse tüm aileyi sil ve `invalid_grant` dön. Değilse rotate işaretle, access ömrünü kes, aynı ailede `issue` ile yeni çift ver.
+Yenileme: `refresh_token` ile `token`: hesabı tut, satırı `FOR UPDATE` ile kilitle. Zaten rotate edilmişse ya da token yalnızca bu client'ın bir ailesini yazıyorsa tüm aileyi sil ve `invalid_grant` dön. Değilse rotate işaretle, access ömrünü kes, aynı ailede `issue` ile yeni çift ver.
 
 ## Durum ve nerede durduğu
 
-- **PostgreSQL** (migration `095_oauth.sql`, `097_oauth_logos.sql`): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. Foreign key'ler `ON DELETE CASCADE` kullanır; kullanıcı, client ya da grant silinince gerisi de gider. Code, token ve client secret'ların yalnızca SHA-256 hash'i saklanır.
+- **PostgreSQL** (migration `095_oauth.sql`, `097_oauth_logos.sql`, `178_access_ends_at_once.sql`): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. Foreign key'ler `ON DELETE CASCADE` kullanır; kullanıcı, client ya da grant silinince gerisi de gider. Code, token ve client secret'ların yalnızca SHA-256 hash'i saklanır.
 - **Bellek**: yalnızca `public_url` (`add_routes` içinde bir kez yazılır) ve sabit tablolar `kScopes`, `kRoutes`.
 - **Dosya**: yok.
 - Temizlik istekler içinde olur: kullanılmamış eski client'lar (30 gün) `register_client` içinde; süresi dolmuş request'ler `authorize` içinde; bir günden eski code'lar `approve` içinde; rotate edilmiş token'lar (bir günden eski) yenilemede.
 
 ## Thread'ler ve kilitler
 
-Handler'lar `RouteMode::Blocking` ile çalışır, yani veritabanında bekleyebilir. Her thread kendi bağlantısını kullanır (`db::thread_connection`). Bu dosyada mutex yok. Yarışları veritabanı çözer: `db::Transaction` içinde code ya da token satırında `SELECT ... FOR UPDATE OF`; böylece aynı code ya da refresh token ile gelen iki istek birlikte başarılı olamaz. `public_url` sunmadan önce bir kez yazılır, sonra yalnızca okunur. (unclear: `bearer_access` blocking olmayan thread'lerden de çağrılıyor mu; MCP çağırır, bkz. `mcp/mcp.cpp`.)
+Handler'lar `RouteMode::Blocking` ile çalışır, yani veritabanında bekleyebilir. Her thread kendi bağlantısını kullanır (`db::thread_connection`). Bu dosyada mutex yok. Yarışları veritabanı çözer: token yapan ya da bitiren her şey önce hesabın satırını tutar (`hold_account`), sonra `db::Transaction` içinde code ya da token satırında `SELECT ... FOR UPDATE OF`; böylece aynı code ya da refresh token ile gelen iki istek birlikte başarılı olamaz. `public_url` sunmadan önce bir kez yazılır, sonra yalnızca okunur. (unclear: `bearer_access` blocking olmayan thread'lerden de çağrılıyor mu; MCP çağırır, bkz. `mcp/mcp.cpp`.)
 
 ## Nasıl bozulur ve nasıl toparlanır
 
@@ -79,7 +79,8 @@ Handler'lar `RouteMode::Blocking` ile çalışır, yani veritabanında bekleyebi
 - Token asla admin değil (`is_admin = false`), banlı kullanıcı reddedilir, node token kabul etmez.
 - İzin listesi: oyun silme, oyun secret'ları, hesap ve admin route'ları `kRoutes` içinde yok.
 - Sınırlı oyunlu grant `/api/games` çağıramaz ve geçerli bir oyun id'si ister.
-- Parola değişince `end_all` çağrılır.
+- `end_all`, hesabın parolası ya da e-postası değişince ve ikinci adımı açılınca çalışır. Bekleyen kodları da alır.
+- Yenileme token'ı ailesini yazar; geri gelen bir token, zinciri yaşadığı sürece fark edilir.
 - Token, register, revoke ve metadata cevaplarında CORS `*` vardır; bunlar cookie kullanmaz.
 
 ## Performans sınırları
@@ -88,7 +89,7 @@ Handler'lar `RouteMode::Blocking` ile çalışır, yani veritabanında bekleyebi
 
 ## Testler
 
-- `backend/tests/e2e/oauth.py`: `test_oauth` (tam akış; yardımcılar `register`, `authorize`, `consent`, `with_token`) ve `test_mcp` (token ile MCP). `backend/tests/e2e/__main__.py` içinde kayıtlı.
+- `backend/tests/e2e/oauth.py`: `test_oauth` (tam akış; yardımcılar `register`, `authorize`, `consent`, `with_token`), `test_oauth_ends` (parolayla neyin bittiği, yenilemenin ortasında da, ve eski yenileme token'ları) ve `test_mcp` (token ile MCP). `backend/tests/e2e/__main__.py` içinde kayıtlı.
 - Bkz. `backend/tests/ARCHITECTURE.tr.md`. Bu modül için birim test yok (unclear: aramada bulunmadı).
 
 ## Nasıl eklenir / değiştirilir

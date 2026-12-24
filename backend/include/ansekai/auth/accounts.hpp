@@ -18,6 +18,7 @@ namespace ansekai::auth
         bool is_admin = false;
         std::string hold;       // Empty, suspended or banned, a hold whose time passed is empty
         std::string hold_until; // ISO 8601 in UTC, empty while held means for good
+        int access_epoch = 0;   // Goes up when everything that opens the account ends, what was proved before that opens nothing
     };
 
     // Result of a Google login
@@ -51,8 +52,13 @@ namespace ansekai::auth
     GoogleLogin google_user(db::Database &database, const std::string &google_id, const std::string &email,
                             const std::string &display_name, User &user);
 
-    // Open a session and get its token, only the cookie of the browser has this token
-    std::string create_session(db::Database &database, const std::string &user_id);
+    // Open a session and get its token, only the cookie of the browser has this token. Empty when the access of the account ended after this user was read,
+    // like a new password that came while the old one was checked
+    std::optional<std::string> create_session(db::Database &database, const User &user);
+
+    // End everything that opens the account: its sessions but the one of the token to keep, the codes and tickets on their way, and what programs hold.
+    // Part of the transaction that changes the password or the email
+    void close_access(db::Database &database, const std::string &user_id, std::string_view keep = {});
 
     // Get the user of a token
     std::optional<User> session_user(db::Database &database, std::string_view token);

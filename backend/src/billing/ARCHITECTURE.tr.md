@@ -21,7 +21,8 @@ Fonksiyon fonksiyon ayrıntı: [bölüm 1](../../../guide/tr/backend-billing/par
 ```
 
 - `paddle.cpp`: üç global (`sandbox`, `production`, `fallback`), `call`, `call_in`, `problem`, `signed_by_paddle`.
-- `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `charge_outcome`.
+- `money.cpp`: `owed_for_month`, `plan_of_month`, `month_range`, `pay_oldest_first`, `counts_since`, `charge_outcome`.
+- `counted.cpp`: hangi kullanımın fiyatı var (`follow`, `measure_all`, `measure_one`, `priced`, `rest`). `usage::measure` okur; `billing_spans`, `overage_use` ve `billing_servers` yazar.
 - `billing.cpp`: geri kalan her şey. Yardımcılar anonim namespace içindedir. Herkese açık fonksiyonlar sondadır: `configure`, `enabled`, `refresh_limits`, `give_plan`, `cancel_plan`, `subscribed`, `add_routes`, `run`.
 
 Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalıştıran bir `std::jthread`), `site/users.cpp` ve `site/plan_requests.cpp` (`give_plan`, `cancel_plan`), `games/routes.cpp` (`subscribed`, `refresh_limits`).
@@ -43,7 +44,7 @@ Dışarıdan çağıranlar: `main.cpp` (`configure`, `add_routes`, `run` çalı�
    |                            |  INSERT billing_events ON CONFLICT DO NOTHING (bir kez)
    |                            |  store_subscription -> settle_account -> users.plan
    |                            | COMMIT
-   |                            | refresh_rules, end_second_trial, bildirimler, announce
+   |                            | refresh_rules, look_at_trial, bildirimler, announce
 ```
 
 Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle müşterisine göre yerleştirir; bunun için custom data'sı `checkout`'un verdiği `proof`'u (hesap ve müşteri üzerinde bir HMAC) taşımalı ve fiyatı şu anda satılıyor ya da en fazla bir gün önceye kadar satılmış olmalıdır. Bunu geçemeyen kimseye plan vermez ve admin uyarı alır. Zaten bilinen bir abonelik hesabında kalır.
@@ -52,7 +53,7 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
 
 ```
  run (5 sn'de bir) -> run_once -> charge_usage
-    owed():  used_above (month_range, plan_of_month, owed_for_month, overage_floors) eksi tahsil edilen
+    owed():  used_above (month_range, plan_of_month, owed_for_month, overage_floors, counted::priced) eksi tahsil edilen
     pay_from_balance (pay_oldest_first) -> balance_entries kind 'use'
     add_charge   -> overage_charges içine satır (kullanıcı satırı kilitli, hiçbir şey gönderilmez)
     send_charge  -> satırı sahiplenir ('unsure'), sonra POST /subscriptions/{id}/charge
@@ -67,11 +68,26 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
 
 İptalden önceki son gün son tahsilat yapılır ve o andan sonra planın üstünde hiçbir şeye izin yoktur. Limitini düşüren bir hesap, yüksek limit altında kullandığını borçlu kalır: `keep_used` onu önce `overage_floors`'a yazar.
 
+### Ödemeler açılınca, kapanınca ya da diğer ortama geçince
+
+```
+ turn_payments / switch_payments / run'ın her turu (env dosyasındaki anahtarlar ve yeniden başlatma da sayılır)
+   counted::follow   billing_spans: çalışan aralık biter, yenisi başlar (hesap sayısı ne olursa olsun tek satır)
+   let_everyone_go   limitleri tek ifade kaldırır, home'lara billing thread'i haber verir
+ billing thread'i, hemen ve sonra her dakika
+   measure_all       overage_use: hesap, ay, sunucu -> seen, seen_at, ortama göre counted
+     bir aralığın ilk turu: her sunucunun sayıları ya da hiçbiri, sonra started_at = başladığı an, limitler yeniden geçerli
+     her tur: bir sunucunun yeni kullanımı, en son duyulduğundan beri ödemeler çalıştıysa counted değerine gider, yoksa ücretsizdir
+     başlangıçtan beri bir şey söylememiş sunucu: kurallarda "waiting", payı limitlerin dışında
+```
+
+Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Bir Solo ayı yalnızca bakiyeden ödenir.
+
 ### Top-up (ön ödemeli bakiye)
 
 ```
  POST /api/billing/topup -> Paddle POST /transactions (özel satır) + balance_topups 'pending'
- webhook transaction.completed -> take_topup: 'paid', balance_entries 'topup' (source topup:<id>, benzersiz)
+ webhook transaction.completed -> take_topup: 'paid', balance_entries 'topup' (source topup:<id>, benzersiz), sonra önce gelmiş bir iade için refund_topup
  iade/chargeback webhook'u -> take_adjustment -> refund_topup: balance_entries 'refund'
 ```
 
@@ -96,6 +112,8 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
 | Görülen webhook olayları, tekrar oynatmalar | `billing_events`, `billing_replays` | idempotency |
 | Tahsilatlar ve haftalık takvim | `overage_charges`, `overage_weeks`, `overage_notices` | durumlar: waiting, charged, failed, unsure, uncollectible |
 | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | `overage_floors` | hesap ve ay başına bir satır, yalnızca büyür |
+| Her hesap, ay ve sunucunun kullanımı ve bunun ne kadarının hangi ortamda fiyatı olduğu | `overage_use` | dolar değil sayı; o anki plan ve bölgelerle fiyatlanır |
+| Ödemelerin ne zaman, hangi ortamda çalıştığı ve her sunucunun her şeyi ne zamana kadar söylediği | `billing_spans`, `billing_servers` | `counted::follow` ve `measure_all` yazar |
 | Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`; benzersiz `source` |
 | Paddle'da görülen para | `billing_transactions`, `billing_adjustments` | gelir sayfası, iadeler |
 | Gift'ler, plan geçmişi, harcama örnekleri | `plan_gifts`, `plan_history`, `spend_samples` | örnekler saatlik, 40 gün saklanır |
@@ -103,30 +121,35 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
 | Süreç belleği | `settings` (süreler, iki `Account`), Paddle fiyat önbelleği (`offers`), `may_call`'un çağrı sayacı, iki atomic, `paddle.cpp` içindeki `Endpoint` globalleri | yeniden başlatınca kaybolur, yeniden kurulur |
 | Dosyalar | yok | env dosyasını başlangıçta `core::Config` okur |
 
-Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql` ve `172_billing_floors.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
+Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql` ve `179_billing_starts.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
 
 ## Thread'ler ve kilitler
 
 - HTTP rota işleyicileri worker thread'lerde `RouteMode::Blocking` olarak çalışır. Veritabanını ya da Paddle'ı bekleyebilirler (çağrı başına en çok 20 sn, `kTimeoutSeconds`).
-- Bir `std::jthread`, `billing::run` çalıştırır. Her 5 sn'de (`kRunEvery`) ya da durdurma isteğinde uyanır.
-- Önemli veritabanı kilidi, kullanıcı satırındaki `SELECT ... FOR UPDATE`'tir. Para fonksiyonları önce kullanıcı satırını kilitler (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, limit rotaları). İç içe `Transaction`'lar savepoint olur. Deadlock olmasın diye bu sırayı koruyun.
-- `offers_mutex`, Paddle fiyat önbelleğini korur. `current_offers` HTTP çağrıları sırasında da onu tutar, bu yüzden diğer çağıranlar bekler.
+- Bir `std::jthread`, `billing::run` çalıştırır. Her 5 sn'de (`kRunEvery`) ya da durdurma isteğinde uyanır. İçindeki ikinci bir thread (`keep_offers`), biri istediğinde Paddle'ın fiyatlarını okur.
+- Önemli veritabanı kilidi, kullanıcı satırındaki `SELECT ... FOR NO KEY UPDATE`'tir (hesabı gösteren satırlar yine yazılabilir, böylece iki webhook birbirini hiç beklemez). Para fonksiyonları önce kullanıcı satırını kilitler (`add_charge`, `pay_from_balance`, `give_plan`, `settle_account`, `refresh_rules`, limit rotaları) ve ondan sonra okur. İç içe `Transaction`'lar savepoint olur. Deadlock olmasın diye bu sırayı koruyun.
+- `offers_mutex`, Paddle fiyat önbelleğini korur. Bir Paddle çağrısı sırasında hiç tutulmaz. En fazla iki istek, ilk fiyatları en çok 2 sn bekler.
 - `refused_webhooks` ve `refusals_checked_at` `std::atomic`'tir. Compare-and-swap sayesinde bekleyen bildirimleri Paddle'a sadece bir thread sorar.
-- `paid_topups` ve `left_subscription` `thread_local`'dır: bir transaction içinde dolar, commit'ten sonra okunur.
+- `paid_topups`, `left_subscription` ve `second_subscription` `thread_local`'dır: bir transaction içinde dolar, commit'ten sonra okunur.
 - Bir tahsilatın tek göndereni vardır: `send_charge` satırı, onu yalnızca `waiting` ya da `failed` iken bulan bir UPDATE ile sahiplenir; böylece döngü, bir iptal ve **Try again** aynı tahsilatı asla iki kez göndermez.
 - `paddle.cpp` içindeki `Endpoint` globalleri ve `billing.cpp` içindeki `settings` kilitsizdir. Başlangıçta `configure` tarafından bir kez yazılırlar.
 
 ## Nasıl bozulur ve nasıl toparlanır
 
 - **Webhook işleyicisi hata fırlatırsa**: transaction geri alınır, "olay görüldü" satırı da dahil. Yanıt 2xx olmaz, Paddle olayı yeniden gönderir. Hiçbir şey yarım kalmaz.
-- **Webhook iki kez ya da sırasız gelirse**: `billing_events` (bir kez), `updated_at` ile korunan upsert'ler, `balance_entries` içinde benzersiz `source`.
+- **Webhook iki kez ya da sırasız gelirse**: `billing_events` (bir kez), `updated_at` ile korunan upsert'ler, `balance_entries` içinde benzersiz `source`. Ödemesinden önce gelen bir iade, ödeme geldiğinde düşülür; aynı anda gelen ikisi tek sırada bekler (`line_up_transaction`).
+- **Aynı anda iki checkout açık**: iki abonelik de saklanır, iyi olan plan sayılır, admine söylenir, Plans sayfası ikisini de gösterir. İptal çalışan hepsini bitirir, geri almak birini tutar.
+- **Sunucu ödemeler değişirken durursa**: değişim kısa tek bir transaction'dır, ilk ölçüm turu baştan yapılır.
+- **Ödemeler başlarken ScyllaDB yoksa**: o cevap verene kadar hiçbir şey tahsil edilmez ve durdurulmaz, o zamana kadarki kullanım ücretsizdir. 20 dakika sonra adminler bunu duyar.
+- **Bir değişim boyunca uzakta kalan sunucu**: payını söyleyene kadar limitlerin dışındadır, arada kullandığı ne kadar geç gelirse gelsin ücretsizdir. Yaşayan ve 20 dakika geciken birini adminler duyar.
+- **Ödemeler dururken ScyllaDB yoksa**: ölçülmüş olan borç kalır, diğer sunuculardaki o zamandan beri olan kullanım tahsil edilmez ve adminler ne zamandan beri olduğunu duyar.
 - **Kayıp webhook'lar**: `check_overdue`, dönemi bitmiş abonelikleri Paddle'a sorar. `replay_failed`, başarısız bildirimleri yeniden oynatmasını ister (bildirim başına en çok 5, sonra alarm).
 - **Cevapsız tahsilat ya da sorarken ölen bir sunucu**: tahsilat `unsure` kalır. `settle_unsure` 10 dakika sonra aboneliğin işlemlerini listeler ve `charged` ya da `failed` yapar.
 - **Başarısız tahsilat**: `attempts` saat beklenip yeniden denenir, en çok `kMaxChargeAttempts` (6) kez. Sonra admin'e alarm gider. `kPausesAfter` (2) retten sonra plan üstü kullanım, ödenene kadar durur. Paddle'ın yanıtını bekleyen bir tahsilat henüz ödenmemiştir.
 - **Banka üzerinden geri alınan ödeme**: plan üstü kullanımı hemen durdurur, banka geri verene kadar. Onu hiçbir kart ödemez.
 - **Bitirilemeyen ikinci deneme**: reddedilen bir kart aboneliği hemen kaybeder; başka her yanıtta admin uyarı alır ve `end_second_trials` her saat yeniden dener.
-- **Paddle fiyatlar için kapalıysa**: fiyat önbelleği eski teklifleri tutar ve bir dakika sonra yeniden dener.
-- **`run` içindeki istisnalar**: her parçanın kendi try/catch'i var, loglanır, döngü devam eder. `refresh_everyone`, bir kez başarılı olana kadar yeniden denenir.
+- **Fiyatlar için Paddle'a ulaşılamıyor ya da Paddle takıldı**: eski teklifler kalır; hiç okunmadıysa teklif yoktur ve site kendi fiyatlarını gösterir. `keep_offers` bir dakika sonra yeniden dener. Hiçbir istek onu beklemez.
+- **`run` içindeki istisnalar**: her parçanın kendi try/catch'i var, loglanır, döngü devam eder. `counted::follow`, `measure_all` ve `refresh_everyone` sonraki turda yeniden denenir.
 - **`cancel_plan` kısmi hata**: önceki Paddle iptalleri iptal kalır. Fonksiyon `PaddleFailed` döner ve başka bir şey değişmez.
 - **env dosyasında bozuk fiyat listesi**: `parse_prices` hata fırlatır, sunucu başlamaz.
 
@@ -144,7 +167,9 @@ Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_
 ## Performans sınırları
 
 - Paddle çağrıları bloklayıcıdır, 20 sn'ye kadar sürer. Bir ağ ya da tick thread'inden asla çağırmayın.
-- Paddle fiyat önbelleği `kOffersFor` (10 dk) kadar tutulur. Mutex altında yavaş bir Paddle bütün fiyat okuyucularını yavaşlatır.
+- Paddle fiyat önbelleği `kOffersFor` (10 dk) kadar tutulur. Yavaş bir Paddle yalnızca onu okuyan thread'i yavaşlatır.
+- Ödemelerin değişimi, hesap sayısı ne olursa olsun hızlıdır. Billing thread'i oyunu olan her hesabı dakikada bir, yüzer yüzer ölçer ve yalnızca bir şey yapmış olanları yazar.
+- Aynı anda `kPaddlePlaces` (3) istek Paddle'ı bekler, sonraki 503 `paddle_busy` alır. Paddle cevap vermezse turun tahsilatları durur.
 - `check_overdue` ve `end_second_trials` her turda en çok 100 abonelik işler. `replay_failed` her turda 200 bildirim okur.
 - Turlar: kullanım turu her `billing_usage_seconds` (600), kontrol turu her `billing_check_seconds` (3600), aşım her `billing_week_seconds` (604800).
 - (unclear: yük sayıları; bu modülde ölçülmüş bir sayı yok.)

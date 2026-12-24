@@ -29,7 +29,7 @@ The files are:
 
 `__main__.py` (not part of this chunk) builds a list of `Step(...)` entries. Each step runs one `test_*` function in order. The functions are plain functions that call `check(condition, "what it proves")` from `harness.py`. `check` prints `FAILED in <test>: <name>` and exits the whole process with status 1 on the first failure. So a test function is a list of claims, and the first false one stops the run.
 
-Order in `__main__.py` (as read): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, then `oauth.test_oauth`, `oauth.test_mcp`, then the network group `network.test_network` (which runs most of the other network tests itself), `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, then the alerts tests, then `operations.test_operations`. The ones that need the admin cookie are declared with `needs="admin"`.
+Order in `__main__.py` (as read): `players.test_tokens`, `test_guests`, `test_google_players`, `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`, then `oauth.test_oauth`, `oauth.test_oauth_ends`, `oauth.test_mcp`, then the network group `network.test_network` (which runs most of the other network tests itself), `network.test_scylla_login`, `network.test_releases`, `network.test_rollouts`, then the alerts tests, then `operations.test_operations`. The ones that need the admin cookie are declared with `needs="admin"`.
 
 ```
 __main__.py
@@ -285,6 +285,10 @@ Posts a JSON-RPC 2.0 message to `/mcp` (with Bearer token if given). With `id=No
 #### `tool(token, name, arguments)`
 
 Calls MCP `tools/call`, asserts HTTP 200 and a `result`, and returns `(isError, first text)`.
+
+#### `test_oauth_ends()`
+
+Claims: a code nobody traded yet gives nothing after a new password. A refresh is held on its last statement (another connection locks the row of the client) while a reset, a revoke or taking the program back runs: the pair it makes is dead in each case. A refresh token whose record is gone ends its line when it comes back, a made up one ends nothing, and one from before tokens named their family is found out after nine days.
 
 #### `test_mcp()`
 

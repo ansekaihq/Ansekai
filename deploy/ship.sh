@@ -67,8 +67,8 @@ ship() {
     name=$(basename "$package")
     manifest_name=$(basename "$manifest")
 
-    # A server seen for the first time is trusted like root.pub is: once, over SSH
-    local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+    # A server seen for the first time is trusted like root.pub is: once, over SSH. A line that went dead without a word ends after two minutes
+    local -a ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
     # A new folder that only this user reaches, with a name nobody knows before: root runs what is copied there
     stage=$(ssh "${ssh_options[@]}" "$server" "mktemp -d /tmp/ansekai-ship.XXXXXXXXXX" 2>"$log") || return 1
@@ -83,14 +83,15 @@ ship() {
 set -euo pipefail
 trap 'rm -rf $stage' EXIT
 ! systemctl is-active --quiet ansekai-ship || { echo "an install runs there already, ship again later to watch it"; exit 1; }
+[ ! -f $ETC/hold-release ] || { echo "$ETC/hold-release is there, the server keeps its release: take the file away first"; exit 1; }
 mkdir -p $RELEASES $ETC $SHIP
 chown root:root $SHIP
 chmod 755 $SHIP
 # Copied, not moved: the files in the releases are root's and not of the user who brought them
 install -m 644 $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
-install -m 644 $stage/release-keys.json $stage/release-keys.json.sig $ETC/
-# root.pub is given once; after that only the root key can change what a server trusts
-test -f $ETC/root.pub || install -m 644 $stage/root.pub $ETC/root.pub
+# root.pub is given once; after that only the root key can change what a server trusts. A file a cut left without a key in it isn't one
+openssl pkey -pubin -in $ETC/root.pub -noout 2>/dev/null || { install -m 644 $stage/root.pub $ETC/root.pub.part && sync $ETC/root.pub.part && mv -T $ETC/root.pub.part $ETC/root.pub; }
+bash $stage/$(basename "$CHECKER") keys $stage/release-keys.json $stage/release-keys.json.sig
 rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
 # The release.sh of this main checks the signature first, the one inside the package only runs once its package is signed: a package that
 # isn't would run its own script as root otherwise

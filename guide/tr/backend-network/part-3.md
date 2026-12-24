@@ -219,16 +219,20 @@ Bir dosyanın tamamını ikili modda okur. Açılamazsa hiçbir şey döndürmez
 
 Baytları küçük harfli hex metnine çevirir. İkili imzaları JSON'a koymak için kullanılır.
 
+#### `around(config)`
+
+Bu sunucunun çevresindeki unit'lerin, betiklerin ve ayarların, çalıştırdığı sürümle gelip gelmediği. `install.sh` onları bitirince sürümlerinin sırasını `release_state_path/system` dosyasına yazar. `whole`: o sürüm ya da o zamandan beri geri dönülmüş daha yenisi, ya da sürümden gelmeyen bir sunucu. `unfinished`: dosya daha eskidir ya da `none` der; bir kurulum yarıda kesilmiştir, sonraki alım onu tamamlar. `files`: böyle bir dosya yoktur; daha eski bir `ansekai-release` oraya sürümün yalnızca dosyalarını koymuştur.
+
 #### `signed_manifest(path)`, `most_run(path)`
 
-`signed_manifest`: bir manifest ve `.sig` dosyası yerindeyse gerçek yolu. `latest.json` bağlantısı bir kez izlenir; böylece `release.sh` bağlantıyı çevirirken metin ve imza aynı sürümündür. `most_run`: gossip'in bildiği sunucuların en az yarısı bir manifest'in sürümünü çalıştırıyor mu.
+`signed_manifest`: bir manifest ve `.sig` dosyası yerindeyse gerçek yolu. `latest.json` bağlantısı bir kez izlenir; böylece `release.sh` bağlantıyı çevirirken metin ve imza aynı sürümündür. Sürüm anahtarlarının listesi de aynı şekilde okunur. `most_run`: gossip'in bildiği sunucuların en az yarısı bir manifest'in sürümünü çalıştırıyor mu.
 
 #### `manifest_path(request, config)`
 
 Hangi manifest'in sunulacağını seçer. `want` sorgu değeri, soranın neye ihtiyacı olduğunu söyler: main'in ya da bir admin'in istediği kurulum için `latest`, açılan bir node için `approved`.
 
-- Main'de (`releases_path/latest.json` vardır): `latest` onu alır. `approved`, `rollouts::approved` sonucunun `release-<n>.json` dosyasını alır, ya da hiçbir şey. Önceki bir `release.sh` bir şey söylemez: o da en yenisini alır, ama rollout `stopped` iken onaylanmış olanı.
-- Node'da: `release_state_path/manifest.json`, yani kendi kurduğu. `trying` dosyası oradayken (sağlık kontrolü sürüyor) vermez; `approved` için yalnızca `most_run` ise verir: main yokken açılan bir node, ağın çalıştırdığını alır, canary'nin denediğini değil.
+- Main'de (`releases_path/latest.json` vardır): `latest` onu alır. `approved`, `rollouts::approved` sonucunun `release-<n>.json` dosyasını alır, ya da hiçbir şey. 1.18'e kadarki bir `release.sh` bir şey söylemez ve başlangıçta bir sürümün yalnızca dosyalarını alır: `rollouts::asking` iken en yenisini alır, o kurulumlar bütündür; aksi halde hiçbir şey almaz.
+- Node'da: `release_state_path/manifest.json`, yani kendi kurduğu. `trying` dosyası oradayken (sağlık kontrolü sürüyor) vermez, bir şey söylemeyen birine de; `approved` için yalnızca `most_run` ise verir: main yokken açılan bir node, ağın çalıştırdığını alır, canary'nin denediğini değil.
 
 Hiçbiri yoksa hiçbir şey döndürmez, route 404 ile cevap verir.
 
@@ -254,7 +258,7 @@ Route `POST /api/network/release/take`. Main'den değilse: 404 `not_found` (rout
 
 #### `take_state(request, config)`
 
-Route `GET /api/network/release/take`. Yalnızca main'den (aksi halde 404). `update_path/take-state.json` dosyasını okur (`ansekai-release take` komutunun en son yazdığı: durum, sürüm, son satır). Yoksa ya da JSON nesnesi değilse boş bir nesne kullanılır. `asked` alanını, `take.json` dosyasının hâlâ var olup olmadığına göre ayarlar (istenmiş ama henüz başlamamış). JSON'u döndürür.
+Route `GET /api/network/release/take`. Yalnızca main'den (aksi halde 404). `update_path/take-state.json` dosyasını okur (`ansekai-release take` komutunun en son yazdığı: durum, sürüm, son satır). Yoksa ya da JSON nesnesi değilse boş bir nesne kullanılır. `system` alanını `around` ile, `runs` alanını bu sunucunun çalıştırdığı sürümün numarasıyla, `asked` alanını `take.json` dosyasının hâlâ var olup olmadığına göre ayarlar (istenmiş ama henüz başlamamış). JSON'u döndürür.
 
 #### `releases::add_routes(router, config)`
 
@@ -301,9 +305,14 @@ Tek bir üye satırını günceller. Yeni durum `done`, `failed` veya `skipped` 
 
 Bir node'dan sürümü almasını ister: user `-`, game `-` için 60 saniyelik bir ticket ile `homes::call_member(name, "POST", "/api/network/release/take", {sequence, id}, ...)` çağırır. `id`, `now_ms()` değeridir ve bu isteği eski bir istekten ayırt etmek için sonradan kullanılır. Sonuçlar: durum 200 ise state `asked` olur, progress ve message temizlenir, `ask_id` ve `asked_at` saklanır. Durum 404 böyle bir route'u olmayan eski bir yapı demektir: üye `old_build` mesajıyla `failed` olur ve tüm rollout `failed` olur (yorum, `ship.sh` betiğinin sürümü o node'a bir kez götürmesi gerektiğini söyler). Diğer her şey (cevap yok, başka durum) yalnızca `unreachable` mesajını ayarlar; node bir sonraki adımda tekrar istenir.
 
-#### `follow(database, sequence, member, on_it)`
+#### `follow(database, sequence, member, on_it, stays)`
 
-`asked` durumundaki bir node için: ona `GET /api/network/release/take` çağırır. Kullanılabilir cevap yoksa ya da cevabın `id` değeri üyenin `ask_id` değerine eşit değilse geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez). `done`, node'un sağlık kontrolünden geçtiği anlamına gelir: `sequence` bu sürüm ya da daha yenisiyse üye `done` olur. `nothing` de aynı şekilde sayılır, node'da sürüm zaten vardır; daha eski bir `release.sh` orada numara vermez, o zaman `on_it` (gossip onu bu sürümde gösteriyor) karar verir. Aksi halde `failed`, `held`, `nothing` ve daha eski bir sürümle gelen `done` (main node'a cevap vermedi, geride kalan bir üye verdi) üyeyi `failed` yapar (mesaj: `failed` için node'un mesajı, aksi halde bir kelime) ve rollout `failed` olur. Aksi halde durum metni değiştiyse `progress` olarak saklanır. Bu alanları node yazar: başka türde bir alan yok sayılır, durum 40, mesaj 500 harfte kesilir.
+`asked` durumundaki bir node'a ve sürümde kalan her açık node'a (`stays`: üst üste `kSteadyChecks` kontrol) `GET /api/network/release/take` çağırır. Kullanılabilir bir cevap yoksa geri döner ve bekler (kurmak için yeniden başlayan bir node cevap vermez). Bir node ancak unit'leri ve betikleri de o sürümünse `done` olur: `system` alanı `whole`'dur, ya da önceki bir sunucu gibi bundan hiç söz etmez. O zaman:
+
+- sürümde kalan bir node, onu oraya kim getirmiş olursa olsun, `done` olur;
+- bu isteğin `id`'siyle gelen `done`, node'un sağlık kontrolünden geçtiği anlamına gelir: `sequence` bu sürüm ya da daha yenisiyse üye `done` olur. `nothing` de aynı şekilde sayılır, node'da sürüm zaten vardır; daha eski bir `release.sh` orada numara vermez, o zaman `on_it` karar verir: gossip onu bu sürümde gösteriyordur ya da kendi cevabı öyle diyordur (`runs`); yeniden başlamanın hemen ardından cevap daha günceldir.
+
+Aksi halde üye ve onunla rollout `failed` olur: `failed` için node'un mesajıyla; sürümde yalnızca dosyalarıyla biten ya da kalan bir node için `ship.sh`'i söyleyen bir mesajla; `held`, `nothing` ve daha eski bir sürümle gelen `done` için (main node'a cevap vermedi, geride kalan bir üye verdi) o kelimeyle; ve node'dan 30 saat önce istenmiş (`kLongestTake`) ama kurulumu bitmiyorsa. Bunların hiçbiri değilse ve durum metni değiştiyse `progress` olarak saklanır. Bu alanları node yazar: başka türde bir alan yok sayılır, durum 40, mesaj 500 baytta `core::start_of` ile kesilir, asla bir harfin içinden değil.
 
 #### `unblock(database, sequence)`
 
@@ -319,7 +328,7 @@ Bir rollout'un üyelerini `position` sırasıyla `Member` yapılarına okur.
 
 1. `latest.json` içindeki `sequence`, `rollouts` tablosundaki en büyük değerden yüksekse `open_rollout` çağrılır.
 2. `running`, `paused` veya `failed` durumundaki en yeni rollout alınır. Yoksa: geri dön.
-3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip onu `kSteadyChecks` kontrol boyunca üst üste bu sürümde ya da daha yenisinde gösterdiyse (`runs`, `steady`) `done` işaretlenir: sürümü kendi açılışında ya da `ship.sh` ile almıştır; değilse ve `asked` olup gossip'te `dead` değilse `follow` çağrılır. İstenmiş bir node için gossip tek başına beklemeyi hemen bitirmez, sağlık kontrolü sürerken de o sürümü gösterir. Oradaki bir istisna loglanır ve sıradaki üyeyle devam edilir.
+3. Gossip `health()` okunur. `waiting`, `asked` veya `failed` durumundaki her üye için: artık `network_members` içinde değilse `skipped` (`removed`) işaretlenir; değilse gossip onu `kSteadyChecks` kontrol boyunca üst üste bu sürümde ya da daha yenisinde gösterdiyse (`runs`, `steady`), ya da `asked` olup gossip'te `dead` değilse `follow` çağrılır. İstenmiş bir node için gossip tek başına beklemeyi hemen bitirmez, sağlık kontrolü sürerken de o sürümü gösterir. Oradaki bir istisna loglanır ve sıradaki üyeyle devam edilir.
 4. `unblock` çağrılır.
 5. Rollout durumu yeniden okunur; `running` değilse (paused veya failed) yalnızca izler ve geri döner.
 6. Her üye `done` veya `skipped` ise rollout `done` işaretlenir ve bir satır yazdırılır.
@@ -348,9 +357,9 @@ Route `POST /api/admin/network/rollout`. Admin değilse: 404. Aktif (`running`, 
 
 Sonra `admin_rollout(request)` ile cevap verir.
 
-#### `rollouts::approved(database)`, `rollouts::stopped(database)`
+#### `rollouts::approved(database)`, `rollouts::asking(database)`
 
-`approved`: onaydan geçmiş en yüksek sequence: en az bir `done` node'u olan (ya da hiç node'u olmayan) `done` durumunda bir rollout, ya da bir node'u `canary_minutes` süresinden beri `done` olan `running` durumunda bir rollout. Yoksa hiçbir şey. `stopped`: en yeni rollout `paused` ya da `failed` mi. İkisini de `releases.cpp` sorar.
+`approved`: onaydan geçmiş en yüksek sequence: en az bir `done` node'u olan (ya da hiç node'u olmayan) `done` durumunda bir rollout, ya da bir node'u `canary_minutes` süresinden beri `done` olan `running` durumunda bir rollout. Yoksa hiçbir şey. `asking`: en yeni rollout `running` ve node'larından biri son beş dakikada (`kMayAsk`) `asked` mi oldu, ya da `ask` tam bu anda birini mi çağırıyor: node sürümü veritabanı bilmeden önce isteyebilir. Eski bir araç odaları bitince yeniden gelir ama ilk aldığıyla devam eder, bu yüzden beş dakika yeter. İkisini de `releases.cpp` sorar.
 
 #### `rollouts::run(stop, config)`
 

@@ -276,6 +276,11 @@ bool ansekai::usage::shared::from_before(const std::string &member)
     return members()->before.contains(member);
 }
 
+bool ansekai::usage::shared::any_before()
+{
+    return !members()->before.empty();
+}
+
 /**
  * A number of a row
  */

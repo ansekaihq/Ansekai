@@ -15,18 +15,18 @@ KEYS=${ANSEKAI_KEYS:-$HOME/.ansekai/release-keys}
 
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-# Ed25519 that signs a whole file needs OpenSSL 3, the openssl of macOS is LibreSSL
+# Ed25519 that signs a whole file needs OpenSSL 3 or newer, the openssl of macOS is LibreSSL
 pick_openssl() {
     local candidate
     for candidate in "${OPENSSL:-}" openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
         [[ -n $candidate ]] && command -v "$candidate" >/dev/null || continue
-        if "$candidate" version 2>/dev/null | grep -q '^OpenSSL 3'; then
+        if "$candidate" version 2>/dev/null | grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.'; then
             echo "$candidate"
             return
         fi
     done
 
-    fail "OpenSSL 3 is needed. On macOS: brew install openssl@3"
+    fail "OpenSSL 3 or newer is needed. On macOS: brew install openssl@3"
 }
 
 OPENSSL=$(pick_openssl)
@@ -91,10 +91,11 @@ for stopped in revoke:
 keys["sequence"] += 1
 json.dump(keys, open(path + ".new", "w"), indent=2)
 EOF
-    mv "$KEYS/release-keys.json.new" "$KEYS/release-keys.json"
-
+    # Signed before it takes the place of the last one: with a wrong password the last list stays with its signature
     echo "The password of the root key:"
-    "$OPENSSL" pkeyutl -sign -inkey "$KEYS/root.key" -rawin -in "$KEYS/release-keys.json" -out "$KEYS/release-keys.json.sig"
+    "$OPENSSL" pkeyutl -sign -inkey "$KEYS/root.key" -rawin -in "$KEYS/release-keys.json.new" -out "$KEYS/release-keys.json.sig.new"
+    mv "$KEYS/release-keys.json.sig.new" "$KEYS/release-keys.json.sig"
+    mv "$KEYS/release-keys.json.new" "$KEYS/release-keys.json"
     cp "$KEYS/release-keys.json" "$KEYS/release-keys.json.sig" .
 
     show

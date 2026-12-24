@@ -35,7 +35,7 @@ share() thread'i, her 2 sn (kSharePeriod)
   ScyllaDB bağlı ve node'un adı var mı?
     tell()        -> signed_usage "saves"   (bayt toplamı, her 60 sn hepsini yeniden yaz)
     learn()       -> elsewhere{others, here, servers, fetched}
-    tell_months() -> ayın signed_usage satırı (her 30 sn)
+    tell_months() -> ayın signed_usage satırı (her 30 sn), sonra her şeyin ne zamana kadar söylendiğini yazan bir "told" satırı
     biçim 3'ten önceki üyeler için account_usage, monthly_usage, monthly_compute içinde imzasız kopyalar
   her spend_every sn:
     check_limits(db)

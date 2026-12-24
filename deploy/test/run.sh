@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The deploy on real machines in small: two Debian 13 containers with systemd, a main and a node, SSH between them as a user with sudo
+# The deploy on real machines in small: two Debian 13 containers with systemd, or Ubuntu 26.04 with BASE=ubuntu:26.04, a main and a node, SSH between them as a user with sudo
 # like admin on AWS. The server and the panel are stand-ins (stub/), everything else is the real release.sh, ship.sh and install.sh:
 # a new server from nothing, an update that waits for its rooms, --now, a broken release that goes back, a restart, a second run, and a rollout.
 #
@@ -19,7 +19,7 @@ on() { local box=$1; shift; docker exec "$box" bash -c "$*"; }
 
 say "Image"
 # The Debian the releases are built in
-base=$(sed -n 's/^IMAGE=//p' "$deploy/release.sh")
+base=${BASE:-$(sed -n 's/^IMAGE=//p' "$deploy/release.sh")}
 docker build -q --network host --build-arg "BASE=$base" -t "$image" - >/dev/null <<'DOCKER'
 ARG BASE
 FROM $BASE
@@ -27,8 +27,10 @@ FROM $BASE
 RUN printf 'Acquire::Retries "10";\nAcquire::http::Pipeline-Depth "0";\n' >/etc/apt/apt.conf.d/80-network
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus openssh-server openssh-client sudo python3 curl \
         ca-certificates openssl rsync xz-utils tar gnupg iproute2 procps && apt-get clean
-# install.sh in the containers asks over HTTPS
-RUN sed -i 's|http://deb|https://deb|' /etc/apt/sources.list.d/debian.sources
+# install.sh in the containers asks over HTTPS, Ubuntu has its other mirrors
+RUN sed -i 's|http://deb|https://deb|' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true
+# What Ubuntu comes with and restarts services after an update by itself
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends needrestart && apt-get clean
 RUN useradd -m -s /bin/bash admin && echo 'admin ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/admin && systemctl enable ssh
 CMD ["/sbin/init"]
 DOCKER
@@ -67,7 +69,8 @@ mv /tmp/root /root/root-key'
 
 # A release from the stand-ins and the deploy of this tree; rooms= is how many rooms its server plays, broken=yes never answers, broken=crashes answers
 # and dies again, broken=migration has one that doesn't run
-# Its files are of a user with a number of its own, like a clone in a home folder
+# Its files are of a user with a number of its own, like a clone in a home folder. docs=no has none, tools= is another deploy folder than the one of this
+# tree. A script says which release it is from, a server that has only the files of a release still runs the one before
 release() {
     local version=$1 rooms=$2 broken=${3:-no}
     on main "set -e
@@ -79,8 +82,9 @@ echo $rooms >\$stage/src/Ansekai/backend/build/rooms
 [[ $broken == no || $broken == migration ]] || echo $broken >\$stage/src/Ansekai/backend/build/broken
 [[ $broken != migration ]] || touch \$stage/src/Ansekai/backend/build/migrate-fails
 cp /opt/deploy/test/stub/server.mjs \$stage/src/Ansekai/frontend/
-mkdir -p \$stage/src/Docs/.next && cp /opt/deploy/test/stub/docs.mjs \$stage/src/Docs/server.mjs
-cp -a /opt/deploy \$stage/src/Ansekai/deploy && rm -rf \$stage/src/Ansekai/deploy/test
+[[ ${docs:-yes} == no ]] || { mkdir -p \$stage/src/Docs/.next/server && cp /opt/deploy/test/stub/docs.mjs \$stage/src/Docs/server.mjs && echo $version >\$stage/src/Docs/.next/server/pages; }
+cp -a ${tools:-/opt/deploy} \$stage/src/Ansekai/deploy && find \$stage/src/Ansekai/deploy/test -delete
+echo '# of release $version' >>\$stage/src/Ansekai/deploy/scripts/os-check.sh
 chown -R 1234:1234 \$stage
 chmod 755 \$stage
 tar -czf /opt/ansekai/releases/ansekai-$version.tar.gz -C \$stage .
@@ -99,10 +103,23 @@ boots() {
     for _ in $(seq 1 90); do on node 'systemctl is-active --quiet ansekai-backend' 2>/dev/null && break; sleep 1; done
     on node 'systemctl is-active --quiet ansekai-backend' || fail "the server didn't start with the machine: $(on node 'journalctl -u ansekai-release-check -u ansekai-backend -n 30 -o cat')"
 }
-# The check of a release after a start ends in the background
+# What a start does about releases ends in the background: the check of one that never had it, then the look for the one of the network and its install
 settles() {
-    for _ in $(seq 1 150); do on node 'test ! -e /var/lib/ansekai-release/trying && [[ $(systemctl show -p ActiveState --value ansekai-release-confirm) != activating ]]' && return 0; sleep 2; done
-    fail "the release after a start was never checked: $(on node 'journalctl -u ansekai-release-confirm -n 20 -o cat')"
+    sleep 2
+    for _ in $(seq 1 300); do
+        on node 'test ! -e /var/lib/ansekai-release/trying && ! systemctl list-jobs --no-legend | grep -q ansekai-release &&
+            [[ $(systemctl show -p ActiveState --value ansekai-release-confirm ansekai-release-take | tr "\n" " ") != *activating* ]]' && return 0
+        sleep 2
+    done
+    fail "what a start does never ended: $(on node 'journalctl -u ansekai-release-confirm -u ansekai-release-take -n 30 -o cat')"
+}
+# Whether the units and scripts around the server came with the release it runs
+whole() {
+    local version
+    version=$(current)
+    version=${version#releases/}
+    [[ $(state system) == "$(says | cut -d' ' -f1) $version" && $(on node 'tail -n 1 /usr/local/sbin/ansekai-os-check') == "# of release $version" ]] ||
+        fail "the node runs $version with the scripts of $(on node 'tail -n 1 /usr/local/sbin/ansekai-os-check') after $1, it says $(state system)"
 }
 
 say "A new server from nothing, as a user with sudo"
@@ -145,6 +162,7 @@ door=$(on node 'for path in /api/site /api/setup /api/docs/../site /api/docs/pag
 [[ $(on node 'stat -c "%U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile' | sort -u | tr '\n' ' ') == "root:caddy 640 root:root 600 " ]] ||
     fail "the files with the secret are readable by others: $(on node 'stat -c "%n %U:%G %a" /etc/ansekai/panel.env /etc/ansekai/docs.env /etc/caddy/Caddyfile')"
 
+whole "a first install"
 [[ $(says) == "1 1" && -z $(state trying) && $(state release) == 1 ]] || fail "the node says it runs $(says), it saw $(state release) and tries $(state trying)"
 [[ $(on node 'stat -c "%U %a" /var/lib/ansekai-release/manifest.json /var/lib/ansekai-release/release /opt/ansekai/current/manifest.json' | sort -u) == "root 644" ]] || fail "the server can't read which release it runs"
 
@@ -168,6 +186,12 @@ on node 'grep -q "no room is left" /var/lib/ansekai-release/ship.log' || fail "t
 migrated() { on node "cd / && runuser -u postgres -- psql -d ansekai -tAc \"SELECT count(*) FROM stub_migrated WHERE folder LIKE '%/$1/%'\""; }
 [[ $(migrated 20260101-000002) == 1 && $(on node "cd / && runuser -u postgres -- psql -d ansekai -tAc \"SELECT alive FROM stub_migrated WHERE folder LIKE '%/20260101-000002/%'\"") == t ]] ||
     fail "the migrations didn't run while the server before still served: $(on node 'cd / && runuser -u postgres -- psql -d ansekai -c "SELECT * FROM stub_migrated"')"
+
+# The user of the server reaches no lock of root: who can open its file or has it open can hold an install or a backup away for good
+on node 'grep -q "stub migrates .* holds nothing" /var/lib/ansekai-release/ship.log' || fail "the migrations hold a lock of root: $(on node 'grep "stub migrates" /var/lib/ansekai-release/ship.log')"
+on node 'for lock in install database; do test -e /var/lib/ansekai-release/locks/$lock && ! runuser -u ansekai -- flock -n /var/lib/ansekai-release/locks/$lock true 2>/dev/null || exit 1; done' ||
+    fail "the server can take a lock of root: $(on node 'ls -laR /var/lib/ansekai-release/locks')"
+[[ -z $(on node 'find /var/lib/ansekai-release /opt/ansekai /etc/ansekai -name "*lock" -perm /066 -not -path "*/node/*"') ]] || fail "a lock file is open to others: $(on node 'find /var/lib/ansekai-release -name "*lock*" -ls')"
 
 say "--now doesn't wait"
 release 20260101-000003 5
@@ -224,18 +248,23 @@ wait_for_ship() {
 }
 # Killed with no chance to clean up, like by a power cut: the next start of the machine is the first on the release, it checks it
 on main 'bash /opt/deploy/ship.sh --now admin@node >/tmp/killed.log 2>&1 &'
-for _ in $(seq 1 120); do [[ -n $(state trying) ]] && break; sleep 1; done
+for _ in $(seq 1 120); do [[ -n $(state trying) && $(current) == releases/20260101-000043 ]] && break; sleep 1; done
 [[ $(state trying) == "7 20260101-000043" ]] || fail "the release isn't on trial while it is installed: $(state trying)"
 boots
 settles
 wait_for_ship
 [[ $(current) == releases/20260101-000043 && $(says) == "7 7" && $(state release) == 7 ]] || fail "the node runs $(current), says $(says) and saw $(state release) after the machine went down in an install"
+whole "an install that went with its machine"
+# This one was the server's own and its log is in the journal too: the code of the setup page is only where root reads
+on node 'grep -q "ANSEKAI_SETUP_TOKEN, only root reads it" /var/lib/ansekai-release/start.log' || fail "the start didn't install, or shows the code: $(on node 'tail -n 20 /var/lib/ansekai-release/start.log')"
+on node "journalctl -o cat | grep -q '$token'" && fail "the journal has the code of the setup page"
+[[ $(on node 'stat -c "%U %a" /var/lib/ansekai-release/start.log') == "root 600" ]] || fail "others read the log of a start"
 on node 'journalctl -b -u ansekai-release-confirm -o cat | grep -q "release 20260101-000043 answers"' || fail "nobody checked the release after the start: $(on node 'journalctl -u ansekai-release-confirm -n 20 -o cat')"
 
 # The same with a release that doesn't answer: the start takes it back
 release 20260101-000044 0 yes
 on main 'bash /opt/deploy/ship.sh --now admin@node >/tmp/killed.log 2>&1 &'
-for _ in $(seq 1 120); do [[ -n $(state trying) ]] && break; sleep 1; done
+for _ in $(seq 1 120); do [[ -n $(state trying) && $(current) == releases/20260101-000044 ]] && break; sleep 1; done
 boots
 settles
 wait_for_ship
@@ -353,6 +382,7 @@ on node 'ansekai-release update >/tmp/plain.log 2>&1 && grep -q "http://main:808
 on node 'echo ANSEKAI_INSECURE_NETWORK=true >>/etc/ansekai/ansekai.env'
 # The restart checks the release of the network before the server starts, there is nothing newer yet
 on node 'echo 2 >/opt/ansekai/current/src/Ansekai/backend/build/rooms && systemctl restart ansekai-backend'
+settles
 release 20260101-000007 0
 # What the server writes when the main asks, ansekai-release-take.path starts the take as root
 on node 'echo "{\"sequence\": 7, \"id\": 77}" >/var/lib/ansekai/update/take.json'
@@ -369,6 +399,7 @@ python3 -c 'import json, sys; s = json.loads(sys.argv[1]); sys.exit(0 if s["id"]
     fail "the take didn't install the newest release: $state"
 }
 [[ $(current) == releases/20260101-000008 ]] || fail "the node runs $(current)"
+whole "a rollout"
 on node 'grep -q "no room is left" /var/lib/ansekai-release/take.log' || fail "the take didn't wait for the rooms"
 on node 'test ! -e /var/lib/ansekai/update/request.json -a ! -e /var/lib/ansekai/update/take.json' || fail "the node still takes no rooms after the take"
 on node 'grep -q "setup code" /var/lib/ansekai-release/take.log' && fail "a server that is set up already was told to set itself up"
@@ -378,34 +409,41 @@ on node 'runuser -u ansekai -- mkfifo /var/lib/ansekai/update/take.json'
 for _ in $(seq 1 30); do on node 'test ! -e /var/lib/ansekai/update/take.json && ! systemctl is-active --quiet ansekai-release-take && [[ $(systemctl show -p ActiveState --value ansekai-release-take) != activating ]]' && break; sleep 1; done
 on node 'test ! -e /var/lib/ansekai/update/take.json && [[ $(systemctl show -p ActiveState --value ansekai-release-take) != activating ]]' || fail "a FIFO holds the take: $(on node 'systemctl status ansekai-release-take')"
 
-say "A start takes only a release the main approved, and checks it"
+say "A start takes only a release the main approved, whole and checked"
 restarts() { on node 'systemctl restart ansekai-backend' || fail "the server didn't restart"; }
-log_of_start() { on node 'journalctl -u ansekai-release-check -n 12 -o cat'; }
+log_of_start() { on node 'journalctl -u ansekai-release-check -n 12 -o cat; cat /var/lib/ansekai-release/start.log'; }
 # Its canary still runs it, or the admin stopped it: no member stands in for the main on that
 release 20260101-000081 0
 on main ': >/tmp/approved'
 restarts
+settles
 [[ $(current) == releases/20260101-000008 && $(says) == "13 13" ]] && log_of_start | grep -q "has no release for this server now" || fail "a start took a release nobody approved: $(current), $(log_of_start)"
 # A renewed certificate restarts the server too, that is no reason for another release
 on main 'rm /tmp/approved'
 on node 'touch /run/ansekai-keep-release'
 restarts
-[[ $(current) == releases/20260101-000008 ]] || fail "a restart about the certificate took a release"
-on node 'test ! -e /run/ansekai-keep-release' || fail "the note of the certificate stayed, the server would never take a release again"
+settles
+[[ $(current) == releases/20260101-000008 ]] && on node 'test ! -e /run/ansekai-keep-release' || fail "a restart about a certificate took a release: $(current)"
 # Another install that runs looks after its release itself
-on node 'flock /var/lib/ansekai-release/install.lock sleep 10 & sleep 1; systemctl restart ansekai-backend; wait'
+on node 'flock /var/lib/ansekai-release/locks/install sleep 10 & sleep 1; systemctl restart ansekai-backend; wait'
+settles
 [[ $(current) == releases/20260101-000008 ]] || fail "a start in the middle of an install took a release of its own"
+# The server starts on what it has and takes the release then like in a rollout, with its scripts and units: only its install.sh brings those
 restarts
+[[ $(current) == releases/20260101-000008 ]] || fail "a start put a release in place before anybody could check it: $(current)"
 settles
 [[ $(current) == releases/20260101-000081 && $(says) == "14 14" && $(state release) == 14 ]] || fail "a start didn't take the approved release: $(current), $(log_of_start)"
+whole "a start"
+on node 'test ! -e /var/lib/ansekai/update/request.json' || fail "the node takes no rooms after a start took a release"
 
 # One that doesn't answer goes back by itself, and the next start leaves it alone
 release 20260101-000082 0 yes
 restarts
 settles
-[[ $(current) == releases/20260101-000081 && $(says) == "14 14" && $(state went-back) == 15 ]] || fail "a start on a broken release: $(current), $(says), $(on node 'journalctl -u ansekai-release-confirm -n 12 -o cat')"
+[[ $(current) == releases/20260101-000081 && $(says) == "14 14" && $(state went-back) == 15 ]] || fail "a start on a broken release: $(current), $(says), $(log_of_start)"
 on node 'systemctl is-active --quiet ansekai-backend' || fail "the server doesn't run after a start on a broken release"
 restarts
+settles
 [[ $(current) == releases/20260101-000081 && -z $(state trying) ]] && log_of_start | grep -q "went back from release" || fail "the next start took the broken release again: $(log_of_start)"
 
 say "A take the main asked for survives the machine going down"
@@ -424,6 +462,7 @@ drains() {
 }
 on node 'echo 4 >/opt/ansekai/current/src/Ansekai/backend/build/rooms'
 restarts
+settles
 release 20260101-000083 0
 # The canary is asked, no start would take the release yet
 on main ': >/tmp/approved'
@@ -442,6 +481,7 @@ say "Two updates at once"
 # The take waits for the rooms when ship.sh brings the same release at once: the rooms aren't cut by the take, and it ends well too
 on node 'echo 50 >/opt/ansekai/current/src/Ansekai/backend/build/rooms'
 restarts
+settles
 release 20260101-000084 0
 on node 'echo "{\"sequence\": 18, \"id\": 80}" >/var/lib/ansekai/update/take.json'
 drains
@@ -455,7 +495,85 @@ on node 'timeout 170 ansekai-release drain 1 >/tmp/undrained.log 2>&1 & sleep 5;
     fail "a drain whose request went installed under its rooms: $(on node 'cat /tmp/undrained.log')"
 on node 'ansekai-release undrain; echo 0 >/opt/ansekai/current/src/Ansekai/backend/build/rooms'
 restarts
+settles
 on main 'rm -f /tmp/approved'
+
+say "A server that starts again and again keeps no release away"
+# Each start takes the request away: the wait for the rooms began anew every time, and what waited may be the release that mends the server
+on node 'echo crashes >/opt/ansekai/current/src/Ansekai/backend/build/broken && systemctl restart ansekai-backend; timeout 200 ansekai-release drain 24 >/tmp/crashing.log 2>&1'
+on node 'grep -qE "starts again and again|doesn.t run" /tmp/crashing.log' || fail "a drain waits for a server that keeps dying: $(on node 'cat /tmp/crashing.log')"
+# One that lets no request stay is waited for until the deadline and no longer, whatever it says
+on node 'unlink /opt/ansekai/current/src/Ansekai/backend/build/broken; systemctl restart ansekai-backend; ansekai-release undrain; echo 3 >/opt/ansekai/current/src/Ansekai/backend/build/rooms
+    runuser -u ansekai -- timeout 200 bash -c "while :; do unlink /var/lib/ansekai/update/request.json 2>/dev/null; sleep 0.2; done" &
+    timeout 200 ansekai-release drain 0 >/tmp/refused.log 2>&1; pkill -u ansekai -f "update/request.json"; ansekai-release undrain; true'
+on node 'grep -q "the deadline passed" /tmp/refused.log' || fail "a server that takes the request away is waited for past the deadline: $(on node 'cat /tmp/refused.log')"
+on node 'echo 0 >/opt/ansekai/current/src/Ansekai/backend/build/rooms'
+restarts
+settles
+
+# systemd that doesn't answer for a moment, like while it starts itself anew, isn't a server that stopped: a drain asks again
+on node 'mkdir -p /opt/stub && printf "#!/bin/sh\nif [ \"\$1\" = show ] && [ \$((\$(date +%%s) - \$(stat -c %%Y /opt/stub/since))) -lt 24 ]; then echo no answer >&2; exit 1; fi\nexec /usr/bin/systemctl \"\$@\"\n" >/opt/stub/systemctl && chmod 755 /opt/stub/systemctl && touch /opt/stub/since &&
+    PATH=/opt/stub:$PATH timeout 170 ansekai-release drain 1 >/tmp/silent.log 2>&1; ansekai-release undrain; find /opt/stub -delete'
+on node 'grep -q "no room is left" /tmp/silent.log' || fail "systemd without an answer ended a drain: $(on node 'cat /tmp/silent.log')"
+
+say "A server systemd gave up on comes back, and stays whole under a new number"
+release 20260101-000085 0
+on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "an update failed"
+# It dies at once until systemd refuses to start it: the release before has to start all the same
+limit() { on node "mkdir -p /etc/systemd/system/$1.d && printf '[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=$2\n' >/etc/systemd/system/$1.d/test.conf && systemctl daemon-reload"; }
+unlimit() { on node "find /etc/systemd/system/$1.d -delete && systemctl daemon-reload"; }
+limit ansekai-backend.service 3
+on node 'printf "#!/bin/sh\nexit 1\n" >/opt/ansekai/current/src/Ansekai/backend/build/ansekai && systemctl reset-failed ansekai-backend; systemctl restart ansekai-backend;
+    for _ in $(seq 1 60); do test "$(systemctl show -p ActiveState --value ansekai-backend)" = failed && exit 0; sleep 1; done; exit 1' || fail "the test didn't bring the server to its limit"
+on node 'ansekai-release rollback >/tmp/back.log 2>&1' || fail "the release before didn't come back: $(on node 'tail -n 5 /tmp/back.log; systemctl status ansekai-backend | head -5')"
+[[ $(current) == releases/20260101-000084 ]] && on node 'systemctl is-active --quiet ansekai-backend' || fail "after a rollback from a server that dies the node runs $(current)"
+unlimit ansekai-backend.service
+# Units and scripts that were left half done, and a release that can't be installed again because a newer one was here: no rooms end for that
+units=$(state system)
+on node 'echo none >/var/lib/ansekai-release/system'
+restarts
+settles
+on node 'grep -q "can.t be installed again" /var/lib/ansekai-release/start.log && ! grep -q "takes no new rooms" /var/lib/ansekai-release/start.log' || fail "a start ended the rooms for an install that can't be: $(log_of_start)"
+on node "echo '$units' >/var/lib/ansekai-release/system"
+# The way the README takes the whole network back: the server that went back gets the new number and nothing else, also at its next start
+pid=$(on node 'systemctl show -p MainPID --value ansekai-backend')
+number=$(on main 'bash /opt/deploy/release.sh announce 20260101-000084 | sed "s/.*release-\([0-9]*\).json/\1/"')
+on node 'echo "{\"sequence\": 1, \"id\": 81}" >/var/lib/ansekai/update/take.json'
+[[ $(ended 81) == "81 done $number" && $(says) == "$number $number" && $(on node 'systemctl show -p MainPID --value ansekai-backend') == "$pid" ]] || fail "a node that went back takes the new number wrong: $(take_state), $(says)"
+[[ $(state system) == "$number 20260101-000085" ]] || fail "the units of a node that went back aren't whole under the new number: $(state system)"
+settles
+restarts
+settles
+on node 'grep -q "nothing newer to take" /var/lib/ansekai-release/start.log && ! grep -q "installed once more" /var/lib/ansekai-release/start.log' || fail "a node that went back is installed again: $(log_of_start)"
+
+say "A held server refuses an install before anything changes, and what the admin switched off stays off"
+# A path unit that failed because its service reached its limit: no rollout reaches the node until something clears it, like the next install
+limit ansekai-release-take.service 1
+on node 'for _ in $(seq 1 60); do test "$(systemctl show -p ActiveState --value ansekai-release-take.path)" = failed && break; runuser -u ansekai -- touch /var/lib/ansekai/update/take.json; sleep 2; done
+    test "$(systemctl show -p ActiveState --value ansekai-release-take.path)" = failed && unlink /var/lib/ansekai/update/take.json' || fail "the test didn't bring the path unit to its limit"
+release 20260101-000086 0
+around() { on node 'find /etc/ansekai /etc/caddy /etc/systemd/system /etc/sysctl.d /usr/local/sbin /opt/ansekai/releases -maxdepth 2 \( -type f -o -type l \) ! -name members -printf "%p %l %s %T@\n" | sort | sha256sum; readlink /opt/ansekai/current'; }
+before=$(around)
+on node 'touch -d "2020-01-01" /etc/ansekai/hold-release'
+held=$(on main 'bash /opt/deploy/ship.sh --now admin@node 2>&1') && fail "an install on a held server counted as done"
+[[ $held == *"this server keeps its release"* || $held == *"the server keeps its release"* ]] || fail "ship.sh doesn't say that the server is held: $held"
+on node 'bash /opt/ansekai/current/src/Ansekai/deploy/install.sh --package /opt/ansekai/releases/latest.json >/tmp/held.log 2>&1' && fail "install.sh installed on a held server"
+on node 'grep -q "this server keeps its release" /tmp/held.log' || fail "install.sh doesn't say that the server is held: $(on node 'tail -n 3 /tmp/held.log')"
+on node 'unlink /etc/ansekai/hold-release'
+[[ $(around) == "$before" ]] || fail "a refused install changed the server"
+# A masked unit and a file that is a link to /dev/null
+on node 'ln -sfn /dev/null /etc/sysctl.d/90-ansekai.conf; systemctl disable --now ansekai-backup.timer 2>/dev/null; ln -sfn /dev/null /etc/systemd/system/ansekai-backup.timer; systemctl daemon-reload'
+# What apt starts is told to restart nothing, and the packages asked for stay as they are while rooms may run
+on node 'printf "APT::Update::Post-Invoke {\"echo mode \$NEEDRESTART_MODE >>/tmp/apt-mode\";};\n" >/etc/apt/apt.conf.d/99-test'
+on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "an update beside a masked unit failed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+[[ $(on node 'stat -c "%F" /dev/null; readlink /etc/sysctl.d/90-ansekai.conf /etc/systemd/system/ansekai-backup.timer; systemctl is-active ansekai-backup.timer') == $'character special file\n/dev/null\n/dev/null\ninactive' ]] ||
+    fail "what was switched off isn't any more: $(on node 'ls -l /dev/null /etc/sysctl.d/90-ansekai.conf /etc/systemd/system/ansekai-backup.timer')"
+[[ $(on node 'systemctl is-active ansekai-release-take.path') == active ]] || fail "a path unit that failed stays that way, no rollout reaches the node"
+[[ $(on node 'sort -u /tmp/apt-mode') == "mode l" ]] || fail "apt may restart the server under its rooms: $(on node 'cat /tmp/apt-mode')"
+[[ $(current) == releases/20260101-000086 ]] || fail "the node runs $(current)"
+whole "an update beside what is switched off"
+unlimit ansekai-release-take.service
+on node 'unlink /etc/apt/apt.conf.d/99-test; unlink /etc/sysctl.d/90-ansekai.conf; unlink /etc/systemd/system/ansekai-backup.timer; systemctl daemon-reload'
 
 say "A main on the Caddy of its repository takes the node there with its next release"
 # The releases before kept the Caddy of Debian, too old for X25519MLKEM768
@@ -515,7 +633,7 @@ lie "{**$good, 'key': 'real'}" "None"
 on main 'mv /tmp/lie.json /tmp/lie-member.json'
 release 20260101-000010 0
 members "('http://main:9', 'main', now()), ('http://main:8081', 'node', now()), ('http://main:8080', 'node', now() - interval '1 minute')"
-on node 'ansekai-release update --boot >/tmp/liar.log 2>&1' || fail "the node took nothing: $(on node 'cat /tmp/liar.log')"
+on node 'ansekai-release update --approved >/tmp/liar.log 2>&1' || fail "the node took nothing: $(on node 'cat /tmp/liar.log')"
 settles
 [[ $(current) == releases/20260101-000010 ]] || fail "a member that lies kept the release of another away: $(on node 'cat /tmp/liar.log')"
 on node 'grep -q "http://main:8081 gave a release that isn.t signed" /tmp/liar.log && grep -q "from http://main:8080" /tmp/liar.log' || fail "the liar was believed: $(on node 'cat /tmp/liar.log')"
@@ -537,7 +655,7 @@ json.dump(keys, open(path, "w"))
 EOF
 openssl pkeyutl -sign -inkey root.key -rawin -in /etc/ansekai/release-keys.json -out /etc/ansekai/release-keys.json.sig'
 release 20260101-000011 0
-on node 'ansekai-release update --boot >/tmp/rotated.log 2>&1' || fail "the node took nothing of the new key: $(on node 'cat /tmp/rotated.log')"
+on node 'ansekai-release update --approved >/tmp/rotated.log 2>&1' || fail "the node took nothing of the new key: $(on node 'cat /tmp/rotated.log')"
 settles
 # Nobody restarted the server, the check did: what answers is the new release
 on node 'readlink /proc/$(systemctl show -p MainPID --value ansekai-backend)/exe' | grep -q /releases/20260101-000011/ || fail "the server that was checked runs another release"
@@ -598,6 +716,11 @@ on node 'test ! -L /var/lib/ansekai/os-updates.json -a -s /var/lib/ansekai/os-up
 # What the server wrote there before isn't waited for either, nor believed
 on node 'rm /var/lib/ansekai/os-updates.json && runuser -u ansekai -- mkfifo /var/lib/ansekai/os-updates.json && timeout 60 ansekai-os-check && test -f /var/lib/ansekai/os-updates.json' || fail "a FIFO held the check of the updates"
 
+# A certificate the server never restarted on, because the run before was stopped or systemd didn't answer: this one does it
+on node 'pid=$(systemctl show -p MainPID --value ansekai-backend); touch /run/ansekai-new-certificate; for _ in $(seq 1 40); do ansekai-sync-certs && break; sleep 5; done
+    test ! -e /run/ansekai-new-certificate && test "$(systemctl show -p MainPID --value ansekai-backend)" != "$pid"' || fail "the server never restarts on its new certificate"
+settles
+
 # The certificate comes from a folder of Caddy: a link there gives the server no file of root
 on node 'cert=$(find /var/lib/caddy -name node.test.crt | head -1); key=${cert%.crt}.key; test -n "$cert" && cmp -s "$key" /etc/ansekai/tls/key.pem &&
     mv "$key" /root/key && runuser -u caddy -- ln -s /root/canary "$key" && { ! ansekai-sync-certs; } 2>/dev/null && cmp -s /root/key /etc/ansekai/tls/key.pem &&
@@ -620,14 +743,181 @@ on node 'file=$(ls /var/backups/ansekai/ansekai-*.dump) && cp -p "$file" /root/g
 [[ $(result) == "False True False the disk has room for "* ]] || fail "a backup without room says: $(result)"
 on node 'mv /root/good.dump "$(ls /var/backups/ansekai/ansekai-*.dump)"; test "$(ls -A /var/backups/ansekai | wc -l)" = 1' || fail "a backup without room left something: $(on node 'ls -la /var/backups/ansekai')"
 # An install that brings the database to its release isn't disturbed
-on node 'flock /var/lib/ansekai-release/database.lock sleep 6 & sleep 1; started=$SECONDS; ansekai-backup && test $((SECONDS - started)) -ge 4' || fail "a backup started in the middle of the migrations"
+on node 'flock /var/lib/ansekai-release/locks/database sleep 6 & sleep 1; started=$SECONDS; ansekai-backup && test $((SECONDS - started)) -ge 4' || fail "a backup started in the middle of the migrations"
 [[ $(result) == "True True True " ]] || fail "the backup after them says: $(result)"
+# The words of a program in another language, cut in the middle of a letter: the server reads the result only when it is a whole text
+on node 'mv /usr/bin/pg_dump /usr/bin/pg_dump.real && printf "#!/bin/sh\npython3 -c \"import sys; sys.stderr.buffer.write((chr(120) * 159 + chr(287) * 500).encode()[:999])\"\nexit 1\n" >/usr/bin/pg_dump && chmod 755 /usr/bin/pg_dump;
+    ansekai-backup 2>/dev/null; mv /usr/bin/pg_dump.real /usr/bin/pg_dump
+    python3 -c "import json; r = json.load(open(\"/var/lib/ansekai-release/backup.json\")); r[\"message\"].encode(); assert not r[\"ok\"] and r[\"message\"].startswith(\"pg_dump failed (xxx\"), r"' ||
+    fail "a backup that failed wrote a result no server reads: $(on node 'cat /var/lib/ansekai-release/backup.json')"
+on node 'ansekai-backup' >/dev/null || fail "the backup after a failed one failed"
 on node 'test ! -e /var/lib/ansekai/backups' || fail "the old folder of the backups stayed: $(on node 'ls -la /var/lib/ansekai/backups')"
 # The way deploy/README.md tells: what is in a backup runs with the rights of the server only
 on node 'cd / && runuser -u postgres -- createdb -O ansekai restored && export PGPASSWORD=$(sed -n "s|^DATABASE_URL=postgresql://ansekai:\([^@]*\)@.*|\1|p" /etc/ansekai/ansekai.env) &&
     pg_restore -h 127.0.0.1 -U ansekai -d restored --no-owner --exit-on-error /var/backups/ansekai/ansekai-*.dump && test "$(psql -h 127.0.0.1 -U ansekai -d restored -tAc "SELECT node_name FROM site_settings")" = node.test' ||
     fail "a backup doesn't go back as the user of the server"
 on node 'cd / && runuser -u postgres -- dropdb restored'
+
+say "An install that loses its terminal goes on, one that is stopped goes back"
+# A person who installs by hand over SSH: the package is there, the install runs in the terminal of the session
+sets_up() {
+    release "$1" 0 "${2:-no}"
+    on main 'cd /opt/ansekai/releases && manifest=$(readlink latest.json) && scp -q ansekai-'"$1"'.tar.gz $manifest $manifest.sig admin@node:/tmp/ &&
+        ssh admin@node "sudo install -m 644 /tmp/ansekai-'"$1"'.tar.gz /tmp/$manifest /tmp/$manifest.sig /opt/ansekai/releases/" && echo $manifest >/tmp/by-hand'
+}
+by_hand() { echo 'ssh -tt admin@node "sudo bash /opt/ansekai/current/src/Ansekai/deploy/install.sh --package /opt/ansekai/releases/$(cat /tmp/by-hand)"'; }
+reaches() {
+    for _ in $(seq 1 400); do on node "grep -q '== $1' /var/lib/ansekai-release/install.log 2>/dev/null" && return 0; sleep 1; done
+    fail "the install never came to $1: $(on node 'tail -n 20 /var/lib/ansekai-release/install.log')"
+}
+ends() {
+    for _ in $(seq 1 200); do on node 'pgrep -f "[i]nstall.sh --package" >/dev/null' || return 0; sleep 2; done
+    fail "the install by hand never ended: $(on node 'tail -n 20 /var/lib/ansekai-release/install.log')"
+}
+sets_up 20260101-000012
+on node 'unlink /var/lib/ansekai-release/install.log 2>/dev/null; true'
+docker exec -d main bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
+reaches Health
+on main 'pkill -KILL -x ssh; pkill -x sleep; true'
+ends
+[[ $(current) == releases/20260101-000012 && -z $(state trying) ]] && on node 'grep -q "the release answers" /var/lib/ansekai-release/install.log && grep -q "== Done" /var/lib/ansekai-release/install.log' ||
+    fail "a lost SSH stopped the install in its health check: $(current), it tries $(state trying), $(on node 'tail -n 5 /var/lib/ansekai-release/install.log')"
+whole "an install that lost its terminal"
+[[ $(on node 'stat -c "%U %a" /var/lib/ansekai-release/install.log') == "root 600" ]] || fail "others read the log of an install"
+# Ctrl+C in the health check: nobody looked at the release to the end, the one before comes back
+sets_up 20260101-000013
+on node 'unlink /var/lib/ansekai-release/install.log'
+on main 'unlink /tmp/stop 2>/dev/null; true'
+docker exec -d main bash -c "{ until test -e /tmp/stop; do sleep 1; done; printf '\003'; sleep 100; } | $(by_hand) >/tmp/by-hand.log 2>&1"
+reaches Health
+on main 'touch /tmp/stop'
+ends
+[[ $(current) == releases/20260101-000012 && -z $(state trying) ]] && on node 'tail -n 1 /var/lib/ansekai-release/install.log | grep -q "stopped before the release was checked"' ||
+    fail "a stopped install left a release nobody checked: $(current), it tries $(state trying), $(on node 'tail -n 5 /var/lib/ansekai-release/install.log')"
+on node 'systemctl is-active --quiet ansekai-backend' || fail "the server doesn't run after a stopped install"
+
+say "An install cut off between the files and the scripts is finished by the next start"
+settings=$(on node 'sort /etc/ansekai/ansekai.env | sha256sum; sha256sum </etc/ansekai/install.conf')
+sets_up 20260101-000014
+on node 'unlink /var/lib/ansekai-release/install.log'
+# Caddy takes a minute for its settings, so the power goes in the middle of them. The real one keeps its name, install.sh knows it on its ports by that
+on node 'mkdir -p /opt/slow && mv /usr/bin/caddy /opt/slow/caddy && printf "#!/bin/sh\n[ \"\$1\" != validate ] || sleep 60\nexec /opt/slow/caddy \"\$@\"\n" >/usr/bin/caddy && chmod 755 /usr/bin/caddy'
+docker exec -d main bash -c "sleep 1000 | $(by_hand) >/tmp/by-hand.log 2>&1"
+reaches Caddy
+[[ $(state system) == none ]] || fail "scripts that change count as the ones of a release: $(state system)"
+boots
+on node 'mv /opt/slow/caddy /usr/bin/caddy'
+on main 'pkill -KILL -x ssh; pkill -x sleep; true'
+settles
+[[ $(current) == releases/20260101-000014 && -z $(state trying) ]] || fail "the node runs $(current) and tries $(state trying) after half an install"
+whole "half an install"
+[[ $(on node 'sort /etc/ansekai/ansekai.env | sha256sum; sha256sum </etc/ansekai/install.conf') == "$settings" ]] || fail "the cut changed the settings of the server"
+[[ -z $(on node 'find /etc/ansekai /etc/systemd/system /usr/local/sbin -type f -size 0') ]] || fail "an empty file was left: $(on node 'find /etc/ansekai /etc/systemd/system /usr/local/sbin -type f -size 0')"
+
+say "A list of release keys whose install was cut off keeps no release away"
+# An older release.sh wrote the list and its signature one after the other: the new list with the signature of the one before let nothing in, and the
+# list itself wasn't newer than the one here
+on main 'cd /root/root-key && python3 - /etc/ansekai/release-keys.json <<EOF
+import json, sys
+keys = json.load(open(sys.argv[1]))
+keys["sequence"] += 1
+json.dump(keys, open("/root/root-key/list.json", "w"))
+EOF
+openssl pkeyutl -sign -inkey root.key -rawin -in list.json -out list.json.sig && bash /opt/deploy/release.sh keys list.json list.json.sig' >/dev/null || fail "the main can't take a newer list"
+[[ $(on main 'readlink /etc/ansekai/release-keys.json; readlink /etc/ansekai/release-keys.json.sig; ls /etc/ansekai | grep -c "^release-keys-"') == $'release-keys-3.json\nrelease-keys-3.json.sig\n2' ]] ||
+    fail "the list and its signature aren't beside each other: $(on main 'ls -la /etc/ansekai')"
+on main 'cat /etc/ansekai/release-keys.json' | docker exec -i node bash -c 'signature=$(readlink -f /etc/ansekai/release-keys.json.sig); cp $signature /tmp/before.sig;
+    unlink /etc/ansekai/release-keys.json; unlink /etc/ansekai/release-keys.json.sig; cat >/etc/ansekai/release-keys.json; cp /tmp/before.sig /etc/ansekai/release-keys.json.sig'
+on node 'ansekai-release verify $(ls /opt/ansekai/releases/release-*.json | tail -n 1)' >/dev/null 2>&1 && fail "the test left no broken list"
+release 20260101-000015 0
+on node 'ansekai-release update >/tmp/healed.log 2>&1' || fail "a broken list of keys kept a release away: $(on node 'tail -n 5 /tmp/healed.log')"
+[[ $(current) == releases/20260101-000015 ]] || fail "the node runs $(current) after its list was broken"
+
+say "Docs that stay bring no file of root with them"
+# A release without docs keeps the ones of this server. Their pages own a folder of them, and may turn a part of it into a link while it is copied
+on node 'runuser -u ansekai-docs -- bash -c "cd /opt/ansekai/current/src/Docs/.next && mkdir -p many/real && for number in \$(seq 1 3000); do echo page >many/real/\$number; done && ln -s /etc/ansekai many/link"'
+docker exec -d node runuser -u ansekai-docs -- bash -c 'cd /opt/ansekai/releases/20260101-000015/src/Docs/.next/many && while :; do mv -T real away && mv -T link real; mv -T real link; mv -T away real; done'
+docs=no release 20260101-000016 0
+on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "an update without docs failed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+on node 'pkill -u ansekai-docs -f "mv -T real away"; true'
+[[ $(current) == releases/20260101-000016 && $(on node 'cat /opt/ansekai/current/src/Docs/.next/server/pages') == 20260101-000015 ]] || fail "the docs didn't stay: $(on node 'ls -la /opt/ansekai/current/src/Docs')"
+on node 'grep -rlE "DATABASE_URL|^[0-9a-f]{64}$" /opt/ansekai/current/src/Docs' && fail "the docs hold a file of root now"
+[[ -z $(on node 'find /opt/ansekai/current/src/Docs -path "*/.next" -prune -o ! -user root -print') && -z $(on node 'find /opt/ansekai/current/src/Docs/.next ! -user ansekai-docs') ]] || fail "the docs have wrong owners"
+on node 'systemctl is-active --quiet ansekai-docs' || fail "the docs don't run"
+
+say "A server on 1.18.0 comes here by a rollout, by ship.sh, and after a start that took only the files"
+# The real tools of that version, from git. They took the files of a release at a start and nothing of its scripts
+if git -C "$deploy/.." rev-parse -q --verify v1.18.0 >/dev/null 2>&1; then
+    on main 'mkdir -p /opt/deploy118'
+    git -C "$deploy/.." archive "v1.18.0:deploy" | docker exec -i main tar -x -C /opt/deploy118
+    old_server() {
+        tools=/opt/deploy118 release "$1" 0
+        on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "1.18.0 wasn't installed: $(on node 'tail -n 20 /var/lib/ansekai-release/ship.log')"
+        # What a server of that version never had
+        on node 'unlink /var/lib/ansekai-release/system; unlink /etc/systemd/system/ansekai-release-confirm.service; systemctl daemon-reload;
+            chown -R ansekai-web:ansekai-web /opt/ansekai/current/src/Docs/.next; ! grep -q system_whole /usr/local/sbin/ansekai-release' || fail "the node isn't on 1.18.0"
+    }
+    # What the docs answer when they reach the server
+    docs_answer() { [[ $(on node 'curl -s -m 5 http://127.0.0.1:3001/') == '{"Client": '* ]] || fail "the docs don't reach the server after $1: $(on node 'curl -s -m 5 http://127.0.0.1:3001/ | head -c 300; cat /etc/ansekai/docs.env')"; }
+    old_server 20260101-000017
+    # An install that stops at Caddy: its old file has no door for the docs, they go on with their old settings, also after a start
+    release 20260101-000171 0
+    on node 'mv /usr/bin/caddy /usr/bin/caddy.real && printf "#!/bin/sh\n[ \"\$1\" != validate ] || exit 1\nexec /usr/bin/caddy.real \"\$@\"\n" >/usr/bin/caddy && chmod 755 /usr/bin/caddy'
+    on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null 2>&1 && fail "an install that stopped at Caddy counted as good"
+    on node 'mv /usr/bin/caddy.real /usr/bin/caddy; systemctl restart ansekai-docs; sleep 3'
+    docs_answer "an install that stopped"
+    on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "the install after it failed: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+    docs_answer "the update"
+    # Back to 1.18.0 for the whole network: its docs run as another user, the folder of their pages goes back to that one
+    on node 'ansekai-release rollback >/tmp/back.log 2>&1' || fail "no way back to 1.18.0: $(on node 'tail -n 5 /tmp/back.log')"
+    docs_answer "a rollback to 1.18.0"
+    on main 'bash /opt/deploy/release.sh announce 20260101-000017 >/dev/null'
+    on node 'echo "{\"sequence\": 1, \"id\": 89}" >/var/lib/ansekai/update/take.json'
+    [[ $(ended 89) == "89 done "* && $(current) == releases/20260101-000017 ]] || fail "an announce of 1.18.0: $(take_state), the node runs $(current)"
+    on node '! grep -q system_whole /usr/local/sbin/ansekai-release' || fail "the announce of 1.18.0 left the scripts of the release after it"
+    docs_answer "an announce of 1.18.0"
+    [[ $(on node 'stat -c %U /opt/ansekai/current/src/Docs/.next; sed -n s/^User=//p /etc/systemd/system/ansekai-docs.service') == $'ansekai-web\nansekai-web' ]] || fail "the docs of 1.18.0 don't own their pages: $(on node 'ls -ld /opt/ansekai/current/src/Docs/.next')"
+
+    docs=no release 20260101-000018 0
+    on node 'echo "{\"sequence\": 1, \"id\": 90}" >/var/lib/ansekai/update/take.json'
+    [[ $(ended 90) == "90 done "* && $(current) == releases/20260101-000018 ]] || fail "a rollout to 1.18.0: $(take_state), the node runs $(current), $(on node 'tail -n 5 /var/lib/ansekai-release/take.log')"
+    whole "a rollout to 1.18.0"
+    [[ $(on node 'cat /opt/ansekai/current/src/Docs/.next/server/pages; stat -c %U /opt/ansekai/current/src/Docs/.next') == $'20260101-000017\nansekai-docs' ]] || fail "the docs of 1.18.0 didn't come along"
+
+    old_server 20260101-000019
+    release 20260101-000020 0
+    restarts
+    [[ $(current) == releases/20260101-000020 && -z $(state system) ]] || fail "a start of 1.18.0 took $(current) and says $(state system)"
+    on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "ship.sh doesn't bring the scripts to a server that has only the files: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+    whole "ship.sh to a server with only the files"
+else
+    echo "this clone has no tag v1.18.0, git fetch --tags brings it"
+fi
+
+say "A server that built its own code takes its first package"
+# What install.sh of a clone leaves: src and deps are folders and there is no release
+on node 'set -e; systemctl stop ansekai-backend ansekai-panel ansekai-docs; from=$(readlink -f /opt/ansekai/current); cd /opt/ansekai; unlink src; unlink deps; cp -a $from/src src; cp -a $from/deps deps; unlink current
+    find releases -mindepth 1 -delete; cd /var/lib/ansekai-release; for file in manifest.json manifest.json.sig previous system release went-back trying finished; do test ! -e $file || unlink $file; done
+    systemctl start ansekai-backend ansekai-panel ansekai-docs; sleep 2; systemctl is-active --quiet ansekai-backend' || fail "the test made no server built in place"
+on main ': >/tmp/approved'
+built() { on node 'test -d /opt/ansekai/src -a ! -L /opt/ansekai/src -a -d /opt/ansekai/deps -a ! -L /opt/ansekai/deps -a ! -e /opt/ansekai/current'; }
+release 20260101-000021 0 migration
+on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null 2>&1 && fail "a release whose migrations don't run shipped as good"
+built || fail "a package whose migrations failed changed a server built in place: $(on node 'ls -l /opt/ansekai')"
+on node 'systemctl restart ansekai-backend; sleep 3; systemctl is-active --quiet ansekai-backend' || fail "a server built in place doesn't start after a package that failed"
+# One that stops after the switch goes back to the tree the server built, which starts from its old places
+release 20260101-000022 0 yes
+on main 'bash /opt/deploy/ship.sh --now admin@node' >/dev/null 2>&1 && fail "a broken release shipped as good"
+[[ $(current) == releases/built-* ]] && on node 'systemctl restart ansekai-backend; sleep 3; systemctl is-active --quiet ansekai-backend && test -x /opt/ansekai/src/Ansekai/backend/build/ansekai -a -d /opt/ansekai/deps/lib' ||
+    fail "the server doesn't run on the tree it built: $(on node 'ls -l /opt/ansekai; readlink /opt/ansekai/current')"
+# A cut between the move of a folder and its link: the next start mends it before the server needs it
+on node 'unlink /opt/ansekai/src; unlink /opt/ansekai/deps'
+boots
+release 20260101-000023 0
+on main 'bash /opt/deploy/ship.sh --now admin@node' || fail "a server built in place takes no package: $(on node 'tail -n 5 /var/lib/ansekai-release/ship.log')"
+settles
+whole "the first package of a server built in place"
+on main 'unlink /tmp/approved'
 
 say "Caddy takes its admin API on a socket"
 # On localhost:2019 any process of the machine could change the sites of Caddy, a reload still reaches it through the socket
@@ -686,6 +976,7 @@ good=$(given)
 [[ $good != "$before" && $good == $(on main 'readlink /opt/ansekai/releases/built.json') ]] || fail "the release of the main isn't given to the nodes: $good"
 version=$(on main 'readlink /opt/ansekai/current')
 [[ $(on main 'python3 -c "import json; print(json.load(open(\"/opt/ansekai/releases/latest.json\"))[\"version\"])"') == "${version#releases/}" ]] || fail "the main gives another release than it runs"
+[[ $(on main 'cut -d" " -f2 /var/lib/ansekai-release/system') == "${version#releases/}" ]] || fail "the scripts of the main aren't of its release: $(on main 'cat /var/lib/ansekai-release/system')"
 # One that doesn't answer goes back on the main and nobody hears of it, not even by hand
 on main 'touch /tmp/build-broken'
 on main 'bash /root/code/Ansekai/deploy/install.sh --release --now >/tmp/release.log 2>&1' && fail "a broken release was installed on the main"
@@ -696,5 +987,5 @@ on main "bash /opt/deploy/release.sh announce $broken" >/dev/null 2>&1 && fail "
 [[ $(given) == "$good" ]] || fail "the refused announce changed what the main gives"
 on main 'systemctl is-active --quiet ansekai-backend' || fail "the main doesn't run after it went back"
 
-printf '\n\033[32mok\033[0m, the deploy works on Debian 13 with systemd and sudo\n'
+printf '\n\033[32mok\033[0m, the deploy works on %s with systemd and sudo\n' "${base%%@*}"
 [[ ${keep:-yes} == yes ]] || docker rm -f main node >/dev/null

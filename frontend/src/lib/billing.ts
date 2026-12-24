@@ -69,6 +69,7 @@ export type Billing =
       intervals: Partial<Record<PlanId, Interval[]>>;
       offers: Offers | null; // Null while Paddle couldn't be reached, the prices of the site show then
       subscription: Subscription | null;
+      otherSubscriptions: Subscription[]; // Next to the first one, like from two checkouts that were open at once
       charges: UsageCharge[];
       overage: Overage;
       balance: Balance;

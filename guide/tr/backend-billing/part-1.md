@@ -71,7 +71,7 @@ En uzun hediye: on yıl. `give_plan` daha fazlasını reddeder. `site/users.cpp`
 
 Yönetici, bir hesaba ödeme almadan birkaç aylığına ücretli plan verir. Kendiliğinden biter. Parametreler: kullanıcı kimliği (uuid metni), plan kimliği, ay sayısı (1..120) ve hediyeyi veren yöneticinin kimliği (boş olabilir, o zaman NULL olarak saklanır). `.cpp` içindeki adımlar:
 1. Plan `auth::choosable_plan` değilse, `rank` değeri 0 ya da daha azsa (free plan) veya ay sayısı aralık dışındaysa `Invalid` ile reddedilir.
-2. Bir `Transaction` açılır. Kullanıcı satırı `SELECT ... FOR UPDATE` ile kilitlenir. Satır yoksa `UnknownUser` döner.
+2. Bir `Transaction` açılır. Kullanıcı satırı `SELECT ... FOR NO KEY UPDATE` ile kilitlenir. Satır yoksa `UnknownUser` döner.
 3. Planın rank'i hesabın mevcut rank'inin üstünde değilse ve aynı plandan hâlâ süren bir hediye yoksa `NotAbove` döner. Süren aynı plan hediyesine izin verilir, çünkü yalnızca uzar.
 4. `plan_gifts` içine bir satır eklenir. O planın süren hediyesi bittiğinde (ya da şimdi) başlar ve `months` kadar sürer. Yani süren planın hediyesi onun ardından devam eder. Başka bir plan yan yana çalışır ve daha iyisi geçerli olur.
 5. `settle_account`, hesabın hangi plana sahip olması gerektiğini yeniden hesaplar. Değiştiyse değişiklik hatırlanır. Commit yapılır.
@@ -122,7 +122,7 @@ HTTP route'larını kaydeder, hepsi `RouteMode::Blocking` (veritabanında ya da 
 #### `void run(std::stop_token stop)`
 
 Arka plan döngüsü. Başlık şunu söyler: ödemesi yapılmış süresi geçen planlar düşürülür ve bir planın üstündeki kullanım her hafta tahsil edilir. Bunu yalnızca main yapar. Kendi thread'i vardır, çünkü bir Paddle çağrısı saniyeler sürebilir ve sunucu tick'i bekleyemez. `main.cpp` içinde `std::jthread` olarak başlatılır. Her `kRunEvery` (5 saniye) sonunda ya da stop token tetiklendiğinde uyanır. Her turda:
-1. Bir kez (işe yarayana kadar), bu sunucunun rolü `main` ise, her hesabın aşım kurallarını yeniden yazan `refresh_everyone` çağrılır. Bu, son başlatmadan beri açılıp kapanan ödemeleri kapsar. Hata olursa loglar ve sonraki turda yeniden dener.
+1. Bu sunucunun rolü `main` ise: `counted::follow`, ödemelerin açıldığını, kapandığını ya da taşındığını not eder, env dosyası ve yeniden başlatmayla geldiyse de; `counted::measure_all` her hesabı dakikada bir ölçer. Bu, limitlerin karşılaştırdığını değiştirirse, başlangıçta ve yeni bir ayda `refresh_everyone` her hesabın aşım kurallarını yeniden yazar. Hata olursa loglar ve sonraki turda yeniden dener.
 2. Rol main ise `end_gifts` çağrılır. Hata olursa loglar.
 3. Ödemeler kapalıysa ya da rol main değilse gerisi atlanır. Node hesap tutmaz, hepsini main faturalar.
 4. Aksi hâlde iki zamanlayıcıyla (kullanım her `billing_usage_seconds`, kontrol her `billing_check_seconds`) `run_once(...)` çalışır. Exception'lar yakalanır ve "billing failed" olarak loglanır.

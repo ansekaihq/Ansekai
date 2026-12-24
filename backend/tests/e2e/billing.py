@@ -12,6 +12,8 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
+import alerts
+from faultproxy import FaultProxy
 from harness import *  # noqa: F401,F403
 
 WEBHOOK_SECRET = "pdl_ntfset_test_secret"
@@ -33,7 +35,8 @@ USAGE_PRODUCT = "pro_usage"
 
 # What the server asked the Paddle of the tests, the tests read it back
 paddle = {"customers": {}, "transactions": [], "subscriptions": {}, "patches": [], "charges": [], "portals": [], "notifications": [], "replays": [], "calls": [],
-          "charge_answer": "ok", "charged": [], "refusing": set()}
+          "charge_answer": "ok", "charged": [], "refusing": set(), "answering": threading.Event(), "holding": "/prices/"}
+paddle["answering"].set()  # Cleared, calls under the path of holding are taken and never answered
 KEYS = ("Bearer pdl_sdbx_apikey_test", "Bearer pdl_live_apikey_test")
 ids = itertools.count(1)
 
@@ -98,6 +101,11 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def hold(self):
+        # A Paddle that takes the call and says nothing
+        if self.path.startswith(paddle["holding"]):
+            paddle["answering"].wait(30)
+
     def body(self):
         return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
 
@@ -121,6 +129,8 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
             wanted = urllib.parse.parse_qs(url.query).get("subscription_id", [""])[0]
             return self.answer(200, [transaction for transaction in paddle["charged"] if transaction["subscription_id"] == wanted])
 
+        self.hold()
+
         if url.path.startswith("/prices/") and (url.path.split("/")[2] in AMOUNTS or url.path.split("/")[2] in OTHER_PRICES):
             return self.answer(200, paddle_price(url.path.split("/")[2]))
 
@@ -133,6 +143,7 @@ class FakePaddle(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.body()
         path = self.path
+        self.hold()
 
         if self.headers.get("Authorization") not in KEYS or self.headers.get("Paddle-Version") != "1":
             return self.answer(403, {"type": "request_error", "code": "forbidden", "detail": "bad key or version"})
@@ -386,6 +397,8 @@ def test_billing():
     add_runs(500000000)
     wait_until(lambda: len(charges_of("sub_usage")) == 2, "the next week charges the rest")
     check(charges_of("sub_usage")[1]["items"][0]["price"]["unit_price"]["amount"] == "1500", f"up to the limit, got {charges_of('sub_usage')[1]}")
+    # Paddle has the charge a moment before the server heard that it went through
+    wait_until(lambda: billing(cookie=other)[1]["charges"][0]["status"] != "unsure", "Paddle answered the charge")
     state = billing(cookie=other)[1]
     check(state["charges"][0]["cents"] == 1500 and state["charges"][0]["status"] == "charged" and state["overage"]["reached"], f"the panel lists the charges, got {state['charges']}")
 
@@ -966,6 +979,518 @@ def test_overage_escapes():
     # An account has so many calls to Paddle in an hour
     statuses = [billing(victim, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[0] for _ in range(25)]
     check(statuses.count(429) >= 5, f"checkouts have a limit, got {statuses}")
+
+
+def test_payment_orders(admin, path):
+    """Events and clicks in any order: a refund before its payment, a gift and an end at once, two checkouts open at the same time."""
+    head = {"X-Ansekai-Admin": path}
+
+    def billing(cookie, route="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + route, body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def me(cookie):
+        return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+
+    # The refund of a top-up comes before the payment it is of
+    early = new_account("orders.early@example.com")
+    bought = billing(early, "/topup", {"cents": 2000, "acceptTerms": True})[1]
+    send_event("adjustment.created", {"id": "adj_orders_early", "action": "refund", "status": "approved", "transaction_id": bought["transactionId"], "customer_id": bought["customerId"],
+                                      "totals": {"subtotal": "1500", "currency_code": "USD"}, "created_at": stamp(), "updated_at": stamp()})
+    send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                         "details": {"totals": {"subtotal": "2000", "currency_code": "USD"}}})
+    check(billing(early)[1]["balance"]["cents"] == 500, f"what was given back isn't on the balance, got {billing(early)[1]['balance']}")
+
+    # A subscription ends while the admin gives a plan: whichever is first, the gift counts in the end
+    both = new_account("orders.both@example.com")
+    user = me(both)
+    customer = billing(both, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+    lost = 0
+
+    for number in range(12):
+        name = f"sub_orders_{number}"
+        paddle["subscriptions"][name] = subscription(name, customer, "pri_studio_month")
+        send_event("subscription.created", paddle["subscriptions"][name])
+        ended = dict(paddle["subscriptions"][name], status="canceled", current_billing_period=None, updated_at=stamp())
+        paddle["subscriptions"][name] = ended
+        answers = []
+        ways = [threading.Thread(target=lambda: answers.append(send_event("subscription.canceled", ended))),
+                threading.Thread(target=lambda: answers.append(call("POST", "/api/admin/users/gift", {"userId": user, "plan": "live", "months": 1}, cookie=admin, extra=head)[0]))]
+
+        for way in ways:
+            way.start()
+
+        for way in ways:
+            way.join()
+
+        check(answers == [200, 200], f"both are taken, got {answers}")
+        lost += plan_of(both) != "live"
+        main_sql(f"DELETE FROM plan_gifts WHERE user_id = '{user}'")
+        main_sql(f"UPDATE users SET plan = 'solo' WHERE id = '{user}'")
+
+    check(lost == 0, f"the gift is lost {lost} times of 12")
+
+    # A payment and what came back of it at the same moment: neither misses the other, for a top-up and for a charge on the card
+    pairs = [new_account(f"orders.pair{index}@example.com") for index in range(4)]
+    card = new_account("orders.card@example.com")
+    card_id = me(card)
+    card_customer = billing(card, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+    paddle["subscriptions"]["sub_orders_card"] = subscription("sub_orders_card", card_customer, "pri_studio_month")
+    send_event("subscription.created", paddle["subscriptions"]["sub_orders_card"])
+
+    def together(payment, back):
+        start = threading.Barrier(2)
+
+        def send(kind, data):
+            start.wait()
+            check(send_event(kind, data) == 200, f"{kind} is taken")
+
+        ways = [threading.Thread(target=send, args=("transaction.completed", payment)), threading.Thread(target=send, args=("adjustment.created", back))]
+
+        for way in ways:
+            way.start()
+
+        for way in ways:
+            way.join()
+
+    def refund(transaction, customer_id, cents):
+        return {"id": f"adj_{transaction}", "action": "refund", "status": "approved", "transaction_id": transaction, "customer_id": customer_id,
+                "totals": {"subtotal": str(cents), "currency_code": "USD"}, "created_at": stamp(), "updated_at": stamp()}
+
+    lost = 0
+
+    for number in range(16):
+        cookie = pairs[number % 4]
+        bought = billing(cookie, "/topup", {"cents": 2000, "acceptTerms": True})[1]
+        together({"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                  "details": {"totals": {"subtotal": "2000", "currency_code": "USD"}}}, refund(bought["transactionId"], bought["customerId"], 2000))
+        lost += main_sql(f"SELECT refunded_cents FROM balance_topups WHERE transaction_id = '{bought['transactionId']}'") != "2000"
+        transaction = f"txn_orders_card_{number}"
+        main_sql(f"INSERT INTO overage_charges (user_id, environment, months, cents, reason, status, subscription_id) "
+                 f"VALUES ('{card_id}', 'sandbox', '{{\"2026-01\": {500 + number}}}', {500 + number}, 'week', 'charged', 'sub_orders_card')")
+        together({"id": transaction, "status": "completed", "origin": "subscription_charge", "subscription_id": "sub_orders_card", "customer_id": card_customer,
+                  "details": {"totals": {"subtotal": str(500 + number), "currency_code": "USD"}}}, refund(transaction, card_customer, 500 + number))
+        lost += main_sql(f"SELECT refunded_cents FROM overage_charges WHERE transaction_id = '{transaction}'") != str(500 + number)
+
+    check(lost == 0, f"{lost} of 32 refunds are lost")
+
+    # Two checkouts open at once make two subscriptions: the panel shows both, a cancel ends both and taking it back keeps the one that was shown
+    twice = new_account("orders.twice@example.com")
+    customer = billing(twice, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+
+    for name, plan in (("sub_twice_one", "studio"), ("sub_twice_two", "live")):
+        paddle["subscriptions"][name] = subscription(name, customer, f"pri_{plan}_month")
+        send_event("subscription.created", paddle["subscriptions"][name])
+
+    state = billing(twice)[1]
+    shown = state["subscription"]["id"]
+    check(shown == "sub_twice_two" and [other["id"] for other in state["otherSubscriptions"]] == ["sub_twice_one"], f"the panel shows the better one and the other, got {state}")
+    paddle["calls"].clear()
+    status, answer = billing(twice, "/cancel", {})
+    check(status == 200 and {("cancel", "sub_twice_one"), ("cancel", "sub_twice_two")} <= set(paddle["calls"]) and answer["subscription"]["cancelAt"] and answer["subscription"]["id"] == shown,
+          f"a cancel ends both, got {status} {answer} {paddle['calls']}")
+    kept = lambda: [name for name in ("sub_twice_one", "sub_twice_two") if not paddle["subscriptions"][name]["scheduled_change"]]
+    status, answer = billing(twice, "/resume", {})
+    check(status == 200 and kept() == [shown] and answer["subscription"]["id"] == shown and not answer["subscription"]["cancelAt"], f"the one that was shown goes on, got {status} {answer} {kept()}")
+
+    # The panel names the one it shows, another tab may show another one
+    billing(twice, "/cancel", {})
+    check(billing(twice, "/resume", {"subscriptionId": "sub_of_nobody"})[0] == 409, "one the account doesn't have")
+    status, answer = billing(twice, "/resume", {"subscriptionId": "sub_twice_one"})
+    check(status == 200 and kept() == ["sub_twice_one"], f"the named one goes on, got {status} {kept()}")
+
+    # The first subscription keeps its trial whatever comes next to it, and one that was canceled ends without a payment
+    trier = new_account("orders.trier@example.com")
+    customer = billing(trier, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})[1]["customerId"]
+
+    def place(name, price, status):
+        paddle["subscriptions"][name] = subscription(name, customer, price, status=status)
+        send_event("subscription.created", paddle["subscriptions"][name])
+
+    activated = lambda name: ("activate", name) in paddle["calls"]
+    place("sub_trier_first", "pri_studio_month", "trialing")
+    place("sub_trier_second", "pri_live_month", "active")
+    check(billing(trier, "/cancel", {})[0] == 200, "both are canceled")
+    time.sleep(8)
+    check(not activated("sub_trier_first") and paddle["subscriptions"]["sub_trier_first"]["status"] == "trialing", "a canceled trial is never charged")
+    place("sub_trier_third", "pri_studio_month", "trialing")
+    wait_until(lambda: activated("sub_trier_third"), "a later trial is a payment at once")
+    check(not activated("sub_trier_first"), "the first one keeps its trial")
+
+
+def test_payments_switched(admin, path):
+    """Payments off, on, off and on again: only what is used while they are on is ever paid for."""
+    head = {"X-Ansekai-Admin": path}
+
+    def billing(cookie, route="", body=None):
+        status, _, text = call("POST" if body is not None else "GET", "/api/billing" + route, body, cookie=cookie)
+        return status, json.loads(text) if text else {}
+
+    def payments(body):
+        status, _, text = call("POST", "/api/admin/payments", body, cookie=admin, extra=head)
+        check(status == 200, f"the admin switches payments to {body}, got {status} {text}")
+
+    def settled():
+        wait_until(lambda: main_sql("SELECT started_at IS NOT NULL FROM billing_spans WHERE ended_at IS NULL") == "t", "use is counted")
+        wait_until(lambda: json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'"))["enforced"], "and the limits hold")
+
+    def me(cookie):
+        return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
+
+    def runs(game, millions, months_back=0):
+        main_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '{months_back} month')::date, {millions}000000) "
+                 f"ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    def top_up(cookie, cents):
+        bought = billing(cookie, "/topup", {"cents": cents, "acceptTerms": True})[1]
+        send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                             "details": {"totals": {"subtotal": str(cents), "currency_code": "USD"}}})
+
+    def subscribe(cookie, name, plan="studio"):
+        customer = billing(cookie, "/checkout", {"plan": plan, "interval": "month", "acceptTerms": True})[1]["customerId"]
+        paddle["subscriptions"][name] = subscription(name, customer, f"pri_{plan}_month")
+        check(send_event("subscription.created", paddle["subscriptions"][name]) == 200, f"{name} is placed")
+
+    def charged(user):
+        return int(main_sql(f"SELECT COALESCE(sum(cents), 0) FROM overage_charges WHERE user_id = '{user}'"))
+
+    if not main_sql("SELECT email FROM users WHERE is_admin"):
+        main_sql("UPDATE users SET email = 'switch.admin@example.com' WHERE is_admin")
+
+    solo = new_account("switch.solo@example.com")
+    solo_id = me(solo)
+    solo_game = json.loads(create_game(solo, "Switch Solo")[2])["game"]["id"]
+    payer = new_account("switch.payer@example.com")
+    payer_id = me(payer)
+    payer_game = json.loads(create_game(payer, "Switch Payer")[2])["game"]["id"]
+    subscribe(payer, "sub_switch_payer")
+    main_sql(f"INSERT INTO overage_weeks (user_id, next_at) VALUES ('{payer_id}', now() + interval '1 hour') ON CONFLICT (user_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+    check(billing(payer, "/limit", {"cents": 100000})[0] == 200 and billing(payer, "/game-limit", {"gameId": payer_game, "cents": 100000})[0] == 200, "use above the plan is allowed")
+
+    # Studio has ten million runs and 20 dollars: 160 million are 30 dollars, ten above, and those are owed
+    runs(payer_game, 160)
+    check(billing(payer)[1]["overage"]["overage"] == 1000, f"ten dollars above the plan, got {billing(payer)[1]['overage']}")
+
+    wait_until(lambda: main_sql(f"SELECT counted -> 'sandbox' ->> 'runs' FROM overage_use WHERE user_id = '{payer_id}'") == "160000000.0", "it is measured")
+
+    # Payments are off and everybody goes on, this month and with what the last one still has
+    payments({"enabled": False})
+    runs(payer_game, 300)
+    runs(solo_game, 400)
+    runs(solo_game, 500, months_back=1)
+    check(main_sql("SELECT count(*) FROM users WHERE spend_rules @> '{\"enforced\": true}'") == "0", "nothing is held back")
+    payments({"enabled": True})
+    settled()
+    overage = billing(solo)[1]["overage"]
+    check(overage["used"] == 0 and overage["overage"] == 0 and not overage["reached"] and overage["credit"] == 200, f"nobody starts with a debt, and with the whole credit, got {overage}")
+    # What is paid in stays, and use from now on is paid like it always was: 31 million runs are 6 dollars, 2 of them the credit
+    top_up(solo, 1000)
+    time.sleep(5)
+    check(billing(solo)[1]["balance"]["cents"] == 1000 and charged(solo_id) == 0, f"what was used before costs nothing, got {billing(solo)[1]['balance']}")
+    runs(solo_game, 31)
+    wait_until(lambda: billing(solo)[1]["balance"]["cents"] < 1000, "use from now on is paid")
+    left = billing(solo)[1]["balance"]["cents"]
+    check(560 <= left <= 600, f"and only that, got {left}")
+
+    # The one with a card owes its ten dollars from before the pause and nothing of the pause
+    overage = billing(payer)[1]["overage"]
+    check(overage["overage"] == 1000, f"the pause added nothing, got {overage}")
+    main_sql(f"UPDATE overage_weeks SET next_at = now() WHERE user_id = '{payer_id}'")
+    wait_until(lambda: charged(payer_id) > 0, "the week is charged")
+    time.sleep(4)
+    check(charged(payer_id) == 1000, f"ten dollars and no more, got {charged(payer_id)}")
+
+    # Off and on in a moment, and once more: use from before the first of them never counts, whenever it is heard of
+    payments({"enabled": False})
+    runs(payer_game, 50)
+
+    for _ in range(3):
+        payments({"enabled": True})
+        payments({"enabled": False})
+        runs(payer_game, 40)
+
+    payments({"enabled": True})
+    settled()
+    check(billing(payer)[1]["overage"]["overage"] == 1000, f"it stands where it stood, got {billing(payer)[1]['overage']}")
+    time.sleep(7)
+    check(charged(payer_id) == 1000, f"and nothing is charged again, got {charged(payer_id)}")
+
+    # The mails and the curve of the month count what the panel counts, not the hundreds of dollars of the time without payments
+    used = billing(solo)[1]["overage"]["used"]
+    check(billing(solo, "/spend")[1]["usedCents"] == used < 700, f"the curve shows what has a price, got {billing(solo, '/spend')[1]['usedCents']} of {used}")
+    check(main_sql(f"SELECT max(used_cents) < 700 FROM spend_samples WHERE user_id = '{solo_id}'") == "t", "so do its samples")
+    check(main_sql(f"SELECT count(*) FROM notices_told WHERE user_id = '{solo_id}' AND event = 'spend_fast'") == "0", "nobody hears of a month that costs too much")
+
+    # The admin ends a plan right after payments came back: what was owed before the pause is charged with it
+    runs(payer_game, 100)
+    wait_until(lambda: billing(payer)[1]["overage"]["overage"] == 3000, f"20 dollars more, got {billing(payer)[1]['overage']}")
+    main_sql(f"INSERT INTO overage_weeks (user_id, next_at) VALUES ('{payer_id}', now() + interval '1 hour') ON CONFLICT (user_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+    wait_until(lambda: main_sql(f"SELECT counted -> 'sandbox' ->> 'runs' FROM overage_use WHERE user_id = '{payer_id}'") == "260000000.0", "it is measured")
+    payments({"enabled": False})
+    payments({"enabled": True})
+    status, _, text = call("POST", "/api/admin/users/cancel-plan", {"userId": payer_id}, cookie=admin, extra=head)
+    check(status == 200 and charged(payer_id) == 3000, f"30 dollars in all, got {status} {text} {charged(payer_id)}")
+
+    # A month of Solo that its balance didn't cover: a card that comes with a plan later never pays it
+    later = new_account("switch.later@example.com")
+    later_id = me(later)
+    later_game = json.loads(create_game(later, "Switch Later")[2])["game"]["id"]
+    main_sql(f"UPDATE plan_history SET since = now() - interval '70 days' WHERE user_id = '{later_id}'")
+    runs(later_game, 200, months_back=1)
+    subscribe(later, "sub_switch_later")
+    check(billing(later, "/limit", {"cents": 100000})[0] == 200, "with a limit far above it")
+    time.sleep(9)
+    check(charged(later_id) == 0, f"the last month was Solo, the card pays nothing of it, got {charged(later_id)}")
+
+
+def test_paddle_hangs(admin, path):
+    """Paddle takes calls and answers none: the site goes on without its prices, and one thread waits for it."""
+    head = {"X-Ansekai-Admin": path}
+    took = []
+
+    def offers():
+        started = time.time()
+        status, _, text = call("GET", "/api/billing/offers")
+        took.append(time.time() - started)
+        check(status == 200, f"the prices of the landing answer, got {status}")
+        return json.loads(text)
+
+    check(offers()["offers"]["live"]["month"]["cents"] == 29900, "the prices are there")
+    paddle["answering"].clear()
+
+    try:
+        # Nothing of production was ever read here
+        check(call("POST", "/api/admin/payments", {"environment": "production"}, cookie=admin, extra=head)[0] == 200, "the admin moves to production")
+        took.clear()
+        askers = [threading.Thread(target=offers) for _ in range(40)]
+
+        for asker in askers:
+            asker.start()
+
+        started = time.time()
+        check(call("GET", "/api/auth/me", cookie=admin)[0] == 200 and time.time() - started < 2, "an account is served meanwhile")
+
+        for asker in askers:
+            asker.join()
+
+        check(len(took) == 40 and max(took) < 4, f"nobody waits for Paddle, got {max(took):.1f} s and {len(took)} answers")
+        check(offers()["enabled"] and offers()["offers"] is None, "the plans are sold, their prices are the ones of the site")
+    finally:
+        paddle["answering"].set()
+        check(call("POST", "/api/admin/payments", {"environment": "sandbox"}, cookie=admin, extra=head)[0] == 200, "back to the sandbox")
+
+    wait_until(lambda: offers()["offers"] is not None, "the prices come back with Paddle")
+
+    # Buying, canceling and the customer page do wait for Paddle: a few at once, the others hear it at once and have used up nothing
+    buyers = [new_account(f"hangs.buyer{index}@example.com") for index in range(10)]
+    answers = []
+
+    def buy(cookie):
+        started = time.time()
+
+        try:
+            status, headers, text = call("POST", "/api/billing/topup", {"cents": 1000, "acceptTerms": True}, cookie=cookie)
+            answers.append((status, json.loads(text).get("error"), time.time() - started))
+        except OSError:
+            answers.append((0, "waits", time.time() - started))
+
+    paddle["holding"] = "/"
+    paddle["answering"].clear()
+
+    try:
+        ways = [threading.Thread(target=buy, args=(cookie,)) for cookie in buyers]
+
+        for way in ways:
+            way.start()
+
+        time.sleep(1.5)
+        started = time.time()
+        check(all(call("GET", "/api/auth/me", cookie=cookie)[0] == 200 for cookie in buyers) and time.time() - started < 2, "everybody is served meanwhile")
+
+        for way in ways:
+            way.join()
+    finally:
+        paddle["answering"].set()
+        paddle["holding"] = "/prices/"
+
+    refused = [answer for answer in answers if answer[1] == "paddle_busy"]
+    check(len(refused) == 7 and all(answer[0] == 503 and answer[2] < 2 for answer in refused), f"three wait and seven come back later, got {answers}")
+    wait_until(lambda: call("POST", "/api/billing/topup", {"cents": 1000, "acceptTerms": True}, cookie=buyers[0])[0] == 200, "with Paddle back they buy")
+
+
+def test_payments_on_servers(admin, path):
+    """Payments are switched while ScyllaDB or a server is away: what was used before is never held back or charged, whenever it is heard of, and what had a price keeps it."""
+    if not WITH_SCYLLA:
+        return
+
+    head = {"X-Ansekai-Admin": path}
+    scylla = proxies["scylla"]
+    line = FaultProxy(PORT + 47, SCYLLA_PORT)  # Between the node and ScyllaDB
+    status, _, text = call("POST", "/api/admin/alerts", {"discordWebhook": f"http://127.0.0.1:{alerts.ALERTS_PORT}/discord"}, cookie=admin, extra=head)
+    check(status == 200, f"the admins hear of problems, got {status} {text}")
+    told = lambda words: alerts.waited("discord", words, 40)
+
+    if not main_sql("SELECT email FROM users WHERE is_admin"):
+        main_sql("UPDATE users SET email = 'switch.admin@example.com' WHERE is_admin")
+
+    def payments(on):
+        status, _, text = call("POST", "/api/admin/payments", {"enabled": on}, cookie=admin, extra=head)
+        check(status == 200, f"payments are turned {'on' if on else 'off'}, got {status} {text}")
+
+        if not on:
+            wait_until(lambda: node_sql("SELECT count(*) FROM users WHERE spend_rules @> '{\"enforced\": true}'") == "0", "the node lets everybody go")
+
+    def billing(cookie, route="", body=None):
+        return json.loads(call("POST" if body is not None else "GET", "/api/billing" + route, body, cookie=cookie)[2])
+
+    def counted_runs(user, server):
+        return float(main_sql(f"SELECT counted -> 'sandbox' ->> 'runs' FROM overage_use WHERE user_id = '{user}' AND server = '{server}'") or 0)
+
+    def seen_runs(user, server):
+        return float(main_sql(f"SELECT seen ->> 'runs' FROM overage_use WHERE user_id = '{user}' AND server = '{server}'") or 0)
+
+    def running():
+        return main_sql("SELECT started_at IS NOT NULL FROM billing_spans WHERE ended_at IS NULL") == "t"
+
+    # A server in another region, with two games that live there: one of Solo, one of an account with a card
+    name = f"http://127.0.0.1:{PORT + 10}"
+    code = forget_member(admin, path, name)
+    node, url = start_node(0, ANSEKAI_SCYLLA_PORT=str(PORT + 47))
+    status, _, text = call("POST", "/api/setup", {"role": "node", "code": code, "name": url, "language": "en", "region": "Far"}, base=url)
+    check(status == 201, f"the node joins, got {status} {text}")
+    solo, payer = new_account("servers.solo@example.com"), new_account("servers.payer@example.com")
+    solo_id, payer_id = (json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"] for cookie in (solo, payer))
+    customer = billing(payer, "/checkout", {"plan": "studio", "interval": "month", "acceptTerms": True})["customerId"]
+    paddle["subscriptions"]["sub_servers"] = subscription("sub_servers", customer, "pri_studio_month")
+    send_event("subscription.created", paddle["subscriptions"]["sub_servers"])
+    main_sql(f"INSERT INTO overage_weeks (user_id, next_at) VALUES ('{payer_id}', now() + interval '1 hour') ON CONFLICT (user_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+
+    def far_game(cookie, called):
+        status, _, text = call("POST", "/api/games", {"name": called, "region": "Far"}, cookie=cookie)
+        check(status == 201, f"a game on the node, got {status} {text}")
+        game = json.loads(text)["game"]["id"]
+        wait_until(lambda: node_sql(f"SELECT count(*) FROM games WHERE id = '{game}'") == "1", "the node has it")
+        return game, {"X-Ansekai-Key": game_detail(cookie, game)["apiKey"]}
+
+    solo_game, solo_key = far_game(solo, "Far Solo")
+    payer_game, _ = far_game(payer, "Far Payer")
+    billing(payer, "/limit", {"cents": 100000})
+    billing(payer, "/game-limit", {"gameId": payer_game, "cents": 100000})
+
+    def runs(game, millions):
+        node_sql(f"INSERT INTO plugin_usage (game_id, month, runs) VALUES ('{game}', date_trunc('month', now() AT TIME ZONE 'UTC')::date, {millions}000000) "
+                 "ON CONFLICT (game_id, month) DO UPDATE SET runs = plugin_usage.runs + EXCLUDED.runs")
+
+    # The game of Solo is asked all the time, held back it answers 403
+    refused = []
+    asking = threading.Event()
+
+    def ask():
+        while not asking.is_set():
+            status = call("POST", "/api/realtime/get", {"path": "x"}, extra=solo_key, base=url)[0]
+
+            if status == 403:
+                refused.append(time.time())
+
+            time.sleep(0.1)
+
+    try:
+        # What the card owes: 160 million runs are ten dollars above Studio. Then ScyllaDB is away for the main, and payments end meanwhile
+        runs(payer_game, 160)
+        wait_until(lambda: counted_runs(payer_id, name) == 160000000, "the use on the node has a price", 60)
+        scylla.set("down")
+        time.sleep(7)
+        payments(False)
+        check(told("Payments stopped while ScyllaDB was away") is not None, "the admins hear what isn't charged")
+        runs(payer_game, 300)
+        runs(solo_game, 100)
+        asker = threading.Thread(target=ask)
+        asker.start()
+
+        # On while it is still away: nobody knows what was used on the node, so nothing is held back and nothing counts
+        payments(True)
+        check(told("Payments run, but use isn't counted yet") is not None, "the admins hear that it waits")
+        rules = json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'"))
+        check(not running() and not rules.get("enforced"), f"nothing is held back, got {rules}")
+        scylla.set("up")
+        wait_until(running, "use is counted once ScyllaDB answers", 60)
+        check(told("Resolved: Payments run, but use isn't counted yet") is not None, "and they hear that too")
+        wait_until(lambda: json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'")).get("waiting") == {}, "the node told its part", 90)
+        time.sleep(4)
+        check(refused == [], f"the game on the node never stopped, got {len(refused)}")
+        check(counted_runs(solo_id, name) == 0 and counted_runs(payer_id, name) == 160000000, "what was used without payments has no price, what was used before them keeps its one")
+        wait_until(lambda: billing(payer)["overage"]["overage"] == 1000, f"ten dollars are owed as before, got {billing(payer)['overage']}")
+
+        # The node loses ScyllaDB, payments end and start again: what it used in between is heard of much later
+        line.set("down")
+        time.sleep(4)
+        payments(False)
+        runs(solo_game, 200)
+        payments(True)
+        wait_until(lambda: json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'")).get("waiting") == {name: 0}, "use is counted, the limits leave the node out")
+        check(told(f"The use of accounts on {name} isn't counted") is not None, "the admins hear of it")
+        runs(solo_game, 50)
+        time.sleep(5)
+        line.set("up")
+        wait_until(lambda: seen_runs(solo_id, name) == 350000000, "the node tells everything at last", 90)
+        wait_until(lambda: json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'")).get("waiting") == {}, "and counts from there", 90)
+        time.sleep(4)
+        check(refused == [] and counted_runs(solo_id, name) == 0, f"it is free however late it came, got {len(refused)} refused and {counted_runs(solo_id, name)}")
+
+        # The regions of the game change: what was free in its first region is free in one that counts twice too
+        region = main_sql(f"SELECT region FROM network_members WHERE name = '{MAIN_NAME}'")
+        bought = billing(solo, "/topup", {"cents": 1000, "acceptTerms": True})
+        send_event("transaction.completed", {"id": bought["transactionId"], "status": "completed", "origin": "web", "customer_id": bought["customerId"],
+                                             "details": {"totals": {"subtotal": "1000", "currency_code": "USD"}}})
+        main_sql(f"UPDATE games SET room_regions = ARRAY['{region}', 'Far'], home = '{MAIN_NAME}' WHERE id = '{solo_game}'")
+        check(call("POST", "/api/billing/extra-regions", {"gameId": solo_game, "on": True}, cookie=solo)[0] == 200, "it opens rooms in every region")
+        check(json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'"))["multiplier"] == 2, "the far one counts twice")
+        time.sleep(6)
+        check(billing(solo)["balance"]["cents"] == 1000 and billing(solo)["overage"]["overage"] == 0, f"and free use costs nothing there either, got {billing(solo)['overage']}")
+
+        # Use from now on has its price: 10 million runs on the node are two dollars, twice, and Solo has two dollars of its own
+        runs(solo_game, 10)
+        wait_until(lambda: counted_runs(solo_id, name) == 10000000, "what comes now counts", 90)
+        wait_until(lambda: billing(solo)["balance"]["cents"] == 800, f"and is paid, got {billing(solo)['balance']}", 30)
+        main_sql(f"UPDATE games SET home = '{name}' WHERE id = '{solo_game}'")
+    finally:
+        asking.set()
+        scylla.set("up")
+        line.close()
+        stop_nodes()
+        main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{name}' AND deleted_at IS NULL")
+        call("POST", "/api/admin/network/remove", {"name": name, "forget": True}, cookie=admin, extra=head)
+        call("POST", "/api/admin/alerts", {"discordWebhook": ""}, cookie=admin, extra=head)
+
+
+def test_payments_of_many(admin, path):
+    """Turning payments on and off is quick whatever the number of accounts, and holds nobody up."""
+    head = {"X-Ansekai-Admin": path}
+
+    def payments(body):
+        started = time.time()
+        status, _, text = call("POST", "/api/admin/payments", body, cookie=admin, extra=head)
+        check(status == 200, f"the admin switches payments to {body}, got {status} {text}")
+        return time.time() - started
+
+    main_sql("INSERT INTO users (email, display_name) SELECT 'many' || n || '@example.com', 'Many' FROM generate_series(1, 1500) n")
+    main_sql("INSERT INTO games (owner_id, name, api_key) SELECT id, 'Many', 'many-' || id FROM users WHERE email LIKE 'many%'")
+    main_sql("INSERT INTO plugin_usage (game_id, month, runs) SELECT id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 100000000 FROM games WHERE name = 'Many'")
+    took = payments({"enabled": False})
+    check(took < 4, f"off, got {took:.1f} s")
+    took = payments({"enabled": True})
+    check(took < 4, f"on, got {took:.1f} s")
+    slow = 0
+    ending = time.time() + 60
+
+    while main_sql("SELECT started_at IS NOT NULL FROM billing_spans WHERE ended_at IS NULL") != "t":
+        started = time.time()
+        check(call("GET", "/api/auth/me", cookie=admin)[0] == 200 and time.time() < ending, "the server answers while everybody is measured")
+        slow = max(slow, time.time() - started)
+
+    check(slow < 1.5, f"nobody waits for the measure, got {slow:.1f} s")
+    check(main_sql("SELECT count(*) FROM overage_use o JOIN users u ON u.id = o.user_id WHERE u.email LIKE 'many%' AND o.counted = '{}'") == "1500", "what they used until then has no price")
+    main_sql("DELETE FROM users WHERE email LIKE 'many%'")
 
 
 def test_trials(admin, path):

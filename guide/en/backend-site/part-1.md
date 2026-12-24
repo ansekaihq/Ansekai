@@ -388,8 +388,8 @@ Parses `settings()->alerts` into an object; `{}` if broken.
 #### `send(state, title, detail)`
 One message to every channel set. Returns JSON with what each channel answered. Text is `state: title\ndetail\nnodeName`. Email: default on (`set.value("email", true)`), sends `mail::templates::kAlert` to every admin user that has an email; the mail goes to a PostgreSQL queue, so a missing database is caught and logged ("the mail of an alert failed") and `email` is false. Telegram: needs `telegramToken` and `telegramChat`. Discord: `discordWebhook`, body `{content}`. Blocks up to 10 s per channel; it is only called from the worker thread or the test route.
 
-#### `reached(sent)`, `start_of(text, most)`
-`reached`: whether at least one channel took a message, or there is none it could go to. `start_of`: the first bytes of a text, cut between two letters and never inside one.
+#### `reached(sent)`
+`reached`: whether at least one channel took a message, or there is none it could go to.
 
 #### `take(event)`
 On the main: `tell` goes out at once as state "Notice", and false comes back when no channel took it. `raise` creates or updates the entry in `active` and sets `over = false`; `clear` marks an existing entry `over`. Takes the lock.
@@ -411,10 +411,10 @@ Share of a disk in use via `filesystem::space`; 0 on error.
 `SELECT 1` with a 2 s limit; false on any exception. Short on purpose: systemd asks `/api/health` and waits only so long.
 
 #### `check_backup(self, now)`
-Reads `backup.json`, where `ansekai-backup` writes how it ended (`ok`, `good` = when the last good one was, `message`). Raises `backup` when the last one failed, with the reason and the age of the last good one, or when the last good one is older than `kBackupOld`; clears it otherwise. No file, nothing to tell: a server on a developer's machine has none, `install.sh` makes the first one.
+Reads `backup.json`, where `ansekai-backup` writes how it ended (`ok`, `good` = when the last good one was, `message`). Raises `backup` when the last one failed, with the reason and the age of the last good one, or when the last good one is older than `kBackupOld`; clears it otherwise. A file that isn't what `ansekai-backup` writes is raised too: nobody knows then how the last one ended. No file, nothing to tell: a server on a developer's machine has none, `install.sh` makes the first one.
 
 #### `check(scylla_misses)`
-Every 30 s. Raises or clears: `disk <folder>` at 85 %; `security updates` when the file at `os_updates` (JSON `security` count, `since` epoch seconds) says updates wait 7 days or more; `backup` through `check_backup`; `database`; `scylla` (only when `scylla::enabled()`; needs two misses in a row; `scylla_misses` is kept by the caller); `errors` (from `http::take_counts()`: at least 10 failed and at least 5 % of requests; cleared when none failed or under 5 %); `slow` (15 or more over a second). A node returns here. The main also looks at `gossip::health()`: a member `dead` for at least `2 * check_every` (kept in a static `dead_since` map) raises `member <name>`; `alive` clears it; other states (suspect...) leave it as is. `take_counts` resets counters, so only this function should call it.
+Every 30 s. Raises or clears: `disk <folder>` at 85 %; `security updates` when the file at `os_updates` (JSON `security` count, `since` epoch seconds) says updates wait 7 days or more, or can't be read; `backup` through `check_backup`; `database`; `scylla` (only when `scylla::enabled()`; needs two misses in a row; `scylla_misses` is kept by the caller); `errors` (from `http::take_counts()`: at least 10 failed and at least 5 % of requests; cleared when none failed or under 5 %); `slow` (15 or more over a second). A node returns here. The main also looks at `gossip::health()`: a member `dead` for at least `2 * check_every` (kept in a static `dead_since` map) raises `member <name>`; `alive` clears it; other states (suspect...) leave it as is. `take_counts` resets counters, so only this function should call it.
 
 #### `health(request)`
 `GET /api/health`, public, for outside watchers. 200 `{status:"ok"}` or 503 `{status:"failing", failing:[...]}` where the list can contain `database`, `scylla` (enabled but not connected), `disk` (a folder at 95 %).
@@ -438,7 +438,7 @@ Regex check: https on discord.com, discordapp.com, ptb. or canary. discord.com a
 May this node raise or tell one more thing. A `raise` is fine for a problem that is open already. A new one needs fewer than `kProblemsOfMember` open ones of the node and fewer than `kNoticesOfMember` new ones in the last hour, because a problem that comes and goes is a message each time. A `tell` needs fewer than `kNoticesOfMember` in the last hour, counted apart; a `clear` is always fine. So one node that goes wrong doesn't bury the alerts of the others.
 
 #### `from_member(request)`
-`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 bytes and detail at 1000 with `start_of`. The title starts with `<member> says: `, so the admin reads which server the words are from. 429 `too_many_alerts` when `may_alert` says no.
+`POST /api/network/alert`, for nodes. `rooms::network::caller(request)` must identify a member (signed call) and this server must not be a node; else 404. `action` must be `raise|clear|tell` (400). Calls `take` with key `"<member> <key>"` (so equal keys on different nodes stay separate), title cut at 300 bytes and detail at 1000 with `core::start_of`. The title starts with `<member> says: `, so the admin reads which server the words are from. 429 `too_many_alerts` when `may_alert` says no.
 
 #### `configure(config)` (public)
 Collects `config.storage_path` (default `"storage"`) and `config.cache_path` (default `"cache"`) via `weakly_canonical`, deduplicated, into `folders`. `marker` = `<first folder>/.running`. `os_updates` = `config.os_updates_path`, `backup` = `backup.json` in `config.release_state_path`. Env `ANSEKAI_TELEGRAM_API` overrides the Telegram address; env `ANSEKAI_ALERTS_EVERY` (seconds, at least 1) sets `check_every` (for tests). Not thread safe; call before the threads start.

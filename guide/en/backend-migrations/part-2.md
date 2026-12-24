@@ -245,6 +245,12 @@ New table `network_invites` (`code_hash` as primary key, `name`, `created_at`, `
 
 `files`: an upload brings what it named and ends within 12 hours, bytes of a deleted file stay two days. `cache`: a deleted player takes its keys along, a smaller limit drops the keys nobody used for the longest. `player-data` and `errors`: a sum no number can hold, `upload_too_slow`, the depth of JSON, ids in small letters. `rooms`: what happens while the home is away and who has the last word on a key. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: the time and size of a call to a member, slow name servers, a home that was taken out.
 
+### `178_access_ends_at_once.sql` — one number for everything that opens an account
+`users.access_epoch` goes up when the password or the e-mail of an account changes; `email_codes` and `second_factor_tickets` carry the number they were made with. What waits when the migration runs has 0 like its account and goes on. `oauth_tokens.names_family` tells refresh tokens that name their family from older ones. An index finds the codes of an account.
+
+### `179_billing_starts.sql` — use is only paid for while payments run
+`billing_spans` keeps when payments ran and in which environment of Paddle: `started_at` in milliseconds is empty until every account was measured once and 0 for payments that ran before this was kept, `ended_at` is empty for the one that runs (one at most, by its index). `overage_use` keeps for each account, month and server the numbers that were seen last (`seen`, `seen_at`) and how much of them has a price in each environment (`counted`); the server of the main is the empty name. `billing_servers` keeps until when each server told everything. Written by `billing/counted.cpp`. The page `plans-and-billing` says that use without payments is free.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |

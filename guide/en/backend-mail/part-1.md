@@ -146,7 +146,7 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 - `payments_changed` has three shapes, picked by which value is present (checked in this order): `prices` non-empty (value `production` = live prices, else sandbox), then `enabled` non-empty (`on` = payments on, else off), then the default shape using `environment` (`production` = live, else sandbox). All three show facts `When` (`time` + " UTC") and `Address`, and a note "if this wasn't you, change the admin password".
 - `signed_in`: facts time and address, note to change password.
 - `sign_in_code`, `sign_up_code`, `reset_code`, `email_code`: one shared block. `minutes` comes from `values.value("minutes", 10)` (default 10; note this throws if `minutes` exists but is not a number, which the caller would see as a failed `send_waiting` round, see Things that bite). Each has its own subject, title, line and note (the note says the code works N minutes). Fact: `Code` = `code`.
-- `password_changed`: says sessions were closed; button to login.
+- `password_changed`: says sessions were closed, and with `keys` above 0 how many deploy keys of the games go on working; button to login.
 - `email_changed`: names the new email (`email` value); sent to the old address.
 - `account_exists`: if `purpose` equals `auth::codes::kSignUp` says someone began a sign up; otherwise says another account asked to move here. Button to login.
 - `pre_registered`, `pre_approved` (button to login), `pre_rejected`.

@@ -95,7 +95,7 @@ Bir kullanım ücreti (usage charge) durumunu cümleye eşler: `charged` "Charge
 #### `monthText(month)` (özel)
 "2026-12" değerini, `${month}-01T00:00:00Z` ile bir tarih oluşturarak "December 2026" yapar (en-GB, UTC). Bir ücretin kapsadığı ayları listelemek için kullanılır.
 
-#### `SubscriptionCard({ subscription, charges, offers })`
+#### `SubscriptionCard({ subscription, others, charges, offers })`
 Hesabın ne ödediğini, ne zaman yenilendiğini veya bittiğini gösterir; Paddle portalını (kart ve faturalar) açmak, iptal etmek veya devam ettirmek için düğmeler sunar. "Kullanım ücreti" (usage charge), planın içerdiğinin üstündeki kullanım için alınan paradır (seçicinin alt metnine bakın).
 
 State: `pending` (hangi istek çalışıyor: portal, cancel, resume veya hiçbiri), `problem` (hata metni), `confirming` (kullanıcı "Cancel subscription" düğmesine bir kez bastı).
@@ -110,6 +110,7 @@ State: `pending` (hangi istek çalışıyor: portal, cancel, resume veya hiçbir
 - Düğmeler: "Card and invoices" her zaman; `cancelAt` ayarlıysa "Keep <plan>" (resume); değilse `confirming` varsa kırmızı "Yes, cancel"; yoksa "Cancel subscription". Herhangi bir istek çalışırken hepsi devre dışıdır.
 - `confirming` iken küçük bir not, planın dönem sonuna kadar kalacağını ve planın üstündeki ödenmemiş kullanımın, 1 doları aşıyorsa şimdi ücretlendirileceğini açıklar (yalnızca metin; kuralın kendisi backend'dedir).
 - Durum `past_due` ise başarısız ödeme hakkında bir uyarı gösterir.
+- `others`, ilkinin yanında çalışan aboneliklerdir, örneğin aynı anda açık iki checkout yüzünden. İptali olmayanlar için adlarını yazan bir uyarı gösterilir: iptal hepsini bitirir, "Keep" kartın gösterdiğiyle devam eder, onun kimliğini `subscriptionId` olarak gönderir.
 - Ücretler: tarih, kapsanan aylar, tutar (`cents / 100`, iki ondalıkla), neden, "Paid from your balance" veya durum sözcükleri ve `refundedCents > 0` ise iade edilen tutar içeren bir liste.
 Sınır durumlar: liste anahtarı `charge.at` olduğundan, aynı zaman damgasına sahip iki ücret çakışır.
 

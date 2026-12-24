@@ -47,6 +47,16 @@ namespace
 
         rules.enforced = read.value("enforced", false);
         rules.credit = read.value("credit", int64_t(0));
+        rules.free = read.value("free", int64_t(0));
+
+        if (read.contains("waiting") && read["waiting"].is_object())
+        {
+            for (const auto &[server, cents] : read["waiting"].items())
+            {
+                rules.waiting[server] = cents.is_number_integer() ? cents.get<int64_t>() : 0;
+            }
+        }
+
         rules.account = read.value("account", int64_t(0));
         rules.hard = std::max(read.value("hard", int64_t(-1)), rules.account);
         rules.multiplier = std::max(read.value("multiplier", 1.0), 1.0);
@@ -74,6 +84,24 @@ namespace
         }
 
         return rules;
+    }
+
+    // What the month of an account comes to under its rules, in cents
+    int64_t used_under(Database &database, const std::string &user_id, const std::string &month, const SpendRules &rules, ansekai::usage::MonthSpend &spend)
+    {
+        auto plan = ansekai::auth::find_plan(*database.query("SELECT plan FROM users WHERE id = $1", {user_id}).front()[0]);
+        std::set<std::string> left_out;
+        int64_t kept = 0;
+
+        for (const auto &[server, cents] : rules.waiting)
+        {
+            left_out.insert(server);
+            kept += cents;
+        }
+
+        spend = ansekai::usage::month_spend(database, user_id, month, plan ? plan->included_runs : 0, rules.multiplier, left_out);
+
+        return cents_of(spend.total) + kept;
     }
 
     std::string this_month(Database &database)
@@ -114,15 +142,14 @@ void ansekai::usage::check_limits(Database &database)
     std::set<std::string> now_blocked;
     std::set<std::string> now_stopped;
 
-    for (const auto &owner : database.query("SELECT DISTINCT u.id, u.plan, u.spend_rules::text FROM games g JOIN users u ON u.id = g.owner_id "
+    for (const auto &owner : database.query("SELECT DISTINCT u.id, u.spend_rules::text FROM games g JOIN users u ON u.id = g.owner_id "
                                             "WHERE g.deleted_at IS NULL AND (g.home = '' OR g.home = $1) AND u.spend_rules @> '{\"enforced\": true}'",
                                             {self}))
     {
         const std::string &user_id = *owner[0];
-        SpendRules rules = parse_rules(*owner[2]);
-        auto plan = ansekai::auth::find_plan(*owner[1]);
-        auto spend = ansekai::usage::month_spend(database, user_id, month, plan ? plan->included_runs : 0, rules.multiplier);
-        int64_t used = cents_of(spend.total);
+        SpendRules rules = parse_rules(*owner[1]);
+        ansekai::usage::MonthSpend spend;
+        int64_t used = used_under(database, user_id, month, rules, spend);
         int64_t overage = std::max<int64_t>(used - rules.credit, 0);
 
         if (overage == 0)
@@ -221,18 +248,19 @@ SpendRules ansekai::usage::rules_of(Database &database, const std::string &user_
 Standing ansekai::usage::standing_of(Database &database, const std::string &user_id)
 {
     Standing standing;
-    auto rows = database.query("SELECT plan, spend_rules::text FROM users WHERE id = $1", {user_id});
+    auto rows = database.query("SELECT spend_rules::text FROM users WHERE id = $1", {user_id});
 
     if (rows.empty())
     {
         return standing;
     }
 
-    SpendRules rules = parse_rules(*rows.front()[1]);
-    auto plan = ansekai::auth::find_plan(*rows.front()[0]);
+    SpendRules rules = parse_rules(*rows.front()[0]);
+    MonthSpend spend;
 
-    standing.used = cents_of(month_spend(database, user_id, this_month(database), plan ? plan->included_runs : 0, rules.multiplier).total);
+    standing.used = used_under(database, user_id, this_month(database), rules, spend);
     standing.credit = rules.credit;
+    standing.free = rules.free;
     standing.overage = rules.enforced ? std::max<int64_t>(standing.used - rules.credit, 0) : 0;
     standing.reached = rules.enforced && standing.overage > 0 && standing.overage >= rules.account;
 

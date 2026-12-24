@@ -85,7 +85,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
 | S | Panelden veya "yerel"den geliyormuş gibi sahte istek (setup, `/metrics`) | `http::from_frontend` loopback ve sabit zamanlı sır eşleşmesi ister, `backend/src/http`; `site::is_local`, `backend/src/site/site.cpp` |
-| S | Çalınmış tarayıcı oturumu | çerezler yalnız token'ın SHA-256'sını saklar; `SameSite`; hassas adımlarda parola yeniden sorulur; parola veya e-posta değişimi diğer oturumları ve OAuth tokenlarını bitirir (`backend/src/auth/ARCHITECTURE.md`) |
+| S | Çalınmış tarayıcı oturumu | çerezler yalnız token'ın SHA-256'sını saklar; `SameSite`; hassas adımlarda parola yeniden sorulur; parola veya e-posta değişimi diğer oturumları, bekleyen kodları ve programların tuttuklarını hepsi için aynı anda bitirir (`close_access`) (`backend/src/auth/ARCHITECTURE.md`) |
 | T | Siteler arası form gönderimi | her POST JSON içerik tipi ister; oturum çerezli ve yabancı `Origin`'li değiştiren metot 403 alır (`site::gate`) |
 | R | Kim ne yaptı | admin ve oyun olayları log ve uyarılara gider (`backend/src/logs`, `site/alerts.cpp`) |
 | I | Hesap sorgulama (enumeration) | alınmış ve boş e-posta için aynı cevap; olmayan hesap için sahte Argon2 kontrolü (`waste_password_check`) |
@@ -435,7 +435,7 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 - **Tarayıcı girdisi**: giriş, ödemeler açık, JSON, aralıklar (`kMinTopup`, `kMaxTopup`, `kMaxLimitCents`, durdurma tabanları), şartlar kabul, oyun sahipliği; hesap başına saatte 10 bakiye yükleme denemesi (`kTopupsPerHour`), 20 checkout ve 20 müşteri sayfası (`kCallsPerHour`) ve reddedilen bir tahsilat için 3 yeniden deneme (`kRetriesPerHour`); Paddle'a sorulmadan önce sayılır.
 - **Sırlar**: Paddle API anahtarı ve webhook sırrı asla loglanmaz; ödemeleri veya fiyatları değiştirmek admine posta atar. Kart verisi Ansekai'ye hiç ulaşmaz.
 - **Admin**: ödemeler, fiyatlar, gelir ve ödeme anahtarı admin route'larıdır (diğer herkese 404).
-- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`).
+- **Harcama kontrolü**: plan limitleri, aşım ve durdurmalar (`usage::over_limit`) giriş ve kayıtlar sürerken maliyetli işi durdurur (`players/routes.cpp` kapısı). Plan üstü kullanım etkin bir abonelik ister. Bir tahsilat iki kez reddedilince Paddle ödendiğini söyleyene kadar, bir chargeback gelince banka ödemeyi geri verene kadar durur; aboneliğin, son tahsilatın yapıldığı son gününde de durur. Daha yüksek bir limit altında kullanılan, limit düştükten sonra da borç olarak kalır (`overage_floors`). Kullanımın yalnızca ödemeler çalışırken fiyatı vardır (`billing/counted.cpp`), bir sunucu onu ne kadar geç söylerse söylesin; bir Solo ayını da hiçbir kart ödemez.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -447,6 +447,7 @@ Parçalar: ödeme, abonelik durumu, bakiye yükleme, harcama limitleri ve durdur
 | S | Uydurma müşteri ya da hesap taşıyan abonelik | checkout proof'u, burada oluşturulmuş müşteri, satıştaki fiyat; yoksa plan yok |
 | R | Ödenmeyen plan üstü kullanım | iki ret ya da bir chargeback sonrası durur, düşürülen limitler için tabanlar, hesap başına bir deneme |
 | D | Tek hesabın Paddle çağrılarını tüketmesi | Paddle'a sorulmadan önce hesap başına saatlik limitler |
+| D | Paddle'ın takılması | herkese açık fiyatları kendi thread'i okur, hiçbir istek onları beklemez; bir satın alma ya da iptal için aynı anda 3 istek bekler, sonraki 503 `paddle_busy` alır |
 | E | Ücretsiz planı yükseltme | admin hediyeleri ve plan değişimi admin route'larıdır; `POST /api/plan` sahip route'udur |
 | E | Ödemelerin yanlışlıkla açılması | anahtar değişimi admine posta atar |
 
@@ -458,7 +459,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 
 - **Onay**: yalnız giriş yapmış çerezli kullanıcı onaylayabilir (`panel_user` herhangi bir `Authorization` başlığını reddeder, yani bir token asla onaylayamaz). Onay sayfası `/connect`.
 - **Yetkilendirme kodu**: yalnız PKCE S256 (challenge 43 karakter, verifier 43-128), tam yönlendirme eşleşmesi, kayıtta, giriş başlarken ve bekleyen istek her yüklendiğinde `good_redirect` kuralları (https, loopback, uygulama şeması; yalnız bir adreste olabilecek karakterler; host'ta `@` yok; `javascript` ve benzeri yok), resource `public_url` veya `public_url/mcp` olmalı, kapsamlar bilinen ve sunulanların alt kümesi, oyunlar sahip olunan ve silinmemiş. Kodlar tek kullanımlık; yeniden kullanım token ailesini öldürür.
-- **Tokenlar**: erişim 1 saat (`kAccessSeconds`), yenileme 30 gün (`kRefreshDays`); SHA-256 olarak saklanır; asla admin değil (`is_admin = false`); banlı kullanıcılar reddedilir; node'lar token reddeder; parola değişiminde `end_all`. Kullanılmayan dinamik istemciler 30 gün sonra silinir.
+- **Tokenlar**: erişim 1 saat (`kAccessSeconds`), yenileme 30 gün (`kRefreshDays`); SHA-256 olarak saklanır; asla admin değil (`is_admin = false`); banlı kullanıcılar reddedilir; node'lar token reddeder; parola ya da e-posta değişince, bekleyen kodlar dahil, `end_all`. Yenileme token'ı ailesini yazar; geri gelen eski bir token, ne kadar eski olursa olsun zincirini bitirir. Kullanılmayan dinamik istemciler 30 gün sonra silinir.
 - **Route izin listesi**: `kRoutes` (70 route) her route'u bir kapsama eşler (`games:read/write`, `code:read/write/publish/delete`, `data:read/write`, `kScopes` içinde 12 kapsam). Oyun silme, oyun sırları, hesap ve adminin her şeyi listede yok. Sınırlı oyunlu bir yetki `/api/games` çağıramaz.
 - **MCP** (`mcp/mcp.cpp`): ayrıştırmadan önce token'ı kontrol eder; araç listelenmeden veya çağrılmadan önce kapsamı kontrol eder (kapsamı olmayan araç bilinmiyormuş gibi görünür); `call_api` yalnız `/api/games`, `/api/game` veya `/api/game/*` üzerinde GET veya POST kabul eder; doğrudan veritabanı araçları `reaches_game` / `owns` ile süzer; yalnız `Authorization` başlığını iletir, çerezleri asla; `search_docs` yalnız yayımlanmış belgeleri okur (sorgu en fazla 200 bayt ve 8 kelime).
 - CORS `*`: token, register, revoke ve metadata cevaplarında (orada çerez yok) ve `/mcp` üzerinde.
@@ -467,7 +468,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 |---|---|---|
 | S | Kötü niyetli istemci başka uygulama gibi görünür | onay ekranı istemciyi gösterir; tam yönlendirme eşleşmesi; PKCE |
 | T | Adres olmayan bir yönlendirme adresi | adresler JSON olarak bütün saklanır ve okunur; her adımda yeniden kontrol edilir (`good_redirect`); panel yalnız tarayıcıyı sayfadan çıkaran bir şema için ayrılır (`leavesThePage`), sayfaları `base-uri 'self'` ve `object-src 'none'` taşır |
-| S | Çalınmış yenileme token'ı | kod yeniden kullanımı aileyi öldürür; iptal uçları; parola değişiminde `end_all` |
+| S | Çalınmış yenileme token'ı | kodun ya da yenileme token'ının yeniden kullanımı aileyi öldürür; iptal uçları; parola ve e-posta değişiminde `end_all` |
 | T | MCP verisi (log, belge, oyun içeriği) üzerinden prompt enjeksiyonu ile asistanın canlı oyunu değiştirmesi | kapsamlar bir token'ın yapabileceğini sınırlar; `kInstructions` asistana kullanıcıya sormasını söyler |
 | I | Token başka oyunlara ulaşır | oyunlar her çağrıda kontrol edilir; sınırlı yetkiler |
 | D | Çok sayıda MCP çağrısı | normal site sınırı |
@@ -481,23 +482,26 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 
 ### Güven zinciri
 
-`root.pub` (sahibi tarafından sunucuya bir kez konur) -> imzalı anahtar listesi `release-keys.json(.sig)` (imza, sıra görülenden küçük değil) -> listedeki sürüm anahtarı (iptal edilmemiş) -> manifest imzası -> paket sha256, `arch` `uname -m`'e eşit, `glibc` daha yeni değil. Anahtarlar Ed25519'dur; kök anahtar `release-keys.sh init` ile AES-256 şifreli özel anahtarla üretilir ve betik, anahtarın sahibin bilgisayarında kalması, asla bir sunucuda olmaması gerektiğini söyler. Sıralar hiç düşmez; başka sunuculara geri alma, eski paket için daha yüksek sıralı yeni bir manifesttir (`release.sh announce`).
+`root.pub` (sahibi tarafından sunucuya bir kez konur) -> imzası yanında duran numaralı tek bir dosyaya götüren imzalı anahtar listesi `release-keys.json(.sig)` (imza, sıra görülenden küçük değil) -> listedeki sürüm anahtarı (iptal edilmemiş) -> manifest imzası -> paket sha256, `arch` `uname -m`'e eşit, `glibc` daha yeni değil. Anahtarlar Ed25519'dur; kök anahtar `release-keys.sh init` ile AES-256 şifreli özel anahtarla üretilir ve betik, anahtarın sahibin bilgisayarında kalması, asla bir sunucuda olmaması gerektiğini söyler. Sıralar hiç düşmez; başka sunuculara geri alma, eski paket için daha yüksek sıralı yeni bir manifesttir (`release.sh announce`).
 
 ### Kurulum ve güncelleme
 
 - `install.sh` (ayrıca `push.sh`, `ship.sh`) sahibi tarafından root olarak çalıştırılır; her adım tekrarlanabilir. İlk kontroller: root, portlar, işletim sistemi, çekirdek 6.0+, OpenSSL 3.5+.
-- Node'lar çeker: `find_release` önce main'e, sonra en fazla 8 üyeye sorar ve en yüksek sırayı tutar. Bir üye adı adres olmalıdır (`url_of`), bir cevap yalnız imzaları tutarsa (`holds`), **herhangi bir alanı kullanılmadan önce**, bir paket de yalnız manifestteki hash ile sayılır, yoksa sıradaki üyeye sorulur. Sonra doğrular, odaları boşaltır, kurar, sağlığı kontrol eder ve hatada geri alır. Sunucu hiçbir şeyi kendisi kurmaz: `take.json` yazar; bir path unit'i `ansekai-release take`'i root olarak çalıştırır. Kendi açılan bir node yalnızca canary'nin yeterince uzun çalıştırdığı bir sürümü alır (`want=approved`, `network/releases.cpp`) ve onu açılıştan sonra aynı şekilde kontrol eder.
+- Node'lar çeker: `find_release` önce main'e, sonra en fazla 8 üyeye sorar ve en yüksek sırayı tutar. Bir üye adı adres olmalıdır (`url_of`), bir cevap yalnız imzaları tutarsa (`holds`), **herhangi bir alanı kullanılmadan önce**, bir paket de yalnız manifestteki hash ile sayılır, yoksa sıradaki üyeye sorulur. Sonra doğrular, odaları boşaltır, kurar, sağlığı kontrol eder ve hatada geri alır. Sunucu hiçbir şeyi kendisi kurmaz: `take.json` yazar; bir path unit'i `ansekai-release take`'i root olarak çalıştırır. Kendi açılan bir node yalnızca canary'nin yeterince uzun çalıştırdığı bir sürümü alır (`want=approved`, `network/releases.cpp`) ve onu açılıştan sonra aynı şekilde, unit'leri ve betikleriyle alır. Ne istediğini söylemeyen bir `ansekai-release` yalnızca rollout bir node'dan istedikten sonraki birkaç dakikada sürüm alır.
 - Root kodu sunucunun yazdığı her şeyi, klasörlerini ve veritabanını, girdi sayar: `put` ve `server_file` (`O_NOFOLLOW`, `O_NONBLOCK`, yalnız düz dosya), yeniden adlandırmalı `.part` dosyaları, sunucunun rolüyle süre ve boyut sınırlı sorgular, `--` sonrasında URL. `deploy/test/run.sh` buna linkler, FIFO'lar ve üye adlarıyla saldırır.
+- Root'un kilitleri yalnızca root'un açtığı bir klasördedir ve başka bir kullanıcıyla çalışan hiçbir program onlardan birini açık almaz: hiçbir servis bir kurulumu, bir yedeği ya da bir geri dönüşü engelleyemez. Odaları beklemek, sunucu ne yaparsa yapsın son tarihten iki dakika sonra biter; sunucunun yazılamayan bir klasörü olmadan devam edilir.
+- Root, sayfaların olanı onların kullanıcısının yetkileriyle okur; oradaki bir bağlantı root'un hiçbir dosyasına götürmez.
+- Root'un her dosyası yeni yazılır, diske işlenir ve adının üstüne yeniden adlandırılır; böylece bir kesinti eskisini ya da yenisini bırakır.
 - Root'un çalıştırdığı şey root'undur: paketler 0 numaralı sahiple paketlenir ve açılır, `ship.sh` özel bir `mktemp` klasörüne kopyalar, sunucudaki derleme sayfaların `.next` klasörü olmadan başlar.
 - İndirilenler depoda duran hash'lere ve anahtar parmak izlerine göre doğrulanır.
 - Adlar ve sayılar: `release_name` regex'i, `..` yok; `count` yalnız 0'dan 2^53'e kadar tamsayı kabul eder; `seen` 1 ile 18 hane kabul eder; bir üyenin cevabının JSON şekli bir şey yazılmadan önce kontrol edilir.
 - Sırlar komut satırı argümanlarında asla geçmez; üyelere ağ anahtarı süreç ikamesiyle başlık dosyası olarak gider.
 - Servisler: `ansekai-backend` `ansekai` olarak `ProtectSystem=strict` ile çalışır, yalnız `/var/lib/ansekai` yazar; panel `ansekai-web`, docs `ansekai-docs` olarak, ikisi de `/etc/ansekai` ve `/var/lib/*` için `InaccessiblePaths` ile çalışır; docs'ta frontend sırrı yoktur, Caddy onu `127.0.0.1:3002` üzerinde `GET /api/docs` ve `/api/docs/page` isteklerine ekler; Caddy admin API'si unix soketinde; adres başına, IPv6'da /64 başına ve /48 için daha yüksek nft guard sınırları ve SYN cookie'leri (`deploy/guard/`); önce SSH olan ufw; Cloudflare ile 443 yalnız onun aralıklarından; `firewall.sh` yalnız üye listesindeki IP'leri kabul eder (256'dan fazla satır yok sayılır).
 - `hold-release` bayrağı bir sunucuda güncellemeleri elle durdurur.
-- Bir sürüm ancak sağlık kontrolünden sonra kurulmuş sayılır: o zamana kadar denemededir, main onu kimseye vermez ve herhangi bir adımda duran kurulum önceki sürümle ya da bir sonraki başlangıçtaki kontrolle biter. Bir sunucunun ne çalıştırdığını, programının klasörü söyler.
+- Bir sürüm ancak sağlık kontrolünden sonra kurulmuş sayılır: o zamana kadar denemededir, main onu kimseye vermez ve herhangi bir adımda duran kurulum önceki sürümle ya da bir sonraki başlangıçtaki kontrolle biter; o başlangıç unit'leri ve betikleri de tamamlar. Kaybolan bir terminal hiçbir şeyi durdurmaz. Bir sunucunun ne çalıştırdığını, programının klasörü söyler.
 - Bir sürümün migration'ları geçişten önce sunucunun kullanıcısıyla çalışır, veritabanının parolası ortamda kalır.
 - Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
-- `deploy/test/run.sh`, iki Debian 13 konteynerinde 26 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri ve symlink değiştirici dahil.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 35 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|
@@ -507,11 +511,12 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 | R | Sürümü kim gönderdi | imzalı manifestler, sıralar |
 | I | Kök anahtar sızıntısı | anahtar sunucu dışında, parola |
 | D | Kötü sürüm filoyu düşürür | önce main'in kendisi, sonra canary, sonra dalgalar; her yerde, bir başlangıçtan sonra da on saniye süren sağlık kontrolü; bir node ancak geçtiğini söyleyince biter; sürümü alan hiçbir node onu çalıştırmıyorken dalgalar bekler; `rollback`; düşürme yalnız yeni daha yüksek sıra ile; `ship.sh` hatada sonraki dalgaları durdurur |
-| D | Boşaltma hiç bitmez | son tarih + 2 dk, veya 30 sn'de durum yok, veya eski durum: kurulum devam eder |
+| D | Boşaltma hiç bitmez | sunucu ne yaparsa yapsın son tarih + 2 dk, ya da 30 sn status yok, eski status ya da durmadan ölen bir sunucu: kurulum devam eder |
+| D | Bir servis root'un bir kilidini tutar | kilitler yalnızca root'un klasöründedir, başka kullanıcıların programlarına kapalıdır |
 | E | Ele geçirilmiş sürüm anahtarı | anahtar listesi iptal edebilir (`--revoke`) |
 | E | Ele geçirilmiş main kötü sürüm imzalar | main sürüm anahtarını tutar, kök anahtarı değil |
 
-Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backups/ansekai` klasörüne gece dökümü alır, 14 gün tutar, en yeni üçü hep kalır. Başarısız olan ya da iki gece gelmeyen bir yedek uyarı verir. `ansekai` rolüyle geri yüklenir.
+Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backups/ansekai` klasörüne gece dökümü alır, 14 gün tutar, en yeni üçü hep kalır. Başarısız olan, sonucu okunamayan ya da iki gece gelmeyen bir yedek uyarı verir. `ansekai` rolüyle geri yüklenir.
 
 ---
 

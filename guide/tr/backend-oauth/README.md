@@ -11,7 +11,7 @@ Yalnızca **main** üzerinde çalışır (merkezi Ansekai sunucusu). **node** (e
 ## Sistemdeki yeri
 
 - `Ansekai/backend/src/main.cpp` çağırır: başlangıçta bir kez `add_routes`.
-- `Ansekai/backend/src/auth/routes.cpp` çağırır: istekte oturum cookie'si yoksa `oauth_user`; parola değişince `end_all`.
+- `Ansekai/backend/src/auth/routes.cpp` çağırır: istekte oturum cookie'si yoksa `oauth_user`. Parola ya da e-posta değişince `end_all` fonksiyonunu `auth/accounts.cpp` içindeki `auth::close_access` çağırır.
 - `Ansekai/backend/src/mcp/mcp.cpp` çağırır: `route_scope`, `bearer_access`, `reaches_game`, `token_routes`, `issuer`.
 - Kendisi çağırır: `auth/crypto` (hash, rastgele token, güvenli karşılaştırma), `auth/routes` (`request_user`, panel cookie'si için), `db` (PostgreSQL), `network/homes` (`request_game`), `site` (bu sunucu node mu).
 - Tarayıcı tarafı: onay sayfası `frontend/src/app/connect/` ve hesap sayfası `frontend/src/app/dashboard/account/connected-apps.tsx`.

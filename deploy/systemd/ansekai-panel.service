@@ -2,6 +2,8 @@
 Description=Ansekai site and panel
 After=network-online.target ansekai-backend.service
 Wants=network-online.target
+# One that dies a few times in ten seconds is started again all the same, systemd would leave it down
+StartLimitIntervalSec=0
 
 [Service]
 # A user of its own: a hole in the pages reaches neither the settings nor the data, and the server isn't one of its processes

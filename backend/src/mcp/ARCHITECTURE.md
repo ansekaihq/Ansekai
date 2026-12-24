@@ -76,7 +76,7 @@ run(): kind_of, text_arg checks  --bad--> missing(...) (isError)
 run(): validate args
   list_games / read_logs: oauth::reaches_game + owner_id check (SQL)
   search_docs: SELECT all published docs, score in memory (+5 title, +2 body per word)
-  clipped(json.dump(2))
+  clipped(written(json))
 ```
 
 ## 3. State and where it lives
@@ -108,7 +108,7 @@ run(): validate args
 | Scope missing in `call` | `isError` with the scope name, so the assistant can tell the user |
 | Panel route answers 401/403 | `isError`, "Not allowed ... connect again" |
 | Panel route answers 400 or more | `isError`, `Error <status>: <body>` |
-| Answer longer than 60 KB | cut at 60 KB bytes plus a note (may break JSON or a UTF-8 character) |
+| Answer longer than 60 KB | cut after a whole letter within 60 KB plus a note (may break JSON) |
 
 There is no state to repair, so recovery is "the assistant asks again". `set_sign_in_methods` can do half its work: if `emailPassword` succeeded and `guest` fails, the first change stays. (unclear: what happens when a database exception is thrown inside a tool; there is no try/catch in `mcp.cpp`, the outer HTTP layer decides.)
 
@@ -147,7 +147,7 @@ What it does not do: it forwards only the `Authorization` header, never cookies.
 ## 9. How to add or change
 
 1. **A tool that wraps a panel route.** Make sure the route is a token route in `oauth` (`route_scope` and `token_routes`) with the right scope. In `make_tools()` add `tools.push_back({name, title, description, scope, read_only, destructive, object_schema(...), lambda})`. In the lambda: `text_arg`, validate with `missing(...)`, `return call(request, "GET" or "POST", path, query, body)`. Use `escaped` for every query value. Add a check to `test_mcp`.
-2. **A tool that reads the database.** Take the `Access` parameter, check `owns(access, game)` or `reaches_game`, query with `$1` parameters through `ansekai::db::thread_connection()`, return `clipped(json.dump(2))`.
+2. **A tool that reads the database.** Take the `Access` parameter, check `owns(access, game)` or `reaches_game`, query with `$1` parameters through `ansekai::db::thread_connection()`, return `clipped(written(json))`.
 3. **A new kind of server code.** Add a row to `kKinds` and change `std::array<Kind, 3>` to 4. Add the name to the `enum` in `kKind`. Make sure the routes `list`, `detail`, `base/create|save|test|publish|delete` exist. Look at `test_code`, which rejects `room` and has a plugin-only branch.
 4. **A new MCP version.** Put the string at the front of `kProtocols` (the first is the fallback), and check answers still fit.
 5. **Change the answer size.** Change `kMaxResultSize`.

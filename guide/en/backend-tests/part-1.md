@@ -158,8 +158,11 @@ The email code step. Inner helper `first(path, body, kind)`: counts mails of tha
 - Sign up: no user row exists before the code (`sql_count`), the code itself is not stored (`email_codes.code_hash` does not contain it), a wrong code answers `{"error":"wrong_code"}`, a sign-up ticket used on the login endpoint gives 410, a code has eight letters without the ones that look alike, the right one works in small letters with a dash in the middle (`k7qm-4txp`) and creates the account (201, display name `Kai`, session cookie), a second use of the same ticket gives 410, the `welcome` mail follows, and the acceptance of the terms is saved with a version in `terms_acceptances` (kind `sign_up`). A taken email gets a ticket but no code mail, and its ticket opens nothing (401).
 - Sign in: a wrong password sends nothing (401). The right password sends a code (mail `sign_in_code`, subject `Your sign in code`). Five wrong codes make the ticket die (the right code then gives 410), a made-up ticket gives 410. A new ticket with the right code signs in (200). Then `UPDATE email_codes SET expires_at = now()` expires leftovers.
 - Forgot password: an unknown email still gets 202 with a 64-character ticket. A real one gets a `reset_code`; a short new password gives 400 and keeps the code; a good one gives 200 and a new session, and all older sessions are closed (401), a `password_changed` mail is sent, the old password no longer works, the new one does.
-- Spam limit: after clearing the table, eight resets of one address give eight tickets and five mails. The last ticket takes the code of the newest mail (a wrong one is 401) and gives a new session; the same code opens no other ticket after that (401) and no other step (410). Clears the table again.
+- Spam limit: after clearing the table, eight resets of one address give eight tickets and five mails. The last ticket takes the code of the newest mail (a wrong one is 401) and gives a new session; the other tickets are gone after that and the code opens no other step (410). Clears the table again.
 - Order of mails: 300 `welcome` rows wait in `mail_outbox`, and a `sign_in_code` still arrives while some of them wait. A code whose `expires_at` has passed is never sent.
+
+#### `test_access_ends()`
+A new password and a new e-mail end everything that opened the account before. A sign in and a move of the e-mail that wait for their codes give 410 after a reset, and so does a reset code that went to an address the account left. The session that moved the account stays. One sign in reaches its last step while another connection holds the row of the account and raises `access_epoch`: 410, and no session is made. A deploy key goes on, the mail names how many there are.
 
 #### `test_cors()`
 CORS means browser rules for calls from other sites. Game player endpoints must be open to browser games, the panel endpoints must not. Checks `OPTIONS /api/players/login` answers 204 with `Access-Control-Allow-Origin: *`, allowed headers include `X-Ansekai-Key` and `Authorization`, exposed headers include `X-Ansekai-Protocol`. An error response (401 on empty login) still has the allow-origin header. A GET with a wrong key also has it. `GET /api/auth/me` (panel) has no `Access-Control-Allow-Origin` header.
@@ -338,6 +341,21 @@ What was used above the plan is paid, and only a checkout of this server gives a
 
 #### `test_trials(admin, path)`
 Admin switch for trials. `GET /api/admin/payments` shows `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` (read from Paddle) and live has `trial: None`. Only paid plans and booleans are accepted (400 for `solo` or `"no"`); a developer gets 404. Turning Studio trials off: the landing offer shows no trial, a first checkout gives `trial` false and the price `pri_studio_month_again`, and a trialing subscription that starts anyway gets activated at once. `finally` turns it on again; the offer has a trial again.
+
+#### `test_payment_orders(admin, path)`
+Events and clicks in any order. A refund before the payment it is of leaves only the rest on the balance. Twelve times the end of a subscription and a gift of the admin at the same moment: the gift counts every time. Sixteen times a payment and its refund at the same moment, for a top-up and for a charge on the card: no refund is lost. Two subscriptions of one account: `GET /api/billing` shows the better one and the other, a cancel ends both, taking it back keeps the one that was shown or the one the request names. A trial that is canceled is never charged, the first subscription keeps its trial, a later trial is activated.
+
+#### `test_payments_switched(admin, path)`
+Payments off, on, off and on again, three times in a moment too. An account that used 80 dollars while they were off starts with nothing owed and its whole credit, its top-up stays, and only use after that is paid; the curve of the month and its samples count the same. One that owed ten dollars before the pause owes exactly those after it, and is charged once. The admin ends a plan right after payments came back: what was owed before is charged with it. A month of Solo is never charged to the card of a later plan. Waits for `billing_spans.started_at`.
+
+#### `test_paddle_hangs(admin, path)`
+The Paddle of the tests takes calls and says nothing (`paddle["answering"]` cleared, `paddle["holding"]` is the path it holds). Forty requests for the public prices answer within four seconds without prices, an account is served meanwhile, and the prices come back with Paddle. Then ten top-ups at once: three wait, seven get 503 `paddle_busy` at once, and everybody else is served.
+
+#### `test_payments_of_many(admin, path)`
+1500 accounts with use: turning payments off and on answers within seconds, the server answers everybody while the accounts are measured, and what they used until then has no price.
+
+#### `test_payments_on_servers(admin, path)`
+Needs ScyllaDB. A node with a game of Solo that is asked for all the time and a game of an account with a card; ScyllaDB is cut off for the main (`proxies["scylla"]`) and for the node (a `FaultProxy` of its own). Payments stop and start while the main can't reach it: the admins hear both, the game never answers 403, use from between has no price and the ten dollars from before are owed. The node is cut off over a switch and tells its use later: it is free, and `waiting` names the node until then. The first region of the game changes: free use costs nothing in a region that counts twice. Use after that is paid.
 
 #### `test_prices(admin, path)`
 Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.

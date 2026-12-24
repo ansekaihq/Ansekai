@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ansekai/auth/accounts.hpp"
 #include "ansekai/core/config.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/http/router.hpp"
@@ -14,7 +15,7 @@ namespace ansekai::auth::second_factor
     bool required(db::Database &database, const std::string &user_id);
 
     // The password was right: a ticket the browser holds until the second step
-    std::string ticket_for(db::Database &database, const std::string &user_id);
+    std::string ticket_for(db::Database &database, const User &user);
 
     // /api/auth/login/second and the settings of the admin side, the config must live as long as the router
     void add_routes(http::Router &router, const core::Config &config);

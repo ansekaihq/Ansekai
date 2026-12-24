@@ -9,7 +9,7 @@
 #   release.sh rollback                                               on any server: back to the release before
 #   release.sh health                                                 on any server: whether the server and the panel answer
 #   release.sh confirm                                                on any server: check a release that was installed, the last one comes back if it fails
-#   release.sh update [--boot | --now]                                on a node: take the release of the network, from the main or a member
+#   release.sh update [--boot | --now | --approved]                   on a node: take the release of the network, from the main or a member
 #   release.sh install <manifest> [--now] [-- options of install.sh]  on any server: let its rooms end, then install the release; ship.sh runs it
 #   release.sh take                                                   on a node: take the release the rollout of the main asked for
 #   release.sh drain [hours] / undrain                                on any server: no new rooms and wait until its rooms ended, 24 hours at most
@@ -25,6 +25,9 @@
 # A release that was put in place is on trial (the file trying) until the server and the panel answered on it. Whatever stops an install in
 # between, a power cut too, the next start of the server finishes the trial: it stays, or the release before comes back. Only a release that
 # answered on the main is given to the nodes, and what a server says it runs comes from the folder it runs from.
+#
+# A release is more than its files: units, scripts and settings around the server come with it, and only its install.sh brings those. So every way
+# here ends in install.sh, a start too, and the file system says which release they are from. What a cut left half done is installed once more.
 
 set -euo pipefail
 
@@ -33,6 +36,7 @@ RELEASES=$ROOT/releases
 WORK=$ROOT/build             # The tree the container builds in, with its caches
 ETC=/etc/ansekai
 STATE=/var/lib/ansekai-release   # Root keeps what it installed apart, the server can't write here or roll it back
+LOCKS=$STATE/locks               # Root's alone: whoever can open a lock file can hold its lock
 OLD_STATE=/var/lib/ansekai/release
 UPDATE=/var/lib/ansekai/update    # The server reads a request for an update here and tells how many rooms it has left
 CONF=$ETC/install.conf
@@ -100,21 +104,33 @@ seen() {
 record() {
     local path=$1
     shift
-    { printf '%s\n' "$*" >"$path.part" && chmod 644 "$path.part" && sync "$path.part" && mv -T "$path.part" "$path"; } || { unlink "$path.part"; return 1; }
+    { printf '%s\n' "$*" >"$path.part" && chmod 644 "$path.part" && sync "$path.part" && mv -T "$path.part" "$path"; } || { rm -f "$path.part"; return 1; }
 }
 
 # A manifest and its signature in another folder, whole as well
 place() {
     local file
     for file in "" .sig; do
-        { cp "$1$file" "$2$file.part" && chmod 644 "$2$file.part" && sync "$2$file.part" && mv -T "$2$file.part" "$2$file"; } || { unlink "$2$file.part"; return 1; }
+        { cp "$1$file" "$2$file.part" && chmod 644 "$2$file.part" && sync "$2$file.part" && mv -T "$2$file.part" "$2$file"; } || { rm -f "$2$file.part"; return 1; }
     done
 }
 
-# One install at a time. Who holds the lock looks after its release itself, the scripts it starts know that it does
+# A name that leads to a file and its signature beside it, each turned with one rename. Who reads the two follows the name first and takes the
+# signature beside what it finds, so whatever stops this in between, a text and a signature are of one another
+lead() {
+    local name=$1 file
+    for file in .sig ""; do
+        ln -sfn "$(basename "$2")$file" "$name$file.next"
+        mv -T "$name$file.next" "$name$file"
+    done
+}
+
+# One install at a time. Who holds the lock looks after its release itself, the scripts it starts know that it does. A program that runs as another
+# user is started without the lock (8>&-): what holds an open file holds its lock
 lock() {
     [[ -z ${ANSEKAI_INSTALL_LOCK:-} ]] || return 0
-    exec 8>"$STATE/install.lock"
+    install -d -m 700 "$LOCKS"
+    exec 8>"$LOCKS/install"
     flock "$@" 8 || return 1
     export ANSEKAI_INSTALL_LOCK=1
 }
@@ -133,6 +149,17 @@ running() {
     echo "${sequence:-0} $version"
 }
 
+# Whether the units, scripts and settings around the server are of the release that runs here, or of a newer one that went back since. A release from
+# before migrate.sh says nothing of them, and its install.sh wouldn't either
+system_whole() {
+    local system now
+    now=$(running)
+    [[ ${now%% *} != 0 && -f $ROOT/current/src/Ansekai/deploy/scripts/migrate.sh ]] || return 0
+    system=$(cat "$STATE/system" 2>/dev/null || true)
+    [[ ${system%% *} =~ ^[0-9]{1,15}$ ]] || return 1
+    [[ "${system#* }" == "${now#* }" ]] || ((${system%% *} >= ${now%% *}))
+}
+
 # A name of a release, the same rule as in a manifest: it goes into paths
 release_name() { [[ $1 =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ && $1 != *..* ]]; }
 
@@ -149,11 +176,11 @@ own_state() {
 
         for name in release keys; do
             value=$(server_file "$OLD_STATE/$name" 32)
-            [[ ! $value =~ ^[0-9]{1,18}$ || -e $STATE/$name ]] || printf '%s\n' "$value" >"$STATE/$name"
+            [[ ! $value =~ ^[0-9]{1,18}$ || -e $STATE/$name ]] || record "$STATE/$name" "$value"
         done
         value=$(server_file "$OLD_STATE/previous" 80)
         value=${value%$'\n'}
-        ! release_name "$value" || [[ -e $STATE/previous ]] || printf '%s\n' "$value" >"$STATE/previous"
+        ! release_name "$value" || [[ -e $STATE/previous ]] || record "$STATE/previous" "$value"
     fi
 
     touch "$STATE/moved"
@@ -162,6 +189,7 @@ own_state() {
 
 # Write stdin to a file of the server's folder: a new file renamed over it, never through a link the server could have put there.
 # The folder is the server's, it can swap any name in it: the mode and the owner go to the open file itself, no call follows a name but the rename
+# One that can't be written is for the caller to go on without: what the server does to its folder keeps no release away
 put() {
     local path=$1 owner=${2:-root:root}
     # A file can't be renamed over a folder, one the server put there goes
@@ -181,12 +209,13 @@ try:
 finally:
     os.close(fd)
 os.rename(part, os.path.basename(path), src_dir_fd=folder, dst_dir_fd=folder)
-' "$path" "$owner" || fail "can't write $path"
+' "$path" "$owner" 2>/dev/null || { echo "can't write $path" >&2; return 1; }
 }
 
 # A list of release keys, the one of this server unless another is named, checked with the root key: the ids it lets sign, one per line
 valid_keys() {
-    local list=${1:-$ETC/release-keys.json}
+    local list
+    list=$(readlink -f "${1:-$ETC/release-keys.json}" || echo "$ETC/release-keys.json")
     [[ -f $ETC/root.pub ]] || fail "$ETC/root.pub is missing, the first install of a server puts it there"
     [[ -f $list && -f $list.sig ]] || fail "$list and its signature are missing"
     openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$list.sig" >/dev/null 2>&1 || fail "the list of release keys isn't signed by the root key"
@@ -216,6 +245,9 @@ key = next(key for key in keys["keys"] if key["id"] == sys.argv[2])
 open(sys.argv[3], "w").write("-----BEGIN PUBLIC KEY-----\n" + key["public"] + "\n-----END PUBLIC KEY-----\n")
 EOF
 }
+
+# The sequence of the list this server has, 0 when it has none or one its signature doesn't hold for: any good one is newer than that
+keys_here() { (valid_keys >/dev/null 2>&1) && count "$ETC/release-keys.json" sequence || echo 0; }
 
 glibc() { ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$'; }
 
@@ -277,7 +309,7 @@ health() {
         if [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${server:-4000}/api/health")" =~ ^[1-5] ]] &&
             [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${panel:-3000}/")" =~ ^[1-5] ]]; then
             # The same process for ten seconds: a server that comes up and dies again answers in between as well
-            pid=$(systemctl show -p MainPID --value ansekai-backend 2>/dev/null || true)
+            pid=$(of_server MainPID)
             [[ $pid == "$before" && $pid != 0 ]] && steady=$((steady + 1)) || steady=0
             before=$pid
             ((steady < 5)) || return 0
@@ -291,55 +323,112 @@ health() {
     return 1
 }
 
+# The services start anew. systemd refuses that after a few starts in ten seconds, like of a server that keeps dying: what it counted goes first. One
+# that doesn't start ends nothing here, health sees it and the release before comes back
 restart() {
-    systemctl daemon-reload
-    systemctl restart ansekai-backend ansekai-panel
-    ! systemctl is-enabled --quiet ansekai-docs 2>/dev/null || systemctl restart ansekai-docs
+    local unit
+    systemctl daemon-reload || true
+
+    for unit in ansekai-backend ansekai-panel ansekai-docs; do
+        [[ $unit != ansekai-docs ]] || systemctl is-enabled --quiet ansekai-docs 2>/dev/null || continue
+        systemctl reset-failed "$unit" ansekai-release-check 2>/dev/null || true
+        systemctl restart "$unit" || echo "$unit doesn't start, look at journalctl -u $unit" >&2
+    done
+}
+
+# A property of the server's unit, nothing when systemd doesn't answer, like while it starts itself anew in an update of the system: that is no
+# answer, nobody may take it for a server that stopped
+of_server() {
+    local try
+    for try in 1 2 3; do
+        systemctl show -p "$1" --value ansekai-backend 2>/dev/null && return 0
+        sleep 1
+    done
+}
+
+# src and deps lead into the release that is current, for good: a switch turns only current
+links() {
+    local part
+    for part in src deps; do
+        [[ -e $ROOT/$part || -L $ROOT/$part || ! -e $ROOT/current/$part ]] || ln -sfn "current/$part" "$ROOT/$part"
+    done
 }
 
 # The first package on a server that was built in place: its tree becomes a release of its own, the one a failure goes back to
 adopt() {
     local name part
-    [[ ! -L $ROOT/current ]] || return 0
+    name=$(installed)
 
-    if [[ -d $ROOT/src && ! -L $ROOT/src ]]; then
-        name=built-$(date -u +%Y%m%d%H%M%S)
-        mkdir -p "$RELEASES/$name"
-    else
-        # Cut off half way the last time: the folder is there and nothing points at it. A new server has nothing to keep
-        name=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name 'built-*' -printf '%f\n' 2>/dev/null | sort | tail -n 1)
-        [[ -n $name ]] || return 0
+    if [[ -z $name ]]; then
+        if [[ -d $ROOT/src && ! -L $ROOT/src ]]; then
+            name=built-$(date -u +%Y%m%d%H%M%S)
+            mkdir -p "$RELEASES/$name"
+        else
+            # Cut off half way the last time: the folder is there and nothing points at it. A new server has nothing to keep
+            name=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name 'built-*' -printf '%f\n' 2>/dev/null | sort | tail -n 1)
+            [[ -n $name ]] || return 0
+        fi
+
+        # The version first, a folder without one is no release
+        record "$RELEASES/$name/version" "$name"
+        ln -sfn "releases/$name" "$ROOT/current"
     fi
 
-    # The version first, a folder without one is no release
-    record "$RELEASES/$name/version" "$name"
+    # The server finds each part at its old name again at once, it starts from there wherever this install ends. A cut between the two is mended by
+    # the next start of the server
     for part in src deps; do
-        [[ ! -d $ROOT/$part || -L $ROOT/$part || -e $RELEASES/$name/$part ]] || mv "$ROOT/$part" "$RELEASES/$name/$part"
+        [[ $name != built-* || ! -d $ROOT/$part || -L $ROOT/$part || -e $RELEASES/$name/$part ]] || mv "$ROOT/$part" "$RELEASES/$name/$part"
+        links
     done
-    ln -sfn "releases/$name" "$ROOT/current"
 }
 
-# The pages write their own cache while they run, the panel and the docs each as a user of their own. Done at every switch: a release that an
-# older release.sh unpacked, or one applied by hand before install.sh made the users, gets them too
+page_user() { id "$1" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$1"; }
+
+# The pages write their own cache while they run, the panel and the docs each as the user of its unit: the units of this server, or of another folder
+# when they are about to come from there. Up to 1.18 both were one user. Done at every switch: a release that an older release.sh unpacked, or one
+# applied by hand before install.sh made the users, gets them too
 own_pages() {
-    local user folder
+    local units=${2:-/etc/systemd/system} unit user folder said
 
-    for folder in "ansekai-web $1/src/Ansekai/frontend/.next" "ansekai-docs $1/src/Docs/.next"; do
-        user=${folder%% *}
-        folder=${folder#* }
-        [[ -d $folder ]] || continue
-        id "$user" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$user"
-        chown -R "$user:$user" "$folder"
-    done
+    while read -r unit user folder; do
+        [[ -d $1/$folder ]] || continue
+        said=$(sed -n 's/^User=//p' "$units/$unit.service" 2>/dev/null | tail -n 1 || true)
+        [[ ! $said =~ ^ansekai-(web|docs)$ ]] || user=$said
+        page_user "$user"
+        chown -R "$user:$user" "$1/$folder"
+    done <<'EOF'
+ansekai-panel ansekai-web src/Ansekai/frontend/.next
+ansekai-docs ansekai-docs src/Docs/.next
+EOF
 }
 
-# Point current at a release, the switch is one rename so a server never sees half of two releases
+# The docs of this server in the folder of a release. What their pages own may change under a copy, a folder become a link: that part is read with the
+# rights of its owner and written with the ones of the docs, root walks only through what is root's
+keep_docs() {
+    local from=$1/src/Docs to=$2/src/Docs.part owner
+    rm -rf "$to"
+    mkdir -p "$to"
+    tar -C "$from" --exclude=./.next -cf - . | tar -C "$to" --no-same-owner -xpf - || return 1
+
+    if [[ -d $from/.next && ! -L $from/.next ]]; then
+        page_user ansekai-docs
+        owner=$(stat -c %U "$from/.next")
+        [[ $owner == ansekai-web ]] || owner=ansekai-docs
+        install -d -m 755 -o ansekai-docs -g ansekai-docs "$to/.next"
+        # Files that change while they are read are fine, tar says so with 1. A folder that never ends doesn't hold the install
+        { timeout 600 runuser -u "$owner" -- tar -C "$from/.next" --exclude=./cache -cf - . 2>/dev/null 8>&- || [[ $? -eq 1 ]]; } |
+            timeout 600 runuser -u ansekai-docs -- tar -C "$to/.next" -xf - 8>&- || return 1
+    fi
+
+    mv -T "$to" "$2/src/Docs"
+}
+
+# Point current at a release, the switch is one rename so a server never sees half of two releases. The units of the release may come after it
 switch() {
-    own_pages "$RELEASES/$1"
+    own_pages "$RELEASES/$1" "${2:-}"
     ln -sfn "releases/$1" "$ROOT/current.next"
     mv -T "$ROOT/current.next" "$ROOT/current"
-    [[ -L $ROOT/src ]] || ln -sfn current/src "$ROOT/src"
-    [[ -L $ROOT/deps ]] || ln -sfn current/deps "$ROOT/deps"
+    links
     sync "$ROOT"
 }
 
@@ -357,10 +446,13 @@ migrate() {
     [[ ! -f $script ]] || bash "$script" "$RELEASES/$1"
 }
 
+# The owner keeps this server on its release while the file is there, an install says so and changes nothing
+not_held() { [[ ! -f $ETC/hold-release ]] || fail "$ETC/hold-release is there, this server keeps its release: take the file away first"; }
+
 apply() {
     local manifest=$1 restart=${2:-yes} version sequence folder target previous
+    not_held
     verify "$manifest"
-    [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; return 0; }
     lock -w 7200 || fail "another install runs here, it doesn't end"
 
     version=$(field "$manifest" version)
@@ -391,7 +483,6 @@ apply() {
         mv "$target.part" "$target"
     fi
 
-    adopt
     previous=$(installed)
 
     # The release before keeps its manifest beside it, with it this server says what it runs after it went back
@@ -399,21 +490,23 @@ apply() {
         place "$STATE/manifest.json" "$RELEASES/$previous/manifest.json"
     fi
 
-    # A release without the docs keeps the docs this server runs
-    if [[ ! -d $target/src/Docs && -n $previous && -d $RELEASES/$previous/src/Docs ]]; then
-        rm -rf "$target/src/Docs.part"
-        cp -a "$RELEASES/$previous/src/Docs" "$target/src/Docs.part"
-        mv "$target/src/Docs.part" "$target/src/Docs"
+    # A release without the docs keeps the docs this server runs, it isn't kept away by them
+    if [[ ! -d $target/src/Docs && -d $ROOT/src/Docs ]]; then
+        keep_docs "$ROOT" "$target" || { rm -rf "$target/src/Docs.part"; echo "the docs of this server can't be copied, they stay away until a release brings them" >&2; }
     fi
 
-    migrate "$version" || fail "the migrations of release $version didn't run, this server keeps ${previous:-what it has}"
+    migrate "$version" || fail "the migrations of release $version didn't run, this server keeps ${previous:-what it has}. With the server stopped nobody holds its tables: systemctl stop ansekai-backend, then install again"
+
+    # Until here nothing of this server changed
+    adopt
+    previous=$(installed)
 
     # On trial before it is in place: whatever stops this from here on, the next start knows that nobody checked the release yet
     # The release that runs here already had its trial, installed again it only looks after the system around it
     [[ "$previous" == "$version" ]] || record "$STATE/trying" "$sequence $version"
     place "$manifest" "$target/manifest.json"
     [[ -z $previous || "$previous" == "$version" ]] || record "$STATE/previous" "$previous"
-    switch "$version"
+    switch "$version" "$target/src/Ansekai/deploy/systemd"
     place "$manifest" "$STATE/manifest.json"
     record "$STATE/keys" "$(field "$ETC/release-keys.json" sequence)"
     prune
@@ -422,6 +515,7 @@ apply() {
         restart
         confirm
         echo "release $version is installed"
+        system_whole || echo "its units and scripts come with the next start, or now with install.sh --package"
     else
         echo "release $version is in place"
     fi
@@ -440,7 +534,7 @@ prune() {
 
 # The file the server runs, its path names the release; nothing when it doesn't run
 program() {
-    readlink "/proc/$(systemctl show -p MainPID --value ansekai-backend 2>/dev/null || echo 0)/exe" 2>/dev/null || true
+    readlink "/proc/$(of_server MainPID)/exe" 2>/dev/null || true
 }
 
 # The trial of a release that is in place: it answers and is the one of this server from now on, or the one before comes back
@@ -459,6 +553,9 @@ confirm() {
     [[ "$(program)" != "$RELEASES/"* || "$(program)" == "$RELEASES/$version/"* ]] || restart
 
     if health; then
+        # A cut between the two files of a manifest would leave one with the signature of another
+        [[ ! -f $RELEASES/release-$sequence.json.sig ]] || place "$RELEASES/release-$sequence.json" "$ROOT/current/manifest.json" || true
+        [[ ! -f $RELEASES/release-$sequence.json.sig ]] || place "$RELEASES/release-$sequence.json" "$STATE/manifest.json" || true
         (($(seen release) >= sequence)) || record "$STATE/release" "$sequence" || true
         rm -f "$STATE/trying" "$STATE/went-back"
         offer "$sequence"
@@ -525,31 +622,33 @@ offer() {
     local manifest=$RELEASES/release-$1.json
     [[ -f $ETC/release.key && -f $manifest && -f $manifest.sig ]] || return 0
     (($1 > $(count "$RELEASES/latest.json" sequence 2>/dev/null || echo 0))) || return 0
-    point latest "$manifest"
-}
-
-# A name in the releases that leads to a manifest and its signature, each turned with one rename
-point() {
-    local file
-    for file in .sig ""; do
-        ln -sfn "$(basename "$2")$file" "$RELEASES/$1.json$file.next"
-        mv -T "$RELEASES/$1.json$file.next" "$RELEASES/$1.json$file"
-    done
+    lead "$RELEASES/latest.json" "$manifest"
 }
 
 # The release this server runs has a new number of the main, like after an announce: only its manifest is new
+# The one in the folder of the release comes last: it is what this server says it runs, without it all of this is done again
 renumber() {
-    place "$1" "$ROOT/current/manifest.json"
-    place "$1" "$STATE/manifest.json"
-    (($(seen release) >= $(count "$1" sequence))) || record "$STATE/release" "$(count "$1" sequence)"
+    local sequence number from
+    sequence=$(count "$1" sequence)
+
+    # Units and scripts that are whole stay it under the new number, also the ones of a newer release that this server went back from: they keep its name
+    if system_whole && read -r number from <<<"$(cat "$STATE/system" 2>/dev/null || true)" && [[ $number =~ ^[0-9]{1,15}$ ]]; then
+        ((number >= sequence)) || record "$STATE/system" "$sequence $from"
+    fi
+
+    (($(seen release) >= sequence)) || record "$STATE/release" "$sequence"
     rm -f "$STATE/went-back"
+    place "$1" "$STATE/manifest.json"
+    place "$1" "$ROOT/current/manifest.json"
 }
 
 # The release key of the main, made the first time and never sent anywhere
 release_key() {
-    if [[ ! -f $ETC/release.key ]]; then
-        (umask 077 && openssl genpkey -algorithm ed25519 -out "$ETC/release.key")
-        openssl pkey -in "$ETC/release.key" -pubout -out "$ETC/release.pub"
+    if [[ ! -s $ETC/release.key ]]; then
+        (umask 077 && openssl genpkey -algorithm ed25519 -out "$ETC/release.key.part")
+        sync "$ETC/release.key.part"
+        mv -T "$ETC/release.key.part" "$ETC/release.key"
+        record "$ETC/release.pub" "$(openssl pkey -in "$ETC/release.key" -pubout)"
         echo
         echo "A release key was made: $(key_id "$ETC/release.pub")"
         echo "Sign it with the root key on your computer, then give the list to this server:"
@@ -557,37 +656,63 @@ release_key() {
         echo "  scp release-keys.json release-keys.json.sig root@<this server>:"
         echo "  $0 keys ~/release-keys.json ~/release-keys.json.sig"
     fi
+
+    # Cut off between the two
+    [[ -s $ETC/release.pub ]] || record "$ETC/release.pub" "$(openssl pkey -in "$ETC/release.key" -pubout)"
+}
+
+# Write the request of a drain with its deadline. The folder is the server's, one that keeps it from being asked isn't waited for
+ask_to_end() {
+    printf '{"deadline": %s}\n' "$1" | put "$UPDATE/request.json" ansekai:ansekai || { echo "the server can't be asked to end its rooms, it installs now"; return 1; }
 }
 
 # Ask the server to take no new rooms and wait until its rooms ended: empty ones close after ten minutes, the rest at the deadline
-# A server that doesn't run, or runs a build from before updates, has nothing to wait for
+# A server that doesn't run, or runs a build from before updates, has nothing to wait for. Whatever the server does or says, this ends two minutes
+# after the deadline: what waits here may be the release that mends it
 drain() {
-    local hours=${1:-24} waited=0 rooms at deadline last now status told=0
+    local hours=${1:-24} waited=0 total=0 longest rooms="" at deadline last now status told=0 pid ran="" starts=0 steady=0
     [[ $hours =~ ^[0-9]{1,4}$ ]] || fail "drain takes a number of hours"
-    systemctl is-active --quiet ansekai-backend || { echo "the server doesn't run, its rooms ended already"; return 0; }
+    [[ ! "$(of_server ActiveState)" =~ ^(inactive|failed)$ ]] || { echo "the server doesn't run, its rooms ended already"; return 0; }
 
     [[ -d $UPDATE && ! -L $UPDATE ]] || rm -rf -- "$UPDATE"
-    mkdir -p "$UPDATE"
-    chown -h ansekai:ansekai "$UPDATE"
+    mkdir -p "$UPDATE" && chown -h ansekai:ansekai "$UPDATE" || true
+    longest=$((10#$hours * 3600 + 120)) # Counted as well, somebody may set the clock back meanwhile
     last=$((($(date +%s) + 10#$hours * 3600) * 1000))
 
     # An update that was asked before keeps its deadline when it is closer, the admin may have brought it there. The folder is the server's, so
     # what it holds is read as whole numbers only, and the server can't put the deadline off
     if ! deadline=$(server_file "$UPDATE/request.json" | count /dev/stdin deadline 2>/dev/null) || ((deadline > last)); then
         deadline=$last
-        printf '{"deadline": %s}\n' "$deadline" | put "$UPDATE/request.json" ansekai:ansekai
+        ask_to_end "$deadline" || return 0
     fi
 
     echo "the server takes no new rooms, its rooms end by $(date -d "@$((deadline / 1000))")"
 
     while true; do
         sleep 10
-        waited=$((waited + 10))
+        waited=$((waited + 10)) total=$((total + 10))
+        now=$(($(date +%s) * 1000))
+
+        # The server closes what is left at the deadline itself, this only waits for it a little
+        ((now < deadline + 120000 && total <= longest)) || { echo "the deadline passed${rooms:+ with $rooms rooms}, it installs now"; return 0; }
+
+        [[ ! "$(of_server ActiveState)" =~ ^(inactive|failed)$ ]] || { echo "the server doesn't run any more, its rooms ended"; return 0; }
+
+        # The rooms of a server that dies end with it. One that starts again and again has none that last, and its next release may be what it waits for
+        pid=$(of_server MainPID)
+        if [[ -n $pid && $pid != 0 && $pid != "$ran" ]]; then
+            [[ -z $ran ]] || starts=$((starts + 1))
+            ran=$pid steady=0
+            ((starts < 3)) || { echo "the server starts again and again, none of its rooms lasts: it installs now"; return 0; }
+        elif ((steady += 10, steady >= 600)); then
+            starts=0
+        fi
 
         # The request went although this still waits: the server restarted, or another update ended and let it take rooms again
         if [[ ! -e $UPDATE/request.json ]]; then
-            printf '{"deadline": %s}\n' "$deadline" | put "$UPDATE/request.json" ansekai:ansekai
-            waited=0 told=0
+            echo "the server takes rooms again, after a restart or another update: it is asked once more"
+            ask_to_end "$deadline" || return 0
+            waited=0
             continue
         fi
 
@@ -605,16 +730,13 @@ drain() {
             return 0
         fi
         ((deadline <= last)) || deadline=$last
-        now=$(($(date +%s) * 1000))
 
         ((now - at < 60000)) || { echo "the server stopped telling its rooms, it installs now"; return 0; }
         # Homes hear in a few seconds that this server takes no rooms, one that opened a room just before must not be cut
         ((rooms > 0 || waited < 30)) || { echo "no room is left"; return 0; }
-        # The server closes what is left at the deadline itself, this only waits for it a little
-        ((now < deadline + 120000)) || { echo "the deadline passed with $rooms rooms, it installs now"; return 0; }
 
-        if ((waited - told >= 300)); then
-            told=$waited
+        if ((total - told >= 300)); then
+            told=$total
             echo "$rooms rooms left, the last ones end by $(date -d "@$((deadline / 1000))" '+%F %T')"
         fi
     done
@@ -627,8 +749,9 @@ undrain() {
 
 # A server that runs: its rooms end, then the install.sh of the release itself, it may change the system too, with a health check
 install_release() {
-    local manifest=$1 now=$2
+    local manifest=$1 now=$2 target
     shift 2
+    not_held
     verify "$manifest" >/dev/null
     work=$(mktemp -d)
     # Whatever happens the server takes rooms again, a failed install left the release it had
@@ -636,6 +759,10 @@ install_release() {
     tar -xzf "$(dirname "$manifest")/$(field "$manifest" package)" -C "$work" --no-same-owner ./src/Ansekai/deploy
 
     [[ $now == yes ]] || drain
+
+    # A release up to 1.18 leaves the pages of a folder that is there already to who they were, its units may name another user than the ones here
+    target=$RELEASES/$(field "$manifest" version)
+    [[ -f $work/src/Ansekai/deploy/scripts/migrate.sh || ! -d $target ]] || own_pages "$target" "$work/src/Ansekai/deploy/systemd"
     bash "$work/src/Ansekai/deploy/install.sh" --package "$manifest" "$@"
 }
 
@@ -670,6 +797,8 @@ if caddy:
 json.dump(manifest, open(path, "w"), indent=2)
 EOF
     openssl pkeyutl -sign -inkey "$ETC/release.key" -rawin -in "$manifest" -out "$manifest.sig"
+    # On the disk before a name leads there
+    sync "$package" "$manifest" "$manifest.sig"
     record "$ETC/release.sequence" "$sequence"
 }
 
@@ -682,11 +811,12 @@ build() {
     allowed=$(valid_keys)
     grep -qx "$(key_id "$ETC/release.pub")" <<<"$allowed" || fail "the list of release keys doesn't allow the release key of this server"
 
-    command -v podman >/dev/null || { apt-get update -q && apt-get install -y -q podman; }
+    command -v podman >/dev/null || { apt-get update -q && NEEDRESTART_MODE=l apt-get install -y -q podman; }
 
     # Two builds in one tree would pack a mix of both
     mkdir -p "$WORK"
-    exec 9>"$WORK/build.lock"
+    install -d -m 700 "$LOCKS"
+    exec 9>"$LOCKS/build"
     flock -n 9 || fail "another build runs here"
 
     say "Sources"
@@ -747,14 +877,14 @@ build() {
 
     # install.sh takes it from here; the nodes get it once it answers on this server
     sign_manifest "$version" "$package"
-    point built "$manifest"
+    lead "$RELEASES/built.json" "$manifest"
     exec 9>&-
 }
 
 # A list of release keys signed on the computer of the owner, the main keeps it and gives it with every release
 # A subshell, so its folder goes whatever happens
 keys() (
-    local list=$1 signature=$2 work
+    local list=$1 signature=$2 work sequence here
     [[ -f $ETC/root.pub ]] || fail "$ETC/root.pub is missing: copy root.pub of your computer there first"
     # What is checked is what is installed: the list may lie in a folder like /tmp, where somebody else could change it in between
     work=$(mktemp -d)
@@ -762,11 +892,17 @@ keys() (
     install -m 600 "$list" "$work/release-keys.json"
     install -m 600 "$signature" "$work/release-keys.json.sig"
     list=$work/release-keys.json signature=$work/release-keys.json.sig
-    openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$signature" >/dev/null 2>&1 || fail "$list isn't signed by the root key"
-    [[ ! -f $ETC/release-keys.json ]] || (($(count "$list" sequence) > $(count "$ETC/release-keys.json" sequence || echo 0))) || fail "the list isn't newer than the one here"
-    install -m 644 "$list" "$ETC/release-keys.json"
-    install -m 644 "$signature" "$ETC/release-keys.json.sig"
-    echo "the list of release keys $(field "$list" sequence) is here: $(valid_keys | tr '\n' ' ')"
+    openssl pkeyutl -verify -pubin -inkey "$ETC/root.pub" -rawin -in "$list" -sigfile "$signature" >/dev/null 2>&1 || fail "the list isn't signed by the root key"
+    sequence=$(count "$list" sequence) || fail "the list has no sequence"
+    here=$(keys_here)
+    ((sequence != here)) || { echo "the list of release keys $sequence is here already"; return 0; }
+    ((sequence > here && sequence >= $(seen keys))) || fail "the list isn't newer than the one here"
+
+    # Each list under its number with its signature beside it, the name leads to the newest
+    place "$list" "$ETC/release-keys-$sequence.json" || fail "the list can't be written, is the disk full?"
+    lead "$ETC/release-keys.json" "$ETC/release-keys-$sequence.json"
+    find "$ETC" -maxdepth 1 -name 'release-keys-*.json*' ! -name "release-keys-$sequence.json" ! -name "release-keys-$sequence.json.sig" -delete
+    echo "the list of release keys $sequence is here: $(valid_keys | tr '\n' ' ')"
 )
 
 # A new manifest for a release this main has, with a higher sequence: how a rollback reaches the servers
@@ -786,7 +922,7 @@ announce() {
 
     sign_manifest "$version" "$RELEASES/ansekai-$version.tar.gz"
     [[ $version != "${running#* }" ]] || renumber "$manifest"
-    point latest "$manifest"
+    lead "$RELEASES/latest.json" "$manifest"
     echo "$manifest"
 }
 
@@ -847,7 +983,7 @@ EOF
 # only such an answer counts, one that isn't can't hide the release of the others behind a higher sequence
 holds() (
     local list=$1/release-keys.json
-    (($(count "$list" sequence) >= $(count "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))) || list=$ETC/release-keys.json
+    (($(count "$list" sequence) >= $(keys_here))) || list=$ETC/release-keys.json
     signed "$1/manifest.json" "$list"
 )
 
@@ -923,7 +1059,7 @@ find_release() (
     fi
 
     # A newer list of release keys comes first, it may be what lets the new release in
-    if (($(count "$work/$best/release-keys.json" sequence) > $(count "$ETC/release-keys.json" sequence 2>/dev/null || echo 0))); then
+    if (($(count "$work/$best/release-keys.json" sequence) > $(keys_here))); then
         keys "$work/$best/release-keys.json" "$work/$best/release-keys.json.sig" >&2 || exit 1
     fi
 
@@ -961,14 +1097,18 @@ find_release() (
 # What a take of the rollout of the main is doing, the id is the one of its request; without one nothing is written
 report() {
     [[ -n ${TAKE_ID:-} ]] || return 0
-    python3 -I -c 'import json, sys, time; take, state, message, sequence = sys.argv[1:]; print(json.dumps({"id": int(take), "state": state, "message": message, "sequence": int(sequence), "at": int(time.time() * 1000)}))' \
-        "$TAKE_ID" "$1" "${2:-}" "${3:-0}" | put "$UPDATE/take-state.json"
+    # The message is a line of a log, whatever bytes are in it: half a letter would make a text no server reads
+    python3 -I -c '
+import json, os, sys, time
+take, state, message, sequence = sys.argv[1:]
+message = os.fsencode(message).decode(errors="replace")[:500]
+print(json.dumps({"id": int(take), "state": state, "message": message, "sequence": int(sequence), "at": int(time.time() * 1000)}))' \
+        "$TAKE_ID" "$1" "${2:-}" "${3:-0}" | put "$UPDATE/take-state.json" || true
 }
 
-# A node takes the release of its network before it starts and when asked
+# A node takes the release of its network when asked, the latest one, and after its start, the one the main approved
 update() {
-    local boot=$1 now=$2 manifest newer
-    [[ $boot != yes ]] || { start_update; return; }
+    local want=$1 now=$2 manifest newer
 
     # A release still on trial, like after a power cut in the middle of an install, has its health check first
     if [[ -f $STATE/trying ]]; then
@@ -979,7 +1119,8 @@ update() {
 
     [[ ! -f $ETC/hold-release ]] || { echo "$ETC/hold-release is there, this server keeps its release"; report held "$ETC/hold-release is there"; return 0; }
 
-    manifest=$(find_release latest)
+    manifest=$(find_release "$want")
+    [[ -n $manifest ]] || manifest=$(unfinished "$want")
     [[ -n $manifest ]] || { nothing_newer; return 0; }
 
     # A rollout may go on for days: once the rooms ended, a release that came out meanwhile goes in instead
@@ -987,10 +1128,10 @@ update() {
         report draining "" "$(count "$manifest" sequence)"
         trap 'undrain' EXIT
         drain
-        newer=$(find_release latest || true)
-        # Another install, like one of ship.sh, may have brought it while this one waited
-        [[ -n $newer ]] || (($(count "$manifest" sequence) > $(running | cut -d' ' -f1))) || { nothing_newer; return 0; }
+        newer=$(find_release "$want" || true)
         [[ -z $newer ]] || manifest=$newer
+        # Another install, like one of ship.sh, may have brought it while this one waited
+        (($(count "$manifest" sequence) > $(running | cut -d' ' -f1))) || ! system_whole || { nothing_newer; return 0; }
     fi
 
     if only_a_number "$manifest"; then
@@ -1004,6 +1145,29 @@ update() {
     report done "" "$(count "$manifest" sequence)"
 }
 
+# The release that runs here once more, when its install was cut off before the units and scripts around the server were done. A start tries that once
+# for a release, one that can't be finished shouldn't empty the server at every start; the main and the admin ask as often as they want
+unfinished() {
+    local want=$1 now sequence manifest package
+    ! system_whole || return 0
+    now=$(running)
+    sequence=${now%% *}
+    manifest=$RELEASES/release-$sequence.json
+    [[ -f $manifest && -f $manifest.sig ]] || place "$ROOT/current/manifest.json" "$manifest" || return 0
+    package=$RELEASES/$(field "$manifest" package)
+    [[ -f $package ]] || { echo "the install of release ${now#* } was never finished and its package is gone, ship.sh brings it again" >&2; return 0; }
+    # Known before the rooms end: after a newer release was here the install would refuse this one
+    (verify "$manifest") >/dev/null 2>&1 || { echo "the units and scripts here aren't the ones of release ${now#* } and it can't be installed again, the next release brings its own" >&2; return 0; }
+
+    if [[ $want == approved ]]; then
+        [[ "$(cat "$STATE/finished" 2>/dev/null || true)" != "$sequence" ]] || { echo "the install of release ${now#* } was never finished, ansekai-release update tries it again" >&2; return 0; }
+        record "$STATE/finished" "$sequence"
+    fi
+
+    echo "the install of release ${now#* } was cut off before its units and scripts were done, it is installed once more" >&2
+    echo "$manifest"
+}
+
 # The main reads from it that a node has the release already
 nothing_newer() {
     report nothing "no newer release in the network" "$(running | cut -d' ' -f1)"
@@ -1012,8 +1176,8 @@ nothing_newer() {
 runs_already() { [[ "$(field "$1" version)" == "$(running | cut -d' ' -f2)" ]]; }
 
 # Whether a manifest only gives what runs here a new number. A server that runs reads it by itself; one of a release from before, which brings no
-# migrate.sh, only looks when it starts, so it is installed like any other
-only_a_number() { runs_already "$1" && [[ -f $ROOT/current/src/Ansekai/deploy/scripts/migrate.sh ]]; }
+# migrate.sh, only looks when it starts, so it is installed like any other, and so is one whose install was cut off
+only_a_number() { runs_already "$1" && [[ -f $ROOT/current/src/Ansekai/deploy/scripts/migrate.sh ]] && system_whole; }
 
 # The end of lock(), for a script that goes on
 let_go() {
@@ -1021,12 +1185,13 @@ let_go() {
     unset ANSEKAI_INSTALL_LOCK
 }
 
-# Before the services start: only the files, they start on them, and a unit that comes after them checks the release or takes it back
+# Before the services start: what is left of the time before goes, and what this start has to do about releases waits until they run. Nothing is put in
+# place here: a release is more than its files, install.sh brings the rest and restarts the server itself, with a health check and a way back
 start_update() {
-    local manifest
-
     # An install restarts the server itself and looks after its release, a start in the middle of it takes nothing else
     lock -n || { echo "an install runs here, it decides about the release"; return 0; }
+    # An install that went with its machine may have left the server without its folder for a moment
+    links
     # A server that starts has no rooms, a request for an update from before it stopped is over
     undrain
 
@@ -1035,28 +1200,20 @@ start_update() {
 
     if [[ -f $STATE/trying ]]; then
         echo "the release of the last install was never checked, that comes first"
+        systemctl start --no-block ansekai-release-confirm.service || echo "the release is checked with the next install"
     elif [[ -e $KEEP ]]; then
         rm -f "$KEEP"
         echo "a restart that isn't about releases, this server keeps its own"
-        return 0
     elif [[ -f $ETC/hold-release ]]; then
         echo "$ETC/hold-release is there, this server keeps its release"
-        return 0
     else
-        manifest=$(find_release approved)
-        [[ -n $manifest ]] || return 0
-
-        if runs_already "$manifest"; then
-            renumber "$manifest"
-            return 0
-        fi
-
-        check_after_start
-        # Nobody waits long for a server that starts: with the database busy it starts on the release it has, the rollout asks it later
-        ANSEKAI_MIGRATE_SECONDS=120 apply "$manifest" no
+        look_after_start
     fi
+}
 
-    check_after_start
+# A server that runs looks for the release the main approved, with the unit that takes one for a rollout: only one of them runs, and rooms end first
+look_after_start() {
+    systemctl start --no-block ansekai-release-take.service || echo "the release of the network is looked for at the next start"
 }
 
 # The machine went down in the middle of a take the main asked for: it goes on after the start, once, the main still waits for its end
@@ -1070,44 +1227,66 @@ resume_take() {
 
     if [[ "$(cat "$STATE/resumed" 2>/dev/null || true)" != "$id" ]]; then
         record "$STATE/resumed" "$id"
-        printf '{"id": %s}\n' "$id" | put "$UPDATE/take.json" ansekai:ansekai
+        printf '{"id": %s}\n' "$id" | put "$UPDATE/take.json" ansekai:ansekai || return 0
         echo "the update from before the restart goes on"
     else
         TAKE_ID=$id report failed "the machine went down twice in the middle of the update"
     fi
 }
 
-# The unit waits for the services, so it is told before anything is put in place: a start that is cut off in between is checked as well
-check_after_start() {
-    systemctl start --no-block ansekai-release-confirm.service || echo "the release is checked with the next install"
-}
-
-# The rollout of the main asked for the release with take.json, a unit of systemd runs this as root
+# The rollout of the main asked for the release with take.json, without one this server started. A unit of systemd runs this as root
 # A copy of this script does the work: the install puts a new ansekai-release in place, and this one must not read a changed file
 take() {
-    local id copy code=0
+    local id="" copy code=0 want=--approved log=$STATE/start.log
+
     # What the server wrote is a number and nothing else, and it goes whatever it is: while it is there the unit starts this again
-    id=$(server_file "$UPDATE/take.json" | count /dev/stdin id 2>/dev/null) || id=0
-    rm -rf -- "$UPDATE/take.json"
+    # What the main asks for is never older than what a start would take, and only that is told to the main
+    if [[ -e $UPDATE/take.json || -L $UPDATE/take.json ]]; then
+        id=$(server_file "$UPDATE/take.json" | count /dev/stdin id 2>/dev/null) || id=0
+        want="" log=$STATE/take.log
+        rm -rf -- "$UPDATE/take.json"
+    fi
+
     copy=$(mktemp)
     cp "$0" "$copy"
 
     TAKE_ID=$id report checking
     own_state
-    TAKE_ID=$id bash "$copy" update >"$STATE/take.log" 2>&1 || code=$?
+    # The journal gets the log as well, who reads that isn't always root: the install names the place of the setup code there and not the code
+    install -m 600 /dev/null "$log"
+    ANSEKAI_HIDE_CODE=yes TAKE_ID=$id bash "$copy" update $want >"$log" 2>&1 || code=$?
     rm -f "$copy"
-    cat "$STATE/take.log"
+    cat "$log"
+    ((code == 0)) || TAKE_ID=$id report failed "$(grep -av '^\s*$' "$log" | tail -1 | LC_ALL=C sed 's/\x1b\[[0-9;]*m//g')"
 
-    if ((code != 0)); then
-        TAKE_ID=$id report failed "$(grep -v '^\s*$' "$STATE/take.log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')"
-        return "$code"
-    fi
+    # The unit has no limit of starts, a server that writes take.json over and over gets one of these every few seconds
+    [[ -z $id ]] || ((SECONDS >= 5)) || sleep $((5 - SECONDS))
+    return "$code"
+}
+
+# The terminal may go at any point, like with a lost SSH, and what changes this server goes on to its end: the work writes to a log, and only the
+# program that shows the log knows of the terminal. Ctrl+C still stops the work itself, which then cleans up
+on_its_own() {
+    local name=$1 log=$STATE/$1.log
+    shift
+    trap '' HUP
+    export ANSEKAI_LOGGED=1
+    [[ ! -f $log ]] || mv -f "$log" "$log.1"
+    install -m 600 /dev/null "$log"
+    set +e
+    bash "$0" "$name" "$@" 2>&1 | (trap '' INT TERM; exec tee --output-error=warn -a "$log" 2>/dev/null)
+    exit "${PIPESTATUS[0]}"
 }
 
 [[ $# -ge 1 ]] || { sed -n '2,19p' "$0"; exit 2; }
 command=$1
 shift
 [[ $EUID -ne 0 ]] || own_state
+
+# What a script or a unit started writes to a file or to the journal and has no terminal to lose
+if [[ $EUID -eq 0 && $command =~ ^(update|install|apply|rollback|confirm)$ && "${1:-}" != --boot && -z ${ANSEKAI_LOGGED:-}${INVOCATION_ID:-} && ! -f /dev/stdout ]]; then
+    on_its_own "$command" "$@"
+fi
 
 case "$command" in
     build) [[ $EUID -eq 0 ]] || fail "run as root"; build "${1:?the folder of the code}" ;;
@@ -1116,12 +1295,27 @@ case "$command" in
     verify) verify "${1:?a manifest}" ;;
     apply) [[ $EUID -eq 0 ]] || fail "run as root"; apply "${1:?a manifest}" "$([[ ${2:-} == --no-restart ]] && echo no || echo yes)" ;;
     rollback) [[ $EUID -eq 0 ]] || fail "run as root"; rollback ;;
-    # Who installs has the lock and calls this itself, the unit after a start leaves it to that one
-    confirm) [[ $EUID -eq 0 ]] || fail "run as root"; lock -n || { echo "an install runs here, it checks its release itself"; exit 0; }; confirm ;;
+    # Who installs has the lock and calls this itself. The unit after a start waits for an install that runs: one that is cut off leaves its release
+    # to this, and only then the start looks for another
+    confirm)
+        [[ $EUID -eq 0 ]] || fail "run as root"
+        lock -n || { echo "an install runs here, this waits for its end"; lock -w 9000 || fail "the install doesn't end"; }
+        confirm
+        [[ ${1:-} != --started ]] || look_after_start
+        ;;
     # install.sh stopped after the release was in place and before its health check
     abandon) [[ $EUID -eq 0 ]] || fail "run as root"; lock -w 600 || fail "another install runs here"; abandon ;;
     health) health ;;
-    update) [[ $EUID -eq 0 ]] || fail "run as root"; update "$([[ ${1:-} == --boot ]] && echo yes || echo no)" "$([[ ${1:-} == --now ]] && echo yes || echo no)" ;;
+    # What install.sh changes around the server is of no release until it is done with it
+    system) [[ $EUID -eq 0 ]] || fail "run as root"; record "$STATE/system" "$([[ ${1:-} == done ]] && running || echo none)" ;;
+    update)
+        [[ $EUID -eq 0 ]] || fail "run as root"
+        case "${1:-}" in
+            --boot) start_update ;;
+            --approved) update approved no ;;
+            *) update latest "$([[ ${1:-} == --now ]] && echo yes || echo no)" ;;
+        esac
+        ;;
     take) [[ $EUID -eq 0 ]] || fail "run as root"; take ;;
     install)
         [[ $EUID -eq 0 ]] || fail "run as root"

@@ -31,7 +31,7 @@ program                         Ansekai main                         user (panel
 
 Other modules call in:
 - `main.cpp` calls `add_routes` once at start.
-- `auth/routes.cpp` (`request_user`) calls `oauth_user` when a request has no session cookie. It also calls `end_all` when a password changes (two places).
+- `auth/routes.cpp` (`request_user`) calls `oauth_user` when a request has no session cookie. `auth::close_access` in `auth/accounts.cpp` calls `end_all` when a password or an e-mail changes.
 - `mcp/mcp.cpp` calls `route_scope`, `bearer_access`, `reaches_game`, `token_routes` and `issuer`.
 
 The data lives in five tables made by migrations `095_oauth.sql` and `097_oauth_logos.sql` (the latter adds `logo_uri` to `oauth_clients`): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. (Their exact columns I read only through the queries below.) Tokens and codes are never stored in clear: only their SHA-256 hex hash is stored.
@@ -71,8 +71,8 @@ The token owner if this exact request is allowed by scopes and games.
 #### `issuer() -> const std::string&`
 The public address of this server (the "issuer" of tokens).
 
-#### `end_all(std::string_view user_id) -> void`
-Deletes every token of the account.
+#### `end_all(db::Database&, const std::string &user_id) -> void`
+Deletes every token of the account and every code that waits to become one.
 
 #### `add_routes(http::Router&, const core::Config&) -> void`
 Registers all OAuth HTTP routes.
@@ -236,7 +236,7 @@ The signed-in person of the panel. Returns empty if the request has any `Authori
 - 401 not signed in; 400 `invalid_json`; 404 `request_not_found`.
 - `scopes` must be an array; each must be a string that the request offered (user may give less, never more); duplicates are dropped; empty is `invalid_scopes`.
 - `games` is either the string `"all"` or a non-empty array of uuids that the user owns and are not deleted; anything else is `invalid_games`. `"all"` leaves the games column empty (NULL), meaning every game.
-- In one transaction: upsert `oauth_grants` (one grant per user and client; a new approval replaces scopes and games), insert an `oauth_codes` row (hash of a random code, redirect, challenge, resource, 60 second life), delete the request, delete codes expired more than a day ago. Then commit.
+- In one transaction: hold the account and see that its `access_epoch` is still the one of the session (else 401), upsert `oauth_grants` (one grant per user and client; a new approval replaces scopes and games), insert an `oauth_codes` row (hash of a random code, redirect, challenge, resource, 60 second life), delete the request, delete codes expired more than a day ago and tokens whose refresh ran out. Then commit.
 - Answers `{redirect: <program address with code, state, iss>}`; the page then moves the browser there.
 Note that the code is only stored as a hash; the clear code only goes in the redirect.
 
@@ -246,13 +246,22 @@ Note that the code is only stored as a hash; the clear code only goes in the red
 #### `calling_client(request, body) -> std::optional<std::string>`
 Finds who calls the token or revoke endpoint. Reads `client_id` and `client_secret` from the body; if the header is `Basic ...` it decodes `id:secret` from there instead (each part form-decoded). Loads the client's `secret_hash`. Unknown client gives empty. If the client has a secret hash, the secret must be present and match (`same_text`, a constant-time compare, on `sha256_hex(secret)`). A public client (no secret, method `none`) passes with only its id. Returns the client id.
 
+#### `hold_account(database, user_id)`
+Locks the row of the account (`FOR NO KEY UPDATE`) until the transaction ends. Everything that makes or ends tokens calls it first: `token`, `revoke`, `forget_app`, and `approve` and `auth::close_access` with a statement of their own. Without it a delete would not see a pair another request is just writing. One order for all, the account and then codes, tokens and grants, so none of them wait for each other.
+
+#### `family_of(token) -> std::string`
+A refresh token is `ansekai_rt_`, 32 hex letters of its family and 64 of its secret. Gives the family, empty for an older token without one.
+
+#### `owner_of(database, hash, family, client)`
+The account behind a token of a program: by the hash, or by the family when the record of the token is gone.
+
 #### `issue(database, grant, family, resource) -> Response`
 Creates a new access + refresh pair: inserts an `oauth_tokens` row (hashes, resource, 1 hour and 30 day expiry, `family`), then sets `last_used_at` on the grant and the client, and returns the token JSON (`access_token`, `token_type: Bearer`, `expires_in`, `refresh_token`, `scope` space separated). The `family` is an id that links every token born from one code; revoking or detecting theft deletes the whole family. It must be called inside the caller's transaction.
 
 #### `token(request) -> Response`
 `POST /oauth/token`. First `calling_client` (401 `invalid_client`). Then by `grant_type`:
-- `authorization_code`: transaction; select the code row with `FOR UPDATE` (a row lock, so two requests with the same code cannot both win), joined to a grant of this same client. Not found: `invalid_grant`. If the code was already used, delete the whole token family it created, commit, and answer `invalid_grant` (a code used twice is treated as stolen). Otherwise it must not be expired, the `redirect_uri` must equal the stored one, the verifier must be good and its challenge must match (`same_text`), and a `resource` if given must equal the stored one. Then mark used, `issue`, commit.
-- `refresh_token`: transaction; lock the token row by refresh hash and client. Not found: `invalid_grant`. If it was already rotated, a copy came back: delete the whole family, commit, `invalid_grant`. If expired or the resource differs: `invalid_grant`. Otherwise mark it rotated, cut its access expiry to now, delete rotated tokens of the family older than one day, `issue` a new pair with the same family and resource, commit.
+- `authorization_code`: transaction; hold the account, then select the code row with `FOR UPDATE` (a row lock, so two requests with the same code cannot both win), joined to a grant of this same client. Not found: `invalid_grant`. If the code was already used, delete the whole token family it created, commit, and answer `invalid_grant` (a code used twice is treated as stolen). Otherwise it must not be expired, the `redirect_uri` must equal the stored one, the verifier must be good and its challenge must match (`same_text`), and a `resource` if given must equal the stored one. Then mark used, `issue`, commit.
+- `refresh_token`: transaction; hold the account, then lock the token row by refresh hash and client. Not found, but it names a family of this client: a token whose record is gone came back, delete the whole family, commit, `invalid_grant`. Not found at all: `invalid_grant`. If it was already rotated, a copy came back: delete the whole family, commit, `invalid_grant`. If expired or the resource differs: `invalid_grant`. Otherwise mark it rotated, cut its access expiry to now, delete the records of rotated tokens of the family older than one day (one from before tokens named their family stays until it runs out), `issue` a new pair with the same family and resource, commit.
 - anything else: `unsupported_grant_type`.
 Note: returns without commit on plain failures; the `db::Transaction` destructor rolls back (`ROLLBACK`, or `ROLLBACK TO SAVEPOINT` when nested) if `commit` was not called.
 
@@ -283,8 +292,8 @@ The gate used for every panel request that comes without a cookie. Steps: route 
 #### `ansekai::oauth::issuer()`
 Returns `public_url`. Caller: mcp.cpp to build the `WWW-Authenticate` challenge.
 
-#### `ansekai::oauth::end_all(user_id)`
-Deletes all tokens of every grant of the user. Grants themselves stay (the program can get a new token only by a new authorization code flow, since refresh tokens are gone). Called when a password changes.
+#### `ansekai::oauth::end_all(database, user_id)`
+Deletes `oauth_codes` and `oauth_tokens` of all grants of the user, the grants stay. The caller holds the row of the account (`auth::close_access` raises `access_epoch` first), so a pair that is being made meanwhile is either there already and ends too, or finds its code or refresh token gone.
 
 #### `ansekai::oauth::add_routes(router, config)`
 Sets `public_url` from `config.public_url` (trailing slashes removed), then registers:
@@ -309,7 +318,7 @@ Sets `public_url` from `config.public_url` (trailing slashes removed), then regi
 | prefixes | `ansekai_at_`, `ansekai_rt_`, `ansekai_client_`, `ansekai_cs_` | access, refresh, client id, client secret |
 | unused-client cleanup | 30 days | clients with no grant are deleted at registration time |
 | old code cleanup | 1 day after expiry | done in `approve` |
-| rotated token cleanup | 1 day | done in refresh |
+| rotated token cleanup | 1 day | done in refresh; a token that names no family stays until it runs out |
 | `last_used_at` update | once per minute | in `bearer_access` |
 | PKCE challenge size | 43 chars exactly | S256 of a verifier; verifier 43-128 chars |
 | `kScopes` | 12 scopes | see above |
@@ -329,7 +338,8 @@ Sets `public_url` from `config.public_url` (trailing slashes removed), then regi
 - **Refresh rotation:** reuse of an old refresh token kills the whole family. A client that retries a refresh after a network failure may therefore lose its session.
 - **Arrays travel as JSON.** Read one with `to_jsonb(...)::text` and `list_of`, write one with `ANSEKAI_LIST` and `list_text`; never build the text of a Postgres array by hand.
 - **Nodes** answer no OAuth token: `bearer_access` returns empty when `role == "node"`.
-- **Password change** must call `end_all` (it already does in `auth/routes.cpp`).
+- **A new way to change a password or an e-mail** must call `auth::close_access`, which calls `end_all`.
+- **Anything new that makes or ends tokens** must call `hold_account` first and read after it.
 - **`logs:read`** is offered in the scope list but no route uses it yet.
 - **Migrations are append-only:** never edit `095_oauth.sql`; add a new numbered file (like `097_oauth_logos.sql` did).
 - Rows are read by column position (`(*row)[3]`), so changing a SELECT column order breaks the code that reads it.

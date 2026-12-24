@@ -174,6 +174,8 @@ namespace
     // The months of the bill, this one and the last one, so a server that was away tells its month when it is back
     void tell_months(Database &database, const std::string &self)
     {
+        int64_t began = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        bool told = true;
         auto rows = database.query(
             "WITH parts AS ("
             "SELECT game_id, month, runs, 0::bigint AS read_bytes, 0::bigint AS write_bytes, 0::bigint AS download_bytes, 0::bigint AS upload_bytes, "
@@ -217,7 +219,13 @@ namespace
 
         for (const auto &[key, numbers] : months)
         {
-            shared::tell(key.first, key.second, numbers);
+            told = shared::tell(key.first, key.second, numbers) && told;
+        }
+
+        // Every row went through: an account without one has used nothing here until then. Billing tells from it which use came while payments ran
+        if (told)
+        {
+            shared::tell(shared::kEverybody, shared::kTold, {{"until", began}});
         }
     }
 } // namespace

@@ -28,6 +28,9 @@ namespace ansekai::billing::paddle
     // The same in the environment given, the admin picks the prices of one that may not be in use
     Answer call_in(const std::string &environment, std::string_view method, const std::string &path, const nlohmann::json &body = nullptr);
 
+    // Did the last call get no answer at all, less than a minute ago
+    bool silent();
+
     // The words of an answer that failed, for the log and the people who look at it
     std::string problem(const Answer &answer);
 

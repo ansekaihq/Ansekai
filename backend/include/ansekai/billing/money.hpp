@@ -22,6 +22,10 @@ namespace ansekai::billing::money
     // A balance pays the oldest months first, gives what it pays of each month
     std::map<std::string, int64_t> pay_oldest_first(const std::map<std::string, int64_t> &owed, int64_t balance);
 
+    // Has what a server counted since a moment a price: only when payments ran all that time. They started at the first moment, 0 for before anybody kept it, and
+    // a server counts from a margin after it. All in milliseconds
+    bool counts_since(int64_t started, int64_t margin, int64_t since);
+
     // What became of a charge Paddle was asked for
     enum class Outcome
     {

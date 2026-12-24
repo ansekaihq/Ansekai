@@ -104,18 +104,20 @@ Authorization: Bearer ansekai_dk_...  ->  deploy_user
 ### 2.5 Reset password and change e-mail (they end other logins on purpose)
 
 ```
-reset_password : password length first -> check_code(kReset) -> new hash -> DELETE sessions + login_devices
-                 -> oauth::end_all -> "password changed" mail -> (second step ? ticket : signed_in)
+reset_password : password length first -> check_code(kReset) -> new hash + DELETE login_devices + close_access (one transaction)
+                 -> "password changed" mail -> (second step ? ticket : signed_in)
 change_email_code : (Google-only accounts: current-address code first) -> check_code(kEmail)
-                 -> UPDATE users.email, account_revision+1, DELETE login_devices, DELETE other sessions
-                 -> homes::push_user, oauth::end_all, mail to the OLD address
+                 -> UPDATE users.email, account_revision+1, DELETE login_devices, close_access(keep this session)
+                 -> homes::push_user, mail to the OLD address
 ```
+
+`close_access` ends the sessions, the codes and tickets on their way and what programs hold, and raises `users.access_epoch`. A session, a code or a ticket is only good with the number the account has now, so one that is written at the same moment opens nothing.
 
 ## 3. State and where it lives
 
 | State | Where | Notes |
 |---|---|---|
-| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
+| Accounts | Postgres `users` (columns include `password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`, `access_epoch`) | Only on main. `totp_secret` and `totp_pending` are locked with `site::secrets` (AES-256-GCM): `admin_start` seals the pending secret, `check` opens it before `right_step`. |
 | Google link | Postgres `identities` (provider `google`) | Made in one transaction with the user row. |
 | Sessions | Postgres `sessions` (token hash, expiry 30 days) | Raw token only in the cookie. |
 | Known browsers | Postgres `login_devices` (hash, newest 10, max 180 days) | Their wrong passwords and second-step codes count apart from those of strangers. |
@@ -138,7 +140,7 @@ No files are used by the module itself. Which migration made each table other th
 - The panel pool is a `std::counting_semaphore`. A `HashSlot` object holds a slot for the life of one hash (RAII).
 - The counters (`limits::Guesses`, `limits::Limiter`) are shared by all threads; every shard of a `Limiter` has its own mutex.
 - `unlimited_for_everyone` is an atomic flag; no lock.
-- Database races are solved in SQL, not with C++ locks: `check_code` counts the attempt in the same UPDATE that selects the row, and uses `DELETE ... RETURNING` so a code works once; `take_try` counts a second-step code of a stranger in one UPDATE before it is compared; the TOTP step uses `UPDATE ... WHERE totp_last_step < $2`; a recovery code uses `used_at IS NULL`.
+- Database races are solved in SQL, not with C++ locks: `check_code` counts the attempt in the same UPDATE that selects the row, and uses `DELETE ... RETURNING` so a code works once; `create_session` holds the row of the account and compares `access_epoch` in the statement that makes the session; `take_try` counts a second-step code of a stranger in one UPDATE before it is compared; the TOTP step uses `UPDATE ... WHERE totp_last_step < $2`; a recovery code uses `used_at IS NULL`.
 - Blocking calls inside a handler: Argon2id (CPU, 64 MiB), Postgres queries, mail send, the Google token request (libcurl, 10 s timeout).
 
 ## 5. How it fails and recovers
@@ -170,7 +172,7 @@ What it checks:
 - Sign ups: 30 an hour per address, 100 per line of IPv6.
 - Recovery codes have 16 letters (64 random bits), and using one tells the admins.
 - Sensitive steps ask for the password again (`check_password`) so a stolen session is not enough.
-- Password change and e-mail change end other sessions, known browsers and OAuth tokens.
+- Password change and e-mail change end other sessions, known browsers, waiting codes and tickets, and the codes and tokens of programs. Turning the second step on does the same but for known browsers. Deploy keys go on, the mail says how many there are.
 - Avatar: magic bytes are checked (`picture_type`), the claimed type is not trusted; the download has `nosniff` and `Content-Security-Policy: default-src 'none'`.
 - Deploy keys: only the allow-list `kRoutes`; a key can never manage keys (`owned_game` needs a cookie session); a key does nothing on a node; a banned owner is refused. A new route is not key-callable until it is added to `kRoutes`.
 - `second_factor.cpp` builds SQL with a column name (`secret_column`): it must stay a trusted constant.

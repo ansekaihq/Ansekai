@@ -113,7 +113,7 @@ rollouts::step every rollout_check_seconds
          -> verifies signatures with its own root key, installs
    node: updating::refresh reads request.json -> no new rooms, close at deadline, writes status.json
    main: follow() reads GET /api/network/release/take; done after the health check of the node,
-         or gossip shows "release N" for 30 checks -> member done
+         or gossip shows "release N" for 30 checks, both only with the units and scripts of the release -> member done
    after canary_minutes, while a done node still runs it: ask up to `wave` waiting nodes at once; failure -> rollout 'failed'
 ```
 
@@ -176,7 +176,7 @@ Locks and rules:
 - **A game could not be created**: it stays `pending`; the 10 s job retries it; after 2 minutes it is deleted and the home is told to drop it. `node_create` uses `ON CONFLICT DO NOTHING`, so a retry after a lost answer is safe.
 - **A node missed an account change**: `account_deliveries.revision` is older than `users.account_revision`; the next job round delivers again.
 - **A node was offline when the keys changed**: it fetches the new keys through `refresh_key` within about a minute; the old gossip key still opens packets for 2 minutes (`kOldKeyFor`).
-- **A rollout fails**: a node that answers 404 (old build) or reports `failed`, `held` or `nothing` fails the rollout; asking stops until the admin retries or skips that node, or the node reaches the release by itself (`unblock`). A newer release replaces the rollout.
+- **A rollout fails**: a node that answers 404 (old build) or reports `failed`, `held` or `nothing` fails the rollout, and so do one that has only the files of the release (`system` in its answer) and one whose install doesn't end in 30 hours; asking stops until the admin retries or skips that node, or the node reaches the release by itself (`unblock`). A newer release replaces the rollout.
 - **The server restarts while updating**: `request.json` is read again on every tick; `status.json` is deleted when the request is gone.
 - **Join while the main doesn't answer, or something else answers**: `502 main_unreachable`; the code stays good as long as the main made no member with it, the server still starts and the setup page can try again.
 - **Silent failures to know**: `updating::write_file` fails silently; `refresh_key` returns silently when the main is down.

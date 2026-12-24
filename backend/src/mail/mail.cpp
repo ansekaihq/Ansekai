@@ -379,6 +379,16 @@ namespace
             content.title = tr ? "Şifren değişti" : "Your password changed";
             content.lines.push_back(tr ? "Hesabının şifresi e-postana giden kodla değiştirildi, açık oturumların kapatıldı."
                                        : "The password of your account was changed with a code sent to your email, every open session was closed.");
+
+            // Tools hold these, a new password doesn't stop them
+            if (auto keys = values.find("keys"); keys != values.end() && keys->is_number_integer() && keys->get<int64_t>() > 0)
+            {
+                std::string count = std::to_string(keys->get<int64_t>());
+
+                content.lines.push_back(tr ? "Oyunlarının " + count + " deploy anahtarı çalışmaya devam ediyor. Tanımadığın bir anahtar varsa oyunun ayarlarından sil."
+                                           : "Deploy keys of your games that still work: " + count + ". Delete one you don't know in the settings of its game.");
+            }
+
             content.note = tr ? "Bunu sen yapmadıysan hemen bu maile cevap yaz." : "If this wasn't you, answer this mail right away.";
             content.button = tr ? "Giriş yap" : "Sign in";
             content.link = login;

@@ -31,7 +31,7 @@ program                         Ansekai main                         user (panel
 
 Diğer modüllerin çağırdıkları:
 - `main.cpp` başlangıçta `add_routes` fonksiyonunu bir kez çağırır.
-- `auth/routes.cpp` (`request_user`), bir istekte oturum çerezi yoksa `oauth_user` fonksiyonunu çağırır. Parola değiştiğinde de `end_all` fonksiyonunu çağırır (iki yerde).
+- `auth/routes.cpp` (`request_user`), bir istekte oturum çerezi yoksa `oauth_user` fonksiyonunu çağırır. Parola ya da e-posta değiştiğinde `end_all` fonksiyonunu `auth/accounts.cpp` içindeki `auth::close_access` çağırır.
 - `mcp/mcp.cpp`, `route_scope`, `bearer_access`, `reaches_game`, `token_routes` ve `issuer` fonksiyonlarını çağırır.
 
 Veriler, `095_oauth.sql` ve `097_oauth_logos.sql` migration'larının oluşturduğu beş tabloda durur (ikincisi `oauth_clients` tablosuna `logo_uri` ekler): `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`. (Tabloların tam sütunlarını yalnızca aşağıdaki sorgular üzerinden okudum.) Token'lar ve kodlar hiçbir zaman düz metin olarak saklanmaz: yalnızca SHA-256 hex özetleri saklanır.
@@ -71,8 +71,8 @@ Bu tam istek scope'lar ve oyunlar tarafından izinliyse token sahibi.
 #### `issuer() -> const std::string&`
 Bu sunucunun genel adresi (token'ların "issuer"ı, yani vericisi).
 
-#### `end_all(std::string_view user_id) -> void`
-Hesabın tüm token'larını siler.
+#### `end_all(db::Database&, const std::string &user_id) -> void`
+Hesabın her token'ını ve token olmayı bekleyen her kodunu siler.
 
 #### `add_routes(http::Router&, const core::Config&) -> void`
 Tüm OAuth HTTP route'larını kaydeder.
@@ -236,7 +236,7 @@ Panelde giriş yapmış kişi. İstekte herhangi bir `Authorization` başlığı
 - 401 giriş yapılmamış; 400 `invalid_json`; 404 `request_not_found`.
 - `scopes` bir dizi olmalı; her biri istek tarafından sunulmuş bir string olmalı (kullanıcı daha azını verebilir, asla daha fazlasını değil); tekrarlar atılır; boş olması `invalid_scopes`.
 - `games` ya `"all"` stringi ya da kullanıcının sahibi olduğu ve silinmemiş uuid'lerden oluşan boş olmayan bir dizidir; başka her şey `invalid_games`. `"all"`, games sütununu boş (NULL) bırakır, yani her oyun.
-- Tek bir transaction içinde: `oauth_grants` upsert edilir (kullanıcı ve istemci başına bir grant; yeni bir onay scope'ları ve oyunları değiştirir), bir `oauth_codes` satırı eklenir (rastgele bir kodun özeti, yönlendirme, challenge, resource, 60 saniye ömür), istek silinir, bir günden uzun süre önce dolmuş kodlar silinir. Sonra commit edilir.
+- Tek bir transaction içinde: hesap tutulur ve `access_epoch` değerinin hâlâ oturumdaki olduğuna bakılır (yoksa 401), `oauth_grants` upsert edilir (kullanıcı ve istemci başına bir grant; yeni bir onay scope'ları ve oyunları değiştirir), bir `oauth_codes` satırı eklenir (rastgele bir kodun özeti, yönlendirme, challenge, resource, 60 saniye ömür), istek silinir, bir günden uzun süre önce dolmuş kodlar ve yenileme süresi biten token'lar silinir. Sonra commit edilir.
 - `{redirect: <code, state, iss ile program adresi>}` cevabını verir; sayfa daha sonra tarayıcıyı oraya götürür.
 Kodun yalnızca özet olarak saklandığına dikkat: düz kod yalnızca yönlendirmede gider.
 
@@ -246,13 +246,22 @@ Kodun yalnızca özet olarak saklandığına dikkat: düz kod yalnızca yönlend
 #### `calling_client(request, body) -> std::optional<std::string>`
 Token ya da revoke endpoint'ini kimin çağırdığını bulur. `client_id` ve `client_secret` değerlerini gövdeden okur; başlık `Basic ...` ise `id:secret` değerini bunun yerine oradan çözer (her parça form-decode edilir). İstemcinin `secret_hash` değerini yükler. Bilinmeyen istemci boş verir. İstemcinin bir secret özeti varsa, secret mevcut olmalı ve eşleşmeli (`sha256_hex(secret)` üzerinde `same_text`, sabit zamanlı bir karşılaştırma). Genel bir istemci (secret yok, yöntem `none`) yalnızca id'siyle geçer. Client id'yi döndürür.
 
+#### `hold_account(database, user_id)`
+Hesabın satırını transaction bitene kadar kilitler (`FOR NO KEY UPDATE`). Token yapan ya da bitiren her şey önce onu çağırır: `token`, `revoke`, `forget_app`; `approve` ve `auth::close_access` bunu kendi ifadesiyle yapar. Bu olmadan bir silme, başka bir isteğin o anda yazdığı çifti görmezdi. Hepsinde sıra aynıdır, önce hesap, sonra kodlar, token'lar ve grant'ler; böylece hiçbiri birbirini beklemez.
+
+#### `family_of(token) -> std::string`
+Bir yenileme token'ı `ansekai_rt_`, ailesinin 32 hex harfi ve sırrının 64 hex harfidir. Aileyi verir, ailesi yazmayan eski bir token için boştur.
+
+#### `owner_of(database, hash, family, client)`
+Bir programın token'ının arkasındaki hesap: özetle, token'ın kaydı gitmişse aileyle bulunur.
+
 #### `issue(database, grant, family, resource) -> Response`
 Yeni bir erişim + yenileme çifti oluşturur: bir `oauth_tokens` satırı ekler (özetler, resource, 1 saatlik ve 30 günlük bitiş, `family`), sonra grant ve istemci üzerinde `last_used_at` değerini ayarlar ve token JSON'unu döndürür (`access_token`, `token_type: Bearer`, `expires_in`, `refresh_token`, boşlukla ayrılmış `scope`). `family`, tek bir koddan doğan tüm token'ları bağlayan bir id'dir; iptal etmek ya da hırsızlık tespiti tüm aileyi (family) siler. Çağıranın transaction'ı içinde çağrılmalıdır.
 
 #### `token(request) -> Response`
 `POST /oauth/token`. Önce `calling_client` (401 `invalid_client`). Sonra `grant_type`'a göre:
-- `authorization_code`: transaction; kod satırını `FOR UPDATE` ile seçer (satır kilidi; aynı kodlu iki isteğin ikisinin de kazanamaması için), aynı istemcinin bir grant'iyle birleştirilmiş. Bulunamazsa: `invalid_grant`. Kod zaten kullanılmışsa, onun oluşturduğu tüm token ailesini siler, commit eder ve `invalid_grant` ile cevap verir (iki kez kullanılan kod çalınmış sayılır). Aksi halde süresi dolmamış olmalı, `redirect_uri` saklanana eşit olmalı, verifier iyi olmalı ve challenge'ı eşleşmeli (`same_text`), verilmişse bir `resource` saklanana eşit olmalı. Sonra kullanıldı olarak işaretler, `issue` çağırır, commit eder.
-- `refresh_token`: transaction; token satırını yenileme özeti ve istemciye göre kilitler. Bulunamazsa: `invalid_grant`. Zaten döndürülmüşse (rotated), bir kopya geri gelmiş demektir: tüm aileyi siler, commit eder, `invalid_grant`. Süresi dolmuşsa ya da resource farklıysa: `invalid_grant`. Aksi halde onu rotated olarak işaretler, erişim bitişini şimdiye çeker, ailenin bir günden eski rotated token'larını siler, aynı family ve resource ile yeni bir çifti `issue` eder, commit eder.
+- `authorization_code`: transaction; hesabı tutar, sonra kod satırını `FOR UPDATE` ile seçer (satır kilidi; aynı kodlu iki isteğin ikisinin de kazanamaması için), aynı istemcinin bir grant'iyle birleştirilmiş. Bulunamazsa: `invalid_grant`. Kod zaten kullanılmışsa, onun oluşturduğu tüm token ailesini siler, commit eder ve `invalid_grant` ile cevap verir (iki kez kullanılan kod çalınmış sayılır). Aksi halde süresi dolmamış olmalı, `redirect_uri` saklanana eşit olmalı, verifier iyi olmalı ve challenge'ı eşleşmeli (`same_text`), verilmişse bir `resource` saklanana eşit olmalı. Sonra kullanıldı olarak işaretler, `issue` çağırır, commit eder.
+- `refresh_token`: transaction; hesabı tutar, sonra token satırını yenileme özeti ve istemciye göre kilitler. Bulunamaz ama bu istemcinin bir ailesini yazıyorsa: kaydı gitmiş bir token geri gelmiştir, tüm aileyi siler, commit eder, `invalid_grant`. Hiç bulunamazsa: `invalid_grant`. Zaten döndürülmüşse (rotated), bir kopya geri gelmiş demektir: tüm aileyi siler, commit eder, `invalid_grant`. Süresi dolmuşsa ya da resource farklıysa: `invalid_grant`. Aksi halde onu rotated olarak işaretler, erişim bitişini şimdiye çeker, ailenin bir günden eski rotated token kayıtlarını siler (ailesini yazmayan eski bir token'ın kaydı süresi bitene kadar kalır), aynı family ve resource ile yeni bir çifti `issue` eder, commit eder.
 - başka her şey: `unsupported_grant_type`.
 Not: düz hatalarda commit etmeden döner; `commit` çağrılmadıysa `db::Transaction` yıkıcısı (destructor) geri alır (`ROLLBACK`, iç içeyse `ROLLBACK TO SAVEPOINT`).
 
@@ -283,8 +292,8 @@ Bir node üzerinde boş döner (grant'ler main'de yaşar). Bearer token'ı alır
 #### `ansekai::oauth::issuer()`
 `public_url` değerini döndürür. Çağıran: mcp.cpp, `WWW-Authenticate` meydan okumasını (challenge) kurmak için.
 
-#### `ansekai::oauth::end_all(user_id)`
-Kullanıcının her grant'ine ait tüm token'ları siler. Grant'lerin kendisi kalır (yenileme token'ları gittiği için program yalnızca yeni bir yetkilendirme kodu akışıyla yeni token alabilir). Parola değiştiğinde çağrılır.
+#### `ansekai::oauth::end_all(database, user_id)`
+Kullanıcının bütün grant'lerinin `oauth_codes` ve `oauth_tokens` satırlarını siler, grant'ler kalır. Hesabın satırını çağıran tutar (`auth::close_access` önce `access_epoch` değerini artırır); böylece o sırada oluşan bir çift ya zaten oradadır ve o da biter, ya da kodunu veya yenileme token'ını bulamaz.
 
 #### `ansekai::oauth::add_routes(router, config)`
 `public_url` değerini `config.public_url` üzerinden ayarlar (sondaki eğik çizgiler kaldırılır), sonra şunları kaydeder:
@@ -309,7 +318,7 @@ Kullanıcının her grant'ine ait tüm token'ları siler. Grant'lerin kendisi ka
 | önekler | `ansekai_at_`, `ansekai_rt_`, `ansekai_client_`, `ansekai_cs_` | erişim, yenileme, client id, client secret |
 | kullanılmayan istemci temizliği | 30 gün | grant'i olmayan istemciler kayıt sırasında silinir |
 | eski kod temizliği | bitişten 1 gün sonra | `approve` içinde yapılır |
-| rotated token temizliği | 1 gün | yenilemede yapılır |
+| rotated token temizliği | 1 gün | yenilemede yapılır; ailesini yazmayan token süresi bitene kadar kalır |
 | `last_used_at` güncellemesi | dakikada bir | `bearer_access` içinde |
 | PKCE challenge boyutu | tam 43 karakter | bir verifier'ın S256'sı; verifier 43-128 karakter |
 | `kScopes` | 12 scope | yukarıya bakın |
@@ -329,7 +338,8 @@ Kullanıcının her grant'ine ait tüm token'ları siler. Grant'lerin kendisi ka
 - **Yenileme rotasyonu:** eski bir yenileme token'ının yeniden kullanılması tüm aileyi öldürür. Bu yüzden bir ağ hatasından sonra yenilemeyi tekrar deneyen bir istemci oturumunu kaybedebilir.
 - **Diziler JSON olarak gidip gelir.** Okurken `to_jsonb(...)::text` ve `list_of`, yazarken `ANSEKAI_LIST` ve `list_text` kullanın; Postgres dizi metnini asla elle kurmayın.
 - **Node'lar** hiçbir OAuth token'ına cevap vermez: `role == "node"` iken `bearer_access` boş döner.
-- **Parola değişikliği** `end_all` fonksiyonunu çağırmalıdır (`auth/routes.cpp` içinde zaten çağırıyor).
+- **Parola ya da e-postayı değiştirmenin yeni bir yolu** `auth::close_access` çağırmalıdır, o da `end_all` çağırır.
+- **Token yapan ya da bitiren yeni her şey** önce `hold_account` çağırmalı ve ondan sonra okumalıdır.
 - **`logs:read`** scope listesinde sunulur ama henüz hiçbir route onu kullanmaz.
 - **Migration'lar yalnızca eklemelidir (append-only):** `095_oauth.sql` dosyasını asla düzenlemeyin; yeni bir numaralı dosya ekleyin (`097_oauth_logos.sql` gibi).
 - Satırlar sütun konumuna göre okunur (`(*row)[3]`), bu yüzden bir SELECT'in sütun sırasını değiştirmek onu okuyan kodu bozar.

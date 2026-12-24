@@ -13,7 +13,9 @@ namespace ansekai::usage
     struct SpendRules
     {
         bool enforced = false;              // Off without payments and for the unlimited plan
-        int64_t credit = 0;                 // Cents of use in a month that the plan pays for
+        int64_t credit = 0;                 // Cents of use in a month that nobody pays for: what the plan has, and what was used while payments were off
+        int64_t free = 0;                   // The second part of it
+        std::map<std::string, int64_t> waiting; // Servers that didn't tell yet what they counted before payments ran, with the cents that count there: nothing else of them does
         int64_t account = 0;                // Cents above the credit the account allows, 0 while nothing can be charged
         std::map<std::string, int64_t> games; // The same for each game, a game left out allows nothing
         int64_t hard = -1;                    // Cents above the credit where running loops and rooms stop too, below it the limit only takes nothing new; -1 is the account
@@ -30,8 +32,9 @@ namespace ansekai::usage
     // Where an account stands in the month that runs, in cents
     struct Standing
     {
-        int64_t used = 0;     // Every game on every server
+        int64_t used = 0;     // Every game on every server that counts
         int64_t credit = 0;
+        int64_t free = 0;     // The part of the credit that was used while payments were off, before the plan took its runs off it
         int64_t overage = 0;  // What is above the credit
         bool reached = false; // The limit of the account is reached
     };

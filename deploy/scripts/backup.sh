@@ -13,14 +13,10 @@ file="$folder/ansekai-$(date +%Y-%m-%d).dump"
 KEEP=3                          # The newest ones stay however old they are: a clock that jumped ahead or weeks of failures leave these
 SPARE=$((1024 * 1024 * 1024))   # Bytes that stay free beside the backup, PostgreSQL writes on the same disk
 
-mkdir -p "$folder" "$state"
-chown root:root "$folder"
-chmod 700 "$folder"
-
 part=""
 written=false
 why="it stopped, look at journalctl -u ansekai-backup"
-errors=$(mktemp)
+errors=""
 
 # The result, written whole: when it ended, whether it is good and when the last good one was
 finish() {
@@ -28,9 +24,11 @@ finish() {
     trap - EXIT
     ! $written || code=0
     [[ -z $part ]] || rm -f "$part"
-    python3 -I - "$state/backup.json" "$code" "$why" "$(tail -n 1 "$errors" 2>/dev/null | head -c 200 || true)" <<'EOF' || true
+    python3 -I - "$state/backup.json" "$code" "$why" "$(tail -n 1 "$errors" 2>/dev/null | head -c 1000 | tr -d '\0' || true)" <<'EOF' || true
 import json, os, sys, time
-path, code, why, error = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+path, code, why = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+# A line of another program in the language of the machine: cut between letters, and what is none becomes a mark, the server reads whole ones only
+error = os.fsencode(sys.argv[4]).decode(errors="replace")[:200]
 try:
     good = json.load(open(path)).get("good", 0)
 except (OSError, ValueError, AttributeError):
@@ -49,12 +47,20 @@ EOF
     ((code == 0)) || echo "the backup failed: $why" >&2
     exit "$code"
 }
+mkdir -p "$state"
 trap finish EXIT
 
 fail() { why=$*; exit 1; }
 
-# An install brings the database to its release under this lock, neither waits for the tables of the other
-exec 9>"$state/database.lock"
+mkdir -p "$folder"
+chown root:root "$folder"
+chmod 700 "$folder"
+errors=$(mktemp)
+
+# An install brings the database to its release under this lock, neither waits for the tables of the other. Only root reaches the file, whoever can
+# open it can hold the lock, and what runs as postgres below is started without it
+install -d -m 700 "$state/locks"
+exec 9>"$state/locks/database"
 flock -w 7200 9 || fail "an install holds the database for hours"
 
 # Parts of a run that was killed, nothing else writes here
@@ -71,14 +77,14 @@ fi
 
 # As much room as the last one took and a quarter more, or half of the database when there is none yet: a dump is packed
 last=$(find "$folder" -maxdepth 1 -type f -name 'ansekai-*.dump' -printf '%T@ %s\n' | sort -rn | head -n 1 | cut -d' ' -f2)
-size=$(runuser -u postgres -- psql -X -tAc "SELECT pg_database_size('ansekai')" 2>"$errors") || fail "PostgreSQL doesn't answer"
+size=$(runuser -u postgres -- psql -X -tAc "SELECT pg_database_size('ansekai')" 2>"$errors" 9>&-) || fail "PostgreSQL doesn't answer"
 needed=$(((${last:-0} > 0 ? last + last / 4 : size / 2) + SPARE))
 free=$(($(stat -f -c '%a * %S' "$folder")))
 ((free >= needed)) || fail "the disk has room for $((free / 1048576)) MB, a backup needs $((needed / 1048576)) MB"
 
 # Renamed over the name once it is whole, a dump that failed leaves the last one. A table somebody holds locked fails it, tomorrow tries again
 part=$(mktemp "$folder/.part.XXXXXXXXXX")
-runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai >"$part" 2>"$errors" || fail "pg_dump failed"
+runuser -u postgres -- pg_dump --format=custom --lock-wait-timeout=10min ansekai >"$part" 2>"$errors" 9>&- || fail "pg_dump failed"
 sync "$part"
 mv "$part" "$file"
 part=""

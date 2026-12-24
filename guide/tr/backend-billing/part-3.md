@@ -78,6 +78,9 @@ Uç durumlar: girdi `YYYY-MM` gibi görünmelidir. Kısa ya da sayısal olmayan 
 
 Örnek: owed `{2026-10: 300, 2026-11: 500}`, balance 400 olursa `{2026-10: 300, 2026-11: 100}` çıkar. Saf fonksiyondur. `billing.cpp` içinde aylar hesaplandıktan sonra `balance_of(database, user_id)` ile çağrılır.
 
+#### `counts_since(int64_t started, int64_t margin, int64_t since)` döndürür `bool`
+Bir sunucunun bir andan beri saydığının fiyatı var mı? Ödemeler, bu tutulmadan önce de çalışıyorsa (`started` 0) ya da o an başlangıçtan bir pay kadar sonraysa true. Hepsi milisaniye. Çağıran: `counted.cpp` içindeki `has_price`.
+
 #### `enum class Outcome { Charged, Refused, Unknown }`
 
 Bir tahsilat isteğinin sonunda ne olduğu:
@@ -140,6 +143,9 @@ Adımlar:
 8. 2xx olmayan bir durumda `std::cerr` üzerine `paddle <verb> <path> answered <status>: <problem text>` yazar.
 
 Yan etkiler: tek bir engelleyen (blocking) HTTP isteği (20 sn'ye kadar), bu yüzden tutmayı göze alamayacağınız bir kilit tutarken ya da engellememesi gereken bir thread'de çağırmayın. API anahtarı hiçbir zaman loglanmaz. Uç durumlar: anahtar boş olabilir (yapılandırılmamış), bu durumda Paddle 401 ya da 403 cevaplar. JSON olmayan bir gövde, gerçek durumu koruyarak `body`'yi null bırakır. Path URL'ye olduğu gibi konur; çağıranlar kullanıcı girdisini yüzde-kodlamalıdır (billing.cpp içinde müşteri sorgusu için `percent_encode` vardır). Aynı path ve fiil logda göründüğü için path'e asla secret koymayın.
+
+#### `silent()` döndürür `bool`
+Son çağrı bir dakikadan kısa süre önce hiç cevap almadı mı. Tahsilat turları o zaman durur.
 
 #### `problem(const Answer &answer)` döndürür `std::string`
 

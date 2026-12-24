@@ -6,6 +6,8 @@
 
 #include <curl/curl.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -34,6 +36,9 @@ namespace
     Endpoint sandbox;
     Endpoint production;
     std::string fallback = "sandbox";
+
+    constexpr std::chrono::seconds kSilentFor(60);
+    std::atomic<std::chrono::steady_clock::rep> no_answer_at = 0; // When a call got no answer, 0 once one got one
 
     std::size_t collect(char *data, std::size_t size, std::size_t count, void *output)
     {
@@ -112,8 +117,11 @@ Answer ansekai::billing::paddle::call_in(const std::string &environment, std::st
     if (result != CURLE_OK)
     {
         std::cerr << "paddle " << verb << " " << path << " failed: " << curl_easy_strerror(result) << std::endl;
+        no_answer_at = std::chrono::steady_clock::now().time_since_epoch().count();
         return answer;
     }
+
+    no_answer_at = 0;
 
     curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &answer.status);
     json parsed = ansekai::core::parse_json(response);
@@ -129,6 +137,16 @@ Answer ansekai::billing::paddle::call_in(const std::string &environment, std::st
     }
 
     return answer;
+}
+
+/**
+ * Did the last call get no answer
+ */
+bool ansekai::billing::paddle::silent()
+{
+    auto at = no_answer_at.load();
+
+    return at != 0 && std::chrono::steady_clock::now().time_since_epoch() - std::chrono::steady_clock::duration(at) < kSilentFor;
 }
 
 /**

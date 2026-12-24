@@ -71,7 +71,7 @@ The result of `give_plan`:
 
 The admin gives an account a paid plan for some months without payment. It ends by itself. Parameters: the user id (text of a uuid), plan id, number of months (1..120), and the id of the admin who gave it (can be empty, then stored as NULL). Steps in the `.cpp`:
 1. Refuse with `Invalid` if the plan is not `auth::choosable_plan`, if its `rank` is 0 or less (the free plan), or if months are out of range.
-2. Open a `Transaction`. Lock the user row with `SELECT ... FOR UPDATE`. No row gives `UnknownUser`.
+2. Open a `Transaction`. Lock the user row with `SELECT ... FOR NO KEY UPDATE`. No row gives `UnknownUser`.
 3. If the plan's rank is not above the account's current rank, and there is no gift of this same plan still running, return `NotAbove`. A gift of the same plan that is running is allowed, because it just gets longer.
 4. Insert a row in `plan_gifts`. It starts when the running gift of that plan ends (or now) and lasts `months`. So a gift of the plan that runs goes on after it. Another plan runs beside it, and the better one counts.
 5. `settle_account` recomputes which plan the account should have. If it changed, the change is remembered. Commit.
@@ -122,7 +122,7 @@ Called once from `main.cpp`. What each handler does is in the later parts of thi
 #### `void run(std::stop_token stop)`
 
 The background loop. The header says: plans paid until a time that passed go down, and the use above a plan is charged every week. Only the main does it. It has its own thread because a Paddle call may take seconds and the server tick cannot wait. Started in `main.cpp` as a `std::jthread`. It wakes every `kRunEvery` (5 seconds) or when the stop token fires. Each turn:
-1. Once (until it works), if this server's role is `main`, call `refresh_everyone`, which rewrites the overage rules of every account. This covers payments turned on or off since the last start. On error it logs and tries again next turn.
+1. If this server's role is `main`: `counted::follow` notes that payments were turned on, off or moved, also when that came with the env file and a restart, and `counted::measure_all` measures every account once a minute. When that changes what the limits compare, at the start and in a new month, `refresh_everyone` rewrites the overage rules of every account. On error it logs and tries again next turn.
 2. If role is main, call `end_gifts`. On error it logs.
 3. If payments are off or the role is not main, skip the rest. A node keeps no accounts, the main bills them all.
 4. Otherwise `run_once(...)` with the two timers (usage every `billing_usage_seconds`, check every `billing_check_seconds`). Exceptions are caught and logged as "billing failed".

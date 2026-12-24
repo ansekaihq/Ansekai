@@ -26,7 +26,19 @@ function monthText(month: string) {
 }
 
 // The subscription of the account: what it pays, when it renews or ends, and the door to Paddle for the card and the invoices
-export function SubscriptionCard({ subscription, charges, offers }: { subscription: Subscription | null; charges: UsageCharge[]; offers: Offers | null }) {
+export function SubscriptionCard({
+  subscription,
+  others,
+  charges,
+  offers,
+}: {
+  subscription: Subscription | null;
+  others: Subscription[];
+  charges: UsageCharge[];
+  offers: Offers | null;
+}) {
+  // Those that already end cost nothing more
+  const paidTwice = others.filter((other) => !other.cancelAt);
   const router = useRouter();
   const [pending, setPending] = useState<"" | "portal" | "cancel" | "resume">("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,7 +49,7 @@ export function SubscriptionCard({ subscription, charges, offers }: { subscripti
     setProblem(null);
 
     try {
-      const response = await fetch(`/api/billing/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const response = await fetch(`/api/billing/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(path === "resume" ? { subscriptionId: subscription?.id } : {}) });
       const body = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
 
       if (!response.ok) {
@@ -102,7 +114,13 @@ export function SubscriptionCard({ subscription, charges, offers }: { subscripti
 
           {confirming && !subscription.cancelAt && (
             <p className={styles.fine}>
-              You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that. Use above the plan that wasn&apos;t charged yet is charged now, when it is more than $1. You can change your mind until then.
+              You keep {planName(subscription.plan)} until {dayText(subscription.periodEndsAt)}, nothing is charged after that.{paidTwice.length > 0 && " Every subscription of your account ends with it."} Use above the plan that wasn&apos;t charged yet is charged now, when it is more than $1. You can change your mind until then.
+            </p>
+          )}
+
+          {!subscription.cancelAt && paidTwice.length > 0 && (
+            <p className={styles.warning} role="alert">
+              You also pay for {paidTwice.map((other) => `${planName(other.plan)} (${other.interval === "year" ? "yearly" : "monthly"})`).join(" and ")}, two checkouts may have been open at once. One is enough: cancel, that ends both, then press Keep to go on with one. Write to us about the payment of the other.
             </p>
           )}
 

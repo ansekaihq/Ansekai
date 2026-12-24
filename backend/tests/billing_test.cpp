@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 using ansekai::billing::money::charge_outcome;
+using ansekai::billing::money::counts_since;
 using ansekai::billing::money::month_range;
 using ansekai::billing::money::Outcome;
 using ansekai::billing::money::owed_for_month;
@@ -44,6 +45,16 @@ namespace
         ANSEKAI_CHECK(plan_of_month({"nonsense"}, "solo") == "solo"); // Only plans that exist
     }
 
+    void spans()
+    {
+        ANSEKAI_CHECK(counts_since(0, 60000, 0));             // Payments that ran before anybody kept when
+        ANSEKAI_CHECK(!counts_since(1000000, 60000, 900000)); // The server told last before payments started, what is new may be from then
+        ANSEKAI_CHECK(!counts_since(1000000, 60000, 1000000));
+        ANSEKAI_CHECK(!counts_since(1000000, 60000, 1059999)); // Its clock may be ahead
+        ANSEKAI_CHECK(counts_since(1000000, 60000, 1060000));
+        ANSEKAI_CHECK(counts_since(1000000, 0, 1000000)); // This server knows its own clock
+    }
+
     void ranges()
     {
         auto december = month_range("2026-12");
@@ -82,6 +93,7 @@ int main()
 {
     owed_months();
     plans_of_months();
+    spans();
     ranges();
     balances();
     outcomes();

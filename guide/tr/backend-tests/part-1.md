@@ -158,8 +158,11 @@ E-posta kodu adımı. İç yardımcı `first(path, body, kind)`: o türden maill
 - Kayıt: koddan önce hiçbir kullanıcı satırı yoktur (`sql_count`), kodun kendisi saklanmaz (`email_codes.code_hash` onu içermez), yanlış kod `{"error":"wrong_code"}` cevaplar, giriş uç noktasında kullanılan bir kayıt ticket'ı 410 verir, bir kod birbirine benzeyenler olmadan sekiz karakterdir, doğrusu küçük harfle ve ortasında tireyle (`k7qm-4txp`) çalışır ve hesabı oluşturur (201, görünen ad `Kai`, oturum cookie'si), aynı ticket'ın ikinci kullanımı 410 verir, `welcome` maili gelir ve şartların kabulü bir sürümle birlikte `terms_acceptances` içine kaydedilir (tür `sign_up`). Alınmış bir e-posta bir ticket alır ama kod maili almaz ve ticket'ı hiçbir şey açmaz (401).
 - Giriş: yanlış parola hiçbir şey göndermez (401). Doğru parola bir kod gönderir (mail `sign_in_code`, konu `Your sign in code`). Beş yanlış kod ticket'ı öldürür (doğru kod bundan sonra 410 verir), uydurulmuş bir ticket 410 verir. Yeni bir ticket ve doğru kod giriş yaptırır (200). Sonra `UPDATE email_codes SET expires_at = now()` artakalanları süresi dolmuş yapar.
 - Parolamı unuttum: bilinmeyen bir e-posta yine de 64 karakterlik bir ticket ile 202 alır. Gerçek olan bir `reset_code` alır; kısa yeni parola 400 verir ve kodu korur; iyi bir parola 200 ve yeni bir oturum verir, tüm eski oturumlar kapatılır (401), bir `password_changed` maili gönderilir, eski parola artık çalışmaz, yenisi çalışır.
-- Spam limiti: tablo temizlendikten sonra bir adres için sekiz sıfırlama sekiz ticket ve beş mail verir. Son ticket en yeni mailin kodunu alır (yanlışı 401) ve yeni bir oturum verir; aynı kod bundan sonra başka bir ticket'ı (401) ve başka bir adımı (410) açmaz. Tabloyu yine temizler.
+- Spam limiti: tablo temizlendikten sonra bir adres için sekiz sıfırlama sekiz ticket ve beş mail verir. Son ticket en yeni mailin kodunu alır (yanlışı 401) ve yeni bir oturum verir; bundan sonra diğer ticket'lar gitmiştir ve kod başka bir adımı açmaz (410). Tabloyu yine temizler.
 - Mail sırası: `mail_outbox` içinde 300 `welcome` satırı beklerken bir `sign_in_code`, bazıları hâlâ beklerken gelir. `expires_at` zamanı geçmiş bir kod hiç gönderilmez.
+
+#### `test_access_ends()`
+Yeni bir parola ve yeni bir e-posta, hesabı daha önce açan her şeyi bitirir. Kodunu bekleyen bir giriş ve bir e-posta taşıması, sıfırlamadan sonra 410 verir; hesabın bıraktığı adrese giden bir sıfırlama kodu da. Hesabı taşıyan oturum kalır. Bir giriş son adımına, başka bir bağlantı hesabın satırını tutup `access_epoch` değerini artırırken gelir: 410 olur ve oturum oluşmaz. Deploy anahtarı çalışmaya devam eder, posta kaç tane olduğunu yazar.
 
 #### `test_cors()`
 CORS, başka sitelerden yapılan çağrılar için tarayıcı kurallarıdır. Oyun oyuncu uç noktaları tarayıcı oyunlarına açık olmalı, panel uç noktaları olmamalıdır. `OPTIONS /api/players/login` isteğinin `Access-Control-Allow-Origin: *` ile 204 cevapladığını, izin verilen başlıkların `X-Ansekai-Key` ve `Authorization` içerdiğini, açığa çıkarılan (exposed) başlıkların `X-Ansekai-Protocol` içerdiğini kontrol eder. Bir hata cevabı (boş girişte 401) yine allow-origin başlığına sahiptir. Yanlış anahtarla bir GET de ona sahiptir. `GET /api/auth/me` (panel) `Access-Control-Allow-Origin` başlığına sahip değildir.
@@ -338,6 +341,21 @@ Planın üstünde kullanılan ödenir ve yalnızca bu sunucunun bir checkout'u p
 
 #### `test_trials(admin, path)`
 Denemeler için admin anahtarı. `GET /api/admin/payments` `trials.studio == {"on": true, "trial": {"interval":"day","frequency":14}}` gösterir (Paddle'dan okunur) ve live `trial: None` taşır. Yalnızca ücretli planlar ve boolean'lar kabul edilir (`solo` veya `"no"` için 400); bir geliştirici 404 alır. Studio denemelerini kapatmak: landing teklifi deneme göstermez, ilk ödeme `trial` false ve fiyat `pri_studio_month_again` verir ve yine de başlayan bir deneme aboneliği hemen aktive edilir. `finally` onu tekrar açar; teklifin yine denemesi vardır.
+
+#### `test_payment_orders(admin, path)`
+Olaylar ve tıklamalar her sırada. Ödemesinden önce gelen bir iade, bakiyede yalnızca kalanı bırakır. On iki kez aynı anda bir aboneliğin bitişi ve adminin hediyesi: hediye her seferinde sayılır. On altı kez aynı anda bir ödeme ve iadesi, bir top-up ve karttan bir tahsilat için: hiçbir iade kaybolmaz. Bir hesabın iki aboneliği: `GET /api/billing` iyi olanı ve diğerini gösterir, iptal ikisini de bitirir, geri almak gösterileni ya da isteğin adını verdiğini tutar. İptal edilen bir denemeden hiç tahsilat yapılmaz, ilk abonelik denemesini korur, sonraki bir deneme etkinleştirilir.
+
+#### `test_payments_switched(admin, path)`
+Ödemeler kapanır, açılır, yine kapanır ve açılır, bir anda üç kez de. Kapalıyken 80 dolar kullanan bir hesap borçsuz ve bütün kredisiyle başlar, yüklediği bakiye kalır ve yalnızca sonraki kullanım ödenir; ayın eğrisi ve örnekleri aynısını sayar. Aradan önce on dolar borcu olan, sonrasında tam o kadar borçludur ve bir kez tahsil edilir. Admin bir planı ödemeler geri gelir gelmez bitirir: önceki borç onunla tahsil edilir. Bir Solo ayı, sonraki bir planın kartından hiç tahsil edilmez. `billing_spans.started_at` değerini bekler.
+
+#### `test_paddle_hangs(admin, path)`
+Testlerin Paddle'ı çağrıları alır ve hiçbir şey söylemez (`paddle["answering"]` temizlenir, `paddle["holding"]` tuttuğu yoldur). Herkese açık fiyatlar için kırk istek, dört saniye içinde fiyatsız cevaplanır; o sırada bir hesaba hizmet verilir ve fiyatlar Paddle ile geri gelir. Sonra aynı anda on top-up: üçü bekler, yedisi hemen 503 `paddle_busy` alır ve diğer herkese hizmet verilir.
+
+#### `test_payments_of_many(admin, path)`
+Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevaplanır, hesaplar ölçülürken sunucu herkese cevap verir ve o zamana kadar kullandıklarının fiyatı yoktur.
+
+#### `test_payments_on_servers(admin, path)`
+ScyllaDB ister. Sürekli istek alan bir Solo oyunu ve kartı olan bir hesabın oyunu bir node'dadır; ScyllaDB, main için (`proxies["scylla"]`) ve node için (kendi `FaultProxy`'si) kesilir. Main ona ulaşamazken ödemeler durur ve başlar: adminler ikisini de duyar, oyun hiç 403 vermez, aradaki kullanımın fiyatı yoktur ve önceki on dolar borçtur. Node bir değişim boyunca kesilir ve kullanımını sonra söyler: ücretsizdir ve o zamana kadar `waiting` node'un adını taşır. Oyunun ilk bölgesi değişir: ücretsiz kullanım, iki kat sayılan bir bölgede de bir şey tutmaz. Ondan sonraki kullanım ödenir.
 
 #### `test_prices(admin, path)`
 Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.

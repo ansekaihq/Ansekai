@@ -71,7 +71,9 @@ Includes `ansekai/db/database.hpp`, `<cstdint>`, `<map>`, `<set>`, `<string>`.
 #### `struct SpendRules`
 What the main tells every server about an account's spending. Fields:
 - `enforced` (default false): off without payments and for the unlimited plan.
-- `credit` (cents): the use per month that the plan already pays for.
+- `credit` (cents): the use of the month that nobody pays for: what the plan has, plus `free`.
+- `free` (cents): what the account used this month while payments were off.
+- `waiting` (map server to cents): servers that did not tell yet what they counted before payments ran. They are left out of the month, with these cents in their place.
 - `account` (cents): how much above the credit the account allows. 0 means nothing can be charged.
 - `games` (map game id to cents): the same per game. A game left out allows nothing.
 - `hard` (default -1): cents above the credit where running loops and rooms stop too. Below it the limit only stops new things. -1 means "same as account" (in practice the parser makes it at least `account`).
@@ -85,7 +87,7 @@ Declared here, defined in `spend.cpp`.
 Reads the rules of an account.
 
 #### `struct Standing`
-Where an account stands this month, in cents: `used`, `credit`, `overage`, `reached`.
+Where an account stands this month, in cents: `used`, `credit`, `free` (the part of the credit from while payments were off), `overage`, `reached`.
 
 #### `Standing standing_of(db::Database &, const std::string &user_id)`
 Declared here.
@@ -117,7 +119,13 @@ Counts in memory. One change can reach many listeners, so each cannot cost a dat
 The one meter of this process.
 
 #### `struct MonthSpend`
-`total` (dollars: every game on every server, deleted ones too), `extra` (the part from regions above the free ones, at the multiplier), `games` (map of this server's games to what each used without the runs the plan includes; used to share the overage by).
+`total` (dollars: every game on every server, deleted ones too) and `games` (map of this server's games to what each used without the runs the plan includes; used to share the overage by).
+
+#### `struct Use`, `struct Told`, `struct Measured`
+`Use` is what was used in numbers (bytes, runs, CPU time, ticks and so on), before it has a price; `+`, `above` (never below zero), `most` and `any` work number by number, `use_json` and `use_from` write and read it with the names the servers tell it by. `Told` is a `Use` and when its server said it. `Measured` is that by account and server, this server under the empty name; `whole` is false while ScyllaDB doesn't answer.
+
+#### `measure(...)`, `told_until()`, `price_of(...)`
+Declared here, billing uses them.
 
 #### `month_spend(...)`
 Declared here. Month looks like `2026-11`.
@@ -242,7 +250,7 @@ For every account that owns a game here (home empty or this server), computes cu
 Reads all distinct `games.owner_id`, a hundred at a time, and asks `shared::heard` for the signed `saves` rows and `account_usage` with an `IN (...)` list. If one of them fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the signed bytes of the other members into `others`. An unsigned row counts only for a member from before signed rows (`shared::from_before`), its own row only as a server. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
 
 #### `void tell_months(Database &, self)`
-Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote_month` on other servers, the two tables only the members from before it.
+Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote` on other servers, the two tables only the members from before it. When every row went through, one more says until when this server told everything (`kTold` under the id `kEverybody`): an account without a row has used nothing here until then.
 
 #### `int64_t account_limit(Database &, user_id, plan_id)`
 Looks up the plan (it dereferences the result without a check, so the plan id must be valid). If nothing is heard about the account, returns the plan's `storage_bytes` (soft). If the numbers are fresh (under 15 s), returns `max(plan - others.total(), 0)`. If stale (cut off from the others), returns what is kept here plus an even share of what is left: `here + left / servers`. Used by `saves_fit`, `data/leases.cpp`, `storage/routes.cpp`, `cache/routes.cpp`.
@@ -320,8 +328,11 @@ Reads nine numbers starting at column `first` and adds the meter's pending count
 #### `Month local_month(Database &, account, Running &)`
 For every game of the account on this server (deleted ones too, since their use stays on the bill) sums `month_from` with pending, and adds each game's `loops::live` memory, ticks and micros into `running`.
 
-#### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
-Asks ScyllaDB for what other nodes reported: the signed rows of the month (`shared::heard`), and `monthly_usage` and `monthly_compute` only for members from before signed rows (`shared::from_before`). Returns empty if the node has no name or ScyllaDB is not connected. Rows of this node are skipped. If `extra` is given and the row's node is in `paid`, its use goes to `extra` instead.
+#### `Measured remote(accounts, month_name)`, `Month remote_month(account, month_name)`
+`remote` asks ScyllaDB for what the other servers told of accounts in a month, by server, with when they told it: the signed rows (`shared::heard`), and `monthly_usage` and `monthly_compute` only while there are members from before signed rows (`shared::any_before`). Empty if this server has no name or ScyllaDB is not connected; `whole` turns false when an answer is missing, a server without a ScyllaDB has nothing missing. `remote_month` adds it up for one account.
+
+#### `paid_servers(database, account, month)`
+The servers outside the free regions of an account: this server's own region, each game's first `room_regions` entry and the region of its home are free. A live game counts, and a deleted one when it was deleted in this month or later and had lived for at least 7 days.
 
 #### `Response game_usage(const Request &)`
 The handler of `GET /api/game/usage?id=<game id>`.
@@ -362,14 +373,17 @@ Takes `flush_mutex_`, then moves the whole map out under `mutex_`. For each game
 #### `Meter &meter()`
 Function-local static `Meter`.
 
-#### `MonthSpend month_spend(Database &, account, month, included_runs, multiplier = 1)`
-Computes the dollars an account used in a month.
-- `running` is true if `month` is the current UTC month; only then does the meter's pending count in.
-- Holds `hold_flush()` during the local read.
-- Reads every game of the account (deleted too) for that month using the closed-month joins. Fills `spend.games[game]` with `costs_of(game, 0).total()` (no included runs, to share the overage by).
-- Multiplier at most 1: total is `costs_of(used + remote_month(...), included_runs)`.
-- Multiplier above 1: builds the set of "free" regions: this server's own region, plus each game's first `room_regions` entry and the region of its home node. A live game counts, and a deleted one when it was deleted in this month or later and had lived for at least 7 days. Nodes in `network_members` whose region is not free go to `paid`. The use of paid nodes is collected in `extra` and charged at the multiplier; `spend.extra` holds that part, `total` is base plus extra.
-- Called by `check_limits`, `standing_of`, and `billing/billing.cpp`.
+#### `MonthSpend month_spend(Database &, account, month, included_runs, multiplier = 1, left_out = {})`
+Computes the dollars an account used in a month: what this server counted (every game of the account, deleted ones too, with the meter's pending counts for the month that runs, read under `hold_flush()`) and what `remote` says of the others, priced by `price_of`. Servers in `left_out` are not in the total. Fills `spend.games[game]` with `costs_of(game, 0).total()`. Called by `check_limits` and `standing_of`.
+
+#### `price_of(database, account, month, servers, included_runs, multiplier = 1)` -> dollars
+The runs of the plan are taken off. With a multiplier above 1 the use of `paid_servers` counts at it.
+
+#### `measure(database, accounts, month)` -> `Measured`
+What accounts used on each server, a hundred at a time: `remote`, and this server's part with the moment it was read.
+
+#### `told_until()` -> `optional<map<server, ms>>`
+Until when each other server told everything it counted. Empty when ScyllaDB didn't answer.
 
 #### `bool fits_plan(Database &, game_id, old_bytes, new_bytes)`
 Returns true when the write does not grow. Otherwise reads the owner's `storage_bytes + file_bytes`, plan and id, and returns `saves_fit`. The comment says the trigger of the write holds the row of the account, so the number cannot move. Callers: `data/data.cpp`, `realtime/realtime.cpp`, `content/content.cpp`.

@@ -95,7 +95,7 @@ Maps the charge reason: `week` "Weekly", `cancel` "Before the cancel", `end` "Be
 #### `monthText(month)` (private)
 Turns "2026-12" into "December 2026" (en-GB, UTC) by building a date from `${month}-01T00:00:00Z`. Used to list the months a charge covers.
 
-#### `SubscriptionCard({ subscription, charges, offers })`
+#### `SubscriptionCard({ subscription, others, charges, offers })`
 Shows what the account pays, when it renews or ends, and buttons to open Paddle's portal (card and invoices), cancel, or resume. A "usage charge" is money charged for use above what the plan includes (see the footer of the picker).
 
 State: `pending` (which request runs: portal, cancel, resume or none), `problem` (error text), `confirming` (the user pressed "Cancel subscription" once).
@@ -110,6 +110,7 @@ Rendering:
 - Buttons: "Card and invoices" always; if `cancelAt` is set, "Keep <plan>" (resume); else if `confirming`, a red "Yes, cancel"; else "Cancel subscription". All are disabled while any request runs.
 - When confirming, a small note explains the plan stays until the period ends and that unpaid use above the plan is charged now when it is over $1 (text only; the rule itself lives in the backend).
 - Status `past_due` shows an alert about the failed payment.
+- `others` are subscriptions that run next to the first one, like from two checkouts that were open at once. Those without a cancel show an alert that names them: a cancel ends them all, "Keep" goes on with the one the card shows, it sends its id as `subscriptionId`.
 - Charges: a list with date, the months covered, the amount (`cents / 100` with two decimals), the reason, "Paid from your balance" or the status words, and a refunded amount when `refundedCents > 0`.
 Edge cases: the list key is `charge.at`, so two charges with the same timestamp would clash.
 

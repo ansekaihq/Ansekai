@@ -104,18 +104,20 @@ Authorization: Bearer ansekai_dk_...  ->  deploy_user
 ### 2.5 Şifre sıfırlama ve e-posta değiştirme (diğer girişleri bilerek bitirir)
 
 ```
-reset_password : önce şifre uzunluğu -> check_code(kReset) -> yeni özet -> sessions + login_devices SİL
-                 -> oauth::end_all -> "şifre değişti" maili -> (ikinci adım var mı ? ticket : signed_in)
+reset_password : önce şifre uzunluğu -> check_code(kReset) -> yeni özet + login_devices SİL + close_access (tek transaction)
+                 -> "şifre değişti" maili -> (ikinci adım var mı ? ticket : signed_in)
 change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> check_code(kEmail)
-                 -> users.email UPDATE, account_revision+1, login_devices SİL, diğer oturumları SİL
-                 -> homes::push_user, oauth::end_all, ESKİ adrese mail
+                 -> users.email UPDATE, account_revision+1, login_devices SİL, close_access(bu oturum kalır)
+                 -> homes::push_user, ESKİ adrese mail
 ```
+
+`close_access` oturumları, yoldaki kodları ve ticket'ları, programların tuttuklarını bitirir ve `users.access_epoch` değerini artırır. Bir oturum, kod ya da ticket yalnızca hesabın şimdiki numarasıyla geçerlidir; aynı anda yazılan bir tanesi hiçbir şey açmaz.
 
 ## 3. Durum ve nerede durduğu
 
 | Durum | Nerede | Not |
 |---|---|---|
-| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
+| Hesaplar | Postgres `users` (`password_hash`, `totp_secret`, `totp_pending`, `totp_last_step`, `second_factor_fails`, `second_factor_fails_since`, avatar, `account_revision`, `access_epoch` gibi kolonlar) | Yalnızca main'de. `totp_secret` ve `totp_pending` `site::secrets` ile kilitlidir (AES-256-GCM): `admin_start` bekleyen sırrı kilitler, `check` onu `right_step`'ten önce açar. |
 | Google bağı | Postgres `identities` (provider `google`) | Kullanıcı satırıyla aynı transaction'da yapılır. |
 | Oturumlar | Postgres `sessions` (token özeti, 30 gün ömür) | Ham token yalnızca cookie'de. |
 | Bilinen tarayıcılar | Postgres `login_devices` (özet, en yeni 10, en çok 180 gün) | Yanlış şifreleri ve ikinci adım kodları yabancılarınkinden ayrı sayılır. |
@@ -138,7 +140,7 @@ Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi m
 - Panel havuzu bir `std::counting_semaphore`'dur. Bir `HashSlot` nesnesi, tek bir özetin ömrü boyunca slotu tutar (RAII).
 - Sayaçlar (`limits::Guesses`, `limits::Limiter`) tüm thread'lerce paylaşılır; bir `Limiter`'ın her shard'ının kendi mutex'i vardır.
 - `unlimited_for_everyone` atomik bir bayraktır; kilit yok.
-- Veritabanı yarışları C++ kilitleriyle değil SQL ile çözülür: `check_code`, satırı seçen aynı UPDATE içinde denemeyi sayar ve kod bir kez çalışsın diye `DELETE ... RETURNING` kullanır; TOTP adımı `UPDATE ... WHERE totp_last_step < $2` kullanır; kurtarma kodu `used_at IS NULL` kullanır.
+- Veritabanı yarışları C++ kilitleriyle değil SQL ile çözülür: `check_code`, satırı seçen aynı UPDATE içinde denemeyi sayar ve kod bir kez çalışsın diye `DELETE ... RETURNING` kullanır; `create_session` oturumu yapan ifadede hesabın satırını tutar ve `access_epoch` değerini karşılaştırır; TOTP adımı `UPDATE ... WHERE totp_last_step < $2` kullanır; kurtarma kodu `used_at IS NULL` kullanır.
 - İşleyici içindeki bloklayan çağrılar: Argon2id (CPU, 64 MiB), Postgres sorguları, mail gönderme, Google token isteği (libcurl, 10 sn zaman aşımı).
 
 ## 5. Nasıl bozulur ve nasıl toparlanır
@@ -170,7 +172,7 @@ Neyi kontrol eder:
 - Kayıtlar: adres başına saatte 30, IPv6 hattı başına 100.
 - Kurtarma kodları 16 karakterdir (64 rastgele bit), birinin kullanılması adminlere haber verilir.
 - Hassas adımlar şifreyi tekrar ister (`check_password`); çalınmış oturum yetmez.
-- Şifre ve e-posta değişimi diğer oturumları, bilinen tarayıcıları ve OAuth token'larını bitirir.
+- Şifre ve e-posta değişimi diğer oturumları, bilinen tarayıcıları, bekleyen kod ve ticket'ları, programların kod ve token'larını bitirir. İkinci adımı açmak bilinen tarayıcılar dışında aynısını yapar. Deploy anahtarları çalışmaya devam eder, posta kaç tane olduğunu söyler.
 - Avatar: sihirli baytlar kontrol edilir (`picture_type`), iddia edilen tip güvenilmez; indirme `nosniff` ve `Content-Security-Policy: default-src 'none'` taşır.
 - Deploy anahtarları: yalnızca `kRoutes` izin listesi; anahtar asla anahtar yönetemez (`owned_game` cookie oturumu ister); anahtar node'da bir şey yapmaz; banned sahip reddedilir. Yeni bir rota `kRoutes`'a eklenene kadar anahtarla çağrılamaz.
 - `second_factor.cpp` SQL'i bir kolon adıyla kurar (`secret_column`): güvenilir bir sabit kalmalıdır.

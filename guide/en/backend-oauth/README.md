@@ -11,7 +11,7 @@ It runs only on **main** (the central Ansekai server). A **node** (an extra regi
 ## Where it sits
 
 - Called by `Ansekai/backend/src/main.cpp`: `add_routes` once at start.
-- Called by `Ansekai/backend/src/auth/routes.cpp`: `oauth_user` when a request has no session cookie; `end_all` when a password changes.
+- Called by `Ansekai/backend/src/auth/routes.cpp`: `oauth_user` when a request has no session cookie. `auth::close_access` in `auth/accounts.cpp` calls `end_all` when a password or an e-mail changes.
 - Called by `Ansekai/backend/src/mcp/mcp.cpp`: `route_scope`, `bearer_access`, `reaches_game`, `token_routes`, `issuer`.
 - Calls: `auth/crypto` (hashes, random tokens, safe compare), `auth/routes` (`request_user` for the panel cookie), `db` (PostgreSQL), `network/homes` (`request_game`), `site` (is this server a node).
 - Browser side: the consent page `frontend/src/app/connect/` and the account page `frontend/src/app/dashboard/account/connected-apps.tsx`.

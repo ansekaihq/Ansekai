@@ -28,16 +28,42 @@
 - Deploy: `ansekai.env` has `ANSEKAI_SCYLLA_USER`, `ANSEKAI_SCYLLA_PASSWORD` and `ANSEKAI_SCYLLA_CA`.
 - Releases: the nodes get a release only once it answered on the main itself, and a server gives another one only what passed its health check there. `install.sh --release` that fails or waits for its rooms shows nothing to the network, and `announce` takes only a release that answered on the main.
 - Releases: a server says it runs what it runs, also after it went back to the release before, and a node counts as done in a rollout only when it says its health check passed. The rest waits while no node that took the release runs it. **Try again** installs the same release once more.
-- Releases: a node that starts takes only a release whose canary ran it long enough, checks it and goes back by itself. A renewed certificate restarts the server without looking for a release.
+- Releases: a node that starts goes on with the release it has and then takes the one of the network like in a rollout: only one whose canary ran it long enough, with its units and scripts, after its rooms ended, and it goes back by itself. A renewed certificate restarts the server without looking for a release.
+- Releases: a node counts as done in a rollout only with the units and scripts of the release. An `ansekai-release` up to 1.18 takes only the files when it starts, so the main gives it a release only in the minutes after the rollout asked; a node that has only the files stops the rollout with a message, `ship.sh` brings the rest.
+- Releases: the wait for the rooms ends at its deadline whatever the server does, and at once when the server stops or keeps dying, so the release that mends it gets in.
+- Deploy: an install goes on when its terminal goes, the log is `/var/lib/ansekai-release/install.log`. One that is stopped in its health check puts the release before back, and what a power cut left undone is finished by the next start.
+- Deploy: every file `install.sh` writes, `ansekai.env` with the mail server and the keys of Paddle too, is the old one or the new one after a cut, and so are a list of release keys and its signature. A half list from before is replaced by the next one.
+- Deploy: the locks of an install, a backup and a build are root's alone in `/var/lib/ansekai-release/locks`. The docs a release keeps from the one before are copied with the rights of their own user.
+- Deploy: a server systemd no longer starts comes back with the release before, and a moment without an answer of systemd ends no wait for the rooms.
+- Deploy: a server held with `/etc/ansekai/hold-release` refuses `ship.sh` and `install.sh` before anything changes. A masked unit and a file that is a link to `/dev/null` stay switched off.
+- Deploy: the packages of the system get their updates only after the rooms ended, on Ubuntu too, where needrestart restarted PostgreSQL and the server.
+- Deploy: a server that built its own code stays as it is when the migrations of its first package fail. The docs keep working through an install that stops at Caddy.
+- Releases: a node that went back and gets that release under a new number with `announce` isn't installed again.
+- Deploy: `install.sh` waits for the locks of apt, and a download or an SSH of `ship.sh` that went silent ends.
+- Deploy: `release-keys.sh` works with OpenSSL 3 and newer, and signs a list before it replaces the last one.
 - Releases: the migrations of a release run before the switch, while the server before still answers. They hold nobody back while they wait for a table, and a release whose migrations fail changes nothing. `ansekai --migrate` does the same by hand.
 - Releases: an install that stops half way, a power cut included, ends on a release that answers. An update the main asked for goes on after a restart of the machine, and two updates at once wait for each other without cutting rooms.
 - Releases: health means that the server and the panel answer for ten seconds from one process, a server that keeps dying is no longer taken for a good one.
 - Releases: a node that has the release of an `announce` already only takes its new number, a rollback of the network no longer stops at it.
-- Alerts: a backup of the database that failed, or none for two nights, is told. A node whose PostgreSQL is away tells the main, an alert no channel took goes again after a minute, and one that goes wrong takes no other along.
+- Alerts: a backup of the database that failed, one whose result can't be read, or none for two nights, is told, in whatever language PostgreSQL says why. A node whose PostgreSQL is away tells the main, an alert no channel took goes again after a minute, and one that goes wrong takes no other along.
 - Deploy: a backup looks for room before it writes, takes the ones older than 14 days away first and always leaves the newest three.
 - Deploy: the limits of `ansekai-guard` count an IPv6 /64 as one address, with ten times the limit for the /48 around it.
 - Deploy: `push.sh` stops at a server that installs releases before it copies a file.
 - CLI: `url` in `ansekai.json` is enough only for a site you named once with `--url` or `ANSEKAI_URL`, for another one it asks. A link in the repository that leads out or nowhere is refused.
+- Accounts: a new password, a new email and a second step that is turned on end everything that opened the account before at one moment, also a sign in, a code or a token that is on its way. A code that went to an address the account left opens nothing. The mail about a new password says how many deploy keys go on.
+- Accounts: turning the second step on also signs the programs of that admin out, they connect again.
+- OAuth: a refresh token names its line, so a copy that comes back ends it however old it is. Revoking and taking a program back end a pair that is made at the same time too.
+- Payments: use only has a price while payments run, however late a server tells it. What accounts used while they were off is never owed, on the balance or on a card, holds no game back and is in no mail, and everybody starts with the whole credit of the plan. What was owed before payments stopped is owed again when they go on.
+- Payments: turning them on or off is quick with any number of accounts. Use counts once every account was measured, a few seconds later; while ScyllaDB doesn't answer nothing is charged or held back, and the admins hear of that and of a server that doesn't tell its use.
+- Payments: a month of Solo is paid from the balance only, never by the card of a plan taken later.
+- Payments: use in the sandbox of Paddle and in production counts apart.
+- Payments: the prices of Paddle are read by a thread of their own, a Paddle that hangs holds up nobody. The site shows its own prices until they are there.
+- Payments: a gift, an end and a change of a subscription at the same moment all count, whichever comes last. A refund that comes before its payment, or with it, is taken off the balance.
+- Payments: the first subscription of an account keeps its trial when another one comes, and a trial that was canceled is never charged.
+- Payments: an account that has two subscriptions sees both on the Plans page and the admins hear of it. A cancel ends both, taking it back keeps the one the page shows.
+- Payments: a Paddle that hangs holds three requests at most, the next one gets `paddle_busy` and tries again.
+- MCP: answers and pieces of pages end after a whole letter, a search with letters outside of ASCII no longer fails.
+- Panel: the packages it is built with are up to date, `npm audit` finds nothing.
 - CI and builds: Node.js, Godot, the actions, the images, the Python of the tests and the keys of the apt repositories are named by their hashes.
 - Kumi: a control character before a digit in a text stays a character of its own in the code Kumi writes.
 - Network: a new server joins with a code the admin makes under **Add a server** on the Network page. It works once and for an hour, may be for one address only, and carries the address and the key of the main, so a server that joins trusts nobody else. The key of the network no longer lets anyone join, it only opens the releases, and the page doesn't show it anymore. `ANSEKAI_NETWORK_KEY` takes a join code now and `ANSEKAI_NETWORK_SEEDS` is gone; servers that joined already notice nothing. The admin hears of every server that joins.

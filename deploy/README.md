@@ -115,13 +115,21 @@ sudo Ansekai/deploy/ship.sh root@203.0.113.20 root@203.0.113.21 ...
 
 A server lets its rooms end before it installs, so no player is cut off. It takes no new rooms and tells the network: matching sends players to another server of the region, or to the next region the game picked, never to one it didn't pick. Its empty rooms close after ten minutes, the rest by a deadline of 24 hours, and each runs its `stop`. The network page of the admin shows how many rooms are left and ends them in an hour or now. Then the release installs and the server takes rooms again, also when the install failed.
 
-The migrations of a release run before anything switches to it, while the server before it still answers. They wait for a table in use without holding anybody back, half an hour at most, and never beside the nightly backup; one that fails ends the install and nothing has changed. The server before keeps running on the changed database, so a migration only adds.
+The migrations of a release run before anything switches to it, while the server before it still answers. They wait for a table in use without holding anybody back, half an hour at most, and never beside the nightly backup; one that fails ends the install and nothing has changed. When a table stays busy for longer, stop the server first (`systemctl stop ansekai-backend`) and install again. The server before keeps running on the changed database, so a migration only adds.
 
-Until the server and the panel answered on the new release for ten seconds it is on trial. An install that stops in between, at Caddy for example, puts the release before back. When the machine goes down in the middle, its next start checks the release and goes back if it has to, and an update the main asked for goes on.
+Until the server and the panel answered on the new release for ten seconds it is on trial. An install that stops in between, at Caddy for example, puts the release before back. When the machine goes down in the middle, its next start checks the release and goes back if it has to, installs once more what wasn't done yet, and an update the main asked for goes on.
+
+An install goes on when its terminal goes, like with a lost SSH: the log is `/var/lib/ansekai-release/install.log`, for `ansekai-release update` and `rollback` `update.log` and `rollback.log` beside it. Ctrl+C stops it and puts the release before back.
+
+What you switched off stays off: a masked unit, and a file of `/etc` that is a link to `/dev/null`. PostgreSQL and the packages of the system get their updates after the rooms ended, and nothing restarts them or the server before.
+
+The wait for the rooms ends at its deadline whatever the server does, and earlier when the server stopped or keeps dying: its rooms are gone then.
 
 `install.sh --release` waits for the rooms of the main the same way, and `ship.sh` shows the servers that wait every five minutes. The install runs on the server as the unit `ansekai-ship`, a lost SSH doesn't stop it; its log is `/var/lib/ansekai-release/ship.log`. A fix that can't wait installs at once with `--now` on both; the rooms still run `stop` as the server stops, for a few seconds at most. Before a reboot of the machine, `ansekai-release drain` empties a server by hand and the next start takes rooms again.
 
-A node that was off, or joins later, takes the release of its network before it starts: `ansekai-release-check` runs before the server, asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. It only gets a release whose first node ran it long enough: one that is still tried, paused or stopped by a failure waits for the rollout. After the start `ansekai-release-confirm` checks the release like an install does, and the node goes back when it doesn't answer; the next start leaves that one alone. A renewed certificate restarts the server without looking for a release. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there, the server always starts. `ansekai-release update` does the same on a running node: its rooms end first (`--now` skips that), then a restart and a health check.
+A node that was off starts on the release it has and takes the one of its network right after: its rooms end first, then `install.sh` of the release brings its files, units and scripts together, with a restart and a health check, and the node goes back when it doesn't answer. It asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. It only gets a release whose first node ran it long enough: one that is still tried, paused or stopped by a failure waits for the rollout. The next start leaves a release alone that didn't answer. A renewed certificate restarts the server without looking for a release. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there. The log is `/var/lib/ansekai-release/start.log`. `ansekai-release update` does the same by hand with the newest release (`--now` doesn't wait for the rooms).
+
+Nodes on 1.18 or older have an `ansekai-release` that took only the files of a release when it started, without the units, the firewall and the backup that belong to it. The main gives those nothing at a start, they get their release from the rollout or from `ship.sh`. Only in the first five minutes after the main asked a node it can't tell that node from another one, so restart no other node of 1.18 right then. A node that has only the files stops the rollout with a message: `ship.sh root@<node>` brings the rest.
 
 Caddy of Debian and Ubuntu is too old for the keys of browsers that a quantum computer can't open later, X25519MLKEM768 came in Caddy 2.10. `install.sh --release --update-caddy` on the main removes it and installs the newest from the repository of Caddy, which keeps it up to date from then on through the updates of the system. Every release the main signs after that carries it, so each node switches the same way when it installs the next one, by a rollout or by `ship.sh`. `--update-caddy` without `--release` does it on one server alone.
 
@@ -135,7 +143,7 @@ It ends with the setup code of the new server. To let it join your network, make
 
 A server that installs releases can't build in place anymore, `push.sh` and a plain `install.sh` stop with a message.
 
-`deploy/test/run.sh` tries all of this on two Debian 13 containers with systemd and a user with sudo, with stand-ins for the server, the panel and the docs. Run it after a change to install.sh, release.sh or ship.sh.
+`deploy/test/run.sh` tries all of this on two Debian 13 containers with systemd and a user with sudo, or on Ubuntu 26.04 with `BASE=ubuntu:26.04`, with stand-ins for the server, the panel and the docs. Run it after a change to install.sh, release.sh or ship.sh.
 
 ### Going back
 
@@ -146,7 +154,7 @@ ansekai-release rollback                 # on the main, when it runs the bad one
 ansekai-release announce                 # the release before, or name one: ansekai-release announce 20261208-101500
 ```
 
-`announce` takes only a release that answered on the main. The main keeps the release it runs, the one before and one more. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it.
+`announce` takes only a release that answered on the main. The main keeps the release it runs, the one before and one more. `touch /etc/ansekai/hold-release` keeps a server on its release while you look into it: a start takes no other, and `ship.sh` and `install.sh` stop with a message before they change anything until you delete the file.
 
 ### When the release key leaks
 
@@ -215,7 +223,7 @@ The main tells the admins when something goes wrong, on the Setup page of the ad
 - a server gossip calls dead, PostgreSQL or ScyllaDB that doesn't answer, a disk over 85 %
 - many errors or slow requests in half a minute
 - rooms that can't reach the servers of their games, data of players taken back without an answer
-- a backup of the database that failed, or none for two nights
+- a backup of the database that failed, none for two nights, or a result nobody can read
 - a start after a crash, a charge of use that failed for good, a chargeback, Paddle's notifications refused or never arriving
 
 A node tells the main, also that its own PostgreSQL is away, and the main tells the admins. A message no channel took goes again a minute later. A server that is down can't say so itself: [ansekai-watch](watch/README.md), a Worker on Cloudflare, asks `https://your.domain/api/health` of every server each minute and tells you on its own channels; a service like UptimeRobot does it too. A server that hangs is restarted by systemd, which kills it when it stops answering its own `/api/health` for a minute. `/api/health` answers 200 with `{"status":"ok"}`, or 503 with what fails: `database`, `scylla` or `disk` over 95 %.
@@ -308,7 +316,7 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `/etc/ansekai/panel.env`, `docs.env` | Addresses of the panel and the docs, written on every run |
 | `/var/lib/ansekai/storage` | Files of the Storage module |
 | `/var/backups/ansekai` | The database every night at 4, the last 14 days. Only root reads and writes here |
-| `/var/lib/ansekai-release` | What `release.sh` knows of this server: the release it runs, tries and went back from, the logs of an update, and how the last backup ended |
+| `/var/lib/ansekai-release` | What `release.sh` knows of this server: the release it runs, tries and went back from, whose units and scripts are here, the logs of an update, and how the last backup ended |
 
 ## Services
 
@@ -322,9 +330,9 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | `ansekai-backup.timer` | The nightly copy of the database |
 | `ansekai-guard` | The limits for one address, an nftables table of its own beside the firewall |
 | `apt-daily-upgrade.timer` | Off: updates of the system go in with a release, after the rooms ended, instead of restarting PostgreSQL and the server under the games |
-| `ansekai-release-check` | Takes the release of the network before the server starts, on a node |
-| `ansekai-release-confirm` | Checks that release once the server runs, and goes back when it doesn't answer |
-| `ansekai-release-take.path` | Takes a release when the rollout of the main asks, on a node |
+| `ansekai-release-check` | Before the server starts: clears what an update left and starts one of the next two for after the start |
+| `ansekai-release-confirm` | Checks a release whose install went with its machine, and goes back when it doesn't answer |
+| `ansekai-release-take` | Takes a release on a node, when the rollout of the main asks (`ansekai-release-take.path`) and after a start |
 | `ansekai-os-check.timer` | Counts the security updates that wait, every six hours; one that waits a week is an alert to the admins, a release installs it |
 
 Logs: `journalctl -u ansekai-backend -f`.

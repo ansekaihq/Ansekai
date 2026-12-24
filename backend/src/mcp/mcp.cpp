@@ -1,6 +1,7 @@
 #include "ansekai/mcp/mcp.hpp"
 
 #include "ansekai/core/json.hpp"
+#include "ansekai/core/text.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/oauth/oauth.hpp"
@@ -111,11 +112,16 @@ namespace
     {
         if (text.size() > kMaxResultSize)
         {
-            text.resize(kMaxResultSize);
-            text += "\n... (cut, the answer was longer)";
+            text = ansekai::core::start_of(text, kMaxResultSize) + "\n... (cut, the answer was longer)";
         }
 
         return {std::move(text), error};
+    }
+
+    // An answer as text, a letter that is none becomes a question mark instead of ending the whole answer
+    std::string written(const json &value, int indent = 2)
+    {
+        return value.dump(indent, ' ', false, json::error_handler_t::replace);
     }
 
     // Call a route of the panel with the token of the assistant, the route checks the scopes and the games like for any program
@@ -295,7 +301,14 @@ namespace
                                  {
                                      std::size_t start = first == std::string::npos || first < 120 ? 0 : first - 120;
 
-                                     hits.push_back({{{"slug", *row[0]}, {"title", *row[1]}, {"section", *row[2]}, {"piece", body.substr(start, 400)}}, score});
+                                     // Back to where the letter begins, the piece starts and ends with a whole one
+                                     while (start > 0 && (static_cast<unsigned char>(body[start]) & 0xC0) == 0x80)
+                                     {
+                                         start--;
+                                     }
+
+                                     hits.push_back({{{"slug", *row[0]}, {"title", *row[1]}, {"section", *row[2]}, {"piece", ansekai::core::start_of(std::string_view(body).substr(start), 400)}},
+                                                     score});
                                  }
                              }
 
@@ -311,10 +324,10 @@ namespace
                              // Nothing matched: every page, so the assistant picks one to read
                              if (pages.empty())
                              {
-                                 return clipped(json{{"pages", json::array()}, {"note", "No page has these words, here are all of them."}, {"all", index}}.dump(2));
+                                 return clipped(written(json{{"pages", json::array()}, {"note", "No page has these words, here are all of them."}, {"all", index}}));
                              }
 
-                             return clipped(json{{"pages", pages}}.dump(2));
+                             return clipped(written(json{{"pages", pages}}));
                          }});
 
         tools.push_back({"read_doc", "Read a page of the docs", "Read a whole page of the docs in Markdown by its slug, from search_docs.", "", true, false,
@@ -341,7 +354,7 @@ namespace
                                  }
                              }
 
-                             return clipped(json{{"games", games}}.dump(2));
+                             return clipped(written(json{{"games", games}}));
                          }});
 
         tools.push_back({"get_game", "Get a game", "The settings of a game: its modules, auth, keys of its SDKs and limits.", "games:read", true, false, object_schema({{"gameId", kGameId}}, {"gameId"}),
@@ -409,7 +422,7 @@ namespace
                                  }
                              }
 
-                             return clipped(answer.dump(2));
+                             return clipped(written(answer));
                          }});
 
         tools.push_back({"create_code", "Create server code",
@@ -570,7 +583,7 @@ namespace
                                  routes.push_back({{"method", route.method}, {"path", route.path}, {"scope", route.scope}, {"allowed", given}});
                              }
 
-                             return clipped(json{{"note", "GET takes the game as id in the query, POST as gameId in the JSON body. Read search_docs for the fields of a route."}, {"routes", routes}}.dump(2));
+                             return clipped(written(json{{"note", "GET takes the game as id in the query, POST as gameId in the JSON body. Read search_docs for the fields of a route."}, {"routes", routes}}));
                          }});
 
         tools.push_back({"read_logs", "Read logs", "The newest lines that plugins, loops or rooms of a game printed, and the errors that stopped them.", "logs:read", true, false,
@@ -590,7 +603,7 @@ namespace
                                  return Result{"Not allowed: this assistant doesn't reach that game.", true};
                              }
 
-                             return clipped(json{{"lines", ansekai::logs::recent(ansekai::db::thread_connection(), kind->name, game)}}.dump(2));
+                             return clipped(written(json{{"lines", ansekai::logs::recent(ansekai::db::thread_connection(), kind->name, game)}}));
                          }});
 
         tools.push_back({"list_players", "List players", "The players of a game, newest first, 50 a page.", "players:read", true, false,
@@ -751,7 +764,7 @@ namespace
 
     Response answer(int status, const json &body)
     {
-        return {.status = status, .body = body.dump(), .headers = {{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}}};
+        return {.status = status, .body = written(body, -1), .headers = {{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}}};
     }
 
     bool known_id(const json &id)
@@ -809,7 +822,7 @@ namespace
             return answer(400, rpc_error(nullptr, -32700, "Parse error"));
         }
 
-        if (!message.is_object() || message.value("jsonrpc", "") != "2.0" || !message.contains("method") || !message["method"].is_string())
+        if (!message.is_object() || text_arg(message, "jsonrpc") != "2.0" || !message.contains("method") || !message["method"].is_string())
         {
             return answer(400, rpc_error(message.is_object() && message.contains("id") && known_id(message["id"]) ? message["id"] : json(nullptr), -32600, "Invalid request"));
         }
@@ -833,7 +846,7 @@ namespace
 
         if (method == "initialize")
         {
-            std::string asked = params.value("protocolVersion", "");
+            std::string asked = text_arg(params, "protocolVersion");
             std::string version = std::ranges::find(kProtocols, asked) != kProtocols.end() ? asked : std::string(kProtocols.front());
 
             return answer(200, rpc_result(id, {{"protocolVersion", version},
@@ -865,7 +878,7 @@ namespace
 
         if (method == "tools/call")
         {
-            std::string name = params.value("name", "");
+            std::string name = text_arg(params, "name");
             json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
             auto tool = std::ranges::find_if(tools(), [&name](const Tool &item) { return item.name == name; });
 

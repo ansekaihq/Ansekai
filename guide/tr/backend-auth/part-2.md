@@ -126,7 +126,7 @@ Hesabın `password_hash` değerini döndürür; satır yoksa veya özet NULL ise
 Bir e-posta değişikliğini başlatır. Oturum gerekir. Yeni e-posta normalize edilir (boşsa 400 `invalid_email`). Hesabın şifresi varsa `check_password` geçmelidir (şifre sahibin kendisi olduğunu kanıtlar; çalınmış bir oturum tek başına yetmez). Şifresi yoksa ve hiç e-postası da yoksa (admin) 409 `password_required`. Sonra, kayıttaki gibi, alınmış bir e-posta boş biri gibi cevaplanır (`send_taken` ile `send_code(kEmail, {newEmail, userId})`). Şifresiz (Google) bir hesap ayrıca mevcut adresine ikinci bir kod alır ve cevap iki bileti de içerir (`code` ve `current`).
 
 #### `change_email_code(request)` — POST /api/account/email/code
-Değişikliği bitirir. Şifresiz ve e-postası olan bir hesap için önce `currentTicket` ve `currentCode` kontrol edilir (böylece yeni kod boşa harcanmaz); her iki bilet de bu hesaba ait olmalıdır. Mevcut bilet veya kod eksikse 400 `current_code_required`; mevcut bilet ayrıca bu hesabın kimliğini ve mevcut e-postasını taşımalıdır, yoksa 410 `code_expired`. Sonra yeni kod kontrol edilir ve bu hesaba ait olmalıdır. Sonra tek bir try bloğunda: `users.email` güncellenir ve `account_revision` artırılır, tüm `login_devices` silinir, mevcut oturum dışındaki tüm oturumlar silinir. Benzersizlik (unique) ihlali 409 `email_taken` verir; diğer veritabanı hataları yeniden fırlatılır. Ardından: `homes::push_user` (home'lara değişikliği bildirir), `oauth::end_all` (OAuth token'larını bitirir) ve ESKİ adrese "e-posta değişti" postası. `{email}` döndürür.
+Değişikliği bitirir. Şifresiz ve e-postası olan bir hesap için önce `currentTicket` ve `currentCode` kontrol edilir (böylece yeni kod boşa harcanmaz); her iki bilet de bu hesaba ait olmalıdır. Mevcut bilet veya kod eksikse 400 `current_code_required`; mevcut bilet ayrıca bu hesabın kimliğini ve mevcut e-postasını taşımalıdır, yoksa 410 `code_expired`. Sonra yeni kod kontrol edilir ve bu hesaba ait olmalıdır. Sonra tek bir transaction içinde: `users.email` güncellenir ve `account_revision` artırılır (yalnızca hesap, kodun istendiği andaki gibiyse, yoksa 410), tüm `login_devices` silinir ve mevcut oturum dışında her şey için `close_access` çalışır. Benzersizlik (unique) ihlali 409 `email_taken` verir; diğer veritabanı hataları yeniden fırlatılır. Ardından: `homes::push_user` (home'lara değişikliği bildirir) ve ESKİ adrese "e-posta değişti" postası. `{email}` döndürür.
 
 #### `lowered(text)`
 Metnin küçük harfli hali; `Ada@x.com` ile `ada@x.com` tek hesap olarak sayılır.
@@ -150,7 +150,7 @@ Postalanan kodu kontrol eder, kullanıcıyı yükler (yoksa 410 `code_expired`),
 Girişin açık olması gerekir. E-postayı arar; hesap varsa `send_code(kReset, ...)` çalışır. Aksi halde `fake_ticket()` ile cevap verir. Her zaman aynı cevabı verir, böylece hangi e-postaların var olduğunu kimse öğrenemez. Yeterince posta almış bir e-posta yeni posta olmadan bir bilet alır; bilet en yeni postanın koduyla açılır.
 
 #### `reset_password(config, request)` — POST /api/auth/reset
-Önce şifre uzunluğunu kontrol eder (böylece kötü bir şifre kodu tüketmez), sonra kodu. Sonra: yeni şifre özeti, hesabın tüm oturumları ve cihazları silinir, `oauth::end_all`, "şifre değişti" postası. Sonra kullanıcıyı yeniden yükler ve aynı yasak / kapalı kontrollerini uygular; hesabın ikinci adımı varsa giriş yapmak yerine `{secondFactor:{ticket}}` ile cevap verir (gelen kutusu e-postayı kanıtlar, uygulamayı değil). Yoksa `signed_in`.
+Önce şifre uzunluğunu kontrol eder (böylece kötü bir şifre kodu tüketmez), sonra kodu. Sonra tek bir transaction içinde: yeni şifre özeti (yalnızca hesap, kodun istendiği andaki gibiyse, yoksa 410), hesabın cihazları silinir, `close_access`. "Şifre değişti" postası oyunların kaç deploy anahtarının çalışmaya devam ettiğini de söyler. Sonra kullanıcıyı yeniden yükler ve aynı yasak / kapalı kontrollerini uygular; hesabın ikinci adımı varsa giriş yapmak yerine `{secondFactor:{ticket}}` ile cevap verir (gelen kutusu e-postayı kanıtlar, uygulamayı değil). Yoksa `signed_in`.
 
 #### `logout(config, request)` — POST /api/auth/logout
 JSON içerik türü gerektirir (siteler arası formlara karşı). Oturum satırını siler ve çerezi temizler.
@@ -165,7 +165,7 @@ Taze bir rastgele `state` ile Google giriş URL'sine yönlendirir ve state çere
 Her hata `/login?error=<code>` adresine yönlendirir ve state çerezini temizler (`failed` lambda'sı). Adımlar: giriş açık; `state` sorgusu state çerezine eşit (aynı tarayıcıyı kanıtlar); `google_profile` `code` değerini profille değiştirir; e-posta normalize edilir, isim varsayılan olarak e-posta ön ekidir. Kayıt kapalı ve Google kimliği yeni ise `signup_disabled`. Ön kayıt açık, Google kimliği ve e-posta ikisi de yeni ise: `site::pre_register_google` ve `pre_registration_pending` veya `pre_registration_rejected` ile başarısızlık. Sonra `google_user` hesabı bulur veya oluşturur (`EmailTaken` `email_taken` verir). İlk kez giriş şartların kabulünü kaydeder. Yasaklı ise `account_banned`. İkinci adım gerekiyorsa `/login?second=<ticket>` adresine yönlendirir. Değilse giriş postasını yollar, bir oturum oluşturur ve üç çerezle `/dashboard` adresine yönlendirir (state temizlenir, oturum, cihaz).
 
 #### `ansekai::auth::signed_in(config, user, status)` (public)
-Veritabanında bir oturum oluşturur ve `{user}` ile iki çerez içeren bir cevap döndürür: oturum ve cihaz. Kayıt, giriş, sıfırlama ve ikinci adım tarafından kullanılır.
+Veritabanında bir oturum oluşturur ve `{user}` ile iki çerez içeren bir cevap döndürür: oturum ve cihaz. `user` okunduktan sonra şifre değiştiyse oturum olmaz, cevap 410 `code_expired` olur. Kayıt, giriş, sıfırlama ve ikinci adım tarafından kullanılır.
 
 #### `ansekai::auth::check_password(request, user_id, typed)` (public)
 Hassas bir adım şifreyi yeniden istediğinde kullanılır. Sorun yoksa veya hesabın şifresi yoksa boş döner. Boş yazılmış şifre 400 `password_required` verir; sınırlayıcı bir deneme alır (doğru şifre onu geri verir); çok uzun veya yanlış olan 401 `wrong_password` verir. Çağıranlar (grep): `change_email` ve `second_factor::admin_start`. Başlıkta bildirilmiştir, böylece diğer modüller kullanabilir, ama henüz hiçbiri kullanmıyor.
@@ -256,7 +256,7 @@ JSON ve metin bir `ticket` gerekir. Tek bir SQL ifadesi, canlı bir bilet (süre
 Admin değilse 404; 409 `already_enabled`; adminin şifresi yoksa 409 `password_required`; sonra yazılan `password` ile `check_password` (çalınmış bir oturum bunu açabilmemeli). 20 baytlık bir sır üretir, `site::secrets::seal` ile kilitleyip `totp_pending` içine saklar ve düz sırrı `{secret, uri}` olarak döndürür; burada `uri` bir `otpauth://totp/...` bağlantısıdır (etiket kullanıcı adı veya e-posta, yayıncı (issuer) "Ansekai" artı ayarlıysa node adıdır; `escape` lambda'sı harfler, rakamlar ve `-._` dışındaki her şeyi yüzde ile kodlar).
 
 #### `admin_confirm(request)` — POST /api/admin/second-factor/confirm
-Bir kodu `totp_pending` ile karşılaştırır. Doğruysa: bekleyeni `totp_secret` içine taşır (SQL içinde, böylece kilitli kalır), adminin diğer tüm oturumlarını siler, kurtarma kodlarını üretir ve durumu artı `recoveryCodes` döndürür. Açıldığına dair bir uyarı gönderir.
+Bir kodu `totp_pending` ile karşılaştırır. Doğruysa: bekleyeni `totp_secret` içine taşır (SQL içinde, böylece kilitli kalır), `close_access` ile adminin hesabını açan diğer her şeyi bitirir (diğer oturumlar, programlar), kurtarma kodlarını üretir ve durumu artı `recoveryCodes` döndürür. Açıldığına dair bir uyarı gönderir.
 
 #### `admin_change(request, disable)` — kapatma ve kurtarma rotaları
 Etkin sırdan doğru bir kod gerekir. `disable` true: sırrı ve bekleyeni temizler, kurtarma kodlarını siler, bir uyarı gönderir, durumu döndürür. False: yeni kurtarma kodları üretir ve onları döndürür.
@@ -264,8 +264,8 @@ Etkin sırdan doğru bir kod gerekir. `disable` true: sırrı ve bekleyeni temiz
 #### `ansekai::auth::second_factor::required(database, user_id)` (public)
 Hesabın bir `totp_secret` değeri varsa true. `login`, `reset_password`, `google_callback` tarafından çağrılır.
 
-#### `ansekai::auth::second_factor::ticket_for(database, user_id)` (public)
-Rastgele bir bilet üretir, özetini 5 dakikalık bir bitiş süresiyle saklar, düz bileti tarayıcı için döndürür. Tek başına bir bilet hiçbir şeyi açmaz; yalnızca denemeye izin verir.
+#### `ansekai::auth::second_factor::ticket_for(database, user)` (public)
+Rastgele bir bilet üretir, özetini 5 dakikalık bir bitiş süresi ve kullanıcının `access_epoch` değeriyle saklar, düz bileti tarayıcı için döndürür. Tek başına bir bilet hiçbir şeyi açmaz; yalnızca denemeye izin verir, şifre değiştikten sonra ona da vermez.
 
 #### `ansekai::auth::second_factor::add_routes(router, config)` (public)
 POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`, `.../confirm`, `.../disable`, `.../recovery` rotalarını kaydeder. Hepsi Blocking.

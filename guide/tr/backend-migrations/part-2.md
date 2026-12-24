@@ -245,6 +245,12 @@ Yeni tablo `network_invites` (birincil anahtar `code_hash`, `name`, `created_at`
 
 `files`: bir yükleme bildirdiği kadarını getirir ve 12 saat içinde biter, silinen bir dosyanın baytları iki gün kalır. `cache`: silinen bir oyuncu anahtarlarını da götürür, küçülen bir sınır en uzun süredir kullanılmayan anahtarları düşürür. `player-data` ve `errors`: hiçbir sayının tutamadığı bir toplam, `upload_too_slow`, JSON derinliği, küçük harfli id'ler. `rooms`: home uzaktayken ne olduğu ve bir anahtarda son sözün kimde olduğu. `configuration`: `ANSEKAI_KEEP_DELETED`, `ANSEKAI_FILE_CHECK`. `cluster`: bir member'a çağrının süresi ve boyutu, yavaş isim sunucuları, ağdan çıkarılmış bir home.
 
+### `178_access_ends_at_once.sql` — bir hesabı açan her şey için tek numara
+`users.access_epoch`, bir hesabın parolası ya da e-postası değişince artar; `email_codes` ve `second_factor_tickets`, yapıldıkları andaki numarayı taşır. Migration çalışırken bekleyenlerin değeri hesapları gibi 0'dır ve geçerli kalırlar. `oauth_tokens.names_family`, ailesini yazan yenileme token'larını eskilerden ayırır. Bir indeks, bir hesabın kodlarını bulur.
+
+### `179_billing_starts.sql` — kullanım yalnızca ödemeler çalışırken ödenir
+`billing_spans`, ödemelerin ne zaman ve Paddle'ın hangi ortamında çalıştığını tutar: milisaniye olan `started_at`, her hesap bir kez ölçülene kadar boştur, bu tutulmadan önce çalışan ödemeler için 0'dır; `ended_at` çalışanda boştur (indeksi en fazla birine izin verir). `overage_use`, her hesap, ay ve sunucu için en son görülen sayıları (`seen`, `seen_at`) ve bunların ne kadarının hangi ortamda fiyatı olduğunu (`counted`) tutar; main'in sunucusu boş addır. `billing_servers`, her sunucunun her şeyi ne zamana kadar söylediğini tutar. Bunları `billing/counted.cpp` yazar. `plans-and-billing` sayfası, ödemesiz kullanımın ücretsiz olduğunu söyler.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |

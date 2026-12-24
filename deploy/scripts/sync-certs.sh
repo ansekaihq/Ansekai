@@ -32,19 +32,32 @@ if ! openssl x509 -in "$work/cert.pem" -noout 2>/dev/null || ! openssl pkey -in 
     exit 1
 fi
 
-if cmp -s "$work/cert.pem" "$ETC/tls/cert.pem" && cmp -s "$work/key.pem" "$ETC/tls/key.pem" && [[ -f "$ETC/tls.env" ]]; then
+printf 'ANSEKAI_TLS_CERT=%s\nANSEKAI_TLS_KEY=%s\n' "$ETC/tls/cert.pem" "$ETC/tls/key.pem" >"$work/tls.env"
+
+# There while the server didn't restart on the last one yet, when a run was stopped in between or systemd didn't answer. A machine that starts forgets
+# it, its server starts on what is there
+waiting=/run/ansekai-new-certificate
+
+if [[ ! -e $waiting ]] && cmp -s "$work/cert.pem" "$ETC/tls/cert.pem" && cmp -s "$work/key.pem" "$ETC/tls/key.pem" && cmp -s "$work/tls.env" "$ETC/tls.env"; then
     exit 0
 fi
 
-install -m 640 -o root -g ansekai "$work/cert.pem" "$ETC/tls/cert.pem"
-install -m 640 -o root -g ansekai "$work/key.pem" "$ETC/tls/key.pem"
-printf 'ANSEKAI_TLS_CERT=%s\nANSEKAI_TLS_KEY=%s\n' "$ETC/tls/cert.pem" "$ETC/tls/key.pem" >"$ETC/tls.env"
-chmod 640 "$ETC/tls.env"
-chown root:ansekai "$ETC/tls.env"
+# Each whole or not at all, a run cut off between two of them does the rest the next time
+whole() {
+    install -m 640 -o root -g ansekai "$1" "$2.part"
+    sync "$2.part"
+    mv -T "$2.part" "$2"
+}
+touch "$waiting"
+whole "$work/cert.pem" "$ETC/tls/cert.pem"
+whole "$work/key.pem" "$ETC/tls/key.pem"
+whole "$work/tls.env" "$ETC/tls.env"
 echo "new certificate for $domain"
 
 # Rooms that run now end, a renewal comes about every two months. The restart is about the certificate: ansekai-release-check runs with it and
 # takes no release of the network while this file is there
 trap 'rm -rf "$work"; rm -f /run/ansekai-keep-release' EXIT
 touch /run/ansekai-keep-release
+systemctl reset-failed ansekai-backend 2>/dev/null || true
 systemctl try-restart ansekai-backend
+unlink "$waiting"

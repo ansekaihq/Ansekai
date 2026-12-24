@@ -15,6 +15,10 @@ namespace ansekai::usage::shared
     // What the account keeps on a server; the other kinds are months like 2026-12
     inline constexpr const char *kSaves = "saves";
 
+    // The row of a server about itself, under an id no account has: until when it told the months of every account
+    inline constexpr const char *kEverybody = "00000000-0000-0000-0000-000000000000";
+    inline constexpr const char *kTold = "told";
+
     // What the other servers told of an account, by their name
     using Heard = std::map<std::string, nlohmann::json>;
 
@@ -26,6 +30,9 @@ namespace ansekai::usage::shared
 
     // Does this member run a build from before rows were signed: only its old rows are read, until it is updated
     bool from_before(const std::string &member);
+
+    // Is there any such member
+    bool any_before();
 
     // A number of a row, nothing below zero and none for what isn't one
     double number(const nlohmann::json &numbers, const char *name);

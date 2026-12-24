@@ -527,14 +527,14 @@ namespace
             return error_response(409, "password_required");
         }
 
-        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kEmail, email) : ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", ""});
+        auto ticket = taken ? ansekai::auth::send_taken(database, codes::kEmail, email) : ansekai::auth::send_code(database, codes::kEmail, {email, user->id, "", "", user->access_epoch});
 
         if (password)
         {
             return code_sent(ticket, email);
         }
 
-        auto current = ansekai::auth::send_code(database, codes::kEmail, {user->email, user->id, "", ""});
+        auto current = ansekai::auth::send_code(database, codes::kEmail, {user->email, user->id, "", "", user->access_epoch});
 
         return {.status = 202, .body = json{{"code", {{"ticket", ticket}, {"email", email}}}, {"current", {{"ticket", current}, {"email", user->email}}}}.dump()};
     }
@@ -593,12 +593,21 @@ namespace
 
         try
         {
-            database.query("UPDATE users SET email = $1, account_revision = account_revision + 1 WHERE id = $2", {result.ticket.email, user->id});
+            ansekai::db::Transaction transaction(database);
 
-            // The browsers that knew the account under its old address wait with strangers again, and every other session and token ends,
-            // like after a new password: a stolen one doesn't outlive the move
+            // The code counts for the account as it was when it was asked for
+            if (database.query("UPDATE users SET email = $1, account_revision = account_revision + 1 WHERE id = $2 AND access_epoch = $3 RETURNING 1",
+                               {result.ticket.email, user->id, std::to_string(result.ticket.access_epoch)})
+                    .empty())
+            {
+                return error_response(410, "code_expired");
+            }
+
+            // The browsers that knew the account under its old address wait with strangers again, and everything else that opens it ends,
+            // like after a new password: a stolen session, a token or a code that waits in the old inbox doesn't outlive the move
             database.query("DELETE FROM login_devices WHERE user_id = $1", {user->id});
-            database.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", {user->id, ansekai::auth::sha256_hex(request.cookie(kSessionCookie))});
+            ansekai::auth::close_access(database, user->id, request.cookie(kSessionCookie));
+            transaction.commit();
         }
         catch (const ansekai::db::DatabaseError &error)
         {
@@ -611,7 +620,6 @@ namespace
         }
 
         ansekai::network::homes::push_user(database, user->id);
-        ansekai::oauth::end_all(user->id);
 
         // The old address hears where the account went, an owner who didn't do it knows at once
         if (!user->email.empty() && user->email != result.ticket.email)
@@ -722,14 +730,14 @@ namespace
             // An admin with an authenticator app gives its code first
             if (ansekai::auth::second_factor::required(ansekai::db::thread_connection(), user->id))
             {
-                return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(ansekai::db::thread_connection(), user->id)}}}}.dump()};
+                return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(ansekai::db::thread_connection(), *user)}}}}.dump()};
             }
 
             return ansekai::auth::signed_in(config, *user, 200);
         }
 
         // The password is right, the code in the inbox finishes the sign in
-        auto ticket = ansekai::auth::send_code(ansekai::db::thread_connection(), codes::kSignIn, {user->email, user->id, user->display_name, ""});
+        auto ticket = ansekai::auth::send_code(ansekai::db::thread_connection(), codes::kSignIn, {user->email, user->id, user->display_name, "", user->access_epoch});
 
         return code_sent(ticket, user->email);
     }
@@ -758,6 +766,9 @@ namespace
             return error_response(410, "code_expired");
         }
 
+        // The session is of the password this code came after, not of one that was set since
+        user->access_epoch = result.ticket.access_epoch;
+
         // The account may have been held or sign in closed while the code was on the way
         if (user->hold == "banned")
         {
@@ -769,9 +780,14 @@ namespace
             return error_response(403, "login_disabled");
         }
 
-        tell_sign_in(*user, request);
+        Response response = ansekai::auth::signed_in(config, *user, 200);
 
-        return ansekai::auth::signed_in(config, *user, 200);
+        if (response.status == 200)
+        {
+            tell_sign_in(*user, request);
+        }
+
+        return response;
     }
 
     Response forgot(const Config &config, const Request &request)
@@ -796,10 +812,12 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto rows = database.query("SELECT id, display_name FROM users WHERE email = $1", {email});
+        auto rows = database.query("SELECT id, display_name, access_epoch FROM users WHERE email = $1", {email});
 
         // An email without an account gets the same answer, nobody learns here who has one
-        return code_sent(rows.empty() ? ansekai::auth::fake_ticket() : ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], ""}), email);
+        return code_sent(rows.empty() ? ansekai::auth::fake_ticket()
+                                      : ansekai::auth::send_code(database, codes::kReset, {email, *rows.front()[0], *rows.front()[1], "", std::stoi(*rows.front()[2])}),
+                         email);
     }
 
     Response reset_password(const Config &config, const Request &request)
@@ -827,14 +845,28 @@ namespace
             return code_failed(result.check);
         }
 
-        // Whoever had the old password is out of every session
         const std::string &id = result.ticket.user_id;
+        std::string hash = ansekai::auth::hash_password(password);
 
-        database.query("UPDATE users SET password_hash = $2 WHERE id = $1", {id, ansekai::auth::hash_password(password)});
-        database.query("DELETE FROM sessions WHERE user_id = $1", {id});
-        database.query("DELETE FROM login_devices WHERE user_id = $1", {id});
-        ansekai::oauth::end_all(id);
-        ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged);
+        {
+            ansekai::db::Transaction transaction(database);
+
+            // The code counts for the account as it was when it was asked for: one that went to an address the account left since sets nothing
+            if (database.query("UPDATE users SET password_hash = $2 WHERE id = $1 AND access_epoch = $3 RETURNING 1", {id, hash, std::to_string(result.ticket.access_epoch)}).empty())
+            {
+                return error_response(410, "code_expired");
+            }
+
+            // Whoever had the old password is out of everything it opened, and so is what waits for its last step
+            database.query("DELETE FROM login_devices WHERE user_id = $1", {id});
+            ansekai::auth::close_access(database, id);
+            transaction.commit();
+        }
+
+        // The keys of its games belong to the tools that use them and go on, the owner hears how many there are
+        auto keys = database.query("SELECT count(*) FROM deploy_keys k JOIN games g ON g.id = k.game_id WHERE g.owner_id = $1 AND g.deleted_at IS NULL", {id});
+
+        ansekai::mail::send_to_user(database, id, ansekai::mail::templates::kPasswordChanged, {{"keys", std::stoll(*keys.front()[0])}});
 
         auto user = ansekai::auth::find_user(database, id);
 
@@ -856,7 +888,7 @@ namespace
         // The inbox proves the email, not the authenticator app: an account with one still gives its code, like at every sign in
         if (ansekai::auth::second_factor::required(database, id))
         {
-            return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(database, id)}}}}.dump()};
+            return {.body = json{{"secondFactor", {{"ticket", ansekai::auth::second_factor::ticket_for(database, *user)}}}}.dump()};
         }
 
         return ansekai::auth::signed_in(config, *user, 200);
@@ -987,19 +1019,24 @@ namespace
         // Google proves the email, an account with an authenticator app still gives its code; the ticket alone opens nothing
         if (ansekai::auth::second_factor::required(database, user.id))
         {
-            Response response = redirect_response(std::format("{}/login?second={}", config.public_url, ansekai::auth::second_factor::ticket_for(database, user.id)));
+            Response response = redirect_response(std::format("{}/login?second={}", config.public_url, ansekai::auth::second_factor::ticket_for(database, user)));
             response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
 
             return response;
         }
 
-        tell_sign_in(user, request);
+        auto token = ansekai::auth::create_session(database, user);
 
-        std::string token = ansekai::auth::create_session(database, user.id);
+        if (!token)
+        {
+            return failed("google_failed");
+        }
+
+        tell_sign_in(user, request);
 
         Response response = redirect_response(config.public_url + "/dashboard");
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
-        response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds));
+        response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, *token, kSessionSeconds));
         response.headers.emplace_back("Set-Cookie", remember_device(config, user.id));
 
         return response;
@@ -1011,11 +1048,17 @@ namespace
  */
 Response ansekai::auth::signed_in(const Config &config, const User &user, int status)
 {
-    std::string token = ansekai::auth::create_session(ansekai::db::thread_connection(), user.id);
+    auto token = ansekai::auth::create_session(ansekai::db::thread_connection(), user);
+
+    // The password changed between its check and here, the sign in starts again
+    if (!token)
+    {
+        return error_response(410, "code_expired");
+    }
 
     return {.status = status,
             .body = json{{"user", user_json(user)}}.dump(),
-            .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, token, kSessionSeconds)}, {"Set-Cookie", remember_device(config, user.id)}}};
+            .headers = {{"Set-Cookie", cookie_header(config, kSessionCookie, *token, kSessionSeconds)}, {"Set-Cookie", remember_device(config, user.id)}}};
 }
 
 /**

@@ -17,12 +17,14 @@ DATABASE_URL=$(sed -n 's|^DATABASE_URL=||p' /etc/ansekai/ansekai.env 2>/dev/null
 [[ -n $DATABASE_URL ]] || { echo "no database yet, the server runs its migrations when it starts"; exit 0; }
 
 # The backup reads every table for as long as it takes and holds each until its end: it isn't started in the middle of this, nor this in the middle of it
+# The folder of the locks is root's alone, whoever can open a lock file can hold its lock
 mkdir -p "$state"
-exec 9>"$state/database.lock"
+install -d -m 700 "$state/locks"
+exec 9>"$state/locks/database"
 flock -n 9 || { echo "the backup of the database runs, the migrations wait for it"; flock -w "$seconds" 9 || fail "the backup of the database doesn't end"; }
 
 # As the user of the server, its password stays in the environment: ps shows arguments to everyone. The libraries are the ones of this folder,
-# the program looks in the ones of the release that runs otherwise
+# the program looks in the ones of the release that runs otherwise. The locks stay with root, the one of the install (8) as well
 export DATABASE_URL ANSEKAI_MIGRATE_SECONDS=$seconds
-runuser -u ansekai -- env "LD_LIBRARY_PATH=$folder/deps/lib" "$backend/build/ansekai" --migrate "$backend/migrations"
+runuser -u ansekai -- env "LD_LIBRARY_PATH=$folder/deps/lib" "$backend/build/ansekai" --migrate "$backend/migrations" 8>&- 9>&-
 echo "the database is ready for the release"
