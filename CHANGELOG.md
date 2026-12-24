@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.0
 
 - Connections: one address has 256 connections at once on the ports of TLS, WebTransport and TCP, `ANSEKAI_ADDRESS_LIMIT` changes it. A WebSocket that says nothing gets a ping after 30 seconds and closes after 90 without an answer (`ANSEKAI_SOCKET_QUIET`), a client that reads nothing for 2 minutes, an upload that sends nothing for a minute and a connection whose last bytes nobody takes for 30 seconds close too.
 - Connections: when the clients of a thread read too slowly, the ones that hold the most go before the memory they share is full, and no longer the one that happened to write. A connection over TLS gives the memory of a big answer back.
