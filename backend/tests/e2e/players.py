@@ -625,6 +625,14 @@ def test_player_data():
     check(data("increment", {"key": "gold", "by": "1"}, alice)[0] == 400, "amount is a number")
     check(data("increment", {"key": "inventory", "by": 1}, alice)[1]["error"] == "not_a_number", "only numbers increment")
 
+    # A sum past the biggest number isn't kept, a key that holds one from before doesn't close the data of the player
+    check(data("increment", {"key": "huge", "by": 1.7e308}, alice)[0] == 200, "a huge number")
+    check(data("increment", {"key": "huge", "by": 1.7e308}, alice)[1].get("error") == "not_a_number", "a sum no number holds")
+    check(data("increment", {"key": "huge", "by": -1.7e308}, alice)[1]["entry"]["value"] == 0, "the number before stayed")
+    sql(DATABASE, f"UPDATE player_data SET value = to_jsonb(1.7e308::numeric * 2) WHERE key = 'huge' AND player_id = '{alice_id}'")
+    check(data("get", {"key": "huge"}, alice)[1]["entry"]["value"] is None and data("list", {}, alice)[0] == 200, "a number nobody can read comes back as null")
+    check(data("increment", {"key": "huge", "by": 1}, alice)[1].get("error") == "not_a_number" and data("delete", {"key": "huge"}, alice)[0] == 200, "it doesn't grow, it can go")
+
     results = []
     threads = [threading.Thread(target=lambda: results.append(data("increment", {"key": "race", "by": 1}, alice)[0])) for _ in range(20)]
 

@@ -1,3 +1,4 @@
+#include "ansekai/core/json.hpp"
 #include "ansekai/http/request.hpp"
 #include "ansekai/http/response.hpp"
 #include "ansekai/http/router.hpp"
@@ -30,6 +31,71 @@ namespace
     {
         Request request;
         return parse_request(data, request).status;
+    }
+
+    // A size that no signed number or no disk holds never reaches a route
+    void refuses_a_huge_body()
+    {
+        for (const char *length : {"18446744073709551615", "18446744073709551616", "9223372036854775808", "9223372036854775807", "281474976710657"})
+        {
+            Request request;
+            uint64_t size = 0;
+            std::string data = std::string("POST /upload HTTP/1.1\r\nContent-Length: ") + length + "\r\n\r\n";
+
+            ANSEKAI_CHECK(ansekai::http::parse_head(data, request, size).status == ParseStatus::TooLarge && size == 0);
+        }
+
+        Request request;
+        uint64_t size = 0;
+
+        ANSEKAI_CHECK(ansekai::http::parse_head("POST /upload HTTP/1.1\r\nContent-Length: 281474976710656\r\n\r\n", request, size).status == ParseStatus::Done);
+        ANSEKAI_CHECK(size == ansekai::http::kMaxBodySize);
+    }
+
+    void reads_json_of_a_depth()
+    {
+        auto nested = [](int depth) { return std::string(static_cast<std::size_t>(depth), '[') + std::string(static_cast<std::size_t>(depth), ']'); };
+
+        ANSEKAI_CHECK(!ansekai::core::parse_json(nested(ansekai::core::kMaxJsonDepth)).is_discarded());
+        ANSEKAI_CHECK(ansekai::core::parse_json(nested(ansekai::core::kMaxJsonDepth + 1)).is_discarded());
+        ANSEKAI_CHECK(ansekai::core::parse_json(nested(300000)).is_discarded());
+        ANSEKAI_CHECK(ansekai::core::parse_json("{\"a\":" + nested(ansekai::core::kMaxJsonDepth) + "}").is_discarded());
+
+        // Brackets in a text are letters, whatever stands before them
+        ANSEKAI_CHECK(ansekai::core::parse_json("\"" + nested(500) + "\"").is_string());
+        ANSEKAI_CHECK(ansekai::core::parse_json("[\"\\\"" + nested(500) + "\"]").is_array());
+        ANSEKAI_CHECK(ansekai::core::parse_json("[\"\\\\\", " + nested(500) + "]").is_discarded());
+
+        // One after the other isn't deep
+        std::string wide = "[";
+
+        for (int index = 0; index < 500; index++)
+        {
+            wide += "[],";
+        }
+
+        ANSEKAI_CHECK(ansekai::core::parse_json(wide + "[]]").size() == 501);
+        ANSEKAI_CHECK(ansekai::core::stored_json("1e999").is_null() && ansekai::core::stored_json("5") == 5);
+    }
+
+    void answers_a_head_without_a_body()
+    {
+        Router router;
+
+        router.add("GET", "/there", [](const Request &) { return Response{.body = "{}"}; });
+
+        for (const char *path : {"/there", "/nowhere"})
+        {
+            std::string data = std::string("HEAD ") + path + " HTTP/1.1\r\n\r\n";
+            Request request;
+
+            ANSEKAI_CHECK(parse_request(data, request).status == ParseStatus::Done);
+
+            Response response = router.handle(request);
+
+            ANSEKAI_CHECK(response.status >= 400 && response.body.empty());
+            ANSEKAI_CHECK(ansekai::http::response_head(response, true).contains("Content-Length: 0"));
+        }
     }
 
     void parses_a_whole_request()
@@ -135,6 +201,9 @@ namespace
 
 int main()
 {
+    refuses_a_huge_body();
+    reads_json_of_a_depth();
+    answers_a_head_without_a_body();
     parses_a_whole_request();
     reads_the_body();
     waits_for_more_bytes();

@@ -323,9 +323,6 @@ Hesabın bu sunucudaki her oyunu için (silinmiş olanlar da, çünkü kullanım
 #### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
 Diğer node'ların bildirdiğini ScyllaDB'ye sorar: ayın imzalı satırları (`shared::heard`), `monthly_usage` ve `monthly_compute` ise yalnızca imzalı satırlardan önceki üyeler için (`shared::from_before`). Node'un adı yoksa veya ScyllaDB bağlı değilse boş döner. Bu node'un satırları atlanır. `extra` verilmişse ve satırın node'u `paid` içindeyse, kullanımı onun yerine `extra`'ya gider.
 
-#### `bool is_uuid(std::string_view)`
-8, 13, 18, 23. konumlarda tire ve diğer yerlerde onaltılık basamak olan 36 karakter için true.
-
 #### `Response game_usage(const Request &)`
 `GET /api/game/usage?id=<game id>` için handler.
 - `auth::request_user` başarısız olursa 401 `not_signed_in`; id bir UUID değilse veya `games::find_game` bu kullanıcının bir oyununu bulamazsa 404 `game_not_found`.

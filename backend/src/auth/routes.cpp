@@ -6,6 +6,7 @@
 #include "ansekai/auth/deploy_keys.hpp"
 #include "ansekai/auth/google.hpp"
 #include "ansekai/auth/second_factor.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/auth/plans.hpp"
@@ -191,7 +192,7 @@ namespace
             return error_response(403, "signup_disabled");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -259,7 +260,7 @@ namespace
             return error_response(403, "signup_disabled");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -371,7 +372,7 @@ namespace
 
     Response change_name(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -487,7 +488,7 @@ namespace
     // says it is its owner. An account without one, of Google, gets a code at the address it has too, and both codes move it
     Response change_email(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -540,7 +541,7 @@ namespace
 
     Response change_email_code(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -665,7 +666,7 @@ namespace
 
     Response login(const Config &config, const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -735,7 +736,7 @@ namespace
 
     Response login_code(const Config &config, const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -780,7 +781,7 @@ namespace
             return error_response(403, "login_disabled");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -803,7 +804,7 @@ namespace
 
     Response reset_password(const Config &config, const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

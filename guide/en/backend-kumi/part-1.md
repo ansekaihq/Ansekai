@@ -70,7 +70,7 @@ Edge cases: a body that is not a JSON object is not guarded here (`find` on a no
 
 #### `ansekai::kumi::graph_json(const db::Value &text)`
 What it does: turns the stored text of a row into JSON for the panel.
-- If `text` has a value: `json::parse(*text, nullptr, false)`. The third argument `false` means "do not throw on bad JSON". A broken text gives a "discarded" JSON value instead of an exception.
+- If `text` has a value: `core::parse_json(*text)`, which never throws. A broken text, or one deeper than 64 levels, gives a "discarded" JSON value instead of an exception.
 - If `text` is empty (NULL in the database): returns `json(nullptr)`, so the panel sees `"graph": null` and treats the code as plain Luau.
 Callers: plugin read in `src/plugins/routes.cpp`, loop read in `src/loops/loops.cpp`, room template read in `src/rooms/routes.cpp`. Each passes the graph column of the first result row.
 Edge case: because parse errors are not thrown, a corrupt stored graph returns a discarded value (unclear: how that value is turned into text when the caller dumps it; nlohmann dumps a discarded value as the text `<discarded>`). Since `read_graph` only stores output of `dump()` and Postgres jsonb re-serializes it, this should not happen in practice.
@@ -94,4 +94,4 @@ Edge case: because parse errors are not thrown, a corrupt stored graph returns a
 1. To change the size limit: edit `kMaxGraphSize` in `include/ansekai/kumi/graph.hpp`. No caller needs a change. Check that the request body limit in the HTTP layer is not smaller.
 2. To check the graph deeper (for example a `version` key): add the check inside `read_graph` in `src/kumi/graph.cpp` and fold it into `field.valid`. All callers pick it up with no change.
 3. To give a new kind of code (a new table with a graph column) a graph: add a `graph jsonb` column by a new migration (never edit an old one), call `ansekai::kumi::read_graph(body)` in its create and save routes, return 400 `invalid_graph` when not valid, use `$n::jsonb` on insert and the `CASE WHEN` pattern on update, and use `graph_json(row[column])` when reading.
-4. To make a bad stored graph a hard error: change the `json::parse(*text, nullptr, false)` call in `graph_json` so it throws, and make the callers catch it.
+4. To make a bad stored graph a hard error: change the `core::parse_json(*text)` call in `graph_json` so it throws, and make the callers catch it.

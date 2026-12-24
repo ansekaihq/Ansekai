@@ -1,6 +1,8 @@
 #include "ansekai/site/site.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -12,6 +14,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::DatabaseError;
 using ansekai::db::Row;
 using ansekai::http::error_response;
@@ -41,26 +44,6 @@ namespace
         auto field = body.find(name);
 
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     // Small letters and digits with single dashes between them, the address of a page
@@ -157,7 +140,7 @@ namespace
     // Every change of the admin side comes in a JSON body, a document it names must exist
     std::optional<Response> read_change(const Request &request, json &body, bool needs_doc)
     {
-        body = json::parse(request.body, nullptr, false);
+        body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::site::admin_of(request))
         {

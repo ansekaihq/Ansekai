@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/content/content.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/players/routes.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -16,6 +18,7 @@
  */
 using ansekai::content::Publish;
 using ansekai::content::Save;
+using ansekai::core::is_uuid;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -25,26 +28,6 @@ using json = nlohmann::json;
 
 namespace
 {
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -135,7 +118,7 @@ namespace
     // Read a POST of the panel, the body is empty when the request is wrong and the response says why
     std::optional<json> panel_body(const Request &request, Response &refused)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

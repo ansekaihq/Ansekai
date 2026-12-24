@@ -100,7 +100,7 @@ run(): argümanları doğrula
 |---|---|
 | Token yok, kötü, süresi bitmiş | HTTP 401, `WWW-Authenticate: Bearer resource_metadata=...`; başlık gönderildiyse ayrıca `error="invalid_token"` |
 | Gövde JSON değil | HTTP 400, JSON-RPC `-32700` |
-| JSON bir istek nesnesi değil (dizi/batch dahil) | HTTP 400, `-32600` |
+| JSON bir istek nesnesi değil (dizi/batch dahil) ya da `id`'si bir liste veya nesne | HTTP 400, `-32600` |
 | Bildirim (`id` yok) | HTTP 202, boş gövde, bilinmeyen metot olsa bile |
 | Bilinmeyen ya da gizli tool | HTTP 200, `-32602` |
 | Bilinmeyen metot | HTTP 200, `-32601` |

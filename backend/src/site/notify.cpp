@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/site/secrets.hpp"
 #include "ansekai/site/site.hpp"
@@ -83,7 +84,7 @@ namespace
             return nullptr;
         }
 
-        json read = json::parse(answer, nullptr, false);
+        json read = ansekai::core::parse_json(answer);
 
         return read.is_object() && read.value("ok", false) && read.contains("result") ? read["result"] : json(nullptr);
     }
@@ -92,7 +93,7 @@ namespace
     std::string bot_token(Database &database)
     {
         auto rows = database.query("SELECT alerts::text FROM site_settings");
-        json read = rows.empty() ? json() : json::parse(ansekai::site::secrets::open_alerts(*rows.front()[0]), nullptr, false);
+        json read = rows.empty() ? json() : ansekai::core::parse_json(ansekai::site::secrets::open_alerts(*rows.front()[0]));
 
         return read.is_object() ? read.value("telegramToken", "") : "";
     }
@@ -280,7 +281,7 @@ namespace
     Response save_notifications(const Request &request)
     {
         auto user = ansekai::auth::request_user(request);
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("notifications") || !body["notifications"].is_object())
         {
@@ -341,7 +342,7 @@ json ansekai::site::notify::settings_of(Database &database, const std::string &u
 {
     auto rows = database.query("SELECT notifications::text FROM users WHERE id = $1", {user_id});
 
-    return merged(rows.empty() ? json::object() : json::parse(*rows.front()[0], nullptr, false));
+    return merged(rows.empty() ? json::object() : ansekai::core::parse_json(*rows.front()[0]));
 }
 
 /**

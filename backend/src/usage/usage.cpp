@@ -3,6 +3,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
+#include "ansekai/core/ids.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/scylla/scylla.hpp"
@@ -26,6 +27,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::http::error_response;
 using ansekai::http::Request;
@@ -237,26 +239,6 @@ namespace
         }
 
         return month;
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     Response game_usage(const Request &request)

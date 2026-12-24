@@ -257,9 +257,6 @@ Sabitler: `kMaxTitle = 120`, `kMaxSection = 60`, `kMaxSlug = 80`, `kMaxBody = 12
 #### `text_field(body, name)`
 String değerini döndürür; eksikse ya da string değilse `""`.
 
-#### `is_uuid(text)`
-8, 13, 18, 23. konumlarda tire ve diğer yerlerde onaltılık (hex) rakamlar olan 36 karakter için true. Sorguları kötü id'lerden korur (aksi halde PostgreSQL bir uuid çevirmesinde hata fırlatırdı).
-
 #### `valid_slug(slug)`
 Boş değil, en çok 80, `-` ile başlamıyor ya da bitmiyor, `--` yok, yalnızca `a-z`, `0-9`, `-`. Slug bir sayfanın adresidir.
 

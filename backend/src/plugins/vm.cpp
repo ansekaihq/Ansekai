@@ -1,6 +1,7 @@
 #include "ansekai/plugins/vm.hpp"
 
 #include "ansekai/cache/routes.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/plugins/history.hpp"
@@ -474,7 +475,7 @@ namespace
             return 1;
         }
 
-        push_json(state, json::parse(entry->value));
+        push_json(state, ansekai::core::stored_json(entry->value));
 
         return 1;
     }
@@ -486,7 +487,7 @@ namespace
 
         for (const auto &entry : ansekai::data::list_entries(ansekai::db::thread_connection(), context.access->game_id, player))
         {
-            values[entry.key] = json::parse(entry.value);
+            values[entry.key] = ansekai::core::stored_json(entry.value);
         }
 
         push_json(state, values);
@@ -536,7 +537,7 @@ namespace
         ansekai::data::Entry entry;
 
         check_write(ansekai::data::increment_entry(ansekai::db::thread_connection(), context.access->game_id, player, key, json(amount).dump(), entry));
-        push_json(state, json::parse(entry.value));
+        push_json(state, ansekai::core::stored_json(entry.value));
 
         return 1;
     }
@@ -621,7 +622,7 @@ namespace
             return 1;
         }
 
-        push_json(state, json::parse(entry->value));
+        push_json(state, ansekai::core::stored_json(entry->value));
 
         return 1;
     }
@@ -673,7 +674,7 @@ namespace
 
         check_cache(ansekai::cache::increment(ansekai::cache::owner_of(ansekai::db::thread_connection(), context.access->game_id, ansekai::cache::Tier::Disk), key, amount,
                                               cache_write(options), entry));
-        push_json(state, json::parse(entry.value));
+        push_json(state, ansekai::core::stored_json(entry.value));
 
         return 1;
     }
@@ -1094,6 +1095,12 @@ namespace
         if (++context.api_calls > context.max_api_calls)
         {
             luaL_errorL(state, "too many calls in one run");
+        }
+
+        // Nothing of this run is kept anymore, a pcall around the call that failed doesn't change that
+        if (context.database_failed)
+        {
+            luaL_errorL(state, "the database refused a call of this run before");
         }
 
         std::string problem;
@@ -1560,7 +1567,7 @@ namespace
             lua_createtable(state, 0, 12);
             lua_pushstring(state, context.room->room_id().c_str());
             lua_setfield(state, -2, "id");
-            push_json(state, json::parse(context.room->room_data(), nullptr, false));
+            push_json(state, ansekai::core::parse_json(context.room->room_data()));
             lua_setfield(state, -2, "data");
             add_function(state, "players", room_players);
             add_function(state, "send", room_send);
@@ -1779,7 +1786,7 @@ TickResult LoopMachine::step(const Tick &tick)
 
             if (tick.phase == "message" || tick.phase == "cheat")
             {
-                push_json(target, json::parse(tick.message, nullptr, false));
+                push_json(target, ansekai::core::parse_json(tick.message));
                 return 3;
             }
 

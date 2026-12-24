@@ -3,6 +3,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/billing.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/network/homes.hpp"
@@ -105,7 +106,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("status") ||
             !body["status"].is_string())
@@ -184,7 +185,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string() || !body.contains("plan") ||
             !body["plan"].is_string() || !body.contains("months") || !body["months"].is_number_integer())
@@ -218,7 +219,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("userId") || !body["userId"].is_string())
         {

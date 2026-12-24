@@ -1,5 +1,8 @@
 #include "ansekai/worlds/worlds.hpp"
 
+#include "ansekai/core/json.hpp"
+#include "ansekai/db/database.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -563,7 +566,7 @@ std::expected<World, std::string> ansekai::worlds::parse(std::string_view file)
         return std::unexpected("the file ends before its data");
     }
 
-    json document = json::parse(file.substr(kHeaderSize, json_size), nullptr, false);
+    json document = ansekai::core::parse_json(file.substr(kHeaderSize, json_size));
 
     if (!document.is_object() || !document["bodies"].is_array())
     {
@@ -679,5 +682,5 @@ std::string ansekai::worlds::write(const World &world)
  */
 std::string ansekai::worlds::object_name(const std::string &game_id, const std::string &hash)
 {
-    return "worlds/" + game_id + "/" + hash;
+    return "worlds/" + ansekai::db::id(game_id) + "/" + hash;
 }

@@ -70,7 +70,7 @@ Sınır durumlar: JSON nesnesi olmayan bir gövde burada korunmaz (nesne olmayan
 
 #### `ansekai::kumi::graph_json(const db::Value &text)`
 Ne yapar: bir satırın saklanan metnini panel için JSON'a çevirir.
-- `text` bir değer taşıyorsa: `json::parse(*text, nullptr, false)`. Üçüncü argüman olan `false`, "bozuk JSON'da exception fırlatma" demektir. Bozuk metin, exception yerine "discarded" (atılmış) bir JSON değeri verir.
+- `text` bir değer taşıyorsa: asla fırlatmayan `core::parse_json(*text)`. Bozuk ya da 64 seviyeden derin bir metin, exception yerine "discarded" (atılmış) bir JSON değeri verir.
 - `text` boşsa (veritabanında NULL): `json(nullptr)` döndürür, böylece panel `"graph": null` görür ve kodu düz Luau sayar.
 Çağıranlar: `src/plugins/routes.cpp` içindeki plugin okuma, `src/loops/loops.cpp` içindeki loop okuma, `src/rooms/routes.cpp` içindeki room template okuma. Her biri ilk sonuç satırının graph sütununu verir.
 Sınır durum: ayrıştırma hataları fırlatılmadığı için, bozuk saklanmış bir grafik discarded bir değer döndürür (belirsiz: çağıran bunu dump ettiğinde değerin metne nasıl çevrildiği; nlohmann discarded bir değeri `<discarded>` metni olarak dump eder). `read_graph` yalnızca `dump()` çıktısını sakladığı ve Postgres jsonb onu yeniden serileştirdiği için, bunun pratikte olmaması gerekir.
@@ -94,4 +94,4 @@ Sınır durum: ayrıştırma hataları fırlatılmadığı için, bozuk saklanm�
 1. Boyut sınırını değiştirmek için: `include/ansekai/kumi/graph.hpp` içindeki `kMaxGraphSize` değerini düzenleyin. Hiçbir çağıranın değişmesi gerekmez. HTTP katmanındaki istek gövdesi sınırının bundan küçük olmadığını kontrol edin.
 2. Grafiği daha derin kontrol etmek için (örneğin bir `version` anahtarı): kontrolü `src/kumi/graph.cpp` içindeki `read_graph` fonksiyonuna ekleyin ve `field.valid` içine katın. Tüm çağıranlar değişiklik olmadan bunu alır.
 3. Yeni bir kod türüne (graph sütunlu yeni bir tablo) grafik vermek için: yeni bir migration ile `graph jsonb` sütunu ekleyin (eski bir migration'ı asla düzenlemeyin), oluşturma ve kaydetme route'larında `ansekai::kumi::read_graph(body)` çağırın, geçerli değilse 400 `invalid_graph` döndürün, eklemede `$n::jsonb`, güncellemede `CASE WHEN` desenini kullanın ve okurken `graph_json(row[column])` kullanın.
-4. Bozuk saklanmış grafiği kesin bir hata yapmak için: `graph_json` içindeki `json::parse(*text, nullptr, false)` çağrısını fırlatacak şekilde değiştirin ve çağıranların bunu yakalamasını sağlayın.
+4. Bozuk saklanmış grafiği kesin bir hata yapmak için: `graph_json` içindeki `core::parse_json(*text)` çağrısını fırlatacak şekilde değiştirin ve çağıranların bunu yakalamasını sağlayın.

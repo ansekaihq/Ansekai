@@ -120,9 +120,6 @@ Reads the process state from Linux `/proc`: CPU seconds (utime + stime from `/pr
 #### `double disk_used()`
 Percent of the disk used where `disk_folder` is, via `std::filesystem::space`. Returns 0 on error or zero capacity.
 
-#### `bool is_uuid(std::string_view)`
-True for a 36 character string of hex digits and dashes (a loose check, not a strict UUID parse). Used to keep non-game keys out of game rows and to validate the `id` query.
-
 #### `struct Live` and `live_games()`
 `Live` holds connections, rooms, room_players for one game. `live_games` fills a map from `realtime::hub().open_by_game()` (only uuid keys; a socket of a room has a key made of room and player, which is not a uuid, so it is skipped and counts with the room) and `rooms::counts_here()`.
 

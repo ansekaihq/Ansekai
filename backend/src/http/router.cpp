@@ -52,6 +52,19 @@ const Route *Router::find(const Request &request) const
  */
 Response Router::handle(const Request &request) const
 {
+    Response response = answer(request);
+
+    // Only the head may go out for this method, a proxy would take the bytes of a body for the start of the next answer
+    if (request.method == "HEAD")
+    {
+        response.body.clear();
+    }
+
+    return response;
+}
+
+Response Router::answer(const Request &request) const
+{
     // A bad handler or gate must not take the worker down with it
     try
     {

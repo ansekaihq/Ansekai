@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/network/homes.hpp"
@@ -34,6 +36,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -246,11 +249,6 @@ namespace
         auto space = std::filesystem::space(disk_folder, error);
 
         return error || space.capacity == 0 ? 0 : 100.0 * (1.0 - static_cast<double>(space.available) / static_cast<double>(space.capacity));
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        return text.size() == 36 && std::ranges::all_of(text, [](char letter) { return std::isxdigit(static_cast<unsigned char>(letter)) || letter == '-'; });
     }
 
     // The games of this server with live connections and rooms
@@ -501,7 +499,7 @@ namespace
             for (const auto &row : database.query("SELECT values::text FROM metric_server WHERE resolution = $1 AND at >= to_timestamp($2) AND at < to_timestamp($3)",
                                                   {resolution, from, to}))
             {
-                points.push_back(json::parse(*row[0], nullptr, false));
+                points.push_back(ansekai::core::parse_json(*row[0]));
             }
 
             if (!points.empty())
@@ -518,7 +516,7 @@ namespace
                                               "h.resolution = $4 AND h.at = to_timestamp($2))",
                                               {resolution, from, to, hour}))
         {
-            by_game[*row[0]].push_back(json::parse(*row[1], nullptr, false));
+            by_game[*row[0]].push_back(ansekai::core::parse_json(*row[1]));
         }
 
         for (const auto &[game_id, points] : by_game)
@@ -594,7 +592,7 @@ namespace
 
         for (const auto &row : rows)
         {
-            json values = json::parse(*row[1], nullptr, false);
+            json values = ansekai::core::parse_json(*row[1]);
 
             values["at"] = std::stoll(*row[0]);
             points.push_back(std::move(values));
@@ -740,7 +738,7 @@ namespace
             return answer.error();
         }
 
-        json body = json::parse(answer->body, nullptr, false);
+        json body = ansekai::core::parse_json(answer->body);
 
         if (answer->status != 200 || !body.is_object())
         {

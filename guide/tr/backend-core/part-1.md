@@ -1,8 +1,8 @@
-# backend-core — bölüm 1: yapılandırma, disk yardımcısı, iş parçacığı havuzu, watchdog
+# backend-core — bölüm 1: yapılandırma, disk yardımcısı, JSON, kimlikler, iş parçacığı havuzu, watchdog
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız altı parçası vardır:
+Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) bağlandığı bir sunucu ve oyunları yapan kişiler için bir web paneli. Backend bir C++ programıdır. Bu modül, `backend-core`, backend'in geri kalanının üzerine kurulduğu küçük temel katmandır. Birbirinden bağımsız sekiz parçası vardır:
 
 - **Config (yapılandırma)**: sunucunun tüm ayarlarını tutan tek bir struct (`Config`) ve onu ortam değişkenlerinden (`load_config`) ve bir `.env` dosyasından (`load_env_file`) dolduran kod.
 - **Disk yardımcısı**: normal bir iş parçacığının (thread) **Kura**'yı çağırıp cevabı beklemesini sağlayan yol. Kura, projenin nesne deposudur (diskteki dosyalar ve blob'lar). Kura, io_uring tabanlı ağ/IO motoru olan **Tsunagi**'nin üzerine kuruludur ve Tsunagi callback'lerle ve bir `Loop` (olay döngüsü, event loop) ile çalışır. Normal bir thread'in döngüsü yoktur; bu bölüm her thread'e bir döngü ve callback tetiklenene kadar bekleyen bir yardımcı verir.
@@ -10,6 +10,8 @@ Ansekai bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) b
 - **Places (yerler)**: açık bağlantıları adrese göre ve toplamda sayar. Bağlantı açılırken bir `Place` alır, giderken geri verir.
 - **Allowance (pay)**: her anahtarın, örneğin bir oyunun, paylaşılan thread'lerden bir saniyede alabileceği zaman. Loop'lar ve odalar her adımdan önce ona sorar.
 - **Watchdog (bekçi)**: sunucunun kendi `/api/health` adresine soru soran ve systemd'ye "yaşıyorum" diyen bir thread. Sunucu donarsa systemd onu yeniden başlatır.
+- **JSON**: dışarıdan gelen her JSON metninin geçtiği okuyucu ve daha önce kaydedilmiş değerlerin okuyucusu.
+- **Kimlikler**: sunucunun bir id için tek denetimi.
 
 Burada kullanılan bazı kelimeler. **main**, bir sunucu ağının merkezi sunucusudur; **node** aynı ağdaki başka bir sunucudur. Her sunucu (main ya da node) aynı programı çalıştırır. **Room** (oda), bir sunucudaki canlı bir oyun oturumudur. **Plugin**, bir oyun geliştiricisinin yüklediği ve sunucunun çalıştırdığı bir Luau betiğidir. **Link**, bir oyun istemcisinin sunucuya bağlantısıdır (`link_*`, `tcp_port`, `udp_port` ayarları). **Member** (üye), ağdaki herhangi bir sunucudur. Bu bölüm için bunların hepsini bilmek gerekmez, ama config yorumları bu kelimeleri kullanır.
 
@@ -103,6 +105,8 @@ Sunucu ağı
 Zamanlayıcılar (hepsi saniye cinsinden, testler bunları kısa yapar)
 - `status_minute_seconds`: durum sayfasının "bir dakikası"nın ne kadar sürdüğü.
 - `metrics_minute_seconds`: grafiklerin "bir dakikası"nın ne kadar sürdüğü.
+- `keep_deleted_seconds`: silinen bir dosyanın baytlarının diskte ne kadar kaldığı, iki gün; böylece daha önce alınmış bir veritabanı yedeği onları hâlâ bulur.
+- `file_check_seconds`: dosyaların veritabanıyla ne sıklıkta karşılaştırıldığı, günde bir.
 - `guest_sweep_seconds`: boşta kalan misafir hesapların ne sıklıkla silineceği.
 - `rollout_check_seconds`: main'in kendi rollout'una ne sıklıkla baktığı.
 - `update_empty_seconds`: güncellenen bir sunucudaki boş bir oda bu süre sonra kapanır.
@@ -181,6 +185,21 @@ auto removed = ansekai::core::wait_for<void>(loop, [&](kura::DoneCallback done)
 if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Sınır durumları: `wait_for`'a verilen döngü, Kura çağrısının kullandığı döngüyle aynı olmalı ve çağıran thread'e ait olmalıdır; yoksa callback kimsenin beklemediği bir döngüde çalışabilir.
+
+### `Ansekai/backend/include/ansekai/core/json.hpp` — JSON okumak
+
+nlohmann her derinlikteki metni okur, ama bir değeri yazmak ve kopyalamak her seviyede kendini bir kez daha çağırır ve bir thread'in yığını bir yerde biter. Bu yüzden bir metne değer olmadan önce bakılır.
+
+#### `kMaxJsonDepth`
+64: bir metnin iç içe taşıyabileceği liste ve nesne sayısı. Bir oyunun değeri en çok 32 seviye iner (`data::storable`), kalanı isteklerin ve sunucular arası çağrıların onun etrafına yazdıkları içindir.
+
+#### `bool too_deep(std::string_view text, int depth = kMaxJsonDepth)`, `json parse_json(std::string_view text)`, `std::size_t text_size(const json &value)`, `json stored_json(std::string_view text)` (bildirimler)
+`json.cpp` içinde tanımlıdır, oraya bakın. Dışarıdan gelen her şey için `parse_json` kullanın: gövdeler, soket mesajları, diğer sunucuların cevapları, token'lar. Sunucunun daha önce kaydettiği değerler için `stored_json` kullanın.
+
+### `Ansekai/backend/include/ansekai/core/ids.hpp` — id nedir
+
+#### `bool is_uuid(std::string_view text)` (bildirim)
+Metin, bu sunucunun yazdığı gibi küçük harfli bir id mi. `ids.cpp` içinde tanımlıdır. Her rota bir isteğin id'lerini bununla denetler.
 
 ### `Ansekai/backend/include/ansekai/core/allowance.hpp` — paylaşılan thread'lerin zamanı
 
@@ -279,7 +298,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_SECURE_COOKIES` -> `secure_cookies`, yalnızca metin tam olarak `true` ise true.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_URL`, `GOOGLE_KEYS_URL`.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (boş), `ANSEKAI_TLS_PORT` (4443).
-- `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600: hepsi en az 1.
+- `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: hepsi en az 1. `ANSEKAI_KEEP_DELETED` 172800: 0 olursa silinen bir dosyanın baytları sonraki süpürmeyle gider.
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (en az 1), `ANSEKAI_ROLLOUT_CHECK` 15 (en az 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: boş.
@@ -317,6 +336,25 @@ Okuduktan sonra doğrulama (her biri `std::runtime_error` fırlatır):
 
 #### `tsunagi::Loop &thread_loop()`
 Bu thread onu ilk çağırdığında `{.entries = 64}` (io_uring kuyruk boyutu) ile oluşturulan bir `thread_local` `tsunagi::Loop` döndürür ve o thread'den sonraki her çağrıda aynı döngüyü döndürür. Neden: havuz thread'lerinin ve ticker thread'lerinin kendi döngüsü yoktur ve Kura'nın diske ulaşmak için bir döngüye ihtiyacı vardır. Her thread kendi döngüsünü alır, yani kilit gerekmez. Döngü, thread bittiğinde yok edilir. Onu hiç çağırmayan thread bir bedel ödemez. Çağıranlar: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
+
+### `Ansekai/backend/src/core/json.cpp` — okuyucu
+
+#### `too_deep(text, depth)`
+Açık olan parantezleri, metnin üzerinden tek geçişte ve ondan bir şey oluşturmadan sayar. Bir string'in içindeki parantezler sayılmaz, ters bölüden sonraki harf de string'i asla bitirmez. `depth`'ten fazlası açık olur olmaz true döner.
+
+#### `parse_json(text)`
+Çok derin bir metin, bozuk bir metin gibi "discarded" bir değer verir; asla fırlatmaz. Çağıranlar `is_object()` denetler ve 400 `invalid_request` cevaplar, yani bir istemci için ikisi aynıdır.
+
+#### `text_size(value)`
+Bir değerin metin olarak kaç bayt tuttuğu. UTF-8 olmayan bir string, kötü harfleri değiştirilmiş olarak sayılır: bir oyunun kodu bir harfi ortasından kesebilir ve bu olmadan `dump()` fırlatırdı. Sunucular arası çağrılar da gövdelerini aynı şekilde yazar.
+
+#### `stored_json(text)`
+`parse_json` gibidir, ama okunamayan bir değer null olur. Tek bir kötü değer bütün bir listeyi ya da bir plugin çalışmasını yanında götürmez.
+
+### `Ansekai/backend/src/core/ids.cpp` — denetim
+
+#### `is_uuid(text)`
+36 karakter; 8, 13, 18 ve 23. yerlerde tire, diğerlerinde rakamlar ve a'dan f'ye küçük harfler. PostgreSQL büyük harfleri aynı id sayar, ama bellekte yaşayanlar, örneğin loop'lar, odalar, kiralar ve önbellek key'leri, metniyle bulunur. İkinci bir yazılış onlardan ikinci bir tane olurdu. Bir id'nin başka harflerle gelebildiği yerde, örneğin Luau kodunda, `db::id` onu önce küçük yazar.
 
 ### `Ansekai/backend/src/core/allowance.cpp` — zamanı geri ödemek
 

@@ -272,6 +272,27 @@ def test_mcp():
     check(mcp(token, "notifications/initialized", id=None)[0] == 202, "a notification needs no answer")
     check(mcp(token, "ping")[2]["result"] == {}, "ping")
 
+    # The id comes back in the answer: a text, a number or null, and nothing in a request goes deeper than a value may
+    check(mcp(token, "ping", id="a")[2]["id"] == "a", "an id is a text or a number")
+    check(all(mcp(token, "ping", id=wrong)[0] == 400 for wrong in ([1], {"a": 1}, True)), "nothing else is an id")
+
+    for text in ('{"jsonrpc":"2.0","method":"ping","id":' + "[" * 200000 + "]" * 200000 + "}", '{"jsonrpc":"2.0","method":"tools/call","id":1,"params":' + '{"a":' * 60000 + "1" + "}" * 60000 + "}"):
+        status = raw_call("POST", "/mcp", text.encode(), {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})[0]
+        check(status == 400, f"a message as deep as a well, got {status}")
+
+    # The panel takes big bodies for graphs of Kumi, texts and rooms
+    deep = "[" * 100000 + "]" * 100000
+
+    for path, body in (("/api/game/plugins/create", f'{{"gameId":"{game}","name":"deep","source":"","graph":{{"a":{deep}}}}}'),
+                       ("/api/game/loops/create", f'{{"gameId":"{game}","name":"deep","source":"","graph":{{"a":{deep}}}}}'),
+                       ("/api/game/rooms/create", f'{{"gameId":"{game}","name":"deep","source":"","graph":{{"a":{deep}}}}}'),
+                       ("/api/game/rooms/open", f'{{"gameId":"{game}","template":"deep","data":{deep}}}'),
+                       ("/api/game/content/save", f'{{"gameId":"{game}","config":{{"deep":{{"type":"json","value":{deep}}}}}}}')):
+        status = raw_call("POST", path, body.encode(), {"Cookie": owner, "Content-Type": "application/json"})[0]
+        check(400 <= status < 500, f"{path} takes nothing that deep, got {status}")
+
+    check(mcp(token, "ping")[2]["result"] == {}, "the server is still there")
+
     # Only the tools of the allowed scopes
     names = {item["name"] for item in mcp(token, "tools/list")[2]["result"]["tools"]}
     check({"list_games", "read_code", "save_code", "test_code", "read_logs", "search_docs"} <= names and "publish_code" not in names and "read_data" not in names,

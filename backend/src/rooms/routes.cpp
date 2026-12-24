@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/kumi/graph.hpp"
@@ -28,6 +30,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Row;
@@ -111,26 +114,6 @@ namespace
     private:
         ansekai::plugins::history::History history_{1};
     };
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     std::string text_field(const json &body, const char *name)
     {
@@ -421,7 +404,7 @@ namespace
 
         for (const json &line : ansekai::logs::recent(database, "cheat", *game))
         {
-            json report = json::parse(line.value("message", std::string()), nullptr, false);
+            json report = ansekai::core::parse_json(line.value("message", std::string()));
 
             if (!report.is_object() || !report["player"].is_string())
             {
@@ -510,7 +493,7 @@ namespace
                                  : json(nullptr);
         item["kickSuspicion"] = bound[4] ? json(std::stod(*bound[4])) : json(nullptr);
         item["interestRadius"] = bound[5] ? json(std::stod(*bound[5])) : json(nullptr);
-        item["syncObjects"] = json::parse(*bound[6], nullptr, false);
+        item["syncObjects"] = ansekai::core::parse_json(*bound[6]);
 
         return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
     }
@@ -524,7 +507,7 @@ namespace
 
     std::optional<Response> read_call(const Request &request, PanelCall &call, bool needs_template)
     {
-        call.body = json::parse(request.body, nullptr, false);
+        call.body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !call.body.is_object())
         {
@@ -1168,7 +1151,7 @@ namespace
 
     Response http_call(const Request &request, std::string_view method)
     {
-        json params = json::parse(request.body.empty() ? std::string_view("{}") : std::string_view(request.body), nullptr, false);
+        json params = ansekai::core::parse_json(request.body.empty() ? std::string_view("{}") : std::string_view(request.body));
 
         if (!params.is_object())
         {

@@ -3,6 +3,8 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/billing/billing.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
 
 #include <nlohmann/json.hpp>
@@ -13,6 +15,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Row;
 using ansekai::http::error_response;
 using ansekai::http::Request;
@@ -55,26 +58,6 @@ namespace
         }
 
         return text.substr(first);
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     // A plan someone can ask for: one an account could buy, the free plan needs no asking
@@ -149,7 +132,7 @@ namespace
             return error_response(403, "plan_requests_closed");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -260,7 +243,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !is_uuid(text_field(body, "id")))
         {

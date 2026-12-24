@@ -76,7 +76,8 @@ One live connection. It blocks while waiting, so never use it on a network threa
 - `void execute(sql, timeout = {})`: runs one or many statements, no parameters, returns nothing.
 - `bool alive()`: is the connection still good.
 - `int transaction_depth = 0`: public counter of open `Transaction`s on this connection. Other code reads it: `data/leases.cpp` checks `transaction_depth > 0` to decide whether it is inside a transaction (it takes things back differently then).
-- private `results(timeout)`, `connection_` (the `pg_conn *`), `broken_` (set once the connection is known dead).
+- `void connect_again()`: connects again after the connection broke. The object stays the same one, so whoever holds a reference to it goes on with the new connection.
+- private `connect()`, `transaction_failed()` and `results(timeout)`, `url_`, `connection_` (the `pg_conn *`), `broken_` (set once the connection is known dead). `Transaction` is a friend, it reads and sets them.
 
 #### `struct Limits`
 How long the statements of a transaction may take (`statement`) and wait for a row that someone else holds (`lock`), in milliseconds. PostgreSQL ends a statement that takes longer and the transaction with it, the connection stays good. Zero is no limit.
@@ -98,7 +99,7 @@ Waits in line under a name until the open transaction ends. What counts and then
 Sets the global URL and default query timeout. Call once at start before any `thread_connection()`.
 
 #### `Database &thread_connection()`
-Returns this thread's connection, reconnecting if it died.
+Returns this thread's connection, reconnecting if it died. Inside a transaction it throws in place of that.
 
 #### `void wait_for_database(std::chrono::seconds at_most)`
 Waits at server start until PostgreSQL accepts a connection.
@@ -137,10 +138,16 @@ Private helper. Passes if the status is `PGRES_TUPLES_OK` or `PGRES_COMMAND_OK`.
 As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants.
 
 #### `Database::Database(const std::string &url)`
-Connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking`. On any failure it copies the message, closes the connection (`PQfinish`), calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
+Keeps the URL and calls the private `connect()`, which connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking`. On any failure it copies the message, closes the connection (`PQfinish`), marks it `broken_`, calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
 
 #### `Database::~Database()`
 `PQfinish`. Frees the connection.
+
+#### `void Database::connect_again()`
+Closes the old connection, starts again with a `transaction_depth` of 0 and connects. `thread_connection()` calls it, never inside a transaction.
+
+#### `bool Database::transaction_failed() const` (private)
+True when a statement of the open transaction failed (`PQTRANS_INERROR` of libpq). PostgreSQL then refuses every other statement and answers a `COMMIT` with a rollback.
 
 #### `bool Database::alive()`
 Called by `thread_connection()` before it hands the connection out. Returns false if `broken_` is set or libpq says the status is not OK. Otherwise it does a zero-time `poll()` for readable data. An idle connection should have nothing to read; if there is something, `PQconsumeInput` reads it, which reveals that PostgreSQL closed the connection. If that fails, `broken_` is set and it returns false. Why: a connection closed by the server while idle is found here, before a real statement fails on it.
@@ -156,7 +163,7 @@ Steps:
 5. Flush loop: `PQflush` returns 1 while data is still unsent. It waits for read or write and calls `PQconsumeInput` each time. A `-1` from flush throws "the connection to the database broke".
 6. Read loop: `PQconsumeInput`, then while not `PQisBusy`, take `PQgetResult`. A null result means "no more results": if the connection is not OK it throws, otherwise it returns everything. If still busy, `wait(POLLIN)` and repeat.
 
-Edge cases: after any throw from here the connection is `broken_` and cannot be reused. The thread's next `thread_connection()` call sees `alive()` is false and makes a new one. A query that times out leaves the server possibly still working on it (the connection is just dropped, no cancel is sent: (unclear: no `PQcancel` in this file)).
+Edge cases: after any throw from here the connection is `broken_` and cannot be reused. The thread's next `thread_connection()` call sees `alive()` is false and connects again. A query that times out leaves the server possibly still working on it (the connection is just dropped, no cancel is sent: (unclear: no `PQcancel` in this file)).
 
 #### `Rows Database::query(sql, values, timeout)`
 Runs one statement with parameters.
@@ -181,10 +188,10 @@ Moves the URL into `g_url`, sets `g_timeout`. No lock: call it before other thre
 Remembers the current depth. At depth 0 runs `BEGIN`, with limits `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...` in one trip: `SET LOCAL` ends with the transaction, so the next one on this connection has none of them. Deeper it runs `SAVEPOINT ansekai_<depth>`. Then increments `transaction_depth`. If `execute` throws, the counter is not increased (the increment comes after).
 
 #### `Transaction::~Transaction()`
-If `commit()` already ran, does nothing. Otherwise decrements `transaction_depth` and runs `ROLLBACK` (depth 0) or `ROLLBACK TO SAVEPOINT ansekai_<depth>`. A `DatabaseError` during rollback is swallowed: a lost connection undoes the work by itself. Note that `ROLLBACK TO SAVEPOINT` keeps the savepoint alive in PostgreSQL, but the same name is reused only by a new transaction at the same depth, which is fine.
+If `commit()` already ran, does nothing. Otherwise decrements `transaction_depth` and runs `ROLLBACK` (depth 0) or `ROLLBACK TO SAVEPOINT ansekai_<depth>`. A `DatabaseError` during rollback is swallowed and the connection is marked `broken_`: a lost one undoes the work by itself, and one that is still there but wasn't told, because the database was away for a moment, still has the transaction open. The next one on it would keep this work with its own. Note that `ROLLBACK TO SAVEPOINT` keeps the savepoint alive in PostgreSQL, but the same name is reused only by a new transaction at the same depth, which is fine.
 
 #### `void Transaction::commit()`
-Runs `COMMIT` (depth 0) or `RELEASE SAVEPOINT ansekai_<depth>`, decrements the depth, sets `finished_`. If `execute` throws, `finished_` stays false, so the destructor then tries the rollback and decrements the depth.
+Throws a `DatabaseError` with state `25P02` when a statement of the transaction failed before, whatever the code did with that error: PostgreSQL would answer the `COMMIT` without an error and keep nothing. Otherwise runs `COMMIT` (depth 0) or `RELEASE SAVEPOINT ansekai_<depth>`, decrements the depth, sets `finished_`. If it throws, `finished_` stays false, so the destructor then tries the rollback and decrements the depth.
 
 #### `std::string ansekai::db::id(std::string_view text)`
 A text of 36 characters with dashes at 8, 13, 18 and 23 and hex digits everywhere else comes back as it is, anything else as `00000000-0000-0000-0000-000000000000`. Used where an id comes from outside or from code: `auth`, `billing`, `data/leases.cpp`, `mcp`, `metrics`, `plugins/vm.cpp`, `rooms/network.cpp` and `site/users.cpp`. Ids that come from the database are compared without it.
@@ -196,7 +203,7 @@ A text of 36 characters with dashes at 8, 13, 18 and 23 and hex digits everywher
 Called in `main.cpp` at start. Loops calling `thread_connection()`. On `DatabaseError`: if the deadline passed, rethrows; else prints "waiting for the database: ..." to stderr at most every 10 seconds and sleeps `kAwayFor` (1 s), which is exactly when the "away" flag ends. Side effect: the calling thread (main thread) ends up with a live connection stored in its `t_connection`.
 
 #### `Database &ansekai::db::thread_connection()`
-If this thread has a connection that is not `alive()`, drops it. If it has none, `throw_if_away()`, then creates `Database(g_url)`. Returns the reference. The reference stays valid until the next call that finds the connection dead, so do not keep it for a long time across slow work: call `thread_connection()` again. About 41 files in `src/` use it.
+If this thread has no connection, `throw_if_away()`, then creates `Database(g_url)`. If it has one that is not `alive()`: inside a transaction it throws `DatabaseError` (`08006`), because what was done before the connection broke is gone and nothing after it may be kept; outside of one it calls `throw_if_away()` and `connect_again()`. Returns the reference. It stays valid as long as the thread lives, the object is never replaced. About 41 files in `src/` use it.
 
 ### `include/ansekai/db/migrations.hpp` — migration entry point
 
@@ -254,7 +261,8 @@ Edge cases: if a migration throws, the function exits without running `kUnlock`;
 - A timeout or lost connection marks the connection broken and triggers a 1-second "away" for all threads: other threads get `unavailable()` errors even if their own connection was fine. Handle `unavailable()` as "try again later".
 - `Transaction` destructor rolls back; forgetting `commit()` silently loses work. Nested `Transaction` only undoes its own part with a savepoint; an inner `commit()` does not persist anything until the outer commits.
 - If `commit()` throws, the destructor still rolls back.
-- `transaction_depth` is per connection. If the connection is replaced, a new `Database` starts at 0.
+- `transaction_depth` is per connection. A connection that broke connects again only after the outermost `Transaction` ended, and starts at 0.
+- Code that catches a `DatabaseError` in the middle of a transaction can't go on as if nothing was: `thread_connection()` or `commit()` throws after it. To try something that may fail, put a `Transaction` of its own around it, its savepoint takes only that part back.
 - Migrations are append-only (project rule): never edit a file that may have run; add the next number. The runner only checks the file name, never the content.
 - Migration file names sort as text: keep three-digit zero padding.
 - A failing migration stops start-up and leaves the advisory lock until the connection closes.

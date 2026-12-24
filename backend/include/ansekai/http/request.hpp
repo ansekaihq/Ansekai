@@ -13,10 +13,13 @@ namespace ansekai::http
     // Most bytes of a request, bigger ones are refused
     inline constexpr std::size_t kMaxRequestSize = 16 * 1024;
 
+    // No body is this big, a sum of sizes under it never runs over
+    inline constexpr uint64_t kMaxBodySize = uint64_t(1) << 48;
+
     // Server code and its Kumi graph need more, only the routes under these paths take it: 64 KB of code and 512 KB of graph fit
     inline constexpr std::size_t kMaxLargeRequestSize = 640 * 1024;
     // Routes that take code or long text, a POST to them reaches the bigger limit
-    inline constexpr std::array<std::string_view, 8> kLargeRequestPaths = {
+    inline constexpr std::array<std::string_view, 10> kLargeRequestPaths = {
         "/api/game/plugins",
         "/api/game/loops",
         "/api/game/rooms",     // Room templates
@@ -25,6 +28,8 @@ namespace ansekai::http
         "/api/admin/docs",     // A page of the docs
         "/api/account/avatar", // The picture of an account, its route takes at most 256 KB
         "/mcp",                // An AI assistant saves code through it like the panel does
+        "/api/network/rooms",  // The code of a room and the writes of many, when a call between servers goes over HTTP
+        "/api/network/data",
     };
 
     enum class ParseStatus

@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/site.hpp"
@@ -26,6 +28,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::Row;
 using ansekai::db::Transaction;
@@ -134,26 +137,6 @@ namespace
         text.erase(0, text.find_first_not_of(" \t\r\n"));
         text.erase(text.find_last_not_of(" \t\r\n") + 1);
         return text;
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     bool plain(std::string_view text, std::string_view extra)
@@ -326,7 +309,7 @@ namespace
     Look latest_release(const std::string &repo)
     {
         Fetched fetched = fetch("https://api.github.com/repos/" + repo + "/releases/latest", {"Accept: application/vnd.github+json"});
-        json body = json::parse(fetched.body, nullptr, false);
+        json body = ansekai::core::parse_json(fetched.body);
 
         if (fetched.status == 200 && body.is_object() && body.contains("tag_name") && body["tag_name"].is_string())
         {
@@ -339,7 +322,7 @@ namespace
     Look store_version(const std::string &kind, const std::string &api)
     {
         Fetched fetched = fetch(api);
-        json body = json::parse(fetched.body, nullptr, false);
+        json body = ansekai::core::parse_json(fetched.body);
 
         if (fetched.status != 200)
         {
@@ -487,7 +470,7 @@ namespace
         while (true)
         {
             Fetched fetched = ask_costs(request);
-            json body = json::parse(fetched.body, nullptr, false);
+            json body = ansekai::core::parse_json(fetched.body);
 
             if (fetched.status != 200 || !body.is_object())
             {
@@ -671,7 +654,7 @@ namespace
             return std::nullopt;
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

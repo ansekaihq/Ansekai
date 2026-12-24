@@ -204,9 +204,6 @@ See the table below.
 #### `game_json`
 List entry of a game: `id`, `name`, `createdAt`, `region`, `pending` (state is `pending`), `locked`, `down`. `down` is true when the game is remote and gossip lost its home (`homes::down`), so its pages wait.
 
-#### `is_uuid`
-True for the text form of a UUID (36 chars, dashes in place, hex). Keeps bad ids away from the database, where they would fail as a wrong type.
-
 #### `text_field(body, name)`
 A string field of a JSON object, or `""` when missing or not a string.
 

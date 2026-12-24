@@ -1,6 +1,7 @@
 #include "ansekai/site/secrets.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 
 #include <fcntl.h>
 #include <nlohmann/json.hpp>
@@ -45,7 +46,7 @@ namespace
     // Change the secrets of the alerts with one function, a text that isn't JSON stays as it is
     std::string map_alerts(const std::string &alerts, std::string (*change)(std::string_view))
     {
-        json read = json::parse(alerts, nullptr, false);
+        json read = ansekai::core::parse_json(alerts);
 
         if (!read.is_object())
         {
@@ -236,7 +237,7 @@ void ansekai::site::secrets::seal_stored(db::Database &database)
     {
         std::string sealed = seal_alerts(*rows.front()[0]);
 
-        if (json::parse(sealed, nullptr, false) != json::parse(*rows.front()[0], nullptr, false))
+        if (ansekai::core::parse_json(sealed) != ansekai::core::parse_json(*rows.front()[0]))
         {
             database.query("UPDATE site_settings SET alerts = $1::jsonb", {sealed});
         }

@@ -182,9 +182,6 @@ One step on the pool thread. Creates `usage::cpu::Scope` (counts CPU time of thi
 - Any other `std::exception`: `give_up`. At the end `busy = false`.
 Edge case: a stopping instance that never started still runs its start phase first (because `started` is false) before it stops.
 
-#### `is_uuid(string_view)`
-True for the 36-character form 8-4-4-4-12 with hex digits. Guards ids from the client before they reach SQL.
-
 #### `text_field(const json&, const char*)`
 Returns the string value of a key, or "" if missing or not a string.
 

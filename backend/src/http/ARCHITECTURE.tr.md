@@ -56,7 +56,7 @@ istemci baytları
   -> respond: başlık + gövde (varsa TLS'ten), keep-alive değilse finish_connection
 ```
 
-`Router::handle` sırası: gate, rotayı bul, forward (yalnızca blocking rotalar), handler. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `unavailable()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405.
+`Router::handle` sırası: gate, rotayı bul, forward (yalnızca blocking rotalar), handler. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `unavailable()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405. Bir `HEAD`'in cevabı gövdesiz gider.
 
 ### 2.2 Akışlı yükleme ya da indirme
 
@@ -153,7 +153,7 @@ Neye güvenir: varsayılan olarak ağdan gelen hiçbir şeye. Tek istisna `X-Ans
 
 Neyi kontrol eder:
 - gövdeleri okumadan önce boyut sınırları (`kMaxRequestSize`; `kMaxLargeRequestSize` yalnızca `kLargeRequestPaths` üzerindeki POST için);
-- istek satırı ve başlık biçimi, ikisinde de sekme dışında kontrol karakteri olmaması, `std::from_chars` ile `Content-Length`, `Transfer-Encoding` yok;
+- istek satırı ve başlık biçimi, ikisinde de sekme dışında kontrol karakteri olmaması, `std::from_chars` ile ve en çok `kMaxBodySize` (2^48) olan `Content-Length`, `Transfer-Encoding` yok;
 - WebSocket: ayrılmış bitler, istemci maskesi, bilinen opcode'lar, kontrol çerçevesi en çok 125 ve parçalanmaz, mesaj ve çerçeve boyutu `kMaxSocketMessage`, mesaj içinde mesaj yok, sürüm 13;
 - akış gövdeleri hiçbir zaman `body_left`'i aşmaz;
 - bir adresin (`address_limit`, bir IPv6 /64'ü tek adrestir) ve hepsinin birlikte (`core::descriptors_for_connections`'ın yarısı) bağlantı sayısı;

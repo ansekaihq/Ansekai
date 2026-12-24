@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/mail/mail.hpp"
@@ -21,6 +23,7 @@
  * Usings
  */
 using ansekai::auth::User;
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::http::error_response;
 using ansekai::http::Request;
@@ -77,26 +80,6 @@ namespace
         {"POST", "/api/game/rooms/templates/delete", "delete"},
         {"POST", "/api/game/worlds/delete", "delete"},
     }};
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     std::string text_field(const json &body, const char *name)
     {
@@ -241,7 +224,7 @@ namespace
 
     Response create_key(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -293,7 +276,7 @@ namespace
 
     Response change_scopes(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -330,7 +313,7 @@ namespace
 
     Response delete_key(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

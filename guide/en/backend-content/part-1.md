@@ -217,9 +217,6 @@ Side effects: reads only. Caller: `client_content`. Edge: if the body row vanish
 
 Includes the auth routes (for `request_user`, `is_json`), the players routes (`request_access`, `check_gate`, `add_client_route`), `games/modules.hpp` (`find_game`), and `usage/usage.hpp` (the meter). All handlers are in an anonymous namespace; only `add_routes` is public. Panel routes use `RouteMode::Blocking` (they may run slow database work on a worker thread, not the network loop). They use `ansekai::db::thread_connection()`, the database connection of the current thread.
 
-#### `is_uuid(std::string_view)` (private)
-True when the text is 36 characters with dashes at positions 8, 13, 18, 23 and hex digits elsewhere. It only checks the shape, not the version bits. Used by `panel_game` so that a junk id never reaches SQL.
-
 #### `text_field(const json& body, const char* name)` (private)
 Returns the field as a string, or an empty string if missing or not a string. Used to read `gameId`.
 

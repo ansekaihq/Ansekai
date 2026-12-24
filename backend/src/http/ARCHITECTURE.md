@@ -56,7 +56,7 @@ client bytes
   -> respond: head + body (through TLS if any), finish_connection if not keep-alive
 ```
 
-`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `db::DatabaseError` with `unavailable()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405.
+`Router::handle` order: gate, find route, forward (blocking routes only), handler. Errors, of the gate too: `Busy` of a handler gives 503 `busy`; `db::DatabaseError` with `unavailable()` gives 503 `database_unavailable`; any other `std::exception` gives 500 `internal_error`; no route gives 404 or 405. The answer to a `HEAD` leaves without its body.
 
 ### 2.2 A streaming upload or download
 
@@ -153,7 +153,7 @@ What it trusts: nothing from the network by default. The one exception is `X-Ans
 
 What it checks:
 - size limits before reading bodies (`kMaxRequestSize`, `kMaxLargeRequestSize` only for POST on `kLargeRequestPaths`);
-- request line shape, header shape, no control character but a tab in either, `Content-Length` with `std::from_chars`, no `Transfer-Encoding`;
+- request line shape, header shape, no control character but a tab in either, `Content-Length` with `std::from_chars` and at most `kMaxBodySize` (2^48), no `Transfer-Encoding`;
 - WebSocket: reserved bits, client masking, known opcodes, control frame size 125 and no fragmenting, message and frame size `kMaxSocketMessage`, no message inside a message, version 13;
 - stream bodies never exceed `body_left`;
 - connections of one address (`address_limit`, an IPv6 /64 is one address) and of all together (half of `core::descriptors_for_connections`);

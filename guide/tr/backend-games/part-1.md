@@ -204,9 +204,6 @@ Aşağıdaki tabloya bakın.
 #### `game_json`
 Bir oyunun liste girdisi: `id`, `name`, `createdAt`, `region`, `pending` (state `pending`), `locked`, `down`. `down`, oyun remote olduğunda ve gossip home'unu kaybettiğinde true'dur (`homes::down`), bu yüzden sayfaları bekler.
 
-#### `is_uuid`
-UUID'nin metin biçimi için true (36 karakter, tireler yerinde, hex). Kötü id'leri veritabanından uzak tutar; orada yanlış tip olarak hata verirlerdi.
-
 #### `text_field(body, name)`
 Bir JSON nesnesinin string alanı; yoksa veya string değilse `""`.
 

@@ -5,6 +5,7 @@
 #include "ansekai/billing/money.hpp"
 #include "ansekai/billing/paddle.hpp"
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -231,7 +232,7 @@ namespace
     // What the admin picked for one environment, null when it picked nothing
     json picked_prices(const std::string &environment)
     {
-        json stored = json::parse(ansekai::site::settings()->prices, nullptr, false);
+        json stored = ansekai::core::parse_json(ansekai::site::settings()->prices);
 
         return stored.is_object() && stored.contains(environment) && stored[environment].is_object() ? stored[environment] : json(nullptr);
     }
@@ -346,7 +347,7 @@ namespace
     // Is the free trial of a plan on, the admin turns it off on the admin side; the trial itself and its length are part of the price in Paddle
     bool trial_on(const std::string &plan)
     {
-        json trials = json::parse(ansekai::site::settings()->trials, nullptr, false);
+        json trials = ansekai::core::parse_json(ansekai::site::settings()->trials);
 
         return !trials.is_object() || !trials.contains(plan) || !trials[plan].is_boolean() || trials[plan].get<bool>();
     }
@@ -772,7 +773,7 @@ namespace
             return error_response(404, "payments_off");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -951,7 +952,7 @@ namespace
             return error_response(404, "payments_off");
         }
 
-        auto cents = read_cents(json::parse(request.body, nullptr, false), "cents");
+        auto cents = read_cents(ansekai::core::parse_json(request.body), "cents");
 
         if (!ansekai::auth::is_json(request) || !cents)
         {
@@ -1000,7 +1001,7 @@ namespace
             return error_response(404, "payments_off");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto cents = read_cents(body, "cents");
         std::string game = text(body, "gameId");
 
@@ -1078,7 +1079,7 @@ namespace
             return error_response(404, "payments_off");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -1165,7 +1166,7 @@ namespace
             return error_response(404, "payments_off");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto user = ansekai::auth::request_user(request);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("on") || !body["on"].is_boolean())
@@ -1208,7 +1209,7 @@ namespace
     // Both keep some of it for a smooth stop, so they have a floor
     Response set_stops(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto user = ansekai::auth::request_user(request);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("regionsCents") || !body["regionsCents"].is_number_integer() ||
@@ -1701,7 +1702,7 @@ namespace
         refused_webhooks = 0;
         ansekai::site::alerts::clear("paddle webhook");
 
-        json event = json::parse(request.body, nullptr, false);
+        json event = ansekai::core::parse_json(request.body);
         std::string id = text(event, "event_id");
         std::string type = text(event, "event_type");
         std::string occurred = text(event, "occurred_at");
@@ -2774,7 +2775,7 @@ namespace
     // The admin turns the trial of plans on or off, like {"studio": false}; a subscription that starts in a trial that is off is charged at once
     Response set_trials(const Request &request, const json &wanted)
     {
-        json trials = json::parse(ansekai::site::settings()->trials, nullptr, false);
+        json trials = ansekai::core::parse_json(ansekai::site::settings()->trials);
 
         if (!wanted.is_object() || wanted.empty())
         {
@@ -2975,7 +2976,7 @@ namespace
         }
 
         // Every price sold before that isn't sold now becomes old, its subscriptions keep coming in
-        json stored = json::parse(ansekai::site::settings()->prices, nullptr, false);
+        json stored = ansekai::core::parse_json(ansekai::site::settings()->prices);
         json picked = picked_prices(environment);
         std::vector<Price> old = picked.is_null() ? std::vector<Price>{} : prices_from(picked.value("old", json::array()));
         auto selling = sell.empty() ? chosen.env_prices : sell;
@@ -3037,7 +3038,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (ansekai::auth::is_json(request) && body.is_object() && body.contains("enabled"))
         {

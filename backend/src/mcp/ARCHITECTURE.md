@@ -100,7 +100,7 @@ run(): validate args
 |---|---|
 | No token, bad token, expired token | HTTP 401 with `WWW-Authenticate: Bearer resource_metadata=...` and `error="invalid_token"` if a header was sent |
 | Body is not JSON | HTTP 400, JSON-RPC `-32700` |
-| JSON is not a request object (an array batch too) | HTTP 400, `-32600` |
+| JSON is not a request object (an array batch too), or its `id` is a list or an object | HTTP 400, `-32600` |
 | Notification (no `id`) | HTTP 202, empty body, even for an unknown method |
 | Unknown or hidden tool | HTTP 200, `-32602` |
 | Unknown method | HTTP 200, `-32601` |

@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/site/alerts.hpp"
 #include "ansekai/site/secrets.hpp"
@@ -334,7 +335,7 @@ namespace
 
     std::string code_of(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         return body.is_object() && body.contains("code") && body["code"].is_string() ? body["code"].get<std::string>().substr(0, 40) : "";
     }
@@ -346,7 +347,7 @@ namespace
 
     Response login_second(const ansekai::core::Config &config, const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("ticket") || !body["ticket"].is_string())
         {
@@ -407,7 +408,7 @@ namespace
         }
 
         // A stolen session would turn it on with an app of its own and keep the admin out for good: a reset of the password asks for the code too
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         std::string typed = body.is_object() && body.contains("password") && body["password"].is_string() ? body["password"].get<std::string>() : "";
 

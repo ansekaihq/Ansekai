@@ -30,6 +30,7 @@ using Value = ansekai::db::Value;
 constexpr const char *kUniqueViolation = "23505";
 constexpr const char *kStatementTimeout = "57014"; // query_canceled
 constexpr const char *kLockTimeout = "55P03";      // lock_not_available
+constexpr const char *kFailedTransaction = "25P02"; // in_failed_sql_transaction
 constexpr const char *kUnavailable = "08006"; // connection_failure, also when PostgreSQL stopped answering
 constexpr std::chrono::seconds kAwayFor(1); // After a failure every thread is told at once for this long, then one tries again
 
@@ -99,19 +100,25 @@ bool DatabaseError::too_slow() const
     return state_ == kStatementTimeout || state_ == kLockTimeout;
 }
 
-Database::Database(const std::string &url)
+Database::Database(const std::string &url) : url_(url)
+{
+    connect();
+}
+
+void Database::connect()
 {
     // The timeout of connecting comes first so one in the address wins, a database that takes the connection and never answers ends it
     std::string seconds = std::to_string(std::max<int64_t>(2, std::chrono::duration_cast<std::chrono::seconds>(g_timeout).count()));
     const char *keys[] = {"connect_timeout", "dbname", nullptr};
-    const char *values[] = {seconds.c_str(), url.c_str(), nullptr};
+    const char *values[] = {seconds.c_str(), url_.c_str(), nullptr};
 
     connection_ = PQconnectdbParams(keys, values, 1);
 
     if (PQstatus(connection_) != CONNECTION_OK || PQsetnonblocking(connection_, 1) != 0)
     {
         std::string message = PQerrorMessage(connection_);
-        PQfinish(connection_);
+        PQfinish(std::exchange(connection_, nullptr));
+        broken_ = true;
         went_away();
 
         throw DatabaseError(message, kUnavailable);
@@ -121,6 +128,19 @@ Database::Database(const std::string &url)
 Database::~Database()
 {
     PQfinish(connection_);
+}
+
+void Database::connect_again()
+{
+    PQfinish(std::exchange(connection_, nullptr));
+    broken_ = false;
+    transaction_depth = 0;
+    connect();
+}
+
+bool Database::transaction_failed() const
+{
+    return PQtransactionStatus(connection_) == PQTRANS_INERROR;
 }
 
 bool Database::alive()
@@ -433,13 +453,15 @@ Transaction::~Transaction()
 
     database_.transaction_depth--;
 
-    // A lost connection undoes the work by itself
+    // A lost connection undoes the work by itself. One that is still there but wasn't told, because the database was away for a moment, is given up:
+    // its transaction is open, and the next one on it would keep this work with its own
     try
     {
         database_.execute(depth_ == 0 ? "ROLLBACK" : std::format("ROLLBACK TO SAVEPOINT ansekai_{}", depth_));
     }
     catch (const DatabaseError &)
     {
+        database_.broken_ = true;
     }
 }
 
@@ -448,6 +470,11 @@ Transaction::~Transaction()
  */
 void Transaction::commit()
 {
+    if (database_.transaction_failed())
+    {
+        throw DatabaseError("a statement of the transaction failed before", kFailedTransaction);
+    }
+
     database_.execute(depth_ == 0 ? "COMMIT" : std::format("RELEASE SAVEPOINT ansekai_{}", depth_));
     database_.transaction_depth--;
     finished_ = true;
@@ -495,16 +522,22 @@ void ansekai::db::wait_for_database(std::chrono::seconds at_most)
  */
 Database &ansekai::db::thread_connection()
 {
-    // PostgreSQL can restart while the server runs
-    if (t_connection && !t_connection->alive())
-    {
-        t_connection.reset();
-    }
-
     if (!t_connection)
     {
         throw_if_away();
         t_connection = std::make_unique<Database>(g_url);
+    }
+
+    // PostgreSQL can restart while the server runs
+    if (!t_connection->alive())
+    {
+        if (t_connection->transaction_depth > 0)
+        {
+            throw DatabaseError("the connection to the database broke in the middle of a transaction", kUnavailable);
+        }
+
+        throw_if_away();
+        t_connection->connect_again();
     }
 
     return *t_connection;

@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/billing/billing.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/auth/routes.hpp"
@@ -29,6 +31,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::games::ChangePlan;
 using ansekai::games::CreateGame;
 using ansekai::games::Game;
@@ -67,27 +70,6 @@ namespace
 
         return {{"id", game.id}, {"name", game.name}, {"createdAt", game.created_at}, {"region", game.region},
                 {"pending", game.state == "pending"}, {"locked", game.locked}, {"down", remote && ansekai::network::homes::down(game.home)}};
-    }
-
-    // A bad id can't reach the database, it would fail as a wrong type there
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     std::string text_field(const json &body, const char *name)
@@ -151,7 +133,7 @@ namespace
 
     Response create(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -255,7 +237,7 @@ namespace
     // The owner picks a game of those the plan has no room for to stay open, the game that comes last among the open ones is locked instead
     Response keep_open(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -290,7 +272,7 @@ namespace
 
     Response delete_game(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -334,7 +316,7 @@ namespace
         {
             ansekai::loops::stop_game(id);
             ansekai::players::stop_clients(id);
-            ansekai::cache::drop_game(id);
+            ansekai::cache::drop_game(ansekai::db::id(id));
         }
 
         // A place opened: the oldest locked game is let go
@@ -346,7 +328,7 @@ namespace
 
     Response change_module(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -450,7 +432,7 @@ namespace
 
     Response change_limits(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -539,7 +521,7 @@ namespace
     // The three actions on a player share these checks, only the owner of the game reaches them
     Response player_action(const Request &request, const std::function<bool(ansekai::db::Database &, const std::string &, const std::string &, const json &)> &run)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -572,7 +554,7 @@ namespace
 
     Response change_player_password(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string password = body.is_object() ? text_field(body, "password") : "";
 
         if (password.size() < kMinPlayerPassword || password.size() > kMaxPlayerPassword)
@@ -588,7 +570,7 @@ namespace
 
     Response change_tokens(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -629,7 +611,7 @@ namespace
 
     Response change_guest_cleanup(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -704,7 +686,7 @@ namespace
 
     Response change_google_clients(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -752,7 +734,7 @@ namespace
 
     Response change_auth_method(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -787,7 +769,7 @@ namespace
 
     Response change_sdks(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -834,7 +816,7 @@ namespace
 
     Response set_plan(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

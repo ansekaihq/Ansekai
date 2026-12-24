@@ -1,5 +1,6 @@
 #include "ansekai/data/data.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/leases.hpp"
 #include "ansekai/rooms/watch.hpp"
 #include "ansekai/usage/usage.hpp"
@@ -31,6 +32,9 @@ using json = nlohmann::json;
  */
 constexpr std::size_t kMaxKeySize = 128;
 constexpr int kMaxValueDepth = 32;
+
+// A sum past the biggest double is refused: PostgreSQL would keep it, but nothing that reads JSON takes it back
+#define ANSEKAI_MAX_NUMBER "1.7976931348623157e308::numeric"
 
 #define ANSEKAI_ENTRY_COLUMNS "key, value::text, version, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
@@ -164,7 +168,7 @@ bool ansekai::data::known_access(std::string_view name)
 Rules ansekai::data::parse_rules(const std::string &settings)
 {
     Rules rules;
-    json value = json::parse(settings, nullptr, false);
+    json value = ansekai::core::parse_json(settings);
 
     if (!value.is_object())
     {
@@ -350,7 +354,9 @@ Write ansekai::data::increment_entry(Database &database, const std::string &game
                                "ON CONFLICT (game_id, player_id, key) DO UPDATE "
                                "SET value = to_jsonb((player_data.value #>> '{}')::numeric + $4::numeric), "
                                "version = player_data.version + 1, updated_at = now() "
-                               "WHERE jsonb_typeof(player_data.value) = 'number' RETURNING " ANSEKAI_ENTRY_COLUMNS,
+                               "WHERE CASE WHEN jsonb_typeof(player_data.value) = 'number' "
+                               "THEN abs((player_data.value #>> '{}')::numeric + $4::numeric) <= " ANSEKAI_MAX_NUMBER " ELSE false END "
+                               "RETURNING " ANSEKAI_ENTRY_COLUMNS,
                                {game_id, player_id, key, amount});
 
     if (rows.empty())

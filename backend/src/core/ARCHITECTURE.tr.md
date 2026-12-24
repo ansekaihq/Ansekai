@@ -2,13 +2,13 @@
 
 İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md). Okuma rehberi: [guide/tr/backend-core/README.md](../../../guide/tr/backend-core/README.md) ve [bölüm 1](../../../guide/tr/backend-core/part-1.md).
 
-Dosyalar: `src/core/{allowance,config,disk,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{allowance,config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
+Dosyalar: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` ve `include/ansekai/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog için `ansekai::core::watchdog`).
 
 Kelimeler: **Ansekai** oyun backend'i. **Tsunagi** io_uring ağ motoru (`Loop` ve `Timer` onda). **Kura** Tsunagi üstüne kurulu, callback tabanlı nesne deposu. **main** merkez sunucu, **node** ağdaki başka sunucu, **room** canlı oyun oturumu, **link** bir oyun istemcisinin bağlantısı.
 
 ## 1. Parçalar ve nasıl konuşurlar
 
-Birbirini çağırmayan altı parça. Onları yalnızca `main.cpp` ve diğer modüller çağırır.
+Birbirini çağırmayan sekiz parça. Onları yalnızca `main.cpp` ve diğer modüller çağırır.
 
 ```
                        +-----------------+
@@ -25,6 +25,9 @@ Birbirini çağırmayan altı parça. Onları yalnızca `main.cpp` ve diğer mod
  loops, rooms -------> | allowance       | Allowance: left(key, a_second, waited), spend(key, micros)
                        +-----------------+
  storage, cache -----> | disk            | thread_loop(), wait_for<T>() --> Tsunagi Loop + Kura
+                       +-----------------+
+ dışarıdan okuyan      | json            | parse_json, stored_json, too_deep, text_size
+ her modül ----------> | ids             | is_uuid
                        +-----------------+
 ```
 
@@ -128,6 +131,8 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - Core kimseyi doğrulamaz. Process ortamına ve `.env` dosyasına güvenir (ikisini de sunucuyu çalıştıran kişi yönetir).
 - `Config` sır taşır (`google_client_secret`, `smtp_password`, Paddle anahtarları, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`, `scylla_password`). Core bunları loglamaz; watchdog yalnızca aralığını ve sabit bir hata satırını yazar.
 - `admin_second_step` (`ANSEKAI_ADMIN_SECOND_STEP`, varsayılan true, yalnız tam olarak `false` metni kapatır) admin tarafı açılmadan önce her adminin ikinci adım kurmasını ister; e2e testleri kapatır. `secret_key_path` (`ANSEKAI_SECRET_KEY_FILE`, varsayılan `/etc/ansekai/secret.key`) veritabanındaki sırları (`site_settings`, `network_members` içindeki node sırları, admin doğrulayıcı sırları) kilitleyen anahtarın dosyasını gösterir; core yalnız yolu tutar, dosyayı `site::secrets::configure` okur.
+- `parse_json` en çok 64 seviyeli bir metin alır, geri kalan her şey değer olmadan atılır. Gövdeler, soket mesajları, token'lar ve diğer sunucuların cevapları ondan geçer.
+- `is_uuid` bir id'yi yalnız küçük harfle tanır; böylece bellekte id'siyle bulunan hiçbir şey iki kez durmaz.
 - Core'un yaptığı kontroller: SMTP kipi ve Paddle ortamı değerleri beyaz listeyle sınırlı; `DATABASE_URL` dolu olmalı; zamanlayıcılar alt sınıra çekilir.
 - `Places`, bir adresin ve hepsinin birlikte bir portta kaç bağlantı açık tutabileceğini sınırlar; dosya tanımlayıcıları dosyalara ve veritabanına da kalır.
 - Kontrol olmayanlar: portlar `std::stoi` sonucundan `static_cast<uint16_t>` ile çevrilir, yani 65535'ten büyük değer taşar (unclear: başka kodun bunu denetleyip denetlemediği). Boolean ayarlar tam metin eşleşmesidir (`true`/`false`).
@@ -148,6 +153,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (bir şeridin seli diğerlerinin önüne geçmez: sıra `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (bir şerit payında durur, diğer şeritler yine girer, şeritsiz işler kuyruk dolana kadar girer), `group_limits` (bir grubun on şeridi dört thread'in ikisini alır ve kuyruktaki payı dolar; başka bir grup yine hemen çalışır) ve `lane_threads` (bir şerit dört thread'in ikisini alır, grubunun başka bir şeridi yine çalışır). `ANSEKAI_CHECK` kullanan düz `main()`. `ansekai_add_test(thread_pool_test thread_pool_test.cpp)` ile kayıtlı.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: sahte bir `NOTIFY_SOCKET` ve `WATCHDOG_USEC=3000000`; iki `WATCHDOG=1` datagramı bekler.
 - `backend/tests/e2e/faults.py`: veritabanı uzak kalan bir başlangıç, `WATCHDOG_USEC` ayarlı; 20 sn'den kısa sürede "startup failed" ile çıkmalı, watchdog'a takılıp asılmamalı.
+- `backend/tests/http_test.cpp`: `parse_json`'un derinlik sınırı, string içindeki parantezler ve `stored_json`.
 - `Config`, `wait_for` ve `thread_loop`: doğrudan birim testi yok (unclear: gerçek sunucu ve depolama başlatan e2e çalıştırmaları dışında başka bir test onlara dokunuyor mu). `config.hpp`'yi include eden tek birim testi `auth_test.cpp`.
 
 ## 9. Nasıl eklenir / değiştirilir
@@ -157,4 +163,5 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 3. **Havuz kullan.** `ThreadPool pool(threads, queue_limit, lane_limit);` `if (!pool.submit(game_id, job)) { /* meşgul */ }`; bir oyunu çok istemci paylaşıyorsa `PoolLimits` ve `Lane{address, game_id}`. İşleri kısa tut, kendi hatalarını yakalasınlar.
 4. **Sıradan thread'den Kura çağır.** `auto &loop = thread_loop(); auto result = wait_for<T>(loop, [&](kura::Callback<T> done){ store.op(loop, ..., std::move(done)); });` ve `result`'ı kontrol et. Bir şey döndürmeyen işlemler için `kura::DoneCallback` ve `void` kullan. Asla bir döngü thread'inde değil.
 5. **Watchdog'u değiştir.** `watchdog.cpp`'yi düzenle: `kAskSeconds`, `kStartAtMost`, `run` içindeki URL kurulumu, `do` gövdesindeki bildirim kararı. Route `src/site/alerts.cpp` içinde.
-6. **Eski yorumları düzelt.** `~ThreadPool` header yorumu (kuyruktakileri bırakır) ve `config.hpp`'de `spend_check_seconds` üzerindeki ikinci yorum (`billing_check_seconds`'ı anlatıyor) yanlış; yalnızca yorumu değiştir, sonra rehberi güncelle.
+6. **Yeni bir JSON metni oku.** Dışarıdan gelen için `core::parse_json(text)`, sonra `is_object()` denetimi. Veritabanındaki bir değer için `core::stored_json(text)`. İkisinde de `json::parse` çağırma.
+7. **Eski yorumları düzelt.** `~ThreadPool` header yorumu (kuyruktakileri bırakır) ve `config.hpp`'de `spend_check_seconds` üzerindeki ikinci yorum (`billing_check_seconds`'ı anlatıyor) yanlış; yalnızca yorumu değiştir, sonra rehberi güncelle.

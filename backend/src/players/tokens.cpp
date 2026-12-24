@@ -1,5 +1,7 @@
 #include "ansekai/players/tokens.hpp"
 
+#include "ansekai/core/json.hpp"
+
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -225,7 +227,7 @@ namespace
             return TokenCheck::Invalid;
         }
 
-        json claims = json::parse(*payload, nullptr, false);
+        json claims = ansekai::core::parse_json(*payload);
         auto expires = claims.is_object() && claims.contains("exp") && claims["exp"].is_number_integer() ? std::optional(claims["exp"].get<int64_t>()) : std::nullopt;
 
         return read_claims(claims, game_id, now, expires);
@@ -248,7 +250,7 @@ namespace
             return TokenCheck::Invalid;
         }
 
-        json claims = json::parse(message, nullptr, false);
+        json claims = ansekai::core::parse_json(message);
         auto expires = claims.is_object() && claims.contains("exp") && claims["exp"].is_string() ? read_iso_time(claims["exp"].get<std::string>()) : std::nullopt;
 
         return read_claims(claims, game_id, now, expires);

@@ -322,13 +322,13 @@ Both call `token_settings` first (to make sure the row exists), then UPDATE. The
 Count of guests that a cleanup with these days would delete (the panel preview). It calls `token_settings` first, so it can create the keys row of the game as a side effect.
 
 #### `delete_idle_guests(database)`
-Run by a tick (`main.cpp`, step "guests"). First, for games with cleanup on that are stopped now, sets `guests_from = now()`, so their guests' days start again when they return. Then deletes in batches of 500 until a batch is smaller than 500. Related rows go via the database (sessions, saves, files, seats in rooms by cascade/triggers; the code comment says triggers give the bytes back to the plan). Returns the count.
+Run by a tick (`main.cpp`, step "guests"). First, for games with cleanup on that are stopped now, sets `guests_from = now()`, so their guests' days start again when they return. Then deletes in batches of 500 until a batch is smaller than 500. Related rows go via the database (sessions, saves, files, seats in rooms by cascade/triggers; the code comment says triggers give the bytes back to the plan). The keys of the cache know no rows, so `cache::drop_player` forgets them for each. Returns the count.
 
 #### `list_players(database, game_id, search, offset, limit)`
 Escapes `%`, `_` and `\` in the search so they are plain text, uses `ILIKE`. Guests match as an empty email (so an empty search finds them). Gets the total, the three game-wide numbers, and the page ordered newest first. A session counts as active when `expires_at` is NULL or in the future. Caller: `games/routes.cpp` (the panel route). The MCP tool `list_players` does not call it directly: it calls the HTTP route `/api/game/players`.
 
 #### `delete_player`, `reset_sessions`
-Delete with game check (returns whether a row went). `reset_sessions` first checks the player exists in this game, then deletes the sessions.
+Delete with game check (returns whether a row went), and the keys of the player in the cache with it (`cache::drop_player`): one without an end would stay for good. `reset_sessions` first checks the player exists in this game, then deletes the sessions.
 
 #### `reset_password(database, game_id, player_id, password)`
 Hashes first (slow, outside the transaction), then in a transaction updates only players that have an email (a guest's password would be useless) and deletes all sessions. False when no such player.

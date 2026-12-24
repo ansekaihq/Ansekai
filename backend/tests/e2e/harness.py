@@ -297,6 +297,19 @@ tls_context.check_hostname = False
 tls_context.verify_mode = ssl.CERT_NONE
 
 
+def raw_call(method, path, body=b"", headers=None):
+    """A request with a body as it is, for bytes and for what no JSON writer makes."""
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+
+    try:
+        connection.request(method, path, body or None, {**PANEL, **(headers or {})})
+        response = connection.getresponse()
+
+        return response.status, response.headers, response.read()
+    finally:
+        connection.close()
+
+
 def call(method, path, body=None, cookie=None, content_type="application/json", extra=None, base=BASE):
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
     headers = {}

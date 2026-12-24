@@ -39,7 +39,7 @@ What it calls: `realtime::hub()` (open sockets), `rooms::counts_here()` and `roo
 | File | What it holds | Detail |
 |---|---|---|
 | `backend/include/ansekai/metrics/metrics.hpp` | Public API: `request`, `query`, `game_call`, `game_error`, `game_run`, `tick`, `remote_ticks`, `remote_room_bytes`, `game_bytes`, `configure`, `run`, `add_routes` | [part-1.md, public API](part-1.md#files) |
-| `backend/src/metrics/metrics.cpp` | Constants, `Fold`, `kServerKeys`, `kGameKeys`, `Histogram`, `quantile`, `GameCounts`, counters, `Process`, `disk_used`, `is_uuid`, `Live`, `Last`, `server_point`, `take`, `fold`, `sum_hour`, `Range`, `series`, `may_scrape` | [part-1.md, metrics.cpp](part-1.md#files) |
+| `backend/src/metrics/metrics.cpp` | Constants, `Fold`, `kServerKeys`, `kGameKeys`, `Histogram`, `quantile`, `GameCounts`, counters, `Process`, `disk_used`, `Live`, `Last`, `server_point`, `take`, `fold`, `sum_hour`, `Range`, `series`, `may_scrape` | [part-1.md, metrics.cpp](part-1.md#files) |
 | same file, route handlers | `prometheus`, `admin_metrics`, `member_metrics`, `game_metrics`, public function definitions, `run`, `add_routes` | [part-1.md, routes](part-1.md#files) |
 | `backend/migrations/091_metrics.sql` | Two tables for points, one index | [part-1.md, intro](part-1.md#how-it-works-from-start-to-finish) |
 | Settings and limits | `ANSEKAI_METRICS_MINUTE`, `ANSEKAI_METRICS_TOKEN`, `storage_path`, retention, ranges | [part-1.md, settings](part-1.md#settings-constants-and-limits) |

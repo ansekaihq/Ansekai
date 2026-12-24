@@ -43,7 +43,7 @@ namespace ansekai::http
         // Get the route of a request
         const Route *find(const Request &request) const;
 
-        // Run the handler of the request, or make the error response
+        // Run the handler of the request, or make the error response; the answer to a HEAD has no body
         Response handle(const Request &request) const;
 
         // Set what decides first whether a request is answered at all, it must not block
@@ -56,6 +56,8 @@ namespace ansekai::http
         void set_forward(std::function<std::optional<Response>(const Request &)> forward);
 
     private:
+        Response answer(const Request &request) const;
+
         std::vector<Route> routes_;
         std::function<std::optional<Response>(const Request &)> gate_ = nullptr;
         std::function<std::optional<Response>(const Request &)> forward_ = nullptr;

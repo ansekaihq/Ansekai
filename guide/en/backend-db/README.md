@@ -53,7 +53,7 @@ Source files: [database.hpp](../../../backend/include/ansekai/db/database.hpp), 
 
 ## Key concepts
 
-- **One connection per thread.** `thread_connection()` gives each thread its own `Database`, made the first time it is asked. `Database` is not thread safe.
+- **One connection per thread.** `thread_connection()` gives each thread its own `Database`, made the first time it is asked. `Database` is not thread safe. The object stays the same for the life of the thread, a connection that broke connects again inside of it, but never in the middle of a transaction.
 - **It blocks.** A query waits for PostgreSQL. Never use it on a Tsunagi network thread.
 - **Everything is text.** A `Value` is `std::optional<std::string>`; `nullopt` is SQL NULL.
 - **Limits of a transaction.** Code of games runs with `Limits`: PostgreSQL ends a statement that takes too long or waits too long for a row, `too_slow()` says so.
@@ -61,7 +61,7 @@ Source files: [database.hpp](../../../backend/include/ansekai/db/database.hpp), 
 - **Values travel apart from SQL.** `$1`, `$2` ... mean no SQL injection through `query()`.
 - **Deadlines.** Every wait is a `poll()` with a deadline. A timeout marks the connection broken.
 - **The "away" flag.** After a failure all threads fail fast for 1 second instead of each waiting a full timeout. Callers treat `unavailable()` as "try later".
-- **Transactions are RAII.** The destructor rolls back unless `commit()` ran.
+- **Transactions are RAII.** The destructor rolls back unless `commit()` ran. All or nothing: `commit()` throws when a statement before it failed.
 - **`line_up`** puts everyone who counts and then adds under one name in a line, for the rest of their transaction.
 - **Migrations are append-only.** Never edit a file that may have run; add the next number.
 

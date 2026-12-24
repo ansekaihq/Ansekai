@@ -1,5 +1,7 @@
 #include "ansekai/kumi/graph.hpp"
 
+#include "ansekai/core/json.hpp"
+
 /**
  * Usings
  */
@@ -38,5 +40,5 @@ ansekai::kumi::GraphField ansekai::kumi::read_graph(const json &body)
  */
 json ansekai::kumi::graph_json(const db::Value &text)
 {
-    return text ? json::parse(*text, nullptr, false) : json(nullptr);
+    return text ? ansekai::core::parse_json(*text) : json(nullptr);
 }

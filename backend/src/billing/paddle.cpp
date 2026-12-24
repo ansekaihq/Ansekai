@@ -1,6 +1,7 @@
 #include "ansekai/billing/paddle.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/site/site.hpp"
 
 #include <curl/curl.h>
@@ -115,7 +116,7 @@ Answer ansekai::billing::paddle::call_in(const std::string &environment, std::st
     }
 
     curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &answer.status);
-    json parsed = json::parse(response, nullptr, false);
+    json parsed = ansekai::core::parse_json(response);
 
     if (parsed.is_object())
     {

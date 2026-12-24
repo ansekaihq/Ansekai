@@ -86,12 +86,13 @@ The module writes no other files.
 
 - Connect fails, send fails, wait times out, or the socket breaks: `broken_` is set, `went_away()` starts a 1-second window (`kAwayFor`), a `DatabaseError` with state `08006` is thrown.
 - During that window `query()`, `execute()` and creating a connection throw `08006` at once.
-- The next `thread_connection()` finds `alive()` false (also detects a connection closed while idle) and builds a new `Database`.
+- The next `thread_connection()` finds `alive()` false (also detects a connection closed while idle) and connects again inside the same `Database` (`connect_again`), so references to it stay good. While a `Transaction` is open it throws `08006` in place of that: the work before the break is gone, nothing after it may be kept.
 - Statement errors keep PostgreSQL's SQLSTATE; the connection stays usable.
 - `unavailable()` (state starts with `08`) lets `http/router.cpp` answer 503 `database_unavailable` and lets `main.cpp` retry the last write at shutdown.
 - A timeout drops the connection; no cancel is sent (unclear: no cancel call in this module), so the server may finish the statement.
 - `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction. Only the transaction is over; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
-- `Transaction` destructor rolls back and swallows `DatabaseError`.
+- `Transaction` destructor rolls back and swallows `DatabaseError`. A rollback that couldn't be sent marks the connection `broken_`, its open transaction must not end up in the next one.
+- `commit()` throws (`25P02`) when a statement of the transaction failed before, also when the code caught that error.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.
 
 ## Security boundaries

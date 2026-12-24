@@ -1,5 +1,6 @@
 #include "ansekai/site/site.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/realtime/hub.hpp"
@@ -124,7 +125,7 @@ void ansekai::site::count_numbers(Database &database)
 
         auto answer = ansekai::network::homes::call_member(*row[0], "GET", "/api/network/numbers", "", "",
                                                            ansekai::network::homes::ticket("-", "-", *row[0], std::chrono::seconds(60)));
-        json body = answer && answer->status == 200 ? json::parse(answer->body, nullptr, false) : json();
+        json body = answer && answer->status == 200 ? ansekai::core::parse_json(answer->body) : json();
 
         if (!body.is_object() || !body.contains("online") || !body["online"].is_number_integer() || !body.contains("matches") || !body["matches"].is_number_integer())
         {

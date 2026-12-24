@@ -1,6 +1,7 @@
 #include "ansekai/usage/shared.hpp"
 
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
@@ -74,7 +75,7 @@ namespace
 
         for (const auto &row : database.query("SELECT name, certificate FROM network_members"))
         {
-            read->keys[*row[0]] = ansekai::network::certificate_key(json::parse(*row[1], nullptr, false));
+            read->keys[*row[0]] = ansekai::network::certificate_key(ansekai::core::parse_json(*row[1]));
 
             if (auto found = health.find(*row[0]); found != health.end() && found->second.newest != 0 && found->second.newest < kSignedFormat)
             {
@@ -156,7 +157,7 @@ namespace
             return std::nullopt;
         }
 
-        json numbers = json::parse(body, nullptr, false);
+        json numbers = ansekai::core::parse_json(body);
 
         if (!numbers.is_object() || !numbers.contains("at") || !numbers["at"].is_number_integer())
         {

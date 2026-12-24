@@ -1,5 +1,7 @@
 #include "ansekai/auth/google.hpp"
 
+#include "ansekai/core/json.hpp"
+
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -101,7 +103,7 @@ namespace
         // The decoder counts padding as bytes, JSON ends at the closing brace
         size -= static_cast<int>(std::ranges::count(payload, '='));
 
-        return json::parse(decoded.begin(), decoded.begin() + size, nullptr, false);
+        return ansekai::core::parse_json({reinterpret_cast<const char *>(decoded.data()), static_cast<std::size_t>(size)});
     }
 } // namespace
 
@@ -129,7 +131,7 @@ std::optional<GoogleProfile> ansekai::auth::google_profile(const Config &config,
         return std::nullopt;
     }
 
-    json response = json::parse(*body, nullptr, false);
+    json response = ansekai::core::parse_json(*body);
     if (!response.is_object() || !response.contains("id_token") || !response["id_token"].is_string())
     {
         return std::nullopt;

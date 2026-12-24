@@ -50,7 +50,7 @@ Neyi çağırır: Tsunagi (loop, TCP akışları, zamanlayıcılar), `core::Thre
 
 | Dosya | Ne içerir | Nerede okunur |
 |---|---|---|
-| `include/ansekai/http/request.hpp` | `kMaxRequestSize`, `kMaxLargeRequestSize`, `kLargeRequestPaths`, `ParseStatus`, `Request`, `ParseResult`, `parse_request`, `parse_head` | [bölüm 1](part-1.md#backendincludeansekaihttprequesthpp--istek-tipi-boyut-sınırları-ayrıştırma-fonksiyonları) |
+| `include/ansekai/http/request.hpp` | `kMaxRequestSize`, `kMaxBodySize`, `kMaxLargeRequestSize`, `kLargeRequestPaths`, `ParseStatus`, `Request`, `ParseResult`, `parse_request`, `parse_head` | [bölüm 1](part-1.md#backendincludeansekaihttprequesthpp--istek-tipi-boyut-sınırları-ayrıştırma-fonksiyonları) |
 | `src/http/request.cpp` | ayrıştırıcı ve özel yardımcıları, `Request::header/keep_alive/cookie/query_value`, `size_limit` | [bölüm 1](part-1.md#backendsrchttprequestcpp--ayrıştırıcı) |
 | `include/ansekai/http/response.hpp` | `Response`, `error_response`, `redirect_response`, `busy_response`, `Busy`, `status_text`, `response_head` | [bölüm 1](part-1.md#backendincludeansekaihttpresponsehpp--cevap-tipi) |
 | `src/http/response.cpp` | yukarıdakilerin tanımları | [bölüm 1](part-1.md#backendsrchttpresponsecpp--gerçeklemeler) |

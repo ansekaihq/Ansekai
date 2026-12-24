@@ -1,5 +1,6 @@
 #include "ansekai/realtime/realtime.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -119,7 +120,7 @@ bool ansekai::realtime::known_access(std::string_view name)
 Rules ansekai::realtime::parse_rules(const std::string &settings)
 {
     Rules rules;
-    json value = json::parse(settings, nullptr, false);
+    json value = ansekai::core::parse_json(settings);
 
     if (!value.is_object())
     {
@@ -159,7 +160,7 @@ std::string ansekai::realtime::change_text(const Change &change)
 {
     json text = {{"event", "realtime"}, {"path", change.path}, {"revision", change.revision}, {"deleted", !change.value}};
 
-    text["value"] = change.value ? json::parse(*change.value) : json(nullptr);
+    text["value"] = change.value ? ansekai::core::stored_json(*change.value) : json(nullptr);
 
     return text.dump();
 }

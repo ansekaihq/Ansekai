@@ -4,7 +4,7 @@
 
 ## Bu modül nedir
 
-**Ansekai** bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) konuştuğu tek bir C++ sunucu programı ve oyun yapanlar için bir web paneli. `backend-core`, diğer tüm backend modüllerinin altındaki küçük temel katmandır. Birbirinden bağımsız altı parçası var:
+**Ansekai** bir oyun backend'idir: oyun istemcilerinin (Godot, Unity, web, native) konuştuğu tek bir C++ sunucu programı ve oyun yapanlar için bir web paneli. `backend-core`, diğer tüm backend modüllerinin altındaki küçük temel katmandır. Birbirinden bağımsız sekiz parçası var:
 
 - **Config**: sunucunun bütün ayarlarını tutan tek bir `Config` struct'ı. `load_config` ortam değişkenlerinden doldurur, `load_env_file` önce bir `.env` dosyasını okur.
 - **Disk yardımcısı**: `thread_loop` ve `wait_for`. **Kura** projenin nesne deposudur. **Tsunagi** üzerine kuruludur; Tsunagi io_uring tabanlı ağ/IO motorudur ve bir `Loop` (olay döngüsü) üzerinde callback'lerle çalışır. Sıradan bir thread'in döngüsü yoktur. Bu yardımcı her thread'e bir döngü verir ve Kura'nın cevabı gelene kadar thread'i bekletir.
@@ -12,6 +12,8 @@
 - **Places**: bir adresin ve bütün adreslerin birlikte kaç bağlantı tutabileceği. Bağlantı bir `Place` (yer) tutar ve giderken geri verir.
 - **Allowance**: her anahtarın (örneğin bir oyunun) paylaşılan thread'lerden bir saniyede ne kadar zaman alabileceği. Fazlasını alan, geri ödenene kadar bekler.
 - **Watchdog**: sunucunun kendi `/api/health` adresini soran ve systemd'ye "yaşıyorum" diyen thread. Sunucu donarsa systemd yeniden başlatır.
+- **JSON**: dışarıdan gelen her JSON metninin geçtiği okuyucu, iç içe en çok 64 liste ve nesne sınırıyla, ve daha önce kaydedilmiş değerlerin okuyucusu.
+- **Kimlikler**: `is_uuid`, sunucunun bir id için tek denetimi.
 
 ## Nerede durur
 
@@ -23,6 +25,7 @@
  http, link, webtransport ------ Places ---------------------> core ---> limits (source_of)
  loops, rooms ------------------ Allowance ------------------> core
  storage, cache ------- thread_loop, wait_for ---------------> core ---> tsunagi + kura
+ her modül --------------------- parse_json, is_uuid --------> core
  core/watchdog -- HTTP GET /api/health --> src/site/alerts.cpp (route burada)
  core/watchdog -- NOTIFY_SOCKET datagram --> systemd
 ```
@@ -39,6 +42,8 @@ Core yalnızca C++ standart kütüphanesini, libcurl'u (watchdog), Tsunagi'yi ve
 | `include/ansekai/core/places.hpp` | `Places` sınıfı, `Places::Place`, `descriptors_for_connections` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreplaceshpp--bağlantıların-yerleri) |
 | `include/ansekai/core/thread_pool.hpp` | `Lane`, `PoolLimits`, `ThreadPool` sınıfı | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorethread_poolhpp--threadpool-sınıfının-bildirimi) |
 | `include/ansekai/core/watchdog.hpp` | `watchdog::run` bildirimi | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorewatchdoghpp--systemd-watchdogunun-bildirimi) |
+| `include/ansekai/core/json.hpp`, `src/core/json.cpp` | `kMaxJsonDepth`, `too_deep`, `parse_json`, `text_size`, `stored_json` | [bölüm 1](part-1.md#ansekaibackendincludeansekaicorejsonhpp--json-okumak) |
+| `include/ansekai/core/ids.hpp`, `src/core/ids.cpp` | `is_uuid` | [bölüm 1](part-1.md#ansekaibackendincludeansekaicoreidshpp--id-nedir) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL sabitleri | [bölüm 1](part-1.md#ansekaibackendsrccoreconfigcpp--ortamı-confige-okur) |
 | `src/core/disk.cpp` | `thread_loop` | [bölüm 1](part-1.md#ansekaibackendsrccorediskcpp--thread-başına-döngü) |
 | `src/core/allowance.cpp` | `left`, `spend`, ne kadar borçlanılabildiği | [bölüm 1](part-1.md#ansekaibackendsrccoreallowancecpp--zamanı-geri-ödemek) |

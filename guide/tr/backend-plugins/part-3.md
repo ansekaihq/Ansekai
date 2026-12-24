@@ -44,9 +44,6 @@ Dosya dışındaki çağıranlar: `src/main.cpp` açılışta `add_routes` çağ
 #### `struct Target` (anonim isim alanı)
 Bir çağrının hangi eklentiye düştüğünü söyler: `id`, `name`, `version` (hangi kod), `public_call` (rpc giriş yapmadan çağrılabiliyorsa true). `client_call`, `fire` ve `run_due_jobs` içinde kurulur.
 
-#### `is_uuid(text)`
-Metin 36 karakterliyse, 8, 13, 18, 23. konumlarda tire, diğer yerlerde onaltılık (hex) rakam varsa true döner. Kötü id'leri veritabanına varmadan reddetmek için kullanılır. Örnek: `"123e4567-e89b-12d3-a456-426614174000"` geçer, `"abc"` geçmez.
-
 #### `text_field(body, name)`
 JSON'dan bir metin alanı okur. Alan yoksa ya da metin değilse `""` döner. Asla hata fırlatmaz.
 

@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/kumi/graph.hpp"
 #include "ansekai/core/allowance.hpp"
 #include "ansekai/core/thread_pool.hpp"
@@ -42,6 +44,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Row;
@@ -649,26 +652,6 @@ namespace
         instance->busy = false;
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -853,7 +836,7 @@ namespace
 
     std::optional<Response> read_panel_call(const Request &request, PanelCall &call)
     {
-        call.body = json::parse(request.body, nullptr, false);
+        call.body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !call.body.is_object())
         {
@@ -899,7 +882,7 @@ namespace
 
     Response panel_create(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

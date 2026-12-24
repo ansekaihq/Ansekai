@@ -120,9 +120,6 @@ Süreç durumunu Linux `/proc` üzerinden okur: CPU saniyeleri (`/proc/self/stat
 #### `double disk_used()`
 `disk_folder`'ın bulunduğu diskin kullanılan yüzdesi, `std::filesystem::space` ile. Hata veya sıfır kapasitede 0 döndürür.
 
-#### `bool is_uuid(std::string_view)`
-36 karakterlik, onaltılık rakam ve tirelerden oluşan bir metin için true döndürür (gevşek bir kontrol, katı bir UUID ayrıştırması değil). Oyun olmayan anahtarları oyun satırlarından uzak tutmak ve `id` sorgusunu doğrulamak için kullanılır.
-
 #### `struct Live` ve `live_games()`
 `Live`, bir oyun için connections, rooms, room_players değerlerini tutar. `live_games`, `realtime::hub().open_by_game()` (yalnızca uuid anahtarlar; bir odanın soketinin anahtarı oda ve oyuncudan oluşur, uuid değildir, bu yüzden atlanır ve odayla birlikte sayılır) ve `rooms::counts_here()` ile bir harita doldurur.
 

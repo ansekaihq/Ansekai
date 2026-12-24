@@ -149,6 +149,9 @@ True when the tool has no scope or the token's `scopes` include it. Used in `too
 #### `Response answer(int status, const json &body)`
 Builds an HTTP response with the JSON body, `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`.
 
+#### `bool known_id(const json &id)`
+What JSON-RPC names an id: a text, a number or null. It comes back in the answer as it is, so anything else is an invalid request (HTTP 400, `-32600`, with a null `id`).
+
 #### `json rpc_error(const json &id, int code, std::string_view message)`
 JSON-RPC error object. Codes used: -32700 parse error, -32600 invalid request, -32602 unknown tool, -32601 method not found.
 
@@ -168,7 +171,7 @@ The request handler of `POST /mcp`; described in the flow above. Details:
 - `tools/list`: only allowed tools.
 - `tools/call`: `name` and `arguments` (non-object arguments become `{}`). Unknown or not allowed tool: JSON-RPC error -32602 "Unknown tool: name" (a tool without the scope looks unknown on purpose).
 - anything else: -32601.
-- Messages without `id` (notifications) get `202` with an empty body, even for an unknown method. Batches (JSON arrays) are rejected as invalid request (the message must be an object).
+- Messages without `id` (notifications) get `202` with an empty body, even for an unknown method. Batches (JSON arrays) are rejected as invalid request (the message must be an object), and so is an `id` that is a list or an object.
 - Auth runs before parsing, so a bad token never sees parse errors.
 
 #### `Response preflight(const Request &)`

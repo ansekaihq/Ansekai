@@ -1,5 +1,6 @@
 #include "ansekai/games/modules.hpp"
 
+#include "ansekai/core/ids.hpp"
 #include "ansekai/players/players.hpp"
 
 #include <algorithm>
@@ -191,24 +192,7 @@ bool ansekai::games::plugin_key(std::string_view module)
 {
     constexpr std::string_view prefix = "plugin:";
 
-    if (!module.starts_with(prefix) || module.size() != prefix.size() + 36)
-    {
-        return false;
-    }
-
-    std::string_view id = module.substr(prefix.size());
-
-    for (std::size_t index = 0; index < id.size(); index++)
-    {
-        bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-        if (dash ? id[index] != '-' : !std::isxdigit(static_cast<unsigned char>(id[index])))
-        {
-            return false;
-        }
-    }
-
-    return true;
+    return module.starts_with(prefix) && ansekai::core::is_uuid(module.substr(prefix.size()));
 }
 
 /**

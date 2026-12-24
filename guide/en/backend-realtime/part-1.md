@@ -224,9 +224,6 @@ Constants: `kMaxValueSize = 4096` bytes of JSON text, `kMaxRules = 200`, `kDefau
 #### `access_name(access)`
 Enum to text for JSON replies.
 
-#### `is_uuid(text)`
-36 chars, dashes at 8, 13, 18, 23, hex elsewhere.
-
 #### `text_field(body, name)`
 String field or empty string.
 

@@ -113,10 +113,6 @@ Reads a string field from a JSON object; returns an empty string if missing or n
 
 Cuts spaces, tabs, CR, LF from both ends. (Careful: if the text is all blanks, `find_first_not_of` returns `npos` and the first `erase` removes everything; the second erase then runs on an empty string, which is fine.)
 
-#### `is_uuid(text)`
-
-True only for the 36-char form 8-4-4-4-12 hex with dashes. Used before putting an id into SQL as a UUID so a bad id gives 404 instead of a database error.
-
 #### `plain(text, extra)`
 
 True when the text is not empty and every char is a letter/digit or one of the `extra` characters. A white-list check for names, versions and URL parts.
@@ -238,7 +234,7 @@ An account can fill a form (kind individual or company, name, plan, purpose, mes
 
 `kPageSize = 50`, `kNameMax = 120`, `kPurposeMax = 500`, `kMessageMax = 2000`.
 
-#### `text_field`, `trimmed`, `is_uuid`
+#### `text_field`, `trimmed`
 
 Same small helpers as in other files. `trimmed` here uses `std::isspace` on both ends.
 
@@ -286,7 +282,7 @@ When `settings.pre_registration` is on, signing up (email/password or Google) do
 
 `kPageSize = 50`.
 
-#### `text_field`, `is_uuid`
+#### `text_field`
 
 Same helpers as elsewhere.
 
@@ -457,7 +453,7 @@ Fills the public "status" strip (90 days, uptime, incidents) and the admin incid
 
 `kDownToOpen = 2` (minutes in a row a region is down before the outage shows; one missed gossip beat is no outage), `kGapToCount = 3` (minutes without a check before the unchecked time counts as down), `kDays = 90`, `kMaxTitle = 120`, `kMaxBody = 4000`, `kHeartbeatSeconds = 5`.
 
-#### `text_field`, `is_uuid`
+#### `text_field`
 
 Same helpers.
 
@@ -589,12 +585,12 @@ Registers `GET /api/admin/users`, and POST `hold`, `gift`, `cancel-plan`.
 - Migrations are append-only: when you add a column for these tables, add a new migration, never edit an old one.
 - `admin_settings` with a changed `unlimited` walks every user; it can be slow on a big database.
 - `down_for` in `run_status` lives only in memory; after a restart a region that was down starts counting from 1 again (the open incident row is reused because of the `NOT EXISTS` guard).
-- Helpers such as `text_field`, `is_uuid`, `trimmed` are copied in several files (anonymous namespaces) and not shared; a fix in one does not reach the others. Also `operations.cpp`'s `trimmed` differs from `plan_requests.cpp`'s.
+- Helpers such as `text_field` and `trimmed` are copied in several files (anonymous namespaces) and not shared; a fix in one does not reach the others. Also `operations.cpp`'s `trimmed` differs from `plan_requests.cpp`'s.
 - An admin without a second step gets 404 from every admin route except `admin_state` and the second-factor routes. A test or a local server that signs in as admin with a password alone needs `ANSEKAI_ADMIN_SECOND_STEP=false`.
 
 ## How to change it
 
-1. **Add a new admin route** (for example in users): write a handler in the anonymous namespace of the right file; begin with `admin_of(request)` and return `error_response(404, "not_found")` if missing; parse JSON with `json::parse(request.body, nullptr, false)` and check `auth::is_json(request)`; register it in the `add_*_routes` function at the bottom with `RouteMode::Blocking`. Return JSON with `.dump()` in `Response{.body = ...}`.
+1. **Add a new admin route** (for example in users): write a handler in the anonymous namespace of the right file; begin with `admin_of(request)` and return `error_response(404, "not_found")` if missing; parse JSON with `core::parse_json(request.body)` and check `auth::is_json(request)`; register it in the `add_*_routes` function at the bottom with `RouteMode::Blocking`. Return JSON with `.dump()` in `Response{.body = ...}`.
 2. **Add a new store kind to Operations**: add the kind in `version_api` (return the API address, or a marker like `"unity"` if there is none), read its answer in `store_version`, give it a name in `store_name`, and add it to the allowed kinds in `save_listing`. If the database has a CHECK on `kind`, add a new migration (never edit an old one).
 3. **Add a new site setting**: add a migration for the `site_settings` column, add the field to `struct Settings` in `include/ansekai/site/site.hpp`, add it at the end of the SELECT in `site::load` and read it from the row (keep the column order), include it in `settings_json` if the frontend needs it, and read it in `admin_settings` (use "left out keeps current" like `docsUrl`). Add a CHANGELOG line under Unreleased.
 4. **Open a game-style route to clients on a private site or on nodes**: add its path prefix to `kGamePaths` in `site.cpp` (and increase the array size in the type).

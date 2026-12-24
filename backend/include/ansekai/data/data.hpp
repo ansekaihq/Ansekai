@@ -46,7 +46,7 @@ namespace ansekai::data
         Done,
         VersionConflict, // Someone wrote after the client read
         TooManyKeys,
-        NotANumber,
+        NotANumber, // Or a sum that no number can hold
         StorageFull // The cloud saves of the plan are full
     };
 

@@ -137,7 +137,7 @@ All memory state is lost on restart; the minute of a crash is lost, rows already
 - `/api/network/metrics`: needs a ticket that `homes::read_ticket` accepts, with user `-` and game `-`, and a valid range; otherwise 404. The main creates this ticket with a 60 s life.
 - `/api/game/metrics`: needs a signed-in user (`auth::request_user`, else 401), a uuid-shaped `id` and `games::find_game` for that user (the owner only), else 404 `game_not_found`.
 - `range` is checked by `range_of` (fixed names) and gives 400 `invalid_range` otherwise. SQL always uses bound parameters; the only formatted SQL is the table name from a fixed two-item list in `sum_hour`.
-- Trusted input: the numbers pushed by other modules and the `rooms` table. Game ids from callers are only used as map keys and checked with `is_uuid` before a row is written. `is_uuid` is a loose check (36 chars of hex and dashes); the SQL cast `::uuid` is the strict one.
+- Trusted input: the numbers pushed by other modules and the `rooms` table. Game ids from callers are only used as map keys and checked with `is_uuid` before a row is written.
 - `admin_metrics` forwards the raw `range` text into the member URL without encoding; it was already validated by `range_of`, so only fixed names get through.
 
 ## 7. Performance limits

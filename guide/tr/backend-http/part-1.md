@@ -52,7 +52,10 @@ Sabit, 16 KB. Normal rotalarda kabul edilen en büyük istek (başlık + gövde)
 Sabit, 640 KB. `kLargeRequestPaths` içindeki yollara yapılan POST'lar için sınır. Yorum, 64 KB kod ve 512 KB Kumi grafiğinin sığdığını söylüyor (Kumi, Luau'ya derlenen görsel betik sistemidir). Ayrıca `server.cpp` içinde `kMaxPending` hesabında kullanılır.
 
 #### `kLargeRequestPaths`
-Büyük gövde taşıyabilen yol önekleri (prefix) için `std::array<std::string_view, 8>`: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (rotanın kendisi en fazla 256 KB alır), `/mcp`. Önek eşleşmesi kullanılır, yani `/api/game/plugins/anything` de büyük sınırı alır. Yalnızca POST istekleri sayılır.
+Büyük gövde taşıyabilen yol önekleri (prefix) için `std::array<std::string_view, 10>`: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (rotanın kendisi en fazla 256 KB alır), `/mcp`, `/api/network/rooms` ve `/api/network/data` (HTTP üzerinden gittiklerinde sunucular arası çağrılar). Önek eşleşmesi kullanılır, yani `/api/game/plugins/anything` de büyük sınırı alır. Yalnızca POST istekleri sayılır.
+
+#### `kMaxBodySize`
+2^48 bayt. Hiçbir gövde bu kadar büyük değildir, akış rotalarınınki de. Bunun üstündeki bir `Content-Length`, kimse onunla hesap yapmadan reddedilir; böylece boyutların toplamı hiç taşmaz.
 
 #### `enum class ParseStatus`
 Ayrıştırma sonucu: `Done` (tam bir istek hazır), `Incomplete` (daha fazla bayt lazım), `Invalid` (HTTP değil), `TooLarge` (sınırın üstünde), `Unsupported` (geçerli HTTP ama bu sunucunun konuşmadığı, örneğin `Transfer-Encoding: chunked`).
@@ -118,7 +121,7 @@ Verinin ilk baytlarına bakar: `POST ` ile başlıyorsa ve yol `kLargeRequestPat
 2. Başlığın kendisi 16 KB'den büyükse: `TooLarge`.
 3. `request`'i sıfırlar, istek satırını ve başlıkları ayrıştırır (hata olursa `Invalid`).
 4. Herhangi bir `Transfer-Encoding` başlığı `Unsupported` verir.
-5. `Content-Length`, `std::from_chars` ile ayrıştırılır; anlamsız değer ya da sondaki fazladan karakterler `Invalid` verir.
+5. `Content-Length`, `std::from_chars` ile ayrıştırılır; anlamsız değer ya da sondaki fazladan karakterler `Invalid`, `kMaxBodySize` üstündeki bir sayı `TooLarge` verir.
 Yorumu not edin: sunucu yavaş bir gövdenin her parçasında başlığı yeniden ayrıştırır, bu yüzden ucuz kalmalıdır.
 
 #### `parse_request` (tanım)
@@ -139,7 +142,7 @@ Verilen durumla JSON `{"error":"<code>"}` üretir. `code` programlar içindir ve
 `Retry-After: 1` ile 503 `busy`. Anlamı: sunucuda şu an yer yok, istek çalışmadı, istemci tekrar gönderebilir.
 
 #### `struct Busy`
-Bir istisna (`std::runtime_error`). Yer bulamayan işler fırlatır, örneğin bir parola özeti için boş yuva (slot) kalmadığında `auth/crypto.cpp`. `Router::handle` bunu yakalar ve `busy_response` cevabı verir.
+Bir istisna (`std::runtime_error`). Yer bulamayan işler fırlatır, örneğin bir parola özeti için boş yuva (slot) kalmadığında `auth/crypto.cpp`, oyuncuların verisi uzun süre kullanımdayken `data/leases.cpp`. `Router::handle` bunu yakalar ve `busy_response` cevabı verir.
 
 #### `status_text`
 Bir durumun neden ifadesi (reason phrase). Bilinenler: 200, 201, 302, 400, 401, 404, 405, 409, 431, 500, 501, 503. Başka her şey `"Unknown"` verir (yani 403, 429 vb. "Unknown" olarak gönderilir; istemciler bunu kabul eder ama tuhaf görünür).
@@ -169,7 +172,7 @@ Rotalar sunucu başlamadan önce eklenir ve başladıktan sonra yalnızca okunur
 - `add(method, path, handler, mode = Inline)`
 - `add_stream(method, path, open)`
 - `find(request)` `const Route *` ya da null döndürür
-- `handle(request)` tüm hattı çalıştırır ve her zaman bir `Response` döndürür
+- `handle(request)` tüm hattı çalıştırır ve her zaman bir `Response` döndürür; bir `HEAD` isteğininkinin gövdesi yoktur
 - `set_gate(fn)`, `gate(request)`: ilk kontrol; dolu bir optional cevabın kendisidir. Bloklamamalıdır (inline rotalar için ağ iş parçacığında da çalışır).
 - `set_forward(fn)`: yalnızca blocking rotalar için; bir cevap döndürürse işleyici atlanır. `main.cpp` bunu ayarlar, böylece başka bir sunucuda yaşayan oyunların istekleri oraya gönderilir.
 
@@ -185,7 +188,7 @@ Verilen modla bir rota ekler.
 Doğrusal tarama, ilk eşleşme kazanır. Maliyet rota sayısıyla artar (istek başına bir tarama; `serve` içinde iki kez çalışabilir).
 
 #### `Router::handle`
-Sıra: gate; rotayı bul; (blocking ise ve forward ayarlıysa) forward; işleyici. Fırlatan bir gate de yakalanır: veritabanı yoksa 503 `database_unavailable`, değilse "failed at the gate" satırı ve 500 `internal_error`. Gerisinin istisnaları: `Busy` 503 busy olur; `unavailable()` olan `db::DatabaseError` 503 `database_unavailable` olur; diğer `DatabaseError` ve her `std::exception` stderr'e `METHOD PATH failed: what` yazar ve 500 `internal_error` verir. Rota yoksa: aynı yola sahip başka methodlu bir rota varsa 405 `method_not_allowed`; yoksa 404 `not_found`. Not: Bir Stream rotasının işleyicisi boştur, bu yüzden `handle` hiçbirine çağrılmamalıdır; `serve` bunları daha önce `open_stream` fonksiyonuna gönderir (boş bir `std::function` çağırmak `bad_function_call` fırlatır, bu da 500 olur). Ayrıca `std::exception` olmayan bir fırlatma yakalanmaz.
+İşi yapan private `answer`'ı çağırır ve bir `HEAD`'in cevabından gövdeyi çıkarır: bu method için yalnız başlık gidebilir, bir proxy gövdenin baytlarını sonraki cevabın başı sanardı. `answer` içindeki sıra: gate; rotayı bul; (blocking ise ve forward ayarlıysa) forward; işleyici. Fırlatan bir gate de yakalanır: veritabanı yoksa 503 `database_unavailable`, değilse "failed at the gate" satırı ve 500 `internal_error`. Gerisinin istisnaları: `Busy` 503 busy olur; `unavailable()` olan `db::DatabaseError` 503 `database_unavailable` olur; diğer `DatabaseError` ve her `std::exception` stderr'e `METHOD PATH failed: what` yazar ve 500 `internal_error` verir. Rota yoksa: aynı yola sahip başka methodlu bir rota varsa 405 `method_not_allowed`; yoksa 404 `not_found`. Not: Bir Stream rotasının işleyicisi boştur, bu yüzden `handle` hiçbirine çağrılmamalıdır; `serve` bunları daha önce `open_stream` fonksiyonuna gönderir (boş bir `std::function` çağırmak `bad_function_call` fırlatır, bu da 500 olur). Ayrıca `std::exception` olmayan bir fırlatma yakalanmaz.
 
 #### `Router::set_gate`, `Router::set_forward`, `Router::gate`
 Ayarlayıcılar (setter) ve gate sorgusu. Gate ayarlı değilse `gate`, `nullopt` döndürür.
@@ -513,7 +516,7 @@ Son olarak `loop.run()`.
 ## Nasıl değiştirilir
 
 1. **Normal bir rota ekleme.** Özelliğin sahibi olan modülde (örneğin `src/<module>/routes.cpp`), `server.router().add("POST", "/api/...", handler, RouteMode::Blocking)` çağırın. Veritabanına dokunuyorsa ya da özetleme yapıyorsa `Blocking` kullanın; `Inline` yalnızca sadece bellekte yapılan iş için. Hatalar için `error_response(status, "code")` döndürün. `src/http` içinde değişiklik gerekmez.
-2. **Daha büyük bir gövdeye izin verme.** Yol önekini `request.hpp` içindeki `kLargeRequestPaths` dizisine ekleyin ve dizi boyutunu artırın (`std::array<..., 8>` içindeki `8`). Sınır `kMaxLargeRequestSize` değeridir (`server.cpp` içindeki `kMaxPending` değerinin onunla birlikte büyüdüğünü kontrol edin). İşleyiciniz yine de kendi daha küçük sınırını kontrol etmelidir.
+2. **Daha büyük bir gövdeye izin verme.** Yol önekini `request.hpp` içindeki `kLargeRequestPaths` dizisine ekleyin ve dizi boyutunu artırın (`std::array<..., 10>` içindeki `10`). Sınır `kMaxLargeRequestSize` değeridir (`server.cpp` içindeki `kMaxPending` değerinin onunla birlikte büyüdüğünü kontrol edin). İşleyiciniz yine de kendi daha küçük sınırını kontrol etmelidir.
 3. **Akış rotası ekleme (büyük yükleme ya da indirme).** `Exchange` sınıfından türeyen bir sınıf yazın (gövde alıyorsanız `write`, `finish` ve cevabın bir `length` değeri varsa `read` üzerine yazın), sonra `storage/routes.cpp` gibi `router.add_stream(method, path, open)` ile kaydedin. `open` havuzda çalışır; reddetmek için bir `Response` döndürün. Yavaş işi `blocking` üzerinde yapmak ve `loop.post` ile loop'a dönmek için `StreamContext` kullanın; iş `Returning(context.jobs)` yakalar ve bir oyununsa `game:<id>` grubunda durur.
 4. **Bir durum kodu metni ekleme.** `response.cpp` içindeki `status_text` fonksiyonuna bir `case` ekleyin.
 5. **Bir sınırı ya da zaman aşımını değiştirme.** `server.cpp` başındaki sabitleri (zaman aşımları, akış hızlandırma) ya da `server.hpp` içindeki `ServerOptions` varsayılanlarını düzenleyin. Havuz boyutu ve kuyruk `ServerOptions`'tan gelir ve `main.cpp` tarafından config'ten doldurulur.

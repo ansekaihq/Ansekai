@@ -4,6 +4,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/routes.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/routes.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
@@ -592,7 +593,7 @@ namespace
     // Every transport ends here, so all of them follow the same rules
     Response http_call(const Request &request, const std::function<Response(const GameAccess &, const json &)> &run)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -641,7 +642,7 @@ namespace
     // Keys of the TCP and UDP ports travel inside TLS, nothing else on this server hands out secrets
     Response open_link(const Config &config, SessionTable &sessions, const Request &request)
     {
-        json wanted = json::parse(request.body, nullptr, false);
+        json wanted = ansekai::core::parse_json(request.body);
         std::string module = wanted.is_object() && wanted.contains("module") ? text_field(wanted, "module") : "auth";
 
         if ((!ansekai::games::known_module(module) && !ansekai::games::plugin_key(module)) || ansekai::games::http_only(module))
@@ -679,7 +680,7 @@ Response ansekai::players::link_session(const Config &config, SessionTable &sess
 
     if (access.key_exchange != "tls")
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto public_key = body.is_object() ? from_hex(text_field(body, "publicKey")) : std::nullopt;
 
         if (public_key)
@@ -869,7 +870,7 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
 
     try
     {
-        json body = json::parse(message, nullptr, false);
+        json body = ansekai::core::parse_json(message);
 
         if (!body.is_object())
         {
@@ -1049,7 +1050,7 @@ Response ansekai::players::socket_accept(const Request &request, std::string &ga
 std::string ansekai::players::socket_message(const std::string &game_id, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message,
                                             std::string_view transport)
 {
-    json body = json::parse(message, nullptr, false);
+    json body = ansekai::core::parse_json(message);
     json id = body.is_object() ? body.value("id", json(nullptr)) : json(nullptr);
 
     return R"({"id":)" + id.dump() + R"(,"reply":)" + ansekai::players::link_call(game_id, transport, ip, channel, message) + "}";

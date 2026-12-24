@@ -61,6 +61,11 @@
 - Security: `POST /api/setup` asks for the setup code that `install.sh` prints, when `ANSEKAI_SETUP_TOKEN` is set.
 - Mail: codes go out before everything else, 4 mails at a time, and a code that ran out isn't sent any more. An address signs up 30 times an hour at most. The mail about a plan request names the account, its words stay on the admin page.
 - CI: the end to end tests no longer fail now and then on a busy machine. The files of a deleted world or game are seen on their way to the trash, the sweep could take them before the test looked; a player that plays on gets 5 seconds for its 20 ticks. Under the sanitizers a time a server must keep is 3 times longer (`E2E_SLOWER`), and the server of `test_file_limit` runs without the vptr check of UBSan, which needs a descriptor to look at an object and reported every type as wrong without one. ThreadSanitizer leaves libcrypto alone like the Cassandra driver: OpenSSL 3 reads its shared tables without a lock, two TLS starts on two threads looked like a race.
+- Player Data: a sum that no number can hold is refused with `not_a_number` and the number from before stays. A value like that from before comes back as null and no longer closes the data of its player.
+- API: an id is written in small letters, one with capitals is refused.
+- API: JSON goes 64 lists and objects deep at most, a deeper body gets `invalid_request`. The `id` of a call to `/mcp` is a text, a number or null.
+- HTTP: the answer to a `HEAD` has no body.
+- Database: when the connection breaks in the middle of a run or a request nothing of it is kept, whatever the code catches, and the next one starts on a new connection.
 
 ## 1.18.0
 

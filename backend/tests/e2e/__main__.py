@@ -118,6 +118,7 @@ PLAN = [
     Step(server_code, server_code.test_loops),
     Step(server_code, server_code.test_physics),
     Step(server_code, server_code.test_hostile_arguments),
+    Step(server_code, server_code.test_lost_transaction),
     Step(rooms, rooms.test_rooms),
     Step(rooms, rooms.test_room_fairness),
     Step(rooms, rooms.test_limit_races),

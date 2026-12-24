@@ -76,7 +76,8 @@ Tek bir canlı bağlantı. Beklerken bloklar, bu yüzden hiçbir zaman bir ağ t
 - `void execute(sql, timeout = {})`: bir ya da birçok ifadeyi, parametresiz çalıştırır, hiçbir şey döndürmez.
 - `bool alive()`: bağlantı hâlâ sağlam mı.
 - `int transaction_depth = 0`: bu bağlantıdaki açık `Transaction` sayısının herkese açık sayacı. Başka kod okur: `data/leases.cpp`, bir transaction içinde olup olmadığına karar vermek için `transaction_depth > 0` kontrolü yapar (o durumda işleri farklı geri alır).
-- private `results(timeout)`, `connection_` (`pg_conn *`), `broken_` (bağlantının ölü olduğu anlaşılınca ayarlanır).
+- `void connect_again()`: bağlantı koptuktan sonra yeniden bağlanır. Nesne aynı nesne kalır; ona referans tutan herkes yeni bağlantıyla devam eder.
+- private `connect()`, `transaction_failed()` ve `results(timeout)`, `url_`, `connection_` (`pg_conn *`), `broken_` (bağlantının ölü olduğu anlaşılınca ayarlanır). `Transaction` arkadaş (friend) sınıftır, bunları okur ve ayarlar.
 
 #### `struct Limits`
 Bir transaction'ın ifadelerinin ne kadar sürebileceği (`statement`) ve başkasının tuttuğu bir satırı ne kadar bekleyebileceği (`lock`), milisaniye olarak. PostgreSQL daha uzun süren ifadeyi ve onunla transaction'ı bitirir, bağlantı sağlam kalır. Sıfır, limit yok demektir.
@@ -98,7 +99,7 @@ Açık transaction bitene kadar bir ad altında sıraya girer. Sayıp sonra ekle
 Genel URL'yi ve varsayılan sorgu zaman aşımını ayarlar. Başlangıçta, herhangi bir `thread_connection()` çağrısından önce bir kez çağrılır.
 
 #### `Database &thread_connection()`
-Bu thread'in bağlantısını döndürür; öldüyse yeniden bağlanır.
+Bu thread'in bağlantısını döndürür; öldüyse yeniden bağlanır. Bir transaction içindeyse bunun yerine fırlatır.
 
 #### `void wait_for_database(std::chrono::seconds at_most)`
 Sunucu başlangıcında PostgreSQL bağlantı kabul edene kadar bekler.
@@ -137,10 +138,16 @@ Private yardımcı. Durum `PGRES_TUPLES_OK` ya da `PGRES_COMMAND_OK` ise geçer.
 Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır, `too_slow()` iki sabitle karşılaştırır.
 
 #### `Database::Database(const std::string &url)`
-`PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
+URL'yi saklar ve private `connect()`'i çağırır; o, `PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `broken_` diye işaretler, `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
 
 #### `Database::~Database()`
 `PQfinish`. Bağlantıyı serbest bırakır.
+
+#### `void Database::connect_again()`
+Eski bağlantıyı kapatır, `transaction_depth` 0 ile baştan başlar ve bağlanır. `thread_connection()` çağırır, asla bir transaction içinde değil.
+
+#### `bool Database::transaction_failed() const` (özel)
+Açık transaction'ın bir ifadesi başarısız olduysa true (libpq'nun `PQTRANS_INERROR` durumu). PostgreSQL bundan sonra diğer her ifadeyi reddeder ve bir `COMMIT`'e geri alarak cevap verir.
 
 #### `bool Database::alive()`
 `thread_connection()` tarafından, bağlantıyı vermeden önce çağrılır. `broken_` ayarlıysa ya da libpq durumun OK olmadığını söylüyorsa false döndürür. Aksi hâlde okunabilir veri için sıfır süreli bir `poll()` yapar. Boşta bir bağlantıda okunacak bir şey olmamalıdır; varsa `PQconsumeInput` onu okur ve bu, PostgreSQL'in bağlantıyı kapattığını ortaya çıkarır. Bu başarısız olursa `broken_` ayarlanır ve false döner. Neden: sunucu tarafından boşta kapatılmış bir bağlantı, gerçek bir ifade onun üzerinde başarısız olmadan önce burada bulunur.
@@ -156,7 +163,7 @@ Adımlar:
 5. Boşaltma (flush) döngüsü: `PQflush`, veri hâlâ gönderilmemişse 1 döndürür. Okuma ya da yazma için bekler ve her seferinde `PQconsumeInput` çağırır. Flush'tan `-1` gelirse "the connection to the database broke" fırlatır.
 6. Okuma döngüsü: `PQconsumeInput`, ardından `PQisBusy` olmadığı sürece `PQgetResult` alınır. Null sonuç "başka sonuç yok" demektir: bağlantı OK değilse fırlatır, değilse her şeyi döndürür. Hâlâ meşgulse `wait(POLLIN)` yapılıp tekrarlanır.
 
-Sınır durumları: buradan herhangi bir fırlatmadan sonra bağlantı `broken_` olur ve yeniden kullanılamaz. Thread'in bir sonraki `thread_connection()` çağrısı `alive()` değerinin false olduğunu görür ve yenisini oluşturur. Zaman aşımına uğrayan bir sorguyu sunucu hâlâ işliyor olabilir (bağlantı sadece bırakılır, iptal gönderilmez: (belirsiz: bu dosyada `PQcancel` yok)).
+Sınır durumları: buradan herhangi bir fırlatmadan sonra bağlantı `broken_` olur ve yeniden kullanılamaz. Thread'in bir sonraki `thread_connection()` çağrısı `alive()` değerinin false olduğunu görür ve yeniden bağlanır. Zaman aşımına uğrayan bir sorguyu sunucu hâlâ işliyor olabilir (bağlantı sadece bırakılır, iptal gönderilmez: (belirsiz: bu dosyada `PQcancel` yok)).
 
 #### `Rows Database::query(sql, values, timeout)`
 Parametreli tek bir ifade çalıştırır.
@@ -181,10 +188,10 @@ URL'yi `g_url` içine taşır, `g_timeout` değerini ayarlar. Kilit yok: diğer 
 Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır, limit varsa tek seferde `BEGIN; SET LOCAL statement_timeout = ...; SET LOCAL lock_timeout = ...`: `SET LOCAL` transaction ile biter, bu bağlantıdaki bir sonrakinde hiçbiri kalmaz. Daha derinse `SAVEPOINT ansekai_<depth>`. Sonra `transaction_depth` değerini artırır. `execute` fırlatırsa sayaç artırılmaz (artırma sonradan gelir).
 
 #### `Transaction::~Transaction()`
-`commit()` zaten çalıştıysa hiçbir şey yapmaz. Aksi hâlde `transaction_depth` değerini azaltır ve `ROLLBACK` (derinlik 0) ya da `ROLLBACK TO SAVEPOINT ansekai_<depth>` çalıştırır. Geri alma sırasındaki `DatabaseError` yutulur: kaybolan bir bağlantı işi zaten kendiliğinden geri alır. `ROLLBACK TO SAVEPOINT` savepoint'i PostgreSQL'de canlı bırakır, ancak aynı isim yalnızca aynı derinlikteki yeni bir transaction tarafından yeniden kullanılır, bu sorun değildir.
+`commit()` zaten çalıştıysa hiçbir şey yapmaz. Aksi hâlde `transaction_depth` değerini azaltır ve `ROLLBACK` (derinlik 0) ya da `ROLLBACK TO SAVEPOINT ansekai_<depth>` çalıştırır. Geri alma sırasındaki `DatabaseError` yutulur ve bağlantı `broken_` diye işaretlenir: kaybolan bir bağlantı işi zaten kendiliğinden geri alır; hâlâ duran ama veritabanı bir an uzakta olduğu için haberi olmayan birinde ise transaction açık kalmıştır. Onun üzerindeki bir sonraki transaction bu işi de kendisiyle birlikte saklardı. `ROLLBACK TO SAVEPOINT` savepoint'i PostgreSQL'de canlı bırakır, ancak aynı isim yalnızca aynı derinlikteki yeni bir transaction tarafından yeniden kullanılır, bu sorun değildir.
 
 #### `void Transaction::commit()`
-`COMMIT` (derinlik 0) ya da `RELEASE SAVEPOINT ansekai_<depth>` çalıştırır, derinliği azaltır, `finished_` değerini ayarlar. `execute` fırlatırsa `finished_` false kalır; bu yüzden yıkıcı geri almayı dener ve derinliği azaltır.
+Transaction'ın bir ifadesi daha önce başarısız olduysa, kod o hatayla ne yapmış olursa olsun `25P02` durumlu bir `DatabaseError` fırlatır: PostgreSQL `COMMIT`'e hatasız cevap verir ve hiçbir şey saklamazdı. Aksi hâlde `COMMIT` (derinlik 0) ya da `RELEASE SAVEPOINT ansekai_<depth>` çalıştırır, derinliği azaltır, `finished_` değerini ayarlar. Fırlatırsa `finished_` false kalır; bu yüzden yıkıcı geri almayı dener ve derinliği azaltır.
 
 #### `std::string ansekai::db::id(std::string_view text)`
 8, 13, 18 ve 23. yerlerinde tire, kalan her yerinde hex rakamı olan 36 karakterlik bir metin olduğu gibi, geri kalan her şey `00000000-0000-0000-0000-000000000000` olarak döner. Kimliğin dışarıdan ya da koddan geldiği yerde kullanılır: `auth`, `billing`, `data/leases.cpp`, `mcp`, `metrics`, `plugins/vm.cpp`, `rooms/network.cpp` ve `site/users.cpp`. Veritabanından gelen kimlikler onsuz karşılaştırılır.
@@ -196,7 +203,7 @@ Mevcut derinliği hatırlar. Derinlik 0 ise `BEGIN` çalıştırır, limit varsa
 Başlangıçta `main.cpp` içinde çağrılır. `thread_connection()` çağırarak döner. `DatabaseError` olursa: son tarih geçtiyse yeniden fırlatır; geçmediyse en fazla 10 saniyede bir stderr'e "waiting for the database: ..." yazar ve `kAwayFor` (1 sn) kadar uyur; bu, tam olarak "away" bayrağının bittiği andır. Yan etki: çağıran thread (ana thread), `t_connection` içinde saklanan canlı bir bağlantıyla sonlanır.
 
 #### `Database &ansekai::db::thread_connection()`
-Bu thread'in `alive()` olmayan bir bağlantısı varsa onu bırakır. Hiç bağlantısı yoksa `throw_if_away()` çağırır, sonra `Database(g_url)` oluşturur. Referansı döndürür. Referans, bağlantıyı ölü bulan bir sonraki çağrıya kadar geçerli kalır; bu yüzden yavaş işler boyunca uzun süre saklamayın: `thread_connection()` fonksiyonunu yeniden çağırın. `src/` içinde yaklaşık 41 dosya bunu kullanır.
+Bu thread'in bağlantısı yoksa `throw_if_away()` çağırır, sonra `Database(g_url)` oluşturur. `alive()` olmayan bir bağlantısı varsa: bir transaction içinde `DatabaseError` (`08006`) fırlatır, çünkü bağlantı kopmadan önce yapılanlar gitmiştir ve ondan sonraki hiçbir şey saklanmamalıdır; dışında ise `throw_if_away()` ve `connect_again()` çağırır. Referansı döndürür. Referans thread yaşadıkça geçerlidir, nesne asla değiştirilmez. `src/` içinde yaklaşık 41 dosya bunu kullanır.
 
 ### `include/ansekai/db/migrations.hpp` — migration giriş noktası
 
@@ -254,7 +261,8 @@ Sınır durumları: bir migration fırlatırsa fonksiyon `kUnlock` çalıştırm
 - Zaman aşımı ya da kaybolan bağlantı, bağlantıyı broken işaretler ve tüm thread'ler için 1 saniyelik bir "away" tetikler: diğer thread'ler, kendi bağlantıları sağlam olsa bile `unavailable()` hataları alır. `unavailable()` durumunu "daha sonra tekrar dene" olarak ele alın.
 - `Transaction` yıkıcısı geri alır; `commit()` unutulursa iş sessizce kaybolur. İç içe `Transaction`, yalnızca kendi kısmını savepoint ile geri alır; iç `commit()`, dış commit olana kadar hiçbir şeyi kalıcı yapmaz.
 - `commit()` fırlatırsa yıkıcı yine de geri alır.
-- `transaction_depth` bağlantı başınadır. Bağlantı değiştirilirse yeni bir `Database` 0'dan başlar.
+- `transaction_depth` bağlantı başınadır. Kopan bir bağlantı ancak en dıştaki `Transaction` bittikten sonra yeniden bağlanır ve 0'dan başlar.
+- Bir transaction'ın ortasında `DatabaseError` yakalayan kod, hiçbir şey olmamış gibi devam edemez: ondan sonra `thread_connection()` ya da `commit()` fırlatır. Başarısız olabilecek bir şeyi denemek için etrafına kendi `Transaction`'ını koyun, savepoint'i yalnız o bölümü geri alır.
 - Migration'lar yalnızca eklenir (append-only, proje kuralı): çalışmış olabilecek bir dosyayı asla düzenlemeyin; bir sonraki numarayı ekleyin. Çalıştırıcı yalnızca dosya adını kontrol eder, içeriği asla.
 - Migration dosya adları metin olarak sıralanır: üç haneli sıfır dolgusunu koruyun.
 - Başarısız bir migration başlangıcı durdurur ve advisory lock'u bağlantı kapanana kadar bırakmaz.

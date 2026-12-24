@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/site.hpp"
@@ -20,6 +22,7 @@
  * Usings
  */
 using ansekai::auth::User;
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::Row;
 using ansekai::http::error_response;
@@ -144,26 +147,6 @@ namespace
     }};
 
     std::string public_url;
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     std::string text_field(const json &body, const char *name)
     {
@@ -624,7 +607,7 @@ namespace
      */
     Response register_client(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!body.is_object())
         {
@@ -887,7 +870,7 @@ namespace
             return error_response(401, "unauthorized");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!body.is_object())
         {
@@ -985,7 +968,7 @@ namespace
             return error_response(401, "unauthorized");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         auto &database = ansekai::db::thread_connection();
         auto row = body.is_object() ? pending(database, text_field(body, "request")) : std::nullopt;
 
@@ -1061,7 +1044,7 @@ namespace
 
     Response token(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!body.is_object())
         {
@@ -1164,7 +1147,7 @@ namespace
     // RFC 7009: the answer is the same whether the token was known or not
     Response revoke(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!body.is_object())
         {
@@ -1247,7 +1230,7 @@ namespace
             return error_response(401, "unauthorized");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
         std::string client = body.is_object() ? text_field(body, "client") : "";
         auto rows = ansekai::db::thread_connection().query("DELETE FROM oauth_grants WHERE user_id = $1 AND client_id = $2 RETURNING id", {user->id, client});
 

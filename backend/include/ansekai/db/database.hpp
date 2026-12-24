@@ -60,14 +60,26 @@ namespace ansekai::db
         // Is the connection still good, one that PostgreSQL closed while it sat idle is found here before a statement fails on it
         bool alive();
 
+        // Connect again after the connection broke. The object stays the same one, whoever holds it goes on with the new connection
+        void connect_again();
+
         // Transactions that are open now, one inside another becomes a savepoint
         int transaction_depth = 0;
 
     private:
+        friend class Transaction;
+
+        // Connect, throws DatabaseError on failure
+        void connect();
+
+        // Did a statement fail in the transaction that is open, PostgreSQL saves nothing of it anymore
+        bool transaction_failed() const;
+
         // Wait for the results of what was sent
         std::vector<pg_result *> results(std::chrono::milliseconds timeout);
 
-        pg_conn *connection_;
+        std::string url_;
+        pg_conn *connection_ = nullptr;
         bool broken_ = false;
     };
 
@@ -93,7 +105,7 @@ namespace ansekai::db
         Transaction(const Transaction &) = delete;
         Transaction &operator=(const Transaction &) = delete;
 
-        // Keep the work
+        // Keep the work, throws DatabaseError when a statement of it failed before: PostgreSQL would answer that and keep nothing
         void commit();
 
     private:
@@ -114,7 +126,8 @@ namespace ansekai::db
     // Set the address that thread_connection() uses and how long a query may take
     void configure(std::string url, std::chrono::milliseconds timeout);
 
-    // Get the connection of this thread, it connects again if the old one is broken
+    // Get the connection of this thread, it connects again if the old one is broken. Inside a transaction it throws instead: what was done before
+    // the connection broke is gone, so nothing after it may be kept
     Database &thread_connection();
 
     // Wait until the database takes a connection, the error of the last try once the time is up

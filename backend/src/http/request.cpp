@@ -282,6 +282,12 @@ ParseResult ansekai::http::parse_head(std::string_view data, Request &request, u
     {
         auto [end, error] = std::from_chars(length.data(), length.data() + length.size(), body_size);
 
+        if (error == std::errc::result_out_of_range || (error == std::errc() && body_size > kMaxBodySize))
+        {
+            body_size = 0;
+            return {ParseStatus::TooLarge, 0};
+        }
+
         if (error != std::errc() || end != length.data() + length.size())
         {
             return {ParseStatus::Invalid, 0};

@@ -560,6 +560,8 @@ end)
     time.sleep(0.2)
     check(read("loop/count") is None, "a stopped loop does nothing")
 
+    # One loop has one name, a second spelling of it would run it a second time
+    check(panel("start", {"loopId": counter.upper()})[0] == 404, "an id in capitals is no id")
     check(panel("start", {"loopId": counter})[0] == 200, "start")
     time.sleep(2.05)
     count = read("loop/count")
@@ -1196,6 +1198,69 @@ end, { public = true })
     check(add()[0] == 200, "the next one finds the database as good as before")
     logs = json.loads(call("GET", f"/api/game/plugins?id={game_id}", cookie=owner)[2])["logs"]
     check(any("took too long" in line["message"] for line in logs), f"the log says why, got {logs[:3]}")
+
+
+def test_lost_transaction():
+    """The connection to the database breaks in the middle of a run: nothing of the run stays, whatever its code catches, and the server goes on."""
+    owner = new_account("lost.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for lost transactions")
+    game_id = json.loads(create_game(owner, "Lost Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "players")
+    session = json.loads(call("POST", "/api/players/register", {"email": "lost@example.com", "password": "a good password"}, extra=key)[2])
+    who, player = {**key, "Authorization": f"Bearer {session['token']}"}, session["player"]["id"]
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "lost", "source": """
+ansekai.rpc("quick", function(ctx) ansekai.data.increment(ctx.player, "quick", 1) return true end)
+ansekai.rpc("slow", function(ctx)
+  ansekai.data.set(ctx.player, "before", 1)
+  local failed = 0
+  for round = 1, 40 do
+    local good = pcall(ansekai.data.increment, ctx.player, "turns", 1)
+    failed += good and 0 or 1
+  end
+  pcall(ansekai.data.set, ctx.player, "after", 1)
+  return failed
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the code")
+    check(call("POST", "/api/plugins/call", {"name": "slow"}, extra=who)[0] == 200, "it works while the database does")
+    sql(DATABASE, f"DELETE FROM player_data WHERE player_id = '{player}'")
+    answers = []
+
+    # Runs wait at the row of the player while somebody holds it, their connections end there
+    for _ in range(4):
+        holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-c", f"BEGIN; SELECT 1 FROM players WHERE id = '{player}' FOR UPDATE; SELECT pg_sleep(1); ROLLBACK"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.3)
+        callers = [threading.Thread(target=lambda: answers.append(call("POST", "/api/plugins/call", {"name": "slow"}, extra=who)[0])) for _ in range(4)]
+
+        for caller in callers:
+            caller.start()
+
+        time.sleep(0.4)
+        sql(DATABASE, f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{DATABASE}' AND state <> 'idle' AND pid <> pg_backend_pid() AND query NOT LIKE '%pg_sleep%'")
+
+        for caller in callers:
+            caller.join()
+
+        holder.wait()
+        time.sleep(1.2)
+
+    check(any(status != 200 for status in answers), f"runs lost their connection, got {answers}")
+    ended = answers.count(200)
+    ending = time.time() + 10
+
+    while call("POST", "/api/plugins/call", {"name": "quick"}, extra=who)[0] != 200 and time.time() < ending:
+        time.sleep(0.2)
+
+    # Every run left all of its work or none, the next ones on the same connections brought nothing of it along
+    for _ in range(12):
+        check(call("POST", "/api/plugins/call", {"name": "quick"}, extra=who)[0] == 200, "runs after it work")
+
+    turns = sql(DATABASE, f"SELECT coalesce((SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = 'turns'), '0')")
+    check(int(turns) == 40 * ended, f"{ended} runs were kept with 40 turns each, got {turns}")
+    marks = sql(DATABASE, f"SELECT count(*) FROM player_data WHERE player_id = '{player}' AND key IN ('before', 'after')")
+    check(int(marks) == (2 if ended else 0), f"and nothing of the others, got {marks} keys")
 
 
 def test_plugin_settings():

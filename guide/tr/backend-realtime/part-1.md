@@ -224,9 +224,6 @@ Sabitler: `kMaxValueSize = 4096` bayt JSON metni, `kMaxRules = 200`, `kDefaultPa
 #### `access_name(access)`
 JSON yanıtları için enum'dan metne.
 
-#### `is_uuid(text)`
-36 karakter, 8, 13, 18, 23. konumlarda tire, diğerlerinde hex.
-
 #### `text_field(body, name)`
 Metin alanı veya boş metin.
 

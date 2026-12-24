@@ -113,10 +113,6 @@ Bir JSON nesnesinden string alanı okur; alan yoksa ya da string değilse boş s
 
 İki uçtan boşluk, sekme, CR, LF keser. (Dikkat: metin tamamen boşluksa `find_first_not_of` `npos` döndürür ve ilk `erase` her şeyi siler; ikinci `erase` boş string üzerinde çalışır, bu sorun değildir.)
 
-#### `is_uuid(text)`
-
-Yalnızca tireli, 36 karakterlik 8-4-4-4-12 onaltılık biçim için doğrudur. Bir kimliği SQL'e UUID olarak koymadan önce kullanılır; böylece kötü bir kimlik veritabanı hatası yerine 404 verir.
-
 #### `plain(text, extra)`
 
 Metin boş değilse ve her karakter bir harf/rakam ya da `extra` karakterlerinden biriyse doğrudur. İsimler, sürümler ve URL parçaları için beyaz liste (white-list) kontrolüdür.
@@ -238,7 +234,7 @@ Bir hesap bir form doldurabilir (tür bireysel ya da şirket, isim, plan, amaç,
 
 `kPageSize = 50`, `kNameMax = 120`, `kPurposeMax = 500`, `kMessageMax = 2000`.
 
-#### `text_field`, `trimmed`, `is_uuid`
+#### `text_field`, `trimmed`
 
 Diğer dosyalardaki aynı küçük yardımcılar. Buradaki `trimmed` her iki uçta `std::isspace` kullanır.
 
@@ -286,7 +282,7 @@ Sorgularda kullanılan sütun listesi: `r.id ... r.status` ve ISO UTC string ola
 
 `kPageSize = 50`.
 
-#### `text_field`, `is_uuid`
+#### `text_field`
 
 Başka yerlerdeki aynı yardımcılar.
 
@@ -457,7 +453,7 @@ Herkese açık "status" şeridini (90 gün, çalışma süresi, olaylar) ve yön
 
 `kDownToOpen = 2` (kesintinin görünmesi için bir bölgenin üst üste kaç dakika kapalı olması gerektiği; kaçırılmış tek bir gossip atışı kesinti sayılmaz), `kGapToCount = 3` (kontrol edilmeyen sürenin kapalı sayılması için kontrolsüz geçmesi gereken dakika), `kDays = 90`, `kMaxTitle = 120`, `kMaxBody = 4000`, `kHeartbeatSeconds = 5`.
 
-#### `text_field`, `is_uuid`
+#### `text_field`
 
 Aynı yardımcılar.
 
@@ -589,12 +585,12 @@ Kendi iş parçacığındaki döngü: her turda, kurulumu yapılmışsa ve rol `
 - Migration'lar yalnızca eklemelidir (append-only): bu tablolara sütun eklerken yeni bir migration ekleyin, eskisini asla düzenlemeyin.
 - `unlimited` değişen bir `admin_settings` her kullanıcıyı dolaşır; büyük bir veritabanında yavaş olabilir.
 - `run_status` içindeki `down_for` yalnızca bellekte yaşar; yeniden başlatmadan sonra kapalı olan bir bölge saymaya yeniden 1'den başlar (açık olay satırı `NOT EXISTS` korumasından dolayı yeniden kullanılır).
-- `text_field`, `is_uuid`, `trimmed` gibi yardımcılar birkaç dosyada (anonim namespace'lerde) kopyalanmıştır ve paylaşılmaz; birindeki bir düzeltme diğerlerine ulaşmaz. Ayrıca `operations.cpp` içindeki `trimmed`, `plan_requests.cpp` içindekinden farklıdır.
+- `text_field` ve `trimmed` gibi yardımcılar birkaç dosyada (anonim namespace'lerde) kopyalanmıştır ve paylaşılmaz; birindeki bir düzeltme diğerlerine ulaşmaz. Ayrıca `operations.cpp` içindeki `trimmed`, `plan_requests.cpp` içindekinden farklıdır.
 - İkinci adımı olmayan admin, `admin_state` ve ikinci adım route'ları dışındaki her admin route'undan 404 alır. Yalnız parolayla admin girişi yapan bir test veya yerel sunucu `ANSEKAI_ADMIN_SECOND_STEP=false` ister.
 
 ## Nasıl değiştirilir
 
-1. **Yeni bir yönetici route'u ekleme** (örneğin users içinde): doğru dosyanın anonim namespace'inde bir handler yazın; `admin_of(request)` ile başlayın ve yoksa `error_response(404, "not_found")` döndürün; JSON'u `json::parse(request.body, nullptr, false)` ile ayrıştırın ve `auth::is_json(request)` kontrol edin; en alttaki `add_*_routes` fonksiyonunda `RouteMode::Blocking` ile kaydedin. JSON'u `Response{.body = ...}` içinde `.dump()` ile döndürün.
+1. **Yeni bir yönetici route'u ekleme** (örneğin users içinde): doğru dosyanın anonim namespace'inde bir handler yazın; `admin_of(request)` ile başlayın ve yoksa `error_response(404, "not_found")` döndürün; JSON'u `core::parse_json(request.body)` ile ayrıştırın ve `auth::is_json(request)` kontrol edin; en alttaki `add_*_routes` fonksiyonunda `RouteMode::Blocking` ile kaydedin. JSON'u `Response{.body = ...}` içinde `.dump()` ile döndürün.
 2. **Operations'a yeni bir mağaza türü ekleme**: türü `version_api` içine ekleyin (API adresini ya da yoksa `"unity"` gibi bir işareti döndürün), cevabını `store_version` içinde okuyun, `store_name` içinde bir isim verin ve `save_listing` içindeki izin verilen türlere ekleyin. Veritabanında `kind` üzerinde bir CHECK varsa yeni bir migration ekleyin (eskisini asla düzenlemeyin).
 3. **Yeni bir site ayarı ekleme**: `site_settings` sütunu için bir migration ekleyin, alanı `include/ansekai/site/site.hpp` içindeki `struct Settings`'e ekleyin, `site::load` içindeki SELECT'in sonuna ekleyin ve satırdan okuyun (sütun sırasını koruyun), ön yüz ihtiyaç duyuyorsa `settings_json` içine koyun ve `admin_settings` içinde okuyun (`docsUrl` gibi "atlanırsa mevcut korunur" kuralını kullanın). Unreleased altına bir CHANGELOG satırı ekleyin.
 4. **Oyun tarzı bir route'u özel bir sitede ya da node'larda istemcilere açma**: yol önekini `site.cpp` içindeki `kGamePaths` listesine ekleyin (ve türdeki dizi boyutunu artırın).

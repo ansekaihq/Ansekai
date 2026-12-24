@@ -1,5 +1,7 @@
 #include "ansekai/players/google.hpp"
 
+#include "ansekai/core/json.hpp"
+
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/bn.h>
@@ -153,7 +155,7 @@ namespace
             return std::nullopt;
         }
 
-        json document = json::parse(body, nullptr, false);
+        json document = ansekai::core::parse_json(body);
 
         if (!document.is_object() || !document.contains("keys") || !document["keys"].is_array())
         {
@@ -290,7 +292,7 @@ std::optional<GoogleAccount> ansekai::players::verify_google_token(std::string_v
     }
 
     // Only RS256, a token can't pick a weaker algorithm or none
-    json header = json::parse(*header_text, nullptr, false);
+    json header = ansekai::core::parse_json(*header_text);
 
     if (!header.is_object() || header.value("alg", "") != kRs256Header || header.value("kid", "").empty())
     {
@@ -304,7 +306,7 @@ std::optional<GoogleAccount> ansekai::players::verify_google_token(std::string_v
         return std::nullopt;
     }
 
-    json claims = json::parse(*payload, nullptr, false);
+    json claims = ansekai::core::parse_json(*payload);
 
     if (!claims.is_object())
     {

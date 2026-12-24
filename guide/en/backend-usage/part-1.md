@@ -323,9 +323,6 @@ For every game of the account on this server (deleted ones too, since their use 
 #### `Month remote_month(account, month_name, paid = {}, Month *extra = nullptr)`
 Asks ScyllaDB for what other nodes reported: the signed rows of the month (`shared::heard`), and `monthly_usage` and `monthly_compute` only for members from before signed rows (`shared::from_before`). Returns empty if the node has no name or ScyllaDB is not connected. Rows of this node are skipped. If `extra` is given and the row's node is in `paid`, its use goes to `extra` instead.
 
-#### `bool is_uuid(std::string_view)`
-True for 36 characters with dashes at 8, 13, 18, 23 and hex digits elsewhere.
-
 #### `Response game_usage(const Request &)`
 The handler of `GET /api/game/usage?id=<game id>`.
 - 401 `not_signed_in` if `auth::request_user` fails; 404 `game_not_found` if the id is not a UUID or `games::find_game` does not find a game of this user.

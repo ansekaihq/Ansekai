@@ -1,6 +1,7 @@
 #include "ansekai/usage/spend.hpp"
 
 #include "ansekai/auth/plans.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/site/site.hpp"
@@ -37,7 +38,7 @@ namespace
     SpendRules parse_rules(const std::string &text)
     {
         SpendRules rules;
-        json read = json::parse(text, nullptr, false);
+        json read = ansekai::core::parse_json(text);
 
         if (!read.is_object())
         {

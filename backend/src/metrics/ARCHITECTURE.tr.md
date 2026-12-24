@@ -137,7 +137,7 @@ Bellekteki bütün durum yeniden başlatmada kaybolur; çöken dakika kaybolur, 
 - `/api/network/metrics`: `homes::read_ticket`'ın kabul ettiği, user `-` ve game `-` olan bir bilet ve geçerli aralık ister; yoksa 404. Main bu bileti 60 sn ömürlü üretir.
 - `/api/game/metrics`: giriş yapmış kullanıcı ister (`auth::request_user`, yoksa 401), uuid biçiminde `id` ve o kullanıcı için `games::find_game` (sadece sahip) ister, yoksa 404 `game_not_found`.
 - `range`, `range_of` ile kontrol edilir (sabit adlar), değilse 400 `invalid_range`. SQL her zaman bağlı parametre kullanır; biçimlenen tek SQL, `sum_hour` içinde sabit iki öğeli listeden gelen tablo adıdır.
-- Güvenilen girdi: diğer modüllerin ittiği sayılar ve `rooms` tablosu. Çağıranlardan gelen oyun id'leri sadece harita anahtarı olarak kullanılır ve satır yazılmadan önce `is_uuid` ile kontrol edilir. `is_uuid` gevşek bir kontroldür (36 karakter hex ve tire); katı olan SQL'deki `::uuid` dönüşümüdür.
+- Güvenilen girdi: diğer modüllerin ittiği sayılar ve `rooms` tablosu. Çağıranlardan gelen oyun id'leri sadece harita anahtarı olarak kullanılır ve satır yazılmadan önce `is_uuid` ile kontrol edilir.
 - `admin_metrics`, ham `range` metnini member URL'sine kodlamadan ekler; `range_of` zaten doğruladığı için sadece sabit adlar geçer.
 
 ## 7. Performans sınırları

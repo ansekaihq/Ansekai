@@ -182,9 +182,6 @@ Pool thread'inde bir adım. `usage::cpu::Scope` oluşturur (bu thread'in CPU sü
 - Başka herhangi bir `std::exception`: `give_up`. Sonunda `busy = false`.
 Uç durum: hiç başlamamış bir stopping instance, durmadan önce yine de start fazını çalıştırır (çünkü `started` false'tur).
 
-#### `is_uuid(string_view)`
-8-4-4-4-12 biçimindeki, onaltılık rakamlı 36 karakterlik form için true döner. İstemciden gelen id'leri SQL'e ulaşmadan önce korur.
-
 #### `text_field(const json&, const char*)`
 Bir anahtarın string değerini döndürür; anahtar yoksa ya da string değilse "" döner.
 

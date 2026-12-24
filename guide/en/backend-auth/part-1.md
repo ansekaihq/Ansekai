@@ -266,9 +266,6 @@ A deploy key looks like `ansekai_dk_` plus 48 hex chars. Table `deploy_keys`: `i
 #### `struct Route` and `kRoutes` (private)
 The allow-list of 26 requests a key may make: method, path, scope. read: GET `/api/game/plugins`, `/plugin`, `/loops`, `/loop`, `/rooms`, `/rooms/cheats`, `/room-template`, `/worlds`, `/world`. write: POST plugins/create, plugins/save, loops/create, loops/save, rooms/templates/create, rooms/templates/save, and `/api/worlds/ticket`. publish: publish and rollback of plugins, loops, room templates. delete: plugins, loops, room templates, worlds. Everything else (billing, settings...) needs a signed-in owner. This is the security boundary: a new route is not reachable by keys until it is added here.
 
-#### `is_uuid(text)`
-36 chars, dashes at 8/13/18/23, hex elsewhere.
-
 #### `text_field(body, name)`
 String field of a JSON object or `""`.
 

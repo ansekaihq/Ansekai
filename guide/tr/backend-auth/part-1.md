@@ -266,9 +266,6 @@ Bir deploy anahtarı `ansekai_dk_` artı 48 hex karakter görünümündedir. Tab
 #### `struct Route` ve `kRoutes` (özel)
 Bir anahtarın yapabileceği 26 isteğin izin listesi: method, path, scope. read: GET `/api/game/plugins`, `/plugin`, `/loops`, `/loop`, `/rooms`, `/rooms/cheats`, `/room-template`, `/worlds`, `/world`. write: POST plugins/create, plugins/save, loops/create, loops/save, rooms/templates/create, rooms/templates/save ve `/api/worlds/ticket`. publish: plugin'lerin, loop'ların, room şablonlarının publish ve rollback'i. delete: plugin'ler, loop'lar, room şablonları, world'ler. Diğer her şey (billing, ayarlar...) giriş yapmış bir sahip gerektirir. Bu güvenlik sınırıdır: yeni bir route, buraya eklenene kadar anahtarlarla erişilemez.
 
-#### `is_uuid(text)`
-36 karakter, 8/13/18/23. konumlarda tire, diğer yerlerde hex.
-
 #### `text_field(body, name)`
 Bir JSON nesnesinin string alanı ya da `""`.
 

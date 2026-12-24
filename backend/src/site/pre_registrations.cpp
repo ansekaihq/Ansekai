@@ -3,6 +3,8 @@
 #include "ansekai/auth/accounts.hpp"
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/mail/mail.hpp"
 
 #include <nlohmann/json.hpp>
@@ -13,6 +15,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::db::Database;
 using ansekai::db::DatabaseError;
 using ansekai::db::Row;
@@ -35,26 +38,6 @@ namespace
         auto field = body.find(name);
 
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
-    }
-
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     Response waiting(const std::string &email)
@@ -115,7 +98,7 @@ namespace
     // Letting someone in makes its account with what it gave, turning it away keeps the request so it can't ask again
     Response decide(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::site::admin_of(request))
         {

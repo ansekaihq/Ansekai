@@ -116,9 +116,6 @@ Yorum şöyle der: bir oyunu silmek, oyun secret'ları, hesabın kendisi ve admi
 #### `public_url` (özel global string)
 Sunucunun kendi genel adresi, sondaki eğik çizgi olmadan. `add_routes` içinde bir kez ayarlanır. Her handler ve `issuer` tarafından okunur.
 
-#### `is_uuid(text) -> bool`
-Metin 36 karakterse, 8, 13, 18, 23. konumlarda tire ve diğer her yerde hex rakamları varsa true döner. İstek id'lerini ve oyun id'lerini SQL'e girmeden önce denetlemek için kullanılır. Saf fonksiyon, yan etkisi yok.
-
 #### `text_field(json body, name) -> std::string`
 Bir JSON nesnesindeki anahtarın string değerini döndürür; anahtar yoksa ya da string değilse `""` döner.
 

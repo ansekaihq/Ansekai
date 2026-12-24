@@ -217,9 +217,6 @@ Yan etkiler: yalnızca okumalar. Çağıran: `client_content`. Sınır durum: g�
 
 Auth rotalarını (`request_user`, `is_json` için), players rotalarını (`request_access`, `check_gate`, `add_client_route`), `games/modules.hpp` (`find_game`) ve `usage/usage.hpp` (sayaç, meter) dosyalarını include eder. Tüm işleyiciler anonim bir isim alanındadır; yalnızca `add_routes` herkese açıktır. Panel rotaları `RouteMode::Blocking` kullanır (yavaş veritabanı işlerini ağ döngüsünde değil bir işçi thread'inde çalıştırabilirler). `ansekai::db::thread_connection()` kullanırlar; bu, geçerli thread'in veritabanı bağlantısıdır.
 
-#### `is_uuid(std::string_view)` (özel)
-Metin 36 karakterse, 8, 13, 18, 23. konumlarda tire ve diğer yerlerde hex rakamlar varsa true. Yalnızca şekli kontrol eder, sürüm bitlerini değil. `panel_game` tarafından kullanılır, böylece çöp bir id asla SQL'e ulaşmaz.
-
 #### `text_field(const json& body, const char* name)` (özel)
 Alanı string olarak döndürür; eksikse ya da string değilse boş string döndürür. `gameId` okumak için kullanılır.
 

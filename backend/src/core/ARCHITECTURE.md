@@ -2,13 +2,13 @@
 
 Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md). Reading guide: [guide/en/backend-core/README.md](../../../guide/en/backend-core/README.md) and [part 1](../../../guide/en/backend-core/part-1.md).
 
-Files: `src/core/{allowance,config,disk,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{allowance,config,disk,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
+Files: `src/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.cpp` and `include/ansekai/core/{allowance,config,disk,ids,json,places,thread_pool,watchdog}.hpp`. Namespace `ansekai::core` (watchdog in `ansekai::core::watchdog`).
 
 Words: **Ansekai** is the game backend. **Tsunagi** is the io_uring network engine (it has `Loop` and `Timer`). **Kura** is the object store built on Tsunagi, callback based. **main** is the central server, a **node** another server of the network, a **room** a live game session, a **link** a game client's connection.
 
 ## 1. The parts and how they talk
 
-Six pieces that do not call each other. Only `main.cpp` and other modules call them.
+Eight pieces that do not call each other. Only `main.cpp` and other modules call them.
 
 ```
                        +-----------------+
@@ -25,6 +25,9 @@ Six pieces that do not call each other. Only `main.cpp` and other modules call t
  loops, rooms -------> | allowance       | Allowance: left(key, a_second, waited), spend(key, micros)
                        +-----------------+
  storage, cache -----> | disk            | thread_loop(), wait_for<T>() --> Tsunagi Loop + Kura
+                       +-----------------+
+ every module that     | json            | parse_json, stored_json, too_deep, text_size
+ reads from outside -> | ids             | is_uuid
                        +-----------------+
 ```
 
@@ -128,6 +131,8 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - Core does not authenticate anyone. It trusts the process environment and the `.env` file (both are controlled by the person who runs the server).
 - `Config` carries secrets (`google_client_secret`, `smtp_password`, Paddle keys, `aws_secret_access_key`, `frontend_secret`, `setup_token`, `metrics_token`, `network_key`, `scylla_password`). Core does not log them; the watchdog logs only its interval and a fixed failure line.
 - `admin_second_step` (`ANSEKAI_ADMIN_SECOND_STEP`, default true, only the exact text `false` turns it off) makes every admin set up a second step before the admin side opens; the e2e tests turn it off. `secret_key_path` (`ANSEKAI_SECRET_KEY_FILE`, default `/etc/ansekai/secret.key`) names the file with the key that locks the secrets in the database (`site_settings`, the node secrets in `network_members`, the admin authenticator secrets); core only holds the path, `site::secrets::configure` reads the file.
+- `parse_json` takes a text of 64 levels at most, everything else is discarded before it becomes a value. Bodies, messages of sockets, tokens and answers of other servers go through it.
+- `is_uuid` knows an id only in small letters, so nothing that is found by its id in memory is there twice.
 - Checks core does: the SMTP mode and Paddle environment values are whitelisted; `DATABASE_URL` must be set; timers are clamped to a minimum.
 - `Places` holds how many connections one address and all of them together keep open on a port, so the descriptors stay for files and the database.
 - No check: ports are cast with `static_cast<uint16_t>` from `std::stoi`, so a value above 65535 wraps (unclear: whether other code guards this). Boolean settings are exact text matches (`true`/`false`).
@@ -148,6 +153,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `backend/tests/thread_pool_test.cpp`: `lanes_take_turns` (one lane's flood does not go in front of others: the order `flood 1, quiet, other, flood 2, flood 3`) `lane_limit` (a lane stops at its share, other lanes still get in, jobs without a lane until the queue is full), `group_limits` (ten lanes of one group get two of four threads and its share of the queue ends, another group still runs at once) and `lane_threads` (one lane gets two of four threads, another lane of its group still runs). Plain `main()` with `ANSEKAI_CHECK`. Registered with `ansekai_add_test(thread_pool_test thread_pool_test.cpp)`.
 - `backend/tests/e2e/alerts.py` `test_watchdog`: a fake `NOTIFY_SOCKET` and `WATCHDOG_USEC=3000000`; expects two `WATCHDOG=1` datagrams.
 - `backend/tests/e2e/faults.py`: a start whose database stays away, with `WATCHDOG_USEC` set; it must exit with "startup failed" in under 20 s and not hang on the watchdog.
+- `backend/tests/http_test.cpp`: the depth limit of `parse_json`, brackets inside of strings and `stored_json`.
 - `Config`, `wait_for` and `thread_loop`: no direct unit test (unclear if any other test touches them besides e2e runs that start real servers and storage). The only unit test that includes `config.hpp` is `auth_test.cpp`.
 
 ## 9. How to add / change
@@ -157,4 +163,5 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 3. **Use a pool.** `ThreadPool pool(threads, queue_limit, lane_limit);` `if (!pool.submit(game_id, job)) { /* busy */ }`, or `PoolLimits` and `Lane{address, game_id}` when many clients share a game. Keep jobs short and catch their own errors.
 4. **Call Kura from a normal thread.** `auto &loop = thread_loop(); auto result = wait_for<T>(loop, [&](kura::Callback<T> done){ store.op(loop, ..., std::move(done)); });` and check `result`. Use `kura::DoneCallback` and `void` for operations that return nothing. Never on a loop thread.
 5. **Change the watchdog.** Edit `watchdog.cpp`: `kAskSeconds`, `kStartAtMost`, the URL building in `run`, the notify decision in the `do` body. The route is in `src/site/alerts.cpp`.
-6. **Fix the stale comments.** The header comment of `~ThreadPool` (drops queued jobs) and the second comment on `spend_check_seconds` in `config.hpp` (it describes `billing_check_seconds`) are wrong; change comments only, then update the guide.
+6. **Read a new JSON text.** `core::parse_json(text)` for what comes from outside, then check `is_object()`. `core::stored_json(text)` for a value of the database. Don't call `json::parse` on either.
+7. **Fix the stale comments.** The header comment of `~ThreadPool` (drops queued jobs) and the second comment on `spend_check_seconds` in `config.hpp` (it describes `billing_check_seconds`) are wrong; change comments only, then update the guide.

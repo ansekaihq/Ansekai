@@ -86,12 +86,13 @@ Modül başka dosya yazmaz.
 
 - Bağlanma, gönderme, bekleme zaman aşımı veya soket kopması: `broken_` kurulur, `went_away()` 1 saniyelik pencere (`kAwayFor`) açar, `08006` durumlu `DatabaseError` fırlatılır.
 - Bu pencerede `query()`, `execute()` ve yeni bağlantı kurma hemen `08006` fırlatır.
-- Sonraki `thread_connection()` `alive()` değerini false bulur (boştayken kapanan bağlantıyı da yakalar) ve yeni `Database` yapar.
+- Sonraki `thread_connection()` `alive()` değerini false bulur (boştayken kapanan bağlantıyı da yakalar) ve aynı `Database` içinde yeniden bağlanır (`connect_again`), böylece ona olan referanslar geçerli kalır. Bir `Transaction` açıkken bunun yerine `08006` fırlatır: kopmadan önceki iş gitmiştir, ondan sonraki hiçbir şey saklanmamalıdır.
 - İfade hataları PostgreSQL'in SQLSTATE'ini korur; bağlantı kullanılabilir kalır.
 - `unavailable()` (durum `08` ile başlar) sayesinde `http/router.cpp` 503 `database_unavailable` döner, `main.cpp` kapanışta son yazmayı yeniden dener.
 - Zaman aşımı bağlantıyı bırakır; iptal gönderilmez (unclear: bu modülde iptal çağrısı yok), sunucu ifadeyi bitirmiş olabilir.
 - `too_slow()` (`57014` ve `55P03` durumları): bir ifade transaction'ının `Limits` değerlerini aştı. Yalnızca transaction bitmiştir; plugin çalıştırmalarının, loop ve oda adımlarının böyle limitleri vardır (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
-- `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar.
+- `Transaction` yıkıcısı geri alır ve `DatabaseError`'ı yutar. Gönderilemeyen bir geri alma bağlantıyı `broken_` diye işaretler, açık kalan transaction bir sonrakine karışmamalıdır.
+- `commit()`, transaction'ın bir ifadesi daha önce başarısız olduysa fırlatır (`25P02`), kod o hatayı yakalamış olsa bile.
 - Başarısız migration dosyasını geri alır, tekrar fırlatır ve advisory lock bağlantı kapanana kadar kalır.
 
 ## Güvenlik sınırları

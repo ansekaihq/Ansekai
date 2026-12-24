@@ -149,6 +149,9 @@ Aracın scope'u yoksa ya da token'ın `scopes` listesi onu içeriyorsa true dön
 #### `Response answer(int status, const json &body)`
 JSON gövdeli, `Access-Control-Allow-Origin: *` ve `Cache-Control: no-store` başlıklı bir HTTP yanıtı kurar.
 
+#### `bool known_id(const json &id)`
+JSON-RPC'nin id saydığı şeyler: bir metin, bir sayı ya da null. Cevapta olduğu gibi geri döner, bu yüzden başka her şey geçersiz bir istektir (HTTP 400, `-32600`, null `id` ile).
+
 #### `json rpc_error(const json &id, int code, std::string_view message)`
 JSON-RPC hata nesnesi. Kullanılan kodlar: -32700 ayrıştırma hatası (parse error), -32600 geçersiz istek, -32602 bilinmeyen araç, -32601 metot bulunamadı.
 
@@ -168,7 +171,7 @@ Bir aracın MCP tarifi: name, title, description, `inputSchema` ve `annotations`
 - `tools/list`: yalnızca izin verilen araçlar.
 - `tools/call`: `name` ve `arguments` (nesne olmayan argümanlar `{}` olur). Bilinmeyen ya da izin verilmeyen araç: JSON-RPC hatası -32602 "Unknown tool: name" (scope'u olmayan bir araç bilerek bilinmiyormuş gibi görünür).
 - diğer her şey: -32601.
-- `id` içermeyen mesajlar (notification), bilinmeyen bir metot olsa bile boş gövdeli `202` alır. Batch'ler (JSON dizileri) geçersiz istek olarak reddedilir (mesaj bir nesne olmalıdır).
+- `id` içermeyen mesajlar (notification), bilinmeyen bir metot olsa bile boş gövdeli `202` alır. Batch'ler (JSON dizileri) geçersiz istek olarak reddedilir (mesaj bir nesne olmalıdır); liste ya da nesne olan bir `id` de öyle.
 - Kimlik doğrulama ayrıştırmadan önce çalışır, bu yüzden kötü bir token ayrıştırma hatalarını asla görmez.
 
 #### `Response preflight(const Request &)`

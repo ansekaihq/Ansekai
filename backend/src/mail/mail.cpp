@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/codes.hpp"
 #include "ansekai/auth/crypto.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/site/site.hpp"
 #include "ansekai/wire/wire.hpp"
 
@@ -802,7 +803,7 @@ namespace
 
         for (const auto &row : taken)
         {
-            json values = json::parse(*row[4], nullptr, false);
+            json values = ansekai::core::parse_json(*row[4]);
             bool tr = *row[3] == "tr";
             std::optional<std::string> failed;
 

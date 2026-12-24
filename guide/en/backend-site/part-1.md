@@ -257,9 +257,6 @@ Constants: `kMaxTitle = 120`, `kMaxSection = 60`, `kMaxSlug = 80`, `kMaxBody = 1
 #### `text_field(body, name)`
 Returns the string value or `""` if missing or not a string.
 
-#### `is_uuid(text)`
-True for 36 chars with dashes at 8, 13, 18, 23 and hex digits elsewhere. Guards queries against bad ids (which would make PostgreSQL throw on a uuid cast).
-
 #### `valid_slug(slug)`
 Non-empty, at most 80, not starting or ending with `-`, no `--`, only `a-z`, `0-9`, `-`. The slug is the address of a page.
 

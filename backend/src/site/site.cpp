@@ -6,6 +6,7 @@
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/auth/second_factor.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/http/server.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -104,8 +105,8 @@ namespace
                 {"preRegistration", settings.pre_registration},
                 {"planRequests", settings.plan_requests},
                 {"docsUrl", settings.docs_url},
-                {"legal", json::parse(settings.legal, nullptr, false)},
-                {"content", json::parse(settings.content, nullptr, false)}};
+                {"legal", ansekai::core::parse_json(settings.legal)},
+                {"content", ansekai::core::parse_json(settings.content)}};
     }
 
     // The regions of the network for the landing: how many servers and how many of them answer
@@ -144,7 +145,7 @@ namespace
 
     Response setup(const Config &config, const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -232,7 +233,7 @@ namespace
         // The email is only kept once its code comes back, a server without a mail server writes the code in its log
         auto ticket = ansekai::auth::send_code(database, ansekai::auth::codes::kEmail, {email, admin->id, "", ""});
         Response response = ansekai::auth::signed_in(config, *admin, 201);
-        json answer = json::parse(response.body, nullptr, false);
+        json answer = ansekai::core::parse_json(response.body);
 
         if (answer.is_object())
         {
@@ -303,7 +304,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -337,7 +338,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -418,7 +419,7 @@ namespace
             return error_response(404, "not_found");
         }
 
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object() || !body.contains("content") || !body["content"].is_object())
         {

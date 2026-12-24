@@ -52,7 +52,10 @@ Constant, 16 KB. The biggest request (head + body) accepted on normal routes, an
 Constant, 640 KB. The limit for POSTs to the paths in `kLargeRequestPaths`. The comment says 64 KB of code and 512 KB of Kumi graph (Kumi is the visual scripting that compiles to Luau) fit. Also used by `server.cpp` to compute `kMaxPending`.
 
 #### `kLargeRequestPaths`
-`std::array<std::string_view, 8>` of path prefixes that may carry big bodies: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (its route itself takes at most 256 KB), `/mcp`. A prefix match is used, so `/api/game/plugins/anything` also gets the big limit. Only POST requests count.
+`std::array<std::string_view, 10>` of path prefixes that may carry big bodies: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (its route itself takes at most 256 KB), `/mcp`, `/api/network/rooms` and `/api/network/data` (the calls between servers, when they go over HTTP). A prefix match is used, so `/api/game/plugins/anything` also gets the big limit. Only POST requests count.
+
+#### `kMaxBodySize`
+2^48 bytes. No body is this big, also none of a streaming route. A `Content-Length` above it is refused before anybody calculates with it, so a sum of sizes never runs over.
 
 #### `enum class ParseStatus`
 Result of parsing: `Done` (a whole request is ready), `Incomplete` (needs more bytes), `Invalid` (not HTTP), `TooLarge` (above the limit), `Unsupported` (valid HTTP this server does not speak, like `Transfer-Encoding: chunked`).
@@ -118,7 +121,7 @@ Looks at the first bytes of the data: if it starts with `POST ` and the path sta
 2. If the head itself is above 16 KB: `TooLarge`.
 3. Resets `request`, parses the request line and headers (`Invalid` on failure).
 4. Any `Transfer-Encoding` header gives `Unsupported`.
-5. `Content-Length` is parsed with `std::from_chars`; garbage or trailing characters give `Invalid`.
+5. `Content-Length` is parsed with `std::from_chars`; garbage or trailing characters give `Invalid`, a number above `kMaxBodySize` gives `TooLarge`.
 Note the comment: the server parses the head again for each piece of a slow body, so this must stay cheap.
 
 #### `parse_request` (definition)
@@ -139,7 +142,7 @@ Status 302 with a `Location` header (empty body, default content type). Used by 
 503 `busy` with `Retry-After: 1`. Meaning: the server has no room now, the request did not run, the client may send it again.
 
 #### `struct Busy`
-An exception (`std::runtime_error`). Thrown by work that finds no room, for example `auth/crypto.cpp` when no slot is free for a password hash. `Router::handle` catches it and answers `busy_response`.
+An exception (`std::runtime_error`). Thrown by work that finds no room, for example `auth/crypto.cpp` when no slot is free for a password hash, and `data/leases.cpp` when the data of players is in use for long. `Router::handle` catches it and answers `busy_response`.
 
 #### `status_text`
 Reason phrase of a status. Known: 200, 201, 302, 400, 401, 404, 405, 409, 431, 500, 501, 503. Anything else gives `"Unknown"` (so 403, 429 etc. would be sent as "Unknown", which clients accept but looks odd).
@@ -169,7 +172,7 @@ Routes are added before the server starts and only read after it (no locking, so
 - `add(method, path, handler, mode = Inline)`
 - `add_stream(method, path, open)`
 - `find(request)` returns `const Route *` or null
-- `handle(request)` runs the whole pipeline and always returns a `Response`
+- `handle(request)` runs the whole pipeline and always returns a `Response`; the one to a `HEAD` request has no body
 - `set_gate(fn)`, `gate(request)`: first check; an engaged optional is the answer. It must not block (it also runs on the network thread for inline routes).
 - `set_forward(fn)`: for blocking routes only; if it returns a response, the handler is skipped. `main.cpp` sets it so requests of games that live on another server are sent there.
 
@@ -185,7 +188,7 @@ Pushes a route with `RouteMode::Stream`, an empty handler, and the `open` functi
 Linear scan, first match wins. Cost grows with the number of routes (one scan per request, and in `serve` it may run twice).
 
 #### `Router::handle`
-Order: gate; find route; (if blocking and forward is set) forward; handler. A gate that throws is caught too: 503 `database_unavailable` when the database is away, else a line "failed at the gate" and 500 `internal_error`. Exceptions of the rest: `Busy` becomes 503 busy; `db::DatabaseError` with `unavailable()` becomes 503 `database_unavailable`; other `DatabaseError` and any `std::exception` log `METHOD PATH failed: what` to stderr and give 500 `internal_error`. No route: if some route has the same path with another method, 405 `method_not_allowed`; else 404 `not_found`. Note: a Stream route has an empty handler, so `handle` must never be called for one; `serve` sends those to `open_stream` before (calling an empty `std::function` would throw `bad_function_call`, which becomes a 500). Also note a non-`std::exception` throw is not caught.
+Calls the private `answer`, which does the work, and takes the body out of the answer to a `HEAD`: only the head may go out for this method, a proxy would take the bytes of a body for the start of the next answer. Order in `answer`: gate; find route; (if blocking and forward is set) forward; handler. A gate that throws is caught too: 503 `database_unavailable` when the database is away, else a line "failed at the gate" and 500 `internal_error`. Exceptions of the rest: `Busy` becomes 503 busy; `db::DatabaseError` with `unavailable()` becomes 503 `database_unavailable`; other `DatabaseError` and any `std::exception` log `METHOD PATH failed: what` to stderr and give 500 `internal_error`. No route: if some route has the same path with another method, 405 `method_not_allowed`; else 404 `not_found`. Note: a Stream route has an empty handler, so `handle` must never be called for one; `serve` sends those to `open_stream` before (calling an empty `std::function` would throw `bad_function_call`, which becomes a 500). Also note a non-`std::exception` throw is not caught.
 
 #### `Router::set_gate`, `Router::set_forward`, `Router::gate`
 Setters and the gate query. `gate` returns `nullopt` when no gate is set.
@@ -513,7 +516,7 @@ Finally `loop.run()`.
 ## How to change it
 
 1. **Add a normal route.** In the module that owns the feature (for example `src/<module>/routes.cpp`), call `server.router().add("POST", "/api/...", handler, RouteMode::Blocking)`. Use `Blocking` if it touches the database or hashes; use `Inline` only for memory-only work. Return `error_response(status, "code")` for errors. No change in `src/http` is needed.
-2. **Allow a bigger body.** Add the path prefix to `kLargeRequestPaths` in `request.hpp` and increase the array size (the `8` in `std::array<..., 8>`). The limit is `kMaxLargeRequestSize` (check `kMaxPending` in `server.cpp` grows with it). Your handler should still check its own smaller limit.
+2. **Allow a bigger body.** Add the path prefix to `kLargeRequestPaths` in `request.hpp` and increase the array size (the `10` in `std::array<..., 10>`). The limit is `kMaxLargeRequestSize` (check `kMaxPending` in `server.cpp` grows with it). Your handler should still check its own smaller limit.
 3. **Add a streaming route (big upload or download).** Write a class that derives from `Exchange` (override `write` if you take a body, `finish`, and `read` if the answer has a `length`), then register with `router.add_stream(method, path, open)` as `storage/routes.cpp` does. `open` runs on the pool; return a `Response` to refuse. Use the `StreamContext` to do slow work on `blocking` and return to the loop with `loop.post`; the job captures `Returning(context.jobs)` and stands in the group `game:<id>` when it is of a game.
 4. **Add a status code text.** Add a `case` in `status_text` in `response.cpp`.
 5. **Change a limit or a timeout.** Edit the constants at the top of `server.cpp` (timeouts, stream pacing) or `ServerOptions` defaults in `server.hpp`. Pool size and queue come from `ServerOptions`, filled by `main.cpp` from config.

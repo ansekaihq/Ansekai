@@ -1,8 +1,8 @@
-# backend-core — part 1: config, disk helper, thread pool, watchdog
+# backend-core — part 1: config, disk helper, JSON, ids, thread pool, watchdog
 
 ## What this part is
 
-Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has six independent pieces:
+Ansekai is a game backend: a server that game clients (Godot, Unity, web, native) talk to, plus a web panel for the people who make the games. The backend is a C++ program. This module, `backend-core`, is the small base layer that the rest of the backend stands on. It has eight independent pieces:
 
 - **Config**: one struct (`Config`) that holds every setting of the server, and the code that fills it from environment variables (`load_config`) and from a `.env` file (`load_env_file`).
 - **Disk helper**: a way for a normal thread to call **Kura** and wait for the answer. Kura is the project's object store (files and blobs on disk). Kura is built on **Tsunagi**, the io_uring network/IO engine, and Tsunagi works with callbacks and a `Loop` (an event loop). A normal thread does not have a loop, so this part gives each thread one and a helper that blocks until the callback fires.
@@ -10,6 +10,8 @@ Ansekai is a game backend: a server that game clients (Godot, Unity, web, native
 - **Places**: a counter of open connections, by address and in total. A connection takes a `Place` when it opens and gives it back when it goes.
 - **Allowance**: the time of shared threads that each key, like a game, may take in a second. Loops and rooms ask it before every step.
 - **Watchdog**: a thread that asks the server's own `/api/health` URL and tells systemd "I am alive". If the server hangs, systemd restarts it.
+- **JSON**: the reader every JSON text from outside goes through, and the one for values that were saved before.
+- **Ids**: the one check of the server for an id.
 
 Some words used here. **main** is the central server of a network of servers; a **node** is another server in the same network. Each server (main or node) runs this same program. A **room** is a live game session on a server. A **plugin** is a Luau script a game developer uploads that the server runs. A **link** is a game client's connection to the server (the `link_*`, `tcp_port`, `udp_port` settings). A **member** is any server in the network. You do not need all of that for this part, but the config comments use these words.
 
@@ -103,6 +105,8 @@ Network of servers
 Timers (all in seconds, the tests make them short)
 - `status_minute_seconds`: how long "a minute" of the status page is.
 - `metrics_minute_seconds`: how long "a minute" of the graphs is.
+- `keep_deleted_seconds`: how long the bytes of a deleted file stay on the disk, two days, so that a backup of the database from before still finds them.
+- `file_check_seconds`: how often the files are compared with the database, once a day.
 - `guest_sweep_seconds`: how often idle guest accounts are deleted.
 - `rollout_check_seconds`: how often the main looks at its rollout.
 - `update_empty_seconds`: an empty room on a server that is updating closes after this.
@@ -181,6 +185,21 @@ auto removed = ansekai::core::wait_for<void>(loop, [&](kura::DoneCallback done)
 if (!removed) { /* removed.error() is a kura::Error */ }
 ```
 - Edge cases: the loop passed to `wait_for` must be the same loop the Kura call uses, and must belong to the calling thread, or the callback may run on a loop nobody is waiting on.
+
+### `Ansekai/backend/include/ansekai/core/json.hpp` — reading JSON
+
+nlohmann reads a text of any depth, but writing and copying a value calls itself once for each level, and the stack of a thread ends at some point. So a text is looked at before it becomes a value.
+
+#### `kMaxJsonDepth`
+64: lists and objects inside each other that a text may have. A value of a game goes 32 deep at most (`data::storable`), the rest is for what requests and calls between servers write around it.
+
+#### `bool too_deep(std::string_view text, int depth = kMaxJsonDepth)`, `json parse_json(std::string_view text)`, `std::size_t text_size(const json &value)`, `json stored_json(std::string_view text)` (declarations)
+Defined in `json.cpp`, see there. Use `parse_json` for everything that comes from outside: bodies, messages of sockets, answers of other servers, tokens. Use `stored_json` for values the server saved before.
+
+### `Ansekai/backend/include/ansekai/core/ids.hpp` — what is an id
+
+#### `bool is_uuid(std::string_view text)` (declaration)
+Is the text an id as this server writes them, in small letters. Defined in `ids.cpp`. Every route checks the ids of a request with it.
 
 ### `Ansekai/backend/include/ansekai/core/allowance.hpp` — time of shared threads
 
@@ -279,7 +298,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_SECURE_COOKIES` -> `secure_cookies`, true only if the text is exactly `true`.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_URL`, `GOOGLE_KEYS_URL`.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (empty), `ANSEKAI_TLS_PORT` (4443).
-- `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600: all at least 1.
+- `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: all at least 1. `ANSEKAI_KEEP_DELETED` 172800: 0 lets the bytes of a deleted file go with the next sweep.
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).
 - `ANSEKAI_UPDATE_EMPTY` 600 (at least 1), `ANSEKAI_ROLLOUT_CHECK` 15 (at least 1).
 - `ANSEKAI_METRICS_TOKEN`, `ANSEKAI_FRONTEND_SECRET`: empty.
@@ -317,6 +336,25 @@ Callers: only `src/main.cpp`, once, at startup.
 
 #### `tsunagi::Loop &thread_loop()`
 Returns a `thread_local` `tsunagi::Loop` created with `{.entries = 64}` (the io_uring queue size) the first time this thread calls it, and the same loop on every later call from that thread. Why: pool threads and ticker threads have no loop of their own, and Kura needs one to reach the disk. Each thread gets its own, so no locking is needed. The loop is destroyed when the thread ends. A thread that never calls it pays nothing. Callers: `src/storage/storage.cpp`, `src/cache/cache.cpp`.
+
+### `Ansekai/backend/src/core/json.cpp` — the reader
+
+#### `too_deep(text, depth)`
+Counts the brackets that are open, in one pass over the text and without making anything of it. Brackets inside a string don't count, and the letter after a backslash never ends one. True as soon as more than `depth` are open.
+
+#### `parse_json(text)`
+A text that is too deep gives a discarded value, like a broken one; it never throws. Callers check `is_object()` and answer 400 `invalid_request`, so for a client both are the same.
+
+#### `text_size(value)`
+The bytes of a value as text. A string that is no UTF-8 counts with its bad letters replaced: code of a game can cut a letter in half, and `dump()` without that would throw. The calls between servers write their bodies the same way.
+
+#### `stored_json(text)`
+Like `parse_json`, but a value that can't be read is null. One bad value doesn't take a whole list or a run of a plugin with it.
+
+### `Ansekai/backend/src/core/ids.cpp` — the check
+
+#### `is_uuid(text)`
+36 characters, dashes at 8, 13, 18 and 23, digits and the small letters a to f elsewhere. PostgreSQL takes capitals for the same id, but what lives in memory, like loops, rooms, leases and keys of the cache, is found by its text. A second spelling would be a second one of them. Where an id may come in other letters, like from Luau code, `db::id` writes it small first.
 
 ### `Ansekai/backend/src/core/allowance.cpp` — paying the time back
 

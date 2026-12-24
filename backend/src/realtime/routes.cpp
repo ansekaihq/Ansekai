@@ -1,6 +1,8 @@
 #include "ansekai/realtime/routes.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
@@ -25,6 +27,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::http::error_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
@@ -75,26 +78,6 @@ namespace
         return "public";
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -105,7 +88,7 @@ namespace
     json node_json(const Node &node, Access access)
     {
         return {{"path", node.path},
-                {"value", json::parse(node.value)},
+                {"value", ansekai::core::stored_json(node.value)},
                 {"version", node.version},
                 {"updatedAt", node.updated_at},
                 {"access", access_name(access)}};
@@ -553,7 +536,7 @@ namespace
 
     Response http_call(const Request &request, std::string_view method)
     {
-        json params = json::parse(request.body, nullptr, false);
+        json params = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !params.is_object())
         {
@@ -638,7 +621,7 @@ namespace
 
     Response panel_write(const Request &request, bool remove)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -664,7 +647,7 @@ namespace
     // Takes a part at a time, a big folder must not hold the row of the game for long, the panel asks again until nothing is left
     Response panel_delete_tree(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -705,7 +688,7 @@ namespace
 
     Response change_rules(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

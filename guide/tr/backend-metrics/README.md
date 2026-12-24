@@ -39,7 +39,7 @@ main.cpp          configure, run, add_routes
 | Dosya | İçeriği | Ayrıntı |
 |---|---|---|
 | `backend/include/ansekai/metrics/metrics.hpp` | Genel API: `request`, `query`, `game_call`, `game_error`, `game_run`, `tick`, `remote_ticks`, `remote_room_bytes`, `game_bytes`, `configure`, `run`, `add_routes` | [part-1.md, genel API](part-1.md#dosyalar) |
-| `backend/src/metrics/metrics.cpp` | Sabitler, `Fold`, `kServerKeys`, `kGameKeys`, `Histogram`, `quantile`, `GameCounts`, sayaçlar, `Process`, `disk_used`, `is_uuid`, `Live`, `Last`, `server_point`, `take`, `fold`, `sum_hour`, `Range`, `series`, `may_scrape` | [part-1.md, metrics.cpp](part-1.md#dosyalar) |
+| `backend/src/metrics/metrics.cpp` | Sabitler, `Fold`, `kServerKeys`, `kGameKeys`, `Histogram`, `quantile`, `GameCounts`, sayaçlar, `Process`, `disk_used`, `Live`, `Last`, `server_point`, `take`, `fold`, `sum_hour`, `Range`, `series`, `may_scrape` | [part-1.md, metrics.cpp](part-1.md#dosyalar) |
 | aynı dosya, route işleyicileri | `prometheus`, `admin_metrics`, `member_metrics`, `game_metrics`, genel fonksiyon tanımları, `run`, `add_routes` | [part-1.md, route'lar](part-1.md#dosyalar) |
 | `backend/migrations/091_metrics.sql` | Noktalar için iki tablo ve bir indeks | [part-1.md, giriş](part-1.md#baştan-sona-nasıl-çalışır) |
 | Ayarlar ve limitler | `ANSEKAI_METRICS_MINUTE`, `ANSEKAI_METRICS_TOKEN`, `storage_path`, saklama süresi, aralıklar | [part-1.md, ayarlar](part-1.md#ayarlar-sabitler-ve-limitler) |

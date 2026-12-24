@@ -50,7 +50,7 @@ What it calls: Tsunagi (loop, TCP streams, timers), `core::ThreadPool`, the `tls
 
 | File | What it holds | Where to read |
 |---|---|---|
-| `include/ansekai/http/request.hpp` | `kMaxRequestSize`, `kMaxLargeRequestSize`, `kLargeRequestPaths`, `ParseStatus`, `Request`, `ParseResult`, `parse_request`, `parse_head` | [part 1](part-1.md#backendincludeansekaihttprequesthpp--request-type-size-limits-parse-functions) |
+| `include/ansekai/http/request.hpp` | `kMaxRequestSize`, `kMaxBodySize`, `kMaxLargeRequestSize`, `kLargeRequestPaths`, `ParseStatus`, `Request`, `ParseResult`, `parse_request`, `parse_head` | [part 1](part-1.md#backendincludeansekaihttprequesthpp--request-type-size-limits-parse-functions) |
 | `src/http/request.cpp` | the parser and its private helpers, `Request::header/keep_alive/cookie/query_value`, `size_limit` | [part 1](part-1.md#backendsrchttprequestcpp--the-parser) |
 | `include/ansekai/http/response.hpp` | `Response`, `error_response`, `redirect_response`, `busy_response`, `Busy`, `status_text`, `response_head` | [part 1](part-1.md#backendincludeansekaihttpresponsehpp--response-type) |
 | `src/http/response.cpp` | the definitions of the above | [part 1](part-1.md#backendsrchttpresponsecpp--implementations) |

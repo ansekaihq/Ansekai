@@ -44,9 +44,6 @@ Callers outside the file: `src/main.cpp` calls `add_routes` at startup and `run_
 #### `struct Target` (anonymous namespace)
 Says which plugin a call lands in: `id`, `name`, `version` (which code), `public_call` (true if the rpc may be called without signing in). Built in `client_call`, `fire`, `run_due_jobs`.
 
-#### `is_uuid(text)`
-Returns true if the text is 36 characters with dashes at positions 8, 13, 18, 23 and hex digits elsewhere. Used to reject bad ids before they reach the database. Example: `"123e4567-e89b-12d3-a456-426614174000"` passes, `"abc"` does not.
-
 #### `text_field(body, name)`
 Reads a string field from JSON. Returns `""` if the field is missing or not a string. Never throws.
 

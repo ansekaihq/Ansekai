@@ -1,6 +1,8 @@
 #include "ansekai/data/routes.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/ids.hpp"
+#include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/modules.hpp"
@@ -16,6 +18,7 @@
 /**
  * Usings
  */
+using ansekai::core::is_uuid;
 using ansekai::data::Access;
 using ansekai::data::Entry;
 using ansekai::data::Rules;
@@ -42,26 +45,6 @@ namespace
         return access == Access::Public ? "public" : access == Access::Server ? "server" : "private";
     }
 
-    bool is_uuid(std::string_view text)
-    {
-        if (text.size() != 36)
-        {
-            return false;
-        }
-
-        for (std::size_t index = 0; index < text.size(); index++)
-        {
-            bool dash = index == 8 || index == 13 || index == 18 || index == 23;
-
-            if (dash ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index])))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     std::string text_field(const json &body, const char *name)
     {
         auto field = body.find(name);
@@ -72,7 +55,7 @@ namespace
     json entry_json(const Entry &entry, Access access)
     {
         return {{"key", entry.key},
-                {"value", json::parse(entry.value)},
+                {"value", ansekai::core::stored_json(entry.value)},
                 {"version", entry.version},
                 {"updatedAt", entry.updated_at},
                 {"access", access_name(access)}};
@@ -129,7 +112,7 @@ namespace
             return error_response(400, "invalid_player");
         }
 
-        const std::string &owner = other.empty() ? player.id : other;
+        const std::string owner = other.empty() ? player.id : ansekai::db::id(other);
         bool own = owner == player.id;
 
         if (method == "data.list")
@@ -234,7 +217,7 @@ namespace
 
     Response http_call(const Request &request, std::string_view method)
     {
-        json params = json::parse(request.body, nullptr, false);
+        json params = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !params.is_object())
         {
@@ -259,7 +242,7 @@ namespace
     // The panel: the owner of the game sees and changes everything, the rules are for clients
     Response panel_call(const Request &request, const std::function<Response(const std::string &, const std::string &, const Rules &, const json &)> &run)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {
@@ -274,7 +257,7 @@ namespace
         }
 
         std::string game = text_field(body, "gameId");
-        std::string player = text_field(body, "playerId");
+        std::string player = ansekai::db::id(text_field(body, "playerId"));
         auto &database = ansekai::db::thread_connection();
 
         auto detail = is_uuid(game) ? ansekai::games::find_game(database, user->id, game) : std::nullopt;
@@ -302,7 +285,7 @@ namespace
         }
 
         std::string game = request.query_value("id");
-        std::string player = request.query_value("playerId");
+        std::string player = ansekai::db::id(request.query_value("playerId"));
         auto &database = ansekai::db::thread_connection();
         auto detail = is_uuid(game) ? ansekai::games::find_game(database, user->id, game) : std::nullopt;
 
@@ -373,7 +356,7 @@ namespace
 
     Response change_rules(const Request &request)
     {
-        json body = json::parse(request.body, nullptr, false);
+        json body = ansekai::core::parse_json(request.body);
 
         if (!ansekai::auth::is_json(request) || !body.is_object())
         {

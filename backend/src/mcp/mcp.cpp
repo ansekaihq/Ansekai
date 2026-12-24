@@ -1,5 +1,6 @@
 #include "ansekai/mcp/mcp.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/oauth/oauth.hpp"
@@ -393,7 +394,7 @@ namespace
                                  return result;
                              }
 
-                             json answer = json::parse(result.text, nullptr, false);
+                             json answer = ansekai::core::parse_json(result.text);
 
                              if (!answer.is_object())
                              {
@@ -753,6 +754,11 @@ namespace
         return {.status = status, .body = body.dump(), .headers = {{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}}};
     }
 
+    bool known_id(const json &id)
+    {
+        return id.is_string() || id.is_number() || id.is_null();
+    }
+
     json rpc_error(const json &id, int code, std::string_view message)
     {
         return {{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", message}}}};
@@ -796,7 +802,7 @@ namespace
             return unauthorized(request);
         }
 
-        json message = json::parse(request.body, nullptr, false);
+        json message = ansekai::core::parse_json(request.body);
 
         if (message.is_discarded())
         {
@@ -805,7 +811,7 @@ namespace
 
         if (!message.is_object() || message.value("jsonrpc", "") != "2.0" || !message.contains("method") || !message["method"].is_string())
         {
-            return answer(400, rpc_error(message.is_object() && message.contains("id") ? message["id"] : json(nullptr), -32600, "Invalid request"));
+            return answer(400, rpc_error(message.is_object() && message.contains("id") && known_id(message["id"]) ? message["id"] : json(nullptr), -32600, "Invalid request"));
         }
 
         // A notification or an answer of the client needs nothing back
@@ -815,6 +821,13 @@ namespace
         }
 
         const json &id = message["id"];
+
+        // It comes back as it is, so only what JSON-RPC names an id is one
+        if (!known_id(id))
+        {
+            return answer(400, rpc_error(nullptr, -32600, "Invalid request"));
+        }
+
         std::string method = message["method"];
         json params = message.contains("params") && message["params"].is_object() ? message["params"] : json::object();
 

@@ -1,5 +1,6 @@
 #include "ansekai/http/server.hpp"
 
+#include "ansekai/core/json.hpp"
 #include "ansekai/http/websocket.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/metrics/metrics.hpp"
@@ -1035,7 +1036,7 @@ namespace
             headers["Content-Type"] = response.content_type;
         }
 
-        json body = response.body.empty() ? json() : json::parse(response.body, nullptr, false);
+        json body = response.body.empty() ? json() : ansekai::core::parse_json(response.body);
         json head = {{"status", response.status}, {"headers", headers}, {"body", body.is_discarded() ? json() : body}};
 
         if (response.length)
@@ -1200,7 +1201,7 @@ namespace
         connection.file_head = true;
 
         // The head has the key of its game, the ticket of the panel names no game this thread knows
-        json named = json::parse(head, nullptr, false);
+        json named = ansekai::core::parse_json(head);
         std::string key = named.is_object() && named.contains("key") && named["key"].is_string() ? named["key"].get<std::string>() : "";
         bool accepted = worker.blocking.submit(lane_of(worker, connection.peer, key),
                                                [&worker, id, head = std::move(head), secure = connection.tls != nullptr, peer = connection.peer, returning = returning_to(worker)]

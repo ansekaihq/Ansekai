@@ -116,9 +116,6 @@ The comment says: deleting a game, game secrets, the account itself and everythi
 #### `public_url` (private global string)
 The server's own public address without a trailing slash. Set once in `add_routes`. Read by every handler and by `issuer`.
 
-#### `is_uuid(text) -> bool`
-True when the text is 36 chars with dashes at positions 8, 13, 18, 23 and hex digits elsewhere. Used to check request ids and game ids before they go into SQL. Pure, no side effects.
-
 #### `text_field(json body, name) -> std::string`
 Returns the string value of a key in a JSON object, or `""` when the key is missing or not a string.
 
