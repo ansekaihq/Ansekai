@@ -19,6 +19,7 @@ page.tsx (server component, static page)
  |- ServerBrowser              -> useRegions() -> list + ping per region
  |- RewindShot                 -> canvas, own requestAnimationFrame loop, 6.4 s round
  |- Physics3d                  -> when near screen: load three + Jolt + 13 glb models -> run()
+ |- WorldLayers                -> when near screen: load three + one glb pack -> run(), a round of ten seconds
  |- SaveSlots                  -> static SVG cards from admin words
  |- Stories                    -> static quote list
  '- PricingPlans               -> admin words + Paddle offers, month/year toggle
@@ -226,6 +227,27 @@ Her öğe `{ quote, name, role, studio }` biçimindedir. Bir liste çizer; her g
 
 #### `useWords()` (dışa aktarılan)
 Bir `Dictionary` döndürür (`@/lib/i18n` içinden). İngilizce olarak başlar, sonra bir `AbortController` ile `/api/site` adresini çağırır; yanıtta `isLanguage` kontrolünden geçen bir `language` varsa o sözlüğe geçer. Hatalar yok sayılır, böylece İngilizce kalır. Temizlik isteği iptal eder. Çağıranlar: `app/error.tsx` ve `app/global-error.tsx` (`lost` yazıları) ile `components/legal/cookie-notice.tsx` (`cookies` yazıları). Tuzak: yavaş bir yanıtta kullanıcı önce İngilizce görür, sonra metin site diline sıçrar.
+
+### `Ansekai/frontend/src/components/site/world-layers.tsx` — bir bölüm iki kez, oyuncuların gördüğü ve odanın kontrol ettiği haliyle
+
+Worlds bölümünün istemci bileşeni. Stiller: `world-layers.module.css`. Sözler `c.worlds`'ten gelir; sahne süstür ve ekran okuyuculardan gizlidir.
+
+Bir yarış pistini iki sahne ve tek kamerayla çizer. Üstteki, modelleriyle bölümün kendisidir; alttaki yalnızca şekilleridir, panelin Worlds sayfasındaki çizgilerle. Bir tur yaklaşık on saniye sürer: pist tek parçadır, şekilleri altından çıkar, kırmızı bir araba pit alanından kestirmeye kalkar ve geri alınır, eve sürer ve ikisi yeniden birleşir. Yanındaki adımlar turu izler.
+
+#### `WorldLayers({ content })` (dışa aktarılan)
+Başlığı, metni ve adımları gösterir, arka planı olan adımı tutar. Kart ekrana yaklaşınca önce `load()`, sonra `run()` çağırır.
+
+#### `load()`
+three.js'i içe aktarır ve `/models/race/track.glb` dosyasını okur: Kenney'nin Starter Kit Racing paketinden (CC0) sekiz model, yaklaşık 200 KB'lık tek dosyada. Bir model eksikse hata fırlatır, kart o zaman sözleriyle kalır.
+
+#### `road(three, points, closed)` ve `lane(three, out)`
+Pist üzerinde yumuşak bir eğri olarak bir yol: `place(meters)` arabanın nerede olduğunu ve nereye baktığını söyler. `lane`, ortanın belirli metre dışından geçen tam bir turdur.
+
+#### `build(three, merge, loaded)`
+Sahneleri kurar: bölüm, şekiller ve bölümün üstüne çizilen iddialar. Duran bütün şekiller tek mesh ve tek çizgi kümesi olur; yalnızca çarpılan bariyer kızarabilmek için ayrı kalır (`blush`). Üstteki arabanın dönen tekerlekleri ve yatan bir gövdesi vardır, altta bir kutudur.
+
+#### `run(labels, words, tell, three, merge, loaded)`
+Renderer'ın ve döngünün sahibidir. `draw(total)` her şeyi turun saniyesinden hesaplar, bu yüzden her tur aynı görünür: kırmızı araba nerede, istemcisi ne iddia ediyor (`claimed`) ve katmanlar ne kadar ayrık. `aim(offset)` kamerayı aralığın yarısı kadar yukarı ya da aşağı kaydırır, bir sahneyi ötekinin üstüne bu koyar. Zaman yalnızca kart ekrandayken geçer. Azaltılmış harekette tek bir resim çizer: iki katman ayrık ve geri çevrilen iddia.
 
 ## Ayarlar, sabitler ve sınırlar
 

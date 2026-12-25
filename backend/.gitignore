@@ -1,4 +1,5 @@
 /storage
+/storage.crashes
 /cache
 certs
 __pycache__

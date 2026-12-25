@@ -45,6 +45,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `stat-strip.tsx` | `/api/site/numbers` ile dört canlı sayı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestat-striptsx--açılış-sayfasının-dört-canlı-sayısı-çevrimiçi-maçlar-oyunlar-çalışma-süresi) |
 | `stories.tsx` | Müşteri alıntı kartları | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestoriestsx--müşteri-alıntı-kartları) |
 | `use-language.ts` | Site dili sözlüğünü çeken `useWords()` kancası | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--sitenin-yazılarına-ihtiyaç-duyan-istemci-sayfaları-için-bir-kanca) |
+| `world-layers.tsx` | Bir yarış pisti ve odanın onu kontrol ettiği şekiller, Worlds kartı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteworld-layerstsx--bir-bölüm-iki-kez-oyuncuların-gördüğü-ve-odanın-kontrol-ettiği-haliyle) |
 
 CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-village`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`. Her biri yalnızca kendi widget'ını biçimler. `physics-scenes.module.css` iki fizik sahnesinin ortak dosyasıdır.
 

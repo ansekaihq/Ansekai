@@ -9,7 +9,7 @@ Kısa sözlük. Ansekai = bu sitenin sattığı oyun backend'i. Main = veritaban
 Modülün ortak bir state'i ve merkezi bir yöneticisi yok. Her widget bağımsızdır. İhtiyaçlarına göre gruplanırlar.
 
 - Statik gösterim (effect yok): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, yalnızca açık olan soru), `code-tabs`, `kumi-tour`, `gauge`, `launch-chart`, `pricing-plans` (client, aralık anahtarı).
-- Canvas ya da WebGL sahneleri: `connection-lanes` ve `rewind-shot` (2D canvas, kendi döngüsü), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `hero-village` (three.js).
+- Canvas ya da WebGL sahneleri: `connection-lanes` ve `rewind-shot` (2D canvas, kendi döngüsü), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `hero-village` ve `world-layers` (three.js).
 - Veri çeken widget'lar: `network-status` (`/api/site/status`, `useRegions`), `server-browser` (`useRegions`), `stat-strip` (`/api/site/numbers`), `use-language` (`/api/site`).
 - Server component: `start-link` (oturumu `getCurrentUser` ile okur).
 - Çiftler: `kumi-tour`, `kumi-preview`'u sarar ve `data-kumi-step` özniteliğiyle yönetir; `physics-2d` ve `physics-3d` `physics-scenes.module.css` dosyasını paylaşır.
@@ -25,7 +25,7 @@ admin paneli -> backend -> /api/site (LandingContent) -> page.tsx (server) -> pr
 src/lib/site-data.ts (codeSamples, launchNight) -> page.tsx -> CodeTabs, LaunchChart
 ```
 
-Ağır sahne (physics-2d, physics-3d, hero-village):
+Ağır sahne (physics-2d, physics-3d, hero-village, world-layers):
 
 ```
 mount -> IntersectionObserver (rootMargin 400px)
@@ -74,7 +74,7 @@ Her şey tarayıcının ana thread'inde çalışır. Kilit yok. Eşzamanlılık 
 
 ## Başarım sınırları
 
-- Sınırlar: canvas'larda cihaz piksel oranı 2, physics-3d'de 1.75, hero-village'da 1.5; hero-village en çok 30 fps çizer; köy paketi yaklaşık 280 KB.
+- Sınırlar: canvas'larda cihaz piksel oranı 2, physics-3d ve world-layers'da 1.75, hero-village'da 1.5; hero-village en çok 30 fps çizer; köy paketi yaklaşık 280 KB, yarış pistininki 200 KB.
 - physics-3d en çok `maxLoot` = 70 parça tutar ve her `dropEvery` = 0.28 sn'de bir parça düşürür.
 - Ağır kütüphaneler yalnızca kart ekrana yaklaşınca (400px pay) dinamik `import()` ile yüklenir.
 - Ekran dışındaki sahneler kare döngüsünü durdurur.

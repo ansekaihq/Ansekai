@@ -9,7 +9,7 @@ Short glossary. Ansekai = the game backend this site sells. Main = the central s
 The module has no shared state and no central controller. Each widget is independent. They are grouped by what they need.
 
 - Static display (no effects): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, only open state), `code-tabs`, `kumi-tour`, `gauge`, `launch-chart`, `pricing-plans` (client, interval switch).
-- Canvas or WebGL scenes: `connection-lanes` and `rewind-shot` (2D canvas, own loop), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `hero-village` (three.js).
+- Canvas or WebGL scenes: `connection-lanes` and `rewind-shot` (2D canvas, own loop), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `hero-village` and `world-layers` (three.js).
 - Fetching widgets: `network-status` (`/api/site/status`, `useRegions`), `server-browser` (`useRegions`), `stat-strip` (`/api/site/numbers`), `use-language` (`/api/site`).
 - Server component: `start-link` (reads the session with `getCurrentUser`).
 - Pairs: `kumi-tour` wraps `kumi-preview` and drives it with the `data-kumi-step` attribute; `physics-2d` and `physics-3d` share `physics-scenes.module.css`.
@@ -25,7 +25,7 @@ admin panel -> backend -> /api/site (LandingContent) -> page.tsx (server) -> pro
 src/lib/site-data.ts (codeSamples, launchNight) -> page.tsx -> CodeTabs, LaunchChart
 ```
 
-Heavy scene (physics-2d, physics-3d, hero-village):
+Heavy scene (physics-2d, physics-3d, hero-village, world-layers):
 
 ```
 mount -> IntersectionObserver (rootMargin 400px)
@@ -74,7 +74,7 @@ Everything runs on the browser main thread. There are no locks. Concurrency is o
 
 ## Performance limits
 
-- Caps: device pixel ratio 2 on canvases, 1.75 on physics-3d, 1.5 on hero-village; hero-village renders at most 30 fps; the village pack is about 280 KB.
+- Caps: device pixel ratio 2 on canvases, 1.75 on physics-3d and world-layers, 1.5 on hero-village; hero-village renders at most 30 fps; the village pack is about 280 KB, the one of the race track 200 KB.
 - physics-3d keeps at most `maxLoot` = 70 pieces and drops one every `dropEvery` = 0.28 s.
 - Heavy libraries are loaded with dynamic `import()` only when the card is near the screen (400px margin).
 - Off-screen scenes stop their frame loop.

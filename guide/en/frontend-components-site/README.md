@@ -45,6 +45,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `stat-strip.tsx` | Four live numbers from `/api/site/numbers` | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestat-striptsx--the-four-live-numbers-of-the-landing-online-matches-games-uptime) |
 | `stories.tsx` | Customer quote cards | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestoriestsx--the-customer-quote-cards) |
 | `use-language.ts` | `useWords()` hook that fetches the site language dictionary | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--a-hook-for-client-pages-that-need-the-sites-words) |
+| `world-layers.tsx` | A race track and the shapes a room checks it with, the card of Worlds | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteworld-layerstsx--a-level-twice-as-players-see-it-and-as-the-shapes-a-room-checks) |
 
 CSS modules (one per widget, same name plus `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-village`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`. Each only styles its widget. `physics-scenes.module.css` is shared by the two physics scenes.
 

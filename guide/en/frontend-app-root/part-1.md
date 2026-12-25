@@ -88,6 +88,7 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Quickstart** (`c.quickstart`): ordered list of steps, each numbered from index+1, with title, text and optional `code`; each cell delays its reveal by 80 ms times index.
    - **Marquee** (`c.marquee`, needs games): `GameMarquee`.
    - **World** (`c.world`): `ScrollWorld` with `c.world.steps` as stops.
+   - **Worlds** (`#worlds`): `WorldLayers` with the words of `c.worlds`, the card that shows a level and the shapes a room checks.
    - **Games** (`#games`): cards. Each card gets a picture from `crew[index % crew.length]` (from `lib/site-data`): "the pictures stay in the code, a card past the last picture starts again from the first". Uses `TiltCard` and `next/image` with empty alt (decoration).
    - **Features** (`#features`): a "bento" grid of five cells: matchmaking (a fixed fake match "KAYRA 1,842 VS MOONWORM 1,851", hard-coded, not from content), regions (`ServerBrowser`), saves (health and mana bars, decoration), live ops (a track of `tiers`, the first two get the done style `tierDone`), economy (`TiltCard` with three decorative cards).
    - **Rooms** (`#rooms`): `RewindShot` (saw/now words), 32 tick bars (each gets CSS variable `--tick` = index), and a delta size comparison (JSON bar 52 B vs binary bar 14 B; these numbers are hard-coded, the labels come from content).

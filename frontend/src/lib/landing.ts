@@ -8,13 +8,15 @@ type Item<Fields extends string> = Record<Fields, string>;
 export type LandingContent = {
   // What search engines and shared links show, visible lets search engines list the site
   seo: { visible: boolean; title: string; description: string };
-  nav: { visible: boolean; games: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
+  nav: { visible: boolean; games: string; worlds: string; features: string; rooms: string; panel: string; engine: string; developers: string; docs: string; pricing: string; faq: string; start: string; open: string };
   hero: { visible: boolean; title: string; text: string };
   stats: { visible: boolean; online: string; matches: string; games: string; uptime: string }; // The numbers come from the server, these are their words
   highlights: { visible: boolean; label: string }; // A row of the engines under the hero, the engines themselves come from engines
   quickstart: { visible: boolean; title: string; steps: Item<"title" | "text" | "code">[] }; // Under the engines: how a game gets going
   marquee: { visible: boolean; label: string; games: Item<"name" | "genre">[] };
   world: { visible: boolean; steps: Item<"title" | "text">[] };
+  // Worlds: a level as its players see it and as the shapes a room checks every move against. sees and checks name the two layers, wall and back what is said of a move
+  worlds: { visible: boolean; title: string; text: string; steps: Item<"title" | "text">[]; sees: string; checks: string; wall: string; back: string };
   games: { visible: boolean; title: string; cards: Item<"title" | "text">[] };
   features: {
     visible: boolean;
@@ -124,7 +126,7 @@ const english: LandingContent = {
     description:
       "Matchmaking, lag-compensated rooms, player accounts, cloud saves and realtime data for multiplayer games. Hosted, or open source on your own servers. SDKs for Web, Unity, Godot and native.",
   },
-  nav: { visible: true, games: "Games", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
+  nav: { visible: true, games: "Games", worlds: "Worlds", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world", text: "Accounts, saves, realtime data, rooms with physics and files for your multiplayer game, without writing a server." },
   stats: {
     visible: false, // Live numbers of a new server would look empty, the admin turns them on when there is traffic to show
@@ -158,6 +160,20 @@ const english: LandingContent = {
       { title: "The match gets made", text: "Skill, region and party size sort them into fair rooms." },
       { title: "Your world goes live", text: "Every room starts on a nearby server and stays there until the round ends." },
     ],
+  },
+  worlds: {
+    visible: true,
+    title: "One level, twice",
+    text: "Worlds gives a room the level you built, as bare shapes. It follows every meter driven on this track, so nobody cuts the lap through the pit.",
+    steps: [
+      { title: "Build it where you build", text: "In Unity, in Godot, or in the editor of the panel." },
+      { title: "Export it once", text: "Export Scene sends every still collider: boxes, meshes and terrain." },
+      { title: "Every move is checked", text: "A way through a wall, too much speed or a jump is taken back, and your code hears who tried it." },
+    ],
+    sees: "What players see",
+    checks: "What the room checks",
+    wall: "Through a wall",
+    back: "Taken back",
   },
   games: {
     visible: true,
@@ -211,7 +227,7 @@ const english: LandingContent = {
   physics: {
     visible: true,
     title: "Physics where the game is decided",
-    text: "Jolt for 3D and Box2D for 2D are built into the server. Rooms, loops and plugins step their own worlds in Luau, so a ball, a car or a crate is where the server says, not where a client claims. Export a level from Unity or Godot and a room checks every move of a synced player against its walls: a way through a wall, a place inside one, too much speed or a jump is taken back.",
+    text: "Jolt for 3D and Box2D for 2D are built into the server. Rooms, loops and plugins step their own worlds in Luau, so a ball, a car or a crate is where the server says, not where a client claims.",
     three: {
       title: "3D with Jolt Physics",
       text: "Boxes, spheres, cylinders and capsules, raycasts, sensors and contacts, up to 4096 bodies in a world. Coins and gems pour into an open chest, each one bounces and turns until it settles.",
@@ -404,7 +420,7 @@ const turkish: LandingContent = {
     description:
       "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Bizde barındır ya da açık kaynak olarak kendi sunucunda çalıştır. Web, Unity, Godot ve native SDK'ları var.",
   },
-  nav: { visible: true, games: "Oyunlar", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
+  nav: { visible: true, games: "Oyunlar", worlds: "Worlds", features: "Özellikler", rooms: "Odalar", panel: "Panel", engine: "Motor", developers: "Geliştiriciler", docs: "Dokümanlar", pricing: "Fiyatlar", faq: "SSS", start: "Başla", open: "Panele git" },
   hero: { visible: true, title: "Her türden dünya için tek bir backend", text: "Çok oyunculu oyunun için hesaplar, kayıtlar, gerçek zamanlı veri, fizikli odalar ve dosyalar; sunucu yazmadan." },
   stats: {
     visible: false,
@@ -438,6 +454,20 @@ const turkish: LandingContent = {
       { title: "Maç kurulur", text: "Beceri, bölge ve parti büyüklüğü onları adil odalara ayırır." },
       { title: "Dünyan yayına girer", text: "Her oda yakındaki bir sunucuda başlar ve tur bitene kadar orada kalır." },
     ],
+  },
+  worlds: {
+    visible: true,
+    title: "Tek bölüm, iki katman",
+    text: "Worlds, kurduğun bölümü odaya yalın şekiller olarak verir. Oda bu pistte gidilen her metreyi izler, kimse turu pit alanından geçip kısaltamaz.",
+    steps: [
+      { title: "Alıştığın yerde kur", text: "Unity'de, Godot'ta ya da panelin editöründe." },
+      { title: "Bir kez dışa aktar", text: "Export Scene duran bütün collider'ları gönderir: kutular, mesh'ler ve arazi." },
+      { title: "Her hareket kontrol edilir", text: "Duvardan geçmek, fazla hız ya da ışınlanma geri alınır, kodun da kimin denediğini duyar." },
+    ],
+    sees: "Oyuncuların gördüğü",
+    checks: "Odanın kontrol ettiği",
+    wall: "Duvarın içinden",
+    back: "Geri alındı",
   },
   games: {
     visible: true,
@@ -491,7 +521,7 @@ const turkish: LandingContent = {
   physics: {
     visible: true,
     title: "Fizik, oyunun karar verildiği yerde",
-    text: "3D için Jolt, 2D için Box2D sunucunun içinde. Odalar, döngüler ve eklentiler kendi dünyalarını Luau ile adım adım ilerletir; bir top, bir araba ya da bir kasa istemcinin dediği yerde değil, sunucunun dediği yerde olur. Unity ya da Godot'tan bir bölümü dışa aktar, oda senkron bir oyuncunun her hareketini o bölümün duvarlarına karşı kontrol etsin: duvarın içinden geçmek, içinde durmak, fazla hız ya da ışınlanma geri alınır.",
+    text: "3D için Jolt, 2D için Box2D sunucunun içinde. Odalar, döngüler ve eklentiler kendi dünyalarını Luau ile adım adım ilerletir; bir top, bir araba ya da bir kasa istemcinin dediği yerde değil, sunucunun dediği yerde olur.",
     three: {
       title: "Jolt Physics ile 3D",
       text: "Kutular, küreler, silindirler ve kapsüller, raycast'ler, sensörler ve temaslar; bir dünyada 4096 cisme kadar. Açık bir sandığa altınlar ve mücevherler dökülür, her biri sekip döner ve sonunda yerine oturur.",
@@ -679,7 +709,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "demos", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "worlds", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "demos", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

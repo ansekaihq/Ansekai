@@ -51,6 +51,7 @@ Tüm açılış metninin şekli. Bölümler, tipteki sırayla:
 - `quickstart`: başlık ve üç `steps`, her biri `title`, `text`, `code` içerir.
 - `marquee`: bir etiket ve `{ name, genre }` öğelerinden oluşan `games` listesi. Varsayılan boş listedir; yönetici bu sunucunun gerçek oyunlarını seçer.
 - `world`: üç adım (oyuncular gelir, maç kurulur, dünya canlıya geçer).
+- `worlds`: Worlds özelliğinin kartı: başlık, metin, üç adım, iki katmanının adları (`sees`, `checks`) ve bir hareket için söylenen (`wall`, `back`).
 - `games`: başlık ve dört `cards` (Action, Adventure, RPG, Survival).
 - `features`: başlık, `matchmaking`, `regions` (canlı bölge ping kutusunun kullandığı birçok etiket: closest, server, servers, measuring, connection, jitter, webtransport, ready, missing), `saves`, `liveOps` (bir `tiers` listesiyle), `economy`.
 - `rooms`: başlık, metin, `rewind` (gecikme telafisi; `saw` ve `now` bir resmin etiketleridir), `ticks`, `delta` (yalnızca değişenler; `json` ve `binary` etiketlerdir).
@@ -92,7 +93,7 @@ Aynı yapı Türkçe olarak. Aynı bayraklar (stats ve stories gizli), aynı pla
 `{ en: english, tr: turkish }`. Burada `landingContent` tarafından ve `admin-panel.tsx` tarafından kullanılır (yönetici editörü varsayılanları gösterir ve neyin değiştiğini hesaplar).
 
 #### `export const sectionOrder: SectionId[]`
-Bölümlerin sayfada ve yönetici editöründe görünme sırası: seo, nav, hero, stats, highlights, quickstart, marquee, world, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. `LandingContent`'in her anahtarı bu listede olmalıdır, yoksa yönetici onu sırayla düzenleyemez (belirsiz: kod bunu otomatik olarak denetlemez).
+Bölümlerin sayfada ve yönetici editöründe görünme sırası: seo, nav, hero, stats, highlights, quickstart, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. `LandingContent`'in her anahtarı bu listede olmalıdır, yoksa yönetici onu sırayla düzenleyemez (belirsiz: kod bunu otomatik olarak denetlemez).
 
 #### `function isObject(value)` (özel)
 Tip koruyucu (type guard): null olmayan ve dizi olmayan bir nesne için true. `merge`, `changedFrom` ve `landingContent` tarafından kullanılır.

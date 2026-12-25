@@ -19,6 +19,7 @@ page.tsx (server component, static page)
  |- ServerBrowser              -> useRegions() -> list + ping per region
  |- RewindShot                 -> canvas, own requestAnimationFrame loop, 6.4 s round
  |- Physics3d                  -> when near screen: load three + Jolt + 13 glb models -> run()
+ |- WorldLayers                -> when near screen: load three + one glb pack -> run(), a round of ten seconds
  |- SaveSlots                  -> static SVG cards from admin words
  |- Stories                    -> static quote list
  '- PricingPlans               -> admin words + Paddle offers, month/year toggle
@@ -226,6 +227,27 @@ Each item is `{ quote, name, role, studio }`. It renders a list; each entry has 
 
 #### `useWords()` (exported)
 Returns a `Dictionary` (from `@/lib/i18n`). It starts as English, then fetches `/api/site` with an `AbortController`; if the answer has a `language` that passes `isLanguage`, it switches to that dictionary. Errors are ignored so English stays. The cleanup aborts the request. Callers: `app/error.tsx` and `app/global-error.tsx` (the `lost` words) and `components/legal/cookie-notice.tsx` (the `cookies` words). Trap: on a slow answer the user first sees English, then the text jumps to the site language.
+
+### `Ansekai/frontend/src/components/site/world-layers.tsx` — a level twice, as players see it and as the shapes a room checks
+
+Client component of the section Worlds. Styles: `world-layers.module.css`. The words come from `c.worlds`; the scene is decoration and hidden from screen readers.
+
+It draws one race track with two scenes and one camera. The upper one is the level with its models, the lower one only its shapes, in the lines of the Worlds page of the panel. A round takes about ten seconds: the track as one piece, its shapes come out under it, a red car cuts through the pit and is taken back, it drives home, and both are one again. The steps beside it follow the round.
+
+#### `WorldLayers({ content })` (exported)
+Shows the title, the text and the steps, and keeps the step that has a background. When the card comes near the screen it calls `load()` and then `run()`.
+
+#### `load()`
+Imports three.js and reads `/models/race/track.glb`: eight models of Kenney's Starter Kit Racing (CC0) in one file of about 200 KB. Throws when a model is missing, the card then stays with its words.
+
+#### `road(three, points, closed)` and `lane(three, out)`
+A way over the track as a smooth curve: `place(meters)` says where a car is and which way it looks. `lane` is a whole lap so many meters outside of the middle.
+
+#### `build(three, merge, loaded)`
+Makes the scenes: the level, the shapes, and the claims that are drawn over the level. All still shapes become one mesh and one set of lines; only the rail that is hit stays apart to turn red (`blush`). A car above has wheels and a body that move, below it is a box.
+
+#### `run(labels, words, tell, three, merge, loaded)`
+Owns the renderer and the loop. `draw(total)` works everything out from the second of the round, so a round always looks the same: where the red car is, what its client claims (`claimed`), and how far the layers are apart. `aim(offset)` moves the camera half the gap up or down, which puts one scene above the other. Time only passes while the card is on the screen. With reduced motion it draws one picture: both layers apart and the claim that is refused.
 
 ## Settings, constants and limits
 

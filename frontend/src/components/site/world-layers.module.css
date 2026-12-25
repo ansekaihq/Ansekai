@@ -1,0 +1,129 @@
+/* One card in the green of the track: the words on the left, the level and its shapes on the right */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 25rem) minmax(0, 1fr);
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 2rem;
+  background: #10261f;
+  color: #fff;
+}
+
+.text {
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.4rem;
+  padding: 3rem 0 3rem 3rem;
+}
+
+.text h2 {
+  font-size: clamp(2.4rem, 4.2vw, 3.6rem);
+  text-wrap: balance;
+}
+
+.text p {
+  color: rgb(255 255 255 / 76%);
+}
+
+/* The step that plays right now has a background, its words keep the line of the text above */
+.steps {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0 -1.1rem;
+}
+
+.steps li {
+  padding: 0.9rem 1.1rem;
+  border-radius: 1.2rem;
+  transition: background 0.35s;
+}
+
+.steps li[data-on="true"] {
+  background: rgb(255 255 255 / 12%);
+}
+
+.steps h3 {
+  font-size: 1.2rem;
+}
+
+.steps p {
+  margin-top: 0.2rem;
+  font-size: 0.95rem;
+}
+
+.scene {
+  position: relative;
+  height: clamp(30rem, 52vw, 42rem);
+}
+
+.scene canvas,
+.scene svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.scene line {
+  stroke: #a99cff;
+  stroke-width: 2;
+  stroke-dasharray: 1 8;
+  stroke-linecap: round;
+}
+
+.pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 14%);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.verdict {
+  background: #ff4d6a;
+  transition: opacity 0.18s;
+}
+
+.verdict[data-on="true"] {
+  opacity: 1;
+}
+
+.verdict[data-back="true"] {
+  background: #fff;
+  color: var(--ink);
+}
+
+@media (max-width: 860px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .text {
+    padding: 2rem 1.5rem 0;
+  }
+
+  .steps {
+    margin-left: 0;
+  }
+
+  .scene {
+    height: 29rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps li,
+  .verdict {
+    transition: none;
+  }
+}

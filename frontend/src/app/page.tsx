@@ -28,6 +28,7 @@ import { HeroVillage } from "@/components/site/hero-village";
 import { StatStrip } from "@/components/site/stat-strip";
 import { PricingPlans } from "@/components/site/pricing-plans";
 import { Stories } from "@/components/site/stories";
+import { WorldLayers } from "@/components/site/world-layers";
 import { ScrollWorld } from "@/components/world/scroll-world";
 import { dictionaries, isLanguage } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
@@ -50,6 +51,7 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
           <Logo href="/" />
           <nav className={styles.links} aria-label="Sections">
             {c.games.visible && <a href="#games">{c.nav.games}</a>}
+            {c.worlds.visible && <a href="#worlds">{c.nav.worlds}</a>}
             {c.features.visible && <a href="#features">{c.nav.features}</a>}
             {c.rooms.visible && <a href="#rooms">{c.nav.rooms}</a>}
             {c.panel.visible && <a href="#panel">{c.nav.panel}</a>}
@@ -98,6 +100,14 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
         {c.marquee.visible && c.marquee.games.length > 0 && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
 
         {c.world.visible && <ScrollWorld stops={c.world.steps} />}
+
+        {c.worlds.visible && (
+          <section id="worlds" className={styles.section} aria-label={c.worlds.title}>
+            <Reveal>
+              <WorldLayers content={c.worlds} />
+            </Reveal>
+          </section>
+        )}
 
         {c.games.visible && (
           <section id="games" className={styles.section}>

@@ -88,6 +88,7 @@ Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılı
    - **Quickstart** (`c.quickstart`): adımların sıralı listesi; her adım index+1 ile numaralanır, başlık, metin ve isteğe bağlı `code` içerir; her hücre belirmesini 80 ms çarpı index kadar geciktirir.
    - **Marquee** (`c.marquee`, oyun gerekir): `GameMarquee`.
    - **World** (`c.world`): duraklar olarak `c.world.steps` ile `ScrollWorld`.
+   - **Worlds** (`#worlds`): `c.worlds` sözleriyle `WorldLayers`, bir bölümü ve bir odanın kontrol ettiği şekilleri gösteren kart.
    - **Games** (`#games`): kartlar. Her kart resmini `crew[index % crew.length]` (`lib/site-data` içinden) ile alır: "resimler kodda kalır, son resmi geçen bir kart baştan başlar". `TiltCard` ve boş alt metinli (süs) `next/image` kullanır.
    - **Features** (`#features`): beş hücreli bir "bento" ızgarası: matchmaking (sabit, sahte bir maç "KAYRA 1,842 VS MOONWORM 1,851", koda gömülü, içerikten gelmez), regions (`ServerBrowser`), saves (can ve mana çubukları, süs), live ops (`tiers` dizisinden bir iz; ilk ikisi `tierDone` bitti stilini alır), economy (üç süslü kartlı `TiltCard`).
    - **Rooms** (`#rooms`): `RewindShot` (saw/now sözleri), 32 tick çubuğu (her biri `--tick` CSS değişkenini index olarak alır) ve bir delta boyut karşılaştırması (JSON çubuğu 52 B, ikili çubuk 14 B; bu sayılar koda gömülü, etiketler içerikten gelir).

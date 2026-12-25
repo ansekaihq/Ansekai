@@ -51,6 +51,7 @@ The shape of all landing text. Sections, in the order of the type:
 - `quickstart`: title and three `steps`, each with `title`, `text`, `code`.
 - `marquee`: a label and a list `games` of `{ name, genre }`. Default is an empty list; the admin picks real games of this server.
 - `world`: three steps (players arrive, match gets made, world goes live).
+- `worlds`: the card of the feature Worlds: title, text, three steps, the names of its two layers (`sees`, `checks`) and what is said of a move (`wall`, `back`).
 - `games`: title and four `cards` (Action, Adventure, RPG, Survival).
 - `features`: title, `matchmaking`, `regions` (many labels used by the live region ping box: closest, server, servers, measuring, connection, jitter, webtransport, ready, missing), `saves`, `liveOps` (with a list of `tiers`), `economy`.
 - `rooms`: title, text, `rewind` (lag compensation; `saw` and `now` are labels of a picture), `ticks`, `delta` (only what changed; `json` and `binary` are labels).
@@ -92,7 +93,7 @@ The same structure in Turkish. Same flags (stats and stories hidden), same plans
 `{ en: english, tr: turkish }`. Used by `landingContent` here and by `admin-panel.tsx` (the admin editor shows defaults and computes what changed).
 
 #### `export const sectionOrder: SectionId[]`
-The order the sections appear on the page and in the admin editor: seo, nav, hero, stats, highlights, quickstart, marquee, world, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. Every key of `LandingContent` should be in this list, otherwise the admin cannot edit it in order (unclear: the code does not check this automatically).
+The order the sections appear on the page and in the admin editor: seo, nav, hero, stats, highlights, quickstart, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. Every key of `LandingContent` should be in this list, otherwise the admin cannot edit it in order (unclear: the code does not check this automatically).
 
 #### `function isObject(value)` (private)
 Type guard: true for a non-null object that is not an array. Used by `merge`, `changedFrom` and `landingContent`.

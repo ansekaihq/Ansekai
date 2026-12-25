@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Site: a section for Worlds near the top of the landing, a race track beside the shapes a room checks it with. A car that cuts through the pit is taken back. The admin edits its words like the others, in both languages.
+
 ## 1.19.0
 
 - Connections: one address has 256 connections at once on the ports of TLS, WebTransport and TCP, `ANSEKAI_ADDRESS_LIMIT` changes it. A WebSocket that says nothing gets a ping after 30 seconds and closes after 90 without an answer (`ANSEKAI_SOCKET_QUIET`), a client that reads nothing for 2 minutes, an upload that sends nothing for a minute and a connection whose last bytes nobody takes for 30 seconds close too.
