@@ -6,7 +6,7 @@ Ansekai is a game backend. It is one C++ server program that gives games account
 
 - `backend/CMakeLists.txt`: the recipe that compiles and links everything.
 - `backend/cmake/luau-saturate.cmake` and `backend/cmake/luau-time.cmake`: two small patch scripts for the Luau library.
-- `backend/cmake/box2d-pairs.cmake`: one for Box2D.
+- `backend/cmake/box2d-pairs.cmake`, `backend/cmake/box2d-hits.cmake`: two for Box2D, and `backend/cmake/jolt-trees.cmake` for Jolt.
 - `backend/src/main.cpp`: the `main()` function. It has no game logic. It reads settings, opens the database, registers every HTTP route, starts every background thread, then waits. It also decides how the server stops.
 
 Note: the plan lists `include/ansekai/version.hpp`, but that file does not exist. The version comes from CMake as the macro `ANSEKAI_VERSION`.
@@ -46,6 +46,8 @@ Nothing in the project calls into `main.cpp`. It is only started by systemd (or 
 | `backend/cmake/luau-saturate.cmake` | patch that makes Luau double to int casts safe | [part-1](part-1.md#backendcmakeluau-saturatecmake--a-patch-for-luau) |
 | `backend/cmake/luau-time.cmake` | patch that makes long loops of the Luau library ask for the time | [part-1](part-1.md#backendcmakeluau-timecmake--the-library-keeps-the-time-too) |
 | `backend/cmake/box2d-pairs.cmake` | patch that ends the search for pairs of a 2D world once it has them | [part-1](part-1.md#backendcmakebox2d-pairscmake--a-world-that-has-its-pairs) |
+| `backend/cmake/box2d-hits.cmake` | patch that ends the look of a fast 2D body with the time of the step | [part-1](part-1.md#backendcmakebox2d-hitscmake--a-fast-body-stops-looking) |
+| `backend/cmake/jolt-trees.cmake` | patch that keeps the trees of Jolt inside their arrays | [part-1](part-1.md#backendcmakejolt-treescmake--trees-that-stay-shallow) |
 | `backend/src/main.cpp` | startup order, routes, threads, ticker, stop sequence | [part-1](part-1.md#backendsrcmaincpp--the-program-start-and-stop) |
 | `main()` | the whole life of the process | [part-1](part-1.md#int-mainint-argc-char-argv) |
 | constants and limits | `kTickPeriod`, `kLastWriteTries`, `kRoomsStopFor`, versions | [part-1](part-1.md#settings-constants-and-limits) |

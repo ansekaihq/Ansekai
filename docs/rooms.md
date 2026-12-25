@@ -104,7 +104,7 @@ Players wait in a line for each template and region on the home of the game. A r
 
 A room ends when its code calls `ansekai.room.close`, when it stayed empty for the seconds of its template, when its lifetime is up, from the panel, or with `ansekai.rooms.close`. It ends with an error when its code breaks five times in a row, or when its world takes more than 200 ms to move five times in a row. Its players hear `room.closed` with the reason and the result, the record keeps both.
 
-When the server itself ends while the code of a room, a loop or a plugin runs, it remembers which code that was. Code it ended with twice in a day doesn't run again until it changes or the server gets a new version, the log of the game says so.
+When the server itself ends while the code of a room, a loop or a plugin runs, it remembers whose code that was. When it ends twice in a day with code of the same game, the code of that game rests on this server for a day, and longer when it happens again; the log of the game says so. A new version of the server starts over.
 
 ## Clients
 

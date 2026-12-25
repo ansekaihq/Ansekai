@@ -51,7 +51,7 @@ Two kinds of guide files exist for every module:
 
 | Folder or file | What it is |
 | --- | --- |
-| `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` Box2D |
+| `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` and `cmake/box2d-hits.cmake` Box2D, `cmake/jolt-trees.cmake` Jolt |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
 | `migrations/` | The numbered SQL files that create and change PostgreSQL tables (174 files at the time of writing, the last is `174_join_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Four CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute`, `004_signed` |

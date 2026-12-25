@@ -164,8 +164,14 @@ class UdpLink(Link):
         return self.unseal(self.socket.recv(2048))
 
     def call(self, method, params=None, token=None):
-        message_id, text = self.request(method, params, token)
+        return self.exchange(*self.request(method, params, token))
 
+    def ask(self):
+        """What an SDK sends to learn whether the server hears it, no object and so no call."""
+        message_id, text = self.request("none")
+        return self.exchange(message_id, b"[]" if isinstance(text, bytes) else "[]")
+
+    def exchange(self, message_id, text):
         for _ in range(40):
             self.send(self.seal(1, message_id, text))
 

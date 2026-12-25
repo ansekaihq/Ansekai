@@ -2,6 +2,7 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/crashes.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
@@ -579,6 +580,13 @@ namespace
             }
         }
 
+        // A level is built here once, a server that ended with levels or code of this game doesn't build another one
+        if (ansekai::core::crashes::resting(game_id, user_id))
+        {
+            return {.status = 400, .body = json{{"error", "invalid_world"}, {"message", ansekai::core::crashes::kRests}}.dump()};
+        }
+
+        ansekai::core::crashes::Running running(game_id, user_id);
         auto world = ansekai::worlds::parse(file);
 
         if (!world)

@@ -27,7 +27,7 @@ import { AdminSecurity } from "./admin-security";
 import { AdminPayments } from "./admin-payments";
 import { Revenue } from "./revenue";
 import { AdminRollout } from "./admin-rollout";
-import { AddServer, DatabasePills, ScyllaLogin, useDatabases } from "./admin-servers";
+import { AddServer, DatabasePills, Rests, ScyllaLogin, useDatabases } from "./admin-servers";
 import styles from "./admin.module.css";
 import { DocsEditor } from "./docs-editor";
 import { AdminPathContext, GamePicker } from "./game-picker";
@@ -460,6 +460,7 @@ function Network({ network: first, adminPath, words, language }: { network: Netw
                   {member.name !== network.name && member.lastSeen > 0 ? ` · ${words.heard} ${ago(member.lastSeen)}` : ""}
                 </small>
                 <DatabasePills state={databases ? (databases.members[member.name] ?? null) : undefined} words={words} />
+                <Rests member={member.name} state={databases?.members[member.name]} adminPath={adminPath} words={words} language={language} onLifted={again} />
                 {member.status === "dead" && <small className={styles.problem}>{words.problem}</small>}
                 {!member.signs && <small className={styles.updating}>{words.unsigned}</small>}
                 {member.update && (

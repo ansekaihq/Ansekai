@@ -1,5 +1,8 @@
 #pragma once
 
+#include "ansekai/db/database.hpp"
+#include "ansekai/plugins/vm.hpp"
+
 #include <cstddef>
 #include <functional>
 #include <list>
@@ -47,4 +50,7 @@ namespace ansekai::plugins
     // The bytecode of plugins, loops and rooms from the cache of the server, compiled from the source when it isn't there.
     // Empty when there is no source or it doesn't compile
     Bytecode compiled(const std::string &key, const std::function<std::optional<std::string>()> &source);
+
+    // Compile code its owner sent, a compiler that dies with it names the game (core/crashes). Code of a game that rests here isn't compiled
+    Compiled compile_for(ansekai::db::Database &database, const std::string &game_id, const std::string &source);
 } // namespace ansekai::plugins

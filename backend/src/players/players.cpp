@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <format>
+#include <iostream>
 #include <mutex>
 #include <ranges>
 #include <shared_mutex>
@@ -45,7 +46,8 @@ constexpr std::size_t kMaxCheckedKeys = 10000;
 constexpr std::size_t kSessionIdSize = 16;
 constexpr int64_t kSecondsInDay = 24 * 60 * 60;
 constexpr const char *kExpiredLife = "30 days";
-constexpr std::size_t kGuestBatch = 500; // Guests deleted in one statement, a big game doesn't hold the table long
+constexpr std::size_t kGuestBatch = 25; // Guests deleted in one statement: with full saves each takes a while, and every write of their game waits for it
+constexpr std::chrono::seconds kGuestTime(3); // A sweep ends after this and goes on a moment later, other work waits behind it
 
 // Guests of a game with cleanup on that nobody saw for its days, counted from when the game last stopped too
 #define ANSEKAI_IDLE_GUEST(days) "p.email IS NULL AND GREATEST(p.last_seen_at, p.created_at, t.guests_from) < now() - make_interval(days => " days ")"
@@ -55,7 +57,7 @@ constexpr std::string_view kAccessQuery = "SELECT g.id, COALESCE(a.enabled, fals
                                           "COALESCE(m.key_exchange, 'tls'), COALESCE(m.limits::text, '{{}}'), COALESCE(m.sdk_access, true), COALESCE(m.settings::text, '{{}}'), "
                                           "COALESCE(m.exclusive_from <= now(), false), ('web' = ANY(g.sdks) OR 'unity-webgl' = ANY(g.sdks)), " ANSEKAI_GAME_STOPPED("g", "u") ", COALESCE(guest.enabled, false), "
                                           "array_to_string(COALESCE(m.browser_modes, '{{webtransport,websocket}}'), ','), array_to_string(g.sdks, ','), "
-                                          "COALESCE(google.enabled, false), array_to_string(COALESCE(google.client_ids, '{{}}'), ',') "
+                                          "COALESCE(google.enabled, false), array_to_string(COALESCE(google.client_ids, '{{}}'), ','), g.owner_id "
                                           "FROM games g JOIN users u ON u.id = g.owner_id "
                                           "LEFT JOIN game_auth_methods a ON a.game_id = g.id AND a.method = 'email_password' "
                                           "LEFT JOIN game_auth_methods guest ON guest.game_id = g.id AND guest.method = 'guest' "
@@ -127,6 +129,7 @@ namespace
         }
 
         access.google = *row[15] == "t";
+        access.account = *row[17];
 
         for (auto part : std::views::split(*row[16], ','))
         {
@@ -196,6 +199,16 @@ std::string ansekai::players::game_of_key(std::string_view api_key)
     auto found = checked_keys.find(std::string(api_key));
 
     return found == checked_keys.end() ? "" : found->second;
+}
+
+/**
+ * Whose game it is
+ */
+std::string ansekai::players::account_of(Database &database, const std::string &game_id)
+{
+    auto rows = database.query("SELECT owner_id FROM games WHERE id = $1", {ansekai::db::id(game_id)});
+
+    return rows.empty() ? std::string() : *rows.front()[0];
 }
 
 /**
@@ -436,38 +449,48 @@ int ansekai::players::count_idle_guests(Database &database, const std::string &g
 /**
  * Delete the guests nobody saw for the days of their game
  */
-int ansekai::players::delete_idle_guests(Database &database)
+bool ansekai::players::delete_idle_guests(Database &database)
 {
     // A stopped game keeps its guests: nobody could see them, their days start again when it comes back
     database.query("UPDATE game_tokens t SET guests_from = now() FROM games g JOIN users u ON u.id = g.owner_id "
                    "WHERE g.id = t.game_id AND t.guest_days > 0 AND " ANSEKAI_GAME_STOPPED("g", "u"));
 
-    int deleted = 0;
+    auto games = database.query("SELECT t.game_id FROM game_tokens t WHERE t.guest_days > 0 AND EXISTS (SELECT 1 FROM players p WHERE p.game_id = t.game_id AND " ANSEKAI_IDLE_GUEST(
+        "t.guest_days") ") ORDER BY random()");
+    auto until = std::chrono::steady_clock::now() + kGuestTime;
 
     // Sessions, saves, files and seats in rooms go with the row, the triggers give the bytes back to the plan
-    for (;;)
+    for (const Row &game : games)
     {
-        auto next = database.query("SELECT t.game_id FROM game_tokens t WHERE t.guest_days > 0 AND EXISTS (SELECT 1 FROM players p WHERE p.game_id = t.game_id AND " ANSEKAI_IDLE_GUEST(
-                                       "t.guest_days") ") LIMIT 1");
-
-        if (next.empty())
+        try
         {
-            return deleted;
+            // The last batch of a game is smaller, or empty when all of them came back at this moment
+            for (std::size_t gone = kGuestBatch; gone == kGuestBatch;)
+            {
+                if (std::chrono::steady_clock::now() >= until)
+                {
+                    return false;
+                }
+
+                gone = delete_rows(database, *game[0], "p.id IN (SELECT p.id FROM game_tokens t JOIN players p ON p.game_id = t.game_id "
+                                                       "WHERE t.game_id = $1 AND t.guest_days > 0 AND " ANSEKAI_IDLE_GUEST("t.guest_days") " LIMIT $2)",
+                                   std::to_string(kGuestBatch))
+                           .size();
+            }
         }
-
-        std::string game = *next.front()[0];
-        auto rows = delete_rows(database, game, "p.id IN (SELECT p.id FROM game_tokens t JOIN players p ON p.game_id = t.game_id "
-                                                "WHERE t.game_id = $1 AND t.guest_days > 0 AND " ANSEKAI_IDLE_GUEST("t.guest_days") " LIMIT $2)",
-                                std::to_string(kGuestBatch));
-
-        // All of them came back at this moment
-        if (rows.empty())
+        catch (const DatabaseError &error)
         {
-            return deleted;
-        }
+            // One game that fails keeps its guests until the next sweep, the others don't wait for it. Without the database there is nothing to go on with
+            if (error.unavailable())
+            {
+                throw;
+            }
 
-        deleted += static_cast<int>(rows.size());
+            std::cerr << "the guests of the game " << *game[0] << " stay for now: " << error.what() << std::endl;
+        }
     }
+
+    return true;
 }
 
 /**

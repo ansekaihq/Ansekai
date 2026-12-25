@@ -101,7 +101,7 @@ namespace
         {
             auto code = ansekai::plugins::compile("local f = function() end for i = 1, " + std::to_string(count) + " do ansekai.rpc(\"r\" .. i, f) end");
 
-            return ansekai::plugins::inspect("many", code.bytecode, "game");
+            return ansekai::plugins::inspect("many", code.bytecode, "game", "");
         };
 
         ANSEKAI_CHECK(offered(256).error.empty() && offered(256).handlers.size() == 256);

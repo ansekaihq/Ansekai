@@ -7,7 +7,8 @@ Detail per symbol: [guide/en/backend-root/part-1.md](../guide/en/backend-root/pa
 - `CMakeLists.txt`: builds `ansekai_core` (static, all `src/*.cpp` except `main.cpp`) and the executable `ansekai` (`src/main.cpp`). Pulls in `tsunagi` (io_uring engine) and `kura` (object store) from sibling folders, system libs (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra), and pinned downloads: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
 - `cmake/luau-saturate.cmake`: run once per fresh Luau download. Replaces the double-to-int and double-to-int64 conversion macros in `VM/src/lnumutils.h` with clamping inline functions (NaN becomes 0).
 - `cmake/luau-time.cmake`: run after it. Functions of the Luau library with long loops of their own (`string.find`, patterns, `string.split`, `table.sort`) ask for the time like the code does, so they end with it.
-- `cmake/box2d-pairs.cmake`: run once per fresh Box2D download. A 2D world that has all pairs it may have looks for no more in that step.
+- `cmake/box2d-pairs.cmake`, `cmake/box2d-hits.cmake`: run once per fresh Box2D download. A 2D world that has all pairs it may have looks for no more in that step, walls and platforms have pairs of their own, and the look of a fast body for what it hits ends with the time of the step.
+- `cmake/jolt-trees.cmake`: run once per fresh Jolt download. The trees of the bodies, of the parts of a level and of a mesh stay inside the arrays Jolt walks them with, however the bodies lie.
 - `src/main.cpp`: only wires. It calls `configure/start/open/add_routes/run` of the modules, owns the thread objects, and owns the stop sequence.
 
 ## Startup flow

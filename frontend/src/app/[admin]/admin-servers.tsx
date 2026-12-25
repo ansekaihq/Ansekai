@@ -10,7 +10,9 @@ import styles from "./admin.module.css";
 type Words = Dictionary["admin"];
 
 // What the databases of one server say, null while nobody knows: the server didn't answer or runs a build from before this
-export type DatabaseState = { postgres: boolean | null; scylla: boolean | null; scyllaProblem: string } | null;
+export type DatabaseState = { postgres: boolean | null; scylla: boolean | null; scyllaProblem: string; rests?: Rest[] } | null;
+// A game, or an account with all of its games, whose code rests on a server that ended with it. The time is in seconds
+export type Rest = { game: string; account: string; name: string; until: number };
 export type Databases = { members: Record<string, DatabaseState>; scylla: { configured: boolean; user: string; passwordSet: boolean } };
 
 // Which databases every server reaches, asked again now and then: the main asks each node for it
@@ -71,6 +73,51 @@ export function DatabasePills({ state, words }: { state: DatabaseState | undefin
         ))}
       </span>
       {state.scylla !== null && state.scyllaProblem && <small className={styles.problem}>ScyllaDB: {state.scyllaProblem}</small>}
+    </>
+  );
+}
+
+// Whose code rests on this server because it ended with it, and the way to let it run again when it isn't to blame
+export function Rests({ member, state, adminPath, words, language, onLifted }: { member: string; state: DatabaseState | undefined; adminPath: string; words: Words; language: Language; onLifted: () => void }) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function lift(rest: Rest) {
+    setPending(true);
+    setFailed(false);
+
+    try {
+      const response = await fetch("/api/admin/network/lift", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ansekai-Admin": adminPath },
+        body: JSON.stringify({ member, game: rest.game, account: rest.account }),
+      });
+
+      // One that ended by itself meanwhile is gone from the next answer too
+      setFailed(!response.ok && response.status !== 404);
+      onLifted();
+    } catch {
+      setFailed(true);
+    }
+
+    setPending(false);
+  }
+
+  return (
+    <>
+      {(state?.rests ?? []).map((rest) => (
+        <span key={rest.game || rest.account} className={styles.rest}>
+          <small>
+            {(rest.game ? words.restOfGame : words.restOfAccount)
+              .replace("{name}", rest.name || rest.game || rest.account)
+              .replace("{time}", new Date(rest.until * 1000).toLocaleString(language, { dateStyle: "short", timeStyle: "short" }))}
+          </small>
+          <button type="button" disabled={pending} onClick={() => void lift(rest)}>
+            {words.restLift}
+          </button>
+        </span>
+      ))}
+      {failed && <small className={styles.problem}>{words.failed}</small>}
     </>
   );
 }

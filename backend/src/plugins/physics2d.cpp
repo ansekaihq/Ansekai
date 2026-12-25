@@ -1,4 +1,5 @@
 #include "ansekai/plugins/physics.hpp"
+#include "ansekai/plugins/step_time.hpp"
 
 #include <box2d/box2d.h>
 
@@ -31,6 +32,8 @@ constexpr float kMaxSize = 10000.0f; // Meters, like in 3D
 constexpr int kSubSteps = 4; // What Box2D asks for, more is steadier and slower
 constexpr std::size_t kMaxContacts = 1024;
 constexpr int kMinPairs = 64; // Like in 3D, the pairs of shapes that touch in a world are twice its bodies at most
+constexpr int64_t kPairBytes = 1200; // What a pair takes in the memory of the machine, with the arrays that hold them twice while they grow
+constexpr int kWallsOfBody = 8; // And as many more for each body with walls, floors and platforms: one that lies on tiles touches a few of them
 constexpr int kSensorOverlaps = 65536; // Box2D finds the overlaps of sensors outside the limit of pairs, sensors times bodies stays below this
 constexpr int kMinSensors = 4;
 constexpr double kPi = 3.14159265358979323846;
@@ -51,7 +54,9 @@ namespace
         int max_pairs;
         int sensors = 0;
         int max_sensors;
-        int pairs_left = 0; // New pairs this step may still make
+        int pairs_left = 0; // New pairs this step may still make, below zero only with walls and platforms
+        int64_t pairs_that_fit = 0; // In the memory the machine has left
+        ansekai::plugins::physics::StepTime time;
         std::vector<std::pair<b2BodyId, b2BodyId>> last_contacts;
 
         World(Host &owner, b2WorldId world, int limit)
@@ -103,19 +108,42 @@ namespace
         std::call_once(once, [] { b2SetAllocator(allocate_block, ansekai::plugins::physics::release); });
     }
 
+    bool moved_by_physics(b2ShapeId shape)
+    {
+        return b2Body_GetType(b2Shape_GetBody(shape)) == b2_dynamicBody;
+    }
+
     // Box2D makes a contact for every two shapes whose boxes overlap, thousands of bodies on one spot are millions of them in one step
     // that can't be stopped, so past the pairs of the world new ones don't touch until others part, like Jolt does with its limit.
-    // Without a shape it asks whether looking for more pairs makes sense at all (cmake/box2d-pairs.cmake)
-    bool allow_pair(b2ShapeId first, b2ShapeId, void *context)
+    // Walls and platforms, what the physics doesn't move itself, have pairs of their own (kWallsOfBody): a floor stays a floor beside a pile that used up the
+    // others. Box2D asks before it looks for more pairs whether that makes sense at all, without shapes or with the first one alone for those with a wall
+    // (cmake/box2d-pairs.cmake), and with the second one alone whether a body that moves far may go on looking for what it hits (cmake/box2d-hits.cmake),
+    // that makes no pair. Past the time of the step all of them end, a body then moves on like one that isn't fast
+    bool allow_pair(b2ShapeId first, b2ShapeId second, void *context)
     {
         World *world = static_cast<World *>(context);
 
-        if (world->pairs_left <= 0)
+        if (world->time.ask())
         {
             return false;
         }
 
-        world->pairs_left -= B2_IS_NON_NULL(first) ? 1 : 0;
+        bool is_pair = B2_IS_NON_NULL(first) && B2_IS_NON_NULL(second);
+
+        if (!is_pair && B2_IS_NON_NULL(second))
+        {
+            return true;
+        }
+
+        bool with_wall = is_pair ? !moved_by_physics(first) || !moved_by_physics(second) : B2_IS_NON_NULL(first);
+
+        if (world->pairs_left <= (with_wall ? -world->max_bodies * kWallsOfBody : 0) || world->pairs_that_fit <= 0)
+        {
+            return false;
+        }
+
+        world->pairs_left -= is_pair ? 1 : 0;
+        world->pairs_that_fit -= is_pair ? 1 : 0;
 
         return true;
     }
@@ -125,9 +153,15 @@ namespace
         return *static_cast<Host *>(lua_tolightuserdata(state, lua_upvalueindex(1)));
     }
 
+    // The bytes the machine may still take, for Luau and physics together
+    int64_t room_left(const Host &host)
+    {
+        return static_cast<int64_t>(*host.max_memory) - static_cast<int64_t>(*host.lua_memory) - std::max<int64_t>(host.bytes, 0);
+    }
+
     void check_room(lua_State *state, Host &host)
     {
-        if (*host.lua_memory + static_cast<std::size_t>(std::max<int64_t>(host.bytes, 0)) >= *host.max_memory)
+        if (room_left(host) <= 0)
         {
             luaL_errorL(state, "physics ran out of memory");
         }
@@ -523,6 +557,8 @@ namespace
         }
 
         world->pairs_left = world->max_pairs - b2World_GetCounters(world->id).contactCount;
+        world->pairs_that_fit = room_left(*world->host) / kPairBytes;
+        world->time.start(world->host->deadline());
         b2World_Step(world->id, static_cast<float>(std::min(seconds, ansekai::plugins::physics::kMaxStepSeconds)), kSubSteps);
 
         // The events only last until the next step and a removed body would take its shapes along, so they are read now

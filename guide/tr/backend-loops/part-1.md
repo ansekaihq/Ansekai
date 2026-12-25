@@ -162,6 +162,9 @@ Oyunun çalışan instance'larını ve belleklerini `mutex_` altında sayar, son
 #### `Host::give_up(instance, reason)`
 Bir hatadan sonra son durdurma. "stopped: reason" satırını başarısız olarak loglar. Loop'un sırasında (`turn_of`) `running_` içinden çıkar ve yalnızca hâlâ kayıtlı olan ise veritabanında `running = false, last_error = reason` yapar; böylece yeniden başlatma onu geri getirmez (veritabanı hatası yalnızca `std::cerr`'e yazılır). Veda ederken bozulan eski bir sürüm, şu an çalışan sürümde hiçbir şeyi değiştirmez. Sonra son bellek ücretlendirmesini yapar, makineyi yok eder ve `finished` ayarlar. Çağıranlar: `step` (bellek yetersiz ya da çok fazla strike) ve `work` (kurulum hatası ya da exception).
 
+#### `Host::rest(instance)`
+Oyununun kodu bu sunucuda dinleniyor (`core::crashes`). Loop açık kalır: ilk seferde nedeni log'a ve `last_error`'a yazar, sonra her `kRestLook`'ta yeniden bakar. Durdurulmakta olan bir loop hemen biter. Dinlenme bitince ya da bir yönetici onu kaldırınca bir sonraki bakış loop'u başlatır, bu da `last_error`'u temizler.
+
 #### `Host::step(instance, phase, seconds)`
 Kodun bir fazını ("start", "tick" ya da "stop") çalıştırır. Adımlar:
 1. Bir `Tick` doldurulur: faz, saniye, sayı (şimdiye kadarki tick'ler), hız. Zaman bütçesi "tick" için yarım periyottur (`0.5 / rate`) ve `kMaxTickBudget` (50 ms) ile sınırlanır; diğer fazlar için `kStartBudget` (100 ms).
@@ -179,7 +182,7 @@ Pool'un işi. Oyunun thread'lerde hâlâ zamanı olup olmadığını `held_`'e (
 
 #### `Host::work(instance)`
 Pool thread'inde bir adım. `usage::cpu::Scope` oluşturur (bu thread'in CPU süresini oyun için sayar). Bir try bloğunda:
-- İlk seferde (`!started`): oyunun `plugins` erişimini `players::find_access_by_id` ile yükler (yoksa ya da oyun bu sırada durdurulduysa çıkar ve sessizce biter, böylece yeniden başlatılabilir), `LoopMachine(access, name, bytecode)` kurar; `machine->error()` ayarlıysa `give_up` çağrılır ve döner. Değilse belleği kaydeder, `metered_at` ayarlar, "started" loglar, veritabanında `last_error` temizler, `step(..., "start", 0)` çalıştırır.
+- İlk seferde (`!started`): oyunun `plugins` erişimini `players::find_access_by_id` ile yükler (yoksa ya da oyun bu sırada durdurulduysa çıkar ve sessizce biter, böylece yeniden başlatılabilir), oyunun kodu burada dinleniyorsa `rest` çağırır ve döner, `LoopMachine(access, name, bytecode)` kurar; `machine->error()` ayarlıysa `give_up` çağrılır ve döner. Değilse belleği kaydeder, `metered_at` ayarlar, "started" loglar, veritabanında `last_error` temizler, `step(..., "start", 0)` çalıştırır.
 - `finished` ise ya da makine yoksa: `busy` temizlenir, döner.
 - `stopping` ise: "stop" çalıştırılır, son bellek ücretlendirmesi yapılır, makine yok edilir, `finished` ayarlanır, "stopped" loglanır.
 - Aksi halde bütçe yoksa: `skipped++`.
@@ -307,6 +310,7 @@ Bekleyen satırları alır ve `logs::write(database, "loop", lines)` çağırır
 | `kLogsInSecond` | 20 | Loop başına saniyede log satırı |
 | `kMaxTickBudget` | 50 ms | Tek bir tick süresinin üst sınırı |
 | `kStartBudget` | 100 ms | "start", "stop" ve testler için süre |
+| `kRestLook` | 10 sn | Kodu dinlenen bir loop'un, dinlenmenin bitip bitmediğine ne sıklıkta baktığı |
 | `kBudgetWindow` | 1 s | Oyun başına bütçenin penceresi |
 | `kStopCheck` | 5 ms | Duran bir loop'un yeniden kontrol gecikmesi |
 | `kStartedMessage` | "started" | İlk log satırı |

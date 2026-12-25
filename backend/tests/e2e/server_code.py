@@ -1492,3 +1492,100 @@ def test_cli():
         check("isn't one of" in run("status", key="ansekai_dk_" + "0" * 48)[2], "a wrong key is told")
     finally:
         shutil.rmtree(repository, ignore_errors=True)
+
+
+def test_code_rests(admin, path):
+    """The server ended twice while code of a game ran: that code rests, its loop comes back by itself when the rest is over or when the admin lifts it."""
+    import faults
+
+    owner = new_account("rest.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for two games")
+    record = server_environment["ANSEKAI_STORAGE_PATH"] + ".crashes"
+    account = json.loads(call("GET", "/api/auth/me", cookie=owner)[2])["user"]["id"]
+    games = {}
+
+    for name in ("Rest Game", "Calm Game"):
+        game_id = json.loads(create_game(owner, name)[2])["game"]["id"]
+
+        def panel(path, body):
+            status, _, text = call("POST", f"/api/game/{path}", {"gameId": game_id, **body}, cookie=owner)
+            check(status in (200, 201), f"{path} of {name}, got {status} {text}")
+            return json.loads(text)
+
+        loop = panel("loops/create", {"name": "world", "tickRate": 10})["id"]
+        panel("loops/save", {"loopId": loop, "source": "ansekai.tick(function() end)"})
+        panel("loops/publish", {"loopId": loop})
+        panel("loops/start", {"loopId": loop})
+        games[name] = (game_id, loop, game_detail(owner, game_id)["apiKey"])
+
+    def loop_of(name):
+        game_id, loop, _ = games[name]
+        return json.loads(call("GET", f"/api/game/loop?id={game_id}&loopId={loop}", cookie=owner)[2])["loop"]
+
+    def ticks(name):
+        return (loop_of(name)["stats"] or {}).get("ticks", 0)
+
+    def wait_for(condition, what, seconds):
+        ending = time.time() + seconds
+
+        while not condition():
+            check(time.time() < ending, what)
+            time.sleep(0.2)
+
+    def rests():
+        members = json.loads(call("GET", "/api/admin/network/databases", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"]
+        return members[MAIN_NAME]["rests"]
+
+    def start_with(deaths):
+        with open(record) as kept:
+            build = kept.readline()
+
+        # The server reads it at its start, the times are of deaths that many seconds ago
+        server_process["process"].terminate()
+        server_process["process"].wait()
+
+        with open(record, "w") as kept:
+            kept.write(build + "".join(f"{game} {account} {int(time.time()) - ago:012d}\n" for game, ago in deaths) + "--\n")
+
+        faults.restart_main()
+
+    wait_for(lambda: ticks("Rest Game") > 3 and ticks("Calm Game") > 3, "both loops run", 10)
+    check(rests() == [], "nothing rests")
+
+    # A rest that is over in some seconds: the loop waits for it, the one of the other game runs all the time
+    day = 24 * 60 * 60
+    rest_id = games["Rest Game"][0]
+    start_with([(rest_id, day - 9), (rest_id, day - 9)])
+    wait_for(lambda: ticks("Calm Game") > 3, "the loop of the other game runs", 10)
+    waiting = loop_of("Rest Game")
+    check(waiting["running"] is True and "rests here" in (waiting["lastError"] or "") and ticks("Rest Game") == 0, f"the loop waits and says why, got {waiting}")
+    wait_for(lambda: ticks("Rest Game") > 3, "the loop runs again when the rest is over", 40)
+    check(loop_of("Rest Game")["lastError"] is None, "and says nothing any more")
+
+    # Three deaths of the account: all of its games rest, until the admin says that they aren't to blame
+    start_with([(rest_id, 300), (rest_id, 200), (games["Calm Game"][0], 100)])
+    kinds = {(rest["game"], rest["account"], rest["name"]) for rest in rests()}
+    check(kinds == {(rest_id, "", "Rest Game"), ("", account, "rest.owner@example.com")}, f"the admin sees what rests, got {kinds}")
+    time.sleep(1)
+    check(ticks("Rest Game") == 0 and ticks("Calm Game") == 0, "no code of the account runs")
+    status, _, text = call("POST", "/api/game/loops/publish", {"gameId": games["Calm Game"][0], "loopId": games["Calm Game"][1]}, cookie=owner)
+    check(status == 400 and "rests here" in text, f"the owner hears why, got {status} {text}")
+
+    # Not even the compiler looks at it, code with a mistake gets the same answer
+    calm, loop, _ = games["Calm Game"]
+    check(call("POST", "/api/game/loops/save", {"gameId": calm, "loopId": loop, "source": "this is no code"}, cookie=owner)[0] == 200, "a draft with a mistake")
+    status, _, text = call("POST", "/api/game/loops/publish", {"gameId": calm, "loopId": loop}, cookie=owner)
+    check(status == 400 and "rests here" in text, f"it isn't compiled, got {status} {text}")
+
+    def lift(body, cookie=admin):
+        return call("POST", "/api/admin/network/lift", {"member": MAIN_NAME, **body}, cookie=cookie, extra={"X-Ansekai-Admin": path})[0]
+
+    check(lift({"account": account}, owner) == 404 and lift({"account": rest_id}) == 404 and lift({}) == 404, "only an admin lifts, and only what rests")
+    check(lift({"member": "nowhere.example.com", "account": account}) == 404 and call("POST", "/api/network/lift", {"account": account})[0] == 404, "on a server there is")
+    check(lift({"account": account}) == 200 and rests() == [], "the admin lifts it")
+    wait_for(lambda: ticks("Rest Game") > 3 and ticks("Calm Game") > 3, "all loops run again", 25)
+
+    # The next start knows of nothing, the deaths are forgotten
+    faults.restart_main()
+    wait_for(lambda: ticks("Rest Game") > 3 and ticks("Calm Game") > 3, "they run after the next start too", 15)
+    check(rests() == [], "nothing rests any more")

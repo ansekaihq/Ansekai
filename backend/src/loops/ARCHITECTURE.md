@@ -75,7 +75,7 @@ Logs: `Host::log` -> `logs_` (max 2000) -> periodic `flush_logs` -> `logs::write
 
 - A script `fail` is not a crash. Timeout, error or a refused commit is a crash: one strike, reset on the next good step. A step that waited too long for the database (`plugins::step_limits`) or found it away is lost and logged without a strike (`TickResult::waited_for_data`), a step that never reaches data doesn't notice. A loop that couldn't start for that reason tries again at its next tick.
 - `OutOfMemory` or 5 strikes (`kMaxStrikes`): `give_up` writes `running = false` and `last_error`, so a restart does not bring it back. It writes nothing when another version runs by then.
-- The server dies while the code of a loop runs: the start brings the loop back. The second time the machine refuses the code (`core::crashes`), `give_up` stops the loop and its error says why.
+- The server dies while the code of a loop runs: the start brings the loop back. After the second death in a day the code rests (`core::crashes`): the loop stays on, says why in its error and starts by itself when the rest is over (`Host::rest`).
 - An exception in `work`: `give_up`. A build error of the machine: `give_up`.
 - Pool full: tick skipped. Over budget, or no time left on the threads: tick skipped. Server behind: missed ticks are dropped, not caught up.
 - Restart: `resume` relaunches loops with `running` and a `live_version`, except stopped games/accounts.

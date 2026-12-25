@@ -479,6 +479,31 @@
   background: #f9dede;
 }
 
+/* Code that rests on a server and the button that lets it run */
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+  align-items: center;
+  margin-top: 0.3rem;
+}
+
+.rest button {
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rest button:disabled {
+  opacity: 0.5;
+}
+
 .roleMain,
 .roleNode {
   flex: none;

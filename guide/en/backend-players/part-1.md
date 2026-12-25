@@ -264,7 +264,7 @@ All functions take a `Database&` (a connection). Most are one SQL statement. Tab
 - `ANSEKAI_ISO_TIME(column)`: SQL text to format a timestamp as `YYYY-MM-DDTHH:MM:SSZ` in UTC.
 - `kTokenSize` 32, `kSessionIdSize` 16: sizes passed to `random_token`.
 - `kSecondsInDay`, `kExpiredLife` "30 days": expired sessions of a player are deleted when it is older than this at the next sign-in.
-- `kGuestBatch` 500: guests deleted per statement.
+- `kGuestBatch` 25: guests deleted per statement. With full saves each takes a while, and every write of their game waits for the statement. `kGuestTime` 3 s: a sweep ends after this and goes on with the next tick.
 - `ANSEKAI_IDLE_GUEST(days)`: SQL condition: no email and the latest of `last_seen_at`, `created_at` and the game's `guests_from` is older than `days`.
 - `kMaxCheckedKeys` 10000: keys `game_of_key` can know at once.
 - `kAccessQuery`: the big select that builds a `GameAccess`. It joins games, owner user, three auth-method rows (`email_password`, `guest`, `google`) and the module row for `$2`; `{}` is replaced with the WHERE. It uses `ANSEKAI_GAME_STOPPED("g","u")` from `games/games.hpp` for `stopped`. (The doubled braces are for `std::format`.)
@@ -325,7 +325,10 @@ Count of guests that a cleanup with these days would delete (the panel preview).
 Deletes the players of a game that a condition names, in one transaction. It stands in line for the numbers of the game first (`data::line_up`), like every write of player data, and runs again when it met another transaction in the opposite order (`db::again_on_deadlock`). The keys of the cache know no rows, so `cache::drop_player` forgets them for each: one without an end would stay for good. Gives the rows that went.
 
 #### `delete_idle_guests(database)`
-Run by a tick (`main.cpp`, step "guests"). First, for games with cleanup on that are stopped now, sets `guests_from = now()`, so their guests' days start again when they return. Then it goes game by game: it picks a game with an idle guest and deletes up to 500 of them with `delete_rows`, until no game has one or all of a batch came back at that moment. Related rows go via the database (sessions, saves, files, seats in rooms by cascade/triggers; the code comment says triggers give the bytes back to the plan). Returns the count.
+Run by a tick (`main.cpp`, step "guests"). First, for games with cleanup on that are stopped now, sets `guests_from = now()`, so their guests' days start again when they return. Then it goes through the games with an idle guest in a random order and deletes `kGuestBatch` of them at a time with `delete_rows`. A game that fails is told in the log and holds up no other, a database that is away ends the sweep. Related rows go via the database (sessions, saves, files, seats in rooms by cascade/triggers; the code comment says triggers give the bytes back to the plan). Returns false when `kGuestTime` was over before the guests were, `main.cpp` then calls it again with the next tick.
+
+#### `account_of(database, game_id)`
+The account a game belongs to, empty when this server has no such game.
 
 #### `list_players(database, game_id, search, offset, limit)`
 Escapes `%`, `_` and `\` in the search so they are plain text, uses `ILIKE`. Guests match as an empty email (so an empty search finds them). Gets the total, the three game-wide numbers, and the page ordered newest first. A session counts as active when `expires_at` is NULL or in the future. Caller: `games/routes.cpp` (the panel route). The MCP tool `list_players` does not call it directly: it calls the HTTP route `/api/game/players`.
@@ -486,7 +489,7 @@ Wraps `link_call`: the answer is `{"id": <the id of the message>, "reply": <link
 | `kBearer` | `Bearer ` | Authorization prefix |
 | `kTokenSize` / `kSessionIdSize` | 32 / 16 | Sizes for random opaque token and JWT `jti` |
 | `kExpiredLife` | 30 days | Expired sessions stay this long before cleanup at next sign-in |
-| `kGuestBatch` | 500 | Guests deleted per statement |
+| `kGuestBatch`, `kGuestTime` | 25, 3 s | Guests deleted per statement, and how long one sweep takes at most |
 | `kSecretSize`, `kEdKeySize`, `kEdSignatureSize` | 32, 32, 64 | Key and signature sizes |
 | `kIssuer` | `ansekai` | `iss` of every token |
 | `kTypes` | opaque, jwt_hs256, jwt_eddsa, paseto_v4_public | Token types |

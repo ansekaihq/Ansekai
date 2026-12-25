@@ -1,5 +1,7 @@
 #include "ansekai/plugins/code_cache.hpp"
 
+#include "ansekai/core/crashes.hpp"
+#include "ansekai/players/players.hpp"
 #include "ansekai/plugins/vm.hpp"
 
 #include <utility>
@@ -107,4 +109,22 @@ Bytecode ansekai::plugins::compiled(const std::string &key, const std::function<
     cache.keep(key, code);
 
     return code;
+}
+
+/**
+ * Compile what the owner of a game sent
+ */
+ansekai::plugins::Compiled ansekai::plugins::compile_for(ansekai::db::Database &database, const std::string &game_id, const std::string &source)
+{
+    std::string account = ansekai::players::account_of(database, game_id);
+
+    // The compiler is code of the server that works for the game too
+    if (ansekai::core::crashes::resting(game_id, account))
+    {
+        return {"", ansekai::core::crashes::kRests};
+    }
+
+    ansekai::core::crashes::Running running(game_id, account);
+
+    return compile(source);
 }

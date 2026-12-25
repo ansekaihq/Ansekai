@@ -15,7 +15,7 @@ Eight pieces that do not call each other. Only `main.cpp` and other modules call
  main.cpp -----------> | config          | load_env_file, load_config -> Config
                        +-----------------+
  main.cpp -----------> | watchdog        | run(stop, Config)  --curl--> own /api/health
- main.cpp, plugins --> | crashes         | watch; Running, blamed --> <storage path>.crashes
+ main.cpp, plugins --> | crashes         | watch; Running, resting --> <storage path>.crashes
                        |                 |                    --unix datagram--> systemd
                        +-----------------+
  http, link, loops,    | thread_pool     | ThreadPool: submit(lane, job)
@@ -114,7 +114,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `Places`: one mutex for its two counts, taken for a moment in `take` and when a place goes; the workers of the HTTP server share one `Places`.
 - `Allowance`: one mutex for its accounts, taken for a moment before and after a step. The steps of a key that run side by side each asked before the others were counted.
 - `thread_loop`: no lock, one loop per thread. A loop must be used only by its own thread.
-- `crashes`: `Running` writes thread-local memory, the signal handler reads it, adds the time and does one `write`. The list of blamed code is written once at the start and read without a lock. The record of a process that knew of a death ends with `--`, so the next start tells only of new ones.
+- `crashes`: `Running` writes thread-local memory, the signal handler reads it, adds the time and does one `write`. The lists of the games and accounts that rest are under a shared mutex, a flag spares it while nobody rests; an admin can take one out (`lift`). The record of a process that knew of a death ends with `--`, so the next start tells only of new ones.
 - `watchdog::run`: runs on its own thread. It keeps a local mutex only for the condition-variable wait. It reads `Config` (read only).
 - `load_env_file` uses `setenv`, which is not safe beside other threads that read the environment: call it before starting threads (as `main.cpp` does).
 - `Config` is plain data. After start it is only read.

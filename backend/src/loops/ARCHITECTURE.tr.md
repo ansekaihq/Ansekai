@@ -75,7 +75,7 @@ Loglar: `Host::log` -> `logs_` (en çok 2000) -> periyodik `flush_logs` -> `logs
 
 - Betiğin `fail`'i çökme değildir. Zaman aşımı, hata veya reddedilen commit çökmedir: bir strike, sonraki iyi adımda sıfırlanır. Veritabanını çok uzun bekleyen (`plugins::step_limits`) ya da onu uzakta bulan adım kaybolur ve loglanır, strike sayılmaz (`TickResult::waited_for_data`); veriye hiç dokunmayan bir adım bunu fark etmez. Bu yüzden başlayamayan bir loop sonraki tick'inde yeniden dener.
 - `OutOfMemory` veya 5 strike (`kMaxStrikes`): `give_up` `running = false` ve `last_error` yazar, böylece yeniden başlatma onu geri getirmez. O sırada başka bir sürüm çalışıyorsa hiçbir şey yazmaz.
-- Bir loop'un kodu çalışırken sunucu ölür: açılış loop'u geri getirir. İkinci seferde makine kodu reddeder (`core::crashes`), `give_up` loop'u durdurur ve hatası nedenini söyler.
+- Bir loop'un kodu çalışırken sunucu ölür: açılış loop'u geri getirir. Bir gün içindeki ikinci ölümden sonra kod dinlenir (`core::crashes`): loop açık kalır, nedenini hatasında söyler ve dinlenme bitince kendiliğinden başlar (`Host::rest`).
 - `work` içinde istisna: `give_up`. Machine kurulum hatası: `give_up`.
 - Pool dolu: tick atlanır. Bütçe aşıldı ya da thread'lerde zaman kalmadı: tick atlanır. Sunucu geride: kaçan tick'ler yakalanmaz, atılır.
 - Yeniden başlatma: `resume`, `running` ve `live_version` olan loop'ları yeniden başlatır; durdurulmuş oyun/hesaplar hariç.

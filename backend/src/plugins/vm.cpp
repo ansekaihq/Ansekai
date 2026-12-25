@@ -78,7 +78,6 @@ constexpr std::chrono::milliseconds kLastWordWait(4000);
 constexpr std::chrono::milliseconds kWriteWait(4500); // Below the time of a run, a write that got its row later than that is undone anyway
 constexpr const char *kNoHome = "the home of the game didn't answer";
 constexpr const char *kSlowDatabase = "the database took too long";
-constexpr const char *kDiedWithIt = "the server ended more than once while this code ran, it runs again when the code changes";
 constexpr std::size_t kMaxLogs = 20;
 constexpr std::size_t kMaxLogSize = 500;
 constexpr std::size_t kMaxErrorSize = 2000; // Code can throw a text of megabytes, the logs and the panel show its start
@@ -1730,7 +1729,6 @@ namespace
     {
     ansekai::players::GameAccess access;
     std::string name;
-    uint64_t code = 0; // Its name if the server dies with it
     Context context;
     Machine machine; // Closed before the context it writes to goes
     lua_State *thread = nullptr;
@@ -1753,15 +1751,14 @@ LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, 
     state_->context.room = room;
     state_->context.max_memory = kMaxLoopMemory;
     state_->context.max_api_calls = kMaxLoopApiCalls;
-    state_->code = ansekai::core::crashes::name_of(bytecode);
 
-    if (ansekai::core::crashes::blamed(state_->code))
+    if (ansekai::core::crashes::resting(state_->access.game_id, state_->access.account))
     {
-        state_->error = kDiedWithIt;
+        state_->error = ansekai::core::crashes::kRests;
         return;
     }
 
-    ansekai::core::crashes::Running running(state_->code, state_->access.game_id);
+    ansekai::core::crashes::Running running(state_->access.game_id, state_->access.account);
 
     state_->machine = open_machine(state_->context);
     state_->thread = load_code(state_->machine.state, state_->context, state_->name, bytecode, state_->error);
@@ -1779,7 +1776,13 @@ LoopMachine::LoopMachine(ansekai::players::GameAccess access, std::string name, 
 /**
  * Destructor
  */
-LoopMachine::~LoopMachine() = default;
+LoopMachine::~LoopMachine()
+{
+    // What the code broke in its worlds or in its memory may show only when they are freed
+    ansekai::core::crashes::Running running(state_->access.game_id, state_->access.account);
+
+    state_.reset();
+}
 
 /**
  * Get what went wrong while loading
@@ -1832,7 +1835,7 @@ TickResult LoopMachine::step(const Tick &tick)
         return result;
     }
 
-    ansekai::core::crashes::Running running(state_->code, state_->access.game_id);
+    ansekai::core::crashes::Running running(state_->access.game_id, state_->access.account);
     lua_State *thread = state_->thread;
 
     // The top of this code failed, there is nothing to run
@@ -2128,18 +2131,17 @@ Compiled ansekai::plugins::compile(const std::string &source)
 /**
  * Run the top of the code to learn what it offers
  */
-Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode, const std::string &game_id)
+Inspection ansekai::plugins::inspect(const std::string &name, const std::string &bytecode, const std::string &game_id, const std::string &account)
 {
-    uint64_t code = ansekai::core::crashes::name_of(bytecode);
     Inspection result;
 
-    if (ansekai::core::crashes::blamed(code))
+    if (ansekai::core::crashes::resting(game_id, account))
     {
-        result.error = kDiedWithIt;
+        result.error = ansekai::core::crashes::kRests;
         return result;
     }
 
-    ansekai::core::crashes::Running running(code, game_id);
+    ansekai::core::crashes::Running running(game_id, account);
     Context context;
     Machine machine = open_machine(context);
 
@@ -2179,17 +2181,16 @@ Inspection ansekai::plugins::inspect(const std::string &name, const std::string 
  */
 RunResult ansekai::plugins::run(const Run &request)
 {
-    uint64_t code = ansekai::core::crashes::name_of(request.bytecode);
     RunResult result;
 
-    if (ansekai::core::crashes::blamed(code))
+    if (ansekai::core::crashes::resting(request.access.game_id, request.access.account))
     {
         result.outcome = Outcome::Crashed;
-        result.error = kDiedWithIt;
+        result.error = ansekai::core::crashes::kRests;
         return result;
     }
 
-    ansekai::core::crashes::Running running(code, request.access.game_id);
+    ansekai::core::crashes::Running running(request.access.game_id, request.access.account);
     Context context;
 
     // The 2D worlds of the top of the code count for the game too

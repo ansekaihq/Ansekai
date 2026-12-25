@@ -3,6 +3,7 @@
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
+#include "ansekai/core/crashes.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/kumi/graph.hpp"
@@ -83,6 +84,7 @@ constexpr std::size_t kMaxWaitingLogs = 2000;
 constexpr int kLogsInSecond = 20;
 constexpr std::chrono::microseconds kMaxTickBudget(50000);
 constexpr std::chrono::microseconds kStartBudget(100000);
+constexpr std::chrono::seconds kRestLook(10); // A loop whose code rests looks this often whether the rest is over
 constexpr std::chrono::seconds kBudgetWindow(1);
 constexpr std::chrono::milliseconds kStopCheck(5);
 constexpr const char *kStartedMessage = "started";
@@ -104,6 +106,8 @@ namespace
         std::atomic<bool> stopping{false};
         bool started = false;
         std::atomic<bool> finished{false};
+        std::optional<Clock::time_point> rests_until; // The code of its game rests here (core/crashes), it looks again then
+        bool rest_told = false; // Its owner can read why
         int strikes = 0;
         Clock::time_point last_tick = Clock::now();
         Clock::time_point last_turn = Clock::now();
@@ -165,6 +169,7 @@ namespace
         bool has_budget(const Instance &instance);
         void spend(const Instance &instance, int64_t micros, bool tick);
         void give_up(const std::shared_ptr<Instance> &instance, const std::string &reason);
+        void rest(const std::shared_ptr<Instance> &instance);
         bool leave(const std::shared_ptr<Instance> &instance);
         void let_go(const std::shared_ptr<Instance> &instance);
 
@@ -486,6 +491,31 @@ namespace
         instance->finished = true;
     }
 
+    // The code of its game rests on this server: the owner sees why, and the loop looks again in a while
+    void Host::rest(const std::shared_ptr<Instance> &instance)
+    {
+        // Its owner stopped it, or a new version takes its place: there is nothing to say goodbye to
+        if (instance->stopping)
+        {
+            instance->finished = true;
+            return;
+        }
+
+        if (!instance->rests_until)
+        {
+            log(*instance, true, std::string("waits: ") + ansekai::core::crashes::kRests);
+        }
+
+        instance->rests_until = Clock::now() + kRestLook;
+
+        // Again with the next look when the database is away now
+        if (!instance->rest_told)
+        {
+            ansekai::db::thread_connection().query("UPDATE loops SET last_error = $1 WHERE id = $2", {ansekai::core::crashes::kRests, instance->id});
+            instance->rest_told = true;
+        }
+    }
+
     // One step is one transaction, but only a step that reaches data pays for it
     void Host::step(const std::shared_ptr<Instance> &instance, const std::string &phase, double seconds)
     {
@@ -518,7 +548,7 @@ namespace
             {
                 result.outcome = Outcome::Crashed;
                 result.error = "the database refused the changes";
-                result.waited_for_data = error.too_slow() || error.unavailable();
+                result.waited_for_data = error.passes();
             }
         }
 
@@ -616,8 +646,22 @@ namespace
         {
             if (!instance->started)
             {
+                if (instance->rests_until && Clock::now() < *instance->rests_until && !instance->stopping)
+                {
+                    instance->busy = false;
+                    return;
+                }
+
                 auto &database = ansekai::db::thread_connection();
                 auto access = ansekai::players::find_access_by_id(database, instance->game_id, "plugins");
+
+                // The loop stays on and starts by itself once the rest is over, its owner didn't stop it
+                if (access && !access->stopped && ansekai::core::crashes::resting(instance->game_id, access->account))
+                {
+                    rest(instance);
+                    instance->busy = false;
+                    return;
+                }
 
                 instance->started = true;
 
@@ -686,7 +730,7 @@ namespace
         catch (const DatabaseError &error)
         {
             // The database is away for a moment: a loop that runs goes on, one that couldn't start tries again with its next tick
-            if (error.unavailable() || error.too_slow())
+            if (error.passes())
             {
                 instance->started = instance->machine != nullptr;
                 std::cerr << "a step of a loop found no database: " << error.what() << std::endl;
@@ -1040,7 +1084,7 @@ namespace
     // A running loop moves to the new code at once, its old state goes with the old code
     Response put_live(Database &database, const PanelCall &call, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = ansekai::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile_for(database, call.game, source);
 
         if (!compiled.error.empty())
         {
@@ -1264,7 +1308,7 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto compiled = ansekai::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile_for(database, call.game, source);
 
         if (!compiled.error.empty())
         {

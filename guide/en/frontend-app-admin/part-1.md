@@ -259,6 +259,9 @@ A hook. `GET /api/admin/network/databases` at once and every 15 s, the last answ
 #### `DatabasePills({ state, words })`
 Two pills beside a member, PostgreSQL and ScyllaDB: connected, not connected or not used (`data-state` `good`, `bad`, `off` for the color). A text that they aren't known for a null state, nothing before the first answer. The problem of ScyllaDB stands below: what the cluster said last while it is away, or beside "connected" that the login typed last isn't taken.
 
+#### `Rests({ member, state, adminPath, words, language, onLifted })`
+A line below the databases for each game or account whose code rests on this server, with the time the rest ends and a button. `lift(rest)`: POST `/api/admin/network/lift` `{ member, game, account }`, then `onLifted` asks for the state again.
+
 #### `AddServer({ invites, adminPath, words, language })`
 The card "Add a server". A form with an optional address (up to 253 letters).
 - `make(event)`: POST `/api/admin/network/invite` `{ name }`. Shows the code with a copy button and until when it works; the code is in this answer only. An error goes through `words.codeErrors`, else the generic failed text.

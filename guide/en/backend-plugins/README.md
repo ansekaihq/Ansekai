@@ -51,7 +51,8 @@ Who calls it was checked with grep: `main.cpp` calls `add_routes` and `run_due_j
 | `backend/include/ansekai/plugins/replica.hpp` | Room state table, packet bytes, `Viewer`, `Replica` | [part 1](part-1.md#files), [part 2](part-2.md#files) |
 | `backend/include/ansekai/plugins/routes.hpp` | Public entry points: `add_routes`, `call_access`, `lane_of`, `client_call`, `fire`, `run_due_jobs` | [part 1](part-1.md#files), [part 3](part-3.md#files) |
 | `backend/include/ansekai/plugins/vm.hpp` | Luau machine interface: `compile`, `inspect`, `run`, `LoopMachine`, `RoomLink`, results | [part 1](part-1.md#files), [part 4](part-4.md#files) |
-| `backend/include/ansekai/plugins/physics_step.hpp` | Layers of the two kinds of Jolt worlds and the time of a step: `StepTime`, `Layers`, `LayerVsBroadPhase`, `LayerPairs`, `ContactTime` | [part 2](part-2.md#files) |
+| `backend/include/ansekai/plugins/step_time.hpp` | The time of a step of a 2D or 3D world: `StepTime` | [part 2](part-2.md#files) |
+| `backend/include/ansekai/plugins/physics_step.hpp` | Layers of the two kinds of Jolt worlds and how they ask for the time of a step: `Layers`, `LayerVsBroadPhase`, `LayerPairs`, `ContactTime` | [part 2](part-2.md#files) |
 | `backend/src/plugins/physics.cpp` | Jolt 3D as `ansekai.physics`, plus `ansekai.room.world` and `ansekai.room.sync` | [part 2](part-2.md#files) |
 | `backend/src/plugins/physics2d.cpp` | Box2D 2D as `ansekai.physics2d` | [part 2](part-2.md#files) |
 | `backend/src/plugins/physics_memory.cpp` | Counted allocator used by both engines (`Paying`, `allocate`, `release`) | [part 2](part-2.md#files) |

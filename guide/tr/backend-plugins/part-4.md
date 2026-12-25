@@ -315,13 +315,13 @@ Yeni bir thread oluşturur, ona kendi global'lerini verir (`luaL_sandboxthread`)
 Home'unu bekleyen uzak oda handler'ı: `reference` (coroutine'i canlı tutan registry referansı), `coroutine`, `answer` (cevabın paylaşılan future'ı), `api_calls` (şimdiye kadar yaptığı çağrılar; böylece sınır adımlar boyunca geçerli kalır).
 
 #### `struct LoopMachineState`
-`LoopMachine`'in arkasındaki özel veri: oyunun erişim kaydı, ad, `code` (sunucu onunla ölürse kodun adı, `core::crashes`), bir `Context`, ondan sonra `Machine` (yazdığı context gitmeden kapansın diye), ana `thread`, yükleme `error`'ı, `waiting` (home'u bekleyen handler'ların vektörü) ve `turn_waiting` (Player Data sırasını bekleyen handler'ların varış sırasına göre bir deque'si). `LoopMachine::State` bundan türer (pimpl deseni; böylece header'ın Luau include'larına ihtiyacı olmaz).
+`LoopMachine`'in arkasındaki özel veri: oyunun erişim kaydı, ad, bir `Context`, ondan sonra `Machine` (yazdığı context gitmeden kapansın diye), ana `thread`, yükleme `error`'ı, `waiting` (home'u bekleyen handler'ların vektörü) ve `turn_waiting` (Player Data sırasını bekleyen handler'ların varış sırasına göre bir deque'si). `LoopMachine::State` bundan türer (pimpl deseni; böylece header'ın Luau include'larına ihtiyacı olmaz).
 
 #### `LoopMachine::LoopMachine(access, name, bytecode, room)`
-Loop makinesini kurar. Sunucunun bir gün içinde iki kez birlikte öldüğü kod yüklenmez, hata bunu söyler (`kDiedWithIt`). Değilse erişimi ve adı saklar, physics'e oyun kimliğini söyler, context'i loop olarak işaretler, odayı, loop belleğini (16 MiB) ve API çağrı sınırını (50) ayarlar, makineyi açar ve kodu yükler. Yüklemeden sonra: üst kısım zaman aşımına uğradıysa hata "the top of the code ran out of time"; yükleme sorunsuzsa, oda yoksa ve `tick` evresi yoksa hata "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Çağıranlar `error()` kontrol eder.
+Loop makinesini kurar. Dinlenen (`core::crashes`) bir oyunun kodu yüklenmez, hata bunu söyler (`crashes::kRests`). Değilse erişimi ve adı saklar, physics'e oyun kimliğini söyler, context'i loop olarak işaretler, odayı, loop belleğini (16 MiB) ve API çağrı sınırını (50) ayarlar, makineyi açar ve kodu yükler. Yüklemeden sonra: üst kısım zaman aşımına uğradıysa hata "the top of the code ran out of time"; yükleme sorunsuzsa, oda yoksa ve `tick` evresi yoksa hata "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Çağıranlar `error()` kontrol eder.
 
 #### `LoopMachine::~LoopMachine()`
-Luau state'ini `Machine` kapatır.
+Makineyi ve kodun dünyalarını oyunun adına (`crashes::Running`) siler: kodun bozduğu bir şey ancak burada ortaya çıkabilir.
 
 #### `LoopMachine::error()`
 Yükleme hatasını döndürür (iyiyse boş).
@@ -347,11 +347,11 @@ Bir adım çalıştırır. Bir `TickResult` döndürür (outcome, code, error, l
 #### `ansekai::plugins::compile(source)`
 `Luau::compile` çağırır. Luau bir hatayı, ilk baytı sıfır olan ve mesajın izlediği bytecode döndürerek bildirir; bu fonksiyon bunu `{"", message}`'a çevirir. Başarıda `{bytecode, ""}` döndürür. Hatalı kaynak için asla fırlatmaz. `wrap_data_calls` da `kTurnWrapper`'ı derlemek için bunu kullanır ve `rooms/network.cpp` iki yerleşik betiği için kullanır.
 
-#### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Sunucunun bir gün içinde iki kez birlikte öldüğü kod hata verir ve çalışmaz. Kodun yalnızca üst kısmını, `inspecting` işaretli, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
+#### `ansekai::plugins::inspect(name, bytecode, game_id, account)`
+Dinlenen (`core::crashes`) bir oyunun kodu hata verir ve çalışmaz. Kodun yalnızca üst kısmını, `inspecting` işaretli, erişimsiz (veri çağrıları başarısız olur) yeni bir makinede çalıştırır ve kaydettiği handler'ları döndürür. Hatalar: yükleme hatası; "the top of the code ran out of time"; "the top of the code ran out of memory" (bellek 8 MiB'a ulaştığında); ve iki handler'ın türü ve adı aynıysa "<name> is there twice". `game_id`, üst kısımda yapılan dünyaların oyun için sayılması amacıyla physics'e verilir. Çağıran: kaydederken veya yayınlarken `plugins/routes.cpp`.
 
 #### `ansekai::plugins::run(request)`
-Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz. Sunucunun bir gün içinde iki kez birlikte öldüğü kod çalışmaz (Crashed). Adımlar: yeni `Context` (physics oyun kimliği ayarlı), makineyi aç, kodu yükle. Yükleme başarısız olduysa: hatayla TimedOut veya Crashed. Kod `kind:name` sunmuyorsa: "the code doesn't offer <name>" ile Crashed. Aksi halde `access`'i ayarlar, handler'ı iki argümanla çağırır: bir context tablosu (verilmişse `player`, `plugin`) ve Lua değeri olarak params; `lua_pcall` ile ve bir sonuç bekleyerek. Sonuç sırası: Failed, TimedOut, veritabanı hatası (Crashed), bellek yetersizliği, diğer hata (mesajla Crashed), aksi halde sonuç `read_json` ile okunur ve dökümü 64 KB'ı aşıyorsa Crashed "the result is too large"; değilse Done. `bad_alloc` OutOfMemory verir; diğer istisnalar Crashed verir. Sonra `micros` (beklemeler çıkarılmış), `cpu_micros`, `byte_seconds` (en yüksek bellek çarpı çalıştırmanın sürdüğü saniye; faturalama için) ve `logs` doldurulur.
+Tek bir handler'ı yeni bir makinede çalıştırır; geride hiçbir şey kalmaz. Dinlenen (`core::crashes`) bir oyunun kodu çalışmaz (Crashed). Adımlar: yeni `Context` (physics oyun kimliği ayarlı), makineyi aç, kodu yükle. Yükleme başarısız olduysa: hatayla TimedOut veya Crashed. Kod `kind:name` sunmuyorsa: "the code doesn't offer <name>" ile Crashed. Aksi halde `access`'i ayarlar, handler'ı iki argümanla çağırır: bir context tablosu (verilmişse `player`, `plugin`) ve Lua değeri olarak params; `lua_pcall` ile ve bir sonuç bekleyerek. Sonuç sırası: Failed, TimedOut, veritabanı hatası (Crashed), bellek yetersizliği, diğer hata (mesajla Crashed), aksi halde sonuç `read_json` ile okunur ve dökümü 64 KB'ı aşıyorsa Crashed "the result is too large"; değilse Done. `bad_alloc` OutOfMemory verir; diğer istisnalar Crashed verir. Sonra `micros` (beklemeler çıkarılmış), `cpu_micros`, `byte_seconds` (en yüksek bellek çarpı çalıştırmanın sürdüğü saniye; faturalama için) ve `logs` doldurulur.
 
 #### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
 Bir çalıştırmanın (`kRunStatement`, `kRowWait`), bir adımın (`kStepStatement`, `kRowWait`; `leave` ya da `stop` içinde ikisi de `kLastWordWait`) ve başka sunucudaki bir odanın yazmalarının (ikisi de `kWriteWait`) `db::Limits`'i, çarpı `kSlowdown`. Çağıranlar bunları makinenin çevresinde açtıkları `Transaction`'a verir.
@@ -372,6 +372,9 @@ Tuttuğu baytlar; kod, anahtarlar ve `kEntryCost` birlikte. Test kullanır.
 
 #### `ansekai::plugins::compiled(key, source)`
 Sunucunun tek `CodeCache`'ini tutar (fonksiyon içi static). Önce ona sorar; yoksa `source`'u çağırır, derler ve sonucu saklar. Sorgu ve derleme kilidin dışında çalışır. Derlenmeyen kod saklanmaz. Anahtarlar: `plugin <id> <sürüm>`, `loop <id> <sürüm>`, `room <şablon> <sürüm>` ve başka bir sunucunun odayla gönderdiği kod için `source <sha256>`.
+
+#### `ansekai::plugins::compile_for(database, game_id, source)`
+Bir oyunun sahibinin gönderdiğini oyunun adına (`crashes::Running`) derler. Bu sunucuda dinlenen bir oyunun kodu derlenmez, nedenini hata söyler. Plugin'lerin, loop'ların ve odaların yayımlama ve deneme rotaları çağırır.
 
 ## Ayarlar, sabitler ve sınırlar
 

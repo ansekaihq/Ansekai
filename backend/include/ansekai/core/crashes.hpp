@@ -2,29 +2,50 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 // Code of games runs inside the server, so a fault that some code brings out ends the server for everyone. A loop comes back with the start and would
-// bring it out again. So a process that dies writes down whose code ran on the thread that died, and code the server died with twice in a day doesn't
-// run again until it changes or the server does
+// bring it out again. So a process that dies writes down for whose game its thread worked. The code of a game the server died with twice in a day
+// rests here for a day, and longer every time it happens again: whatever the game changes, and no other game with the same code pays for it
 namespace ansekai::core::crashes
 {
-    // Read what the processes before this one wrote and get ready to write, the build says which server it was.
-    // Gives the games whose code ran when a process died since the last start
-    std::vector<std::string> watch(const std::string &path, const std::string &build);
+    // What the owner of the code hears while it rests
+    inline constexpr const char *kRests = "this server ended more than once while code of this game ran. Its code rests here for a day or longer, the admins know";
 
-    // The code of a game by its bytes
-    uint64_t name_of(std::string_view bytecode);
+    struct Death
+    {
+        std::string game;
+        std::string account; // Empty for a room of a home that didn't say whose game it is
+        int64_t at = 0;      // Seconds since 1970
+        bool fresh = false;  // Since the last start, nobody heard of it yet
+    };
 
-    // The server died with this code before, twice in a day
-    bool blamed(uint64_t code);
+    // A game, or an account with all of its games
+    struct Rest
+    {
+        std::string game; // One of the two is empty
+        std::string account;
+        int64_t until = 0; // Seconds since 1970
+    };
 
-    // This code runs on this thread while it lives
+    // Read what the processes before this one wrote and get ready to write, the build says which server it was. Gives every death of the last week, the
+    // games and the accounts they blame rest from here on. One account that makes a new game for every death rests with all of its games
+    std::vector<Death> watch(const std::string &path, const std::string &build);
+
+    // The code of this game, or of every game of its account, rests on this server
+    bool resting(const std::string &game, const std::string &account);
+
+    // Everything that rests here now
+    std::vector<Rest> rests();
+
+    // An admin found that the game or the account isn't to blame: its deaths are forgotten and its code runs again. False when it doesn't rest
+    bool lift(const std::string &game, const std::string &account);
+
+    // This thread works for this game while it lives
     class Running
     {
     public:
-        Running(uint64_t code, const std::string &game);
+        Running(const std::string &game, const std::string &account);
 
         // Destructor
         ~Running();

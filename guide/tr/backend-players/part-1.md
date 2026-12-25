@@ -264,7 +264,7 @@ Tüm fonksiyonlar bir `Database&` (bir bağlantı) alır. Çoğu tek bir SQL ifa
 - `ANSEKAI_ISO_TIME(column)`: bir zaman damgasını UTC'de `YYYY-MM-DDTHH:MM:SSZ` olarak biçimlendiren SQL metni.
 - `kTokenSize` 32, `kSessionIdSize` 16: `random_token`'a verilen boyutlar.
 - `kSecondsInDay`, `kExpiredLife` "30 days": bir oyuncunun süresi dolmuş oturumları, sonraki girişte bundan eskiyse silinir.
-- `kGuestBatch` 500: ifade başına silinen misafir sayısı.
+- `kGuestBatch` 25: ifade başına silinen misafir sayısı. Kayıtları dolu olanların her biri biraz sürer ve oyunlarının her yazması ifadeyi bekler. `kGuestTime` 3 sn: bir süpürme bundan sonra biter ve sonraki tick ile devam eder.
 - `ANSEKAI_IDLE_GUEST(days)`: SQL koşulu: e-posta yok ve `last_seen_at`, `created_at` ile oyunun `guests_from` değerlerinden en yenisi `days` günden eski.
 - `kMaxCheckedKeys` 10000: `game_of_key`'in aynı anda bilebileceği anahtarlar.
 - `kAccessQuery`: bir `GameAccess` kuran büyük select. games, sahip kullanıcı, üç auth-method satırı (`email_password`, `guest`, `google`) ve `$2` için modül satırını birleştirir (join); `{}` WHERE ile değiştirilir. `stopped` için `games/games.hpp` içindeki `ANSEKAI_GAME_STOPPED("g","u")` kullanılır. (Çift süslü parantezler `std::format` içindir.)
@@ -325,7 +325,10 @@ Bu günlerle yapılacak bir temizliğin sileceği misafirlerin sayısı (panel �
 Bir oyunun, bir koşulun adlandırdığı oyuncularını tek transaction içinde siler. Oyuncu verisinin her yazımı gibi önce oyunun sayıları için sıraya girer (`data::line_up`) ve başka bir transaction ile ters sırada karşılaştıysa yeniden çalışır (`db::again_on_deadlock`). Önbelleğin key'leri satır tanımaz, bu yüzden her biri için onları `cache::drop_player` unutur: süresi olmayan bir key sonsuza kadar kalırdı. Giden satırları verir.
 
 #### `delete_idle_guests(database)`
-Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, temizliği açık olan ve şu anda durdurulmuş oyunlar için `guests_from = now()` ayarlar, böylece misafirlerinin günleri oyun döndüğünde yeniden başlar. Sonra oyun oyun ilerler: boşta bir misafiri olan bir oyun seçer ve onlardan en çok 500'ünü `delete_rows` ile siler; hiçbir oyunda kalmayana ya da bir partinin hepsi o anda geri gelmiş olana kadar. İlişkili satırlar veritabanı üzerinden gider (oturumlar, kayıtlar, dosyalar, odalardaki koltuklar cascade/trigger ile; kod yorumu trigger'ların baytları plana geri verdiğini söyler). Sayıyı döndürür.
+Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, temizliği açık olan ve şu anda durdurulmuş oyunlar için `guests_from = now()` ayarlar, böylece misafirlerinin günleri oyun döndüğünde yeniden başlar. Sonra boşta misafiri olan oyunları rastgele bir sırayla gezer ve onları `delete_rows` ile `kGuestBatch`'er siler. Hata veren bir oyun log'a yazılır ve başkasını bekletmez, veritabanına ulaşılamıyorsa süpürme biter. İlişkili satırlar veritabanı üzerinden gider (oturumlar, kayıtlar, dosyalar, odalardaki koltuklar cascade/trigger ile; kod yorumu trigger'ların baytları plana geri verdiğini söyler). Misafirler bitmeden `kGuestTime` dolduysa false döndürür, `main.cpp` onu sonraki tick ile yeniden çağırır.
+
+#### `account_of(database, game_id)`
+Bir oyunun ait olduğu hesap, bu sunucuda böyle bir oyun yoksa boş.
 
 #### `list_players(database, game_id, search, offset, limit)`
 Aramadaki `%`, `_` ve `\` karakterlerini düz metin olsun diye kaçırır (escape), `ILIKE` kullanır. Misafirler boş e-posta olarak eşleşir (yani boş bir arama onları bulur). Toplamı, oyun genelindeki üç sayıyı ve en yeni önce sıralı sayfayı alır. Bir oturum, `expires_at` NULL ise veya gelecekteyse aktif sayılır. Çağıran: `games/routes.cpp` (panel route'u). MCP aracı `list_players` bunu doğrudan çağırmaz: `/api/game/players` HTTP route'unu çağırır.
@@ -486,7 +489,7 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 | `kBearer` | `Bearer ` | Authorization öneki |
 | `kTokenSize` / `kSessionIdSize` | 32 / 16 | Rastgele opaque token ve JWT `jti` için boyutlar |
 | `kExpiredLife` | 30 gün | Süresi dolmuş oturumlar, sonraki girişte temizlenmeden önce bu kadar kalır |
-| `kGuestBatch` | 500 | İfade başına silinen misafir sayısı |
+| `kGuestBatch`, `kGuestTime` | 25, 3 sn | İfade başına silinen misafir sayısı ve bir süpürmenin en çok ne kadar sürdüğü |
 | `kSecretSize`, `kEdKeySize`, `kEdSignatureSize` | 32, 32, 64 | Anahtar ve imza boyutları |
 | `kIssuer` | `ansekai` | Her token'ın `iss` değeri |
 | `kTypes` | opaque, jwt_hs256, jwt_eddsa, paseto_v4_public | Token tipleri |

@@ -7,7 +7,8 @@ Sembol başına ayrıntı: [guide/tr/backend-root/part-1.md](../guide/tr/backend
 - `CMakeLists.txt`: `ansekai_core` (statik, `main.cpp` hariç tüm `src/*.cpp`) ve `ansekai` çalıştırılabilir dosyasını (`src/main.cpp`) üretir. Kardeş klasörlerden `tsunagi` (io_uring motoru) ve `kura` (nesne deposu), sistem kütüphaneleri (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra) ve sabitlenmiş indirmeler: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
 - `cmake/luau-saturate.cmake`: her taze Luau indirmesinde bir kez çalışır. `VM/src/lnumutils.h` içindeki double'dan int ve int64'e çevirme makrolarını sınırlayan (clamp) inline fonksiyonlarla değiştirir (NaN 0 olur).
 - `cmake/luau-time.cmake`: ondan sonra çalışır. Luau kütüphanesinin kendi uzun döngüleri olan fonksiyonları (`string.find`, desenler, `string.split`, `table.sort`) süreyi kod gibi sorar, böylece onunla birlikte biter.
-- `cmake/box2d-pairs.cmake`: her taze Box2D indirmesinde bir kez çalışır. Alabileceği bütün çiftleri almış bir 2B dünya o adımda daha fazlasını aramaz.
+- `cmake/box2d-pairs.cmake`, `cmake/box2d-hits.cmake`: her taze Box2D indirmesinde bir kez çalışır. Alabileceği bütün çiftleri almış bir 2B dünya o adımda daha fazlasını aramaz, duvarların ve platformların kendi çiftleri vardır ve hızlı bir cismin neye çarptığına bakışı adımın süresiyle biter.
+- `cmake/jolt-trees.cmake`: her taze Jolt indirmesinde bir kez çalışır. Cisimlerin, bir bölümün parçalarının ve bir mesh'in ağaçları, cisimler nasıl dizilirse dizilsin, Jolt'un onları gezdiği dizilerin içinde kalır.
 - `src/main.cpp`: sadece bağlar. Modüllerin `configure/start/open/add_routes/run` fonksiyonlarını çağırır, thread nesnelerine sahiptir, durma sırasına sahiptir.
 
 ## Başlangıç akışı

@@ -81,6 +81,7 @@ FetchContent_Declare(
     URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.3.0.tar.gz
     URL_HASH SHA256=e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/jolt-trees.cmake
     SOURCE_SUBDIR Build
     EXCLUDE_FROM_ALL
 )
@@ -101,6 +102,7 @@ FetchContent_Declare(
     URL_HASH SHA256=fb6ef914b50f4312d7d921a600eabc12318bb3c55a0b8c0b90608fa4488ef2e4
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/box2d-pairs.cmake
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/box2d-hits.cmake
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(box2d)

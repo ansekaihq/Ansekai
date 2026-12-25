@@ -6,7 +6,7 @@
 
 Bu bölümde dört dosya vardır:
 
-1. `physics.cpp`, 3D fizik motoru **Jolt**'u Luau'ya `ansekai.physics` olarak sunar. Odalar için iki küçük tablo da kurar: `ansekai.room.world` (odanın sahne dünyasına ışın ve şekil atışları, ayrıca eşitlenen nesneleri hareket ettirmek için tutamaçlar) ve `ansekai.room.sync` (eşitlenen nesnelerin nerede olduğunu okuma). Bir odanın dünyasıyla paylaştıkları, katmanlar ve bir adımın süresi, `physics_step.hpp` içindedir.
+1. `physics.cpp`, 3D fizik motoru **Jolt**'u Luau'ya `ansekai.physics` olarak sunar. Odalar için iki küçük tablo da kurar: `ansekai.room.world` (odanın sahne dünyasına ışın ve şekil atışları, ayrıca eşitlenen nesneleri hareket ettirmek için tutamaçlar) ve `ansekai.room.sync` (eşitlenen nesnelerin nerede olduğunu okuma). Bir odanın dünyasıyla paylaştıkları `physics_step.hpp` (katmanlar) ve `step_time.hpp` (bir adımın süresi) içindedir.
 2. `physics2d.cpp`, 2D motor **Box2D** için aynı işi `ansekai.physics2d` olarak yapar.
 3. `physics_memory.cpp`, iki motorun ortak ayırıcısıdır (allocator). Motorların ayırdığı her blok, onu isteyen machine'in hesabına yazılır; böylece fizik, machine'in sınırı fark etmeden bellek yiyemez.
 4. `replica.cpp` **oda durumudur (room state)**: odanın plugin'inin `ansekai.room.state.set(...)` ile yazdığı ve odadaki her oyuncunun küçük deltalar (yalnızca değişenler) olarak aldığı bir anahtar/değer haritası. İçinde `Replica` sınıfı (veri ve delta mantığı) ile Luau fonksiyonları bulunur.
@@ -68,15 +68,17 @@ Ortak ayırıcının bildirimleri.
 #### `class Paying`
 RAII koruyucusu: kurucu, bu thread için ödeyen host'u ayarlar, yıkıcı bir öncekini geri yükler. Kopyalanamaz.
 
+### `include/ansekai/plugins/step_time.hpp` — bir adımın sonu
+
+#### `class StepTime`
+Bir adımın süresi, Jolt'un ve Box2D'nin dünyaları için. Bir adımın kendi sonu yoktur: tek bir yerdeki binlerce cismin hepsi birbirine değer. `start(end)` ne zaman bittiğini ayarlar. `ask()` her çift, Jolt'un her teması ve hızlı bir 2B cismin baktığı her şey için çağrılır, saate her 64. çağrıda bakar; `over()` sürenin bitip bitmediğini söyler.
+
 ### `include/ansekai/plugins/physics_step.hpp` — katmanlar ve bir adımın sonu
 
 Kodun dünyalarının (`physics.cpp`) ve bir odanın dünyasının (`worlds/room_world.cpp`) Jolt'a birlikte verdiği şeyler.
 
 #### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer` ve `class Layers`
 İki nesne katmanı ve eşleşen broad-phase katmanları. Statik cisimler "still" (durağan), geri kalan her şey "moving" (hareketli) sayılır. `Layers`, Jolt'a hangisinin hangisine ait olduğunu söyler. `GetBroadPhaseLayerName` yalnızca Jolt profil makroları tanımlıysa vardır.
-
-#### `class StepTime`
-Bir adımın süresi. Jolt'un bir adımının kendi sonu yoktur: tek bir yerdeki binlerce cismin hepsi birbirine değer. `start(end)` ne zaman bittiğini ayarlar. `ask()` her çift ve her temas için çağrılır, saate her 64. çağrıda bakar; `over()` sürenin bitip bitmediğini söyler.
 
 #### `class LayerVsBroadPhase`, `class LayerPairs`
 Çarpışma kuralları: iki cisim, ikisi de durağan olmadıkça çarpışır; hiç hareket etmeyen şey kendisiyle çarpışmaz. Süre bittiğinde cevap her şey için hayırdır, böylece adım kısa süre sonra biter. Her dünyanın kendi ikisi ve kendi `StepTime`'ı vardır.
@@ -288,7 +290,7 @@ O oyuncunun eşitlenen ilk nesnesinin konumu, ya da nil.
 3D dosyayla aynı yapıdadır, bu yüzden yalnızca farklar açıklanır. Vektörler 2D'dir (`z` okunurken atılır ve 0 olarak itilir). Dönüş, radyan cinsinden tek bir açıdır.
 
 #### Sabitler
-`kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D alt adımları), `kMaxContacts` 1024, `kMinPairs` 64, `kSensorOverlaps` 65536 (sensör örtüşmeleri çift sınırının dışındadır, bu yüzden sensörler, sensör sayısı çarpı cisim sayısı bunun altında kalacak şekilde sınırlanır), `kMinSensors` 4, `kPi`.
+`kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D alt adımları), `kMaxContacts` 1024, `kMinPairs` 64, `kWallsOfBody` 8, `kPairBytes` 1200, `kSensorOverlaps` 65536 (sensör örtüşmeleri çift sınırının dışındadır, bu yüzden sensörler, sensör sayısı çarpı cisim sayısı bunun altında kalacak şekilde sınırlanır), `kMinSensors` 4, `kPi`.
 
 #### `worlds_mutex`, `worlds_of_game`
 Box2D tüm dünyalarını süreç genelinde tek bir dizide tutar, bu yüzden birini oluşturmak ve yok etmek yarışmamalıdır (mutex). `worlds_of_game`, oyun kimliği başına 2D dünyaları sayar; böylece tek bir oyun tüm yuvaları alamaz (sınır `kGameWorlds2D`, 256; Box2D'nin tüm oyunlar için 4096'sı vardır).
@@ -303,7 +305,10 @@ Userdata içerikleri; cisim bir `shared_ptr<World>` ve bir `b2BodyId` tutar.
 Sayan ayırıcıya adaptör ve bir kez yapılan `b2SetAllocator` çağrısı.
 
 #### `allow_pair(shapeA, shapeB, context)`
-Box2D özel filtre geri çağrısı. Box2D, kutuları örtüşen her iki şekil için bir temas oluşturur; tek bir noktadaki binlerce cisim, tek adımda milyonlarca temas yaratırdı. Bu fonksiyon her adımda yalnızca `pairs_left` kadar yeni çifte izin verir; diğerleri bazı çiftler ayrılana kadar reddedilir (Jolt aynısını çift sınırı üzerinden yapar). Box2D onu ikinci bir yolla, şekiller olmadan ve bir cismin yakınındakilere bakmadan önce de çağırır (`cmake/box2d-pairs.cmake`): `pairs_left` bitince arama orada biter ve bu sorunun kendisi bir çift almaz.
+Box2D özel filtre geri çağrısı. Box2D, kutuları örtüşen her iki şekil için bir temas oluşturur; tek bir noktadaki binlerce cisim, tek adımda milyonlarca temas yaratırdı. Bu fonksiyon her adımda yalnızca `pairs_left` kadar yeni çifte izin verir; diğerleri bazı çiftler ayrılana kadar reddedilir (Jolt aynısını çift sınırı üzerinden yapar). Fiziğin hareket ettirmediği bir şeyle, bir duvarla ya da platformla olan çiftler, dünyanın alabileceği her cisim için `kWallsOfBody` kadar fazladan yer alır: diğerlerini bitiren bir yığın yine zemininde durur ve duvarda duran bir mermi orada kalır. Makinenin kalan belleğine sığmayacak hiçbir çift oluşturulmaz (`room_left`, çift başına `kPairBytes`). Box2D onu ikinci bir yolla, bir cismin yakınındakilere bakmadan önce de çağırır (`cmake/box2d-pairs.cmake`), şekiller olmadan ya da duvar ve platform ararken yalnızca ilk şekille: o türün çiftleri bitince arama orada biter ve bu sorunun kendisi bir çift almaz. Bir üçüncü yol da yalnızca ikinci şekilledir (`cmake/box2d-hits.cmake`): uzağa giden bir cisim neye çarptığına bakmaya devam edebilir mi. Bu da çift almaz. Adımın süresi (`StepTime`) dolunca üçüne de hayır der.
+
+#### `moved_by_physics(shape)`
+Bu şeklin cismi dynamic mi. Static ve kinematic olanlar `allow_pair`'ın duvarları ve platformlarıdır.
 
 #### `host_of`, `check_room`, `finite`, `read_vector`, `push_vector`, `has_option`, `vector_option`, `number_option`, `flag_option`, `motion_option`, `size_of`
 3D'dekilerle aynıdır, 2D türleriyle. `motion_option`, `b2_dynamicBody`, `b2_staticBody`, `b2_kinematicBody` döndürür.
@@ -327,7 +332,7 @@ Tür hataları `world2d` ve `body2d` adlarını anar.
 Kutu: 2D vektör olarak `size` (varsayılan 1,1). Daire: `radius` (0.5). Kapsül: `radius` ve `length` (düz kısım, dik duran).
 
 #### `step_world(state)`
-`pairs_left = max_pairs - current contact count` yapar, `min(seconds, kMaxStepSeconds)` ve `kSubSteps` ile adım atar, ardından begin olaylarını hemen okur (yalnızca bir sonraki adıma kadar yaşarlar ve kaldırılan bir cisim şekillerini de beraberinde götürürdü). Temas begin olayları ve sensör begin olayları birlikte `last_contacts`'a gider (en fazla 1024).
+`pairs_left = max_pairs - current contact count` yapar ve kodun süresiyle (`Host::deadline`) biten adım süresini başlatır, `min(seconds, kMaxStepSeconds)` ve `kSubSteps` ile adım atar, ardından begin olaylarını hemen okur (yalnızca bir sonraki adıma kadar yaşarlar ve kaldırılan bir cisim şekillerini de beraberinde götürürdü). Temas begin olayları ve sensör begin olayları birlikte `last_contacts`'a gider (en fazla 1024).
 
 #### `cast_ray`
 `b2World_CastRayClosest`; nil ya da `{body, point, normal, fraction}` döndürür. 2D'de `castShape` yoktur.

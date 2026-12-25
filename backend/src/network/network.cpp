@@ -2,6 +2,8 @@
 
 #include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/core/crashes.hpp"
+#include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/core/text.hpp"
 #include "ansekai/http/collect.hpp"
@@ -65,6 +67,7 @@ constexpr std::size_t kInviteBytes = 32;
 constexpr std::string_view kInviteLife = "1 hour";
 constexpr int kMaxInvites = 20; // Codes that wait for their server
 constexpr std::size_t kMaxLogin = 200; // Letters of a name or a password of ScyllaDB
+constexpr std::size_t kMostRests = 50; // Games and accounts a server tells the admin of
 constexpr std::size_t kIdBytes = 6;                      // 12 letters of hex
 constexpr std::size_t kSecretBytes = 24;                 // 48 letters of hex
 constexpr std::size_t kGossipKeyBytes = 32;
@@ -707,7 +710,61 @@ namespace
         return {.body = "{}"};
     }
 
-    // The databases of one server: whether PostgreSQL and ScyllaDB answer it now
+    // The games and accounts whose code rests on this server because it ended with them (core/crashes)
+    json rests_here()
+    {
+        json rests = json::array();
+
+        for (const auto &rest : ansekai::core::crashes::rests())
+        {
+            if (rests.size() < kMostRests)
+            {
+                rests.push_back({{"game", rest.game}, {"account", rest.account}, {"until", rest.until}});
+            }
+        }
+
+        return rests;
+    }
+
+    // The same from the answer of a node, only what has the shape of it
+    json rests_of(const json &state)
+    {
+        json rests = json::array();
+
+        if (!state.contains("rests") || !state["rests"].is_array())
+        {
+            return rests;
+        }
+
+        for (const json &rest : state["rests"])
+        {
+            std::string game = rest.is_object() ? text_field(rest, "game") : "";
+            std::string account = rest.is_object() ? text_field(rest, "account") : "";
+
+            if (rests.size() < kMostRests && ansekai::core::is_uuid(game.empty() ? account : game) && (game.empty() || account.empty()) && rest.contains("until") &&
+                rest["until"].is_number_integer())
+            {
+                rests.push_back({{"game", game}, {"account", account}, {"until", rest["until"]}});
+            }
+        }
+
+        return rests;
+    }
+
+    // What the admin knows them by: the name of a game, the email of an account
+    void name_rests(ansekai::db::Database &database, json &rests)
+    {
+        for (json &rest : rests)
+        {
+            std::string game = rest["game"];
+            auto rows = game.empty() ? database.query("SELECT COALESCE(NULLIF(email, ''), username) FROM users WHERE id = $1", {rest["account"].get<std::string>()})
+                                     : database.query("SELECT name FROM games WHERE id = $1", {game});
+
+            rest["name"] = rows.empty() || !rows.front()[0] ? "" : *rows.front()[0];
+        }
+    }
+
+    // The databases of one server: whether PostgreSQL and ScyllaDB answer it now, and whose code rests there
     json databases_here()
     {
         bool postgres = true;
@@ -721,7 +778,10 @@ namespace
             postgres = false;
         }
 
-        return {{"postgres", postgres}, {"scylla", ansekai::scylla::enabled() ? json(ansekai::scylla::probe()) : json(nullptr)}, {"scyllaProblem", ansekai::scylla::problem()}};
+        return {{"postgres", postgres},
+                {"scylla", ansekai::scylla::enabled() ? json(ansekai::scylla::probe()) : json(nullptr)},
+                {"scyllaProblem", ansekai::scylla::problem()},
+                {"rests", rests_here()}};
     }
 
     // The main asks a node for its databases, the network page shows them
@@ -763,7 +823,7 @@ namespace
 
                 auto flag = [&state](const char *field) { return state.contains(field) && state[field].is_boolean() ? state[field] : json(nullptr); };
 
-                return {{"postgres", flag("postgres")}, {"scylla", flag("scylla")}, {"scyllaProblem", ansekai::core::start_of(text_field(state, "scyllaProblem"), 200)}};
+                return {{"postgres", flag("postgres")}, {"scylla", flag("scylla")}, {"scyllaProblem", ansekai::core::start_of(text_field(state, "scyllaProblem"), 200)}, {"rests", rests_of(state)}};
             }));
         }
 
@@ -774,7 +834,74 @@ namespace
             members[name] = answer.get();
         }
 
+        for (json &state : members)
+        {
+            if (state.is_object())
+            {
+                name_rests(ansekai::db::thread_connection(), state["rests"]);
+            }
+        }
+
         return {.body = json{{"members", members}, {"scylla", {{"configured", ansekai::scylla::enabled()}, {"user", settings->scylla_user}, {"passwordSet", !settings->scylla_password.empty()}}}}.dump()};
+    }
+
+    // Whose code runs again on this server
+    Response lift_here(const json &body)
+    {
+        if (!body.is_object() || !ansekai::core::crashes::lift(text_field(body, "game"), text_field(body, "account")))
+        {
+            return error_response(404, "rest_not_found");
+        }
+
+        return {.body = "{}"};
+    }
+
+    // The admin found that a game or an account isn't to blame for the end of a server
+    Response admin_lift(const Request &request)
+    {
+        if (!ansekai::site::admin_of(request))
+        {
+            return error_response(404, "not_found");
+        }
+
+        json body = ansekai::core::parse_json(request.body);
+        std::string member = body.is_object() ? text_field(body, "member") : "";
+
+        if (!ansekai::auth::is_json(request) || member.empty())
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        if (member == ansekai::site::settings()->node_name)
+        {
+            return lift_here(body);
+        }
+
+        if (ansekai::db::thread_connection().query("SELECT 1 FROM network_members WHERE role = 'node' AND name = $1", {member}).empty())
+        {
+            return error_response(404, "member_not_found");
+        }
+
+        auto answer = ansekai::network::homes::call_member(member, "POST", "/api/network/lift", json{{"game", text_field(body, "game")}, {"account", text_field(body, "account")}}.dump(),
+                                                           "application/json", ansekai::network::homes::member_ticket("lift", "-", "-", member, std::chrono::seconds(60)));
+
+        if (!answer)
+        {
+            return answer.error();
+        }
+
+        return answer->status == 200 ? Response{.body = "{}"} : error_response(answer->status == 404 ? 404 : 502, answer->status == 404 ? "rest_not_found" : "node_failed");
+    }
+
+    // The main passes it on to the server where the code rests
+    Response node_lift(const Request &request)
+    {
+        if (ansekai::site::settings()->role != "node" || !ansekai::network::homes::read_member_ticket(request, "lift"))
+        {
+            return error_response(404, "not_found");
+        }
+
+        return lift_here(ansekai::core::parse_json(request.body));
     }
 
     // The login of ScyllaDB: kept locked here, used at once and handed to every node
@@ -1976,6 +2103,8 @@ void ansekai::network::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/admin/network/uninvite", [](const Request &request) { return admin_uninvite(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/network/databases", [](const Request &request) { return admin_databases(request); }, RouteMode::Blocking);
     router.add("GET", "/api/network/databases", [](const Request &request) { return node_databases(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/admin/network/lift", [](const Request &request) { return admin_lift(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/network/lift", [](const Request &request) { return node_lift(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/scylla", [](const Request &request) { return admin_scylla(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/network/transport", [](const Request &request) { return admin_transport(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/setup", [](const Request &request) { return admin_setup(request); }, RouteMode::Blocking);

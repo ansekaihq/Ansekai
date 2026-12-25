@@ -41,6 +41,7 @@ namespace ansekai::players
         std::vector<std::string> browser_modes{"webtransport", "websocket"}; // What a browser takes while the module is on TCP or UDP
         std::vector<std::string> sdks;   // The SDKs the owner turned on
         std::string client_sdk;          // The one the caller names in X-Ansekai-SDK, empty when it names none like a browser
+        std::string account;             // Whose game it is, empty for a room whose home on another server didn't say it
     };
 
     // How a game makes its tokens
@@ -92,6 +93,9 @@ namespace ansekai::players
     // The game of a key that was checked here lately, empty for any other: it waits for nothing, a network thread sorts requests with it
     std::string game_of_key(std::string_view api_key);
 
+    // Whose game it is, empty when this server has no such game
+    std::string account_of(db::Database &database, const std::string &game_id);
+
     // Get the same for a game that a session already knows
     std::optional<GameAccess> find_access_by_id(db::Database &database, const std::string &game_id, const std::string &module = "auth");
 
@@ -137,8 +141,8 @@ namespace ansekai::players
     // How many guests are not seen for this many days now, what a cleanup with these days would delete
     int count_idle_guests(db::Database &database, const std::string &game_id, int days);
 
-    // Delete the guests of every game that turned it on, with their data, it returns how many went
-    int delete_idle_guests(db::Database &database);
+    // Delete the guests of every game that turned it on, with their data. A few seconds at most: false when there are more, they go with the next call
+    bool delete_idle_guests(db::Database &database);
 
     // Get a page of the players of a game from the newest, search looks inside the emails
     PlayerPage list_players(db::Database &database, const std::string &game_id, const std::string &search, int offset, int limit);

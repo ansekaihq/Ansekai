@@ -315,13 +315,13 @@ Makes a new thread, gives it its own globals (`luaL_sandboxthread`), sets the ti
 A remote-room handler that waits for its home: `reference` (registry reference that keeps the coroutine alive), `coroutine`, `answer` (shared future of the answer), `api_calls` (calls it has already made, so the limit holds across steps).
 
 #### `struct LoopMachineState`
-The private data behind `LoopMachine`: the game's access record, the name, `code` (the name of the code if the server dies with it, `core::crashes`), a `Context`, the `Machine` after it so it is closed before the context it writes to goes, the main `thread`, the load `error`, `waiting` (a vector of handlers waiting for the home) and `turn_waiting` (a deque of handlers waiting for the Player Data turn, in arrival order). `LoopMachine::State` inherits it (the pimpl pattern, so the header needs no Luau includes).
+The private data behind `LoopMachine`: the game's access record, the name, a `Context`, the `Machine` after it so it is closed before the context it writes to goes, the main `thread`, the load `error`, `waiting` (a vector of handlers waiting for the home) and `turn_waiting` (a deque of handlers waiting for the Player Data turn, in arrival order). `LoopMachine::State` inherits it (the pimpl pattern, so the header needs no Luau includes).
 
 #### `LoopMachine::LoopMachine(access, name, bytecode, room)`
-Builds the loop machine. Code the server died with twice in a day doesn't load, the error says so (`kDiedWithIt`). Otherwise it stores access and name, tells physics the game id, marks the context as loop, sets the room, loop memory (16 MiB) and API call limit (50), opens the machine and loads the code. After loading: if the top timed out the error is "the top of the code ran out of time"; if loading was fine, there is no room and no `tick` phase, the error is "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Callers check `error()`.
+Builds the loop machine. The code of a game that rests (`core::crashes`) doesn't load, the error says so (`crashes::kRests`). Otherwise it stores access and name, tells physics the game id, marks the context as loop, sets the room, loop memory (16 MiB) and API call limit (50), opens the machine and loads the code. After loading: if the top timed out the error is "the top of the code ran out of time"; if loading was fine, there is no room and no `tick` phase, the error is "a loop needs ansekai.tick(function(ctx, seconds) ... end)". Callers check `error()`.
 
 #### `LoopMachine::~LoopMachine()`
-The `Machine` closes the Luau state.
+Frees the machine and the worlds of the code, in the name of the game (`crashes::Running`): what the code broke may show only here.
 
 #### `LoopMachine::error()`
 Returns the loading error (empty if good).
@@ -347,11 +347,11 @@ Runs one step. Returns a `TickResult` (outcome, code, error, logs, micros, cpu_m
 #### `ansekai::plugins::compile(source)`
 Calls `Luau::compile`. Luau reports a failure by returning bytecode whose first byte is zero followed by the message; this function turns that into `{"", message}`. On success returns `{bytecode, ""}`. Never throws for bad source. `wrap_data_calls` also uses it to compile `kTurnWrapper`, and `rooms/network.cpp` uses it for its two built-in scripts.
 
-#### `ansekai::plugins::inspect(name, bytecode, game_id)`
-Code the server died with twice in a day gives an error and doesn't run. Runs only the top of the code in a fresh machine marked `inspecting`, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
+#### `ansekai::plugins::inspect(name, bytecode, game_id, account)`
+The code of a game that rests (`core::crashes`) gives an error and doesn't run. Runs only the top of the code in a fresh machine marked `inspecting`, with no access (so data calls fail), and returns the handlers it registered. Errors: load error; "the top of the code ran out of time"; "the top of the code ran out of memory" (when memory reaches 8 MiB); and "<name> is there twice" when two handlers have the same kind and name. The `game_id` is given to physics so worlds made at the top count for the game. Caller: `plugins/routes.cpp` when saving or publishing.
 
 #### `ansekai::plugins::run(request)`
-Runs one handler in a fresh machine; nothing stays behind. Code the server died with twice in a day doesn't run (Crashed). Steps: new `Context` (physics game id set), open machine, load code. If loading failed: TimedOut or Crashed with the error. If the code does not offer `kind:name`: Crashed with "the code doesn't offer <name>". Otherwise sets `access`, calls the handler with two arguments, a context table (`player` if given, `plugin`) and the params as a Lua value, with `lua_pcall` expecting one result. Outcome order: Failed, TimedOut, database failed (Crashed), out of memory, other error (Crashed with the message), else the result is read with `read_json` and, if its dump is over 64 KB, Crashed "the result is too large"; otherwise Done. `bad_alloc` gives OutOfMemory; other exceptions give Crashed. Then fills `micros` (minus waits), `cpu_micros`, `byte_seconds` (peak memory times seconds the run took, for billing) and `logs`.
+Runs one handler in a fresh machine; nothing stays behind. The code of a game that rests (`core::crashes`) doesn't run (Crashed). Steps: new `Context` (physics game id set), open machine, load code. If loading failed: TimedOut or Crashed with the error. If the code does not offer `kind:name`: Crashed with "the code doesn't offer <name>". Otherwise sets `access`, calls the handler with two arguments, a context table (`player` if given, `plugin`) and the params as a Lua value, with `lua_pcall` expecting one result. Outcome order: Failed, TimedOut, database failed (Crashed), out of memory, other error (Crashed with the message), else the result is read with `read_json` and, if its dump is over 64 KB, Crashed "the result is too large"; otherwise Done. `bad_alloc` gives OutOfMemory; other exceptions give Crashed. Then fills `micros` (minus waits), `cpu_micros`, `byte_seconds` (peak memory times seconds the run took, for billing) and `logs`.
 
 #### `ansekai::plugins::run_limits()` / `step_limits(phase)` / `write_limits()`
 The `db::Limits` of a run (`kRunStatement`, `kRowWait`), of a step (`kStepStatement`, `kRowWait`; `kLastWordWait` for both in a `leave` or a `stop`) and of the writes of a room on another server (`kWriteWait` for both), times `kSlowdown`. The callers give them to the `Transaction` they open around the machine.
@@ -372,6 +372,9 @@ The bytes it holds, code, keys and `kEntryCost` together. Used by the test.
 
 #### `ansekai::plugins::compiled(key, source)`
 Holds the one `CodeCache` of the server (function-local static). Asks it first; else calls `source`, compiles and keeps the result. The query and the compile run outside the lock. Code that doesn't compile is not kept. Keys: `plugin <id> <version>`, `loop <id> <version>`, `room <template> <version>`, and `source <sha256>` for the code another server sent with a room.
+
+#### `ansekai::plugins::compile_for(database, game_id, source)`
+Compiles what the owner of a game sent, in the name of the game (`crashes::Running`). Code of a game that rests on this server isn't compiled, the error says why. The publish and test routes of plugins, loops and rooms call it.
 
 ## Settings, constants and limits
 

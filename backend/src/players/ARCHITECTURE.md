@@ -141,7 +141,7 @@ Checked:
 - A signed token costs one SQL lookup (hash); only a bad signature skips it.
 - `game_of_key` is a lookup in memory under a shared lock, the network thread may call it.
 - Google key fetch blocks one worker up to 10 s with `fetch_mutex` held; other Google logins wait.
-- `delete_idle_guests` deletes 500 of one game per statement.
+- `delete_idle_guests` deletes 25 of one game per statement and stops after 3 seconds, the next tick goes on. One game that fails holds up no other.
 - `session_player` writes `last_seen_at` at most once a day per player.
 - Rate limit per game, module and IP comes from the game's `limits` JSON.
 

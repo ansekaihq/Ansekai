@@ -15,7 +15,7 @@ Birbirini çağırmayan sekiz parça. Onları yalnızca `main.cpp` ve diğer mod
  main.cpp -----------> | config          | load_env_file, load_config -> Config
                        +-----------------+
  main.cpp -----------> | watchdog        | run(stop, Config)  --curl--> kendi /api/health
- main.cpp, plugins --> | crashes         | watch; Running, blamed --> <depolama yolu>.crashes
+ main.cpp, plugins --> | crashes         | watch; Running, resting --> <depolama yolu>.crashes
                        |                 |                    --unix datagram--> systemd
                        +-----------------+
  http, link, loops,    | thread_pool     | ThreadPool: submit(lane, job)
@@ -114,7 +114,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `Places`: iki sayacı için bir mutex; `take`'te ve bir yer giderken bir anlığına alınır. HTTP sunucusunun worker'ları tek bir `Places` paylaşır.
 - `Allowance`: hesapları için bir mutex; adımdan önce ve sonra bir anlığına alınır. Bir anahtarın yan yana çalışan adımları, diğerleri sayılmadan önce sormuştur.
 - `thread_loop`: kilit yok, thread başına bir döngü. Bir döngü yalnızca kendi thread'inde kullanılmalı.
-- `crashes`: `Running` thread'e özel belleğe yazar, sinyal işleyicisi onu okur, zamanı ekler ve tek bir `write` yapar. Suçlanan kodların listesi açılışta bir kez yazılır ve kilitsiz okunur. Bir ölümü bilen bir sürecin kaydı `--` ile biter, böylece sonraki açılış yalnızca yenileri söyler.
+- `crashes`: `Running` thread'e özel belleğe yazar, sinyal işleyicisi onu okur, zamanı ekler ve tek bir `write` yapar. Dinlenen oyunların ve hesapların listeleri paylaşımlı bir mutex altındadır, kimse dinlenmiyorken bir bayrak onu gereksiz kılar; bir yönetici birini çıkarabilir (`lift`). Bir ölümü bilen bir sürecin kaydı `--` ile biter, böylece sonraki açılış yalnızca yenileri söyler.
 - `watchdog::run`: kendi thread'inde çalışır. Yerel bir mutex'i yalnızca condition variable beklemesi için tutar. `Config`'i salt okunur kullanır.
 - `load_env_file` `setenv` kullanır; ortamı okuyan başka thread'lerin yanında güvenli değildir. Thread'ler başlamadan önce çağır (`main.cpp` böyle yapar).
 - `Config` düz veridir. Başlangıçtan sonra yalnızca okunur.

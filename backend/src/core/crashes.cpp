@@ -1,6 +1,7 @@
 #include "ansekai/core/crashes.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstddef>
 #include <cstdlib>
@@ -10,9 +11,11 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <shared_mutex>
+#include <utility>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -20,24 +23,31 @@
 /**
  * Constants
  */
-constexpr std::size_t kNameSize = 16; // Hex digits of the name of a code
-constexpr std::size_t kGameSize = 36; // An id
+constexpr std::size_t kGameSize = 36; // An id, of the game and of its account
 constexpr std::size_t kTimeSize = 12; // Digits of the seconds since 1970
-constexpr std::size_t kTimeAt = kNameSize + 1 + kGameSize + 1;
+constexpr std::size_t kAccountAt = kGameSize + 1;
+constexpr std::size_t kTimeAt = kAccountAt + kGameSize + 1;
 constexpr std::size_t kLineSize = kTimeAt + kTimeSize + 1;
 constexpr const char *kKnown = "--";  // After the deaths a process knew of when it wrote the record, the ones behind it are new
-constexpr int64_t kNear = 24 * 60 * 60; // Seconds between two deaths that blame the code, one alone can be of something else that broke beside it
+constexpr int64_t kDay = 24 * 60 * 60;
+constexpr int64_t kNear = kDay;         // Seconds between two deaths that blame a game, one alone can be of something else that broke beside it
+constexpr int64_t kRemembered = 7 * kDay;
+constexpr std::size_t kDeathsOfGame = 2;
+constexpr std::size_t kDeathsOfAccount = 3; // Of all its games together, one more than of a game: two of its games may have met the same fault by chance
+constexpr int kLongestRest = 2;             // Times a rest of a day doubles
 constexpr std::size_t kSignalStack = 64 * 1024;
 
 namespace
 {
     struct Record
     {
-        std::mutex mutex;
+        std::shared_mutex mutex;
         std::string path;
         std::string build;
-        std::vector<std::string> deaths; // Lines: the name of the code, its game and when
-        std::set<uint64_t> blamed;
+        std::vector<ansekai::core::crashes::Death> deaths;
+        std::map<std::string, int64_t> games; // That rest, and until when
+        std::map<std::string, int64_t> accounts;
+        std::atomic<bool> any = false; // Nearly always nobody rests, then a run of code doesn't ask for the mutex
     };
 
     Record &record()
@@ -99,9 +109,9 @@ namespace
 
             out << kept.build << "\n";
 
-            for (const std::string &text : kept.deaths)
+            for (const auto &death : kept.deaths)
             {
-                out << text << "\n";
+                out << death.game << " " << (death.account.empty() ? std::string(kGameSize, '-') : death.account) << " " << std::format("{:0{}}", death.at, kTimeSize) << "\n";
             }
 
             out << kKnown << "\n";
@@ -124,23 +134,66 @@ namespace
             file = opened;
         }
     }
+
+    // Until when somebody rests who brought these deaths, 0 for not at all: a day for the first time, twice as long for every death after that
+    int64_t rest_after(std::vector<int64_t> times, std::size_t needed)
+    {
+        std::ranges::sort(times);
+
+        if (times.size() < needed || times.back() - times[times.size() - needed] >= kNear)
+        {
+            return 0;
+        }
+
+        return times.back() + (kDay << std::min<std::size_t>(times.size() - needed, kLongestRest));
+    }
+
+    std::map<std::string, int64_t> rests_of(const std::vector<ansekai::core::crashes::Death> &deaths, std::string ansekai::core::crashes::Death::*who, std::size_t needed)
+    {
+        std::map<std::string, std::vector<int64_t>> times;
+        std::map<std::string, int64_t> until;
+
+        for (const auto &death : deaths)
+        {
+            if (!(death.*who).empty())
+            {
+                times[death.*who].push_back(death.at);
+            }
+        }
+
+        for (const auto &[name, all] : times)
+        {
+            if (int64_t end = rest_after(all, needed); end > ::time(nullptr))
+            {
+                until[name] = end;
+            }
+        }
+
+        return until;
+    }
+
+    // Who rests by the deaths it knows, the caller holds the mutex
+    void find_rests(Record &kept)
+    {
+        kept.games = rests_of(kept.deaths, &ansekai::core::crashes::Death::game, kDeathsOfGame);
+        kept.accounts = rests_of(kept.deaths, &ansekai::core::crashes::Death::account, kDeathsOfAccount);
+        kept.any = !kept.games.empty() || !kept.accounts.empty();
+    }
 } // namespace
 
 /**
  * Read the record and get ready to write
  */
-std::vector<std::string> ansekai::core::crashes::watch(const std::string &path, const std::string &build)
+std::vector<ansekai::core::crashes::Death> ansekai::core::crashes::watch(const std::string &path, const std::string &build)
 {
     Record &kept = record();
-    std::scoped_lock lock(kept.mutex);
-    std::vector<std::string> games;
+    std::unique_lock lock(kept.mutex);
     std::ifstream in(path);
     std::string text;
 
     kept.path = path;
     kept.build = build;
     kept.deaths.clear();
-    kept.blamed.clear();
 
     // Another build may have what was broken mended
     if (std::getline(in, text) && text == build)
@@ -149,35 +202,33 @@ std::vector<std::string> ansekai::core::crashes::watch(const std::string &path, 
         {
             if (text == kKnown)
             {
-                games.clear();
+                std::ranges::for_each(kept.deaths, [](Death &death) { death.fresh = false; });
                 continue;
             }
 
-            if (text.size() == kLineSize - 1 && text[kNameSize] == ' ')
+            if (text.size() != kLineSize - 1 || text[kAccountAt - 1] != ' ' || text[kTimeAt - 1] != ' ')
             {
-                kept.deaths.push_back(text);
-                games.push_back(text.substr(kNameSize + 1, kGameSize));
+                continue;
+            }
+
+            Death death{text.substr(0, kGameSize), text.substr(kAccountAt, kGameSize), static_cast<int64_t>(std::strtoull(text.c_str() + kTimeAt, nullptr, 10)), true};
+
+            if (death.account.front() == '-')
+            {
+                death.account.clear();
+            }
+
+            // One of a clock that was ahead counts as one of now, or it would rest somebody for years. The record keeps it like that, so it gets old
+            death.at = std::min<int64_t>(death.at, ::time(nullptr));
+
+            if (::time(nullptr) - death.at < kRemembered)
+            {
+                kept.deaths.push_back(std::move(death));
             }
         }
     }
 
-    auto name = [](const std::string &death) { return std::strtoull(death.substr(0, kNameSize).c_str(), nullptr, 16); };
-    auto when = [](const std::string &death) { return static_cast<int64_t>(std::strtoull(death.c_str() + kTimeAt, nullptr, 10)); };
-
-    for (std::size_t later = 0; later < kept.deaths.size(); later++)
-    {
-        for (std::size_t first = 0; first < later; first++)
-        {
-            if (name(kept.deaths[first]) == name(kept.deaths[later]) && when(kept.deaths[later]) - when(kept.deaths[first]) < kNear)
-            {
-                kept.blamed.insert(name(kept.deaths[later]));
-            }
-        }
-    }
-
-    // A death that stayed alone for a day is forgotten
-    std::erase_if(kept.deaths, [&](const std::string &death) { return !kept.blamed.contains(name(death)) && ::time(nullptr) - when(death) >= kNear; });
-
+    find_rests(kept);
     write_record(kept);
 
     // A sanitizer has handlers of its own that tell more
@@ -194,45 +245,85 @@ std::vector<std::string> ansekai::core::crashes::watch(const std::string &path, 
     }
 #endif
 
-    return games;
+    return kept.deaths;
 }
 
 /**
- * The code of a game by its bytes
+ * Does the code of a game rest here
  */
-uint64_t ansekai::core::crashes::name_of(std::string_view bytecode)
+bool ansekai::core::crashes::resting(const std::string &game, const std::string &account)
 {
-    uint64_t name = 14695981039346656037ull ^ bytecode.size();
+    Record &kept = record();
 
-    while (!bytecode.empty())
+    if (!kept.any)
     {
-        uint64_t word = 0;
-        std::size_t size = std::min(bytecode.size(), sizeof(word));
-
-        std::memcpy(&word, bytecode.data(), size);
-        name = (name ^ word) * 1099511628211ull;
-        name ^= name >> 32;
-        bytecode.remove_prefix(size);
+        return false;
     }
 
-    return name;
+    auto rests = [](const std::map<std::string, int64_t> &until, const std::string &who)
+    {
+        auto found = until.find(who);
+
+        return found != until.end() && ::time(nullptr) < found->second;
+    };
+
+    std::shared_lock lock(kept.mutex);
+
+    return rests(kept.games, game) || (!account.empty() && rests(kept.accounts, account));
 }
 
 /**
- * Did the server die with this code twice in a day
+ * List what rests here
  */
-bool ansekai::core::crashes::blamed(uint64_t code)
+std::vector<ansekai::core::crashes::Rest> ansekai::core::crashes::rests()
 {
-    const Record &kept = record();
+    Record &kept = record();
+    std::vector<Rest> all;
+    std::shared_lock lock(kept.mutex);
 
-    // Only the start writes the list, before any code runs
-    return !kept.blamed.empty() && kept.blamed.contains(code);
+    for (const auto &[game, until] : kept.games)
+    {
+        if (::time(nullptr) < until)
+        {
+            all.push_back({game, "", until});
+        }
+    }
+
+    for (const auto &[account, until] : kept.accounts)
+    {
+        if (::time(nullptr) < until)
+        {
+            all.push_back({"", account, until});
+        }
+    }
+
+    return all;
 }
 
 /**
- * Name the code that runs on this thread
+ * Let the code of a game or an account run again
  */
-ansekai::core::crashes::Running::Running(uint64_t code, const std::string &game) : outer_(runs)
+bool ansekai::core::crashes::lift(const std::string &game, const std::string &account)
+{
+    Record &kept = record();
+    std::unique_lock lock(kept.mutex);
+
+    if ((game.empty() || !kept.games.contains(game)) && (account.empty() || !kept.accounts.contains(account)))
+    {
+        return false;
+    }
+
+    std::erase_if(kept.deaths, [&](const Death &death) { return (!game.empty() && death.game == game) || (!account.empty() && death.account == account); });
+    find_rests(kept);
+    write_record(kept);
+
+    return true;
+}
+
+/**
+ * Name the game this thread works for
+ */
+ansekai::core::crashes::Running::Running(const std::string &game, const std::string &account) : outer_(runs)
 {
     if (outer_)
     {
@@ -240,17 +331,10 @@ ansekai::core::crashes::Running::Running(uint64_t code, const std::string &game)
     }
 
     give_stack();
-
-    constexpr char kDigits[] = "0123456789abcdef";
-
-    for (std::size_t digit = 0; digit < kNameSize; digit++)
-    {
-        line[digit] = kDigits[(code >> (60 - digit * 4)) & 15];
-    }
-
-    line[kNameSize] = ' ';
-    std::memset(line + kNameSize + 1, '-', kGameSize);
-    std::memcpy(line + kNameSize + 1, game.data(), std::min(game.size(), kGameSize));
+    std::memset(line, '-', kTimeAt);
+    std::memcpy(line, game.data(), std::min(game.size(), kGameSize));
+    std::memcpy(line + kAccountAt, account.data(), std::min(account.size(), kGameSize));
+    line[kAccountAt - 1] = ' ';
     line[kTimeAt - 1] = ' ';
     line[kLineSize - 1] = '\n';
     runs = true;

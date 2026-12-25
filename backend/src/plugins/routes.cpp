@@ -531,14 +531,14 @@ namespace
     // Put a version live, a rollback and a publish are the same thing from here on
     Response put_live(Database &database, const std::string &game, const std::string &plugin, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = ansekai::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile_for(database, game, source);
 
         if (!compiled.error.empty())
         {
             return code_error(compiled.error);
         }
 
-        auto inspection = ansekai::plugins::inspect(name, compiled.bytecode, game);
+        auto inspection = ansekai::plugins::inspect(name, compiled.bytecode, game, ansekai::players::account_of(database, game));
 
         if (!inspection.error.empty())
         {
@@ -733,14 +733,14 @@ namespace
             return error_response(413, "source_too_large");
         }
 
-        auto compiled = ansekai::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile_for(database, call.game, source);
 
         if (!compiled.error.empty())
         {
             return code_error(compiled.error);
         }
 
-        auto inspection = ansekai::plugins::inspect(plugin, compiled.bytecode, call.game);
+        auto inspection = ansekai::plugins::inspect(plugin, compiled.bytecode, call.game, ansekai::players::account_of(database, call.game));
 
         if (!inspection.error.empty())
         {

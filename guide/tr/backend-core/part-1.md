@@ -203,10 +203,10 @@ Metin, bu sunucunun yazdığı gibi küçük harfli bir id mi. `ids.cpp` içinde
 
 ### `Ansekai/backend/include/ansekai/core/crashes.hpp` — sunucu öldüğünde kimin kodu çalışıyordu
 
-Oyunların kodu sunucunun içinde çalışır; bir kodun ortaya çıkardığı bir hata sunucuyu herkes için bitirir. Bir loop açılışla geri gelir ve onu yeniden ortaya çıkarırdı. Bu yüzden ölen bir süreç, ölen thread'de kimin kodunun çalıştığını yazar ve sunucunun bir gün içinde iki kez birlikte öldüğü kod, kendisi ya da sunucu değişene kadar bir daha çalışmaz.
+Oyunların kodu sunucunun içinde çalışır; bir kodun ortaya çıkardığı bir hata sunucuyu herkes için bitirir. Bir loop açılışla geri gelir ve onu yeniden ortaya çıkarırdı. Bu yüzden ölen bir süreç, ölen thread'de kimin kodunun çalıştığını yazar ve sunucunun bir gün içinde iki kez birlikte öldüğü oyunun kodu bu sunucuda bir gün, her tekrarında daha uzun dinlenir. Oyun neyi değiştirirse değiştirsin böyledir ve aynı koda sahip başka bir oyun bunun bedelini ödemez.
 
-#### `watch(path, build)`, `name_of(bytecode)`, `blamed(code)` (bildirimler)
-`crashes.cpp` içinde tanımlıdır, oraya bakın. `main.cpp` açılışta `watch` çağırır. `plugins/vm.cpp` kodu çalıştırmadan önce `blamed`'e sorar.
+#### `kRests`, `struct Death`, `struct Rest`, `watch(path, build)`, `resting(game, account)`, `rests()`, `lift(game, account)` (bildirimler)
+`crashes.cpp` içinde tanımlıdır, oraya bakın. `kRests`, dinlenen kodun sahibinin duyduğudur. `watch`'u açılışta `main.cpp` çağırır (`watch_deaths`). `plugins/vm.cpp`, `loops/loops.cpp` ve `worlds/routes.cpp` kod çalıştırmadan ya da bir bölüm kurmadan önce `resting`'e sorar. `network/network.cpp`, `rests`'i yöneticiye gösterir ve `lift`'i çağırır.
 
 #### `class Running`
 Yaşadığı sürece bu thread'de bir oyunun kodu çalışır. İç içe olanı hiçbir şeyi değiştirmez.
@@ -373,13 +373,13 @@ Bir değerin metin olarak kaç bayt tuttuğu. UTF-8 olmayan bir string, kötü h
 
 ### `Ansekai/backend/src/core/crashes.cpp` — bir ölümün kaydı
 
-Kayıt, dosyaların klasörünün yanındaki bir dosyadır (`<depolama yolu>.crashes`). İlk satırı derlemedir, ondan sonraki her satır bir ölümdür: kodu adlandıran 16 hex rakam, oyunun id'si ve saniye olarak zaman için 12 rakam, aralarında birer boşluk. `--` satırı (`kKnown`), bir sürecin kaydı yazarken bildiği ölümleri bitirir, arkasındakiler yenidir.
+Kayıt, dosyaların klasörünün yanındaki bir dosyadır (`<depolama yolu>.crashes`). İlk satırı derlemedir, ondan sonraki her satır bir ölümdür: oyunun id'si, hesabının id'si ve saniye olarak zaman için 12 rakam, aralarında birer boşluk. `--` satırı (`kKnown`), bir sürecin kaydı yazarken bildiği ölümleri bitirir, arkasındakiler yenidir.
 
 #### Sabitler
-`kNear` = 24 saat: birbirine bu kadar yakın iki ölüm kodu suçlar, tek başına bir ölüm onun yanında bozulan başka bir şeyin olabilir. `kLineSize`: bir satır hep aynı uzunluktadır, bu yüzden tek bir `write` yeter. `kSignalStack` = 64 KB: sinyal işleyicisinin yığını.
+`kNear` = 24 saat: birbirine bu kadar yakın ölümler bir oyunu suçlar, tek başına bir ölüm onun yanında bozulan başka bir şeyden olabilir. `kDeathsOfGame` = 2 ve `kDeathsOfAccount` = 3: kaç ölüm gerektiği. `kLongestRest` = 2: bir günlük dinlenme en çok iki kez ikiye katlanır, dört güne kadar. `kRemembered` = 7 gün: daha eski ölümler unutulur. `kLineSize`: bir satır hep aynı uzunluktadır, bu yüzden tek bir `write` yeter. `kSignalStack` = 64 KB: sinyal işleyicisinin yığını.
 
 #### `struct Record` ve `record()` (özel)
-Yol, derleme, satıra göre ölümler ve suçlanan adlar. Suçlananları yalnızca açılış, hiçbir kod çalışmadan önce yazar; bu yüzden `blamed` kilit istemez.
+Yol, derleme, ölümler ve dinlenen oyunlarla hesaplar, dinlenmelerinin bittiği zamanla, bir `shared_mutex` altında. Kimse dinlenmiyorken `any` false'tur, o zaman kodun bir çalışması hiçbir mutex istemez.
 
 #### `write_line(signal, info, context)` (özel)
 SIGSEGV, SIGABRT, SIGBUS, SIGFPE ve SIGILL'in işleyicisi. Bu thread'de kod çalışıyorsa hazır duran satıra zamanı koyar ve onu yazar: orada güvenli olan yalnızca saat, bir `write` ve yeniden sinyaldir. Birinin dışarıdan gönderdiği bir sinyal (`SI_USER`), örneğin systemd'nin watchdog'ununki, kod hakkında bir şey söylemez ve kimseye yazılmaz. Sonra sinyali kendisi yeniden yükseltir; işleyici ilk çağrısından sonra gitmiştir, bu yüzden süreç eskisi gibi, aynı çıkışla biter.
@@ -390,19 +390,20 @@ SIGSEGV, SIGABRT, SIGBUS, SIGFPE ve SIGILL'in işleyicisi. Bu thread'de kod çal
 #### `write_record(kept)` (özel)
 Kaydın bildiği her şeyi, sonunda `--` satırıyla, yeni bir dosyaya yazar, onu eskisinin yerine koyar ve işleyici için açar.
 
+#### `rest_after(times, needed)`, `rests_of(deaths, who, needed)`, `find_rests(kept)` (özel)
+Bu ölümleri getirenin ne zamana kadar dinlendiği, hiç dinlenmiyorsa 0. En yeni `needed` ölüm birbirine `kNear`'dan yakın olmalıdır; fazladan her ölüm dinlenmeyi ikiye katlar. `find_rests` bunu kaydın oyunları ve hesapları için yapar.
+
 #### `watch(path, build)`
-Kaydı okur. Başka bir derlemeninki boş sayılır: o derleme bozuk olanı onarmış olabilir. Aralarında `kNear`'dan az olan iki ölümü bulunan kod suçlanır ve bu derleme için öyle kalır. Bir gün boyunca tek başına kalan bir ölüm unutulur. Sonra kaydı yeniden yazar ve işleyicileri kurar; sanitizer'lı bir derleme sanitizer'ınkileri tutar. Yeni ölümlerin, yani son `--` satırının arkasındakilerin oyunlarını verir; böylece her biri bir kez söylenir: `main.cpp` onları yazdırır ve adminlere söyler (`alerts::tell`).
+Kaydı okur. Başka bir derlemeninki boş sayılır: o derleme bozuk olanı onarmış olabilir. Bir haftadan eski ölümler unutulur, zamanı gelecekte olan bir ölüm şimdi olmuş sayılır ve öyle geri yazılır. Hangi oyunların ve hesapların dinlendiğini hesaplar, kaydı yeniden yazar ve işleyicileri kurar; sanitizer'lı bir derleme sanitizer'ınkileri tutar. Tuttuğu her ölümü verir, son `--` satırından sonrakiler `fresh`'tir: onları henüz kimse duymadı. Oyunları üç ölüm getiren bir hesap bütün oyunlarıyla dinlenir, sonradan açtığıyla da: her ölüm için yeni bir oyun kimseyi ileri götürmez.
 
+#### `resting(game, account)`
+Bu oyunun kodu burada dinleniyor mu, kendisi ya da hesabı yüzünden. Hesabı söylemeyen bir home'un odasında hesap boştur.
 
+#### `rests()`, `lift(game, account)`
+Şu an dinlenenler ve suçu olmayan birinin çıkış yolu: `lift` bu oyunun ya da bu hesabın ölümlerini unutur ve kaydı yeniden yazar, kodu o andan sonra çalışır. Dinlenmiyorsa false döner.
 
-#### `name_of(bytecode)`
-Derlenmiş kodun 64 bitlik bir hash'i. Aynı kodun adı her plugin, loop ve odada aynıdır, değişen kodunki başkadır.
-
-#### `blamed(code)`
-Sunucu bu kodla bir gün içinde iki kez mi öldü.
-
-#### `Running::Running(code, game)`, `~Running()`
-Bu thread'in satırını önceden yazar, işleyici onu hazır bulur; ve kod çalıştığını işaretler.
+#### `Running::Running(game, account)`, `~Running()`
+Bu thread'in satırını önceden yazar, işleyici onu hazır bulur; ve thread'in bu oyun için çalıştığını işaretler: kodu, koduyla birlikte derleyici, bölümleri ve kodun geride bıraktığı şeylerin silinmesi. Birinin içindeki bir diğeri hiçbir şeyi değiştirmez.
 
 ### `Ansekai/backend/src/core/text.cpp` — herkesin kabul ettiği metin
 

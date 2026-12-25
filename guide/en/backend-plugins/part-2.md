@@ -6,7 +6,7 @@ Words first. **Ansekai** is the game backend. A **plugin** is a Luau script (Lua
 
 This part has four files:
 
-1. `physics.cpp` exposes the 3D physics engine **Jolt** to Luau as `ansekai.physics`. It also builds two small tables for rooms: `ansekai.room.world` (ray and shape casts against the room's scene world, plus handles to move synced objects) and `ansekai.room.sync` (read where the synced objects are). What it shares with the world of a room, the layers and the time of a step, is in `physics_step.hpp`.
+1. `physics.cpp` exposes the 3D physics engine **Jolt** to Luau as `ansekai.physics`. It also builds two small tables for rooms: `ansekai.room.world` (ray and shape casts against the room's scene world, plus handles to move synced objects) and `ansekai.room.sync` (read where the synced objects are). What it shares with the world of a room is in `physics_step.hpp` (the layers) and `step_time.hpp` (the time of a step).
 2. `physics2d.cpp` does the same for the 2D engine **Box2D** as `ansekai.physics2d`.
 3. `physics_memory.cpp` is the shared allocator for both engines. Every block they allocate is counted against the machine that asked for it, so physics cannot eat memory without the machine's limit noticing.
 4. `replica.cpp` is the **room state**: a key/value map that the room's plugin writes with `ansekai.room.state.set(...)` and that every player in the room receives as small deltas (only what changed). It has the `Replica` class (the data and the delta logic) and the Luau functions.
@@ -68,15 +68,17 @@ Declarations of the shared allocator.
 #### `class Paying`
 RAII guard: constructor sets the paying host for this thread, destructor restores the previous one. Not copyable.
 
+### `include/ansekai/plugins/step_time.hpp` — the end of a step
+
+#### `class StepTime`
+The time of a step, for the worlds of Jolt and of Box2D. A step has no end of its own: thousands of bodies in one place all touch each other. `start(end)` sets when it is over. `ask()` is called for every pair, for every contact of Jolt and for everything a fast 2D body looks at, and reads the clock at every 64th call; `over()` says whether the time ran out.
+
 ### `include/ansekai/plugins/physics_step.hpp` — layers, and the end of a step
 
 What the worlds of the code (`physics.cpp`) and the world of a room (`worlds/room_world.cpp`) both give Jolt.
 
 #### `kStill`, `kMoving`, `kStillLayer`, `kMovingLayer` and `class Layers`
 Two object layers and the matching broad-phase layers. Static bodies are "still", everything else is "moving". `Layers` tells Jolt which belongs to which. `GetBroadPhaseLayerName` exists only when Jolt profiling macros are defined.
-
-#### `class StepTime`
-The time of a step. A step of Jolt has no end of its own: thousands of bodies in one place all touch each other. `start(end)` sets when it is over. `ask()` is called for every pair and every contact and reads the clock at every 64th call; `over()` says whether the time ran out.
 
 #### `class LayerVsBroadPhase`, `class LayerPairs`
 Collision rules: two bodies collide unless both are still, what never moves doesn't collide with itself. Once the time is over the answer is no for everything, so the step ends soon after. Each world has its own two, with its own `StepTime`.
@@ -288,7 +290,7 @@ Pushes the table with `raycast`, `castShape`, `object`, read-only. Called by `vm
 Same shape as the 3D file, so only differences are explained. Vectors are 2D (`z` is dropped on read and pushed as 0). Rotation is a single angle in radians.
 
 #### Constants
-`kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D sub-steps), `kMaxContacts` 1024, `kMinPairs` 64, `kSensorOverlaps` 65536 (sensor overlaps are outside the pair limit, so sensors are limited so that sensors times bodies stays below it), `kMinSensors` 4, `kPi`.
+`kWorldTag` 43, `kBodyTag` 44, `kMaxSize` 10000, `kSubSteps` 4 (Box2D sub-steps), `kMaxContacts` 1024, `kMinPairs` 64, `kWallsOfBody` 8, `kPairBytes` 1200, `kSensorOverlaps` 65536 (sensor overlaps are outside the pair limit, so sensors are limited so that sensors times bodies stays below it), `kMinSensors` 4, `kPi`.
 
 #### `worlds_mutex`, `worlds_of_game`
 Box2D keeps all its worlds in one process-wide array, so creating and destroying one must not race (mutex). `worlds_of_game` counts 2D worlds per game id so one game cannot take every slot (limit `kGameWorlds2D`, 256; Box2D has 4096 for all games).
@@ -303,7 +305,10 @@ Userdata contents; the body holds a `shared_ptr<World>` and a `b2BodyId`.
 Adapter to the counted allocator, and a once-only `b2SetAllocator` call.
 
 #### `allow_pair(shapeA, shapeB, context)`
-Box2D custom filter callback. Box2D makes a contact for every two shapes whose boxes overlap; thousands of bodies on one spot would make millions in one step. This lets only `pairs_left` new pairs in each step; others are refused until some pairs separate (Jolt does the same through its pair limit). Box2D asks it a second way too, without shapes and before it looks at the bodies near one (`cmake/box2d-pairs.cmake`): once `pairs_left` is used up the search ends there, and that question itself takes no pair.
+Box2D custom filter callback. Box2D makes a contact for every two shapes whose boxes overlap; thousands of bodies on one spot would make millions in one step. This lets only `pairs_left` new pairs in each step; others are refused until some pairs separate (Jolt does the same through its pair limit). Pairs with something the physics doesn't move, a wall or a platform, get `kWallsOfBody` more for each body the world may have: a pile that uses up all others still lies on its floor, and a bullet that stopped at a wall stays there. No pair is made that wouldn't fit into the memory the machine has left (`room_left`, `kPairBytes` a pair). Box2D asks it a second way too, before it looks at the bodies near one (`cmake/box2d-pairs.cmake`), without shapes or with the first one alone when it looks for walls and platforms: once the pairs of that kind are used up the search ends there, and that question itself takes no pair. And a third way with the second shape alone (`cmake/box2d-hits.cmake`): may a body that moves far go on looking for what it hits. That takes no pair either. Past the time of the step (`StepTime`) it says no to all three.
+
+#### `moved_by_physics(shape)`
+Is the body of this shape dynamic. Static and kinematic ones are the walls and platforms of `allow_pair`.
 
 #### `host_of`, `check_room`, `finite`, `read_vector`, `push_vector`, `has_option`, `vector_option`, `number_option`, `flag_option`, `motion_option`, `size_of`
 Same as in 3D, with 2D types. `motion_option` returns `b2_dynamicBody`, `b2_staticBody`, `b2_kinematicBody`.
@@ -327,7 +332,7 @@ Common code for shapes. Errors when the world has `max_bodies` bodies. Options: 
 Box: `size` as 2D vector (default 1,1). Circle: `radius` (0.5). Capsule: `radius` and `length` (the straight part, standing up).
 
 #### `step_world(state)`
-Sets `pairs_left = max_pairs - current contact count`, steps with `min(seconds, kMaxStepSeconds)` and `kSubSteps`, then reads the begin events right away (they last only until the next step, and a removed body would take its shapes along). Contact begin events and sensor begin events both go into `last_contacts` (up to 1024).
+Sets `pairs_left = max_pairs - current contact count` and starts the time of the step, which ends with the time of the code (`Host::deadline`), steps with `min(seconds, kMaxStepSeconds)` and `kSubSteps`, then reads the begin events right away (they last only until the next step, and a removed body would take its shapes along). Contact begin events and sensor begin events both go into `last_contacts` (up to 1024).
 
 #### `cast_ray`
 `b2World_CastRayClosest`; returns nil or `{body, point, normal, fraction}`. There is no `castShape` in 2D.

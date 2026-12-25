@@ -5,7 +5,9 @@
 #include "ansekai/worlds/shapes.hpp"
 #include "ansekai/worlds/worlds.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -53,14 +55,14 @@ namespace
         return LoopMachine({}, "test", compiled.bytecode);
     }
 
-    TickResult tick(LoopMachine &machine)
+    TickResult tick(LoopMachine &machine, std::chrono::milliseconds budget = std::chrono::milliseconds(100))
     {
         Tick tick;
 
         tick.phase = "tick";
         tick.rate = 10;
         tick.seconds = 0.1;
-        tick.budget = std::chrono::milliseconds(100);
+        tick.budget = budget;
 
         return machine.step(tick);
     }
@@ -155,6 +157,190 @@ namespace
         )");
 
         ANSEKAI_CHECK(machine.error().empty());
+    }
+
+    // However the bodies of a world and the parts of a level lie, the trees of Jolt stay inside the arrays it walks them with (cmake/jolt-trees.cmake)
+    void trees_stay_shallow()
+    {
+        for (const char *ratio : {"0.5", "0.6", "0.7", "0.8"})
+        {
+            auto machine = machine_of(std::string("local ratio = ") + ratio + R"(
+                local world = ansekai.physics.world({ maxBodies = 4096 })
+                local function row(side)
+                    for axis = 1, 3 do
+                        local at = 9000 / 1000 ^ (axis - 1)
+                        while at > 1e-12 and world:bodyCount() < 2000 do
+                            world:addSphere({ position = vector.create(axis == 1 and at * side or 0, axis == 2 and at * side or 0, axis == 3 and at * side or 0), radius = 0.002, motion = "static" })
+                            at *= ratio
+                        end
+                    end
+                end
+                row(-1)
+                world:step(1 / 60)
+                row(1)
+                ansekai.tick(function()
+                    world:step(1 / 60)
+                    world:raycast(vector.create(-9500, 0, 0), vector.create(9500, 0, 0))
+                    world:castShape({ shape = "sphere", radius = 9000 }, vector.create(5, 5, 5), vector.create(0, 0, 0))
+                end)
+            )");
+
+            // Under a load the time of the code may end first, what counts is that the server lives
+            TickResult result = machine.error().empty() ? tick(machine) : TickResult{};
+
+            if (!machine.error().empty() || (result.outcome != Outcome::Done && result.outcome != Outcome::TimedOut))
+            {
+                std::fprintf(stderr, "%s %s\n", machine.error().c_str(), result.error.c_str());
+                std::abort();
+            }
+        }
+
+        for (float ratio : {0.6f, 0.7f, 0.8f, 0.9f})
+        {
+            for (float side : {-1.0f, 1.0f})
+            {
+                ansekai::worlds::World level;
+
+                for (std::size_t axis = 0; axis < 3; axis++)
+                {
+                    for (float at = 90000.0f / std::pow(1000.0f, static_cast<float>(axis)); at > 1e-12f && level.bodies.size() < 4000; at *= ratio)
+                    {
+                        ansekai::worlds::Body part;
+
+                        part.type = ansekai::worlds::ShapeType::Sphere;
+                        part.radius = 0.001f;
+                        part.position[axis] = at * side;
+                        level.bodies.push_back(part);
+                    }
+                }
+
+                auto built = ansekai::worlds::build(level);
+
+                ANSEKAI_CHECK(built.has_value());
+
+                ansekai::worlds::RoomWorld room(*built);
+                ansekai::worlds::CastShape ball;
+
+                ball.kind = ansekai::worlds::CastShape::Kind::Sphere;
+                ball.radius = 10;
+
+                // From far out a wide shape meets everything, near the middle it goes through all of the deep part
+                for (float from : {95000.0f, 50.0f, 0.5f})
+                {
+                    ANSEKAI_CHECK(room.cast(ball, {from * side, 0.0001f, 0}, {-from * side, 0, 0.0001f}).has_value());
+                    room.raycast({from * side, from, from}, {0, 0, 0});
+                }
+            }
+        }
+    }
+
+    // In 2D a body that moves far looks for everything in its way: that ends with the time of the code too, and it still finds a wall when the world has
+    // no more pairs to give, for a wall and a platform there are always some
+    void fast_bodies_end_in_time_and_hit()
+    {
+        // Bullets through walls that are close together, and bullets among bullets: without an end these steps take a hundred milliseconds and more
+        for (const char *bodies : {R"(for i = 1, 1000 do world:addBox({ position = vector.create(i * 0.05, 0, 0), size = vector.create(0.01, 90, 0), motion = "static" }) end
+                                      for i = 1, 3000 do world:addCircle({ position = vector.create(-5 - i * 0.01, i % 40, 0), radius = 0.1, bullet = true, velocity = vector.create(400, 0, 0) }) end)",
+                                   R"(for i = 1, 4096 do
+                                          local speed = if i % 2 == 0 then 400 else -400
+                                          world:addCircle({ position = vector.create(i * 0.0001, 0, 0), radius = 0.1, bullet = true, velocity = vector.create(speed, 0, 0) })
+                                      end)"})
+        {
+            double best = 1;
+
+            // The best of three, a busy machine may hold up any one of them
+            for (int turn = 0; turn < 3 && best >= 0.05 * kSlowdown; turn++)
+            {
+                auto many = machine_of(std::string("local world = ansekai.physics2d.world({ maxBodies = 4096, gravity = vector.create(0, 0, 0) })\n") + bodies +
+                                       "\nansekai.tick(function() world:step(0.25) end)");
+
+                ANSEKAI_CHECK(many.error().empty());
+
+                Clock::time_point start = Clock::now();
+
+                tick(many, std::chrono::milliseconds(5));
+                best = std::min(best, seconds_since(start));
+            }
+
+            ANSEKAI_CHECK(best < 0.05 * kSlowdown);
+        }
+
+        auto wall = machine_of(R"(
+            local world = ansekai.physics2d.world({ maxBodies = 60, gravity = vector.create(0, 0, 0) })
+            for i = 1, 50 do world:addCircle({ position = vector.create(0, 500 + i * 0.001, 0), radius = 1 }) end
+            world:addBox({ position = vector.create(50, 0, 0), size = vector.create(0.1, 20, 0), motion = "static" })
+            local bullet = world:addCircle({ position = vector.create(0, 0, 0), radius = 0.1, bullet = true, velocity = vector.create(2000, 0, 0) })
+            ansekai.tick(function()
+                for _ = 1, 20 do world:step(1 / 20) end
+                assert(bullet:position().x < 50.2, "the bullet is behind the wall at " .. bullet:position().x)
+            end)
+        )");
+
+        ANSEKAI_CHECK(wall.error().empty());
+
+        TickResult hit = tick(wall);
+
+        if (hit.outcome != Outcome::Done)
+        {
+            std::fprintf(stderr, "%s\n", hit.error.c_str());
+        }
+
+        ANSEKAI_CHECK(hit.outcome == Outcome::Done);
+
+        // A pile that takes all pairs of its world falls on a floor of tiles and stays there, like a crate far away on its platform
+        auto pile = machine_of(R"(
+            local world = ansekai.physics2d.world({ maxBodies = 512 })
+            local bodies = {}
+            for i = 1, 100 do world:addBox({ position = vector.create((i - 50) * 0.25, -1, 0), size = vector.create(0.25, 1, 0), motion = "static" }) end
+            for i = 1, 400 do bodies[i] = world:addCircle({ position = vector.create(i * 0.0001, 3 + i * 0.0001, 0), radius = 1 }) end
+            world:addBox({ position = vector.create(500, -1, 0), size = vector.create(20, 1, 0), motion = "kinematic" })
+            local crate = world:addBox({ position = vector.create(500, 12, 0), size = vector.create(1, 1, 0) })
+            ansekai.tick(function()
+                for _ = 1, 240 do world:step(1 / 60) end
+                local fell = 0
+                for _, body in bodies do
+                    -- Some roll off at the ends of the floor
+                    if body:position().y < -3 and math.abs(body:position().x) < 14 then fell += 1 end
+                end
+                assert(fell < 10, fell .. " bodies fell through the floor")
+                assert(crate:position().y > -0.1, "the crate fell through its platform to " .. crate:position().y)
+            end)
+        )");
+
+        ANSEKAI_CHECK(pile.error().empty());
+
+        TickResult fell = tick(pile, std::chrono::seconds(20));
+
+        if (fell.outcome != Outcome::Done)
+        {
+            std::fprintf(stderr, "%s\n", fell.error.c_str());
+        }
+
+        ANSEKAI_CHECK(fell.outcome == Outcome::Done);
+    }
+
+    // Worlds whose bodies all lie on walls make no more pairs than the machine has memory for
+    void pairs_fit_into_the_memory()
+    {
+        auto full = machine_of(R"(
+            local worlds = {}
+            for w = 1, 4 do
+                worlds[w] = ansekai.physics2d.world({ maxBodies = 2048 })
+                for i = 1, 1000 do worlds[w]:addBox({ position = vector.create(i * 0.001, 0, 0), size = vector.create(5, 1, 0), motion = "static" }) end
+                for i = 1, 1000 do worlds[w]:addCircle({ position = vector.create(i * 0.001, 0.5, 0), radius = 0.5 }) end
+            end
+            ansekai.tick(function() for _, world in worlds do world:step(1 / 60) end end)
+        )");
+
+        ANSEKAI_CHECK(full.error().empty());
+        tick(full, std::chrono::seconds(20));
+
+        // The limit is 16 MB, what the worlds hold without any pair comes on top
+        if (full.memory() > 24 * 1024 * 1024)
+        {
+            std::fprintf(stderr, "the worlds take %zu bytes\n", full.memory());
+            std::abort();
+        }
     }
 
     // Thousands of bodies in one place all touch each other, the step ends with the time of the code
@@ -313,6 +499,9 @@ int main()
     the_library_keeps_the_time();
     the_library_finds_the_same();
     bodies_come_and_go();
+    trees_stay_shallow();
+    fast_bodies_end_in_time_and_hit();
+    pairs_fit_into_the_memory();
     a_step_ends_in_time();
     a_full_machine_goes_too();
     a_value_keeps_the_time();

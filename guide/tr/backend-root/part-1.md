@@ -18,7 +18,7 @@ Derleme zamanı:
 CMakeLists.txt
   |- add Tsunagi (../../Tsunagi) and Kura (../../Kura)
   |- find system libs (OpenSSL, libpq, curl, ngtcp2/nghttp3, cassandra)
-  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt, Box2D (patched by box2d-pairs.cmake)
+  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt (patched by jolt-trees.cmake), Box2D (patched by box2d-pairs.cmake and box2d-hits.cmake)
   |- ansekai_core  = every src/*.cpp except main.cpp  (static library)
   |- ansekai       = main.cpp + ansekai_core          (the server program)
   |- tests/        = unit tests + e2e   (and tests/fuzz when ANSEKAI_FUZZ=ON)
@@ -150,7 +150,15 @@ Fonksiyonlar eskisiyle aynı sonuçları verir.
 
 ### `backend/cmake/box2d-pairs.cmake` — çiftlerini almış bir dünya
 
-Kodun bir 2B dünyasının çift sınırı vardır (`src/plugins/physics2d.cpp` içindeki `allow_pair`). Box2D filtresine bir çifti en son, birbirine yakın her iki cisme baktıktan sonra sorar. Bu betik `src/broad_phase.c` içine o bakıştan önce bir soru koyar: filtreyi şekiller olmadan çağırır ve o zaman hayır diyen bir filtre aramayı bitirir. Çiftler onsuz olduğuyla aynıdır. Box2D'nin kaynak klasöründe çalışır, ikinci bir çalışma hiçbir şeyi değiştirmez ve yerini bulamazsa, örneğin bir Box2D yükseltmesinden sonra, FATAL_ERROR ile durur.
+Kodun bir 2B dünyasının çift sınırı vardır (`src/plugins/physics2d.cpp` içindeki `allow_pair`). Box2D filtresine bir çifti en son, birbirine yakın her iki cisme baktıktan sonra sorar. Bu betik `src/broad_phase.c` içine o bakıştan önce bir soru koyar: filtreyi şekiller olmadan ya da çiftin bir yanı bir duvar ya da platformsa yalnızca ilk şekille çağırır ve o zaman hayır diyen bir filtre aramayı bitirir. Çiftler onsuz olduğuyla aynıdır. Box2D'nin kaynak klasöründe çalışır, ikinci bir çalışma hiçbir şeyi değiştirmez, kendisinin eski bir sürümünün üstünde yeni soruyu eskisinin yerine koyar ve yerini bulamazsa, örneğin bir Box2D yükseltmesinden sonra, FATAL_ERROR ile durur.
+
+### `backend/cmake/box2d-hits.cmake` — hızlı bir cismin araması biter
+
+Bir adımda uzağa giden bir cisim yolundaki her şeye bakar ve bunu hiçbir şey bitirmez. Bu betik `src/solver.c` içindeki o bakışı değiştirir: her bakıştan önce dünyanın filtresine yalnızca hızlı şekille sorar ve hayır diyen bir filtre aramayı bitirir. `allow_pair`, adımın süresi dolunca hayır der. Bakış artık dünyanın bir çiftini almaz.
+
+### `backend/cmake/jolt-trees.cmake` — sığ kalan ağaçlar
+
+Jolt bir ağacın cisimlerini, kapladıkları yerin ortasından böler ve ağaçlarını sabit büyüklükte dizilerle gezer. Böyle bir ağacın ne kadar derin olduğu cisimlerin nerede durduğuna bağlıdır. Bu betik, sıradan hiçbir bölümün ulaşmadığı bir derinlikten sonra her bölmeye sayıyı yarılatır: cisimlerin ağacında (`QuadTree.cpp`), bir bölümün parçalarınınkinde (`StaticCompoundShape.cpp`) ve bir mesh'in üçgenlerininkinde (`AABBTreeBuilder.cpp`). Konveks şekilleri kuran kod (`ConvexHullBuilder.cpp`) büyüyen bir dizi alır. Yerlerini bulamazsa, örneğin bir Jolt yükseltmesinden sonra, FATAL_ERROR ile durur; o zaman bir ağacın ne kadar derin olabileceğini orada yeniden okuyun.
 
 ### `backend/src/main.cpp` — programın başlangıcı ve durması
 
@@ -182,6 +190,9 @@ Bellekte bekleyeni veritabanına yazar: önce `usage::meter().flush(...)` (fatur
 #### `background(std::jthread thread)` (anonim namespace)
 Sunucu yaşadıkça çalışan bir iş parçacığını saklar ve ona bir referans verir. Liste asla yok edilmez, yani bu iş parçacıklarını kimse beklemez: sunucu `std::_Exit` ile biter ve kaydedilmesi gerekenler ondan önce durma dizisinde yazılır. `main`'in yerel değişkeni olan bir iş parçacığı, bir hata onun kapsamından çıkınca beklenirdi ve çoğu hiç bitmez.
 
+#### `watch_deaths(config)` (anonim namespace)
+Son günlerin ölümlerini `<depolama yolu>.crashes` dosyasından okur (`core::crashes::watch`). Her yeni ölüm için bir satır yazar ve adminlere söyler, her ölümü bir kez, o oyunun kodunun şimdi dinlenip dinlenmediğiyle birlikte.
+
 #### `usage()`, `migrate_only(folder)`
 `usage`, programı çağırmanın iki yolunu yazar ve 2 verir. `migrate_only`, `ansekai --migrate [folder]` komutudur: ayarları yükler, bağlanır ve klasörde (verilmezse kaynak ağacının migration'larında) `db::migrate` çalıştırır; sabrı `ANSEKAI_MIGRATE_SECONDS` ya da 30 dakikadır (`kMigrateStep`). Her migration çalıştıysa 0, yoksa 1 verir; hiçbir port ve depo açmaz. Bir sürüm devralmadan önce `deploy/scripts/migrate.sh` çağırır.
 
@@ -204,7 +215,7 @@ Adım adım:
 
 6. **Veritabanı.** `db::configure(url, timeout)`, sonra `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL aynı anda yeniden başlıyor olabilir, örneğin kendi güncellemesinden sonra, bu yüzden başlangıç başarısız olmak yerine bekler), sonra `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` `backend/migrations` içindeki, henüz çalışmamış SQL dosyalarını uygular. Bir sürümden kurulmuş sunucuda bunlar geçişten önce çalışmıştır ve yapılacak bir şey kalmamıştır.
 
-7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`. Sonra `core::crashes::watch`, sunucu daha önce öldüğünde kimin kodunun çalıştığını `<depolama yolu>.crashes` dosyasından okur ve her oyun için bir satır yazar ve adminlere söyler, her ölümü bir kez; sunucunun bir gün içinde iki kez birlikte öldüğü kod bir daha çalışmaz.
+7. **Durumu yükleme.** `site::load` (site ayarları), `network::start(conn, config)` (ağa katıl/kendini tanıt), `network::homes::load` (hangi oyun hangi sunucuda yaşıyor), sonra `billing`, `site::alerts`, `site::operations`, `metrics` için `configure` çağrıları ve `site::alerts::started()`. Sonra `watch_deaths`, sunucu daha önce öldüğünde kimin kodunun çalıştığını bulur.
 
 8. **ScyllaDB.** `scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")`: tüm ağın kullanımı ve günlükleri. Yorum, küme yokken bile sunucunun başlamaya devam ettiğini söyler.
 

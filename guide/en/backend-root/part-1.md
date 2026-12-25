@@ -18,7 +18,7 @@ Build time:
 CMakeLists.txt
   |- add Tsunagi (../../Tsunagi) and Kura (../../Kura)
   |- find system libs (OpenSSL, libpq, curl, ngtcp2/nghttp3, cassandra)
-  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt, Box2D (patched by box2d-pairs.cmake)
+  |- download nlohmann_json, Luau (patched by luau-saturate.cmake and luau-time.cmake), Jolt (patched by jolt-trees.cmake), Box2D (patched by box2d-pairs.cmake and box2d-hits.cmake)
   |- ansekai_core  = every src/*.cpp except main.cpp  (static library)
   |- ansekai       = main.cpp + ansekai_core          (the server program)
   |- tests/        = unit tests + e2e   (and tests/fuzz when ANSEKAI_FUZZ=ON)
@@ -150,7 +150,15 @@ The functions give the same results as before.
 
 ### `backend/cmake/box2d-pairs.cmake` — a world that has its pairs
 
-A 2D world of the code has a limit of pairs (`allow_pair` in `src/plugins/physics2d.cpp`). Box2D asks its filter about a pair last, after it looked at every two bodies that are near each other. This script puts a question before that look into `src/broad_phase.c`: it calls the filter without shapes, and a filter that says no then ends the search. The pairs are the same as without it. It runs in the source directory of Box2D, a second run changes nothing, and it stops with a FATAL_ERROR when it doesn't find its place, like after an upgrade of Box2D.
+A 2D world of the code has a limit of pairs (`allow_pair` in `src/plugins/physics2d.cpp`). Box2D asks its filter about a pair last, after it looked at every two bodies that are near each other. This script puts a question before that look into `src/broad_phase.c`: it calls the filter without shapes, or with the first one alone when one side of the pair is a wall or a platform, and a filter that says no then ends the search. The pairs are the same as without it. It runs in the source directory of Box2D, a second run changes nothing, one over an older version of itself puts the new question in the place of the old one, and it stops with a FATAL_ERROR when it doesn't find its place, like after an upgrade of Box2D.
+
+### `backend/cmake/box2d-hits.cmake` — a fast body stops looking
+
+A body that moves far in a step looks for everything in its way, and nothing ends that. This script changes that look in `src/solver.c`: it asks the filter of the world with the fast shape alone before every look, and a filter that says no ends the search. `allow_pair` says no once the time of the step is over. The look takes no pair of the world any more.
+
+### `backend/cmake/jolt-trees.cmake` — trees that stay shallow
+
+Jolt splits the bodies of a tree in the middle of the room they take and walks its trees with arrays of a fixed size. How deep such a tree gets depends on where the bodies lie. From a depth that no ordinary level has on, this script lets every split halve the count: in the tree of the bodies (`QuadTree.cpp`), of the parts of a level (`StaticCompoundShape.cpp`) and of the triangles of a mesh (`AABBTreeBuilder.cpp`). The builder of convex shapes (`ConvexHullBuilder.cpp`) gets an array that grows. It stops with a FATAL_ERROR when it doesn't find its places, like after an upgrade of Jolt; read there again how deep a tree may get.
 
 ### `backend/src/main.cpp` — the program start and stop
 
@@ -182,6 +190,9 @@ Writes what waits in memory to the database: `usage::meter().flush(...)` first (
 #### `background(std::jthread thread)` (anonymous namespace)
 Keeps a thread that runs as long as the server and gives a reference to it. The list is never destroyed, so nobody joins these threads: the server ends with `std::_Exit`, and what has to be saved is written in the stop sequence before that. A thread that is a local variable of `main` would be joined when an error leaves its scope, and most of them never end.
 
+#### `watch_deaths(config)` (anonymous namespace)
+Reads the deaths of the last days from the file `<storage path>.crashes` (`core::crashes::watch`). Prints a line for each new death and tells the admins, each death once, and whether the code of that game rests now.
+
 #### `usage()`, `migrate_only(folder)`
 `usage` prints the two ways to call the program and gives 2. `migrate_only` is `ansekai --migrate [folder]`: loads the settings, connects and runs `db::migrate` on the folder (the migrations of the source tree without one), with `ANSEKAI_MIGRATE_SECONDS` or 30 minutes (`kMigrateStep`) of patience. It gives 0 when every migration ran, else 1, and opens no port and no store. `deploy/scripts/migrate.sh` calls it before a release takes over.
 
@@ -204,7 +215,7 @@ Step by step:
 
 6. **Database.** `db::configure(url, timeout)`, then `db::wait_for_database(config.database_wait_seconds)` (PostgreSQL may restart at the same time, for example after its own update, so the start waits instead of failing), then `db::run_migrations(conn, ANSEKAI_SOURCE_DIR "/migrations", kMigrationsWait)` applies the SQL files of `backend/migrations` that didn't run yet. On a server from a release they ran before the switch and there is nothing left to do.
 
-7. **Loading state.** `site::load` (site settings), `network::start(conn, config)` (join/identify the network), `network::homes::load` (which game lives on which server), then `configure` calls for `billing`, `site::alerts`, `site::operations`, `metrics`, and `site::alerts::started()`. Then `core::crashes::watch` reads whose code ran when the server died before, from the file `<storage path>.crashes`, prints a line for each game and tells the admins, each death once; code the server died with twice in a day doesn't run again.
+7. **Loading state.** `site::load` (site settings), `network::start(conn, config)` (join/identify the network), `network::homes::load` (which game lives on which server), then `configure` calls for `billing`, `site::alerts`, `site::operations`, `metrics`, and `site::alerts::started()`. Then `watch_deaths` finds out whose code ran when the server died before.
 
 8. **ScyllaDB.** `scylla::start(config, ANSEKAI_SOURCE_DIR "/cql")`: usage and logs of the whole network. The comment says a server keeps starting while the cluster is away.
 

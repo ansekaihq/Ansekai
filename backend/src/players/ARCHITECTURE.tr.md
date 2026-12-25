@@ -141,7 +141,7 @@ Kontrol edilenler:
 - İmzalı token bir SQL araması (özet) tutar; yalnızca kötü imza bunu atlar.
 - `game_of_key` paylaşımlı bir kilit altında bellekte aramadır, ağ thread'i çağırabilir.
 - Google anahtar çekimi bir işçiyi en çok 10 sn bloklar ve `fetch_mutex` tutulur; diğer Google girişleri bekler.
-- `delete_idle_guests` ifade başına bir oyunun 500 misafirini siler.
+- `delete_idle_guests` ifade başına bir oyunun 25 misafirini siler ve 3 saniye sonra durur, sonraki tick devam eder. Hata veren bir oyun başkasını bekletmez.
 - `session_player` oyuncu başına günde en çok bir kez `last_seen_at` yazar.
 - Oyun, modül ve IP başına hız sınırı oyunun `limits` JSON'undan gelir.
 

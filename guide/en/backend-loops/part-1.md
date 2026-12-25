@@ -162,6 +162,9 @@ Counts running instances and their memory of that game under `mutex_`, then take
 #### `Host::give_up(instance, reason)`
 Final stop after an error. Logs "stopped: reason" as failed. In the turn of the loop (`turn_of`) it leaves `running_`, and only if it was still the registered one it sets `running = false, last_error = reason` in the database, so a restart does not bring it back (a database error is only printed to `std::cerr`). An old version that breaks while it says goodbye changes nothing of the one that runs now. Then it makes the last memory charge, destroys the machine and sets `finished`. Callers: `step` (out of memory or too many strikes) and `work` (build error or exception).
 
+#### `Host::rest(instance)`
+The code of its game rests on this server (`core::crashes`). The loop stays on: the first time it writes the reason to the log and to `last_error`, and it looks again every `kRestLook`. One that is stopping just ends. Once the rest is over, or an admin lifted it, the next look starts the loop, which clears `last_error`.
+
 #### `Host::step(instance, phase, seconds)`
 Runs one phase ("start", "tick" or "stop") of the code. Steps:
 1. Fill a `Tick`: phase, seconds, count (ticks so far), rate. The time budget is half a period (`0.5 / rate`) capped at `kMaxTickBudget` (50 ms) for "tick", and `kStartBudget` (100 ms) for the other phases.
@@ -179,7 +182,7 @@ The job of the pool. Asks `held_` (a `core::Allowance`) whether the game still h
 
 #### `Host::work(instance)`
 One step on the pool thread. Creates `usage::cpu::Scope` (counts CPU time of this thread for the game). In a try block:
-- First time (`!started`): load the game's `plugins` access with `players::find_access_by_id` (if it is missing or the game was stopped meanwhile, it leaves and finishes quietly, so it can be started again), build `LoopMachine(access, name, bytecode)`; if `machine->error()` is set, `give_up` and return. Else record memory, set `metered_at`, log "started", clear `last_error` in the database, run `step(..., "start", 0)`.
+- First time (`!started`): load the game's `plugins` access with `players::find_access_by_id` (if it is missing or the game was stopped meanwhile, it leaves and finishes quietly, so it can be started again), `rest` and return when the code of the game rests here, build `LoopMachine(access, name, bytecode)`; if `machine->error()` is set, `give_up` and return. Else record memory, set `metered_at`, log "started", clear `last_error` in the database, run `step(..., "start", 0)`.
 - If `finished` or no machine: clear `busy`, return.
 - If `stopping`: run "stop", make the last memory charge, destroy the machine, set `finished`, log "stopped".
 - Else if no budget: `skipped++`.
@@ -307,6 +310,7 @@ Takes waiting lines and calls `logs::write(database, "loop", lines)`. If it thro
 | `kLogsInSecond` | 20 | Log lines per loop per second |
 | `kMaxTickBudget` | 50 ms | Cap of the time of one tick |
 | `kStartBudget` | 100 ms | Time for "start", "stop" and tests |
+| `kRestLook` | 10 s | How often a loop whose code rests looks whether the rest is over |
 | `kBudgetWindow` | 1 s | Window of the per-game budget |
 | `kStopCheck` | 5 ms | Re-check delay of a stopping loop |
 | `kStartedMessage` | "started" | First log line |

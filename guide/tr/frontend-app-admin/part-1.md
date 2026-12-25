@@ -259,6 +259,9 @@ Bir hook. Hemen ve her 15 s'de `GET /api/admin/network/databases`; biri başarı
 #### `DatabasePills({ state, words })`
 Bir üyenin yanında PostgreSQL ve ScyllaDB için iki etiket: bağlı, bağlı değil ya da kullanılmıyor (renk için `data-state` `good`, `bad`, `off`). Null bir durumda bilinmediklerini söyleyen bir metin, ilk cevaptan önce hiçbir şey. ScyllaDB'nin sorunu altta durur: uzaktayken kümenin en son söylediği ya da "bağlı" yazısının yanında son yazılan girişin kabul edilmediği.
 
+#### `Rests({ member, state, adminPath, words, language, onLifted })`
+Kodu bu sunucuda dinlenen her oyun ya da hesap için veritabanlarının altında bir satır, dinlenmenin bittiği zaman ve bir düğmeyle. `lift(rest)`: `/api/admin/network/lift` adresine `{ member, game, account }` POST eder, sonra `onLifted` durumu yeniden sorar.
+
 #### `AddServer({ invites, adminPath, words, language })`
 "Sunucu ekle" kartı. İsteğe bağlı bir adres (en çok 253 harf) alan bir form.
 - `make(event)`: POST `/api/admin/network/invite` `{ name }`. Kodu bir kopyala düğmesiyle ve ne zamana kadar çalıştığıyla gösterir; kod yalnızca bu cevaptadır. Bir hata `words.codeErrors` üzerinden, yoksa genel failed metniyle gösterilir.

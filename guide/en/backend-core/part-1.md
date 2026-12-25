@@ -203,10 +203,10 @@ Is the text an id as this server writes them, in small letters. Defined in `ids.
 
 ### `Ansekai/backend/include/ansekai/core/crashes.hpp` — whose code ran when the server died
 
-Code of games runs inside the server, so a fault that some code brings out ends the server for everyone. A loop comes back with the start and would bring it out again. So a process that dies writes down whose code ran on the thread that died, and code the server died with twice in a day doesn't run again until it changes or the server does.
+Code of games runs inside the server, so a fault that some code brings out ends the server for everyone. A loop comes back with the start and would bring it out again. So a process that dies writes down whose code ran on the thread that died, and the code of a game the server died with twice in a day rests on this server for a day, longer every time it happens again. Whatever the game changes, and no other game with the same code pays for it.
 
-#### `watch(path, build)`, `name_of(bytecode)`, `blamed(code)` (declarations)
-Defined in `crashes.cpp`, see there. `main.cpp` calls `watch` at the start. `plugins/vm.cpp` asks `blamed` before it runs code.
+#### `kRests`, `struct Death`, `struct Rest`, `watch(path, build)`, `resting(game, account)`, `rests()`, `lift(game, account)` (declarations)
+Defined in `crashes.cpp`, see there. `kRests` is what the owner of resting code hears. `main.cpp` calls `watch` at the start (`watch_deaths`). `plugins/vm.cpp`, `loops/loops.cpp` and `worlds/routes.cpp` ask `resting` before they run code or build a level. `network/network.cpp` shows `rests` to the admin and calls `lift`.
 
 #### `class Running`
 The code of a game runs on this thread while it lives. One inside another changes nothing.
@@ -373,13 +373,13 @@ Like `parse_json`, but a value that can't be read is null. One bad value doesn't
 
 ### `Ansekai/backend/src/core/crashes.cpp` — the record of a death
 
-The record is a file next to the folder of the files (`<storage path>.crashes`). Its first line is the build, each line after it is one death: 16 hex digits that name the code, the id of the game and 12 digits for the time in seconds, with a space between them. The line `--` (`kKnown`) ends the deaths a process knew of when it wrote the record, the ones behind it are new.
+The record is a file next to the folder of the files (`<storage path>.crashes`). Its first line is the build, each line after it is one death: the id of the game, the id of its account and 12 digits for the time in seconds, with a space between them. The line `--` (`kKnown`) ends the deaths a process knew of when it wrote the record, the ones behind it are new.
 
 #### Constants
-`kNear` = 24 hours: two deaths this near to each other blame the code, one alone can be of something else that broke beside it. `kLineSize`: a line always has the same length, so one `write` is enough. `kSignalStack` = 64 KB: the stack of the signal handler.
+`kNear` = 24 hours: deaths this near to each other blame a game, one alone can be of something else that broke beside it. `kDeathsOfGame` = 2 and `kDeathsOfAccount` = 3: how many it takes. `kLongestRest` = 2: a rest of a day doubles twice at most, to four days. `kRemembered` = 7 days: older deaths are forgotten. `kLineSize`: a line always has the same length, so one `write` is enough. `kSignalStack` = 64 KB: the stack of the signal handler.
 
 #### `struct Record` and `record()` (private)
-The path, the build, the deaths by line and the names that are blamed. Only the start writes the blamed ones, before any code runs, so `blamed` needs no lock.
+The path, the build, the deaths, and the games and accounts that rest with the time their rest ends, under a `shared_mutex`. `any` is false while nobody rests, then a run of code asks for no mutex.
 
 #### `write_line(signal, info, context)` (private)
 The handler of SIGSEGV, SIGABRT, SIGBUS, SIGFPE and SIGILL. When code runs on this thread it puts the time into the line that is ready and writes it: the clock, one `write` and the signal again are all that is safe there. A signal that somebody sent from outside (`SI_USER`), like the watchdog of systemd, says nothing about the code and is written for nobody. Then it raises the signal itself; the handler is gone after its first call, so the process ends like before, with the same exit.
@@ -390,19 +390,20 @@ A stack of its own for the handler, once for each thread that runs code: code th
 #### `write_record(kept)` (private)
 Writes everything the record knows into a new file, with the line `--` at its end, puts it in the place of the old one and opens it for the handler.
 
+#### `rest_after(times, needed)`, `rests_of(deaths, who, needed)`, `find_rests(kept)` (private)
+Until when somebody rests who brought these deaths, 0 for not at all. The newest `needed` ones have to be less than `kNear` apart; every death more doubles the rest. `find_rests` does it for the games and for the accounts of the record.
+
 #### `watch(path, build)`
-Reads the record. One of another build is empty: that build may have mended what was broken. Code with two deaths less than `kNear` apart is blamed, and stays so for this build. A death that stayed alone for a day is forgotten. Then it writes the record again and sets the handlers; a build with a sanitizer keeps the ones of the sanitizer. Gives the games of the new deaths, those behind the last `--`, so each is told once: `main.cpp` prints them and tells the admins (`alerts::tell`).
+Reads the record. One of another build is empty: that build may have mended what was broken. Deaths older than a week are forgotten, one with a time in the future counts as one of now and is written back like that. It works out which games and accounts rest, writes the record again and sets the handlers; a build with a sanitizer keeps the ones of the sanitizer. Gives every death it kept, `fresh` for those behind the last `--`: nobody heard of them yet. An account whose games brought three deaths rests with all of its games, also with one it makes later: a new game for every death gets nobody further.
 
+#### `resting(game, account)`
+Does the code of this game rest here, by itself or with its account. The account is empty for a room of a home that didn't say it.
 
+#### `rests()`, `lift(game, account)`
+What rests now, and the way out for one that isn't to blame: `lift` forgets the deaths of this game or this account and writes the record again, its code runs from then on. False when it doesn't rest.
 
-#### `name_of(bytecode)`
-A hash of 64 bits over the compiled code. The same code has the same name under every plugin, loop and room, changed code has another one.
-
-#### `blamed(code)`
-Did the server die with this code twice in a day.
-
-#### `Running::Running(code, game)`, `~Running()`
-Writes the line of this thread ahead, so the handler finds it ready, and marks that code runs.
+#### `Running::Running(game, account)`, `~Running()`
+Writes the line of this thread ahead, so the handler finds it ready, and marks that the thread works for this game: its code, the compiler with its code, its levels, and what the code left behind when it is freed. One inside of another changes nothing.
 
 ### `Ansekai/backend/src/core/text.cpp` — text that everyone takes
 

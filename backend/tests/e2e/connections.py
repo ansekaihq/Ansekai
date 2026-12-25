@@ -386,9 +386,16 @@ def test_limits():
     answer = first.call("auth.login", account)
     check(answer["status"] == 429 and answer["body"]["error"] == "rate_limited" and answer["body"]["retryAfter"] > 0, "udp is limited")
 
+    # What is no object is answered before anything is counted: SDKs ask with it whether a new connection carries anything
+    asking = udp_from("127.0.0.4", session)
+    asking.counter = first.counter
+    asking.message = first.message
+    check([asking.ask()["status"] for _ in range(4)] == [400] * 4, "a message that is no object is a bad request")
+    check([asking.call("auth.login", account)["status"] for _ in range(3)] == [200, 200, 429], "and takes nothing from the calls")
+
     second = udp_from("127.0.0.3", session)
-    second.counter = first.counter
-    second.message = first.message
+    second.counter = asking.counter
+    second.message = asking.message
     check(second.call("auth.login", account)["status"] == 200, "same ip rule counts addresses apart")
 
     set_limits(owner, game_id, rules=[rule("any", 60, 1, 0)])

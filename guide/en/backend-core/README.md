@@ -46,7 +46,7 @@ Core calls only the C++ standard library, libcurl (watchdog), Tsunagi and Kura (
 | `include/ansekai/core/text.hpp` | `start_of` | [part 1](part-1.md#ansekaibackendincludeansekaicoretexthpp--cutting-a-text) |
 | `include/ansekai/core/ids.hpp`, `src/core/ids.cpp` | `is_uuid` | [part 1](part-1.md#ansekaibackendincludeansekaicoreidshpp--what-is-an-id) |
 | `src/core/text.cpp` | `readable`: bytes of code as text that JSON and the databases take | [part 1](part-1.md#ansekaibackendsrccoretextcpp--text-that-everyone-takes) |
-| `include/ansekai/core/crashes.hpp`, `src/core/crashes.cpp` | `watch`, `name_of`, `blamed`, class `Running` | [part 1](part-1.md#ansekaibackendincludeansekaicorecrasheshpp--whose-code-ran-when-the-server-died) |
+| `include/ansekai/core/crashes.hpp`, `src/core/crashes.cpp` | `watch`, `resting`, `rests`, `lift`, class `Running` | [part 1](part-1.md#ansekaibackendincludeansekaicorecrasheshpp--whose-code-ran-when-the-server-died) |
 | `src/core/config.cpp` | `trim`, `env_or`, `load_env_file`, `load_config`, Google URL constants | [part 1](part-1.md#ansekaibackendsrccoreconfigcpp--reads-the-environment-into-config) |
 | `src/core/disk.cpp` | `thread_loop` | [part 1](part-1.md#ansekaibackendsrccorediskcpp--the-per-thread-loop) |
 | `src/core/allowance.cpp` | `left`, `spend`, how much may be owed | [part 1](part-1.md#ansekaibackendsrccoreallowancecpp--paying-the-time-back) |

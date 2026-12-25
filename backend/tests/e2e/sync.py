@@ -646,6 +646,12 @@ end)
 
     check(taken_at is not None, f"the server takes a ball glued to her feet, after {walked} frames")
 
+    # The room writes it down after its step, a busy database takes a moment
+    ending = time.time() + 5
+
+    while read("cheat/float") is None and time.time() < ending:
+        time.sleep(0.1)
+
     check(read("cheat/float") is not None, "the code of the room hears that the ball floated")
 
 

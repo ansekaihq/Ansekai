@@ -142,6 +142,30 @@ namespace
             return 1;
         }
     }
+
+    // Whose code ran when the server died. The code of a game it died with twice in a day rests here, and an account whose games did it three times with
+    // all of its games, so a new game for every death gets nobody further. The admins hear of each death once
+    void watch_deaths(const ansekai::core::Config &config)
+    {
+        namespace crashes = ansekai::core::crashes;
+
+        auto deaths = crashes::watch((config.storage_path.empty() ? ANSEKAI_SOURCE_DIR "/storage" : config.storage_path) + ".crashes", ansekai::network::protocol::software());
+
+        for (const crashes::Death &death : deaths)
+        {
+            if (!death.fresh)
+            {
+                continue;
+            }
+
+            std::cerr << "the server died while it worked for the game " << death.game << std::endl;
+            ansekai::site::alerts::tell("The server died while code of a game ran",
+                                        "The game " + death.game + (death.account.empty() ? "" : " of the account " + death.account) + ". " +
+                                            (crashes::resting(death.game, death.account)
+                                                 ? "It happened before, so its code rests on this server for a day or longer. The network page of the admin lets it run again"
+                                                 : "If it happens again within a day its code rests on this server"));
+        }
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -199,16 +223,8 @@ int main(int argc, char **argv)
         ansekai::metrics::configure(config);
         ansekai::site::alerts::started();
 
-        // Whose code ran when the server died, code it died with twice doesn't run again
-        auto died_with = ansekai::core::crashes::watch((config.storage_path.empty() ? ANSEKAI_SOURCE_DIR "/storage" : config.storage_path) + ".crashes",
-                                                       ansekai::network::protocol::software());
-
-        for (const std::string &game : died_with)
-        {
-            std::cerr << "the server died while code of the game " << game << " ran" << std::endl;
-            ansekai::site::alerts::tell("The server died while code of a game ran",
-                                        "The game " + game + ". Code the server died with twice in a day doesn't run again until it changes or the server gets a new version");
-        }
+        // Whose code ran when the server died, the code of a game it died with twice rests
+        watch_deaths(config);
 
         // Usage and logs of the whole network, a server keeps starting while the cluster is away
         ansekai::scylla::start(config, ANSEKAI_SOURCE_DIR "/cql");
@@ -493,7 +509,14 @@ int main(int argc, char **argv)
                     if (std::chrono::steady_clock::now() - guests_swept >= guest_sweep)
                     {
                         guests_swept = std::chrono::steady_clock::now();
-                        tick_step("guests", [] { ansekai::players::delete_idle_guests(ansekai::db::thread_connection()); });
+                        tick_step("guests", [&]
+                        {
+                            // Those that are left go with the next tick, the other steps come between
+                            if (!ansekai::players::delete_idle_guests(ansekai::db::thread_connection()))
+                            {
+                                guests_swept -= guest_sweep;
+                            }
+                        });
                         tick_step("old logs", [] { ansekai::logs::sweep(ansekai::db::thread_connection()); });
                     }
 
@@ -530,7 +553,7 @@ int main(int argc, char **argv)
                     }
                     catch (const ansekai::db::DatabaseError &error)
                     {
-                        if (!error.unavailable() || attempt == kLastWriteTries)
+                        if (!error.passes() || attempt == kLastWriteTries)
                         {
                             std::cerr << "the last write failed: " << error.what() << std::endl;
                             break;
