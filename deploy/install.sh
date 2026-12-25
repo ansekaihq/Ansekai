@@ -25,7 +25,8 @@ shopt -u patsub_replacement 2>/dev/null || true
 
 SRC=/opt/ansekai/src           # Ansekai, Tsunagi, Kura and Docs side by side, as on the machine of a developer
 DEPS=/opt/ansekai/deps         # Libraries built here, the ones of the distribution are too old or missing
-NODE=/opt/ansekai/node
+NODE=/opt/ansekai/node         # Leads to one of the folders in NODES, release.sh turns it with the release
+NODES=/opt/ansekai/nodes
 DATA=/var/lib/ansekai
 ETC=/etc/ansekai
 CONF="$ETC/install.conf"       # The options of the last run
@@ -71,6 +72,7 @@ now=false                      # A release installs without letting the rooms en
 update_caddy=false             # Caddy from its own repository, asked once: the repository stays and a release carries it to the others
 mode=source                    # source builds here, release builds once and installs the package, package installs one, build only builds
 manifest=""
+plain=$([[ $# -eq 2 && $1 == --package ]] && echo true || echo false) # Only the release, no options that have to go in as well
 
 # The terminal may go at any point, like with a lost SSH, and the run goes on to its end: the work writes to a log, and only the program that shows
 # the log knows of the terminal. Ctrl+C still stops the work itself, which then cleans up. What a unit or ship.sh started has no terminal to lose
@@ -100,19 +102,24 @@ fail() { reason=$*; printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 reason=""
 drained=false                  # The server was asked to take no new rooms
 unchecked=false                # The new release is in place and its health check didn't come yet
+notes=""                       # What the admin has to see once more at the end
+packages_ready=false           # Nothing of apt is left from a run that was cut off
+PACKAGES=/var/lib/ansekai-release/packages # A file with the number of this run while it may use apt, a start after a cut finds it and finishes what apt began
 finish() {
     local code=$?
     trap - EXIT
 
     # One that failed before it was in place said why itself
     if $unchecked && [[ -f /var/lib/ansekai-release/trying ]]; then
-        "$RELEASE" abandon || true
+        "$RELEASE" abandon "$manifest" || true
         # The last line is what the admin of the main reads about a node that failed
         printf '\033[31merror:\033[0m the install stopped before the release was checked: %s\n' "${reason:-the lines above say why}" >&2
         ((code != 0)) || code=1
     fi
 
     ! $drained || "$RELEASE" undrain || true
+    # apt is done with everything it began, a start has nothing to finish
+    ! $packages_ready || [[ -n "$(dpkg --audit 2>/dev/null || true)" ]] || ! command -v caddy >/dev/null || unlink "$PACKAGES/$$" 2>/dev/null || true
     exit "$code"
 }
 trap finish EXIT
@@ -141,16 +148,28 @@ fetch() { curl -fsSL --connect-timeout 15 --retry 4 --retry-delay 3 --retry-all-
 
 # The system looks for its own updates at any time, most of all after a start: the lock of apt is waited for, not a failed install
 # On Ubuntu needrestart restarts what uses a library that changed, PostgreSQL and the server under every game too: it only lists it here
+# A run that was cut off in the middle of apt leaves packages that no other call of apt goes past, the first one here finishes them
 apt-get() {
-    local try
+    local try said
     local -x NEEDRESTART_MODE=l
-    [[ "$1" == update ]] || { command apt-get -o DPkg::Lock::Timeout=600 "$@"; return; }
-    for try in 1 2 3 4 5 6 7 8; do
-        ! command apt-get "$@" || return 0
+
+    if [[ $mode != build ]] && ! $packages_ready; then
+        packages_ready=true
+        mkdir -p "$PACKAGES"
+        : >"$PACKAGES/$$"
+        "$RELEASE" mend-packages || echo "apt can't finish what it was stopped in, the lines above say why"
+    fi
+
+    [[ "$1" == update ]] || { command apt-get -o DPkg::Lock::Timeout=600 "$@" 8>&-; return; }
+    # Its own lock has no time to wait: another program that reads the lists now is waited for as long, a network that is away for two minutes
+    for try in $(seq 1 40); do
+        said=$(LC_ALL=C.UTF-8 command apt-get "$@" 2>&1 8>&-) && { echo "$said"; return 0; }
+        echo "$said"
+        ((try < 8)) || grep -q '^E: Could not get lock' <<<"$said" || return 1
         echo "the lists of packages can't be read now, once more in a moment"
         sleep 15
     done
-    command apt-get "$@"
+    return 1
 }
 
 # Units of systemd: one the admin masked stays off, and what systemd counted of the starts before goes, after a few it refuses the next one
@@ -320,6 +339,16 @@ done
 # Before anything is written: the settings of the next release around the one that stays would fit neither
 [[ $mode != release && $mode != package || ! -f $ETC/hold-release ]] || fail "$ETC/hold-release is there, this server keeps its release: take the file away first"
 [[ $mode == build || -n "$domain" && -n "$email" ]] || fail "--domain and --email are needed the first time"
+
+# The release tools next to this script, the copy of the release about to be installed when ship.sh runs it
+RELEASE="$(dirname "$(readlink -f "$0")")/release.sh"
+RELEASED=/usr/local/sbin/ansekai-release
+
+# A package this server refuses changes nothing here, not its options either. A server that never had a release may not have what this takes to check
+# one: it is checked before it goes in place either way
+[[ $mode != package || ! -e $RELEASED ]] || "$RELEASE" verify "$manifest" >/dev/null || exit 1
+# The disk with the files of the players is away: the server goes on with what it has open, one that starts now would begin with an empty folder
+[[ $mode == build ]] || "$RELEASE" storage || exit 1
 # Cloudflare carries only HTTPS on 443: game ports, WebTransport and the calls of members need a name that isn't proxied
 ! $cloudflare || [[ -n "$game_domain" && "$game_domain" != "$domain" ]] || fail "--cloudflare needs --game-domain, a name of this server that Cloudflare doesn't proxy"
 
@@ -339,9 +368,6 @@ tcp_ports=("$panel_port" "$docs_port" "$server_port" "$tls_port" "$tcp_port")
 [[ $(printf '%s\n' "${tcp_ports[@]}" | sort -u | wc -l) -eq ${#tcp_ports[@]} ]] ||
     fail "the panel, the docs, the server, --tls-port, --tcp-port and with docs --docs-api-port need a TCP port each"
 [[ "$udp_port" != "$tls_port" ]] || fail "--udp-port and --tls-port can't share a number, WebTransport is on UDP of the TLS port"
-
-# The release tools next to this script, the copy of the release about to be installed when ship.sh runs it
-RELEASE="$(dirname "$(readlink -f "$0")")/release.sh"
 
 # A server that installs releases has its code in a release folder, building in place would write into that release
 [[ $mode != source || ! -L "$SRC" ]] || fail "this server installs releases, update it with ship.sh from the main or install.sh --package"
@@ -389,7 +415,8 @@ if [[ $mode == source && "$here" != "$SRC" ]]; then
 fi
 
 # Root builds and runs this code, nobody else may change it: the files of a clone have the owner of the clone, who is someone else here
-[[ $mode != source ]] || chown -R root:root "$SRC"
+# Pages that run write into it meanwhile, a file of theirs that goes while this looks at it is no reason to stop
+[[ $mode != source ]] || chown -R root:root "$SRC" || echo "the lines above are files that went meanwhile"
 
 if [[ $mode == source || $mode == build ]]; then
     [[ -d "$SRC/Ansekai" && -d "$SRC/Tsunagi" && -d "$SRC/Kura" ]] || fail "$SRC needs Ansekai, Tsunagi and Kura, push.sh copies them"
@@ -412,6 +439,44 @@ codename="${VERSION_CODENAME:-}"
 # io_uring with multishot receives came in 6.0
 kernel=$(uname -r | cut -d. -f1-2)
 [[ $(printf '%s\n6.0\n' "$kernel" | sort -V | head -1) == "6.0" ]] || fail "Linux 6.0 or newer is needed for io_uring, this is $kernel"
+
+waited=false                   # Another install was at work
+
+# From the switch to the health check one install runs at a time. A folder of root alone, whoever can open a lock file can hold its lock
+one_at_a_time() {
+    install -d -m 755 /var/lib/ansekai-release
+    install -d -m 700 /var/lib/ansekai-release/locks
+    exec 8>/var/lib/ansekai-release/locks/install
+    flock -n 8 || { waited=true; echo "another install runs here, this one waits for it"; flock -w 7200 8 || fail "the other install doesn't end"; }
+    export ANSEKAI_INSTALL_LOCK=1
+
+    # The one it waited for brought the same release, or ship.sh did while the rollout of the main waited for the rooms: a second restart helps nobody
+    if $plain && { $waited || [[ -n ${TAKE_ID:-} ]]; } && "$RELEASE" here "$manifest" 2>/dev/null; then
+        echo "another install brought this release meanwhile, it runs here and is whole"
+        exit 0
+    fi
+}
+
+# What looks after a release comes before anything else on this server changes: from here on whatever stops this run, a power cut too, the next start
+# knows a release on trial, takes one that doesn't answer back, finishes apt and goes on with a take the main asked for. The tools of a server up to 1.18
+# know nothing of that, and theirs would be the ones that start. Only for a release this server takes, looked at once no other install is at work: the
+# tools of one that is refused would stay. The units first, ansekai-release starts them by name
+bring_tools() {
+    local unit
+    one_at_a_time
+    "$RELEASE" verify "$manifest"
+    for unit in "${RELEASE%/*}"/systemd/ansekai-release-*; do
+        put "/etc/systemd/system/${unit##*/}" 644 root:root <"$unit"
+    done
+    put "$RELEASED" 755 root:root <"$RELEASE"
+    systemctl daemon-reload
+    # Another install may go on while the rooms end here
+    unset ANSEKAI_INSTALL_LOCK
+    exec 8>&-
+}
+
+# A new server has no older tools and nothing to go back to
+[[ $mode != package || ! -e $RELEASED ]] || bring_tools
 
 say "Packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -513,8 +578,22 @@ build_library() {
     cmake -S "$work" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_INSTALL_RPATH="$DEPS/lib" "$@"
     cmake --build "$work/build"
-    cmake --install "$work/build"
-    rm -rf "$work"
+
+    # A server that was built here may run on the libraries of before. Each new file is written beside the one of its name, and once all of them are on the
+    # disk each takes its name with one rename. What says the version comes last, a run that is cut off in between builds the library again
+    DESTDIR="$work/new" cmake --install "$work/build"
+    local file
+    local -a files
+    mapfile -t files < <(cd "$work/new$DEPS" && { find . ! -type d ! -path './lib/pkgconfig/*' -printf '%P\n'; find lib/pkgconfig ! -type d; })
+    [[ ${#files[@]} -gt 0 && ${files[-1]} == lib/pkgconfig/* ]] || fail "$name $version was built and installs nothing"
+    for file in "${files[@]}"; do
+        mkdir -p "$DEPS/$(dirname "$file")"
+        cp -P --preserve=mode,links --remove-destination "$work/new$DEPS/$file" "$DEPS/$file.new"
+    done
+    sync -f "$DEPS"
+    for file in "${files[@]}"; do mv -T "$DEPS/$file.new" "$DEPS/$file"; done
+    find "$DEPS" -name '*.new' -delete
+    rm -rf "${work:?}"
 }
 
 build_library nghttp3 "$NGHTTP3" "https://github.com/ngtcp2/nghttp3/releases/download/v$NGHTTP3/nghttp3-$NGHTTP3.tar.xz" "$NGHTTP3_SHA" libnghttp3 \
@@ -534,20 +613,54 @@ case "$(uname -m)" in
     *) fail "no Node.js for $(uname -m)" ;;
 esac
 
-# Root builds with it, so its files are root's: the archive names an owner of its own, who may be somebody on this server
-if [[ ! -O "$NODE/bin/node" || "$("$NODE/bin/node" --version 2>/dev/null)" != "v$NODE_VERSION" ]]; then
+# The container of release.sh has a mount of the main there, which keeps what the last build left
+[[ $mode != build ]] || NODES=$NODE
+
+# Node.js whole in a folder of its version or not at all: unpacked beside it, tried, on the disk, and then named. The pages of this server run on theirs
+# until a release that was built for the new one is put in place. Root builds with it, so its files are root's: the archive names an owner of its own, who
+# may be somebody on this server
+get_node() {
+    local home=$NODES/v$NODE_VERSION archive=/opt/ansekai/downloads/node-v$NODE_VERSION-linux-$node_arch.tar.xz part
+    local -a less=()
+    [[ ! -O "$home/bin/node" || "$("$home/bin/node" --version 2>/dev/null)" != "v$NODE_VERSION" ]] || return 0
+
     # A new server installed from a package has no folder of downloads, only a build makes it before this
-    mkdir -p /opt/ansekai/downloads
-    node_archive=/opt/ansekai/downloads/node-v$NODE_VERSION-linux-$node_arch.tar.xz
-    fetch "https://nodejs.org/dist/v$NODE_VERSION/${node_archive##*/}" -o "$node_archive"
-    echo "$node_sha  $node_archive" | sha256sum -c -
-    # The folder is emptied, not removed: in the container of release.sh it is a mount of the main and can't go
-    mkdir -p "$NODE"
-    find "$NODE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-    tar -xJf "$node_archive" -C "$NODE" --strip-components=1 --no-same-owner
+    install -d -m 755 /opt/ansekai/downloads "$NODES"
+    fetch "https://nodejs.org/dist/v$NODE_VERSION/${archive##*/}" -o "$archive"
+    echo "$node_sha  $archive" | sha256sum -c -
+
+    # What a run that was cut off left goes first, it has the room this needs. One that is at work keeps its own, its number is in the name
+    for part in "$NODES"/.part.*; do
+        [[ ! -d $part || "$(tr '\0' ' ' 2>/dev/null <"/proc/$(cut -d. -f3 <<<"${part##*/}")/cmdline" || true)" == *install.sh* ]] || rm -rf "${part:?}"
+    done
+    part=$(mktemp -d "$NODES/.part.$$.XXXXXXXXXX")
+    # What compiles against Node.js is a third of it and for a server that builds, the old one and this one share the disk for a while
+    [[ $mode == source || $mode == build ]] || less=(--exclude='*/include')
+    # On a full disk tar has a line for every file, the first ones say it. The rest is read as well: nobody there to read them would end tar
+    if ! tar -xJf "$archive" -C "$part" --strip-components=1 --no-same-owner "${less[@]}" 2> >(sed -n 1,3p >&2) || ! chmod 755 "$part" ||
+        [[ "$("$part/bin/node" --version)" != "v$NODE_VERSION" ]] || ! sync -f "$part"; then
+        rm -rf "${part:?}"
+        fail "Node.js can't be unpacked or doesn't run here, this server keeps the one it has: is the disk full?"
+    fi
+
+    # One of that name that isn't it goes out of the way first, like the one an install of 1.18 wrote over. The next start still finds it when this is cut
+    # off right here, and it goes with the next release
+    [[ ! -e "$home" ]] || mv -T "$home" "$NODES/v0.$$"
+    # Another install may have brought the same meanwhile
+    if ! mv -T "$part" "$home" 2>/dev/null; then
+        rm -rf "${part:?}"
+        [[ "$("$home/bin/node" --version 2>/dev/null)" == "v$NODE_VERSION" ]] || fail "$home can't be made"
+    fi
+    sync "$NODES"
+}
+get_node
+
+if [[ $mode == build ]]; then
+    # Only the one this build uses stays in the folder of the main
+    find "$NODES" -mindepth 1 -maxdepth 1 ! -name "v$NODE_VERSION" -exec rm -rf {} +
 fi
 
-export PATH="$NODE/bin:$PATH"
+export PATH="$NODES/v$NODE_VERSION/bin:$PATH"
 echo "node $(node --version)"
 
 # The server and the sites, built here or in the container of release.sh; a site is built standalone, a release takes only what runs
@@ -571,8 +684,13 @@ build_code() {
 # The pages wrote into the last build as a user of their own, root starts a new one instead of building on what they left there.
 # In the container nobody else writes there, its cache makes the next release faster
 build_site() {
-    local folder=$1 settings=$2
-    [[ $mode == build ]] || rm -rf "$folder/.next"
+    local folder=$1 settings=$2 aside
+    # Out of its name first, the pages that run may still write there while it is deleted
+    if [[ $mode != build && -e $folder/.next ]]; then
+        aside=$(mktemp -d "$folder/.gone.XXXXXXXXXX")
+        mv -T "$folder/.next" "$aside/next"
+        rm -rf "${aside:?}" 2>/dev/null || true
+    fi
 
     (
         cd "$folder"
@@ -597,9 +715,29 @@ id ansekai >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/s
 for user in ansekai-web ansekai-docs; do
     id "$user" >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$user"
 done
-mkdir -p "$DATA/storage" "$DATA/cache" "$DATA/update" "$ETC/tls"
-chown -R ansekai:ansekai "$DATA"
-chmod 750 "$DATA"
+# The folder of the server is made here, what is in it is made with the rights of the server: whatever it left there, a link that leads nowhere or a file
+# in the place of a folder, stops nothing of root and gives it nothing. Files come and go there while the server runs, one that went is no error
+install -d -m 750 -o ansekai -g ansekai "$DATA"
+timeout 1800 chown -R ansekai:ansekai "$DATA" 2>/dev/null || echo "some files in $DATA went while they were looked at, or it has too many to look at each"
+for folder in storage cache update; do
+    # A link that leads to a folder is never touched, whoever made it: there may be files in it
+    [[ ! -L $DATA/$folder || ! -d $DATA/$folder ]] || continue
+
+    # A folder stays. Anything else keeps the server from starting: it goes out of the way under another name. A link of storage to a disk that is away
+    # doesn't come here when fstab, a mount unit or the settings name the disk, it ended this run at its beginning
+    note=$(timeout 60 runuser -u ansekai -- bash -c '
+        [[ ! -d $1 || -w $1 && -x $1 ]] || chmod u+rwx "$1"
+        [[ ! -d $1 ]] || exit 0
+        if [[ -e $1 || -L $1 ]]; then
+            aside=$1.aside-$(date -u +%Y%m%d%H%M%S)
+            mv -T "$1" "$aside" || exit 1
+            echo "$1 was no folder, it is $aside now and the server has a new empty one"
+        fi
+        mkdir "$1"' - "$DATA/$folder" 2>&1 8>&- | head -c 2000 | tr -dc '[:print:]\n') || note="$note
+$DATA/$folder can't be made, the server says what is wrong with it"
+    [[ -z $note ]] || { echo "$note"; notes+="$note"$'\n'; }
+done
+mkdir -p "$ETC/tls"
 chown root:ansekai "$ETC" "$ETC/tls"
 chmod 750 "$ETC" "$ETC/tls"
 
@@ -617,6 +755,7 @@ if [[ $mode == release ]]; then
     "$RELEASE" build "$here"
     # The nodes don't see it yet, latest.json moves to it once it answers here
     manifest=$(readlink -f /opt/ansekai/releases/built.json)
+    [[ ! -e $RELEASED ]] || bring_tools
 
     # The rooms of the main end before it installs like on any server, it takes rooms again whatever happens next
     if [[ $now == false ]]; then
@@ -633,15 +772,8 @@ if [[ $mode != build ]]; then
     ! command -v /usr/local/sbin/ansekai-os-check >/dev/null || /usr/local/sbin/ansekai-os-check || true
 fi
 
-# From here to the health check one install runs at a time, a restart of the server in between takes no release of its own
-if [[ $mode == release || $mode == package ]]; then
-    # A folder of root alone, whoever can open a lock file can hold its lock
-    install -d -m 755 /var/lib/ansekai-release
-    install -d -m 700 /var/lib/ansekai-release/locks
-    exec 8>/var/lib/ansekai-release/locks/install
-    flock -n 8 || { echo "another install runs here, this one waits for it"; flock -w 7200 8 || fail "the other install doesn't end"; }
-    export ANSEKAI_INSTALL_LOCK=1
-fi
+# From here to the health check a restart of the server takes no release of its own
+[[ $mode != release && $mode != package ]] || one_at_a_time
 
 say "PostgreSQL"
 systemctl enable --now postgresql
@@ -670,6 +802,8 @@ as_postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'ansekai'" | gr
 # After the database, the release brings it to its build before anything switches: the server that runs goes on until then
 if [[ $mode == release || $mode == package ]]; then
     say "Install the release"
+    # Another install may have tidied it away while the rooms ended
+    get_node
     unchecked=true
     "$RELEASE" apply "$manifest" --no-restart
     # The settings, scripts and units around the server change from here on. Until they are done they are of no release: whatever stops this run, the next
@@ -746,12 +880,13 @@ if [[ $mode == source ]]; then
     bash "$DEPLOY/scripts/migrate.sh" /opt/ansekai
 
     # The pages write their own cache while they run
-    chown -R ansekai-web:ansekai-web "$SRC/Ansekai/frontend/.next"
-    [[ -z "$docs" ]] || chown -R ansekai-docs:ansekai-docs "$SRC/Docs/.next"
+    chown -R ansekai-web:ansekai-web "$SRC/Ansekai/frontend/.next" || true
+    [[ -z "$docs" ]] || chown -R ansekai-docs:ansekai-docs "$SRC/Docs/.next" || true
+    "$RELEASE" node "v$NODE_VERSION"
 fi
 
 say "Services"
-# The release tool and the units come first, a start after a run that was cut off finishes the rest with them
+# The release tool and the units come first, now the ones of the release itself
 put /usr/local/sbin/ansekai-release 755 root:root <"$DEPLOY/release.sh"
 for unit in "$DEPLOY"/systemd/*; do
     put "/etc/systemd/system/${unit##*/}" 644 root:root <"$unit"
@@ -953,7 +1088,9 @@ if [[ $mode == release || $mode == package ]]; then
     say "Health"
     # It goes back by itself and says so, and on the main the nodes get the release from here on. A run that is stopped before that ended takes the
     # release back like at any point before
-    "$RELEASE" confirm || exit 1
+    # Its last line says how that ended, there is nothing left to take back. With 75 the release stays on trial until the machine has its disk or its
+    # database again
+    "$RELEASE" confirm || { [[ ! $? =~ ^(1|75)$ ]] || unchecked=false; exit 1; }
     unchecked=false
     echo "the release answers"
 fi
@@ -964,6 +1101,7 @@ The site: https://$domain${docs:+
 The docs: https://$docs}
 
 EOF
+[[ -z $notes ]] || printf 'Look at this:\n%s\n' "$notes"
 
 if [[ -n "$setup_token" ]] && waits_for_setup; then
     # The code goes to who installs, and to logs of root alone. An install the server started itself writes to the journal as well

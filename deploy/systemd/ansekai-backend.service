@@ -2,6 +2,8 @@
 Description=Ansekai server
 After=network-online.target postgresql.service ansekai-release-check.service
 Wants=network-online.target postgresql.service ansekai-release-check.service
+# A disk of its own at that path comes first: on the empty folder under it the server would lose what it takes in
+RequiresMountsFor=/var/lib/ansekai/storage
 # One that dies a few times in ten seconds is started again all the same, systemd would leave it down
 StartLimitIntervalSec=0
 

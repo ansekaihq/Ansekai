@@ -1,6 +1,6 @@
 [Unit]
 Description=Ansekai checks the release it started on, and goes back when it doesn't answer
-# Started by ansekai-release-check when a start found a release that was never checked
+# Started by ansekai-release-check when a start found a release that was never checked, and by a check that couldn't end
 After=ansekai-backend.service ansekai-panel.service ansekai-docs.service
 # Each start of the server comes here, also of one that keeps dying: a limit would end with the release that mends it left out
 StartLimitIntervalSec=0
@@ -8,5 +8,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ansekai-release confirm --started
+# The machine lacks what every release needs, its disk or its database: once more in a minute, until it is there
+RestartForceExitStatus=75
+RestartSec=60
 # It waits for an install that runs
 TimeoutStartSec=3h

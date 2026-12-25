@@ -117,7 +117,11 @@ A server lets its rooms end before it installs, so no player is cut off. It take
 
 The migrations of a release run before anything switches to it, while the server before it still answers. They wait for a table in use without holding anybody back, half an hour at most, and never beside the nightly backup; one that fails ends the install and nothing has changed. When a table stays busy for longer, stop the server first (`systemctl stop ansekai-backend`) and install again. The server before keeps running on the changed database, so a migration only adds.
 
-Until the server and the panel answered on the new release for ten seconds it is on trial. An install that stops in between, at Caddy for example, puts the release before back. When the machine goes down in the middle, its next start checks the release and goes back if it has to, installs once more what wasn't done yet, and an update the main asked for goes on.
+Until the server and the panel answered on the new release for ten seconds it is on trial. An install that stops in between, at Caddy for example, puts the release before back. When the machine goes down in the middle, its next start checks the release and goes back if it has to, installs once more what wasn't done yet, and an update the main asked for goes on. Packages that `apt` was in the middle of are finished by that start, or by the next install.
+
+A server goes back only to a release that answered on it, and to an older one of those when the one before doesn't answer any more. `ansekai-release rollback` stays on the release you have when the one before doesn't answer. A release it goes back to is on trial as well: when the power goes on the way back, the next start goes on with it.
+
+PostgreSQL or the disk with the files of the players may be away in the middle of all that. No release answers then, so none counts as bad: the one on trial stays, and `ansekai-release-confirm` checks it again every minute until the machine is whole. The same when each release here had its turn once and none answered. `ansekai-release confirm` by hand gives each of them another turn.
 
 An install goes on when its terminal goes, like with a lost SSH: the log is `/var/lib/ansekai-release/install.log`, for `ansekai-release update` and `rollback` `update.log` and `rollback.log` beside it. Ctrl+C stops it and puts the release before back.
 
@@ -128,6 +132,8 @@ The wait for the rooms ends at its deadline whatever the server does, and earlie
 `install.sh --release` waits for the rooms of the main the same way, and `ship.sh` shows the servers that wait every five minutes. The install runs on the server as the unit `ansekai-ship`, a lost SSH doesn't stop it; its log is `/var/lib/ansekai-release/ship.log`. A fix that can't wait installs at once with `--now` on both; the rooms still run `stop` as the server stops, for a few seconds at most. Before a reboot of the machine, `ansekai-release drain` empties a server by hand and the next start takes rooms again.
 
 A node that was off starts on the release it has and takes the one of its network right after: its rooms end first, then `install.sh` of the release brings its files, units and scripts together, with a restart and a health check, and the node goes back when it doesn't answer. It asks the main which release is the one, and members when the main doesn't answer, then downloads the package from one of them. It only gets a release whose first node ran it long enough: one that is still tried, paused or stopped by a failure waits for the rollout. The next start leaves a release alone that didn't answer. A renewed certificate restarts the server without looking for a release. The signatures decide what is installed, so it doesn't matter which member gave it: an answer or a package they don't hold for is left out and the next member is asked. A network that doesn't answer at all leaves the release that is there. The log is `/var/lib/ansekai-release/start.log`. `ansekai-release update` does the same by hand with the newest release (`--now` doesn't wait for the rooms).
+
+The install from 1.18 or older brings the new `ansekai-release` before anything of the server changes, on the main once the release is built, so what is said of a cut above holds for that step too. A node of 1.18 whose machine goes down while its rooms still end doesn't know that the main asked, and the rollout waits for it for up to 30 hours: `ship.sh root@<node>` brings the release at once, and the rollout goes on when the node runs it. Don't run `ship.sh` to a node of 1.18 that the rollout asks already, let the rollout do it or pause it first: both would make its rooms end.
 
 Nodes on 1.18 or older have an `ansekai-release` that took only the files of a release when it started, without the units, the firewall and the backup that belong to it. The main gives those nothing at a start, they get their release from the rollout or from `ship.sh`. Only in the first five minutes after the main asked a node it can't tell that node from another one, so restart no other node of 1.18 right then. A node that has only the files stops the rollout with a message: `ship.sh root@<node>` brings the rest.
 
@@ -311,10 +317,10 @@ It stops and removes the services, stops Caddy when its file is the one `install
 | --- | --- |
 | `/opt/ansekai/src` | The code, built in place |
 | `/opt/ansekai/deps` | ngtcp2, nghttp3 and the ScyllaDB driver, built from source |
-| `/opt/ansekai/node` | Node.js for the panel and the docs |
+| `/opt/ansekai/node` | Node.js for the panel and the docs, it leads to a folder of its version in `/opt/ansekai/nodes`. A release turns it to the one it was built for |
 | `/etc/ansekai/ansekai.env` | Settings of the server, written once |
 | `/etc/ansekai/panel.env`, `docs.env` | Addresses of the panel and the docs, written on every run |
-| `/var/lib/ansekai/storage` | Files of the Storage module |
+| `/var/lib/ansekai/storage` | Files of the Storage module. For a disk of their own mount it at this path, with a line in `/etc/fstab`; the folder on it belongs to the user `ansekai`. A folder at another path, by a link or by `ANSEKAI_STORAGE_PATH`, also needs `ReadWritePaths=<path>` under `[Service]` in `systemctl edit ansekai-backend`: the server writes nowhere else. While the disk is away nothing is installed and the server doesn't start on the empty folder. Once it is mounted again run `systemctl start ansekai-backend`, a server that went down without its disk doesn't come back by itself |
 | `/var/backups/ansekai` | The database every night at 4, the last 14 days. Only root reads and writes here |
 | `/var/lib/ansekai-release` | What `release.sh` knows of this server: the release it runs, tries and went back from, whose units and scripts are here, the logs of an update, and how the last backup ended |
 

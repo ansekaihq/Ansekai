@@ -32,6 +32,12 @@ if ! openssl x509 -in "$work/cert.pem" -noout 2>/dev/null || ! openssl pkey -in 
     exit 1
 fi
 
+# Caddy writes the two one after the other: a certificate with the key of the one before would keep the server from starting, the next run has both
+if [[ "$(openssl x509 -in "$work/cert.pem" -noout -pubkey)" != "$(openssl pkey -in "$work/key.pem" -pubout)" ]]; then
+    echo "the key beside $cert isn't its own yet" >&2
+    exit 1
+fi
+
 printf 'ANSEKAI_TLS_CERT=%s\nANSEKAI_TLS_KEY=%s\n' "$ETC/tls/cert.pem" "$ETC/tls/key.pem" >"$work/tls.env"
 
 # There while the server didn't restart on the last one yet, when a run was stopped in between or systemd didn't answer. A machine that starts forgets
@@ -42,16 +48,14 @@ if [[ ! -e $waiting ]] && cmp -s "$work/cert.pem" "$ETC/tls/cert.pem" && cmp -s 
     exit 0
 fi
 
-# Each whole or not at all, a run cut off between two of them does the rest the next time
-whole() {
-    install -m 640 -o root -g ansekai "$1" "$2.part"
-    sync "$2.part"
-    mv -T "$2.part" "$2"
-}
+# Each whole or not at all, and all of them on the disk before the first gets its name: a certificate and its key take their places at once. A run that
+# was cut off does the rest the next time
 touch "$waiting"
-whole "$work/cert.pem" "$ETC/tls/cert.pem"
-whole "$work/key.pem" "$ETC/tls/key.pem"
-whole "$work/tls.env" "$ETC/tls.env"
+for file in tls/cert.pem tls/key.pem tls.env; do
+    install -m 640 -o root -g ansekai "$work/${file##*/}" "$ETC/$file.part"
+    sync "$ETC/$file.part"
+done
+for file in tls/cert.pem tls/key.pem tls.env; do mv -T "$ETC/$file.part" "$ETC/$file"; done
 echo "new certificate for $domain"
 
 # Rooms that run now end, a renewal comes about every two months. The restart is about the certificate: ansekai-release-check runs with it and

@@ -70,8 +70,9 @@ find "$folder" -maxdepth 1 -type f -name '.part.*' -delete
 # the last of its own, only the dumps of the folder itself
 find "$folder" -maxdepth 1 -type f -name 'ansekai-*.dump' -printf '%T@ %p\n' | sort -rn | tail -n +$((KEEP + 1)) | cut -d' ' -f2- |
     while read -r old; do find "$old" -maxdepth 0 -mtime +14 -delete; done
-if [[ -d "$before" ]]; then
-    find "$before" -maxdepth 1 -type f -name 'ansekai-*.dump' -mtime +14 -delete
+# That folder is the server's, nothing it does there keeps a backup away
+if [[ -d "$before" && ! -L "$before" ]]; then
+    timeout 60 find "$before" -maxdepth 1 -type f -name 'ansekai-*.dump' -mtime +14 -delete 2>/dev/null || true
     rmdir --ignore-fail-on-non-empty "$before" 2>/dev/null || true
 fi
 

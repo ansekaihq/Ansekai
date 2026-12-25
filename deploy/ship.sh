@@ -81,18 +81,28 @@ ship() {
         scp -q "${ssh_options[@]}" "$package" "$manifest" "$manifest.sig" "$ETC/release-keys.json" "$ETC/release-keys.json.sig" "$ETC/root.pub" "$CHECKER" "$server:$stage/" &&
             ssh "${ssh_options[@]}" "$server" "$sudo bash -s" <<EOF
 set -euo pipefail
-trap 'rm -rf $stage' EXIT
+trap 'rm -rf $stage; rm -f $RELEASES/$name.part $RELEASES/$manifest_name.sig.part $RELEASES/$manifest_name.part' EXIT
 ! systemctl is-active --quiet ansekai-ship || { echo "an install runs there already, ship again later to watch it"; exit 1; }
 [ ! -f $ETC/hold-release ] || { echo "$ETC/hold-release is there, the server keeps its release: take the file away first"; exit 1; }
 mkdir -p $RELEASES $ETC $SHIP
 chown root:root $SHIP
 chmod 755 $SHIP
-# Copied, not moved: the files in the releases are root's and not of the user who brought them
-install -m 644 $stage/$name $stage/$manifest_name $stage/$manifest_name.sig $RELEASES/
+# Copied, not moved: the files in the releases are root's and not of the user who brought them. Each gets its name once it is whole on the disk, the
+# server may run this very release. A line for each step, after a && one that fails wouldn't stop this
+for file in $name $manifest_name.sig $manifest_name; do
+    install -m 644 $stage/\$file $RELEASES/\$file.part
+    sync $RELEASES/\$file.part
+    mv -T $RELEASES/\$file.part $RELEASES/\$file
+done
 # root.pub is given once; after that only the root key can change what a server trusts. A file a cut left without a key in it isn't one
-openssl pkey -pubin -in $ETC/root.pub -noout 2>/dev/null || { install -m 644 $stage/root.pub $ETC/root.pub.part && sync $ETC/root.pub.part && mv -T $ETC/root.pub.part $ETC/root.pub; }
+if ! openssl pkey -pubin -in $ETC/root.pub -noout 2>/dev/null; then
+    install -m 644 $stage/root.pub $ETC/root.pub.part
+    sync $ETC/root.pub.part
+    mv -T $ETC/root.pub.part $ETC/root.pub
+fi
 bash $stage/$(basename "$CHECKER") keys $stage/release-keys.json $stage/release-keys.json.sig
-rm -rf $RELEASES/.ship && mkdir -p $RELEASES/.ship
+rm -rf $RELEASES/.ship
+mkdir -p $RELEASES/.ship
 # The release.sh of this main checks the signature first, the one inside the package only runs once its package is signed: a package that
 # isn't would run its own script as root otherwise
 bash $stage/$(basename "$CHECKER") verify $RELEASES/$manifest_name

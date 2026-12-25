@@ -120,7 +120,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 - Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn; çıkarılan bir üye bağlantısını kaybeder), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
 - Katılım: yalnız main'de, adminin yaptığı bir kodla: bir kez, bir saat içinde, admin isterse tek bir adres için. Kodu kullanmak ve üyeyi yapmak tek bir transaction'dır. Kod main'in açık anahtarını taşır ve yeni sunucu onunla imzalanmamış hiçbir cevabı kabul etmez. Alınmış ya da kaldırılmış bir ad, kod ne olursa olsun reddedilir (`network_removed`); unutulan bir üyenin anahtarı hiçbir şeyi açmaz (`network_forgotten`). Admin katılan her sunucuyu duyar.
 - Anahtarlar: bir üye ortak anahtarları, sırrının HMAC kanıtı ve anahtarının ağ, ad ve zaman üzerindeki imzasıyla ister (60 sn); yeni üye anahtarı eskisiyle imzalanmalı. `admin_remove` ve `admin_renew` ortak anahtarları yeniler, node'lar onları hemen alır.
-- ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`).
+- ScyllaDB: giriş ve TLS (`ANSEKAI_SCYLLA_CA`). Her sunucu kullanım satırlarını üye anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalar; fatura ve limitler yalnız doğru imzalı üye satırlarını sayar, sıfırın altında hiçbir şey, yenisinin yerindeki eski bir satır ve gelecekten bir satır sayılmaz (`usage/shared.cpp`). Aynı adla yeniden katılan bir sunucu sıfırdan sayar; önceki anahtarıyla yazılmış bir satır, yenisi bir şey söylediğinde artık bir şey söylemez.
 - Adlar gerçek alan adı olmalı (`allowed_address`); `insecure_network` bunu yalnız geliştirici makinelerinde gevşetir.
 
 ### Gossip
@@ -132,7 +132,8 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | S | Sahte node katılır | bir kez ve bir saat geçerli katılım kodu, yalnız main kabul eder, admine bildirim (`network/network.cpp`) |
 | S | Yeni bir sunucuya main gibi davranan bir sunucu | kod main'in açık anahtarını taşır, sertifika ve bilet anahtarı onunla eşleşmeli (`join_main`) |
 | S | ScyllaDB'de uydurma kullanım | satırlar kendi sunucusunca imzalı (`usage/shared.cpp`) |
-| T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`); çalışmış olabilecek bir çağrı ancak ikinci seferinde bir şey yapmıyorsa yeniden gider, bir yolculuğun yazmaları numaralıdır ve bir kez çalışır |
+| T | İletilen ya da tekrar gönderilen üye çağrısı | imzada alıcı ve bir kez kullanılan sayı (`rooms/network.cpp`); çalışmış olabilecek bir çağrı ancak ikinci seferinde bir şey yapmıyorsa yeniden gider, bir yolculuğun yazmaları, onlarla birlikte kaydedilen numaralar taşır ve home yeniden başlamış olsa da bir kez çalışır; cevabı kaybolan, sayan bir yazmayı başka kimse çalıştırmaz |
+| D | Yavaş bir oyun, bir sunucuya giden yolculukları ve başlatmaları ötekilerden alır | yolculukları uzun süren oyunların kendilerine ait yerleri vardır, bir home'a 3; bir oyunun bir sunucuda aynı anda tek başlatması, world'lü başlatmalar ötekilerden ayrı; bir oyunun beklediği şey sunucu hakkında geri kalanlara bir şey söylemez |
 | S | Sahte gossip | MAC + tekrar + imza + sertifika |
 | S | Sahte üye çağrısı | imzalı biletler, Ed25519 arayan imzası; TCP'de imzalı hello, QUIC'te çağrının başında yalnız tek bir bağlantıda geçen imza (`network/peers.cpp`, `webtransport/server.cpp` içindeki `take_hello`) |
 | D | Üye portunda bir yabancı | TCP: 5 sn içinde hello, hello'suz 256 bağlantı; QUIC: 5 sn ve 64 KiB içinde imza, adres başına 256 bağlantı, Retry; ikisinde de bir üyenin çağrıları kuyruğun ve thread'lerin bir kısmını alır; QUIC'te çağrıları çalıştığından hızlı gönderen üye bekler |
@@ -148,7 +149,7 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | D | Tek node'un uyarıları diğerlerini gömer | node başına 20 açık sorun, bir saatte 20 yeni sorun ve 20 bildirim, başlık hangi node'un konuştuğunu söyler (`site/alerts.cpp`) |
 | D | Bir node'un derdi duyulmaz | olaylar main alana kadar bellekte bekler, node'un veritabanı yokken de main'in adı akılda tutulur (`site/alerts.cpp`) |
 | D | Bir node rollout sırasında saçma cevap verir | yanlış türde alanlar yok sayılır, tek bir node diğerleri için hiçbir şeyi durdurmaz (`network/rollouts.cpp`) |
-| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta, bir üye ve oyunun aynı anda tek yolculuğu, oyuncu verisinin değişiklikleri yalnız iyi bir anahtar ve değerle |
+| E | Oda sunucusu home'a yalan söyler | beat'ler son beat'ten bu yana geçen süreyle kısıtlanır, geç kalanlar için on saniye odanın ömründe bir kez, bir oda bir beat'te bir kez ve kullanımı kaç kez söylenirse söylensin bir kez, loglar sınırlı, `home_batch` yalnız o oyunun açık odası olan üyelerden, modüller `kModules`'te, okumalar `kReadCalls`'ta, bir üye ve oyunun aynı anda tek yolculuğu, oyuncu verisinin değişiklikleri yalnız iyi bir anahtar ve değerle |
 
 Diğer: Üye route'ları kendilerini gizlemek için asla 403, hep 404 döner. `POST /api/network/release/take` `from_main(request)` ile korunur.
 
@@ -308,7 +309,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | Oda gönderimleri | adım başına 1000 mesaj ve 4 MiB |
 | Hook ve job havuzu | 8 thread, kuyruk 8192; bir oyuna 2 thread, 256 bekleyen hook ve 256 bekleyen job |
 | Derlenmiş kod | bütün oyunlar için birlikte 128 MB, en uzun süre kullanılmayan önce gider (`plugins::compiled`) |
-| Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas; bir adım kodun süresiyle, bir odanınki 200 ms sonra biter (`plugins/physics_step.hpp`); çiftlerini almış bir 2B dünya o adımda daha fazlasını aramaz (`cmake/box2d-pairs.cmake`) |
+| Fizik | makine başına 4 world, world başına 4096 gövde, adım 0,25 sn'de kesilir, adım başına 1024 temas; bir adım kodun süresiyle, bir odanınki 200 ms sonra biter (`plugins/physics_step.hpp`); çiftlerini almış bir 2B dünya o adımda daha fazlasını aramaz ve hızlı bir cisim adımın süresiyle bakmayı bırakır (`cmake/box2d-pairs.cmake`, `cmake/box2d-hits.cmake`); cisimlerin, bölümlerin ve mesh'lerin ağaçları Jolt'un dizilerinin içinde kalır (`cmake/jolt-trees.cmake`) |
 | Hatalı job | sıradaki turuna kadar yeniden denenmez (`next_run` önce ilerletilir) |
 
 İstemcilere hatalar: `Failed` plugin'in koduyla 422, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, diğerleri ayrıntısız 500 `plugin_error`; ayrıntılar yalnız sahibin loglarına gider, 2000 baytı. Oyuncu id'leri veritabanında kontrol edilir (`player_argument`); kimlik olmayan bir metin kimseyi bulmaz (`db::id`). Fizik seçenekleri sonlu ve aralıkta olmalı; metatable'lar kod çalıştıramasın diye ham okuma (`lua_rawgetfield`).
@@ -324,7 +325,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | T | Metatable hileleri, global değişimi | salt okunur API, ham okumalar, sandbox'lı globaller |
 | I | Oyunu dışına okuma | veritabanı erişimi yalnız API üzerinden |
 | D | Sonsuz döngü veya bellek bombası | kütüphanenin fonksiyonlarının içinde de çalışan interrupt kancası ve ayırıcı limiti; dolu bir makine diğerleri gibi kapanır |
-| D | Sunucunun birlikte öldüğü kod | ölüm anında yazılır (`core/crashes.cpp`), bir gün içinde iki kez birlikte öldüğü kod, kod ya da derleme değişene kadar çalışmaz, adminler her ölümü bir kez duyar |
+| D | Sunucunun birlikte öldüğü kod | ölüm anında yazılır (`core/crashes.cpp`): bir gün içinde iki kez birlikte öldüğü oyunun kodu, oyun neyi değiştirirse değiştirsin, o sunucuda bir gün ve her tekrarında daha uzun dinlenir; üç ölümlü bir hesap bütün oyunlarıyla dinlenir. Başka bir oyun bunun bedelini ödemez, loop'ları kendiliğinden geri gelir, adminler her ölümü bir kez duyar ve bir dinlenmeyi kaldırabilir |
 | D | Tek oyunun kuyruk seli | bir oyunun 256 bekleyen hook'u ve 256 bekleyen job'u, kendi şeritlerinde; dolunca veya kullanım limitini aşınca atılır |
 | D | Birbirini bekleyen çalıştırmalar herkesin thread'lerini tutar | bir satırı bekleme bir saniye sonra biter ve çalıştırmayı geri alır, süresi dolan çalıştırma yeni çağrı başlatmaz, bir oyuna 8 arka plan thread'inin 2'si |
 | D | Tek oyunun adımları loop ya da oda thread'lerini alır | bir oyunun thread'leri bir saniyede tuttuğu zaman sınırlıdır, beklemeler dahil (`core::Allowance`): loop'lar için planının kod süresinin on katı, odalar için `room_budget_ms`; loop'ların 4 thread'inin 2'si, odaların 8 thread'inin 4'ü; bir saniyedir sıra almayan loop ya da oda, oyununun yoğun olanlarının önüne geçer |
@@ -418,8 +419,8 @@ Hile koruması senkron nesneleri kapsar. Plugin ve oda şablonlarındaki oyun ma
 | T | Dosya üzerine yazma | `not_your_file`; yalnız kendi dosyasını değiştirme |
 | I | İmleç veya id tahminiyle özel dosya | SQL'de `shared_only`; 403 yerine 404; id'ler UUID |
 | I | İndirmede script | CSP sandbox, nosniff, satır içi tip izin listesi |
-| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, bir yükleme getirdiği baytları sayar, çöp süpürme; bir oyunun silinen dosyalarından en çok 2 GB ve 10.000 tanesi bekler, diskte yer azaldıysa hiçbiri; reddedilen bir yüklemenin baytları hemen gider |
-| D | Çok sayıda küçük ya da boş dosya ve klasör | oyun başına 10.000 dosya ya da planın her 16 KB'ı için bir, ve 10.000 boş klasör (`storage/storage.cpp`) |
+| D | Disk doldurma | rezervasyonlar, plan limitleri, dosya başına boyut limitleri, bir yükleme getirdiği baytları sayar, çöp süpürme; bir oyunun silinen dosyalarından en çok 2 GB ve 10.000 tanesi, bir hesabınkilerden 50.000 tanesi bekler, diskte yer azaldıysa hiçbiri; reddedilen bir yüklemenin baytları hemen gider |
+| D | Çok sayıda küçük ya da boş dosya ve klasör | bir hesabın bir sunucudaki bütün oyunlarında, silinip henüz temizlenmemiş olanlar dahil, 10.000 dosya ya da planın her 16 KB'ı için bir, ve oyun başına 10.000 boş klasör (`storage/storage.cpp`) |
 | D | Cache tahliye saldırısı | hesap başına, planların verdiğinden azı varsa orantılı paylaşılan bellek garantisi; ödünç kuralları; anahtarlar tuttuklarının tamamıyla sayılır; bir oyuncunun 1000 anahtarı |
 | D | Kura kilit çekişmesi | Kura çalışırken kilit tutulmaz |
 | E | Kura anahtar alanından kaçış | anahtarlar `<gameId>/<fileId>/<random>`; adlar istemciden gelmez |
@@ -502,7 +503,7 @@ Genel bir OAuth 2.1 sunucusu (`backend/src/oauth`) ve ilk istemcisi olan uzak MC
 - Bir sürüm ancak sağlık kontrolünden sonra kurulmuş sayılır: o zamana kadar denemededir, main onu kimseye vermez ve herhangi bir adımda duran kurulum önceki sürümle ya da bir sonraki başlangıçtaki kontrolle biter; o başlangıç unit'leri ve betikleri de tamamlar. Kaybolan bir terminal hiçbir şeyi durdurmaz. Bir sunucunun ne çalıştırdığını, programının klasörü söyler.
 - Bir sürümün migration'ları geçişten önce sunucunun kullanıcısıyla çalışır, veritabanının parolası ortamda kalır.
 - Cloudflare Worker (`deploy/watch/worker.js`) bant dışı bir çalışma süresi uyarısıdır.
-- `deploy/test/run.sh`, iki Debian 13 konteynerinde 35 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
+- `deploy/test/run.sh`, iki Debian 13 konteynerinde 44 adım çalıştırır; sahte paket, yalancı üye, yalancı `status.json`, eski durum hileleri, symlink değiştirici, başka kullanıcıların kilitleri ve klasörleri, yarıda kesilen kurulumlar ve 1.18.0'dan güncellemeler dahil.
 
 | STRIDE | Tehdit | Önlem |
 |---|---|---|

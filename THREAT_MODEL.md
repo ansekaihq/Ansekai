@@ -120,7 +120,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 - Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that, and a member that was taken out loses the connection), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
 - Join: only on the main, with a code the admin made: once, within an hour, for one address if the admin wants. Using the code up and making the member is one transaction. The code carries the public key of the main, and the new server takes no answer that isn't signed with it. A name that is taken or removed is refused whatever the code (`network_removed`); the key of a forgotten member opens nothing (`network_forgotten`). The admin hears of every server that joins.
 - Keys: a member asks for the shared keys with an HMAC proof of its secret and a signature of its key over network, name and time (60 s); a new member key must be signed by the old one. `admin_remove` and `admin_renew` make the shared keys new, the nodes have them at once.
-- ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`).
+- ScyllaDB: login and TLS (`ANSEKAI_SCYLLA_CA`). Each server signs its rows about use with its member key over network, account, month, server and numbers; the bill and the limits count only rows of members that are signed right, nothing below zero, no older row in the place of a newer one and none from the future (`usage/shared.cpp`). A server that joins again under its name counts from nothing, a row with the key it had before says nothing once the new one told something.
 - Names must be real domain names (`allowed_address`); `insecure_network` relaxes this for developer machines only.
 
 ### Gossip
@@ -132,7 +132,8 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | S | Fake node joins | join code good once and for an hour, only the main admits, notice to the admin (`network/network.cpp`) |
 | S | A server that plays the main to a new one | the code carries the main's public key, certificate and ticket key have to match it (`join_main`) |
 | S | Made up use in ScyllaDB | rows signed by their server (`usage/shared.cpp`) |
-| T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`); a call that may have run goes again only when it does nothing the second time, the writes of a trip have numbers and run once |
+| T | A member call sent on or sent again | receiver and a number used once in the signature (`rooms/network.cpp`); a call that may have run goes again only when it does nothing the second time, the writes of a trip have numbers that are saved with them and run once, also when the home started again; a counting write whose answer got lost isn't run by anybody else |
+| D | One slow game takes the trips and the starts to a server from the others | games whose trips take long have places of their own, 3 to one home; one start of a game on a server at a time, starts with a world apart from the others; what one game waits for says nothing about the server to the rest |
 | S | Fake gossip | MAC + replay + signature + certificate |
 | S | Fake member call | signed tickets, Ed25519 caller signature; over TCP a signed hello, over QUIC a signature at the start of the call that works on one connection only (`network/peers.cpp`, `take_hello` in `webtransport/server.cpp`) |
 | D | A stranger on the port of members | TCP: hello within 5 s, 256 connections without one; QUIC: the signature within 5 s and 64 KiB, 256 connections per address, Retry; both: calls of one member have a part of the queue and of the threads; over QUIC a member that sends faster than its calls run waits |
@@ -148,7 +149,7 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | D | Alerts of one node bury the others | 20 open problems, 20 new ones and 20 notices in an hour per node, the title says which node speaks (`site/alerts.cpp`) |
 | D | A node goes quiet with its trouble | events wait in memory until the main took them, the name of the main is kept for when the database of the node is away (`site/alerts.cpp`) |
 | D | A node answers nonsense during a rollout | fields of the wrong kind count as missing, one node stops nothing for the others (`network/rollouts.cpp`) |
-| E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls`, one trip of a member and game at a time, changes of player data only with a good key and value |
+| E | A room server lies to its home | beats clamped by time since last beat, ten seconds for late ones once for the life of a room, a room once in a beat and its use once however often it is told, logs capped, `home_batch` only from members with an open room of that game, modules in `kModules`, reads in `kReadCalls`, one trip of a member and game at a time, changes of player data only with a good key and value |
 
 Other facts: Member routes answer 404, never 403, to hide themselves.  `POST /api/network/release/take` is guarded by `from_main(request)`.
 
@@ -308,7 +309,7 @@ Owners' code (plugins, loops, room templates) is the main code-execution risk. K
 | Room sends | 1000 messages and 4 MiB per step |
 | Pool of hooks and jobs | 8 threads, queue 8192; of one game 2 threads, 256 waiting hooks and 256 waiting jobs |
 | Compiled code | 128 MB for every game together, what wasn't used for the longest time goes first (`plugins::compiled`) |
-| Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step; a step ends with the time of the code, one of a room after 200 ms (`plugins/physics_step.hpp`); a 2D world that has its pairs looks for no more in that step (`cmake/box2d-pairs.cmake`) |
+| Physics | 4 worlds per machine, 4096 bodies per world, step cut at 0.25 s, 1024 contacts per step; a step ends with the time of the code, one of a room after 200 ms (`plugins/physics_step.hpp`); a 2D world that has its pairs looks for no more in that step, and a fast body stops looking with the time of the step (`cmake/box2d-pairs.cmake`, `cmake/box2d-hits.cmake`); the trees of bodies, levels and meshes stay inside the arrays of Jolt (`cmake/jolt-trees.cmake`) |
 | Failing job | not retried before its next turn (`next_run` moved first) |
 
 Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_timeout`, `OutOfMemory` 500 `plugin_out_of_memory`, others 500 `plugin_error` without detail; details go to the owner's logs only, 2000 bytes of them. Player ids are checked against the database (`player_argument`); a text that is no id finds nobody (`db::id`). Physics options must be finite and in range; raw reads (`lua_rawgetfield`) so metatables cannot run code.
@@ -324,7 +325,7 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 | T | Metatable tricks, global changes | read-only API, raw reads, sandboxed globals |
 | I | Reads outside its game | database access only through the API |
 | D | Infinite loop or memory bomb | interrupt hook, also inside the functions of the library, and allocator limit; a full machine is closed like any other |
-| D | Code the server dies with | written down at the death (`core/crashes.cpp`), code it died with twice in a day doesn't run until the code or the build changes, the admins hear of each death once |
+| D | Code the server dies with | written down at the death (`core/crashes.cpp`): the code of a game it died with twice in a day rests on that server for a day and longer every time, whatever the game changes, and an account with three deaths rests with all of its games; no other game pays for it, its loops come back by themselves, and the admins hear of each death once and can lift a rest |
 | D | Queue flood by one game | 256 waiting hooks and 256 waiting jobs of a game, in lanes of their own; dropped when full or over the usage limit |
 | D | Runs that wait for each other hold the threads of everyone | a wait for a row ends after a second and undoes the run, a run whose time is up starts no other call, 2 of 8 background threads for one game |
 | D | Steps of one game that take the threads of loops or rooms | the time a game holds the threads in a second is limited, waits included (`core::Allowance`): ten times the code time of its plan for loops, `room_budget_ms` for rooms; 2 of 4 threads of loops and 4 of 8 of rooms; a loop or room without a turn for a second goes before the busy ones of its game |
@@ -418,8 +419,8 @@ Anti-cheat covers synced objects. Game logic in plugins and room templates is th
 | T | Overwrite files | `not_your_file`; replace only of own file |
 | I | Private file via cursor or id guess | `shared_only` in SQL; 404 instead of 403; ids are UUIDs |
 | I | Script in a download | CSP sandbox, nosniff, inline types allow-list |
-| D | Disk fill | reservations, plan limits, per-file size limits, an upload counts the bytes it brings, trash sweep; of the deleted files of one game 2 GB wait at most, and 10,000 of them, and none when the disk is short of space; the bytes of a refused upload go at once |
-| D | Many tiny or empty files and folders | 10,000 files per game, or one per 16 KB of the plan, and 10,000 empty folders (`storage/storage.cpp`) |
+| D | Disk fill | reservations, plan limits, per-file size limits, an upload counts the bytes it brings, trash sweep; of the deleted files of one game 2 GB wait at most, and 10,000 of them, and 50,000 of an account, and none when the disk is short of space; the bytes of a refused upload go at once |
+| D | Many tiny or empty files and folders | 10,000 files in all games of an account on a server together, deleted games that aren't gone yet included, or one for every 16 KB of the plan, and 10,000 empty folders of a game (`storage/storage.cpp`) |
 | D | Cache eviction attack | memory guarantee per account, shared in proportion when there is less than the plans give; lending rules; keys count with all they take; 1000 keys of a player |
 | D | Kura lock contention | no lock held while Kura works |
 | E | Escape the Kura key space | keys are `<gameId>/<fileId>/<random>`; names never come from clients |
@@ -502,7 +503,7 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 - A release counts as installed only after its health check: until then it is on trial, the main gives it to nobody, and a stop at any step ends in the release before or in the check at the next start, which also finishes the units and scripts. A lost terminal stops nothing. What a server says it runs comes from the folder of its program.
 - The migrations of a release run as the user of the server before the switch, the password of the database stays in the environment.
 - The Cloudflare Worker (`deploy/watch/worker.js`) is an out-of-band uptime alert.
-- `deploy/test/run.sh` runs 35 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
+- `deploy/test/run.sh` runs 44 steps in two Debian 13 containers, including forged package, lying member, lying `status.json`, old-state tricks, the symlink swapper, locks and folders of other users, cuts of an install and updates from 1.18.0.
 
 | STRIDE | Threat | Mitigation |
 |---|---|---|

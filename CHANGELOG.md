@@ -24,12 +24,14 @@
 - Database: after PostgreSQL started again, or ended a connection, the others are served at once. Until now each thread that noticed made the whole server answer 503 for a second.
 - Database: a failure that may pass is 503 `database_unavailable` everywhere, also while PostgreSQL starts again or has no connection left.
 - Deploy: a server goes back only to a release that answered on it. One that was put in place by an install that was cut off never counts, and when the release before doesn't answer any more an older one that did comes back. `ansekai-release rollback` stays on the release you have when the one before doesn't answer. A cut on the way back, too, ends at a release that answers.
+- Deploy: while PostgreSQL doesn't take the login of the server, the disk with the files of the players is away or no release here answers, nothing counts against a release. The new one stays on trial, and its check goes on by itself every minute.
+- Deploy: `ship.sh` beside a rollout that asks the same server restarts it once and not twice.
 - Deploy: a release whose server can't start with the unit it brought goes back with the units of the release before.
 - Deploy: Node.js is unpacked beside the one that runs, in `/opt/ansekai/nodes`, and takes its place in one step with the release that was built for it. A power cut or a full disk leaves the panel and the docs on the one they have.
 - Deploy: packages that `apt` was stopped in the middle of are finished by the next start or the next install, nobody has to call `dpkg --configure -a` by hand.
 - Deploy: an update brings its own `ansekai-release` before anything of the server changes, so a cut on the way from 1.18 ends like any other: the next start checks the release, goes back when it has to and does the rest.
-- Deploy: links that lead nowhere and files that come and go in `/var/lib/ansekai` stop no install and no backup. What is no folder under `cache` or `update` is kept under another name, and the end of the install says so.
-- Deploy: when the disk with the files of the players is away, an install ends before it changes anything and says which disk, and the server doesn't start on the empty folder under it.
+- Deploy: links that lead nowhere and files that come and go in `/var/lib/ansekai` stop no install and no backup. What is no folder under `storage`, `cache` or `update`, and leads to none, is kept under another name, and the end of the install says so.
+- Deploy: when the disk with the files of the players is away, one that `/etc/fstab`, a mount unit or the settings name, an install ends before it changes anything and says which disk, and the server doesn't start on the empty folder under it.
 - Deploy: a release this server refuses, like an older one, leaves nothing here, neither its tools nor its options. `announce` gives the nodes only what answered on the main, whatever was installed since.
 - Deploy: a certificate is copied to the game ports only together with its own key.
 
