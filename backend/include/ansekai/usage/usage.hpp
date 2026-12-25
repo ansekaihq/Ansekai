@@ -136,11 +136,23 @@ namespace ansekai::usage
     nlohmann::json use_json(const Use &use);
     Use use_from(const nlohmann::json &numbers);
 
+    // Which membership of a server its numbers are of: a server that joined again under its name counts from nothing
+    enum class Life
+    {
+        Unknown, // From a build that signs nothing, only the time of the row tells
+        Present,
+        Ended
+    };
+
     // What a server says it counted for an account in a month, and when it said so in milliseconds since 1970
     struct Told
     {
         Use use;
         int64_t at = 0;
+        Life life = Life::Unknown;
+        int64_t joined = 0; // When the present membership began, 0 for this server
+        bool sure = false;  // Every row that counts for it was read: gossip told which build it runs, or it is no member
+        std::optional<Use> frozen = {}; // It went back to a build that signs nothing: what its signed row still says from before that
     };
 
     // What accounts used on each server in a month, by account and server, this server under the empty name. Whole is false while ScyllaDB doesn't answer,

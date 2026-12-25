@@ -22,6 +22,7 @@
  * Usings
  */
 using ansekai::usage::shared::Heard;
+using ansekai::usage::shared::Row;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -48,15 +49,17 @@ namespace
     struct Members
     {
         std::map<std::string, std::string> keys;
+        std::map<std::string, int64_t> joined;
         std::map<std::string, std::vector<Gone>> gone; // Of those the admin took out or forgot, a name may have had more than one
         std::set<std::string, std::less<>> before;
+        std::set<std::string> known; // Whose build gossip told
         Clock::time_point read{};
     };
 
     std::mutex mutex;
     std::shared_ptr<const Members> known;
     std::unordered_set<std::string> checked;
-    std::unordered_map<std::string, std::pair<int64_t, json>> newest; // The latest row of each server for an account, an older one put back in its place says nothing
+    std::unordered_map<std::string, std::pair<int64_t, json>> newest; // The latest row of each server and key for an account, an older one put back in its place says nothing
 
     std::shared_ptr<const Members> members()
     {
@@ -73,13 +76,19 @@ namespace
         auto &database = ansekai::db::thread_connection();
         auto health = ansekai::network::gossip::health();
 
-        for (const auto &row : database.query("SELECT name, certificate FROM network_members"))
+        for (const auto &row : database.query("SELECT name, certificate, (extract(epoch FROM joined_at) * 1000)::bigint FROM network_members"))
         {
             read->keys[*row[0]] = ansekai::network::certificate_key(ansekai::core::parse_json(*row[1]));
+            read->joined[*row[0]] = std::stoll(*row[2]);
 
-            if (auto found = health.find(*row[0]); found != health.end() && found->second.newest != 0 && found->second.newest < kSignedFormat)
+            if (auto found = health.find(*row[0]); found != health.end() && found->second.newest != 0)
             {
-                read->before.insert(*row[0]);
+                read->known.insert(*row[0]);
+
+                if (found->second.newest < kSignedFormat)
+                {
+                    read->before.insert(*row[0]);
+                }
             }
         }
 
@@ -109,7 +118,7 @@ namespace
     }
 
     // The numbers of a row, empty when its server didn't write it
-    std::optional<json> read_row(const Members &all, const std::string &network, const std::string &account, const std::string &kind, const std::string &node, const std::string &body,
+    std::optional<Row> read_row(const Members &all, const std::string &network, const std::string &account, const std::string &kind, const std::string &node, const std::string &body,
                                  const std::string &signature)
     {
         std::vector<std::string> keys;
@@ -132,6 +141,10 @@ namespace
         }
 
         std::string text = signed_text(network, account, kind, node, body);
+        std::string name = account + " " + kind + " " + node + " ";
+        std::string present = all.keys.contains(node) ? all.keys.at(node) : "";
+        int64_t joined = all.joined.contains(node) ? all.joined.at(node) : 0;
+        std::string signer;
         std::string mark;
 
         for (const std::string &key : keys)
@@ -148,6 +161,7 @@ namespace
             if (good || ansekai::auth::verify_signature(key, text, signature))
             {
                 mark = std::move(found);
+                signer = key;
                 break;
             }
         }
@@ -185,16 +199,23 @@ namespace
 
         checked.insert(std::move(mark));
 
-        auto &last = newest[account + " " + kind + " " + node];
-
-        if (at < last.first)
+        // A server that came back under its name wrote over what it told before, the old row put back says nothing either
+        if (signer != present)
         {
-            return last.second;
+            if (auto now = newest.find(name + present); now != newest.end())
+            {
+                return Row{now->second.second, false, joined};
+            }
         }
 
-        last = {at, numbers};
+        auto &last = newest[name + signer];
 
-        return numbers;
+        if (at >= last.first)
+        {
+            last = {at, numbers};
+        }
+
+        return Row{last.second, signer != present, joined};
     }
 } // namespace
 
@@ -258,9 +279,9 @@ std::optional<std::map<std::string, Heard>> ansekai::usage::shared::heard(const 
                 continue;
             }
 
-            if (auto numbers = read_row(*all, settings->network_id, *row[0], kind, node, row[2].value_or(""), row[3].value_or("")))
+            if (auto told = read_row(*all, settings->network_id, *row[0], kind, node, row[2].value_or(""), row[3].value_or("")))
             {
-                found[*row[0]][node] = std::move(*numbers);
+                found[*row[0]][node] = std::move(*told);
             }
         }
     }
@@ -276,9 +297,22 @@ bool ansekai::usage::shared::from_before(const std::string &member)
     return members()->before.contains(member);
 }
 
+bool ansekai::usage::shared::from_before(const std::string &member, double at)
+{
+    auto all = members();
+    auto joined = all->joined.find(member);
+
+    return all->before.contains(member) && joined != all->joined.end() && at >= static_cast<double>(joined->second);
+}
+
 bool ansekai::usage::shared::any_before()
 {
     return !members()->before.empty();
+}
+
+std::set<std::string> ansekai::usage::shared::known_builds()
+{
+    return members()->known;
 }
 
 /**

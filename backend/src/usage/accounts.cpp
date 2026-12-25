@@ -56,6 +56,33 @@ namespace
         return rows.empty() ? AccountBytes{0, 0} : AccountBytes{std::stoll(*rows.front()[0]) + ansekai::cache::disk_bytes(user_id), std::stoll(*rows.front()[1])};
     }
 
+    // What the signed rows of the other servers say that an account keeps there. A server that went back to a build that signs nothing still has its last one,
+    // the row it writes now takes its place
+    std::map<std::string, AccountBytes> kept_by(const shared::Heard &nodes)
+    {
+        std::map<std::string, AccountBytes> kept;
+
+        for (const auto &[node, row] : nodes)
+        {
+            kept[node] = {static_cast<int64_t>(shared::number(row.numbers, "storage")), static_cast<int64_t>(shared::number(row.numbers, "files"))};
+        }
+
+        return kept;
+    }
+
+    AccountBytes sum_of(const std::map<std::string, AccountBytes> &nodes)
+    {
+        AccountBytes sum = {0, 0};
+
+        for (const auto &[node, bytes] : nodes)
+        {
+            sum.storage += bytes.storage;
+            sum.files += bytes.files;
+        }
+
+        return sum;
+    }
+
     // Write the row of this server for every account that changed, the whole number every time
     std::map<std::string, AccountBytes> tell(Database &database, const std::string &self, std::map<std::string, AccountBytes> &written, bool everything)
     {
@@ -112,7 +139,7 @@ namespace
                 values.push_back(Uuid{accounts[index]});
             }
 
-            auto rows = ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes FROM account_usage WHERE account IN (" + marks + ")", values);
+            auto rows = ansekai::scylla::query("SELECT account, node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account IN (" + marks + ")", values);
             auto heard = shared::heard({accounts.begin() + static_cast<std::ptrdiff_t>(start), accounts.begin() + static_cast<std::ptrdiff_t>(end)}, shared::kSaves);
 
             if (!rows || !heard)
@@ -131,32 +158,31 @@ namespace
                 found[accounts[index]] = {.here = local != here.end() ? local->second : AccountBytes{0, 0}, .servers = 0, .fetched = now};
             }
 
+            std::map<std::string, std::map<std::string, AccountBytes>> kept;
+
             for (const auto &[id, nodes] : *heard)
             {
-                Elsewhere &account = found[id];
-
-                for (const auto &[node, numbers] : nodes)
-                {
-                    account.servers++;
-                    account.others.storage += static_cast<int64_t>(shared::number(numbers, "storage"));
-                    account.others.files += static_cast<int64_t>(shared::number(numbers, "files"));
-                }
+                kept[id] = kept_by(nodes);
             }
 
             for (const auto &row : *rows)
             {
-                Elsewhere &account = found[*row[0]];
-
                 if (*row[1] == self)
                 {
-                    account.servers++;
+                    found[*row[0]].servers++;
                 }
-                else if (shared::from_before(*row[1]))
+                else if (shared::from_before(*row[1], shared::number(row[4])))
                 {
-                    account.servers++;
-                    account.others.storage += static_cast<int64_t>(shared::number(row[2]));
-                    account.others.files += static_cast<int64_t>(shared::number(row[3]));
+                    kept[*row[0]][*row[1]] = {static_cast<int64_t>(shared::number(row[2])), static_cast<int64_t>(shared::number(row[3]))};
                 }
+            }
+
+            for (const auto &[id, nodes] : kept)
+            {
+                Elsewhere &account = found[id];
+
+                account.servers += static_cast<int64_t>(nodes.size());
+                account.others = sum_of(nodes);
             }
 
             std::scoped_lock lock(mutex);
@@ -291,25 +317,23 @@ AccountBytes ansekai::usage::account_totals(Database &database, const std::strin
     if (!others && ansekai::scylla::connected())
     {
         std::string self = ansekai::site::settings()->node_name;
-        auto rows = ansekai::scylla::query("SELECT node, storage_bytes, file_bytes FROM account_usage WHERE account = ?", {Uuid{user_id}});
+        auto rows = ansekai::scylla::query("SELECT node, storage_bytes, file_bytes, updated_at FROM account_usage WHERE account = ?", {Uuid{user_id}});
         auto heard = shared::heard({user_id}, shared::kSaves).value_or(std::map<std::string, shared::Heard>{});
 
-        others = AccountBytes{0, 0};
+        auto kept = kept_by(heard[user_id]);
 
-        for (const auto &[node, numbers] : heard[user_id])
+        if (rows)
         {
-            others->storage += static_cast<int64_t>(shared::number(numbers, "storage"));
-            others->files += static_cast<int64_t>(shared::number(numbers, "files"));
-        }
-
-        for (const auto &row : rows.value_or(ansekai::scylla::Rows{}))
-        {
-            if (*row[0] != self && shared::from_before(*row[0]))
+            for (const auto &row : *rows)
             {
-                others->storage += static_cast<int64_t>(shared::number(row[1]));
-                others->files += static_cast<int64_t>(shared::number(row[2]));
+                if (*row[0] != self && shared::from_before(*row[0], shared::number(row[3])))
+                {
+                    kept[*row[0]] = {static_cast<int64_t>(shared::number(row[1])), static_cast<int64_t>(shared::number(row[2]))};
+                }
             }
         }
+
+        others = sum_of(kept);
     }
 
     return {here.storage + others.value_or(AccountBytes{0, 0}).storage, here.files + others.value_or(AccountBytes{0, 0}).files};

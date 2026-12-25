@@ -7,6 +7,8 @@ import hmac
 import http.server
 import itertools
 import json
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -1132,7 +1134,8 @@ def test_payments_switched(admin, path):
 
     def settled():
         wait_until(lambda: main_sql("SELECT started_at IS NOT NULL FROM billing_spans WHERE ended_at IS NULL") == "t", "use is counted")
-        wait_until(lambda: json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{solo_id}'"))["enforced"], "and the limits hold")
+        # Written for one account after the other by the first round after the switch, until then an account has none
+        wait_until(lambda: all(json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{user}'")).get("enforced") for user in (solo_id, payer_id)), "and the limits hold")
 
     def me(cookie):
         return json.loads(call("GET", "/api/auth/me", cookie=cookie)[2])["user"]["id"]
@@ -1211,7 +1214,9 @@ def test_payments_switched(admin, path):
 
     payments({"enabled": True})
     settled()
-    check(billing(payer)[1]["overage"]["overage"] == 1000, f"it stands where it stood, got {billing(payer)[1]['overage']}")
+    overage = billing(payer)[1]["overage"]
+    time.sleep(0 if overage["overage"] == 1000 else 6)
+    check(overage["overage"] == 1000, f"it stands where it stood, got {overage}, six seconds later {billing(payer)[1]['overage']}")
     time.sleep(7)
     check(charged(payer_id) == 1000, f"and nothing is charged again, got {charged(payer_id)}")
 
@@ -1462,6 +1467,201 @@ def test_payments_on_servers(admin, path):
         call("POST", "/api/admin/network/remove", {"name": name, "forget": True}, cookie=admin, extra=head)
         call("POST", "/api/admin/alerts", {"discordWebhook": ""}, cookie=admin, extra=head)
 
+
+class UseOfMember:
+    """What a server the test plays tells ScyllaDB of one account, and what the main makes of it."""
+
+    def __init__(self, admin, path, mail):
+        from members import Member, signed_by  # Those need the network tests, the other tests of payments don't
+
+        self.admin, self.path, self.head, self.make, self.sign = admin, path, {"X-Ansekai-Admin": path}, Member, signed_by
+        status, _, text = call("POST", "/api/admin/payments", {"enabled": True}, cookie=admin, extra=self.head)
+        check(status == 200, f"payments run, got {status} {text}")
+        self.cookie = new_account(mail)
+        self.account = json.loads(call("GET", "/api/auth/me", cookie=self.cookie)[2])["user"]["id"]
+        check(create_game(self.cookie, "Members Use")[0] == 201, "a game, an account without one is measured by nobody")
+        self.month = main_sql("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')")
+        self.member = None
+
+    def join(self, offset=87):
+        """The server joins, again under the same name when it was here before."""
+        if self.member:
+            self.leave()
+
+        self.member = self.make(self.admin, self.path, "Faraway", offset)
+        time.sleep(3)  # The clocks of two servers may differ this much, what comes sooner after payments started has no price
+        return self.member
+
+    def leave(self):
+        self.member.close()
+        call("POST", "/api/admin/network/remove", {"name": self.member.name, "forget": True}, cookie=self.admin, extra=self.head)
+        time.sleep(1.1)
+
+    def signs(self, month=None, **numbers):
+        """The rows of a build of now: a signed one, the unsigned ones for servers of before, and until when it told everything."""
+        moment = int(time.time() * 1000)
+        kind = month or self.month
+
+        for owner, kind, body in ((self.account, kind, {**numbers, "at": moment}), ("00000000-0000-0000-0000-000000000000", "told", {"until": moment, "at": moment})):
+            text = json.dumps(body)
+            signature = self.sign(self.member.private, f"usage\n{self.member.network}\n{owner}\n{kind}\n{self.member.name}\n{text}".encode()).decode()
+            cql(f"INSERT INTO {SCYLLA_KEYSPACE}.signed_usage (account, kind, node, body, signature) VALUES ({owner}, '{kind}', '{self.member.name}', '{text}', '{signature}')")
+
+        self.tells(month, **numbers)
+
+    def tells(self, month=None, runs=0, readBytes=0, ticks=0):
+        """The rows of a build of 1.18, nobody signs them. The one about code is only written for an account that ran some."""
+        key = f"{self.account}, '{month or self.month}', '{self.member.name}'"
+        cql(f"INSERT INTO {SCYLLA_KEYSPACE}.monthly_usage (account, month, node, runs, read_bytes, updated_at) VALUES ({key}, {runs}, {readBytes}, toTimestamp(now()))")
+
+        if ticks:
+            cql(f"INSERT INTO {SCYLLA_KEYSPACE}.monthly_compute (account, month, node, ticks, updated_at) VALUES ({key}, {ticks}, toTimestamp(now()))")
+
+    def speaks(self, newest, software):
+        self.member.newest, self.member.software = newest, software
+        self.member.incarnation += 1
+        time.sleep(11)  # The keys and the builds of members are read again every ten seconds
+
+    def counted(self, what="runs", month=None):
+        return float(main_sql(f"SELECT counted -> 'sandbox' ->> '{what}' FROM overage_use WHERE user_id = '{self.account}' AND month = '{month or self.month}' "
+                              f"AND server = '{self.member.name}'") or 0)
+
+    def settles(self, millions, about, what="runs"):
+        # Nothing may come on top a little later either
+        wait_until(lambda: self.counted(what) == millions * 1000000, f"{about}: {millions} million, got {self.counted(what)}", 40)
+        time.sleep(12)
+        check(self.counted(what) == millions * 1000000, f"{about} and stay {millions} million, got {self.counted(what)}")
+
+    def rules(self):
+        return json.loads(main_sql(f"SELECT spend_rules FROM users WHERE id = '{self.account}'"))
+
+    def shown(self):
+        return json.loads(call("GET", "/api/billing", cookie=self.cookie)[2])["overage"]["used"]
+
+    def left_by_before(self, seen, counted):
+        """The row as the release before left it."""
+        main_sql(f"UPDATE overage_use SET joined = NULL, joined_for = NULL, seen = jsonb_set(seen, '{{runs}}', '{seen * 1000000}'), counted = '{{\"sandbox\": {{\"runs\": {counted * 1000000}}}}}' "
+                 f"WHERE user_id = '{self.account}' AND month = '{self.month}' AND server = '{self.member.name}'")
+
+
+def test_use_of_members(admin, path):
+    """What a server used counts once: one that goes back to a build that signs nothing and comes again, and one that joins again under its name with its old rows
+    still in ScyllaDB. The limits hold where the bill says."""
+    if not WITH_SCYLLA:
+        return
+
+    use = UseOfMember(admin, path, "members.use@example.com")
+    use.join()
+
+    try:
+        use.signs(runs=100000000)
+        use.settles(100, "the runs of the server count")
+
+        # Back to the release before, which knows only its old rows, and forward again, twice
+        for back, forward in ((150, 170), (180, 200)):
+            use.speaks(2, "1.18.0")
+            use.tells(runs=back * 1000000)
+            use.settles(back, "gone back it tells everything in one row")
+            use.speaks(3, "1.20.0")
+            use.signs(runs=forward * 1000000)
+            use.settles(forward, "and forward again in the signed one")
+
+        # A month that is still charged counts, also the oldest one
+        oldest = main_sql("SELECT to_char(date_trunc('month', now() AT TIME ZONE 'UTC') - interval '2 months', 'YYYY-MM')")
+        use.signs(oldest, runs=7000000)
+        wait_until(lambda: use.counted(month=oldest) == 7000000, f"the oldest open month counts, got {use.counted(month=oldest)}", 40)
+
+        # Forgotten and in the network again under the same name: its rows of before are still there and say nothing new
+        use.join()
+        use.settles(200, "what it used before it was forgotten counts once")
+        use.signs(runs=30000000)
+        use.settles(230, "and what it used since comes on top")
+
+        # The servers see only what the one of now counted. The limits hold where the bill says all the same: what is in no row anymore comes off the credit
+        wait_until(lambda: use.rules().get("free", 0) < 0, f"the limits know of the 200 million before, got {use.rules()}", 40)
+        check(abs(use.shown() - 4580) <= 2, f"the panel shows 230 million runs at twenty cents, the first million is free with Solo, got {use.shown()}")
+        use.speaks(2, "1.18.0")
+        use.tells(runs=40000000)
+        use.settles(240, "also when it goes back then")
+        use.speaks(3, "1.20.0")
+        use.signs(runs=50000000)
+        use.settles(250, "and forward")
+    finally:
+        use.leave()
+
+
+def test_use_of_two_rows(admin, path):
+    """A build of before tells runs and code in rows of their own. When a server joins again under its name, one of them may still be of the one before.
+    And runs that the plan includes are free once, however often the server joins."""
+    if not WITH_SCYLLA:
+        return
+
+    use = UseOfMember(admin, path, "members.rows@example.com")
+    use.join(90)
+
+    try:
+        use.signs(ticks=1000000000, runs=900000)
+        use.settles(1000, "the ticks of the first server count", "ticks")
+        before = use.shown()
+        use.join(90)
+        time.sleep(9)
+        use.signs(readBytes=5000000000, runs=50000)
+        use.settles(5000, "the second one only serves reads", "readBytes")
+        check(use.counted("ticks") == 1000000000 and use.counted() == 950000, f"with what the first one did, got {use.counted('ticks')} ticks and {use.counted()} runs")
+        wait_until(lambda: abs(use.shown() - before - 50) <= 1, f"five gigabytes are fifty cents and 950,000 runs are free, got {use.shown()} after {before}", 40)
+        use.speaks(2, "1.18.0")
+        use.tells(readBytes=6000000000, runs=50000)
+        use.settles(6000, "it goes back", "readBytes")
+        check(use.counted("ticks") == 1000000000, f"the row about code is of the one before it, got {use.counted('ticks')} ticks")
+    finally:
+        use.leave()
+
+
+def test_use_counted_twice(admin, path):
+    """The release before counted a server twice that went back to 1.18. It is taken back once the main knows which build the server runs, and nothing else is."""
+    if not WITH_SCYLLA:
+        return
+
+    use = UseOfMember(admin, path, "members.twice@example.com")
+    member = use.join(91)
+
+    def restart():
+        process = server_process["process"]
+        process.terminate()
+        process.wait()
+        fresh = subprocess.Popen([sys.argv[1]], env=server_environment)
+        server_process["pid"], server_process["process"] = fresh.pid, fresh
+        wait_for_server()
+
+    try:
+        use.signs(runs=100000000)
+        use.settles(100, "the signed row")
+        use.speaks(2, "1.18.0")
+        use.tells(runs=120000000)
+        use.settles(120, "the unsigned one goes on")
+
+        # The main starts with rows of the release before while gossip hears nothing of the server: it only knows the signed row then and may take back nothing
+        member.quiet = True
+        use.left_by_before(220, 220)
+        restart()
+        time.sleep(8)
+        check(use.counted() == 220000000, f"nobody knows yet, got {use.counted()}")
+        member.quiet = False
+        use.settles(120, "the hundred million that came twice are gone")
+        use.tells(runs=121000000)
+        use.settles(121, "and it goes on from there")
+
+        # A server on a build of now that tells less than was seen may be back from a backup: that is no use that came twice
+        use.speaks(3, "1.20.0")
+        use.signs(runs=122000000)
+        use.settles(122, "forward again")
+        use.left_by_before(150, 150)
+        use.signs(runs=123000000)
+        use.settles(150, "what was used stays used")
+        use.signs(runs=160000000)
+        use.settles(160, "and it counts again once it is past that")
+    finally:
+        use.leave()
 
 def test_payments_of_many(admin, path):
     """Turning payments on and off is quick whatever the number of accounts, and holds nobody up."""

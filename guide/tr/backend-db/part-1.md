@@ -61,6 +61,8 @@ Başarısız bir sorgu. `what()` PostgreSQL mesajıdır. SQLSTATE'i de saklar. B
 - `unavailable()`: state `08` ile başlıyorsa true döner (PostgreSQL sınıfı "connection exception", yani bağlantı istisnası). Böylece "veritabanı kapalı ya da cevap vermiyor" durumu, "ifadeniz yanlış" durumundan ayrılır. Router, veritabanı uzaktayken farklı yanıt vermek için bunu kullanır.
 - `too_slow()`: state `57014` (`query_canceled`) ya da `55P03` (`lock_not_available`) ise true döner: ifade, transaction'ının `Limits` değerlerini ya da herhangi bir ifadenin süresini aşmıştır. Bağlantı sağlam kalır, transaction yalnızca geri alınabilir.
 - `deadlock()`: state `40P01` ise true döner: iki transaction birbirini beklediği için PostgreSQL bunu bitirmiştir. Aynı iş yeniden çalışınca geçer.
+- `out_of_time()`: yalnızca `57014` için true döner: ifadenin kendisi çok uzun sürdü ve yolunda kimse yoktu, aynısı hiç hızlanmayabilir.
+- `passes()`: aynı iş biraz sonra geçebilecekse true döner: yukarıdaki üçü, `40001` ve `53` (yer yok), `57P` (PostgreSQL duruyor ya da başlıyor) ve `58` (dosyaları) sınıfları. Router bunun için 503 verir, bir odanın yolculuğu yeniden gelir. Geri kalan her şey kalıcı olarak yanlıştır.
 
 #### `using Value = std::optional<std::string>`
 Tek bir hücre. `std::nullopt` SQL NULL demektir. Her şey metindir: sayılar string olarak gelir ve dönüştürmeyi siz yaparsınız. Parametre olarak `nullopt` NULL şeklinde gönderilir.
@@ -134,14 +136,17 @@ Private yardımcı. Şu anki steady-clock zamanını nanosaniye olarak verir. "A
 #### `went_away()`
 Private yardımcı. `g_away_until` değerini şimdi + `kAwayFor` olarak ayarlar. Bağlantı kurma başarısız olduğunda, gönderme başarısız olduğunda ya da bir bekleme zaman aşımına uğradığında veya koptuğunda çağrılır. Neden: PostgreSQL takılırsa, bu olmadan her thread kendi tam zaman aşımını ayrı ayrı bekler. Bununla, diğer thread'ler bir saniye boyunca hemen hata alır.
 
+#### `connection_broke()`
+Bir ifadenin altındaki bağlantı koptu. PostgreSQL bağlantıları tek tek de bitirir, bu yüzden önce en çok 2 saniyede yeni bir tane açar: `went_away()` yalnızca bu başarısız olursa çağrılır. Orada olan ama dolu bir PostgreSQL de (`is_full`, state `53300`) giden bir veritabanı değildir, burada da bir thread bağlanırken de: ötekiler devam eder. Aynı anda kopan birçok bağlantı için tek bakış yeter, sonraki 200 ms (`kLookedFor`) ona güvenir. Bağlantıdaki ifade, onu gönderen için başarısız olur ve burada kimse onu yeniden göndermez, çalışmış olabilir.
+
 #### `throw_if_away()`
 Private yardımcı. Şu an `g_away_until` değerinden önceyse `DatabaseError("the database is unavailable", "08006")` fırlatır. `query()` ve `execute()` başında ve `thread_connection()` içinde yeni bağlantı kurulmadan önce çağrılır.
 
 #### `check(PGresult *result, PGconn *connection)`
 Private yardımcı. Durum `PGRES_TUPLES_OK` ya da `PGRES_COMMAND_OK` ise geçer. Başka her durumda `PQerrorMessage(connection)` mesajı ve sonuçtan alınan SQLSTATE ile (yoksa boş string) `DatabaseError` fırlatır. Not: mesaj sonuçtan değil, bağlantıdan gelir.
 
-#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`
-Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır, `too_slow()` iki sabitle, `deadlock()` `kDeadlock` ile karşılaştırır.
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`, `passes()`
+Başlık dosyası bölümünde anlatıldığı gibi. `unavailable()` `starts_with("08")` kullanır, `too_slow()` iki sabitle, `deadlock()` `kDeadlock` ile karşılaştırır. `Database::failure()`, en dıştaki transaction başladığından beri en son düşen ifadeyi verir: `query` ve `execute` onu fırlatmadan önce saklar, hatayı bir metne çeviren bir kodu çalıştıran için.
 
 #### `Database::Database(const std::string &url)`
 URL'yi saklar ve private `connect()`'i çağırır; o, `PQconnectdbParams` ile bağlanır. İki anahtar geçirir: `connect_timeout` (saniye, `g_timeout` değerinden hesaplanır, en az 2) ve `dbname` (URL; libpq bunu bağlantı string'i olarak kabul eder). Son argüman olan `1`, "`dbname` değerini bağlantı string'i olarak genişlet" anlamına gelir ve `connect_timeout` önce listelendiği için URL içindeki `connect_timeout` kazanır. Bağlandıktan sonra bağlantıyı `PQsetnonblocking` ile bloklamayan moda geçirir ve `statement_timeout` değerini `g_timeout` eksi pay olarak ayarlar. Herhangi bir başarısızlıkta mesajı kopyalar, bağlantıyı kapatır (`PQfinish`), `broken_` diye işaretler, `went_away()` çağırır ve `DatabaseError(message, "08006")` fırlatır. Not: bağlanma işlemi (`PQconnectdbParams`) bloklayan bir çağrıdır; zaman aşımı libpq'nun `connect_timeout` değeridir.
@@ -156,7 +161,7 @@ Eski bağlantıyı kapatır, `transaction_depth` 0 ile baştan başlar ve bağla
 Açık transaction'ın bir ifadesi başarısız olduysa true (libpq'nun `PQTRANS_INERROR` durumu). PostgreSQL bundan sonra diğer her ifadeyi reddeder ve bir `COMMIT`'e geri alarak cevap verir.
 
 #### `bool Database::alive()`
-`thread_connection()` tarafından, bağlantıyı vermeden önce çağrılır. `broken_` ayarlıysa ya da libpq durumun OK olmadığını söylüyorsa false döndürür. Aksi hâlde okunabilir veri için sıfır süreli bir `poll()` yapar. Boşta bir bağlantıda okunacak bir şey olmamalıdır; varsa `PQconsumeInput` onu okur ve bu, PostgreSQL'in bağlantıyı kapattığını ortaya çıkarır. Bu başarısız olursa `broken_` ayarlanır ve false döner. Neden: sunucu tarafından boşta kapatılmış bir bağlantı, gerçek bir ifade onun üzerinde başarısız olmadan önce burada bulunur.
+`thread_connection()` tarafından, bağlantıyı vermeden önce çağrılır. `broken_` ayarlıysa ya da libpq durumun OK olmadığını söylüyorsa false döndürür. Aksi hâlde okunabilir veri için sıfır süreli bir `poll()` yapar. Boşta bir bağlantıda okunacak bir şey olmamalıdır; varsa `PQconsumeInput` onu okur ve başka bir şey kalmayana kadar yeniden bakılır: duran bir PostgreSQL önce bunu söyler, sonra kapatır; sonu ancak okumaya devam etmek bulur. Bu başarısız olursa `broken_` ayarlanır ve false döner. Neden: sunucu tarafından boşta kapatılmış bir bağlantı, gerçek bir ifade onun üzerinde başarısız olmadan ve veritabanını her thread için uzakta göstermeden önce burada bulunur.
 
 #### `std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)`
 Private. Zaman aşımının kalbi. `query()` ve `execute()` bir ifade gönderdikten sonra çağırır. Tüm `PGresult` nesnelerini döndürür; sahipliği çağıran alır ve `PQclear` ile temizlemesi gerekir.
@@ -164,7 +169,7 @@ Private. Zaman aşımının kalbi. `query()` ve `execute()` bir ifade gönderdik
 Adımlar:
 1. Son tarih = şimdi + `timeout` (argüman sıfır ya da daha azsa `g_timeout`).
 2. Küçük bir yerel struct olan `Owner`, bir şey istisna fırlatırsa o ana kadar toplanan sonuçları serbest bırakır (istisna güvenliği). Başarıda vektör `done` ile takas edilip döndürülür, böylece `Owner` hiçbir şey serbest bırakmaz.
-3. Lambda `lost(why)`: `broken_` ayarlar, `went_away()` çağırır, PostgreSQL transaction'ı bitirip satırlarını hemen bıraksın diye soketi kapatır, bir `DatabaseError` döndürür (bağlantı OK değilse mesaj libpq'nun mesajıdır, değilse `why`; state `08006`).
+3. Lambda `lost(why)`: `broken_` ayarlar, bunun ötekileri ilgilendirip ilgilendirmediğini söyler (orada olup hiçbir şey söylemeyen bir bağlantı, takılmış bir veritabanıdır: `went_away()`; kopan bir bağlantı tek olabilir: `connection_broke()`), PostgreSQL transaction'ı bitirip satırlarını hemen bıraksın diye soketi kapatır, bir `DatabaseError` döndürür (bağlantı OK değilse mesaj libpq'nun mesajıdır, değilse `why`; state `08006`).
 4. Lambda `wait(events)`: kalan zamanı hesaplar; kalmadıysa ya da `poll()` 0 döndürürse `lost("the database didn't answer in time")` fırlatır.
 5. Boşaltma (flush) döngüsü: `PQflush`, veri hâlâ gönderilmemişse 1 döndürür. Okuma ya da yazma için bekler ve her seferinde `PQconsumeInput` çağırır. Flush'tan `-1` gelirse "the connection to the database broke" fırlatır.
 6. Okuma döngüsü: `PQconsumeInput`, ardından `PQisBusy` olmadığı sürece `PQgetResult` alınır. Null sonuç "başka sonuç yok" demektir: bağlantı OK değilse fırlatır, değilse her şeyi döndürür. Hâlâ meşgulse `wait(POLLIN)` yapılıp tekrarlanır.
@@ -177,7 +182,7 @@ Parametreli tek bir ifade çalıştırır.
 1. Yerel bir struct olan `Timed` başlangıç zamanını kaydeder. Yıkıcısı `ansekai::metrics::query(microseconds, failed)` çağırır. `failed` değerini, `std::uncaught_exceptions()` sayısını başlangıçtaki sayıyla karşılaştırarak belirler; böylece istisna fırlatan bir sorgu başarısız sayılır.
 2. `broken_` ise "the connection to the database broke" (08006) fırlatır. Sonra `throw_if_away()`.
 3. Değerlerden `const char *` dizisini oluşturur (NULL için `nullptr`).
-4. Metin parametreleri ve metin sonuçlarla `PQsendQueryParams`. 0 döndürürse bağlantıyı broken işaretler, `went_away()` çağırır ve fırlatır.
+4. Metin parametreleri ve metin sonuçlarla `PQsendQueryParams`. 0 döndürürse bağlantıyı broken işaretler, `connection_broke()` çağırır ve fırlatır.
 5. `results(timeout)`, sonuçları `PQclear` ile `unique_ptr` içine sarar; böylece `check()` fırlatsa bile serbest bırakılırlar.
 6. Her sonuçta `check()`. Sonuç yoksa boş rows döndürür.
 7. Son sonucu okur: her tuple ve sütun için NULL ise `nullopt`, değilse metin değeri.

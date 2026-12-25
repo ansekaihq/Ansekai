@@ -34,6 +34,7 @@ using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
+using ansekai::usage::Life;
 using ansekai::usage::Measured;
 using ansekai::usage::Meter;
 using ansekai::usage::Told;
@@ -182,6 +183,8 @@ namespace
             return measured;
         }
 
+        // Before the rows: a build that gossip tells while they are read counts from the next time on
+        auto known_builds = ansekai::usage::shared::known_builds();
         auto heard = ansekai::usage::shared::heard(accounts, month_name);
 
         if (!heard)
@@ -189,11 +192,15 @@ namespace
             measured.whole = false;
         }
 
-        for (const auto &[account, servers] : heard.value_or(std::map<std::string, ansekai::usage::shared::Heard>{}))
+        if (heard)
         {
-            for (const auto &[name, numbers] : servers)
+            for (const auto &[account, servers] : *heard)
             {
-                measured.accounts[account][name] = {ansekai::usage::use_from(numbers), static_cast<int64_t>(number(numbers, "at"))};
+                for (const auto &[name, row] : servers)
+                {
+                    measured.accounts[account][name] = {ansekai::usage::use_from(row.numbers), static_cast<int64_t>(number(row.numbers, "at")), row.ended ? Life::Ended : Life::Present, row.joined,
+                                                        row.joined == 0 || known_builds.contains(name)};
+                }
             }
         }
 
@@ -208,29 +215,50 @@ namespace
             std::vector<ansekai::scylla::Value> key = {ansekai::scylla::Uuid{account}, month_name};
             auto counts = ansekai::scylla::query("SELECT node, runs, read_bytes, write_bytes, download_bytes, loop_byte_seconds, updated_at FROM monthly_usage WHERE account = ? AND month = ?", key);
             auto compute = ansekai::scylla::query("SELECT node, ticks, loop_cpu_micros, plugin_cpu_micros, plugin_byte_seconds, updated_at FROM monthly_compute WHERE account = ? AND month = ?", key);
+            std::map<std::string, Told> old; // Each server has a row in both tables
 
             measured.whole = measured.whole && counts && compute;
 
-            for (const auto &row : counts.value_or(ansekai::scylla::Rows{}))
+            // Each row by its own time: one of the two may be from the server that had this name before, an account that runs no code writes only the other
+            auto add = [&old, &self](const std::string &name, const Month &use, const std::optional<std::string> &at)
             {
-                if (*row[0] != self && from_before(*row[0]))
+                if (name != self && from_before(name, number(at)))
                 {
-                    Told &told = measured.accounts[account][*row[0]];
+                    Told &told = old[name];
 
-                    told.use = told.use + Month{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])};
-                    told.at = std::max(told.at, static_cast<int64_t>(number(row[6])));
+                    told.use = told.use + use;
+                    told.at = std::max(told.at, static_cast<int64_t>(number(at)));
+                }
+            };
+
+            if (counts)
+            {
+                for (const auto &row : *counts)
+                {
+                    add(*row[0], Month{.read = number(row[2]), .write = number(row[3]), .downloads = number(row[4]), .runs = number(row[1]), .loop_byte_seconds = number(row[5])}, row[6]);
                 }
             }
 
-            for (const auto &row : compute.value_or(ansekai::scylla::Rows{}))
+            if (compute)
             {
-                if (*row[0] != self && from_before(*row[0]))
+                for (const auto &row : *compute)
                 {
-                    Told &told = measured.accounts[account][*row[0]];
-
-                    told.use = told.use + Month{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])};
-                    told.at = std::max(told.at, static_cast<int64_t>(number(row[5])));
+                    add(*row[0], Month{.plugin_cpu_micros = number(row[3]), .plugin_byte_seconds = number(row[4]), .ticks = number(row[1]), .loop_cpu_micros = number(row[2])}, row[5]);
                 }
+            }
+
+            // A server that went back to such a build still has the signed row it wrote last. Both say everything it counted this month, so one never comes on
+            // top of the other. A signed row of a membership that is over is no part of what the server counts now
+            for (const auto &[name, told] : old)
+            {
+                Told &known = measured.accounts[account][name];
+
+                bool sure = known_builds.contains(name);
+
+                known = known.life == Life::Present ? Told{known.use.most(told.use), std::max(known.at, told.at), Life::Present, known.joined, sure,
+                                                           told.at > known.at ? std::optional<Use>(known.use) : std::nullopt}
+                                                    : told;
+                known.sure = sure;
             }
         }
 
@@ -241,7 +269,9 @@ namespace
     {
         Month month;
 
-        for (const auto &[name, told] : remote({account}, month_name).accounts[account])
+        Measured measured = remote({account}, month_name);
+
+        for (const auto &[name, told] : measured.accounts[account])
         {
             month = month + told.use;
         }
@@ -682,7 +712,7 @@ Measured ansekai::usage::measure(Database &database, const std::vector<std::stri
         {
             Told &told = measured.accounts[*row[10]][""];
 
-            told = {told.use + game, at};
+            told = {told.use + game, at, Life::Present, 0, true};
         }
     }
 
@@ -708,9 +738,9 @@ std::optional<std::map<std::string, int64_t>> ansekai::usage::told_until()
         return std::nullopt;
     }
 
-    for (const auto &[name, numbers] : (*heard)[ansekai::usage::shared::kEverybody])
+    for (const auto &[name, row] : (*heard)[ansekai::usage::shared::kEverybody])
     {
-        until[name] = static_cast<int64_t>(ansekai::usage::shared::number(numbers, "until"));
+        until[name] = static_cast<int64_t>(ansekai::usage::shared::number(row.numbers, "until"));
     }
 
     return until;
@@ -761,7 +791,9 @@ ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const
 
     std::map<std::string, Use> servers = {{self, used}};
 
-    for (const auto &[name, told] : remote({account}, month).accounts[account])
+    Measured measured = remote({account}, month);
+
+    for (const auto &[name, told] : measured.accounts[account])
     {
         servers[name] = told.use;
     }

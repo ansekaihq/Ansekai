@@ -247,7 +247,7 @@ Reads `users.storage_bytes` and `file_bytes`; adds `cache::disk_bytes(user_id)` 
 For every account that owns a game here (home empty or this server), computes current bytes. Unless `everything` is true, it skips accounts whose bytes did not change from `written`. Otherwise it tells the signed row `saves` with `shared::tell` (`storage`, `files`) and inserts the same into `account_usage (account, node, storage_bytes, file_bytes, updated_at)`, which members from before signed rows read, and records it in `written` only if both succeeded (so a failed insert is retried). Returns the current bytes of all those accounts (`here`). The whole number is written every time, never a difference.
 
 #### `bool learn(Database &, self, here)`
-Reads all distinct `games.owner_id`, a hundred at a time, and asks `shared::heard` for the signed `saves` rows and `account_usage` with an `IN (...)` list. If one of them fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the signed bytes of the other members into `others`. An unsigned row counts only for a member from before signed rows (`shared::from_before`), its own row only as a server. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
+Reads all distinct `games.owner_id`, a hundred at a time, and asks `shared::heard` for the signed `saves` rows and `account_usage` with an `IN (...)` list. If one of them fails (no rows result), `answered` becomes false and that batch is skipped. For each answered account it counts `servers` and adds up the signed bytes of the other members into `others`. An unsigned row counts only for a member from before signed rows (`shared::from_before`) that wrote it itself, and in the place of the signed one the same member wrote last; its own row only as a server. Results are stored in `elsewhere` under the mutex with `servers` at least 1. Returns whether everything answered.
 
 #### `void tell_months(Database &, self)`
 Tells ScyllaDB the monthly totals of this server, for the current and the last month (so a server that was away tells its month when it comes back). One PostgreSQL query unions `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` and groups by owner and month (runs, read/write/download/upload bytes, loop byte-seconds); a second does the same for ticks and CPU/memory of loops and plugins. The second query's rows go to `monthly_compute` first, then the first query's rows go to `monthly_usage`. Results are inserted into `monthly_compute` and `monthly_usage` (insert failures are ignored here). All numbers of an account and month together then go out as one signed row with `shared::tell`; that row feeds `remote` on other servers, the two tables only the members from before it. When every row went through, one more says until when this server told everything (`kTold` under the id `kEverybody`): an account without a row has used nothing here until then.
@@ -293,8 +293,13 @@ Adds the time in ms as `at`, signs the body with the member key and writes the r
 #### `heard(accounts, kind)` -> `optional<map<account, map<server, numbers>>>`
 What the other servers told of these accounts, a hundred accounts a query. This server's own rows are skipped. Nothing when ScyllaDB didn't answer. Callers: `learn`, `account_totals`, `remote_month`.
 
-#### `bool from_before(member)`
-Does this member run a build from before signed rows. Only then its rows in the unsigned tables count.
+Each is a `Row`: the numbers, whether they are of a membership that is over (`ended`), and when the one of now began (`joined`).
+
+#### `bool from_before(member)`, `bool from_before(member, at)`
+Does this member run a build from before signed rows. Only then its rows in the unsigned tables count, in the place of its signed ones. With a moment: did it write a row of that moment itself, and not one that had its name before.
+
+#### `known_builds()`
+The members whose build gossip told since this server started. Before that nobody knows whether the unsigned rows of one count, `Told::sure` says so to the one who counts.
 
 #### `number(numbers, name)` and `number(column)`
 A number of a signed row or of a text column. Nothing below zero, and 0 for what isn't a number.

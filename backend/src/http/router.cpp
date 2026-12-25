@@ -79,7 +79,7 @@ Response Router::answer(const Request &request) const
     {
         auto *database = dynamic_cast<const ansekai::db::DatabaseError *>(&error);
 
-        if (database != nullptr && (database->unavailable() || database->too_slow()))
+        if (database != nullptr && database->passes())
         {
             return error_response(503, "database_unavailable");
         }
@@ -106,14 +106,19 @@ Response Router::answer(const Request &request) const
         {
             return busy_response();
         }
+        catch (const ansekai::http::AnswerLost &)
+        {
+            return error_response(504, "connection_lost");
+        }
         catch (const ansekai::db::DatabaseError &error)
         {
-            // PostgreSQL away, hung or too busy is no bug of the handler, the client may try again
-            if (error.unavailable() || error.too_slow())
+            // PostgreSQL away, hung, full or too busy is no bug of the handler, the client may try again. A server that hears another error than this for
+            // the writes of its rooms gives them up after a while
+            if (error.passes())
             {
-                if (error.too_slow())
+                if (!error.unavailable())
                 {
-                    std::cerr << request.method << " " << request.path << " took too long: " << error.what() << std::endl;
+                    std::cerr << request.method << " " << request.path << (error.too_slow() ? " took too long: " : " didn't go through this time: ") << error.what() << std::endl;
                 }
 
                 return error_response(503, "database_unavailable");

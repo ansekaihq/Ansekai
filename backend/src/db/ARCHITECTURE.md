@@ -84,13 +84,15 @@ The module writes no other files.
 
 ## How it fails and recovers
 
-- Connect fails, send fails, wait times out, or the socket breaks: `broken_` is set, `went_away()` starts a 1-second window (`kAwayFor`), a `DatabaseError` with state `08006` is thrown.
+- Connect fails, send fails, wait times out, or the socket breaks: `broken_` is set and a `DatabaseError` with state `08006` is thrown. A failed connect and a wait that times out start a 1-second window for every thread (`went_away()`, `kAwayFor`). A connection that broke may be the only one: `connection_broke()` makes a new one first and starts the window only when that fails. The statement is never sent again here, it may have run.
 - During that window `query()`, `execute()` and creating a connection throw `08006` at once.
 - The next `thread_connection()` finds `alive()` false (also detects a connection closed while idle) and connects again inside the same `Database` (`connect_again`), so references to it stay good. While a `Transaction` is open it throws `08006` in place of that: the work before the break is gone, nothing after it may be kept.
 - Statement errors keep PostgreSQL's SQLSTATE; the connection stays usable.
-- `unavailable()` (state starts with `08`) lets `http/router.cpp` answer 503 `database_unavailable` and lets `main.cpp` retry the last write at shutdown.
+- `unavailable()` (state starts with `08`): there is no database now.
+- `passes()`: the same work may go through a little later. That is `unavailable()`, `too_slow()`, `deadlock()`, `40001`, and the classes `53` (no room), `57P` (PostgreSQL stops or starts) and `58` (its files). `http/router.cpp` answers 503 `database_unavailable` for it, `main.cpp` retries the last write at shutdown, rooms and loops count no strike, and a trip of a room comes again. Everything else is wrong for good.
+- `Database::failure()` is the statement that failed last since the transaction began: for whoever ran code that kept the error to itself.
 - A statement that is only slow is ended by PostgreSQL itself (`statement_timeout`, a tenth of the timeout before the server would give up, 200 ms to 3 s): the caller gets `too_slow()`, the connection goes on and no other thread notices. Only a database that doesn't answer at all runs into the timeout here and counts as away.
-- `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction, or the time any statement has. Only the transaction is over, a route answers 503 like for a database that is away; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
+- `too_slow()` (states `57014` and `55P03`): a statement passed the `Limits` of its transaction, or the time any statement has. `Limits` are never longer than that time: a held row would look like a database that is away, to every thread. The wait for a row ends a twentieth before the statement would, so `55P03` is a held row and `57014` a statement that is slow itself (`out_of_time()`). Only the transaction is over, a route answers 503 like for a database that is away; the runs of plugins and the steps of loops and rooms have such limits (`plugins::run_limits`, `plugins::step_limits`, `plugins::write_limits`).
 - `Transaction` destructor rolls back and swallows `DatabaseError`. A rollback that couldn't be sent marks the connection `broken_`, its open transaction must not end up in the next one.
 - `commit()` throws (`25P02`) when a statement of the transaction failed before, also when the code caught that error.
 - A failed migration rolls back its file, rethrows, and leaves the advisory lock until the connection closes.

@@ -247,7 +247,7 @@ Anonim namespace durumu: `mutex`, `elsewhere` (hesaptan `Elsewhere`'e map), `sha
 Burada bir oyunu olan her hesap için (home boş veya bu sunucu) güncel baytları hesaplar. `everything` true değilse, baytları `written` içindekinden değişmeyen hesapları atlar. Aksi hâlde `shared::tell` ile imzalı `saves` satırını (`storage`, `files`) söyler ve aynısını, imzalı satırlardan önceki üyelerin okuduğu `account_usage (account, node, storage_bytes, file_bytes, updated_at)` tablosuna ekler; yalnızca ikisi de başarılı olduysa `written` içine kaydeder (böylece başarısız bir ekleme yeniden denenir). Bu hesapların hepsinin güncel baytlarını (`here`) döndürür. Her seferinde fark değil, tüm sayı yazılır.
 
 #### `bool learn(Database &, self, here)`
-Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve imzalı `saves` satırlarını `shared::heard` ile, `account_usage` tablosunu bir `IN (...)` listesiyle sorar. Biri başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve diğer üyelerin imzalı baytları `others` içine toplanır. İmzasız bir satır yalnızca imzalı satırlardan önceki bir üye için sayılır (`shared::from_before`), kendi satırı ise yalnızca bir sunucu olarak. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
+Tüm farklı `games.owner_id` değerlerini yüzer yüzer okur ve imzalı `saves` satırlarını `shared::heard` ile, `account_usage` tablosunu bir `IN (...)` listesiyle sorar. Biri başarısız olursa (sonuç olarak satır dönmezse) `answered` false olur ve o parti atlanır. Cevaplanan her hesap için `servers` sayılır ve diğer üyelerin imzalı baytları `others` içine toplanır. İmzasız bir satır yalnızca imzalı satırlardan önceki ve onu kendisi yazmış bir üye için (`shared::from_before`), aynı üyenin en son yazdığı imzalı satırın yerine sayılır; kendi satırı ise yalnızca bir sunucu olarak. Sonuçlar mutex altında `elsewhere` içine, `servers` en az 1 olacak şekilde saklanır. Her şeyin cevaplanıp cevaplanmadığını döndürür.
 
 #### `void tell_months(Database &, self)`
 Bu sunucunun aylık toplamlarını, mevcut ay ve geçen ay için ScyllaDB'ye bildirir (böylece bir süre ortada olmayan sunucu geri geldiğinde ayını bildirir). Bir PostgreSQL sorgusu `plugin_usage`, `realtime_usage`, `storage_usage`, `loop_usage` tablolarını birleştirir (union) ve sahip ile aya göre gruplar (çalıştırmalar, okuma/yazma/indirme/yükleme baytları, loop byte-seconds); ikincisi aynısını loop'ların ve plugin'lerin tick'leri ve CPU/belleği için yapar. İkinci sorgunun satırları önce `monthly_compute` tablosuna, sonra birinci sorgunun satırları `monthly_usage` tablosuna gider. Sonuçlar `monthly_compute` ve `monthly_usage` tablolarına eklenir (burada ekleme hataları yok sayılır). Sonra bir hesabın ve ayın bütün sayıları birlikte `shared::tell` ile tek bir imzalı satır olarak gider; diğer sunuculardaki `remote` fonksiyonunu bu satır, ondan önceki üyelerinkini ise iki tablo besler. Her satır yazıldıysa bir tane daha, bu sunucunun her şeyi ne zamana kadar söylediğini yazar (`kEverybody` kimliği altında `kTold`): satırı olmayan bir hesap o zamana kadar burada hiçbir şey kullanmamıştır.
@@ -293,8 +293,13 @@ Zamanı ms olarak `at` adıyla ekler, gövdeyi üye anahtarıyla imzalar ve sat�
 #### `heard(accounts, kind)` -> `optional<map<account, map<server, numbers>>>`
 Diğer sunucuların bu hesaplar hakkında söyledikleri, sorgu başına yüz hesap. Bu sunucunun kendi satırları atlanır. ScyllaDB cevap vermediyse hiçbir şey. Çağıranlar: `learn`, `account_totals`, `remote_month`.
 
-#### `bool from_before(member)`
-Bu üye imzalı satırlardan önceki bir sürüm mü çalıştırıyor. İmzasız tablolardaki satırları yalnızca o zaman sayılır.
+Her biri bir `Row`'dur: sayılar, bitmiş bir üyeliğe ait olup olmadıkları (`ended`) ve şimdiki üyeliğin ne zaman başladığı (`joined`).
+
+#### `bool from_before(member)`, `bool from_before(member, at)`
+Bu üye imzalı satırlardan önceki bir sürüm mü çalıştırıyor. İmzasız tablolardaki satırları yalnızca o zaman, imzalılarının yerine sayılır. Bir anla birlikte: o anın satırını kendisi mi yazdı, yoksa adını ondan önce taşıyan mı.
+
+#### `known_builds()`
+Bu sunucu başladığından beri gossip'in sürümünü söylediği üyeler. Ondan önce kimse birinin imzasız satırlarının sayılıp sayılmadığını bilmez, `Told::sure` bunu sayana söyler.
 
 #### `number(numbers, name)` ve `number(column)`
 İmzalı bir satırın ya da bir metin sütununun bir sayısı. Sıfırın altında hiçbir şey yoktur, sayı olmayan 0'dır.

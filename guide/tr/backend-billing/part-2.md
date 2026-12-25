@@ -220,11 +220,11 @@ Paddle'dan gelen bir abonelik nesnesini `billing_subscriptions` tablosuna kayded
 #### `rules_for(database, user_id)` (önceden bildirildi)
 Daha sonra tanımlanır.
 
-#### `refresh_rules(database, user_id)`
-Bir transaction içinde: kullanıcı satırını kilitle, `write_rules`, commit; kurallar değiştiyse `homes::push_user` çağırır. Kurallar hesaplanırken hesap tutulduğu için bir top-up'tan önceki kurallar sonrakilerin üstüne yazılmaz. Hemen her para değişikliğinden sonra çağrılır.
+#### `rewrite_rules(database, user_id)` -> bool, `refresh_rules(database, user_id)`
+`rewrite_rules`, bir transaction içinde: kullanıcı satırını kilitle, `write_rules`, commit. `refresh_rules` onu çağırır ve kurallar değiştiyse ardından `homes::push_user` çağırır. Kurallar hesaplanırken hesap tutulduğu için bir top-up'tan önceki kurallar sonrakilerin üstüne yazılmaz. Hemen her para değişikliğinden sonra çağrılır.
 
 #### `write_rules(database, user_id)` -> bool
-`rules_for` sonucunu JSON olarak yalnızca farklıysa `users.spend_rules` içine yazar (`spend_rules <> $2::jsonb`) ve o zaman `account_revision` değerini artırır. Neden karşılaştırılır: gereksiz itme olmasın. Hesabı çağıran tutar (`refresh_rules`, `refresh_limits`).
+`rules_for` sonucunu JSON olarak yalnızca farklıysa `users.spend_rules` içine yazar (`spend_rules <> $2::jsonb`) ve o zaman `account_revision` değerini artırır. Neden karşılaştırılır: gereksiz itme olmasın. Hesabı çağıran tutar (`rewrite_rules`).
 
 #### `look_at_trial` (önceden bildirildi)
 `look_at_trial`, denemesinde gelen bir aboneliği billing thread'inin listesine koyar, hiçbir istek bunun için Paddle'ı beklemez. Aşağıda tanımlanır.
@@ -395,7 +395,7 @@ Hesabın açık ay başına planının üstünde kullandığı miktar, tahsil ed
 
 ### `include/ansekai/billing/counted.hpp` ve `src/billing/counted.cpp` — hangi kullanımın fiyatı var
 
-Sunucular kullanımı ay ay sayar ve her seferinde sayının tamamını söyler (`usage`). Main, her hesap, ay ve sunucu için en son neyi ve ne zamana kadar gördüğünü saklar (`overage_use`). Bunun üstüne gelenin yalnızca ödemeler bütün o süre boyunca çalıştıysa bir fiyatı vardır. Böylece ödemelerin değişimi tek satırdır ve bunun için hiçbir hesap ölçülmez; uzakta kalan bir sunucu da payını borç oluşturmadan sonradan söyler.
+Sunucular kullanımı ay ay sayar ve her seferinde sayının tamamını söyler (`usage`). Main, her hesap, ay ve sunucu için en son neyi ve ne zamana kadar gördüğünü saklar (`overage_use`). Bunun üstüne gelenin yalnızca ödemeler bütün o süre boyunca çalıştıysa bir fiyatı vardır. Böylece ödemelerin değişimi tek satırdır ve bunun için hiçbir hesap ölçülmez; uzakta kalan bir sunucu da payını borç oluşturmadan sonradan söyler. Saklanan sayılar sunucunun tek bir üyeliğine aittir (`joined`): aynı adla yeniden katılan sıfırdan sayar ve üstüne eklenir, eski bir sürüme dönüp yeniden gelen aynı sayıyı başka bir satırda söyler. 1.19.0'ın iki kez saydığı, ilk bakışta geri alınır (`mend`), yalnızca sayıların kesin gösterdiği yerde: şu an 1.18.0'da olan ve imzalı satırı yerinde duran ya da yeniden katılmış bir sunucu. Yalnızca daha azını söyleyen bir sunucu bir yedekten dönmüş olabilir ve ona dokunulmaz. `rest`, limitler için sunucuların okuduğunu (`seen`), bunun fiyatı olmayanını (`free`), hiçbir sunucunun artık saymadığı da eklenmiş hâlini (`with_gone`) ve henüz söylemeyenleri (`waiting`) verir. `for_moved`, limitleri değişmesi gereken hesapları dolaşır. Bir transaction içinde `rest`, ayrılmış bir sunucunun hangi satırlarının hâlâ okunduğunu ScyllaDB'ye sormaz: `rewrite_rules` bunu görür (`lacks_rows`), yazdığını geri alır, sorar (`ask_rows`) ve kuralları cevapla yazar.
 
 #### `struct Span`
 Bir ortamda çalışan ödemeler: milisaniye olarak `started` (her hesap bir kez ölçülene kadar boş, bu tutulmadan önce çalışan ödemeler için 0), `created`, `measured` (her sunucunun sayılarının en son ne zaman geldiği). `running(database)`, açık olanı `billing_spans` tablosundan okur.

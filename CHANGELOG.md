@@ -2,7 +2,36 @@
 
 ## Unreleased
 
+- Security: a 3D world or an uploaded level can't end the server any more, however its bodies lie. An ordinary level is built like before.
+- Security: when the server itself ends twice in a day while code of a game runs, the code of that game rests on this server for a day, and longer when it happens again, whatever the game changes. No other game with the same code pays for it, and an account whose games did it three times rests with all of them. Its loops wait and start by themselves after that. The network page of the admin shows what rests on each server and lets it run again.
+- Physics: a step of a 2D world ends with the time of the code too when thousands of bodies move fast, and walls, floors and platforms hold bodies and bullets also in a world that has no more pairs to give.
+- Storage: 10,000 files, or one for every 16 KB of the plan, count for all games of an account on a server together, also for deleted ones until they are gone. Of the deleted files of an account 50,000 wait at most.
+- Realtime Database: a write of a client and code that writes data of a player and then the database don't wait for each other any more.
+- Accounts: guests nobody saw for long go in small steps, the game goes on beside it, and one game that fails holds up no other.
+- Logs: an error of a UDP port that stays is told once in ten seconds, like it was meant.
+- Panel: the account page brings somebody whose session is over to the sign in instead of an error, and the menu of an admin and the operations page fit a phone.
+- Cache: a big plan with a few keys takes nothing from the memory of the other accounts on its server any more. The parts of the plans get smaller only when the accounts really use more of them than `ANSEKAI_CACHE_MEMORY`.
 - Site: a section for Worlds near the top of the landing, a race track beside the shapes a room checks it with. A car that cuts through the pit is taken back. The admin edits its words like the others, in both languages.
+- Billing: the use of a server counts once when it goes back to 1.18.0 and comes again, and when it joins again under its name after the admin forgot it. What 1.19.0 counted twice for a server that is on 1.18.0 now or joined again is taken back at the first look, with a line in the log. A server that only tells less than before may be back from a backup, that one is left alone. Charges that were made already stay as they are. Payments that run while a network comes from 1.18.0 keep the oldest open month, and the limits hold where the bill says also after a server joined again or left.
+- Rooms: a write of a room on another server is done when it is saved. When somebody holds its row it comes again for up to 30 seconds with the writes behind it, and calls and data that don't have to see any of these go on. A call that does is answered in the time it always had, the write is given up for it after 7 seconds. What is wrong for good is told in the logs once. Servers of 1.18.0 and 1.19.0 beside a new one are served like before.
+- Rooms: games whose trips take long have places of their own, one game no longer holds up the trips and the starts of the others or makes their server count as silent. A room with a big world that takes more than a minute to start closes that server only for its own game.
+- Rooms: a main that goes back to 1.18.0 takes shorter calls, the servers beside it send the writes of their rooms in smaller parts and lose none.
+- Rooms: code that closes many rooms or adds many players on a server that doesn't answer no longer waits for each of them.
+- Rooms: `ansekai.cache.increment` of a room on another server counts once when a call beside it fails.
+- Rooms: the use of a room is billed once when the answer to its server gets lost, and what a server that stops used last arrives after a home that started at the same moment.
+- Rooms: a player who joins the moment its match appears gets in. The room starts a little after its record is saved, joining and adding a player wait for that instead of saying `room_not_found`. Code that opens many rooms on another server has three of them started at a time, a player of the last one waits for it, and when many do most hear `busy`, which the SDKs ask again for.
+- Player Data: an increment or a write with a version that another server took and didn't answer ends with `connection_lost` and doesn't run a second time.
+- Database: after PostgreSQL started again, or ended a connection, the others are served at once. Until now each thread that noticed made the whole server answer 503 for a second.
+- Database: a failure that may pass is 503 `database_unavailable` everywhere, also while PostgreSQL starts again or has no connection left.
+- Deploy: a server goes back only to a release that answered on it. One that was put in place by an install that was cut off never counts, and when the release before doesn't answer any more an older one that did comes back. `ansekai-release rollback` stays on the release you have when the one before doesn't answer. A cut on the way back, too, ends at a release that answers.
+- Deploy: a release whose server can't start with the unit it brought goes back with the units of the release before.
+- Deploy: Node.js is unpacked beside the one that runs, in `/opt/ansekai/nodes`, and takes its place in one step with the release that was built for it. A power cut or a full disk leaves the panel and the docs on the one they have.
+- Deploy: packages that `apt` was stopped in the middle of are finished by the next start or the next install, nobody has to call `dpkg --configure -a` by hand.
+- Deploy: an update brings its own `ansekai-release` before anything of the server changes, so a cut on the way from 1.18 ends like any other: the next start checks the release, goes back when it has to and does the rest.
+- Deploy: links that lead nowhere and files that come and go in `/var/lib/ansekai` stop no install and no backup. What is no folder under `cache` or `update` is kept under another name, and the end of the install says so.
+- Deploy: when the disk with the files of the players is away, an install ends before it changes anything and says which disk, and the server doesn't start on the empty folder under it.
+- Deploy: a release this server refuses, like an older one, leaves nothing here, neither its tools nor its options. `announce` gives the nodes only what answered on the main, whatever was installed since.
+- Deploy: a certificate is copied to the game ports only together with its own key.
 
 ## 1.19.0
 

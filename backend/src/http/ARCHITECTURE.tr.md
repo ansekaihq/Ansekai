@@ -56,7 +56,7 @@ istemci baytları
   -> respond: başlık + gövde (varsa TLS'ten), keep-alive değilse finish_connection
 ```
 
-`Router::handle` sırası: gate, rotayı bul, forward (yalnızca blocking rotalar), handler. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `unavailable()` ya da `too_slow()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405. Bir `HEAD`'in cevabı gövdesiz gider.
+`Router::handle` sırası: gate, rotayı bul, forward (yalnızca blocking rotalar), handler. Hatalar (gate'inkiler de): bir handler'ın `Busy`'si 503 `busy` verir; `AnswerLost` 504 `connection_lost` verir; `passes()` olan `db::DatabaseError` 503 `database_unavailable` verir; başka her `std::exception` 500 `internal_error` verir; rota yoksa 404 ya da 405. Bir `HEAD`'in cevabı gövdesiz gider.
 
 ### 2.2 Akışlı yükleme ya da indirme
 
@@ -130,7 +130,8 @@ Modülün kendisi veritabanına da dosyaya da yazmaz. Sertifika dosyalarını bi
 | Havuz kuyruğu, şerit ya da grup dolu | 503 `busy` ve `Retry-After: 1` (`busy_response`), yeni istekler için bağlantı kapanır; WebSocket mesajlarında `sockets.refuse` cevap verir, bağlantı kalır |
 | İstemcisi 503'ü gönderdiğinin sonu sanan bir isteğe yer yok (`Router::set_unheard`) | cevap yok: bağlantı, istemci vazgeçene kadar thread tutmadan açık kalır, en çok 30 sn |
 | Handler `Busy` fırlatır | 503 `busy` |
-| Veritabanı yok ya da bir ifade çok uzun sürdü | 503 `database_unavailable` |
+| Handler `AnswerLost` fırlatır: yazma başka bir sunucudaydı ve o cevap vermedi | 504 `connection_lost`, SDK'lar onu yeniden göndermez |
+| Veritabanı yok, bir ifade çok uzun sürdü ya da geçebilecek başka bir hata | 503 `database_unavailable` |
 | Başka istisna | stderr'e `METHOD PATH failed: what` yazılır, 500 `internal_error` |
 | Bir worker'ın istemcilerini `kHeldHigh`'tan fazlası bekliyor (`make_room`) | `kHeldLow` kalana kadar en çok tutanlar düşer |
 | Yazma belleği dolu (`send_raw`) | bağlantı düşer, en fazla saniyede bir log |

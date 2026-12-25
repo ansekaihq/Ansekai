@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -13,6 +14,7 @@
 #include <format>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -32,10 +34,13 @@ constexpr const char *kUniqueViolation = "23505";
 constexpr const char *kStatementTimeout = "57014"; // query_canceled
 constexpr const char *kLockTimeout = "55P03";      // lock_not_available
 constexpr const char *kDeadlock = "40P01";         // deadlock_detected
+constexpr const char *kSerialization = "40001";    // serialization_failure
+constexpr const char *kFull = "53300";             // too_many_connections
 constexpr const char *kFailedTransaction = "25P02"; // in_failed_sql_transaction
 constexpr const char *kUnavailable = "08006"; // connection_failure, also when PostgreSQL stopped answering
 constexpr std::chrono::milliseconds kLeastMargin(200); // PostgreSQL ends a statement this long before the server gives up on the connection, a tenth
 constexpr std::chrono::milliseconds kMostMargin(3000);  // of the time in between
+constexpr std::chrono::milliseconds kLookedFor(200); // A new connection was made this shortly ago, the database is there
 constexpr std::chrono::seconds kAwayFor(1); // After a failure every thread is told at once for this long, then one tries again
 
 namespace
@@ -50,10 +55,55 @@ namespace
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
+    // The longest a statement may run, PostgreSQL ends it before the connection counts as gone
+    std::chrono::milliseconds most_of_statement()
+    {
+        return g_timeout - std::clamp(g_timeout / 10, kLeastMargin, kMostMargin);
+    }
+
     // A database that went away or hangs makes the others fail fast for a moment instead of each waiting out its timeout
     void went_away()
     {
         g_away_until = now_nanos() + std::chrono::duration_cast<std::chrono::nanoseconds>(kAwayFor).count();
+    }
+
+    // PostgreSQL is there and has no place for one more connection: the others go on with theirs
+    bool is_full(PGconn *connection)
+    {
+        std::string_view message = PQerrorMessage(connection);
+
+        return std::ranges::any_of(std::array<std::string_view, 3>{"too many clients", "remaining connection slots", "too many connections for"},
+                                   [message](std::string_view part) { return message.contains(part); });
+    }
+
+    // A connection broke under a statement. That may be this one alone, PostgreSQL ends connections one by one too: only when no new one can be made the
+    // database is away, for every thread. The statement itself isn't sent again by anybody here, it may have run
+    void connection_broke()
+    {
+        static std::mutex mutex;
+        static int64_t made_at = 0;
+
+        std::scoped_lock lock(mutex);
+        int64_t now = now_nanos();
+
+        // Many break at the same moment, one look is enough for all of them
+        if (now < g_away_until.load() || (made_at != 0 && now - made_at < std::chrono::duration_cast<std::chrono::nanoseconds>(kLookedFor).count()))
+        {
+            return;
+        }
+
+        const char *keys[] = {"connect_timeout", "dbname", nullptr};
+        const char *values[] = {"2", g_url.c_str(), nullptr};
+        std::unique_ptr<PGconn, decltype(&PQfinish)> fresh(PQconnectdbParams(keys, values, 1), PQfinish);
+
+        if (PQstatus(fresh.get()) == CONNECTION_OK || is_full(fresh.get()))
+        {
+            made_at = now_nanos();
+        }
+        else
+        {
+            went_away();
+        }
     }
 
     void throw_if_away()
@@ -109,10 +159,36 @@ bool DatabaseError::deadlock() const
     return state_ == kDeadlock;
 }
 
+/**
+ * A statement that took too long itself
+ */
+bool DatabaseError::out_of_time() const
+{
+    return state_ == kStatementTimeout;
+}
+
+/**
+ * Failures that pass
+ */
+bool DatabaseError::passes() const
+{
+    // Classes of SQLSTATE: resources are short, PostgreSQL ends the connection to stop or start again, its files had an error
+    return unavailable() || too_slow() || deadlock() || state_ == kSerialization || state_.starts_with("53") || state_.starts_with("57P") || state_.starts_with("58");
+}
+
 Database::Database(const std::string &url) : url_(url)
 {
     connect();
 }
+
+/**
+ * The statement that failed last
+ */
+const std::optional<DatabaseError> &Database::failure() const
+{
+    return failure_;
+}
+
 
 void Database::connect()
 {
@@ -126,17 +202,24 @@ void Database::connect()
     if (PQstatus(connection_) != CONNECTION_OK || PQsetnonblocking(connection_, 1) != 0)
     {
         std::string message = PQerrorMessage(connection_);
+        bool full = is_full(connection_);
+
         PQfinish(std::exchange(connection_, nullptr));
         broken_ = true;
-        went_away();
 
+        if (full)
+        {
+            throw DatabaseError(message, kFull);
+        }
+
+        went_away();
         throw DatabaseError(message, kUnavailable);
     }
 
     // A statement that is only slow ends there and not here: what doesn't answer here counts as away, for every thread
     try
     {
-        execute(std::format("SET statement_timeout = {}", (g_timeout - std::clamp(g_timeout / 10, kLeastMargin, kMostMargin)).count()));
+        execute(std::format("SET statement_timeout = {}", most_of_statement().count()));
     }
     catch (const DatabaseError &)
     {
@@ -172,13 +255,15 @@ bool Database::alive()
         return false;
     }
 
-    // An idle connection has nothing to read unless PostgreSQL closed it or told something, reading it finds out which
-    pollfd waiting{.fd = PQsocket(connection_), .events = POLLIN, .revents = 0};
-
-    if (poll(&waiting, 1, 0) > 0 && (PQconsumeInput(connection_) == 0 || PQstatus(connection_) != CONNECTION_OK))
+    // An idle connection has nothing to read unless PostgreSQL closed it or told something, reading it finds out which. One that stops says so first and closes
+    // then: only reading on finds the end, a statement on it would count as a database that is away for every thread
+    for (pollfd waiting{.fd = PQsocket(connection_), .events = POLLIN, .revents = 0}; poll(&waiting, 1, 0) > 0;)
     {
-        broken_ = true;
-        return false;
+        if (PQconsumeInput(connection_) == 0 || PQstatus(connection_) != CONNECTION_OK)
+        {
+            broken_ = true;
+            return false;
+        }
     }
 
     return true;
@@ -208,10 +293,12 @@ std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)
 
     auto lost = [this](const char *why)
     {
-        std::string message = PQstatus(connection_) == CONNECTION_OK ? why : PQerrorMessage(connection_);
+        // One that is there and says nothing is a database that hangs, a new connection would hang as well
+        bool hangs = PQstatus(connection_) == CONNECTION_OK;
+        std::string message = hangs ? why : PQerrorMessage(connection_);
 
         broken_ = true;
-        went_away();
+        hangs ? went_away() : connection_broke();
 
         // This thread may not use the database again for a long time, PostgreSQL would keep the transaction open until then and the rows it holds with it
         if (int socket = PQsocket(connection_); socket >= 0)
@@ -294,6 +381,19 @@ std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)
  */
 Rows Database::query(std::string_view sql, const std::vector<Value> &values, std::chrono::milliseconds timeout)
 {
+    try
+    {
+        return ask(sql, values, timeout);
+    }
+    catch (const DatabaseError &error)
+    {
+        failure_ = error;
+        throw;
+    }
+}
+
+Rows Database::ask(std::string_view sql, const std::vector<Value> &values, std::chrono::milliseconds timeout)
+{
     // Counted for the graphs when it ends, a query that throws counts as failed
     struct Timed
     {
@@ -326,7 +426,7 @@ Rows Database::query(std::string_view sql, const std::vector<Value> &values, std
     if (PQsendQueryParams(connection_, text.c_str(), static_cast<int>(parameters.size()), nullptr, parameters.data(), nullptr, nullptr, 0) == 0)
     {
         broken_ = true;
-        went_away();
+        connection_broke();
 
         throw DatabaseError(PQerrorMessage(connection_), kUnavailable);
     }
@@ -379,6 +479,19 @@ Rows Database::query(std::string_view sql, const std::vector<Value> &values, std
  */
 void Database::execute(std::string_view sql, std::chrono::milliseconds timeout)
 {
+    try
+    {
+        tell(sql, timeout);
+    }
+    catch (const DatabaseError &error)
+    {
+        failure_ = error;
+        throw;
+    }
+}
+
+void Database::tell(std::string_view sql, std::chrono::milliseconds timeout)
+{
     if (broken_)
     {
         throw DatabaseError("the connection to the database broke", kUnavailable);
@@ -391,7 +504,7 @@ void Database::execute(std::string_view sql, std::chrono::milliseconds timeout)
     if (PQsendQuery(connection_, text.c_str()) == 0)
     {
         broken_ = true;
-        went_away();
+        connection_broke();
 
         throw DatabaseError(PQerrorMessage(connection_), kUnavailable);
     }
@@ -458,13 +571,23 @@ void ansekai::db::configure(std::string url, std::chrono::milliseconds timeout)
  */
 Transaction::Transaction(Database &database, Limits limits) : database_(database), depth_(database.transaction_depth)
 {
+    if (depth_ == 0)
+    {
+        database_.failure_.reset();
+    }
+
     if (depth_ == 0 && limits.statement.count() + limits.lock.count() > 0)
     {
         // Set for this transaction alone, they go with it. One that isn't given stays what the connection has, zero would be no limit at all
         std::string begin = "BEGIN";
 
-        begin += limits.statement.count() > 0 ? std::format("; SET LOCAL statement_timeout = {}", limits.statement.count()) : "";
-        begin += limits.lock.count() > 0 ? std::format("; SET LOCAL lock_timeout = {}", limits.lock.count()) : "";
+        // Never longer than the connection itself waits for an answer: a row somebody holds would look like a database that is away, to every thread.
+        // The wait for a row ends a little before the statement does, so the state of the error says which of the two it was
+        auto statement = limits.statement.count() > 0 ? std::min(limits.statement, most_of_statement()) : most_of_statement();
+        auto lock = std::min(limits.lock, statement - statement / 20);
+
+        begin += limits.statement.count() > 0 ? std::format("; SET LOCAL statement_timeout = {}", statement.count()) : "";
+        begin += limits.lock.count() > 0 ? std::format("; SET LOCAL lock_timeout = {}", lock.count()) : "";
         database_.execute(begin);
     }
     else
@@ -567,7 +690,8 @@ Database &ansekai::db::thread_connection()
     {
         if (t_connection->transaction_depth > 0)
         {
-            throw DatabaseError("the connection to the database broke in the middle of a transaction", kUnavailable);
+            t_connection->failure_ = DatabaseError("the connection to the database broke in the middle of a transaction", kUnavailable);
+            throw *t_connection->failure_;
         }
 
         throw_if_away();

@@ -35,6 +35,13 @@ namespace ansekai::http
         using std::runtime_error::runtime_error;
     };
 
+    // Thrown for a write that another server had and didn't answer: it may be done, so nobody may run it again by itself. The router answers connection_lost,
+    // the code the SDKs give for a write whose connection broke
+    struct AnswerLost : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
+
     // Get the reason text of a status
     std::string_view status_text(int status);
 

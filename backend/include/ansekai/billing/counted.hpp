@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -37,6 +38,9 @@ namespace ansekai::billing::counted
     // Measure every account when it is time, true when the rules of the accounts change with it: payments started to count, or a server told its part
     bool measure_all(db::Database &database);
 
+    // The accounts whose limits have to follow since the last time, each until its refresh went through
+    void for_moved(const std::function<void(const std::string &)> &refresh);
+
     // Measure one account now, before something of it is charged
     void measure_one(db::Database &database, const std::string &user_id);
 
@@ -46,11 +50,19 @@ namespace ansekai::billing::counted
     // The rest of a month, for the limits: they compare everything a server counted with them
     struct Rest
     {
-        std::map<std::string, usage::Use> free;    // Of each server, what has no price
+        std::map<std::string, usage::Use> seen;      // Of each server, what the limits read of it
+        std::map<std::string, usage::Use> free;      // What of that has no price
+        std::map<std::string, usage::Use> with_gone; // What was seen, and on top of it what has a price and is in no row anymore: a server that joined again
+                                                     // under its name counts from nothing
         std::map<std::string, usage::Use> waiting; // Servers that didn't tell yet what they counted before payments started, with what has a price there
     };
 
     Rest rest(db::Database &database, const Span &span, const std::string &user_id, const std::string &month);
+
+    // Did the last rest() of this thread need to know from ScyllaDB which rows of servers that left are still read, inside a transaction: that may take seconds
+    // and it wasn't asked. What was made of that is undone, ask_rows() asks outside of the transaction, and the next rest() of the same account has the answer
+    bool lacks_rows();
+    void ask_rows();
 
     // The months whose use is still charged: the one that runs and the two before, a rest under a dollar older than that is left
     std::vector<std::string> open_months(db::Database &database);

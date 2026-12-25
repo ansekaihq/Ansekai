@@ -32,6 +32,12 @@ namespace ansekai::db
         // Did PostgreSQL end this one because two transactions waited for each other, it works when it runs again
         bool deadlock() const;
 
+        // Did the statement itself take too long and not another transaction in its way: too_slow() is both. The same one may never be quicker
+        bool out_of_time() const;
+
+        // May the same work go through a little later: the database was away, slow, full or busy, or another transaction was in the way
+        bool passes() const;
+
     private:
         std::string state_;
     };
@@ -39,6 +45,10 @@ namespace ansekai::db
     using Value = std::optional<std::string>;
     using Row = std::vector<Value>;
     using Rows = std::vector<Row>;
+
+    class Database;
+
+    Database &thread_connection();
 
     // A connection to PostgreSQL, it blocks so it never runs on a network thread
     class Database
@@ -67,11 +77,15 @@ namespace ansekai::db
         // Connect again after the connection broke. The object stays the same one, whoever holds it goes on with the new connection
         void connect_again();
 
+        // The statement that failed last since a transaction began, for whoever ran code that kept the error to itself
+        const std::optional<DatabaseError> &failure() const;
+
         // Transactions that are open now, one inside another becomes a savepoint
         int transaction_depth = 0;
 
     private:
         friend class Transaction;
+        friend Database &thread_connection();
 
         // Connect, throws DatabaseError on failure
         void connect();
@@ -82,7 +96,12 @@ namespace ansekai::db
         // Wait for the results of what was sent
         std::vector<pg_result *> results(std::chrono::milliseconds timeout);
 
+        // The work of query() and execute(), those keep the error it ends with
+        Rows ask(std::string_view sql, const std::vector<Value> &values, std::chrono::milliseconds timeout);
+        void tell(std::string_view sql, std::chrono::milliseconds timeout);
+
         std::string url_;
+        std::optional<DatabaseError> failure_;
         pg_conn *connection_ = nullptr;
         bool broken_ = false;
     };

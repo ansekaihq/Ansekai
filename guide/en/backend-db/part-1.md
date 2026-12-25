@@ -61,6 +61,8 @@ A failed query. `what()` is the PostgreSQL message. It also keeps the SQLSTATE. 
 - `unavailable()`: true if the state starts with `08` (PostgreSQL class "connection exception"). So "database down or not answering" is separated from "your statement is wrong". The router uses it to answer differently when the database is away.
 - `too_slow()`: true if the state is `57014` (`query_canceled`) or `55P03` (`lock_not_available`): the statement passed the `Limits` of its transaction, or the time any statement has. The connection stays good, the transaction can only be rolled back.
 - `deadlock()`: true if the state is `40P01`: PostgreSQL ended this transaction because two of them waited for each other. The same work goes through when it runs again.
+- `out_of_time()`: true for `57014` alone: the statement took too long itself and nobody was in its way, the same one may never be quicker.
+- `passes()`: true if the same work may go through a little later: the three above, `40001`, and the classes `53` (no room), `57P` (PostgreSQL stops or starts) and `58` (its files). The router answers 503 for it, a trip of a room comes again. Everything else is wrong for good.
 
 #### `using Value = std::optional<std::string>`
 One cell. `std::nullopt` means SQL NULL. Everything is text: numbers come back as strings and you convert them yourself. As a parameter, `nullopt` is sent as NULL.
@@ -134,14 +136,17 @@ Private helper. Current steady-clock time as nanoseconds. Used for the away flag
 #### `went_away()`
 Private helper. Sets `g_away_until` to now + `kAwayFor`. Called when a connect fails, a send fails, or a wait times out or breaks. Why: if PostgreSQL hangs, without this every thread would each wait its own full timeout. With it, the other threads fail at once for one second.
 
+#### `connection_broke()`
+A connection broke under a statement. PostgreSQL ends connections one by one too, so it makes a new one first, for 2 seconds at most: only when that fails it calls `went_away()`. PostgreSQL that is there but full (`is_full`, state `53300`) is no database that went away either, here and when a thread connects: the others go on. Many that break at the same moment need one look, the next 200 ms (`kLookedFor`) trust it. The statement that was on the connection fails for its caller and isn't sent again by anybody here, it may have run.
+
 #### `throw_if_away()`
 Private helper. If now is before `g_away_until`, throws `DatabaseError("the database is unavailable", "08006")`. Called at the start of `query()`, `execute()` and before making a new connection in `thread_connection()`.
 
 #### `check(PGresult *result, PGconn *connection)`
 Private helper. Passes if the status is `PGRES_TUPLES_OK` or `PGRES_COMMAND_OK`. Anything else throws `DatabaseError` with `PQerrorMessage(connection)` and the SQLSTATE from the result (empty string if absent). Note: the message comes from the connection, not from the result.
 
-#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`
-As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants, `deadlock()` with `kDeadlock`.
+#### `DatabaseError::DatabaseError`, `state()`, `unique_violation()`, `unavailable()`, `too_slow()`, `deadlock()`, `passes()`
+As described in the header section. `unavailable()` uses `starts_with("08")`, `too_slow()` compares with the two constants, `deadlock()` with `kDeadlock`. `Database::failure()` gives the statement that failed last since the outermost transaction began: `query` and `execute` keep it before they throw, for whoever ran code that turned the error into a text.
 
 #### `Database::Database(const std::string &url)`
 Keeps the URL and calls the private `connect()`, which connects with `PQconnectdbParams`. It passes two keys: `connect_timeout` (seconds, computed from `g_timeout`, at least 2) and `dbname` (the URL, which libpq accepts as a connection string). The last argument `1` means "expand `dbname` as a connection string", and because `connect_timeout` is listed first, a `connect_timeout` inside the URL wins. After connecting it switches the connection to non-blocking mode with `PQsetnonblocking` and sets `statement_timeout` to `g_timeout` less the margin. On any failure it copies the message, closes the connection (`PQfinish`), marks it `broken_`, calls `went_away()` and throws `DatabaseError(message, "08006")`. Note: the connect itself (`PQconnectdbParams`) is a blocking call; the timeout is libpq's `connect_timeout`.
@@ -156,7 +161,7 @@ Closes the old connection, starts again with a `transaction_depth` of 0 and conn
 True when a statement of the open transaction failed (`PQTRANS_INERROR` of libpq). PostgreSQL then refuses every other statement and answers a `COMMIT` with a rollback.
 
 #### `bool Database::alive()`
-Called by `thread_connection()` before it hands the connection out. Returns false if `broken_` is set or libpq says the status is not OK. Otherwise it does a zero-time `poll()` for readable data. An idle connection should have nothing to read; if there is something, `PQconsumeInput` reads it, which reveals that PostgreSQL closed the connection. If that fails, `broken_` is set and it returns false. Why: a connection closed by the server while idle is found here, before a real statement fails on it.
+Called by `thread_connection()` before it hands the connection out. Returns false if `broken_` is set or libpq says the status is not OK. Otherwise it does a zero-time `poll()` for readable data. An idle connection should have nothing to read; if there is something, `PQconsumeInput` reads it, and it looks again until there is nothing more: a PostgreSQL that stops says so first and closes then, only reading on finds the end. If that fails, `broken_` is set and it returns false. Why: a connection closed by the server while idle is found here, before a real statement fails on it and makes the database count as away for every thread.
 
 #### `std::vector<PGresult *> Database::results(std::chrono::milliseconds timeout)`
 Private. The heart of the timeout. Called by `query()` and `execute()` after they sent a statement. Returns all `PGresult` objects; the caller owns them and must `PQclear` them.
@@ -164,7 +169,7 @@ Private. The heart of the timeout. Called by `query()` and `execute()` after the
 Steps:
 1. Deadline = now + `timeout` (or `g_timeout` when the argument is zero or less).
 2. A small local struct `Owner` frees the already collected results if anything throws (exception safety). On success the vector is swapped into `done` and returned, so `Owner` frees nothing.
-3. Lambda `lost(why)`: sets `broken_`, calls `went_away()`, shuts the socket down so PostgreSQL ends the transaction and lets its rows go at once, returns a `DatabaseError` (message is libpq's message if the connection is not OK, otherwise `why`; state `08006`).
+3. Lambda `lost(why)`: sets `broken_`, tells whether that concerns the others (a connection that is there and says nothing is a database that hangs: `went_away()`; one that broke may be the only one: `connection_broke()`), shuts the socket down so PostgreSQL ends the transaction and lets its rows go at once, returns a `DatabaseError` (message is libpq's message if the connection is not OK, otherwise `why`; state `08006`).
 4. Lambda `wait(events)`: computes the time left; if none, or if `poll()` returns 0, throws `lost("the database didn't answer in time")`.
 5. Flush loop: `PQflush` returns 1 while data is still unsent. It waits for read or write and calls `PQconsumeInput` each time. A `-1` from flush throws "the connection to the database broke".
 6. Read loop: `PQconsumeInput`, then while not `PQisBusy`, take `PQgetResult`. A null result means "no more results": if the connection is not OK it throws, otherwise it returns everything. If still busy, `wait(POLLIN)` and repeat.
@@ -177,7 +182,7 @@ Runs one statement with parameters.
 1. A local struct `Timed` records the start time. Its destructor calls `ansekai::metrics::query(microseconds, failed)`. It decides `failed` by comparing `std::uncaught_exceptions()` with the count at the start, so a throwing query counts as failed.
 2. If `broken_`, throws "the connection to the database broke" (08006). Then `throw_if_away()`.
 3. Builds the `const char *` array from the values (`nullptr` for NULL).
-4. `PQsendQueryParams` with text parameters and text results. If it returns 0, marks broken, `went_away()`, throws.
+4. `PQsendQueryParams` with text parameters and text results. If it returns 0, marks broken, `connection_broke()`, throws.
 5. `results(timeout)`, wraps them in `unique_ptr`s with `PQclear` so they are freed even if `check()` throws.
 6. `check()` on every result. If there are no results, returns empty rows.
 7. Reads the last result: for each tuple and column, `nullopt` for NULL or the text value.

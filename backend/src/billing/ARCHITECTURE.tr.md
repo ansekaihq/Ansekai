@@ -78,10 +78,16 @@ Abonelik checkout rotasında oluşturulmaz. Webhook yeni bir aboneliği Paddle m
    measure_all       overage_use: hesap, ay, sunucu -> seen, seen_at, ortama göre counted
      bir aralığın ilk turu: her sunucunun sayıları ya da hiçbiri, sonra started_at = başladığı an, limitler yeniden geçerli
      her tur: bir sunucunun yeni kullanımı, en son duyulduğundan beri ödemeler çalıştıysa counted değerine gider, yoksa ücretsizdir
+     aynı adla yeniden katılan sunucu: sayıları sıfırdan başlar, üstüne eklenir (joined bir satırın hangi üyeliğe ait olduğunu söyler)
+     hiçbir şey imzalamayan bir sürüme dönüp yeniden gelen sunucu: bir satır ötekinin yerine geçer
      başlangıçtan beri bir şey söylememiş sunucu: kurallarda "waiting", payı limitlerin dışında
 ```
 
-Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Bir Solo ayı yalnızca bakiyeden ödenir.
+Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın onlar kapalıyken kullandığı, kredisinin üstüne eklenir (kurallardaki `free`) ve hiçbir borçta yer almaz; bakiyeden de ödese kartla da ödese. Bir Solo ayı yalnızca bakiyeden ödenir. Tersine, fiyatı olan ama sunucuların okuduğu hiçbir satırda artık bulunmayan kullanım (yeniden katılan ya da bir şey imzalamadan ayrılan bir sunucu), okuduklarının fiyatına eklediği kadar (`Rest::with_gone` ve `Rest::seen`) `free` değerinden düşer; böylece limitler faturanın söylediği yerde tutar.
+
+Açık olan üç ayın hepsi her turda ölçülür. Bu sürüm 1.19.0'ın bir satırına ilk baktığında, onun iki kez saydığını sayıların kesin gösterdiği yerde geri alır (`mend`): şu an 1.18.0'da olan, imzalı satırı yerinde duran (`Told::frozen`) ve bu satırı imzasızına eklenmiş bir sunucu ya da bir kez yeniden katılmış ve görüldüğünden fazlası sayılmış biri. Bu bakış, gossip sunucunun sürümünü söyleyene ve satırları görülen kadar yeni olana dek bekler (`may_look`). Yalnızca eskisinden azını söyleyen bir sunucu bir yedekten dönmüş olabilir ve ona dokunulmaz: görülen kalır ve onu geçene kadar hiçbir şey sayılmaz. Her seferi logda bir satırdır. Yapılmış bir tahsilat bununla geri ödenmez.
+
+Kullanımı ile satırları ayrılan hesapların kuralları turdan sonra yeniden yazılır (`for_moved`), her biri başarılı olana kadar; ayrı kalanlarınki ise her turdan sonra: planın çalıştırmaları bir kez ücretsizdir, bu yüzden aradaki para farkı her çalıştırmayla değişir. ScyllaDB'nin satırları hakkında bir şey söylemediği bir hesap da bu listede kalır.
 
 ### Top-up (ön ödemeli bakiye)
 
@@ -112,7 +118,7 @@ Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın on
 | Görülen webhook olayları, tekrar oynatmalar | `billing_events`, `billing_replays` | idempotency |
 | Tahsilatlar ve haftalık takvim | `overage_charges`, `overage_weeks`, `overage_notices` | durumlar: waiting, charged, failed, unsure, uncollectible |
 | Bir ayın, sonradan düşürülen bir limit altında planın üstünde kullandığı | `overage_floors` | hesap ve ay başına bir satır, yalnızca büyür |
-| Her hesap, ay ve sunucunun kullanımı ve bunun ne kadarının hangi ortamda fiyatı olduğu | `overage_use` | dolar değil sayı; o anki plan ve bölgelerle fiyatlanır |
+| Her hesap, ay ve sunucunun kullanımı ve bunun ne kadarının hangi ortamda fiyatı olduğu | `overage_use` | dolar değil sayı; o anki plan ve bölgelerle fiyatlanır. `joined` yalnızca `joined_for`, `seen_at` ile aynıyken geçerlidir: eski sürümdeki bir main yalnızca `seen_at` yazar |
 | Ödemelerin ne zaman, hangi ortamda çalıştığı ve her sunucunun her şeyi ne zamana kadar söylediği | `billing_spans`, `billing_servers` | `counted::follow` ve `measure_all` yazar |
 | Bakiye | `balance_topups`, `balance_entries` | kayıt türleri `topup`, `use`, `refund`; benzersiz `source` |
 | Paddle'da görülen para | `billing_transactions`, `billing_adjustments` | gelir sayfası, iadeler |
@@ -121,7 +127,7 @@ Kullanımın yalnızca ödemeler çalışırken bir fiyatı vardır. Hesabın on
 | Süreç belleği | `settings` (süreler, iki `Account`), Paddle fiyat önbelleği (`offers`), `may_call`'un çağrı sayacı, iki atomic, `paddle.cpp` içindeki `Endpoint` globalleri | yeniden başlatınca kaybolur, yeniden kurulur |
 | Dosyalar | yok | env dosyasını başlangıçta `core::Config` okur |
 
-Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql` ve `179_billing_starts.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
+Tabloları `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql` ve `183_use_by_membership.sql` (ve aradaki başkaları) oluşturdu. (unclear: billing tablolarına dokunan migration'ların tam listesi)
 
 ## Thread'ler ve kilitler
 

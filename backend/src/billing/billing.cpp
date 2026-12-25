@@ -648,21 +648,36 @@ namespace
     }
 
     // Write the rules of an account again and tell the homes of its games when they changed
+    // Write the rules of an account in a transaction of its own, true when they changed
+    bool rewrite_rules(Database &database, const std::string &user_id)
+    {
+        const bool inside = database.transaction_depth > 0;
+
+        while (true)
+        {
+            {
+                Transaction transaction(database);
+
+                // Read and written with the account held: rules from before a top-up never land on those from after it
+                database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
+
+                bool changed = write_rules(database, user_id);
+
+                if (inside || !counted::lacks_rows())
+                {
+                    transaction.commit();
+                    return changed;
+                }
+            }
+
+            // ScyllaDB has to say something first and isn't asked while the account is held. What was written without that is undone, nobody hears of it
+            counted::ask_rows();
+        }
+    }
+
     void refresh_rules(Database &database, const std::string &user_id)
     {
-        bool changed;
-
-        {
-            Transaction transaction(database);
-
-            // Read and written with the account held: rules from before a top-up never land on those from after it
-            database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
-
-            changed = write_rules(database, user_id);
-            transaction.commit();
-        }
-
-        if (changed)
+        if (rewrite_rules(database, user_id))
         {
             ansekai::network::homes::push_user(database, user_id);
         }
@@ -2129,9 +2144,14 @@ namespace
         double multiplier = multiplier_of(database, user_id, plan->id);
         std::string month = month_now(database);
         auto rest = counted::rest(database, *span, user_id, month);
-        int64_t free = cents_of(ansekai::usage::price_of(database, user_id, month, rest.free, 0, multiplier));
+        // And what the servers don't count anymore comes off it: the bill has it, so the limits hold where the bill says. That is what it adds to what they count,
+        // the runs of the plan are in there once
+        int64_t gone = cents_of(ansekai::usage::price_of(database, user_id, month, rest.with_gone, plan->included_runs, multiplier)) -
+                       cents_of(ansekai::usage::price_of(database, user_id, month, rest.seen, plan->included_runs, multiplier));
+        int64_t free = cents_of(ansekai::usage::price_of(database, user_id, month, rest.free, 0, multiplier)) - gone;
         int64_t credit = plan->included_cents + free;
         json waiting = json::object();
+        auto beside = rest.seen;
 
         for (const auto &[server, use] : rest.waiting)
         {
@@ -2141,7 +2161,14 @@ namespace
                 return json{{"enforced", false}};
             }
 
-            waiting[server] = use.any() ? cents_of(ansekai::usage::price_of(database, user_id, month, {{server, use}}, 0, multiplier)) : 0;
+            // What it adds to the others, the runs of the plan are free once for all of them
+            auto with_it = beside;
+
+            with_it[server] = use;
+            waiting[server] = use.any() ? cents_of(ansekai::usage::price_of(database, user_id, month, with_it, plan->included_runs, multiplier)) -
+                                              cents_of(ansekai::usage::price_of(database, user_id, month, beside, plan->included_runs, multiplier))
+                                        : 0;
+            beside = std::move(with_it);
         }
 
         // Solo has no card: above its credit it spends the balance, what it took of it this month and what is left
@@ -2510,7 +2537,9 @@ namespace
 
         json items = json::array();
 
-        for (const auto &[month, cents] : json::parse(*rows.front()[1]).items())
+        const json months = json::parse(*rows.front()[1]);
+
+        for (const auto &[month, cents] : months.items())
         {
             int month_number = std::stoi(month.substr(5, 2));
             std::string description = "Use above the " + plan_name(subscription->plan) + " plan in " + std::string(kMonthNames[month_number - 1]) + " " + month.substr(0, 4);
@@ -3616,11 +3645,7 @@ bool ansekai::billing::enabled()
 
 void ansekai::billing::refresh_limits(Database &database, const std::string &user_id)
 {
-    Transaction transaction(database);
-
-    database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
-    write_rules(database, user_id);
-    transaction.commit();
+    static_cast<void>(rewrite_rules(database, user_id));
 }
 
 ansekai::billing::Gift ansekai::billing::give_plan(Database &database, const std::string &user_id, const std::string &plan, int months, const std::string &given_by)
@@ -3804,6 +3829,8 @@ namespace
                     counted::forget_closed(database);
                     synced = month;
                 }
+
+                counted::for_moved([&database](const std::string &account) { refresh_rules(database, account); });
             }
             catch (const std::exception &error)
             {

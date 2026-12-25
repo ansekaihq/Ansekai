@@ -78,10 +78,16 @@ On the last day before a cancel the last charge is made, and from then on nothin
    measure_all       overage_use: account, month, server -> seen, seen_at, counted by environment
      first round of a span: the numbers of every server or nothing, then started_at = when it began, the limits hold again
      every round: new use of a server goes to counted when payments ran since it was heard last, else it stays free
+     a server that joined again under its name: its numbers begin at nothing, they come on top (joined says of which membership a row is)
+     a server that went back to a build that signs nothing, and came again: one row in the place of the other
      a server that told nothing since the start: "waiting" in the rules, its part is left out of the limits
 ```
 
-Use only has a price while payments run. What an account used while they were off is on top of its credit (`free` in the rules) and in no debt, whether it pays from its balance or with a card. A month of Solo is only ever paid from the balance.
+Use only has a price while payments run. What an account used while they were off is on top of its credit (`free` in the rules) and in no debt, whether it pays from its balance or with a card. A month of Solo is only ever paid from the balance. The other way around, what has a price and is in no row the servers read anymore (a server that joined again, or left before it signed anything) comes off `free`, by what it adds to the price of what they do read (`Rest::with_gone` and `Rest::seen`), so the limits hold where the bill says.
+
+All three open months are measured in every round. The first look of this build at a row of 1.19.0 takes back what that one counted twice, where the numbers show it for sure (`mend`): a server that is on 1.18.0 now, whose signed row stands still (`Told::frozen`) and was added to the unsigned one, or one that joined again once and has more counted than was seen of it. That look waits until gossip told the build of the server and its rows are as new as what was seen (`may_look`). A server that only tells less than before may be back from a backup and is left alone: what was seen stays, and nothing counts until it is past it. Each time is one line in the log. A charge that was made isn't paid back by that.
+
+Accounts whose use and rows went apart have their rules written again after the round (`for_moved`), each until it worked, and those where they stay apart after every round: the runs of the plan are free once, so the distance in money changes with every run. An account whose rows ScyllaDB said nothing of stays in that list too.
 
 ### Top-up (prepaid balance)
 
@@ -112,7 +118,7 @@ Use only has a price while payments run. What an account used while they were of
 | Webhook events seen, replays | `billing_events`, `billing_replays` | idempotency |
 | Charges and weekly schedule | `overage_charges`, `overage_weeks`, `overage_notices` | statuses: waiting, charged, failed, unsure, uncollectible |
 | What a month used above the plan under a limit lowered later | `overage_floors` | one row per account and month, only grows |
-| Use of each account, month and server, and how much of it has a price in each environment | `overage_use` | numbers, not dollars; priced with the plan and the regions of the moment |
+| Use of each account, month and server, and how much of it has a price in each environment | `overage_use` | numbers, not dollars; priced with the plan and the regions of the moment. `joined` counts only while `joined_for` equals `seen_at`: a main on an older build writes `seen_at` alone |
 | When payments ran, in which environment, and until when each server told everything | `billing_spans`, `billing_servers` | written by `counted::follow` and `measure_all` |
 | Balance | `balance_topups`, `balance_entries` | entry kinds `topup`, `use`, `refund`; unique `source` |
 | Money seen at Paddle | `billing_transactions`, `billing_adjustments` | revenue page, refunds |
@@ -121,7 +127,7 @@ Use only has a price while payments run. What an account used while they were of
 | Process memory | `settings` (timings, two `Account`s), the Paddle price cache (`offers`), the call counter of `may_call`, two atomics, `Endpoint` globals in `paddle.cpp` | lost on restart; rebuilt |
 | Files | none | env file read at start by `core::Config` |
 
-The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql` and `179_billing_starts.sql` (and others in between; (unclear: the full list of migrations that touch billing tables)).
+The tables were created by `backend/migrations/078_billing.sql`, `083_overage_limits.sql`, `120_balance.sql`, `172_billing_floors.sql`, `179_billing_starts.sql` and `183_use_by_membership.sql` (and others in between; (unclear: the full list of migrations that touch billing tables)).
 
 ## Threads and locks
 

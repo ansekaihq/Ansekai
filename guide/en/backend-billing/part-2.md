@@ -220,11 +220,11 @@ Must run inside the caller's transaction.
 #### `rules_for(database, user_id)` (forward declared)
 Defined later.
 
-#### `refresh_rules(database, user_id)`
-In a transaction: lock the user row, `write_rules`, commit; when the rules changed it calls `homes::push_user`. With the account held while the rules are computed, rules from before a top-up never land on those from after it. Called after almost every money change.
+#### `rewrite_rules(database, user_id)` -> bool, `refresh_rules(database, user_id)`
+`rewrite_rules`, in a transaction: lock the user row, `write_rules`, commit. `refresh_rules` calls it and then `homes::push_user` when the rules changed. With the account held while the rules are computed, rules from before a top-up never land on those from after it. Called after almost every money change.
 
 #### `write_rules(database, user_id)` -> bool
-Writes `rules_for` as JSON to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`), and bumps `account_revision` then. Why compare: no needless pushes. The caller holds the account (`refresh_rules`, `refresh_limits`).
+Writes `rules_for` as JSON to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`), and bumps `account_revision` then. Why compare: no needless pushes. The caller holds the account (`rewrite_rules`).
 
 #### `look_at_trial` (forward declared)
 `look_at_trial` puts a subscription that came in its trial in a list for the billing thread, no request waits for Paddle for it. Defined below.
@@ -395,7 +395,7 @@ What the account used above its plan, per open month, before anything charged is
 
 ### `include/ansekai/billing/counted.hpp` and `src/billing/counted.cpp` — which use has a price
 
-Servers count use by the month and tell the whole number every time (`usage`). The main keeps for each account, month and server what it saw last and until when (`overage_use`). What came on top of it has a price only when payments ran all that time. So a switch of payments is one row and no account is measured for it, and a server that was away tells its part later without making a debt.
+Servers count use by the month and tell the whole number every time (`usage`). The main keeps for each account, month and server what it saw last and until when (`overage_use`). What came on top of it has a price only when payments ran all that time. So a switch of payments is one row and no account is measured for it, and a server that was away tells its part later without making a debt. The kept numbers are of one membership of the server (`joined`): one that joins again under its name counts from nothing and comes on top, one that goes back to an older build and comes again tells the same number in another row. What 1.19.0 counted twice is taken back at the first look (`mend`), only where the numbers show it for sure: a server that is on 1.18.0 now with a signed row that stands still, or one that joined again. A server that just tells less may be back from a backup and is left alone. `rest` gives what the servers read (`seen`), what of it has no price (`free`), the same with what no server counts anymore on top (`with_gone`) and who didn't tell yet (`waiting`), for the limits. `for_moved` goes through the accounts whose limits have to follow. Inside a transaction `rest` doesn't ask ScyllaDB which rows of a server that left are still read: `rewrite_rules` sees that (`lacks_rows`), undoes what it wrote, asks (`ask_rows`) and writes the rules with the answer.
 
 #### `struct Span`
 Payments that run in an environment: `started` in milliseconds (empty until every account was measured once, 0 for payments that ran before this was kept), `created`, `measured` (when the numbers of every server were in last). `running(database)` reads the one that is open from `billing_spans`.
