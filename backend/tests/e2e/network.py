@@ -65,7 +65,9 @@ def test_network(admin, path):
     prefix, network_part, invite, ticket_key, main_address = code.split(":", 4)
     check(prefix == "ansekai-join" and network_part == network_id and re.fullmatch(r"[0-9a-f]{64}", invite) and ticket_key == main_sql("SELECT ticket_public FROM site_settings")
           and main_address == MAIN_NAME, f"a code names the network, the main and its key, got {code}")
-    check(main_sql("SELECT code_hash FROM network_invites") == hashlib.sha256(invite.encode()).hexdigest(), "the database has only its hash")
+    # Codes that servers of other tests used are there too
+    kept = main_sql("SELECT string_agg(network_invites::text, ' ') FROM network_invites")
+    check(hashlib.sha256(invite.encode()).hexdigest() in kept and invite not in kept, "the database has only its hash")
     check(call("POST", "/api/admin/network/invite", {"name": ""}, cookie=new_account("network.stranger@example.com"), extra={"X-Ansekai-Admin": path})[0] == 404, "only the admin makes one")
     secret = main_sql("SELECT network_secret FROM site_settings")
     check(join({"invite": invite[:-1] + ("0" if invite[-1] != "0" else "1"), "name": "n9.example.com"})[1].get("error") == "wrong_join_code", "a wrong code is refused")
@@ -128,8 +130,9 @@ def test_network(admin, path):
         # A server that signs with another key than the one in the code isn't the main, whatever it answers. The code went to it, so it is used up
         spent = join_code(admin, path).split(":")[2]
         check(setup({**good, "code": ":".join([prefix, network_part, spent, fresh_key(), main_address])})[1].get("error") == "main_unreachable", "the key in the code is the root of all trust")
+        forgotten = int(main_sql("SELECT count(*) FROM network_forgotten"))  # Tests before this one forgot servers too
         check(admin_call("remove", {"name": node_url, "forget": True})[0] == 200, "the admin forgets what that left behind")
-        check(main_sql("SELECT count(*) FROM network_forgotten") == "1", "and the key it made opens nothing anymore")
+        check(int(main_sql("SELECT count(*) FROM network_forgotten")) == forgotten + 1, "and the key it made opens nothing anymore")
 
         status, body = setup(good)
         check(status == 201 and [member["name"] for member in body["members"]] == [MAIN_NAME, node_url], "the node joins and learns the members")
