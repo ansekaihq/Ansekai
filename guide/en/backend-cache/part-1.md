@@ -131,7 +131,7 @@ The keys of one tier from the one used last, one list for memory and one for dis
 Per account: its `id`, `memory` (with what its keys on disk take there) and `disk` bytes used, `guarantee` (the plan's memory part, refreshed by the last write) and its `orders`. Per game: its `id`, its `usage` and its `orders`.
 
 #### Globals (private)
-`mutex` (never held while the disk works, and only for `kAtOnce` keys when many go), `items` (by the `id` inside each item), `expiries`, `accounts` (one without keys goes with the next sweep), `games`, `players` (by the start of the id), `node`, `uses` (the counter behind `Item::used`), `budget` (memory limit of this server), `promised` (the guarantees of the accounts together), `broke_promise_at` (when a part was smaller than its plan says), `store` (Kura store), `next_object` (counter for object names like `o17`), `short_of_room` (the disk didn't take a value), `stripes`. Under `garbage_mutex`: `garbage` and `garbage_there`, which wakes `run`.
+`mutex` (never held while the disk works, and only for `kAtOnce` keys when many go), `items` (by the `id` inside each item), `expiries`, `accounts` (one without keys goes with the next sweep), `games`, `players` (by the start of the id), `node`, `uses` (the counter behind `Item::used`), `budget` (memory limit of this server), `broke_promise_at` (when a part was smaller than its plan says), `store` (Kura store), `next_object` (counter for object names like `o17`), `short_of_room` (the disk didn't take a value), `stripes`. Under `garbage_mutex`: `garbage` and `garbage_there`, which wakes `run`.
 
 #### `now_ms()`
 Current time in milliseconds since 1970.
@@ -178,8 +178,11 @@ Moves the item to the front of the orders of its account and its game and gives 
 #### `oldest(order, keep)`
 The key of an order that was used the longest ago, but never `keep`, the one that is written now. `nullptr` when there is none.
 
-#### `oldest_lent(keep)`
-The key used the longest ago among the accounts that hold more than their part, on either tier: a key on disk takes memory too. When the plans of the accounts here give more memory together than the server has (`promised` above `budget`), every part is smaller by as much, so the accounts that came first leave something for the others. It notes the moment in `broke_promise_at`.
+#### `fair_share(writer, grow)`
+How much of its plan every account has for sure while the memory is full, 1 is all of it. Only what an account really uses of its part counts, with what the writer is about to add, so a big plan with a few keys takes nothing from the others. When the accounts use more of their parts than `budget`, the share goes up from the least it can be, for `kShareRounds` rounds at most: the accounts that need less than their part leave the rest of it to the others. It notes the moment in `broke_promise_at`. It asks every account, so `fit_memory` keeps the share for a while: until a 256th of the memory was written (`kSharesAMemory`) or a second passed (`kShareFor`), or nobody has more than its part by the kept one.
+
+#### `oldest_lent(keep, share)`
+The key used the longest ago among the accounts that hold more than their part, on either tier: a key on disk takes memory too. The part is the guarantee of the plan times the share of `fair_share`.
 
 #### `fit_memory(account, grow, keep, objects)`
 Makes room for `grow` bytes in node memory. While `node.memory + grow > budget` it drops what `oldest_lent` gives, never `keep` (the key being rewritten). When nobody holds more than its part, the account that writes makes room for itself: its own oldest key goes. Returns false when it has none. Meaning: an account inside its part is safe from the others.

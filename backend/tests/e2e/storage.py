@@ -323,12 +323,17 @@ end)
     check(call("POST", "/api/game/player/delete", {"gameId": game_id, "playerId": alice_id}, cookie=owner)[0] == 200, "delete the player")
     check(sql(f"SELECT count(*) FROM storage_files WHERE owner_id = '{alice_id}'") == "0" and sql(f"SELECT file_bytes FROM users u JOIN games g ON g.owner_id = u.id WHERE g.id = '{game_id}'") == sql(f"SELECT COALESCE(sum(size), 0) FROM storage_files WHERE game_id = '{game_id}'"), "the files and their room go with the player")
 
-    # An empty file is a file too: a game has 10000 of them, and one more for every 16 KB of the cloud saves of its plan
-    sql(f"SET session_replication_role = replica; INSERT INTO storage_files (id, game_id, name, content_type, size, etag, access, object) SELECT gen_random_uuid(), '{game_id}', 'n' || n, 'text/plain', 0, '', 'private', 'none/' || n "
+    # An empty file is a file too: an account has 10000 of them, and one more for every 16 KB of the cloud saves of its plan. Those of a game it deleted count
+    # until they are gone, or it would fill one game after the other
+    counted = f"SELECT (SELECT files FROM game_storage WHERE game_id = '{game_id}') || ' ' || (SELECT count(*) FROM storage_files WHERE game_id = '{game_id}')"
+    check(len(set(sql(counted).split())) == 1, f"the counter of the files is right after all of this, got {sql(counted)}")
+    gone = sql(f"INSERT INTO games (owner_id, name, api_key, deleted_at) SELECT owner_id, 'Gone Game', 'gone-' || gen_random_uuid(), now() FROM games WHERE id = '{game_id}' RETURNING id").split()[0]
+    sql(f"INSERT INTO storage_files (id, game_id, name, content_type, size, etag, access, object) SELECT gen_random_uuid(), '{gone}', 'n' || n, 'text/plain', 0, '', 'private', 'none/' || gen_random_uuid() "
         "FROM generate_series(1, 62000) n")
+    check(sql(f"SELECT files FROM game_storage WHERE game_id = '{gone}'") == "62000", "empty files are counted")
     status, body = upload(b"", who=bob)
-    check(status == 403 and body["error"] == "too_many_files", f"a game full of empty files takes no other one, got {status} {body}")
-    sql(f"SET session_replication_role = replica; DELETE FROM storage_files WHERE game_id = '{game_id}' AND object LIKE 'none/%'")
+    check(status == 403 and body["error"] == "too_many_files", f"an account full of empty files takes no other one, got {status} {body}")
+    sql(f"SET session_replication_role = replica; DELETE FROM storage_files WHERE game_id = '{gone}'; UPDATE game_storage SET files = 0 WHERE game_id = '{gone}'")
     check(upload(b"", who=bob)[0] == 201, "then it does again")
     sql(f"INSERT INTO storage_folders (game_id, path) SELECT '{game_id}', 'folder' || n FROM generate_series(1, 10000) n")
     status, _, text = call("POST", "/api/game/storage/folder", {"gameId": game_id, "path": "one more"}, cookie=owner)

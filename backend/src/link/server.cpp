@@ -542,7 +542,9 @@ void Server::run()
         });
     });
 
-    socket.on_recv([&state, told = std::chrono::steady_clock::time_point{}](tsunagi::net::udp::RecvResult packet) mutable
+    std::chrono::steady_clock::time_point told; // Outside of the callback, the socket calls copies of it
+
+    socket.on_recv([&state, &told](tsunagi::net::udp::RecvResult packet)
     {
         if (!packet)
         {

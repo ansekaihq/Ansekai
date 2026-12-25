@@ -50,6 +50,9 @@ constexpr std::chrono::seconds kSweepPeriod(5);
 constexpr std::chrono::minutes kCompactPeriod(10); // Like the store of the files, sooner when there is a reason
 constexpr std::chrono::seconds kCompactPause(30);
 constexpr std::chrono::minutes kBrokenFor(10);
+constexpr int kShareRounds = 8;  // Enough to share the memory well, more would only move the last bytes
+constexpr int kSharesAMemory = 256; // The parts are worked out again once this part of the memory was written, it asks every account,
+constexpr std::chrono::milliseconds kShareFor(1000); // and after this at the latest
 constexpr double kCompactBelow = 0.5;
 constexpr uint64_t kSegmentSize = 64ull << 20; // The segment that is written now can't be compacted, it is small here
 constexpr uint64_t kDeadBytes = 256ull << 20;  // More than this beside the values is a reason
@@ -121,7 +124,9 @@ namespace
     Usage node;
     uint64_t uses = 0;
     int64_t budget = 0;
-    int64_t promised = 0;                      // The guarantees of the accounts together
+    double share = 1;                          // How much of its plan every account has for sure, as it was worked out last
+    int64_t share_at = 0;
+    int64_t since_share = 0;                   // Bytes that were written after that
     std::atomic<int64_t> broke_promise_at = 0; // When a part was smaller than its plan says
 
     std::shared_ptr<kura::Store> store;
@@ -326,17 +331,59 @@ namespace
         return found == order.rend() ? nullptr : *found;
     }
 
-    // The oldest key among the accounts that hold more than their part, on either tier: a key on disk takes memory too. When the plans of this server
-    // promise more memory than there is, every part is smaller by as much, or the accounts that came first would leave nothing for the others
-    Item *oldest_lent(const Item *keep)
+    // How much of its plan every account has for sure while the memory is full, 1 is all of it. Only what an account really uses of its part counts: a big
+    // plan with a few keys takes nothing from the others. When they use more of their parts than there is, the parts are smaller by as much, whoever came
+    // first, and what the ones below theirs leave free is for the rest
+    double fair_share(const Account &writer, int64_t grow)
     {
-        double share = std::min(1.0, static_cast<double>(budget) / static_cast<double>(std::max<int64_t>(promised, 1)));
-        Item *victim = nullptr;
+        auto wanted = [&](const Account &account) { return static_cast<double>(account.memory + (&account == &writer ? grow : 0)); };
+        double room = static_cast<double>(budget);
+        double used = 0;
 
-        if (share < 1)
+        for (const auto &[name, account] : accounts)
         {
-            broke_promise_at = now_ms();
+            used += std::min(wanted(account), static_cast<double>(account.guarantee));
         }
+
+        if (used <= room)
+        {
+            return 1;
+        }
+
+        broke_promise_at = now_ms();
+
+        // From the least it can be up: every round the accounts that need less than their part leave the rest of it to the others
+        double share = 0;
+
+        for (int round = 0; round < kShareRounds; round++)
+        {
+            double content = 0;
+            double hungry = 0;
+
+            for (const auto &[name, account] : accounts)
+            {
+                double part = static_cast<double>(account.guarantee) * share;
+
+                (wanted(account) <= part ? content : hungry) += wanted(account) <= part ? wanted(account) : static_cast<double>(account.guarantee);
+            }
+
+            double next = hungry > 0 ? (room - content) / hungry : 1;
+
+            if (next <= share)
+            {
+                break;
+            }
+
+            share = next;
+        }
+
+        return std::min(share, 1.0);
+    }
+
+    // The oldest key among the accounts that hold more than their part, on either tier: a key on disk takes memory too
+    Item *oldest_lent(const Item *keep, double share)
+    {
+        Item *victim = nullptr;
 
         for (auto &[name, account] : accounts)
         {
@@ -361,9 +408,39 @@ namespace
     // makes room for itself
     bool fit_memory(Account &account, int64_t grow, const Item *keep, std::vector<uint64_t> &objects)
     {
-        while (grow > 0 && node.memory + grow > budget)
+        if (grow <= 0 || node.memory + grow <= budget)
         {
-            Item *victim = oldest_lent(keep);
+            return true;
+        }
+
+        auto work_out = [&]
+        {
+            share = fair_share(account, grow);
+            share_at = now_ms();
+            since_share = 0;
+        };
+
+        // Thousands of accounts take a while to ask, and a few writes don't change how the memory is shared
+        bool fresh = since_share >= budget / kSharesAMemory || now_ms() - share_at > kShareFor.count();
+
+        if (fresh)
+        {
+            work_out();
+        }
+
+        since_share += grow;
+
+        while (node.memory + grow > budget)
+        {
+            Item *victim = oldest_lent(keep, share);
+
+            // Nobody has more than its part by the numbers of a moment ago: an account that came since then may have none yet
+            if (victim == nullptr && !fresh)
+            {
+                work_out();
+                fresh = true;
+                continue;
+            }
 
             if (victim == nullptr)
             {
@@ -599,7 +676,7 @@ namespace
             Item *item = find(id, objects);
             Account &account = accounts[owner.account];
 
-            promised += owner.memory - std::exchange(account.guarantee, owner.memory);
+            account.guarantee = owner.memory;
 
             if (item == nullptr && !key.player.empty())
             {
@@ -1027,7 +1104,7 @@ bool ansekai::cache::keeps_promises()
 
 namespace
 {
-    // Keys that ran out go, and accounts that keep nothing here anymore: what their plan gives them is free for the others
+    // Keys that ran out go, and accounts that keep nothing here anymore
     void sweep()
     {
         int64_t now = now_ms();
@@ -1039,11 +1116,8 @@ namespace
         std::erase_if(accounts, [](const auto &entry)
         {
             const Account &account = entry.second;
-            bool empty = account.orders.memory.empty() && account.orders.disk.empty();
 
-            promised -= empty ? account.guarantee : 0;
-
-            return empty;
+            return account.orders.memory.empty() && account.orders.disk.empty();
         });
     }
 

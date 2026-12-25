@@ -316,3 +316,63 @@ def test_realtime():
     check(call("GET", "/api/players/me", extra=player)[0] == 200, "auth has its own limit")
     time.sleep(1.2)
     check(call("POST", "/api/game/limits", {"gameId": game_id, "module": "realtime", "limits": {"rules": []}}, cookie=owner)[0] == 200, "clear the limit")
+
+
+def test_realtime_and_data():
+    """Clients write the Realtime Database while code writes data of a player and then the database: both take the same rows, in one order."""
+    owner = new_account("order.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for the order of locks")
+    game_id = json.loads(create_game(owner, "Order Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "email_password", "enabled": True}, cookie=owner)[0] == 200, "players")
+    check(call("POST", "/api/game/realtime/rules", {"gameId": game_id, "defaultAccess": "shared", "paths": {}}, cookie=owner)[0] == 200, "clients write")
+    plugin = json.loads(call("POST", "/api/game/plugins/create", {"gameId": game_id, "name": "both", "source": """
+ansekai.rpc("both", function(ctx, params)
+  for round = 1, 4 do
+    ansekai.data.increment(ctx.player, "runs", 1)
+    ansekai.realtime.set("runs/" .. ctx.player, params.n * 10 + round)
+  end
+  return true
+end)
+"""}, cookie=owner)[2])["id"]
+    check(call("POST", "/api/game/plugins/publish", {"gameId": game_id, "pluginId": plugin}, cookie=owner)[0] == 200, "publish the code")
+    players = []
+
+    for index in range(4):
+        session = json.loads(call("POST", "/api/players/register", {"email": f"order{index}@example.com", "password": "a good password"}, extra=key)[2])
+        players.append({**key, "Authorization": f"Bearer {session['token']}"})
+
+    deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()"
+    before = int(main_sql(deadlocks))
+    answers = []
+    ending = time.time() + 5
+
+    def code(player):
+        n = 0
+
+        while time.time() < ending:
+            n += 1
+            answers.append(("code", call("POST", "/api/plugins/call", {"name": "both", "params": {"n": n}}, extra=player)[0]))
+
+    def client(player, index):
+        n = 0
+
+        while time.time() < ending:
+            n += 1
+            # A new path each time, the counters of the game change with it
+            answers.append(("client", call("POST", "/api/realtime/set", {"path": f"clients/{index}/{n}", "value": "x" * (n % 50)}, extra=player)[0]))
+
+    threads = [threading.Thread(target=code, args=(player,)) for player in players for _ in range(2)] + [threading.Thread(target=client, args=(player, index)) for index, player in enumerate(players)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    kinds = {kind: sum(1 for name, _ in answers if name == kind) for kind in ("code", "client")}
+    check(all(count > 20 for count in kinds.values()), f"both wrote at once, got {kinds}")
+    bad = [answer for answer in answers if answer[1] not in (200, 201, 429)]
+    check(not bad, f"every write works, got {bad[:5]} of {kinds}")
+    time.sleep(1.2)  # PostgreSQL tells its numbers once a second
+    check(int(main_sql(deadlocks)) == before, f"nobody waited for each other, got {int(main_sql(deadlocks)) - before} deadlocks")

@@ -109,13 +109,13 @@ Bir plugin'in tek bir JSON çağrısını çalıştırır (`plugins/vm.cpp` içi
 #### Dosyanın sabitleri
 - `kMinFileSize` = 1000: `parse_settings`'in kabul ettiği en küçük `maxFileSize` ayarı.
 - `kMaxFilesPerPlayer` = 10000: kabul ettiği en büyük `maxFilesPerPlayer` ayarı.
-- `kMinFilesInGame` = 10000: her planda bir oyunun sahip olabileceği dosya.
+- `kMinFiles` = 10000: her planda bir hesabın bu sunucudaki bütün oyunlarında birlikte sahip olabileceği dosya.
 - `kBytesForFile` = 16 KB: planın bulut kaydının bu kadarı için bir dosya daha; bu daha çok veriyorsa geçerlidir. Depo her dosyanın adını bellekte tutar.
 - `kMaxFoldersInGame` = 10000: panelin bir oyunda oluşturduğu boş klasörler.
 - `kSweepBatch` = 200: bir kerede istenen satır sayısı. `kSweepFor` = 3 saniye: bir süpürme bu süre boyunca parti parti devam eder; bir istemcinin iki süpürme arasında atabileceğinden fazladır.
 - `kSweepPeriod` = 5 saniye: iki süpürme arasındaki süre.
 - `kCompactEvery` = 120: her 120. süpürmede sıkıştırma (compaction), yaklaşık her 10 dakikada bir. `kCompactInNeed` = 6: diskte yer azaldığında her 6. süpürmede.
-- `kShareEvery` = 12: her 12. süpürmede, dakikada bir, `keep_to_share` çalışır. `kMostWaitingOfGame` = 2 GB ve `kMostFilesWaiting` = 10000: bir oyunun silinen dosyalarından bekleyen bayt ve dosya sayısı.
+- `kShareEvery` = 12: her 12. süpürmede, dakikada bir, `keep_to_share` çalışır. `kMostWaitingOfGame` = 2 GB ve `kMostFilesWaiting` = 10000: bir oyunun silinen dosyalarından bekleyen bayt ve dosya sayısı. `kMostFilesOfAccount` = 50000: bir hesabın, silinenler dahil, bütün oyunlarından birlikte bekleyen dosya sayısı.
 - `kMostRefused` = 100000: sonraki süpürmeyi bellekte bekleyen, reddedilmiş yüklemeler.
 - `kLookPage` = 1000: karşılaştırmanın bir adımda baktığı nesne ya da satır; bir adım bir süpürmeyle birlikte çalışır.
 - `kFirstLook` = 10 dakika: ilk karşılaştırma açılıştan bu kadar sonra gelir, daha kısaysa `ANSEKAI_FILE_CHECK` kadar sonra.
@@ -208,7 +208,7 @@ Yüklemeyi tek bir transaction içinde görünür yapar.
 1. Sıraya girer (`data::line_up`): oyunun sayıları, sonra varsa oyuncu; böylece iki yükleme son hakkı birlikte alamaz. Bir sahip varsa ve bu bir replace değilse oyuncunun dosyalarını sayar, sınırdayken `TooManyFiles` döndürür.
 2. Bir replace, `UPDATE storage_files` yapar (ad yalnızca boş değilse değişir; yeni content type, size, etag, object), id ve oyunla, varsa sahiple sınırlı olarak. Yeni bir dosya `INSERT` yapar. Satır dönmezse `NotFound` verir.
 3. Hesabın kullandığı alanı sorar (`storage_bytes + file_bytes`); veritabanı trigger'ı bu satırı zaten saymıştır. `usage::saves_fit` hayır derse `StorageFull` döndürür.
-4. Yeni bir dosya için: oyunun dosyalarını sayar, boş bir dosya da dosyadır. `kMinFilesInGame` ile `planın storage_bytes'ı / kBytesForFile` değerlerinin büyüğünden fazlası `TooManyFiles` verir. Trigger bu noktada hesabın satırını tutar, bu yüzden aynı anda gelen yüklemeler birbirini sayar.
+4. Yeni bir dosya için: hesabın dosyalarını sayar, boş bir dosya da dosyadır (`game_storage.files`, migration 185). Silinen bir oyununkiler oyun temizlenene kadar sayılır, yoksa yerine açılan yeni bir oyunun yine yeri olurdu. `kMinFiles` ile `planın storage_bytes'ı / kBytesForFile` değerlerinin büyüğünden fazlası `TooManyFiles` verir. Trigger bu noktada hesabın satırını tutar, bu yüzden aynı anda gelen yüklemeler birbirini sayar.
 5. Yeni object için trash satırını siler ve commit eder. `Done` döndürür.
 Artık yerinde olmayan bir trash satırı, baytları süpürmenin aldığını söyler; dosya hiçbir şeyi göstermeyeceği için `NotFound` ile reddedilir.
 Erken dönüşler `Transaction`'ın kapsam dışına çıkınca geri alınmasına (rollback) bırakılır (commit edilmez). Çağıran bu durumda yeni baytları `refuse_file` ile bırakır.
@@ -262,7 +262,7 @@ Bir sorgunun bulduklarını çöpten çıkarır, `kSweepBatch`'lik partilerle ar
 Boyutu olmayan trash satırları onu depodan alır, bir süpürmede `kLookPage` kadar: boyutlardan önceki satırlar ve bir dünyanınkiler.
 
 #### `keep_to_share(database, loop, until)` (özel)
-Bir oyunun silinen dosyalarından bekleyeni `kMostWaitingOfGame` bayt ve `kMostFilesWaiting` dosya altında tutar. Bunlar planının dışındadır. Tek bir sorgu boyutları oyuna göre en yeniden başlayarak toplar ve sınırı aşan satırları verir, yani en eskiler gider.
+Bir oyunun silinen dosyalarından bekleyeni `kMostWaitingOfGame` bayt ve `kMostFilesWaiting` dosya, bir hesabınkileri `kMostFilesOfAccount` altında tutar. Bunlar planının dışındadır. Tek bir sorgu boyutları oyuna göre en yeniden başlayarak toplar ve sınırı aşan satırları verir, yani en eskiler gider.
 
 #### `sweep(database, keep_deleted)` (özel)
 Bir tur, en çok `kSweepFor` sürer. Önce `refuse_waiting` ve `learn_sizes`. Sonra `due_at` değeri en az `keep_deleted` kadar önce olan trash satırları, en eskiden başlayarak. Diskte yer azaldığında (`missing_space`) en büyük satırlar vaktinden önce gider, eksik olan kadar bayt gidene kadar, ve depo hemen sıkıştırılır. Her `kShareEvery`. turda `keep_to_share` çağırır. Her `kCompactEvery`. turda (yer azaldıysa `kCompactInNeed`) depoyu sıkıştırır (`kCompactBelow` = 0.5); bir `Busy` sonucu yok sayılır, diğer hatalar yazdırılır.
@@ -411,7 +411,7 @@ JSON head'i ayrıştırır (400 `bad_request`). Header enjeksiyonu koruması: `k
 | `kDefaultUrlSeconds` | 3600 | varsayılan imzalı bağlantı |
 | `kMinFileSize` | 1000 | en küçük `maxFileSize` ayarı |
 | `kMaxFilesPerPlayer` | 10000 | en büyük `maxFilesPerPlayer` ayarı |
-| `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | bir oyunun dosyaları: 10000 ya da daha çoksa planın her 16 KB'ı için bir |
+| `kMinFiles`, `kBytesForFile` | 10000, 16 KB | bir hesabın bu sunucudaki bütün oyunlarındaki dosyalar: 10000 ya da daha çoksa planın her 16 KB'ı için bir |
 | `kMaxFoldersInGame` | 10000 | bir oyunun boş klasörleri |
 | `kSweepBatch` / `kSweepPeriod` / `kSweepFor` | 200 / 5 sn / 3 sn | bir kerede istenen trash satırı, süpürmeler arası süre, bir süpürmenin süresi |
 | `kCompactEvery` / `kCompactInNeed` | 120 / 6 | sıkıştırmalar arası süpürme sayısı, ve diskte yer azaldığında |

@@ -49,12 +49,28 @@ namespace
         return name == "players" ? Access::Players : name == "shared" ? Access::Shared : name == "server" ? Access::Server : Access::Public;
     }
 
-    // Every write of a game passes through its row, so revisions and the count stay right
+    // Every write of a game passes through its row, so revisions and the count stay right. The counters of the game come before it, like in every
+    // other write of its data: a run that wrote data of a player has them already and wants the row of the game next, the other way round the two would
+    // wait for each other
     void lock_game(Database &database, const std::string &game_id, int64_t &nodes)
     {
-        database.query("INSERT INTO realtime_games (game_id) VALUES ($1) ON CONFLICT (game_id) DO NOTHING", {game_id});
+        auto lock = [&]
+        {
+            return database.query("WITH counters AS MATERIALIZED (SELECT 1 FROM game_storage WHERE game_id = $1 FOR UPDATE), "
+                                  "first AS MATERIALIZED (SELECT count(*) AS locked FROM counters) "
+                                  "SELECT g.nodes FROM first CROSS JOIN LATERAL (SELECT nodes FROM realtime_games WHERE game_id = $1 AND first.locked >= 0 FOR UPDATE) AS g",
+                                  {game_id});
+        };
 
-        nodes = std::stoll(*database.query("SELECT nodes FROM realtime_games WHERE game_id = $1 FOR UPDATE", {game_id}).front()[0]);
+        auto rows = lock();
+
+        if (rows.empty())
+        {
+            database.query("INSERT INTO realtime_games (game_id) VALUES ($1) ON CONFLICT (game_id) DO NOTHING", {game_id});
+            rows = lock();
+        }
+
+        nodes = std::stoll(*rows.front()[0]);
     }
 
     int64_t next_revision(Database &database, const std::string &game_id, int nodes_change, const std::string &path, const Value &value)

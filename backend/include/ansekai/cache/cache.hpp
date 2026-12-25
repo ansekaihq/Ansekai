@@ -42,7 +42,7 @@ namespace ansekai::cache
     struct Owner
     {
         std::string account;
-        int64_t memory = 0;     // The part of memory that is always there, less when this server promised more than it has
+        int64_t memory = 0;     // The part of memory that is always there, less when the accounts here use more of theirs than there is
         int64_t disk = 0;       // The cloud saves that the cache may take
         int64_t disk_room = 0;  // What the cloud saves of the account have free now, its cache on disk not counted
         int64_t game_disk = -1; // What the game allows itself on disk inside the plan, -1 is all of the plan

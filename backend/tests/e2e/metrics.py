@@ -53,15 +53,17 @@ def test_metrics(admin, path):
 
     # A point every second here, the calls above land in one of the next ones
     ending = time.time() + 15
-    server = game = None
+    server = None
+    calls = 0
 
     while time.time() < ending:
         status, body = admin_metrics("range=1h")
         points = body.get("series", {}).get("points", [])
         server = next((point for point in points if point.get("requests", 0) > 0), None)
-        game = next((point for point in game_metrics("range=1h")[1].get("points", []) if point.get("calls", 0) > 0), None)
+        # The calls may lie in two points, a second ends whenever it likes
+        calls = sum(point.get("calls", 0) for point in game_metrics("range=1h")[1].get("points", []))
 
-        if server and game:
+        if server and calls >= 5:
             break
 
         time.sleep(0.5)
@@ -69,7 +71,7 @@ def test_metrics(admin, path):
     check(server is not None and body["node"] and body["nodes"], f"the server has points with its requests, got {body}")
     check(all(key in server for key in ("p95", "queries", "cpu", "memory", "connections", "rooms", "lateTicks")) and server["memory"] > 0, f"and every number, got {server}")
     check(server["queries"] > 0, "PostgreSQL is counted too")
-    check(game is not None and game["calls"] >= 5, f"the game has points with its calls, got {game}")
+    check(calls >= 5, f"the game has points with its calls, got {calls}")
 
     other = new_account("metrics.other@example.com")
     check(game_metrics("range=24h", cookie=other)[0] == 404, "another account sees no graphs of this game")

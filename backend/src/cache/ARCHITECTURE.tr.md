@@ -84,7 +84,7 @@ Bulut kayıtları için yer açma: `usage/accounts.cpp`, `make_room(account, byt
 - Kura açılamaz ya da bucket yapılamaz: `open` `std::runtime_error` fırlatır, başlangıç başarısız olur.
 - Disk yazması başarısız: `Result::Failed`, HTTP 503 `cache_unavailable`.
 - Tahliyeden sonra bile yer yok: `Result::Full`, HTTP 403 `cache_full`; yeni nesne silinir.
-- Buradaki hesapların planları birlikte `ANSEKAI_CACHE_MEMORY`'den fazla bellek veriyor: bellek doluyken her pay aynı oranda küçülür. `keeps_promises` bunu söyler ve adminler uyarı alır.
+- Buradaki hesaplar paylarının birlikte `ANSEKAI_CACHE_MEMORY`'den fazlasını kullanıyor: bellek doluyken her pay aynı oranda küçülür. Bir planın verip kimsenin kullanmadığı bellek sayılmaz. `keeps_promises` bunu söyler ve adminler uyarı alır.
 - Nesne silme başarısız: yalnız loglanır; çöp bir sonraki başlangıca kalır, `open` eski deponun dosyalarını siler. Bu, küçük önbellekte de büyüğünde de aynı kısa süreyi alır. Key tablolardan zaten çıkmıştır.
 - Okurken disk nesnesi yok: okuma "bulunamadı" döner.
 - Çökme ya da yeniden başlatma: tüm key'ler bilerek kaybolur.

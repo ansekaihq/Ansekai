@@ -32,7 +32,7 @@ Called by Next's router for the URL `/dashboard/account`. The nav (`dashboard-na
 Sets the browser tab title to "Account · Ansekai".
 
 #### `Account()` (async, private)
-Fetches the current user, billing info and game list in parallel (`getCurrentUser`, `getBilling`, `getGames` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the `name` of the matching entry in `plans` (from `@/lib/site-data`), else the raw plan id. Renders:
+Fetches the current user (`getCurrentUser` from `@/lib/auth`). If there is no user it calls `redirect("/login")`. Only then it fetches billing info and the game list in parallel (`getBilling`, `getGames`): without an account `getGames` throws. Computes a plan label: "Unlimited" when `user.plan === "unlimited"`, else the `name` of the matching entry in `plans` (from `@/lib/site-data`), else the raw plan id. Renders:
 - `ProfileCard` with email, displayName, avatar.
 - `EmailCard` with email and `hasPassword={user.hasPassword !== false}` (so if the field is missing it is treated as "has a password").
 - `TelegramCard` (renders nothing if the server has no bot).

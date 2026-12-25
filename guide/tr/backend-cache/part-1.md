@@ -131,7 +131,7 @@ Bir tier'ın key'leri, son kullanılandan başlayarak; bellek için bir, disk i�
 Hesap başına: `id`, kullanılan `memory` (diskteki key'lerinin bellekte tuttuğuyla) ve `disk` baytları, `guarantee` (planın bellek payı, son yazma yeniler) ve `orders`. Oyun başına: `id`, `usage` ve `orders`.
 
 #### Global değişkenler (özel)
-`mutex` (disk çalışırken asla, çok sayıda key giderken de yalnız `kAtOnce` key boyunca tutulur), `items` (her item'ın içindeki `id`'ye göre), `expiries`, `accounts` (key'i kalmayan bir sonraki sweep ile gider), `games`, `players` (id'nin başına göre), `node`, `uses` (`Item::used`'ın sayacı), `budget` (bu sunucunun bellek sınırı), `promised` (hesapların garantilerinin toplamı), `broke_promise_at` (bir payın planın dediğinden küçük kaldığı an), `store` (Kura deposu), `next_object` (`o17` gibi nesne adlarının sayacı), `short_of_room` (disk bir değeri almadı), `stripes`. `garbage_mutex` altında: `garbage` ve `run`'ı uyandıran `garbage_there`.
+`mutex` (disk çalışırken asla, çok sayıda key giderken de yalnız `kAtOnce` key boyunca tutulur), `items` (her item'ın içindeki `id`'ye göre), `expiries`, `accounts` (key'i kalmayan bir sonraki sweep ile gider), `games`, `players` (id'nin başına göre), `node`, `uses` (`Item::used`'ın sayacı), `budget` (bu sunucunun bellek sınırı), `broke_promise_at` (bir payın planın dediğinden küçük kaldığı an), `store` (Kura deposu), `next_object` (`o17` gibi nesne adlarının sayacı), `short_of_room` (disk bir değeri almadı), `stripes`. `garbage_mutex` altında: `garbage` ve `run`'ı uyandıran `garbage_there`.
 
 #### `now_ms()`
 1970'ten beri milisaniye olarak şu anki zaman.
@@ -178,8 +178,11 @@ Item'ı hesabının ve oyununun sırasında başa taşır ve ona yeni bir `used`
 #### `oldest(order, keep)`
 Bir sıranın en uzun süre önce kullanılmış key'i, ama asla şu an yazılan `keep` değil. Yoksa `nullptr`.
 
-#### `oldest_lent(keep)`
-Payından fazlasını tutan hesaplar arasında en uzun süre önce kullanılmış key, iki katmandan herhangi birinde: diskteki bir key de bellek tutar. Buradaki hesapların planları birlikte sunucunun sahip olduğundan fazla bellek veriyorsa (`promised`, `budget`'tan büyükse) her pay aynı oranda küçülür; böylece ilk gelen hesaplar ötekilere de bir şey bırakır. O anı `broke_promise_at` içine yazar.
+#### `fair_share(writer, grow)`
+Bellek doluyken her hesabın planının ne kadarına kesin sahip olduğu, 1 tamamıdır. Yalnızca bir hesabın payından gerçekten kullandığı sayılır, yazanın eklemek üzere olduğuyla birlikte; bu yüzden birkaç key'i olan büyük bir plan ötekilerden bir şey almaz. Hesaplar paylarının `budget`'tan fazlasını kullanıyorsa pay, olabileceği en küçük değerden yukarı çıkar, en çok `kShareRounds` tur: payından azına ihtiyacı olan hesaplar kalanını ötekilere bırakır. O anı `broke_promise_at` içine yazar. Her hesaba sorar, bu yüzden `fit_memory` payı bir süre saklar: belleğin 256'da biri yazılana (`kSharesAMemory`), bir saniye geçene (`kShareFor`) ya da saklanan paya göre kimsenin fazlası kalmayana kadar.
+
+#### `oldest_lent(keep, share)`
+Payından fazlasını tutan hesaplar arasında en uzun süre önce kullanılmış key, iki katmandan herhangi birinde: diskteki bir key de bellek tutar. Pay, planın garantisi çarpı `fair_share`'in verdiği orandır.
 
 #### `fit_memory(account, grow, keep, objects)`
 Node belleğinde `grow` bayt için yer açar. `node.memory + grow > budget` olduğu sürece `oldest_lent`'in verdiğini düşürür, `keep`'i (yeniden yazılan key) asla. Kimse payından fazlasını tutmuyorsa yazan hesap kendine yer açar: kendi en eski key'i gider. Hiç key'i yoksa false döner. Anlamı: payının içindeki bir hesap ötekilerden güvendedir.

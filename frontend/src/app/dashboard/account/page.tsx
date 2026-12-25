@@ -19,11 +19,14 @@ export const metadata: Metadata = {
 };
 
 async function Account() {
-  const [user, billing, games] = await Promise.all([getCurrentUser(), getBilling(), getGames()]);
+  const user = await getCurrentUser();
 
   if (!user) {
     redirect("/login");
   }
+
+  // Only once somebody is signed in: without an account the list of games is an error and not an empty one
+  const [billing, games] = await Promise.all([getBilling(), getGames()]);
 
   const plan = user.plan === "unlimited" ? "Unlimited" : (plans.find((item) => item.id === user.plan)?.name ?? user.plan);
 

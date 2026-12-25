@@ -38,6 +38,23 @@
   color: var(--ink);
 }
 
+/* Many or long names go over two lines, with one line it looks the same as before */
+@media (max-width: 560px) {
+  .segmented {
+    border-radius: 1.5rem;
+  }
+
+  .thumb {
+    border-radius: 1.25rem;
+  }
+
+  .segmented button {
+    padding: 0.45rem 0.35rem;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .thumb {
     transition: none;

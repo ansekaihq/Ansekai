@@ -169,7 +169,7 @@ Nelere bakılır:
 - `read_bytes` en çok 1 MiB; `get_object` çağıranın `max_size` değeriyle sınırlı.
 - Bir süpürme en çok üç saniye çalışır, karşılaştırmanın bir adımı 1000 ada bakar; compaction her 120. süpürmede.
 - Disk `min(512 MiB, disk/20)` boş bırakır.
-- Oyuncu başına dosya sayısı varsayılan 100, ayar üst sınırı 10000. Bir oyunun 10000 dosyası, ya da daha çoksa planının bulut kaydının her 16 KB'ı için bir dosyası, ve 10000 boş klasörü olabilir: Kura her nesnenin adını bellekte tutar.
+- Oyuncu başına dosya sayısı varsayılan 100, ayar üst sınırı 10000. Bir hesabın, silinip henüz temizlenmemiş olanlar dahil bu sunucudaki bütün oyunlarında 10000 dosyası ya da daha çoksa planının bulut kaydının her 16 KB'ı için bir dosyası, bir oyunun da 10000 boş klasörü olabilir: Kura her nesnenin adını bellekte tutar.
 
 ## 8. Nasıl test edilir
 

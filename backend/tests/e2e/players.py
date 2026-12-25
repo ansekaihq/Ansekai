@@ -453,6 +453,35 @@ def test_guest_cleanup():
     time.sleep(6)
     check(fresh in players_left(), "nothing goes once it is off")
 
+    # Many go in steps, and a game whose guests can't go holds up no other: its rows refuse to be deleted here
+    check(give_plan(owner, "live") == 200, "plan for a second game")
+    stuck_id = json.loads(create_game(owner, "Stuck Game")[2])["game"]["id"]
+    check(call("POST", "/api/game/auth-method", {"gameId": stuck_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests of the other game")
+    main_sql(f"CREATE FUNCTION stay() RETURNS trigger AS $$ BEGIN IF OLD.game_id = '{stuck_id}' THEN RAISE EXCEPTION 'this one stays'; END IF; RETURN OLD; END $$ LANGUAGE plpgsql")
+    main_sql("CREATE TRIGGER stay BEFORE DELETE ON players FOR EACH ROW EXECUTE FUNCTION stay()")
+
+    for one, count in [(stuck_id, 3), (game_id, 140)]:
+        main_sql(f"INSERT INTO players (game_id, created_at, last_seen_at, last_sign_in_at) SELECT '{one}', now() - interval '100 days', now() - interval '100 days', "
+                 f"now() - interval '100 days' FROM generate_series(1, {count})")
+        check(call("POST", "/api/game/guest-cleanup", {"gameId": one, "days": 90}, cookie=owner)[0] == 200, "the cleanup is on")
+        main_sql(f"UPDATE game_tokens SET guests_from = now() - interval '200 days' WHERE game_id = '{one}'")
+
+    idle_left = lambda one: int(main_sql(f"SELECT count(*) FROM players WHERE game_id = '{one}' AND email IS NULL AND last_seen_at < now() - interval '99 days'"))
+    ending = time.time() + 40
+
+    while idle_left(game_id) and time.time() < ending:
+        time.sleep(0.5)
+
+    check(idle_left(game_id) == 0, f"all idle guests go, {idle_left(game_id)} are left")
+    time.sleep(6)  # At least one more sweep tries the others
+    check(idle_left(stuck_id) == 3, "the ones that can't go are still there")
+    main_sql("DROP TRIGGER stay ON players; DROP FUNCTION stay()")
+
+    while idle_left(stuck_id) and time.time() < ending + 20:
+        time.sleep(0.5)
+
+    check(idle_left(stuck_id) == 0, "and go once they can")
+
 
 def test_player_goes_while_it_writes():
     """Deleting players and writing their data take the same rows, whoever comes first the other one gets a plain answer."""

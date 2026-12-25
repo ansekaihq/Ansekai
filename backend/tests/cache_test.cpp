@@ -145,7 +145,40 @@ namespace
         ANSEKAI_CHECK(ansekai::cache::disk_bytes("smaller") == 0);
     }
 
-    // The plans together give more memory than there is: the accounts that came first don't leave the others without any
+    // A plan with a lot of memory and one key in it takes nothing from the others: their parts are whole for as long as what is really used of them fits
+    void leaves_what_nobody_uses()
+    {
+        Owner big = owner("big", kBudget * 50);
+        Owner first = owner("first", kBudget / 3);
+        Owner second = owner("second", kBudget / 3);
+
+        ANSEKAI_CHECK(put(big, "big", "", "one", Tier::Memory));
+
+        for (int index = 0; index < 9000; index++)
+        {
+            ANSEKAI_CHECK(put(first, "first", "", "k" + std::to_string(index), Tier::Memory));
+        }
+
+        ANSEKAI_CHECK(ansekai::cache::game_usage("first").memory > kBudget / 2); // It borrows what is free
+
+        for (int index = 0; index < 9000; index++)
+        {
+            ANSEKAI_CHECK(put(second, "second", "", "k" + std::to_string(index), Tier::Memory));
+        }
+
+        // The second took back what was borrowed, the part of the first stayed, and so did the key of the big one
+        int64_t held = ansekai::cache::game_usage("first").memory;
+
+        ANSEKAI_CHECK(held > kBudget / 3 - kBudget / 20 && held <= kBudget / 3 && there("first", "", "k8999") && there("big", "", "one"));
+        ANSEKAI_CHECK(ansekai::cache::keeps_promises() && ansekai::cache::node_usage().memory <= kBudget);
+
+        for (const char *game : {"big", "first", "second"})
+        {
+            ansekai::cache::drop_game(game);
+        }
+    }
+
+    // The accounts together use more of their parts than there is: the ones that came first don't leave the others without any
     void shares_what_there_is()
     {
         ANSEKAI_CHECK(ansekai::cache::keeps_promises());
@@ -167,7 +200,7 @@ namespace
             ANSEKAI_CHECK(put(late, "late", "", "k" + std::to_string(index), Tier::Memory));
         }
 
-        // Its part is a fifth of all that was promised, so it has a fifth of what there is
+        // Its part is a fifth of all the parts that are used, so it has a fifth of what there is
         int64_t held = ansekai::cache::game_usage("late").memory;
 
         ANSEKAI_CHECK(held > kBudget / 6 && held < kBudget / 3 && there("late", "", "k1499"));
@@ -252,6 +285,7 @@ int main()
     ansekai::cache::drop_game("safe");
     ansekai::cache::drop_game("first");
     ansekai::cache::drop_game("second");
+    leaves_what_nobody_uses();
     shares_what_there_is();
 
     keeper.request_stop();

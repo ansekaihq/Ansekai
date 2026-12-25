@@ -40,7 +40,7 @@ Write by a client:
 client set {path,value,version?}
   open_call: access of path must be Shared (else 403 read_only_path)
   write_value: data::storable, size <= 4096, set_node
-     set_node: BEGIN; lock_game (row lock realtime_games); version check;
+     set_node: BEGIN; lock_game (game_storage, then realtime_games); version check;
                node limit 10000; next_revision (+ realtime_changes row, trim to 1000);
                upsert realtime_nodes; usage::fits_plan; COMMIT   (any early return = rollback)
   announce -> publish(reader_of(access_of(path)))
@@ -86,7 +86,7 @@ changes.release();     // queued announcements run now
 
 - `Hub::mutex_` guards `games_`, `next_id_` and each channel's `paths_`. `Hub::count_mutex_` guards `by_game_` (separate lock). `Hub::open_` is atomic. `Channel::player_until_` is atomic.
 - `push_` is never called while the hub mutex is held (a dying channel locks the mutex in its destructor). The hub holds only weak pointers, so it does not keep dead connections alive. The push callbacks post work to the transport worker loop (for example `worker.loop.post` in `http/server.cpp`), so `push_` can be called from any thread.
-- Database: every write goes through `lock_game` (`SELECT ... FOR UPDATE` on the game row), so writes of one game are serialized and revisions never skip. Different games do not block each other.
+- Database: every write goes through `lock_game` (`FOR UPDATE` on the counters of the game and then on its row, the order of every write of its data), so writes of one game are serialized and revisions never skip. Different games do not block each other.
 - `HeldChanges` is thread-local. Nesting two on one thread is not supported (the constructor clears the queue, the inner destructor stops the outer hold).
 
 ## How it fails and recovers

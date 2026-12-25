@@ -84,7 +84,7 @@ Make room for cloud saves: `usage/accounts.cpp` calls `make_room(account, bytes)
 - Kura cannot open or the bucket cannot be made: `open` throws `std::runtime_error`, startup fails.
 - Disk write fails: `Result::Failed`, HTTP 503 `cache_unavailable`.
 - No room even after eviction: `Result::Full`, HTTP 403 `cache_full`; the new object is deleted.
-- The plans of the accounts here give more memory together than `ANSEKAI_CACHE_MEMORY`: every part is smaller by as much while the memory is full. `keeps_promises` says so and the admins get an alert.
+- The accounts here use more of their parts together than `ANSEKAI_CACHE_MEMORY`: every part is smaller by as much while the memory is full. What a plan gives and nobody uses doesn't count. `keeps_promises` says so and the admins get an alert.
 - Object delete fails: logged only; garbage stays until the next start, when `open` removes the files of the old store. That takes the same moment for a small cache and a big one. The key is already gone from the tables.
 - Disk object missing at read time: read returns a miss.
 - Crash or restart: all keys are lost on purpose.

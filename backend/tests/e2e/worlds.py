@@ -310,10 +310,13 @@ def test_worlds():
     check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Sketch"})[1].get("error") == "name_taken", "a rename to a taken name")
     check(panel("POST", "/api/game/worlds/rename", {"gameId": game_id, "worldId": world["id"], "name": "Arena 2"})[0] == 200, "a new name")
     check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]}, cookie=stranger)[0] == 404, "nobody else deletes it")
+    had = sql(DATABASE, f"SELECT string_agg(DISTINCT 'worlds/' || game_id || '/' || hash, ' ') FROM world_versions WHERE world_id = '{world['id']}'").split()
     watch_trash()
     check(panel("POST", "/api/game/worlds/delete", {"gameId": game_id, "worldId": world["id"]})[0] == 200, "the owner does")
-    gone = trashed(f"worlds/{game_id}/")
-    check(gone == "2", f"both of its files go to the trash, got {gone}")
+
+    # Only its own: the comparison of the files may put one that went before into the trash a second time
+    gone = [name for name in had if trashed(name) == "1"]
+    check(len(had) == 2 and gone == had, f"both of its files go to the trash, got {gone} of {had}")
     check(swept(f"worlds/{game_id}/"), "and the sweep takes them from Kura")
     unwatch_trash()
     check([item["name"] for item in worlds()["worlds"]] == ["From CI", "Sketch"], "the others stay")
@@ -433,6 +436,7 @@ end)
     sql(DATABASE, f"INSERT INTO cheat_logs (game_id, template_name, message) VALUES ('{game_id}', 'duel', '{{\"player\":\"someone\"}}')")
     name = json.loads(call("GET", f"/api/game?id={game_id}", cookie=owner)[2])["game"]["name"]
     check(call("POST", "/api/game/delete", {"gameId": game_id, "name": name}, cookie=owner)[0] == 200, "the game of the worlds is deleted")
+    time.sleep(6)  # Its rooms end now and write their last lines with the next tick, not 60 days later
     sql(DATABASE, f"UPDATE games SET deleted_at = now() - interval '61 days' WHERE id = '{game_id}'")
     ending = time.time() + 30
 

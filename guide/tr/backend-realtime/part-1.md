@@ -179,7 +179,7 @@ Makronun sırasındaki bir satırdan `Node` oluşturur.
 `players`, `shared`, `server` kendi enum değerlerine eşlenir; başka her şey `Public` olur.
 
 #### `lock_game(database, game_id, nodes&)` (özel)
-Oyunun satırı yoksa `realtime_games` içine ekler, sonra `SELECT ... FOR UPDATE` yapar ve düğüm sayısını döndürür. Her yazma buradan geçer; böylece bir oyuna yazmalar sıraya dizilir, revizyonlar atlamaz ve sayı doğru olur. Bir transaction içinde çalışmalıdır.
+Oyunun sayaçlarını (`game_storage`), sonra `realtime_games` içindeki satırını kilitler, satır yoksa ekler, ve düğüm sayısını döndürür. Bir oyunun verisinin diğer bütün yazmalarında olduğu gibi (`data::line_up`) sayaçlar önce gelir: bir oyuncunun verisini yazmış bir çalışma onları zaten tutar ve sonra bu satırı ister, tersi sırada ikisi birbirini beklerdi. Her yazma buradan geçer; böylece bir oyuna yazmalar sıraya dizilir, revizyonlar atlamaz ve sayı doğru olur. Bir transaction içinde çalışmalıdır.
 
 #### `next_revision(database, game_id, nodes_change, path, value)` (özel)
 Revizyonu 1, düğüm sayısını `nodes_change` kadar artırır, `realtime_changes` içine bir satır ekler (value jsonb olarak, silme için null), son 1000'den eski değişiklik satırlarını siler. Yeni revizyonu döndürür.

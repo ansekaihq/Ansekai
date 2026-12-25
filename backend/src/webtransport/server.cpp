@@ -357,6 +357,7 @@ namespace ansekai::webtransport
         Options options;
         std::optional<tsunagi::Loop> loop; // Made on the thread of run(), io_uring belongs to the thread that made it
         std::optional<UdpSocket> socket;
+        std::chrono::steady_clock::time_point told_error; // Of the socket, one that stays is told now and then
         SSL_CTX *tls = nullptr;
         std::array<uint8_t, 32> reset_secret{};
         std::array<uint8_t, 32> retry_secret{};
@@ -2656,12 +2657,12 @@ void Server::run()
         running_info = {{"port", state.options.port}, {"certificateHash", certificate_hash(state.options.certificate)}};
     }
 
-    state.socket->on_recv([&state, told = std::chrono::steady_clock::time_point()](tsunagi::net::udp::RecvResult packet) mutable
+    state.socket->on_recv([&state](tsunagi::net::udp::RecvResult packet)
     {
-        // The socket receives again a moment later. An error that stays is told now and then
-        if (!packet && packet.error() != std::errc::operation_canceled && std::chrono::steady_clock::now() - told > kTellErrors)
+        // The socket receives again a moment later
+        if (!packet && packet.error() != std::errc::operation_canceled && std::chrono::steady_clock::now() - state.told_error > kTellErrors)
         {
-            told = std::chrono::steady_clock::now();
+            state.told_error = std::chrono::steady_clock::now();
             std::cerr << "quic " << state.options.address << ":" << state.options.port << ": a packet didn't come in, " << packet.error().message() << std::endl;
         }
 

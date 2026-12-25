@@ -32,7 +32,7 @@ Next'in yönlendiricisi (router) tarafından `/dashboard/account` adresi için �
 Tarayıcı sekmesi başlığını "Account · Ansekai" yapar.
 
 #### `Account()` (async, private)
-Mevcut kullanıcıyı, fatura bilgisini ve oyun listesini paralel olarak çeker (`@/lib/auth` içinden `getCurrentUser`, `getBilling`, `getGames`). Kullanıcı yoksa `redirect("/login")` çağırır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `plans` içindeki (`@/lib/site-data`) eşleşen kaydın `name` değeri, o da yoksa ham plan id'si. Şunları çizer:
+Mevcut kullanıcıyı çeker (`@/lib/auth` içinden `getCurrentUser`). Kullanıcı yoksa `redirect("/login")` çağırır. Fatura bilgisini ve oyun listesini ancak ondan sonra paralel olarak çeker (`getBilling`, `getGames`): hesap olmadan `getGames` hata fırlatır. Bir plan etiketi hesaplar: `user.plan === "unlimited"` ise "Unlimited", değilse `plans` içindeki (`@/lib/site-data`) eşleşen kaydın `name` değeri, o da yoksa ham plan id'si. Şunları çizer:
 - `ProfileCard`: email, displayName, avatar ile.
 - `EmailCard`: email ve `hasPassword={user.hasPassword !== false}` ile (yani alan yoksa "parolası var" sayılır).
 - `TelegramCard` (sunucuda bot yoksa hiçbir şey çizmez).

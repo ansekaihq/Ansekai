@@ -53,7 +53,7 @@ using json = nlohmann::json;
  */
 constexpr int64_t kMinFileSize = 1000;
 constexpr int kMaxFilesPerPlayer = 10000;
-constexpr int64_t kMinFilesInGame = 10000;     // Files a game may have on every plan
+constexpr int64_t kMinFiles = 10000;           // Files an account may have on every plan, in all of its games on this server
 constexpr int64_t kBytesForFile = 16 * 1024;   // And one more for this much of the cloud saves of the plan: the store keeps the name of every file in memory
 constexpr int kMaxFoldersInGame = 10000;       // Empty folders the panel made
 constexpr int kSweepBatch = 200;
@@ -64,6 +64,7 @@ constexpr int kShareEvery = 12;        // Sweeps, a minute
 constexpr std::chrono::seconds kSweepFor(3);                              // The work of one sweep, more than a client can throw away in a period
 constexpr uint64_t kMostWaitingOfGame = uint64_t(2) * 1024 * 1024 * 1024; // Bytes of deleted files that wait for one game,
 constexpr int kMostFilesWaiting = 10000;                                  // and how many: the store keeps the name of every one in memory
+constexpr int kMostFilesOfAccount = 50000;                                // Of all games of an account together, also of those it deleted
 constexpr std::size_t kMostRefused = 100000;
 constexpr std::size_t kLookPage = 1000; // Objects or rows that are compared in one step, a step runs with a sweep
 constexpr std::chrono::minutes kFirstLook(10); // The first comparison comes this long after the start
@@ -604,21 +605,22 @@ Commit ansekai::storage::commit_file(Database &database, const NewFile &file, in
 
     result = file_from(rows.front());
 
-    // The trigger holds the row of the account now, nobody else can move this number
+    // This holds the row of the account, the trigger does it only for a file with bytes: nobody else can move these numbers
     // Files share the cloud saves with everything else of the account
-    const auto used = database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {file.game_id}).front();
+    const auto used =
+        database.query("SELECT u.storage_bytes + u.file_bytes, u.plan, u.id FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1 FOR NO KEY UPDATE OF u", {file.game_id}).front();
 
     if (!ansekai::usage::saves_fit(database, *used[2], *used[1], std::stoll(*used[0])))
     {
         return Commit::StorageFull;
     }
 
-    // An empty file is no bytes but still a file
+    // An empty file is no bytes but still a file. The ones of a deleted game count until they are gone, or a new game in its place would have room again
     if (!file.replace)
     {
-        auto count = database.query("SELECT count(*) FROM storage_files WHERE game_id = $1", {file.game_id});
+        auto count = database.query("SELECT COALESCE(sum(s.files), 0) FROM games g JOIN game_storage s ON s.game_id = g.id WHERE g.owner_id = $1 AND g.purged_at IS NULL", {*used[2]});
 
-        if (std::stoll(*count.front()[0]) > std::max(kMinFilesInGame, ansekai::auth::find_plan(*used[1])->storage_bytes / kBytesForFile))
+        if (std::stoll(*count.front()[0]) > std::max(kMinFiles, ansekai::auth::find_plan(*used[1])->storage_bytes / kBytesForFile))
         {
             return Commit::TooManyFiles;
         }
@@ -962,10 +964,12 @@ namespace
     void keep_to_share(Database &database, tsunagi::Loop &loop, std::chrono::steady_clock::time_point until)
     {
         take_all(database, loop,
-                 "SELECT object, bytes FROM (SELECT object, bytes, sum(bytes) OVER newest AS held, row_number() OVER newest AS place FROM storage_trash "
-                 "WHERE due_at <= now() AND due_at > '-infinity' WINDOW newest AS (PARTITION BY game ORDER BY due_at DESC, object)) AS waiting "
-                 "WHERE held > $1 OR place > $2 LIMIT $3",
-                 {std::to_string(kMostWaitingOfGame), std::to_string(kMostFilesWaiting)}, "0", until);
+                 "SELECT object, bytes FROM (SELECT t.object, t.bytes, sum(t.bytes) OVER newest AS held, row_number() OVER newest AS place, "
+                 "row_number() OVER (PARTITION BY COALESCE(g.owner_id::text, t.game) ORDER BY t.due_at DESC, t.object) AS of_account "
+                 "FROM storage_trash t LEFT JOIN games g ON g.id::text = t.game "
+                 "WHERE t.due_at <= now() AND t.due_at > '-infinity' WINDOW newest AS (PARTITION BY t.game ORDER BY t.due_at DESC, t.object)) AS waiting "
+                 "WHERE held > $1 OR place > $2 OR of_account > $3 LIMIT $4",
+                 {std::to_string(kMostWaitingOfGame), std::to_string(kMostFilesWaiting), std::to_string(kMostFilesOfAccount)}, "0", until);
     }
 
     // Remove the bytes that are due and shrink the store now and then

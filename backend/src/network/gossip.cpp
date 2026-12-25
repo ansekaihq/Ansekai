@@ -1468,7 +1468,9 @@ void ansekai::network::gossip::run(const Config &config)
     state.port = config.gossip_port;
     uint16_t port = config.gossip_port;
 
-    socket.on_recv([&state, port, told = Clock::time_point()](tsunagi::net::udp::RecvResult packet) mutable
+    Clock::time_point told; // Outside of the callback, the socket calls copies of it
+
+    socket.on_recv([&state, port, &told](tsunagi::net::udp::RecvResult packet)
     {
         // The socket receives again a moment later. An error that stays is told now and then
         if (!packet)

@@ -179,7 +179,7 @@ Builds a `Node` from a row in the order of the macro.
 `players`, `shared`, `server` map to their enum; anything else is `Public`.
 
 #### `lock_game(database, game_id, nodes&)` (private)
-Inserts the row of the game in `realtime_games` if missing, then `SELECT ... FOR UPDATE`, returning the node count. Every write goes through this, so writes to one game are serialized, revisions never skip, and the count is right. It must run inside a transaction.
+Locks the counters of the game (`game_storage`) and then its row in `realtime_games`, which it makes when it is missing, and returns the node count. The counters come first like in every other write of the data of a game (`data::line_up`): a run that wrote data of a player holds them already and wants this row next, the other way round the two would wait for each other. Every write goes through this, so writes to one game are serialized, revisions never skip, and the count is right. It must run inside a transaction.
 
 #### `next_revision(database, game_id, nodes_change, path, value)` (private)
 Adds 1 to the revision and `nodes_change` to the count, inserts a row in `realtime_changes` (value as jsonb, null for delete), deletes change rows older than the last 1000. Returns the new revision.

@@ -40,7 +40,7 @@ Bir istemcinin yazması:
 client set {path,value,version?}
   open_call: yolun erişimi Shared olmalı (yoksa 403 read_only_path)
   write_value: data::storable, boyut <= 4096, set_node
-     set_node: BEGIN; lock_game (realtime_games satır kilidi); version kontrolü;
+     set_node: BEGIN; lock_game (game_storage, sonra realtime_games); version kontrolü;
                10000 düğüm limiti; next_revision (+ realtime_changes satırı, 1000'e kırp);
                realtime_nodes upsert; usage::fits_plan; COMMIT   (erken dönüş = rollback)
   announce -> publish(reader_of(access_of(path)))
@@ -86,7 +86,7 @@ changes.release();     // kuyruktaki duyurular şimdi çalışır
 
 - `Hub::mutex_`, `games_`, `next_id_` ve her kanalın `paths_` kümesini korur. `Hub::count_mutex_`, `by_game_` sayacını korur (ayrı kilit). `Hub::open_` ve `Channel::player_until_` atomiktir.
 - Hub mutex'i tutulurken `push_` asla çağrılmaz (ölen bir kanal yıkıcısında mutex'i tekrar alır). Hub yalnızca weak pointer tutar; böylece ölü bağlantıları hayatta tutmaz. Push fonksiyonları işi taşıyıcının worker döngüsüne gönderir (örneğin `http/server.cpp` içinde `worker.loop.post`), yani `push_` herhangi bir thread'den çağrılabilir.
-- Veritabanı: her yazma `lock_game` üzerinden geçer (oyun satırında `SELECT ... FOR UPDATE`). Bir oyunun yazmaları sıraya girer ve revizyonlar atlamaz. Farklı oyunlar birbirini beklemez.
+- Veritabanı: her yazma `lock_game` üzerinden geçer (önce oyunun sayaçlarında, sonra satırında `FOR UPDATE`, verisinin her yazmasındaki sıra). Bir oyunun yazmaları sıraya girer ve revizyonlar atlamaz. Farklı oyunlar birbirini beklemez.
 - `HeldChanges` thread'e özeldir. Bir thread'de iki tanesini iç içe kullanmak desteklenmez (kurucu kuyruğu temizler, içteki yıkıcı dıştaki tutmayı durdurur).
 
 ## Nasıl bozulur ve nasıl toparlanır

@@ -38,7 +38,7 @@ const accessStyle: Record<StorageAccess, string> = {
 const problems: Record<string, string> = {
   file_too_large: "Bigger than this game allows.",
   storage_full: "The plan has no room left.",
-  too_many_files: "The game has as many files as its plan allows.",
+  too_many_files: "Your games have as many files as your plan allows.",
   too_many_folders: "The game has 10,000 empty folders already.",
   game_locked: "The plan has no room for this game, nothing new goes into it.",
   invalid_file_name: "This name can't be used.",

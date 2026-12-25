@@ -109,13 +109,13 @@ Runs one JSON call of a plugin (called from `plugins/vm.cpp`; `client_call` is a
 #### Constants of the file
 - `kMinFileSize` = 1000: smallest `maxFileSize` setting that `parse_settings` accepts.
 - `kMaxFilesPerPlayer` = 10000: biggest `maxFilesPerPlayer` setting it accepts.
-- `kMinFilesInGame` = 10000: files a game may have on every plan.
+- `kMinFiles` = 10000: files an account may have on every plan, in all of its games on this server together.
 - `kBytesForFile` = 16 KB: and one more for this much of the cloud saves of the plan, when that gives more. The store keeps the name of every file in memory.
 - `kMaxFoldersInGame` = 10000: empty folders of a game that the panel made.
 - `kSweepBatch` = 200: rows asked for at once. `kSweepFor` = 3 seconds: a sweep goes on with batch after batch for this long, more than a client can throw away between two sweeps.
 - `kSweepPeriod` = 5 seconds: the time between two sweeps.
 - `kCompactEvery` = 120: compaction every 120th sweep, about every 10 minutes. `kCompactInNeed` = 6: every 6th one while the disk is short of space.
-- `kShareEvery` = 12: every 12th sweep, once a minute, `keep_to_share` runs. `kMostWaitingOfGame` = 2 GB and `kMostFilesWaiting` = 10000: bytes and number of the deleted files that wait for one game.
+- `kShareEvery` = 12: every 12th sweep, once a minute, `keep_to_share` runs. `kMostWaitingOfGame` = 2 GB and `kMostFilesWaiting` = 10000: bytes and number of the deleted files that wait for one game. `kMostFilesOfAccount` = 50000: how many wait for all games of an account together, deleted ones too.
 - `kMostRefused` = 100000: refused uploads that wait in memory for the next sweep.
 - `kLookPage` = 1000: objects or rows that one step of the comparison looks at, a step runs with a sweep.
 - `kFirstLook` = 10 minutes: the first comparison comes this long after the start, or after `ANSEKAI_FILE_CHECK` when that is shorter.
@@ -208,7 +208,7 @@ Makes the upload visible in one transaction.
 1. Stand in line (`data::line_up`): the numbers of the game, then the player when there is one, so two uploads cannot both take the last place. If there is an owner and this is not a replace, count the player's files and return `TooManyFiles` at the limit.
 2. A replace does `UPDATE storage_files` (name only changes when non-empty, new content type, size, etag, object) restricted to the id and game, and to the owner when there is one. A new file does `INSERT`. No row returned gives `NotFound`.
 3. Asks the account's used space (`storage_bytes + file_bytes`); the database trigger already counted this row. If `usage::saves_fit` says no, returns `StorageFull`.
-4. For a new file: counts the files of the game, an empty one is a file too. More than `kMinFilesInGame` or `storage_bytes of the plan / kBytesForFile`, whichever is more, gives `TooManyFiles`. The trigger holds the row of the account by now, so uploads at once count each other.
+4. For a new file: counts the files of the account, an empty one is a file too (`game_storage.files`, migration 185). The ones of a deleted game count until it is purged, or a new game in its place would have room again. More than `kMinFiles` or `storage_bytes of the plan / kBytesForFile`, whichever is more, gives `TooManyFiles`. The trigger holds the row of the account by now, so uploads at once count each other.
 5. Deletes the trash row for the new object and commits. Returns `Done`.
 A trash row that isn't there anymore means that the sweep took the bytes, so the file is refused with `NotFound`: it would point to nothing.
 Early returns leave the `Transaction` to roll back when it goes out of scope (it is not committed). The caller then gives the new bytes up with `refuse_file`.
@@ -262,7 +262,7 @@ Gives up the uploads that `refuse_later` kept. An error of the database puts the
 Trash rows without a size get it from the store, `kLookPage` in one sweep: rows from before the sizes, and those of a world.
 
 #### `keep_to_share(database, loop, until)` (private)
-Keeps what waits of the deleted files of one game under `kMostWaitingOfGame` bytes and `kMostFilesWaiting` files. They are outside of its plan. One query adds the sizes up by game from the newest and gives the rows past a limit, so the oldest go.
+Keeps what waits of the deleted files of one game under `kMostWaitingOfGame` bytes and `kMostFilesWaiting` files, and of an account under `kMostFilesOfAccount`. They are outside of its plan. One query adds the sizes up by game from the newest and gives the rows past a limit, so the oldest go.
 
 #### `sweep(database, keep_deleted)` (private)
 One round, `kSweepFor` at most. `refuse_waiting` and `learn_sizes` first. Then the trash rows whose `due_at` was at least `keep_deleted` ago, the oldest first. While the disk is short of space (`missing_space`) the biggest rows go before their time, until as many bytes went as are missing, and the store is compacted at once. Every `kShareEvery`th round it calls `keep_to_share`. Every `kCompactEvery`th round (`kCompactInNeed` when short of space) it compacts the store (`kCompactBelow` = 0.5); a `Busy` result is ignored, other errors are printed.
@@ -411,7 +411,7 @@ Registers:
 | `kDefaultUrlSeconds` | 3600 | default signed link |
 | `kMinFileSize` | 1000 | smallest `maxFileSize` setting |
 | `kMaxFilesPerPlayer` | 10000 | biggest `maxFilesPerPlayer` setting |
-| `kMinFilesInGame`, `kBytesForFile` | 10000, 16 KB | files of a game: 10000, or one per 16 KB of the plan when that is more |
+| `kMinFiles`, `kBytesForFile` | 10000, 16 KB | files of an account in all of its games on this server: 10000, or one per 16 KB of the plan when that is more |
 | `kMaxFoldersInGame` | 10000 | empty folders of a game |
 | `kSweepBatch` / `kSweepPeriod` / `kSweepFor` | 200 / 5 s / 3 s | trash rows asked for at once, time between sweeps, time of one |
 | `kCompactEvery` / `kCompactInNeed` | 120 / 6 | sweeps between compactions, and while the disk is short of space |

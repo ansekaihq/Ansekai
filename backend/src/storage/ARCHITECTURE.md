@@ -169,7 +169,7 @@ What is checked:
 - `read_bytes` at most 1 MiB; `get_object` limited by the caller's `max_size`.
 - A sweep works for three seconds at most, a step of the comparison looks at 1000 names; compaction every 120th sweep.
 - Disk keeps free `min(512 MiB, disk/20)`.
-- Per-player file count default 100, max setting 10000. A game has 10000 files, or one per 16 KB of the cloud saves of its plan when that is more, and 10000 empty folders: Kura keeps the name of every object in memory.
+- Per-player file count default 100, max setting 10000. An account has 10000 files in all of its games on this server, deleted ones that aren't purged yet included, or one per 16 KB of the cloud saves of its plan when that is more, and a game 10000 empty folders: Kura keeps the name of every object in memory.
 
 ## 8. How it is tested
 
