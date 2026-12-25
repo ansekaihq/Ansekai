@@ -11,6 +11,7 @@
 #include "ansekai/network/homes.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/routes.hpp"
+#include "ansekai/plugins/code_cache.hpp"
 #include "ansekai/plugins/history.hpp"
 #include "ansekai/plugins/vm.hpp"
 #include "ansekai/rooms/matching.hpp"
@@ -744,7 +745,7 @@ namespace
     // New rooms take the new code, the open ones finish with the code they started with
     Response put_live(Database &database, const PanelCall &call, const std::string &name, const std::string &source, std::optional<int> version)
     {
-        auto compiled = ansekai::plugins::compile(source);
+        auto compiled = ansekai::plugins::compile_for(database, call.game, source);
 
         if (!compiled.error.empty())
         {
@@ -1025,6 +1026,16 @@ namespace
         }
 
         auto entry = ansekai::rooms::join(access.game_id, room, player.id);
+
+        // It is about to start and enough others wait for it already. The SDKs ask again after about this time, three times
+        if (!entry && entry.error() == "busy")
+        {
+            Response busy = error_response(503, "busy");
+
+            busy.headers.emplace_back("Retry-After", "2");
+
+            return busy;
+        }
 
         if (!entry)
         {

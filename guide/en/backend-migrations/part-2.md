@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 181 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
+# backend-migrations — part 2: migrations 128 to 186 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 181, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 186, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -270,6 +270,21 @@ Changes the page `rooms` of the docs with `replace` on its text: a room that cod
 
 ### `181_limits_docs.sql` — the docs of limits
 Changes sentences on the pages `cache`, `cluster`, `configuration`, `files`, `errors`, `player-data`, `luau`, `physics`, `worlds` and `lag-compensation` with `replace`: what a key of the cache takes in memory, the slowest upload, `player_not_found`, `database_unavailable` and `connection_lost`, and how code, a step of a world and a crash end.
+
+### `182_cache_parts_docs.sql` — the docs of the parts of the cache
+Changes a sentence on the page `cluster`: only what an account uses of its part counts, the parts get smaller when the accounts use more of them than there is.
+
+### `183_use_by_membership.sql` — a server that joins again counts from nothing
+`overage_use.joined` says when the membership of the server began that the kept numbers are of, in milliseconds, 0 for one that is over and for the main itself. `joined_for` is the `seen_at` it was written with: a main that goes back to an older build changes `seen_at` alone, and `joined` counts no more then. Rows from before are empty, the next look of `billing/counted.cpp` fills them in.
+
+### `184_room_writes.sql` — what a home did for rooms on other servers
+`room_writes` keeps for each game and server of its rooms the number of the last write that is done, under the name the server gave its side of the game, saved in the transaction of the writes. It is a table of its own because nobody else locks its rows. `rooms.told_use` is what a room on another server used in all when its home counted it last, and `told_at` the moment of the beat that said it: a main on an older build moves `beat_at` alone, the total counts no more then. Both are for an answer that got lost: what comes again counts once, also after a start of the home. Written by `rooms/network.cpp`.
+
+### `185_files_counted.sql` — the files of a game are counted
+`game_storage.files` counts the files of a game beside their bytes, the triggers of `storage_files` keep it (`add_files`). An empty file takes no bytes, and the limit of an account needs the number for all of its games. The second lock has 300 ms: an older server beside it takes the two tables in either order, and the migration goes back before PostgreSQL ends an upload for it.
+
+### `186_resting_code_docs.sql` — the docs of code that rests
+Changes a sentence on the pages `luau` and `files`: the code of a game the server ended with rests, and the files of an account count together.
 
 ## Settings, constants and limits
 

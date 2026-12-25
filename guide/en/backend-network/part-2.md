@@ -218,13 +218,19 @@ Admin only, on the main (409 `not_the_main`). Body `{name}`, empty for any serve
 Admin only. Body `{id}`, the id from `invites`. Deletes the unused code with it, so it opens nothing anymore. 404 `code_not_found` for one that isn't there or was used.
 
 #### `databases_here()` (private)
-Which databases answer this server now: `{postgres, scylla, scyllaProblem}`. PostgreSQL is asked with `SELECT 1`, ScyllaDB with `scylla::probe()`; `scylla` is null when no cluster is configured. `scyllaProblem` is what the cluster said last (`scylla::problem`).
+What this server says of itself: `{postgres, scylla, scyllaProblem, rests}`. PostgreSQL is asked with `SELECT 1`, ScyllaDB with `scylla::probe()`; `scylla` is null when no cluster is configured. `scyllaProblem` is what the cluster said last (`scylla::problem`). `rests` comes from `rests_here`.
+
+#### `rests_here()`, `rests_of(state)`, `name_rests(database, rests)` (private)
+The games and accounts whose code rests on this server (`core::crashes::rests`), `kMostRests` at most, as `{game, account, until}`. `rests_of` takes only what has this shape from the answer of a node. `name_rests` adds the name of the game or the email of the account.
 
 #### `node_databases(request)` (private route handler, `GET /api/network/databases`)
 The main asks a node for its databases. Same ticket rule as `node_rekey`, else 404. Answers `databases_here()`.
 
 #### `admin_databases(request)` (private route handler, `GET /api/admin/network/databases`)
 Admin only. Asks every node at the same time (`std::async` with `homes::call_member` and a 60-second ticket) and looks at its own databases. Answers `{members, scylla}`: `members` maps each name to its state, null for a node that didn't answer or runs a build without this route, and only fields of the right kind are taken from a node, the text of a problem is cut to 200 bytes at a whole letter. `scylla` says whether a cluster is configured here, the user typed on the page and whether a password is kept, never the password.
+
+#### `lift_here(body)`, `admin_lift(request)`, `node_lift(request)` (private, `POST /api/admin/network/lift`, `POST /api/network/lift`)
+The admin found that a game or an account isn't to blame for the end of a server. Body `{member, game, account}`, one of the last two. For this server it calls `core::crashes::lift`, for another one it sends the body on with a member ticket for `lift`. 404 `rest_not_found` when it doesn't rest there, `member_not_found` for a name nobody has.
 
 #### `admin_scylla(request)` (private route handler, `POST /api/admin/network/scylla`)
 Admin only. Body `{user, password}`, each at most `kMaxLogin` letters; a password without a user is 400 `invalid_login`. An empty user takes the login away, a user without a password keeps the password there. Saves it with the password locked, reloads the settings, calls `scylla::login_changed` and hands it to the nodes with `push_keys`.
@@ -336,7 +342,7 @@ The setup page's "join a network" path. Validates the `code` (400 `invalid_code`
 True if the text parses as a key, this server has a network id, and the key matches this network's id and secret in constant time. Used by `releases.cpp` to guard release downloads, the only thing the network key opens.
 
 #### `add_routes(router, config)` — public
-Registers the fifteen routes (all `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. The `join` lambda captures `config` by reference, so the config must outlive the router. Caller: `main.cpp`.
+Registers the seventeen routes (all `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. The `join` lambda captures `config` by reference, so the config must outlive the router. Caller: `main.cpp`.
 
 ### `backend/include/ansekai/network/peers.hpp` — the public face of peers.cpp
 

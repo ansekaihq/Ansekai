@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -35,6 +36,7 @@ class Member:
         self.key = Ed25519PrivateKey.generate()
         self.private = self.key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()).hex()
         self.answer = lambda path: (200, [("Content-Type", "application/json")], b"{}")
+        self.answer_body = None  # The same with what the call carries, in place of the one above
         self.requests = []   # The calls that came over HTTP
         self.packets = []    # The messages of gossip that came
         self.links = []      # The connections of other members on the peer port
@@ -63,9 +65,9 @@ class Member:
 
             def serve(self):
                 size = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(size)
+                body = self.rfile.read(size)
                 member.requests.append(f"{self.command} {self.path}")
-                answer = member.answer(self.path)
+                answer = member.answer_body(self.path, body) if member.answer_body else member.answer(self.path)
 
                 if answer is None:
                     return self.endless()
@@ -291,7 +293,8 @@ def test_broken_member(admin, path):
         # A member that takes calls on its peer port and then stops reading. The calls end in time, also the ones behind the one that writes,
         # and a change that may have arrived isn't sent a second time
         member.answer = lambda path: (200, [("Content-Type", "application/json")], b'{"over":"http"}')
-        check(panel(page)[0] == 200, "it answers again")
+        # Calls of the main itself may have met the same answer: after three in a row it leaves the member alone for ten seconds
+        wait_for(lambda: panel(page)[0] == 200, "it answers again")
         member.peer = member.port + 6
         member.incarnation += 1
         wait_for(lambda: listed().get("peerPort") == member.peer, "the main hears of its peer port")
@@ -433,10 +436,11 @@ def test_broken_member(admin, path):
         main_sql(f"DELETE FROM games WHERE home = '{member.name}'")
 
 
-def hold_row(game):
-    """A session that holds the numbers of a game, every write of its player data waits for them."""
+def hold_row(game, player=None):
+    """A session that holds the numbers of a game, every write of its player data waits for them. With a player only the writes for that one."""
+    row = f"players WHERE id = '{player}'" if player else f"game_storage WHERE game_id = '{game}'"
     holder = subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    holder.stdin.write(f"BEGIN;\nSELECT 1 FROM game_storage WHERE game_id = '{game}' FOR UPDATE;\n\\echo held\n")
+    holder.stdin.write(f"BEGIN;\nSELECT 1 FROM {row} FOR UPDATE;\n\\echo held\n")
     holder.stdin.flush()
 
     while holder.stdout.readline().strip() != "held":
@@ -522,7 +526,7 @@ def test_member_trips(admin, path):
 
         def shared(path):
             status, _, text = call("POST", "/api/realtime/get", {"path": path}, extra=key)
-            return json.loads(text)["node"]["value"] if status == 200 else None
+            return json.loads(text)["node"]["value"] if status == 200 else f"{status} {text}"
 
         check(trip(1, [add("a", 1, 1), add("a", 1, 2)])[0] == 200 and value("a") == "2", f"writes of a trip, got {value('a')}")
         check(trip(2, [add("a", 1, 1), add("a", 1, 2), add("a", 1, 3)])[0] == 200 and value("a") == "3", f"the ones that came before aren't done again, got {value('a')}")
@@ -935,4 +939,944 @@ end)
         check(int(main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game}' AND open")) == 0, "no room counts for the plan")
     finally:
         member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def member_of(admin, path, offset):
+    """A member of the test in a region of its own that the main hears, and a look at how the page of the network shows it."""
+    give_plan(admin, "live")
+    member = Member(admin, path, "Faraway", offset)
+
+    def listed():
+        members = json.loads(call("GET", "/api/admin/network", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"]
+        return next((item for item in members if item["name"] == member.name), {})
+
+    wait_for(lambda: listed().get("status") == "alive" and listed()["lastSeen"] > 0, "the main hears the member")
+    member.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+    return member, listed
+
+
+def far_game(admin, name, players=1):
+    """A game of the main with a room on the member: its id, its key, its players and the room."""
+    game = json.loads(create_game(admin, name)[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(admin, game)["apiKey"]}
+
+    def panel(route, body):
+        status, _, text = call("POST", route, {"gameId": game, **body}, cookie=admin)
+        return status, json.loads(text) if text else {}
+
+    check(panel("/api/game/auth-method", {"method": "email_password", "enabled": True})[0] == 200, "players")
+    mail = name.lower().replace(" ", ".")
+    ids = [json.loads(call("POST", "/api/players/register", {"email": f"{mail}{index}@example.com", "password": "a good password"}, extra=key)[2])["player"]["id"] for index in range(players)]
+    template = panel("/api/game/rooms/templates/create", {"name": "far", "playersOpen": True, "source": ""})[1]["id"]
+    check(panel("/api/game/rooms/templates/publish", {"templateId": template})[0] == 200, "a template")
+    check(panel("/api/game/rooms/regions", {"regions": ["Default", "Faraway"]})[0] == 200, "rooms on the member")
+    return game, key, ids, panel
+
+
+def open_far(panel):
+    opened = []
+    wait_for(lambda: (answer := panel("/api/game/rooms/open", {"template": "far", "region": "Faraway"}))[0] == 201 and opened.append(answer[1]["id"]) is None, "a room on the member")
+    return opened[0]
+
+
+def send_trip(member, body, seconds=30):
+    """A trip of the member signed like a build of now, with more time than the calls of the other tests have: its status and its answer."""
+    route, text = "/api/network/rooms/batch", json.dumps(body)
+    now, nonce = str(int(time.time())), os.urandom(16).hex()
+    signed = f"{member.name}\n{now}\n{route}\n{text}".encode()
+    headers = {"Content-Type": "application/json", "X-Ansekai-Member": member.name, "X-Ansekai-Member-Time": now, "X-Ansekai-Receiver": MAIN_NAME, "X-Ansekai-Nonce": nonce,
+               "X-Ansekai-Member-Signature": signed_by(member.private, signed).decode(),
+               "X-Ansekai-Addressed": signed_by(member.private, f"call\n{MAIN_NAME}\n{nonce}\n".encode() + signed).decode()}
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=seconds)
+
+    try:
+        connection.request("POST", route, text, headers)
+        answer = connection.getresponse()
+        return answer.status, json.loads(answer.read())
+    finally:
+        connection.close()
+
+
+def test_failing_writes(admin, path):
+    # A write of a room is done when it is saved. What only had something in its way comes again with the next trip and is written once, what is wrong is told once,
+    # and neither takes the ones before it along
+    member, _ = member_of(admin, path, 81)
+
+    try:
+        game, key, (player,), panel = far_game(admin, "Failing Writes")
+        room = open_far(panel)
+
+        def write(module, name, arguments, number):
+            return {"room": room, "module": module, "name": name, "arguments": arguments, "number": number}
+
+        def trip(number, writes=(), calls=(), **more):
+            return send_trip(member, {"game": game, "trip": {"from": "one", "number": number, "parts": True}, "changes": [], "writes": list(writes), "reads": [], "calls": list(calls),
+                                      "leases": [], **more})
+
+        def whole(answer):
+            # Every write of the trip is done, none has to come again
+            return answer[0] == 200 and "written" not in answer[1]
+
+        def value(name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{name}'").removesuffix(".0")
+
+        def shared(name):
+            status, _, text = call("POST", "/api/realtime/get", {"path": name}, extra=key)
+            return json.loads(text)["node"]["value"] if status == 200 else f"{status} {text}"
+
+        def told(words):
+            return sum(words in line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=admin)[2]).get("logs", []))
+
+        check(trip(1, [write("realtime", "set", ["first", 0], 1), write("data", "set", [player, "word", "text"], 2)])[0] == 200 and value("word") == '"text"', "writes that go through")
+
+        # Somebody holds the player for longer than a write waits: the one before it is saved, the ones behind it wait, and nothing is told as done
+        waiting = [write("realtime", "set", ["first", 1], 3), write("data", "increment", [player, "word", 1], 4), write("data", "increment", [player, "coins", 5], 5),
+                   write("realtime", "set", ["last", 1], 6)]
+        holder = hold_row(game, player)
+
+        try:
+            answers = [trip(number, waiting) for number in (2, 3)]
+        finally:
+            let_go(holder)
+
+        check([answer[1].get("written") for answer in answers] == [2, 3] and value("coins") == "", f"the server hears how far its writes got, got {answers} {value('coins')}")
+        check(shared("first") == 1, f"the one before it is, got {shared('first')}")
+        status, body = trip(4, waiting)
+        check(whole((status, body)) and value("coins") == "5" and shared("last") == 1, f"with the next trip all of them are, got {status} {body} {value('coins')}")
+        check(value("word") == '"text"' and told("data.increment didn't reach") == 1, f"one that can't be done is told once, got {told('data.increment')}")
+
+        # One that takes longer than a write has, and always will: the ones behind it don't wait long for it, and it is told once
+        main_sql("CREATE FUNCTION slow_key() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(6); RETURN NEW; END'; "
+                 "CREATE TRIGGER slow_key BEFORE INSERT ON player_data FOR EACH ROW WHEN (NEW.key = 'slow') EXECUTE FUNCTION slow_key()")
+
+        try:
+            slow = [write("data", "increment", [player, "before", 1], 7), write("data", "increment", [player, "slow", 1], 8), write("data", "increment", [player, "behind", 1], 9)]
+            started = time.time()
+            numbers = iter(range(5, 30))
+            wait_for(lambda: whole(trip(next(numbers), slow)), "the rest goes on without it", 40)
+            check([value(name) for name in ("before", "slow", "behind")] == ["1", "", "1"], f"each of the others once, got {[value(name) for name in ('before', 'slow', 'behind')]}")
+            check(time.time() - started < 15 and told("data.increment didn't reach") == 2, f"soon and with a line in the logs, got {time.time() - started:.0f} s and {told('data.increment')} lines")
+        finally:
+            main_sql("DROP TRIGGER slow_key ON player_data; DROP FUNCTION slow_key()")
+
+        # The same with the database away in the middle
+        proxies["database"].set("down")
+
+        try:
+            time.sleep(0.5)
+            status, _ = trip(30, [write("data", "increment", [player, "coins", 5], 10)])
+            check(status == 503, f"without the database the trip isn't taken, got {status}")
+        finally:
+            proxies["database"].set("up")
+
+        turns = iter(range(31, 60))
+        wait_for(lambda: trip(next(turns), [write("data", "increment", [player, "coins", 5], 10)])[0] == 200, "it comes again")
+        check(value("coins") == "10", f"and counts once, got {value('coins')}")
+
+        # A database that ends its connections, like one that starts again, is no refusal either
+        def end_connections():
+            for _ in range(4):
+                main_sql(f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{DATABASE}' AND pid <> pg_backend_pid()")
+                time.sleep(1.7)
+
+        ending = threading.Thread(target=end_connections)
+        ending.start()
+        statuses = []
+        waiting = []
+
+        # Like a server does it: everything that wasn't taken yet goes with the next trip, under the numbers it had
+        for number in range(60, 80):
+            waiting.append(write("data", "increment", [player, "many", 1], number))
+            statuses.append(trip(number, waiting)[0])
+            waiting = [] if statuses[-1] == 200 else waiting
+            time.sleep(0.3)
+
+        ending.join()
+        check(set(statuses) == {200, 503}, f"the member hears that it may come again, got {statuses}")
+        turns = iter(range(80, 140))
+        wait_for(lambda: trip(next(turns), waiting)[0] == 200, "what wasn't taken comes again")
+        check(value("many") == "20", f"every one counts once, got {value('many')} after {statuses}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_calls_beside(admin, path):
+    # A row somebody holds stops one write of a room. What has nothing to do with it is answered at once, what has to see it waits as long as it always did,
+    # and a server from before that hears about parts is served like before: nothing of its trip is done twice
+    member, _ = member_of(admin, path, 93)
+
+    try:
+        game, key, (free, held), panel = far_game(admin, "Calls Beside", players=2)
+        room = open_far(panel)
+        numbers = iter(range(1, 1000))
+
+        def of_room(module, name, arguments, number=None):
+            return {"room": room, "module": module, "name": name, "arguments": arguments, **({"number": number} if number else {})}
+
+        def trip(writes, calls=(), named=True, parts=True):
+            name = {"trip": {"from": "one", "number": next(numbers), **({"parts": True} if parts else {})}} if named else {}
+            began = time.time()
+            status, body = send_trip(member, {"game": game, **name, "changes": [], "writes": writes, "reads": [], "calls": list(calls), "leases": []})
+            return status, body, time.time() - began
+
+        def value(player, name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{name}'").removesuffix(".0")
+
+        def lines():
+            return [line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=admin)[2]).get("logs", []) if "didn't reach" in line["message"]]
+
+        writes = [of_room("data", "set", [held, "door", 1], 1), of_room("data", "set", [free, "door", 1], 2)]
+        holder = hold_row(game, held)
+        started = time.time()
+
+        try:
+            status, body, took = trip(writes, [of_room("cache", "increment", ["seen", 1]), of_room("data", "increment", [free, "coins", 1]), of_room("data", "get", [held, "door"])])
+            check(status == 200 and body["written"] == 0 and took < 6, f"the trip is done but for its writes, got {status} {body} after {took:.1f} s")
+            check(body["answers"][0]["values"]["1"] == 1, f"a call of another module has its answer, got {body['answers']}")
+            check(body["answers"][1:] == [None, None], f"calls about players with a write in front of them wait, got {body['answers']}")
+
+            # Without a call that waits the write comes again for long, and looks only for a moment
+            while time.time() - started < 12:
+                status, body, took = trip(writes, [of_room("cache", "increment", ["seen", 1])])
+                check(status == 200 and body.get("written") == 0 and body["answers"][0] and took < 3.5, f"the others go on meanwhile, got {status} {body} after {took:.1f} s")
+                time.sleep(0.5)
+
+            check(lines() == [], f"nothing was given up, got {lines()}")
+
+            # With one it is given up, the call has its answer and the writes behind are done
+            status, body, took = trip(writes, [of_room("data", "get", [held, "door"])])
+            check(status == 200 and "written" not in body and body["answers"][0] is not None and took < 2, f"a call waits no longer than before, got {status} {body} after {took:.1f} s")
+            check(value(free, "door") == "1" and len(lines()) == 1, f"the write behind is done, the other one is in the logs, got {value(free, 'door')} {lines()}")
+
+            # A server that knows only all or nothing, with names for its trips and without
+            for named in (True, False):
+                writes = [of_room("data", "increment", [free, f"named{int(named)}", 1], 10 if named else None), of_room("data", "increment", [held, "x", 1], 11 if named else None),
+                          of_room("data", "increment", [held, "y", 1], 12 if named else None)]
+                status, body, took = trip(writes, named=named, parts=False)
+                check(status == 200 and "written" not in body and took < 7 and value(free, f"named{int(named)}") == "1", f"its trip is done, got {status} {body} after {took:.1f} s")
+        finally:
+            let_go(holder)
+
+        check(len(lines()) == 5, f"each write that was given up is in the logs once, got {lines()}")
+
+        # Every write behind the held one stays too, so a call that has to see one of those is waited for as well. A room that code opens may read anything it wrote
+        writes = [of_room("data", "increment", [held, "front", 1], 20), of_room("realtime", "set", ["behind", 1], 21), of_room("data", "set", [free, "behind", 1], 22)]
+        calls = [of_room("realtime", "get", ["score"]), of_room("data", "get", [free, "behind"]), of_room("rooms", "create", ["nothing", {}])]
+        holder = hold_row(game, held)
+        started = time.time()
+
+        try:
+            status, body, _ = trip(writes, calls)
+            check(status == 200 and body["written"] == 19 and body["answers"] == [None] * 3, f"each of them waits for a write in front of it, got {status} {body}")
+
+            while "written" in body and time.time() - started < 20:
+                time.sleep(0.5)
+                status, body, _ = trip(writes, calls)
+
+            check(time.time() - started < 9.5 and all(body["answers"]) and value(free, "behind") == "1", f"and has its answer in the time it always had, got {body} after {time.time() - started:.1f} s")
+
+            # The cache doesn't undo what it did, so a call of it isn't made again when one beside it fails
+            status, body, _ = trip([], [of_room("cache", "increment", ["shots", 1]), of_room("data", "increment", [held, "shots", 1]), of_room("cache", "increment", ["shots", 1])])
+            check([answer.get("values", {}).get("1") for answer in body["answers"]] == [1, None, 2], f"each increment counts once, got {body}")
+        finally:
+            let_go(holder)
+
+        # The same for data of a player that the server holds itself: its changes wait for the row, the others don't wait for them
+        def lent_trip(**more):
+            began = time.time()
+            body = {"game": game, "trip": {"from": "one", "number": next(numbers), "parts": True}, "changes": [], "writes": [], "reads": [], "calls": [], "leases": [], **more}
+            return *send_trip(member, body), time.time() - began
+
+        lease = lent_trip(leases=[{"room": room, "player": held}])[1]["leases"][0]
+        mine = {"changes": [{"token": lease["token"], "seq": 1, "player": held, "key": "lent", "op": "set", "value": 1}],
+                "calls": [of_room("cache", "increment", ["lent", 1]), of_room("data", "get", [held, "lent"])], "leases": [{"room": room, "player": free}]}
+        holder = hold_row(game, held)
+
+        try:
+            for most in (7, 2):
+                status, body, took = lent_trip(**mine)
+                check(status == 200 and body["written"] == 0 and body["answers"][0].get("values") and body["answers"][1] is None and body["leases"][0] and took < most,
+                      f"what has nothing to do with that player goes on, got {status} {str(body)[:200]} after {took:.1f} s")
+        finally:
+            let_go(holder)
+
+        status, body, _ = lent_trip(**mine)
+        check("written" not in body and body["answers"][1] and value(held, "lent") == "1", f"then all of it is done, got {body} {value(held, 'lent')}")
+        lent_trip(renew={"keep": [], "release": [lease["token"], body["leases"][0]["token"]]})
+
+        # The mark of a write that was stuck is gone with it: minutes later another one of a server that started again has its own time
+        for turn, name in enumerate(("a", "b")):
+            holder = hold_row(game, held)
+            body = {"game": game, "changes": [], "writes": [of_room("data", "increment", [held, "stuck", 1], 5)], "reads": [], "calls": [], "leases": []}
+            said = [send_trip(member, {**body, "trip": {"from": name, "number": number, "parts": True}})[1].get("written") for number in (1, 2)]
+            let_go(holder)
+            check(said == [4, 4], f"it waits, got {said}")
+            check("written" not in send_trip(member, {**body, "trip": {"from": name, "number": 3, "parts": True}})[1] and value(held, "stuck") == str(turn + 1), "and is done")
+            time.sleep(0 if turn else 31)
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_busy_row(admin, path):
+    # The numbers of a busy game are never free at a look: they were held for five seconds once, then three others want them after each other all the time.
+    # A write that comes again stands in line for them now and then, none is lost
+    member, _ = member_of(admin, path, 74)
+
+    try:
+        game, key, (player,), panel = far_game(admin, "Busy Row")
+        room = open_far(panel)
+        main_sql(f"INSERT INTO player_data (game_id, player_id, key, value) VALUES ('{game}', '{player}', 'first', '1')")
+        turn, waiting, sent = iter(range(1, 10000)), [], 0
+
+        def trip():
+            status, body = send_trip(member, {"game": game, "trip": {"from": "one", "number": next(turn), "parts": True}, "changes": [], "writes": waiting, "reads": [], "calls": [], "leases": []})
+            return [one for one in waiting if status != 200 or one["number"] > body.get("written", sent)]
+
+        holder = hold_row(game)
+        threading.Timer(5, lambda: let_go(holder)).start()
+        script = f"BEGIN; SELECT 1 FROM game_storage WHERE game_id = '{game}' FOR UPDATE; SELECT pg_sleep(0.6); COMMIT;\n" * 80
+        others = [subprocess.Popen(["psql", *ADMIN, "-d", DATABASE, "-qtA"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True) for _ in range(3)]
+
+        for one in others:
+            threading.Thread(target=lambda one=one: one.communicate(script)).start()
+
+        began = time.time()
+
+        while time.time() - began < 42:
+            sent += 1
+            waiting.append({"room": room, "module": "data", "name": "increment", "arguments": [player, "count", 1], "number": sent})
+            waiting = trip()
+            time.sleep(0.5)
+
+        for one in others:
+            one.kill()
+
+        wait_for(lambda: not trip(), "everything is written in the end")
+        logs = [line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=admin)[2]).get("logs", []) if "didn't reach" in line["message"]]
+        count = main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = 'count'").removesuffix(".0")
+        check(count == str(sent) and not logs, f"each of {sent} counts, got {count} and {logs}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_silent_server(admin, path):
+    # Code closes many rooms on a server that takes the call and says nothing, and adds many players there: neither the run nor anybody else waits for each of them
+    member, _ = member_of(admin, path, 75)
+    asked = []
+
+    def answer(route, body):
+        if route.endswith(("/rooms/close", "/rooms/add")):
+            asked.append(route)
+            time.sleep(12)
+
+        return 201, [("Content-Type", "application/json")], b"{}"
+
+    try:
+        game, key, players, panel = far_game(admin, "Silent Server", players=6)
+        token = json.loads(call("POST", "/api/players/login", {"email": "silent.server0@example.com", "password": "a good password"}, extra=key)[2])["token"]
+        who = {**key, "Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        plugin = panel("/api/game/plugins/create", {"name": "many", "source": """
+ansekai.rpc("close", function(ctx, params)
+  for _, room in params.rooms do ansekai.rooms.close(room) end
+  return {}
+end)
+ansekai.rpc("add", function(ctx, params)
+  local added = 0
+  for _, player in params.players do if ansekai.rooms.add(params.room, player) then added += 1 end end
+  return { added = added }
+end)
+"""})[1]["id"]
+        check(panel("/api/game/plugins/publish", {"pluginId": plugin})[0] == 200, "code that closes and adds")
+        rooms = [open_far(panel) for _ in range(8)]
+        member.answer_body = answer
+
+        def run(name, params):
+            connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=90)
+            began = time.time()
+
+            try:
+                connection.request("POST", "/api/plugins/call", json.dumps({"name": name, "params": params}), {**PANEL, **who})
+                response = connection.getresponse()
+                return response.status, response.read().decode(), time.time() - began
+            finally:
+                connection.close()
+
+        status, text, took = run("close", {"rooms": rooms[:7]})
+        check(status == 200 and took < 1.5, f"seven rooms close, the run doesn't wait for their server, got {status} {text} after {took:.1f} s")
+        left = main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game}' AND open AND close_request IS NULL")
+        check(left == "1", f"each request is in its record, the next beat carries it, {left} have none")
+        wait_for(lambda: asked, "their server is asked as well")
+        time.sleep(11)
+        check(len(asked) <= 5, f"one that says nothing isn't asked for each room, it was asked {len(asked)} times")
+        asked.clear()
+        status, text, took = run("add", {"room": rooms[7], "players": players})
+        check(json.loads(text).get("result", {}).get("added") == 0 and took < 11, f"six players aren't added, got {status} {text} after {took:.1f} s and {len(asked)} calls")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_writes_in_parts(admin, path):
+    # The other side of it: the home of a game says how many of the writes of a room here are done. The others come again, a call that waits for them too
+    member, listed = member_of(admin, path, 71)
+    owner = main_sql("SELECT id FROM users WHERE is_admin LIMIT 1")
+    game = str(uuid.uuid4())
+    done, asked, trips = [], [], []
+
+    def body_answer(route, body):
+        if not route.endswith("/rooms/batch"):
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        trip = json.loads(body)
+        writes = [(write["number"], write["arguments"][0]) for write in trip["writes"]]
+        answer = {}
+        trips.append(time.time())
+
+        # The write in the middle meets something for the first two seconds
+        if any(name == "write/3" for _, name in writes) and time.time() - trips[0] < 2:
+            stuck = next(number for number, name in writes if name == "write/3")
+            answer["written"] = stuck - 1
+            writes = [one for one in writes if one[0] < stuck]
+
+        done.extend(name for _, name in writes)
+
+        if trip["calls"]:
+            asked.append(len(trip["calls"]))
+            answer["answers"] = [None if "written" in answer else {"n": 1, "values": {"1": 7}} for _ in trip["calls"]]
+
+        return 200, [("Content-Type", "application/json")], json.dumps(answer).encode()
+
+    member.answer_body = body_answer
+
+    try:
+        main_sql(f"INSERT INTO games (id, owner_id, name, api_key, home) VALUES ('{game}', '{owner}', 'In Parts', 'parts-{game}', '{member.name}')")
+        source = """
+local done = false
+ansekai.tick(function(ctx, seconds)
+  if done then return end
+  done = true
+  for index = 1, 5 do ansekai.realtime.set("write/" .. index, index) end
+  local seen = ansekai.cache.increment("seen", 1)
+  ansekai.realtime.set("seen/" .. seen, true)
+end)
+"""
+        spec = {"id": str(uuid.uuid4()), "game": game, "template": "parts", "region": "Default", "source": source, "data": None, "tickRate": 10, "budgetMs": 500, "maxPlayers": 4,
+                "lifetime": 600, "connection": {}, "players": []}
+        status, text = member_call(BASE, "/api/network/rooms/start", spec, member.name, signer=member.private)
+        check(status == 201, f"a room of a game of the member starts here, got {status} {text}")
+        wait_for(lambda: "seen/7" in done, "the call has its answer once the writes before it are done", 12)
+        check(done == [f"write/{index}" for index in range(1, 6)] + ["seen/7"], f"every write came through once and in order, got {done}")
+        check(len(asked) > 1 and len(trips) < 12, f"the call came along each time and the home isn't asked all the time, got {asked} in {len(trips)} trips")
+    finally:
+        member.close()
+        main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{member.name}'")
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_close_and_write(admin, path):
+    # Code ends a room on another server and writes the result in one run, while that room still writes: neither waits for the other
+    member, _ = member_of(admin, path, 72)
+
+    try:
+        game, key, (writer, winner), panel = far_game(admin, "Close And Write", players=2)
+        token = json.loads(call("POST", "/api/players/login", {"email": "close.and.write1@example.com", "password": "a good password"}, extra=key)[2])["token"]
+        plugin = panel("/api/game/plugins/create", {"name": "finish", "source": """
+ansekai.rpc("finish", function(ctx, params)
+  ansekai.rooms.close(params.room)
+  return { wins = ansekai.data.increment(ctx.player, "wins", 1) }
+end)
+"""})[1]["id"]
+        check(panel("/api/game/plugins/publish", {"pluginId": plugin})[0] == 200, "code that ends a room")
+
+        def answer(route, body):
+            time.sleep(0.1 if route.endswith("/rooms/close") else 0)  # The way to another continent and back
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        member.answer_body = answer
+        numbers = iter(range(1, 100000))
+        took = []
+
+        for _ in range(8):
+            room = open_far(panel)
+            stop = threading.Event()
+            trips = []
+
+            def play():
+                while not stop.is_set():
+                    writes = [{"room": room, "module": "data", "name": "set", "arguments": [writer, f"k{index}", index], "number": next(numbers)} for index in range(5)]
+                    trips.append(send_trip(member, {"game": game, "trip": {"from": "one", "number": next(numbers), "parts": True}, "changes": [], "writes": writes, "reads": [], "calls": [], "leases": []}))
+                    time.sleep(0.05)
+
+            playing = threading.Thread(target=play)
+            playing.start()
+            time.sleep(0.3)
+            began = time.time()
+            status, _, text = call("POST", "/api/plugins/call", {"name": "finish", "params": {"room": room}}, extra={**key, "Authorization": f"Bearer {token}"})
+            took.append(time.time() - began)
+            stop.set()
+            playing.join()
+            check(status == 200 and all(one[0] == 200 and "written" not in one[1] for one in trips), f"the run and the trips go through, got {status} {text} {[one for one in trips if one[1]]}")
+            main_sql(f"UPDATE rooms SET open = false, closed_at = now() WHERE id = '{room}'")
+
+        check(max(took) < 0.8, f"none waits for the other, the slowest run took {max(took):.2f} s")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_many_starts(admin, path):
+    # Code opens many rooms at once on a server far away: several start side by side, a player of the last one waits for it, and a game that is deleted meanwhile
+    # doesn't wait for each of them
+    member, _ = member_of(admin, path, 73)
+    starts = []
+    way = [0.15]
+
+    def answer(route, body):
+        if route.endswith("/rooms/start"):
+            time.sleep(way[0])
+            starts.append(json.loads(body)["id"])
+
+        if route.endswith("/rooms/join"):
+            there = json.loads(body)["room"] in starts
+            return 200 if there else 404, [("Content-Type", "application/json")], b'{"ticket":"there"}' if there else b'{"error":"room_not_found"}'
+
+        return 201, [("Content-Type", "application/json")], b"{}"
+
+    try:
+        game, key, _, panel = far_game(admin, "Many Starts")
+        member.answer_body = answer
+        session = json.loads(call("POST", "/api/players/register", {"email": "opener@example.com", "password": "a good password"}, extra=key)[2])
+        who = {**key, "Authorization": f"Bearer {session['token']}"}
+        plugin = panel("/api/game/plugins/create", {"name": "opener", "source": """
+ansekai.rpc("open", function(ctx, params)
+  local rooms = {}
+  for index = 1, params.count do table.insert(rooms, ansekai.rooms.create("far", { region = "Faraway" })) end
+  return { rooms = rooms }
+end)
+"""})[1]["id"]
+        check(panel("/api/game/plugins/publish", {"pluginId": plugin})[0] == 200, "code that opens rooms")
+
+        def open_rooms(count):
+            began = time.time()
+            status, _, text = call("POST", "/api/plugins/call", {"name": "open", "params": {"count": count}}, extra=who)
+            check(status == 200, f"the code runs, got {status} {text}")
+            return json.loads(text)["result"]["rooms"], time.time() - began
+
+        open_rooms(1)
+        began = time.time()
+        rooms, _ = open_rooms(40)
+        status, _, text = call("POST", "/api/rooms/join", {"room": rooms[-1]}, extra=who)
+        check(status == 200 and time.time() - began < 5, f"a player of the last of forty gets in, got {status} {text} after {time.time() - began:.1f} s")
+        main_sql(f"UPDATE rooms SET open = false, closed_at = now() WHERE game_id = '{game}'")
+
+        # A long line says nothing about the server: the next run still waits for its room
+        way[0] = 0.5
+        rooms, took = open_rooms(1)
+        check(rooms[0] in starts and 0.4 < took < 1.5, f"who opens one room finds it running, it took {took:.1f} s")
+
+        # Many players of a room that stands in line far behind others: two of them wait for it, the others are asked to come again and the threads are free
+        way[0] = 1.5
+        stranger = new_account("many.starts.stranger@example.com")
+        rooms, _ = open_rooms(24)
+        answers = []
+
+        def join():
+            began = time.time()
+            connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+            connection.request("POST", "/api/rooms/join", json.dumps({"room": rooms[-1]}), {**PANEL, **who, "Content-Type": "application/json"})
+            response = connection.getresponse()
+            answers.append((response.status, json.loads(response.read()).get("error"), response.headers.get("Retry-After"), time.time() - began))
+            connection.close()
+
+        joining = [threading.Thread(target=join) for _ in range(12)]
+
+        for one in joining:
+            one.start()
+
+        time.sleep(1.2)
+        began = time.time()
+        check(call("GET", "/api/games", cookie=stranger)[0] == 200 and time.time() - began < 1, f"somebody else is served meanwhile, it took {time.time() - began:.1f} s")
+
+        for one in joining:
+            one.join()
+
+        busy = [answer for answer in answers if answer[:3] == (503, "busy", "2")]
+        check(len(busy) >= 8 and max(answer[3] for answer in busy) < 1.5, f"most hear at once that they come too early, got {answers}")
+        main_sql(f"UPDATE rooms SET open = false, closed_at = now() WHERE game_id = '{game}'")
+        wait_for(lambda: len(starts) >= 66, f"their starts end, {len(starts)} did", 25)
+
+        # Twelve on their way to a server that needs seconds for each, and the game goes
+        way[0] = 6
+        open_rooms(12)
+        connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+        began = time.time()
+        connection.request("POST", "/api/game/delete", json.dumps({"gameId": game, "name": "Many Starts"}), {**PANEL, "Content-Type": "application/json", "Cookie": admin})
+        status = connection.getresponse().status
+        connection.close()
+        check(status == 200 and time.time() - began < 3, f"the game goes at once, got {status} after {time.time() - began:.1f} s")
+        requests = main_sql(f"SELECT count(*) FROM rooms WHERE game_id = '{game}' AND open AND close_request IS NULL")
+        check(requests == "0", f"each room hears it with its first beat, {requests} don't")
+    finally:
+        way[0] = 0
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_lost_answers(admin, path):
+    # What a server was asked and didn't answer may be done: a write that counts isn't run a second time, use that was told twice is billed once,
+    # and one that holds the data of many players and says nothing doesn't hold up whoever needs them
+    member, listed = member_of(admin, path, 82)
+    other = None
+
+    try:
+        game, key, ids, panel = far_game(admin, "Lost Answers", players=10)
+        tokens = [json.loads(call("POST", "/api/players/login", {"email": f"lost.answers{index}@example.com", "password": "a good password"}, extra=key)[2])["token"] for index in range(2)]
+        first, second = ({**key, "Authorization": f"Bearer {token}"} for token in tokens)
+        room = open_far(panel)
+        numbers = iter(range(1, 1000))
+
+        def trip(of, name="one", **more):
+            started = time.time()
+            status, body = send_trip(of, {"game": game, "trip": {"from": name, "number": next(numbers)}, "changes": [], "writes": [], "reads": [], "calls": [], "leases": [], **more})
+            return status, body, time.time() - started
+
+        def lend(players, of=None, where=None):
+            return trip(of or member, leases=[{"room": where or room, "player": player} for player in players])
+
+        def value(player, name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{name}'").removesuffix(".0")
+
+        held = []
+
+        def silent(route):
+            if "/network/data/" in route:
+                held.append(route)
+                time.sleep(4)
+
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        # A counting write on data the member holds: the member had it and says nothing, the code hears that and the home doesn't count beside it
+        check(lend(ids[:1])[1]["leases"][0] is not None, "the member holds a player")
+        member.answer = silent
+        status, _, text = call("POST", "/api/data/increment", {"key": "gold", "by": 5}, extra=first)
+        check(status == 504 and json.loads(text)["error"] == "connection_lost" and value(ids[0], "gold") == "", f"nobody knows whether it counted, got {status} {text} {value(ids[0], 'gold')}")
+        status, _, text = call("POST", "/api/data/increment", {"key": "gold", "by": 5}, extra=first)
+        check(status == 200 and value(ids[0], "gold") == "5", f"the next one counts at home, got {status} {text}")
+
+        # A plain write is the same twice, it goes on at home
+        time.sleep(4)
+        member.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+        check(lend(ids[1:2])[1]["leases"][0] is not None, "the member holds another player")
+        member.answer = silent
+        status, _, text = call("POST", "/api/data/set", {"key": "name", "value": "x"}, extra=second)
+        check(status == 200 and value(ids[1], "name") == '"x"', f"a set is written, got {status} {text}")
+
+        # The member holds eight players and answers nobody: a second server that wants all of them hears it at once and not after each of them
+        time.sleep(4)
+        member.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+        check(all(lend(ids[2:])[1]["leases"]), "the member holds eight players")
+        other = Member(admin, path, "Faraway", 83)
+        other.answer = lambda path: (201, [("Content-Type", "application/json")], b"{}")
+        main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at) SELECT game_id, template_name, version, '{other.name}', region, tick_rate, closes_at FROM rooms WHERE id = '{room}'")
+        there = main_sql(f"SELECT id FROM rooms WHERE node = '{other.name}'")
+        member.answer = silent
+        held.clear()
+        status, body, took = lend(ids[2:], other, there)
+        check(status == 200 and took < 8, f"the trip ends in time, got {status} after {took:.1f} s with {len(held)} questions")
+
+        # The use of a room is told again when the answer got lost, and counts once
+        def beat(ticks, total):
+            use = {"ticks": ticks, "errors": 0, "micros": 0, "cpuMicros": 0, "byteSeconds": 0, "late": 0, "sent": 0, "received": 0}
+            body = {"rooms": [{"id": room, "players": 0, "usage": use, "total": {**use, "ticks": total}, "logs": []}], "ended": []}
+            return member_call(BASE, "/api/network/rooms/beat", body, member.name, signer=member.private)[0]
+
+        def ticks():
+            return int(main_sql(f"SELECT COALESCE(sum(ticks), 0) FROM loop_usage WHERE game_id = '{game}'"))
+
+        rate = int(main_sql(f"SELECT tick_rate FROM rooms WHERE id = '{room}'"))
+        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '1 minute' WHERE id = '{room}'")
+        check(beat(5 * rate, 5 * rate) == 200, "a beat")
+        check(beat(5 * rate, 5 * rate) == 200 and beat(6 * rate, 6 * rate) == 200, "the same use twice more, then with a little on top")
+        wait_for(lambda: ticks() >= 6 * rate, "it is counted")
+        time.sleep(4)
+        check(ticks() == 6 * rate, f"six seconds in all, got {ticks()} ticks at {rate}")
+        # One that comes late says less than was counted already, and takes nothing back
+        check(beat(5 * rate, 5 * rate) == 200 and beat(rate, 7 * rate) == 200, "a late beat, then the next one")
+        wait_for(lambda: ticks() == 7 * rate, f"only a second more, got {ticks()}")
+        main_sql(f"UPDATE rooms SET beat_at = now() WHERE id = '{room}'")  # Like a main of the build before counts a beat, without its total
+        check(beat(rate, 20 * rate) == 200, "after beats that somebody else counted")
+        wait_for(lambda: ticks() >= 8 * rate, f"what is new counts, got {ticks()}")
+        time.sleep(4)
+        check(ticks() == 8 * rate, f"and only that, got {ticks()} ticks at {rate}")
+        use_of_before = {"rooms": [{"id": room, "players": 0, "usage": {"ticks": rate}, "logs": []}], "ended": []}
+        check(member_call(BASE, "/api/network/rooms/beat", use_of_before, member.name, signer=member.private)[0] == 200, "a server from before it tells only what is new")
+        wait_for(lambda: ticks() == 9 * rate, f"and that counts, got {ticks()}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+        if other:
+            other.close()
+            main_sql(f"DELETE FROM network_members WHERE name = '{other.name}'")
+
+
+def test_slow_games(admin, path):
+    # Rooms here of games of another server: the ones whose trips that server is slow with hold up neither the trips nor the starts of the others
+    member, listed = member_of(admin, path, 84)
+    owner = main_sql("SELECT id FROM users WHERE is_admin LIMIT 1")
+    games = [str(uuid.uuid4()) for _ in range(5)]
+    trips = {game: [] for game in games}
+    numbers = []
+
+    def body_answer(route, body):
+        if not route.endswith("/rooms/batch"):
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        asked = json.loads(body)
+        trips[asked["game"]].append(time.time())
+        numbers.append(asked["trip"]["number"])
+
+        if asked["game"] != games[4]:
+            time.sleep(11)  # Longer than the main waits
+
+        return 200, [("Content-Type", "application/json")], b"{}"
+
+    member.answer_body = body_answer
+
+    try:
+        for index, game in enumerate(games):
+            main_sql(f"INSERT INTO games (id, owner_id, name, api_key, home) VALUES ('{game}', '{owner}', 'Slow {index}', 'slow-{game}', '{member.name}')")
+
+        source = """
+local count = 0
+ansekai.tick(function(ctx, seconds)
+  count += 1
+  ansekai.realtime.set("tick", count)
+end)
+"""
+
+        for game in games:
+            spec = {"id": str(uuid.uuid4()), "game": game, "template": "slow", "region": "Default", "source": source, "data": None, "tickRate": 10, "budgetMs": 500, "maxPlayers": 4,
+                    "lifetime": 600, "connection": {}, "players": []}
+            status, text = member_call(BASE, "/api/network/rooms/start", spec, member.name, signer=member.private)
+            check(status == 201, f"a room of a game of the member starts here, got {status} {text}")
+
+        time.sleep(14)
+        since = time.time()
+        time.sleep(20)
+        quick = [at for at in trips[games[4]] if at > since]
+        gaps = [later - sooner for sooner, later in zip(quick, quick[1:])]
+        check(len(quick) > 40 and max(gaps) < 2, f"the trips of the quick game go on, got {len(quick)} in 20 seconds, {max(gaps, default=20):.1f} s apart at most")
+        slow = [sum(at > since for at in trips[game]) for game in games[:4]]
+        check(0 < sum(slow) <= 9, f"the slow ones wait for each other and go on, got {slow}")
+        check(all(number % 2 == 0 for number in numbers), "a trip that goes one way has an even number, the one after it is for a second way")
+    finally:
+        member.close()
+        main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{member.name}'")
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_slow_worlds(admin, path):
+    # Rooms with a big world take a server a minute to start. The rooms of other games there don't wait for them, and it isn't left alone by anybody else
+    import worlds
+
+    member, listed = member_of(admin, path, 88)
+
+    try:
+        big, big_key, _, big_panel = far_game(admin, "Slow Worlds")
+        small, small_key, _, small_panel = far_game(admin, "Quick Rooms")
+        world = worlds.upload_world(admin, big, worlds.arena(5), "Big")["world"]
+        template = json.loads(call("GET", f"/api/game/rooms?id={big}", cookie=admin)[2])["templates"][0]["id"]
+        check(big_panel("/api/game/rooms/templates/save", {"templateId": template, "worldId": world["id"]})[0] == 200, "the template takes a world")
+        check(big_panel("/api/game/rooms/templates/publish", {"templateId": template})[0] == 200, "and is published with it")
+        starts = []
+
+        def opener(key, panel):
+            """Code of the game that opens rooms on the member, and somebody who runs it."""
+            session = json.loads(call("POST", "/api/players/register", {"email": "opener@example.com", "password": "a good password"}, extra=key)[2])
+            plugin = panel("/api/game/plugins/create", {"name": "opener", "source": """
+ansekai.rpc("open", function(ctx, params)
+  local failed = {}
+  for index = 1, params.count do
+    local ok, room = pcall(ansekai.rooms.create, "far", { region = "Faraway" })
+    if not ok then table.insert(failed, tostring(room)) end
+  end
+  return { failed = failed }
+end)
+"""})[1]["id"]
+            check(panel("/api/game/plugins/publish", {"pluginId": plugin})[0] == 200, "code that opens rooms")
+
+            def run(count):
+                status, _, text = call("POST", "/api/plugins/call", {"name": "open", "params": {"count": count}}, extra={**key, "Authorization": f"Bearer {session['token']}"})
+                check(status == 200, f"the code runs, got {status} {text}")
+                return json.loads(text)["result"]["failed"]
+
+            return run
+
+        open_big, open_small = opener(big_key, big_panel), opener(small_key, small_panel)
+
+        def body_answer(route, body):
+            if route.endswith("/rooms/start"):
+                spec = json.loads(body)
+                starts.append(spec["game"])
+
+                if "world" in spec:
+                    time.sleep(66)
+
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        member.answer_body = body_answer
+        check(not open_big(5), "five rooms with a world")
+        wait_for(lambda: big in starts, "the server has a start with a world")
+        first = time.time()
+        check(not open_small(1), "a room of another game")
+        wait_for(lambda: small in starts, "starts beside them", 3)
+        time.sleep(max(0, 62 - (time.time() - first)))
+        starts.clear()
+        check(not open_small(1), "the server is there for the other game")
+        wait_for(lambda: small in starts, "that starts there again", 3)
+        failed = open_big(1)
+        check(len(failed) == 1 and "region_unavailable" in failed[0], f"only its own game leaves the server alone, got {failed}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_home_starts_again(admin, path):
+    # A home saves a trip or a beat and starts again before its answer goes out: the same ones come once more and count once
+    member, listed = member_of(admin, path, 89)
+
+    try:
+        game, key, (player,), panel = far_game(admin, "Starts Again")
+        room = open_far(panel)
+        rate = int(main_sql(f"SELECT tick_rate FROM rooms WHERE id = '{room}'"))
+        main_sql(f"UPDATE rooms SET created_at = now() - interval '1 hour', beat_at = now() - interval '1 minute' WHERE id = '{room}'")
+
+        def trip(number, *writes):
+            body = {"game": game, "trip": {"from": "one", "number": number}, "changes": [], "reads": [], "calls": [], "leases": [],
+                    "writes": [{"room": room, "module": "data", "name": "increment", "arguments": [player, name, 1], "number": count} for name, count in writes]}
+            return member_call(BASE, "/api/network/rooms/batch", body, member.name, signer=member.private)[0]
+
+        def beat(seconds):
+            use = {name: 0 for name in ("ticks", "errors", "micros", "cpuMicros", "byteSeconds", "late", "sent", "received")} | {"ticks": seconds * rate}
+            body = {"rooms": [{"id": room, "players": 0, "usage": use, "total": use, "logs": []}], "ended": []}
+            return member_call(BASE, "/api/network/rooms/beat", body, member.name, signer=member.private)[0]
+
+        def value(name):
+            return main_sql(f"SELECT value::text FROM player_data WHERE player_id = '{player}' AND key = '{name}'").removesuffix(".0")
+
+        check(trip(2, ("a", 1), ("b", 2)) == 200 and beat(5) == 200, "a trip and a beat")
+        process = server_process["process"]
+        process.terminate()
+        process.wait()
+        restarted = subprocess.Popen([sys.argv[1]], env=server_environment)
+        server_process["pid"], server_process["process"] = restarted.pid, restarted
+        wait_for_server()
+        wait_for(lambda: listed().get("status") == "alive", "the main hears the member again", 30)
+        check(beat(5) == 200 and trip(4, ("a", 1), ("b", 2), ("c", 3)) == 200, "they come again, with a write more")
+        check([value(name) for name in "abc"] == ["1", "1", "1"], f"each write counts once, got {[value(name) for name in 'abc']}")
+        time.sleep(4)
+        ticks = int(main_sql(f"SELECT COALESCE(sum(ticks), 0) FROM loop_usage WHERE game_id = '{game}'"))
+        check(ticks == 5 * rate, f"and so does the use of the room, got {ticks} ticks at {rate}")
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_join_while_it_starts(admin, path):
+    # A room on another server has its record before that server has it: a player who comes in between waits for the start and isn't sent there too early
+    member, listed = member_of(admin, path, 91)
+    order = []
+
+    try:
+        game, key, (player,), panel = far_game(admin, "Join Early")
+        session = json.loads(call("POST", "/api/players/login", {"email": "join.early0@example.com", "password": "a good password"}, extra=key)[2])
+        who = {**key, "Authorization": f"Bearer {session['token']}"}
+
+        def body_answer(route, body):
+            if route.endswith("/rooms/start"):
+                order.append("start")
+                time.sleep(1.2)
+                order.append("started")
+
+            if route.endswith("/rooms/join"):
+                order.append("join")
+                there = "started" in order
+                return 200 if there else 404, [("Content-Type", "application/json")], b'{"ticket":"there"}' if there else b'{"error":"room_not_found"}'
+
+            return 201, [("Content-Type", "application/json")], b"{}"
+
+        member.answer_body = body_answer
+        opened = threading.Thread(target=panel, args=("/api/game/rooms/open", {"template": "far", "region": "Faraway"}))
+        opened.start()
+        wait_for(lambda: "start" in order, "the member starts the room")
+        room = main_sql(f"SELECT id FROM rooms WHERE game_id = '{game}' AND open")
+        status, _, text = call("POST", "/api/rooms/join", {"room": room}, extra=who)
+        opened.join()
+        check(status == 200 and json.loads(text)["ticket"] == "there" and order == ["start", "started", "join"], f"the player gets in once it runs, got {status} {text} after {order}")
+
+        # A guess waits for nothing, also while a room starts
+        order.clear()
+        opened = threading.Thread(target=panel, args=("/api/game/rooms/open", {"template": "far", "region": "Faraway"}))
+        opened.start()
+        wait_for(lambda: "start" in order, "the member starts another room")
+        started = time.time()
+        guesses = [call("POST", "/api/rooms/join", {"room": str(uuid.uuid4())}, extra=who)[0] for _ in range(10)]
+        check(set(guesses) == {404} and time.time() - started < 1, f"ten guesses are answered at once, got {guesses} after {time.time() - started:.1f} s")
+        opened.join()
+    finally:
+        member.close()
+        main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
+
+
+def test_home_takes_less(admin, path):
+    # The home of a game takes less in one call than this server sends, like a main that went back to 1.18: the writes that wait go in shorter trips
+    member, listed = member_of(admin, path, 92)
+    owner = main_sql("SELECT id FROM users WHERE is_admin LIMIT 1")
+    game = str(uuid.uuid4())
+    arrived, refused = set(), []
+    open_at = time.time() + 6
+
+    def body_answer(route, body):
+        if route.endswith("/rooms/batch"):
+            # Busy at first, so there is more than one call takes
+            if time.time() < open_at:
+                return 503, [("Content-Type", "application/json")], b'{"error":"busy"}'
+
+            if len(body) > 60000:
+                refused.append(len(body))
+                return 431, [("Content-Type", "application/json")], b'{"error":"request_too_large"}'
+
+            arrived.update(write["arguments"][0] for write in json.loads(body)["writes"])
+            return 200, [("Content-Type", "application/json")], b"{}"
+
+        return 201, [("Content-Type", "application/json")], b"{}"
+
+    member.answer_body = body_answer
+
+    try:
+        main_sql(f"INSERT INTO games (id, owner_id, name, api_key, home) VALUES ('{game}', '{owner}', 'Takes Less', 'less-{game}', '{member.name}')")
+        source = """
+local number = 0
+ansekai.tick(function(ctx, seconds)
+  for _ = 1, 40 do
+    if number == 600 then return end
+    number += 1
+    ansekai.realtime.set("write/" .. number, number <= 150 and string.rep("x", 2000) or number)
+  end
+end)
+"""
+        spec = {"id": str(uuid.uuid4()), "game": game, "template": "less", "region": "Default", "source": source, "data": None, "tickRate": 10, "budgetMs": 500, "maxPlayers": 4,
+                "lifetime": 600, "connection": {}, "players": []}
+        status, text = member_call(BASE, "/api/network/rooms/start", spec, member.name, signer=member.private)
+        check(status == 201, f"a room of a game of the member starts here, got {status} {text}")
+        wait_for(lambda: len(arrived) == 600, "every write arrives", 30)
+        check(0 < len(refused) < 8, f"after a few that were too long, got {refused}")
+    finally:
+        member.close()
+        main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{member.name}'")
         main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")

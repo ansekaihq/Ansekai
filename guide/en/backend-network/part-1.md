@@ -390,6 +390,9 @@ Loop every 10 s inside try/catch ("network jobs failed"). On the main with a net
 #### `homes::add_routes(router)`
 Registers: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games`, `.../games/drop`, `.../games/stop`, `.../users` (all `RouteMode::Blocking`), the client route `GET /api/network/home`, and the tiny `GET /api/network/ping` (body `{}`, `Cache-Control: no-store`, with a CORS preflight) that browsers time to measure distance to a region.
 
+#### `homes::answered_since(member, moment)`
+Did a call that `asked` heard of get an answer from the member since then. A game whose trips to a home got no answer rests until that: the beats go on meanwhile, and the first one that is answered says that the home is back.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |

@@ -63,6 +63,9 @@ What it proves, in order:
 
 Edge to know: the test relies on direct SQL access to the game database (`DATABASE`) and on exact limit numbers (4096, 256, 16, 30, 200 changes). If the server changes any of these limits, this test fails on purpose.
 
+#### `test_realtime_and_data()`
+Eight threads call a plugin that writes data of a player and then the database, four write the database as clients, all of it in one game for five seconds. Every write works, and PostgreSQL counts no deadlock.
+
 ### `Ansekai/backend/tests/e2e/rooms.py` — rooms, templates, matching, lag compensation, state formats, WebTransport
 
 Same long import list. Five test functions.
@@ -95,6 +98,9 @@ Proves that one game flooding its rooms does not stop the rooms of another game.
 
 #### `test_limit_races()`
 Proves that limits hold when many requests come at once, because counting and adding is one step (`db::line_up`, `take_place` for rooms). A Solo game gets 24 requests to open a room at the same time: five are 201 and five rooms are open. Then rows written with SQL bring the game close to a limit and 16 requests come at once: three of 16 templates, plugins and loops fit under 50, and of 30 deploy keys twenty. Inner `at_once(count, path, body_of)` posts from a thread pool and returns the statuses.
+
+#### `test_join_at_once()`
+Two players get a match, and the connection that saved its room reads slowly once (a trigger, a view and `search_path`, only for that connection), so the room starts 0.7 seconds after its record. A player who joins meanwhile waits and gets a ticket, a guess is answered at once, and closing the room takes no time: it closes when its start is over.
 
 #### `test_fps_example()`
 Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` keys), checks the docs page `kumi` mentions "(lag-compensation)" and "Get damage", then runs `sdk_fps.mjs` with a 120 s timeout. Passes when exit code is 0 and the last line is `ok`. Skipped with a printed message when node or the built SDK is missing.

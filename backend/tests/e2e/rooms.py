@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM1024PrivateKey
@@ -345,7 +346,8 @@ end)
     wait_for(lambda: (client("current", {}, alice)[1]["room"] or {}).get("template") == "duel", "two players get a room")
     duel = client("current", {}, alice)[1]["room"]
     check(client("current", {}, bob)[1]["room"]["id"] == duel["id"] and duel["url"] == "", "the same room for both, on this server")
-    check(join(carol, duel["id"])[1]["error"] == "not_invited", "a matched room is for its players")
+    refused = join(carol, duel["id"])
+    check(refused[1].get("error") == "not_invited", f"a matched room is for its players, got {refused}")
     client("match", {"template": "duel"}, carol)
     wait_for(lambda: (client("current", {}, carol)[1]["room"] or {}).get("template") == "duel", "a lone player gets a room when the wait is over", 4)
     check(client("current", {}, carol)[1]["room"]["id"] != duel["id"], "a room of its own")
@@ -1163,3 +1165,94 @@ def test_limit_races():
 
     made = at_once(30, "/api/deploy-keys/create", lambda index: {"name": f"key{index}", "scopes": ["read"]})
     check(made.count(201) == 20, f"20 deploy keys, got {sorted(made)}")
+
+
+def test_join_at_once():
+    # A player who sees its match the moment the record is saved joins it: the room starts a little later, and nobody hears that it isn't there. That moment is
+    # short, so the database makes it longer: the connection that saved a room reads slowly once, and only that one
+    owner = new_account("atonce.owner@example.com")
+    check(give_plan(owner, "live") == 200, "a plan with many rooms")
+    game = json.loads(create_game(owner, "At Once")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game)["apiKey"]}
+
+    def panel(route, body):
+        status, _, text = call("POST", f"/api/game/{route}", {"gameId": game, **body}, cookie=owner)
+        check(status in (200, 201), f"{route}, got {status} {text}")
+        return json.loads(text) if text else {}
+
+    def client(route, body, who):
+        status, _, text = call("POST", f"/api/rooms/{route}", body, extra=who)
+        return status, json.loads(text) if text else {}
+
+    panel("auth-method", {"method": "email_password", "enabled": True})
+    template = panel("rooms/templates/create", {"name": "duel", "source": "ansekai.on('join', function() end)"})["id"]
+    panel("rooms/templates/save", {"templateId": template, "tickRate": 1, "matchSize": 2, "matchWait": 1})
+    panel("rooms/templates/publish", {"templateId": template})
+    players = []
+
+    for index in range(2):
+        session = json.loads(call("POST", "/api/players/register", {"email": f"atonce{index}@example.com", "password": "a good password"}, extra=key)[2])
+        players.append({**key, "Authorization": f"Bearer {session['token']}"})
+
+    def matched(last):
+        """The room of a new match, as soon as the first of the two sees it."""
+        ending = time.time() + 10
+
+        while client("current", {}, players[0])[1].get("waiting") and time.time() < ending:
+            time.sleep(0.01)
+
+        for who in players:
+            client("match", {"template": "duel"}, who)
+
+        while time.time() < ending:
+            room = client("current", {}, players[0])[1].get("room")
+
+            if room and room["id"] != last:
+                return room["id"]
+
+        check(False, "two players get a room")
+
+    main_sql(f"""
+CREATE SCHEMA slow;
+CREATE FUNCTION slow.pause() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+  IF current_setting('search_path') LIKE 'slow%' THEN
+    PERFORM set_config('search_path', '"$user", public', false);
+    PERFORM pg_sleep(0.7);
+  END IF;
+  RETURN true;
+END $$;
+CREATE VIEW slow.games AS SELECT g.* FROM public.games g WHERE slow.pause();
+CREATE FUNCTION slow.begin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('search_path', 'slow, "$user", public', false);
+  RETURN NEW;
+END $$;
+CREATE TRIGGER slow_begin AFTER INSERT ON public.rooms FOR EACH ROW WHEN (NEW.game_id = '{game}') EXECUTE FUNCTION slow.begin();
+""")
+
+    try:
+        room = matched(None)
+        began = time.time()
+        guesses = [client("join", {"room": str(uuid.uuid4())}, players[0])[0] for _ in range(3)]
+        check(set(guesses) == {404} and time.time() - began < 0.4, f"a guess waits for nothing, got {guesses} after {time.time() - began:.1f} s")
+        status, body = client("join", {"room": room}, players[0])
+        took = time.time() - began
+        check(status == 200 and body["ticket"] and took > 0.4, f"who was faster than the room waits for it, got {status} {body} after {took:.1f} s")
+        check(client("join", {"room": room}, players[1])[0] == 200, "and so does the other one")
+
+        # Whoever closes it in that moment waits for nothing, the end of its start does it
+        room = matched(room)
+        began = time.time()
+        panel("rooms/close", {"roomId": room})
+        took = time.time() - began
+        check(took < 0.4 and main_sql(f"SELECT open FROM rooms WHERE id = '{room}'") == "t", f"closing takes no time, it took {took:.1f} s")
+        ending = time.time() + 5
+
+        while main_sql(f"SELECT open::text || ' ' || COALESCE(close_reason, '') FROM rooms WHERE id = '{room}'") != "false panel" and time.time() < ending:
+            time.sleep(0.1)
+
+        said = main_sql(f"SELECT open::text || ' ' || COALESCE(close_reason, '') FROM rooms WHERE id = '{room}'")
+        check(said == "false panel", f"and the room closes once it is there, got {said}")
+    finally:
+        main_sql("DROP TRIGGER slow_begin ON public.rooms; DROP SCHEMA slow CASCADE")

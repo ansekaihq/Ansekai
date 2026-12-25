@@ -176,6 +176,14 @@ def test_network(admin, path):
         # The node remembers what it is after a restart
         stop_node(node)
 
+        # And it ended twice while code of a game ran, the record of it lies beside its files
+        blamed = "6b1a5a0c-0000-4000-8000-000000000001"
+        record = node.environment["ANSEKAI_STORAGE_PATH"] + ".crashes"
+        lines = open(record).read().split("\n")
+
+        with open(record, "w") as kept:
+            kept.write(lines[0] + "\n" + f"{blamed} {'-' * 36} {int(time.time()) - 60:012d}\n" * 2 + "--\n")
+
         # A game made while its home doesn't answer waits, and opens when the home is back
         status, _, text = call("POST", "/api/games", {"name": "Late Game", "region": "Europe"}, cookie=admin)
         late = json.loads(text)["game"]
@@ -195,6 +203,19 @@ def test_network(admin, path):
         check(call("GET", f"/api/game?id={late['id']}", cookie=admin)[0] == 200, "and its pages open")
         _, _, text = call("GET", "/api/site", base=node_url)
         check(json.loads(text)["role"] == "node", "a node stays a node")
+
+        # The admin sees on the main what rests on the node and lifts it there, nobody asks the node itself
+        def rests():
+            return json.loads(call("GET", "/api/admin/network/databases", cookie=admin, extra={"X-Ansekai-Admin": path})[2])["members"][node_url]["rests"]
+
+        def lift(body, **options):
+            return call("POST", "/api/admin/network/lift", body, cookie=admin, extra={"X-Ansekai-Admin": path}, **options)[0]
+
+        kept = rests()
+        check([(rest["game"], rest["account"], rest["name"]) for rest in kept] == [(blamed, "", "")] and kept[0]["until"] > time.time() + 80000, f"the node says what rests there, got {kept}")
+        check(call("POST", "/api/network/lift", {"game": blamed}, base=node_url)[0] == 404 and lift({"member": node_url, "game": blamed}, base=node_url) == 404, "only the main lifts it")
+        check(lift({"member": MAIN_NAME, "game": blamed}) == 404 and rests() == kept, "it doesn't rest on the main")
+        check(lift({"member": node_url, "game": blamed}) == 200 and rests() == [] and lift({"member": node_url, "game": blamed}) == 404, "the main passes it on, once")
 
         # A second node joins from .env
         check(setup(good, {"X-Ansekai-Client": "203.0.113.7"})[0] == 404 and join({"invite": invite, "name": "n6.example.com"})[1].get("error") == "wrong_join_code", "the code is used up")
@@ -1160,6 +1181,11 @@ def test_quotas(admin, node_url, homes):
     for database in (main_sql, node_sql):
         database("DELETE FROM network_removed WHERE name = 'http://elsewhere.test'")
 
+    # What was counted of it stays for the bill and for the limits, the account of the tests goes on without this much
+    kept = main_sql(f"SELECT count(*) FROM overage_use WHERE user_id = '{user}' AND server = 'http://elsewhere.test'")
+    main_sql(f"DELETE FROM overage_use WHERE user_id = '{user}' AND server = 'http://elsewhere.test'")
+    print(f"    {kept} months of the server that left were kept")
+
 
 def fresh_key():
     # The public key a new node makes for itself, every join names one
@@ -1236,13 +1262,13 @@ def test_scylla_login(admin, path):
     login(user, "not the password")
     wait_for(lambda: "assword" in here()["scyllaProblem"] or "redentials" in here()["scyllaProblem"], "a wrong password is told")
     login(user, password)
-    wait_for(lambda: here() == {"postgres": True, "scylla": True, "scyllaProblem": ""}, "the right one connects without a restart")
+    wait_for(lambda: here() == {"postgres": True, "scylla": True, "scyllaProblem": "", "rests": []}, "the right one connects without a restart")
 
     # A wrong one typed later: the connection of before goes on, and the page says that the new login isn't good
     login(user, "not the password")
     wait_for(lambda: here()["scylla"] is True and "isn't taken" in here()["scyllaProblem"], "a wrong login beside a connection that works is told too")
     login(user, password)
-    wait_for(lambda: here() == {"postgres": True, "scylla": True, "scyllaProblem": ""}, "and all is well again")
+    wait_for(lambda: here() == {"postgres": True, "scylla": True, "scyllaProblem": "", "rests": []}, "and all is well again")
 
 
 def test_databases(admin, path, node_url):
@@ -1263,7 +1289,7 @@ def test_databases(admin, path, node_url):
         check(False, what)
 
     check(call("GET", "/api/admin/network/databases")[0] == 404 and call("GET", "/api/network/databases", base=node_url)[0] == 404, "only the admin sees the databases, and the main asks the nodes")
-    good = {"postgres": True, "scylla": True, "scyllaProblem": ""} if WITH_SCYLLA else {"postgres": True, "scylla": None, "scyllaProblem": ""}
+    good = {"postgres": True, "scylla": True, "scyllaProblem": "", "rests": []} if WITH_SCYLLA else {"postgres": True, "scylla": None, "scyllaProblem": "", "rests": []}
     wait_for(lambda: databases().get("members") == {MAIN_NAME: good, node_url: good}, f"both servers reach their databases, got {databases()}")
 
     if not WITH_SCYLLA:

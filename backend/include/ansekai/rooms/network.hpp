@@ -42,12 +42,12 @@ namespace ansekai::rooms::network
     std::optional<std::string> caller(const http::Request &request);
 
     // Did a member answer the start of a room: after one without an answer it is quiet for ten seconds, no other start goes there and another member
-    // of its region is picked when there is one
-    void set_quiet(const std::string &member, bool quiet);
-    bool is_quiet(const std::string &member);
+    // of its region is picked when there is one. With a game it is quiet only for the rooms of that one
+    void set_quiet(const std::string &member, bool quiet, const std::string &game = "");
+    bool is_quiet(const std::string &member, const std::string &game = "");
 
-    // A healthy member of a region that isn't this server, empty when there is none
-    std::optional<std::string> pick(db::Database &database, const std::string &region);
+    // A healthy member of a region that isn't this server for a room of a game, empty when there is none
+    std::optional<std::string> pick(db::Database &database, const std::string &region, const std::string &game);
 
     // The regions of the network with their servers and a server to ping, this server is under the address of the site
     nlohmann::json regions(db::Database &database);

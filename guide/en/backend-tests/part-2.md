@@ -265,6 +265,9 @@ PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavail
 #### `test_slow_statement(admin, path)`
 A `psql` session holds the table of loops for longer than a statement may take. The call that needs it gets 503 `database_unavailable` after `DATABASE_TIMEOUT`, all other calls get 200 meanwhile, and the same call works afterwards.
 
+#### `test_ended_connections(admin, path)`
+Every idle connection of the server is ended like by a PostgreSQL that starts again, three times. The thirty requests right after are served: a thread finds the end of its connection before it uses it, and one that is just using it fails alone.
+
 #### `test_refused_upload(admin, path)`
 The database goes `down` between the bytes of an upload and its commit: there is no file, and its bytes go with the next sweeps.
 

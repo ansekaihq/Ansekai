@@ -66,7 +66,7 @@ Sıraların hazır olduğu odaları, onları açan thread'lere verir. `network::
 Hayır diyen bir üyenin cevabı. Alanlar: `status` (HTTP durumu; 0 hiç cevap olmaması demektir, örneğin zaman aşımı ya da ağın kapalı olması), `body` (üyenin gönderdiği JSON ya da null) ve `may_have_run` (üye çağrıyı aldı, eksik olan yalnızca cevap; yani onu yapmış olabilir). `call` fonksiyonunun hata tipidir.
 
 #### `network::call(member, path, body, timeout = 10 s)`
-Bir çağrıyı imzalar ve gönderir. 2xx durumunda JSON gövdesini döndürür, aksi halde `Failure`. Zaman aşımı tüm çağrı içindir: ağ taşıması (transport) ve ardından gelen HTTP bunu paylaşır. Bir çağrı en çok bir kez çalışır: HTTP onu ancak üye hiç almadıysa ya da ikinci seferinde bir şey yapmıyorsa (`repeatable`) alır. Çağıranlar: `rooms.cpp` (uzak odaların start, join, add, close işlemleri), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp` ve `network.cpp` içinde (`is_home_of`, `send_beat`, `fetch_world`).
+Bir çağrıyı imzalar ve gönderir. 2xx durumunda JSON gövdesini döndürür, aksi halde `Failure`. Zaman aşımı tüm çağrı içindir: ağ taşıması (transport) ve ardından gelen HTTP bunu paylaşır. Bir çağrı en çok bir kez çalışır: HTTP onu ancak üye hiç almadıysa ya da ikinci seferinde bir şey yapmıyorsa (`repeatable`) alır; ikinci yoldan giden bir yolculuk sonraki numarayı taşır (`second_way`), kendi numarasıyla home onu geç kalmış sanardı. `Failure::may_have_run`, üyenin çağrıyı aldığını ve yalnızca cevabın eksik olduğunu söyler: bunu alan, sayan bir yazmayı yeniden yapmaz ve üye hakkında başkalarına kötü bir şey söylemez. Çağıranlar: `rooms.cpp` (uzak odaların start, join, add, close işlemleri), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp` ve `network.cpp` içinde (`is_home_of`, `send_beat`, `fetch_world`).
 
 #### `network::parts(list)` ve `kMaxCallList`
 HTTP üzerinden bir çağrı 640 KB taşır; bu, bir çağrının gidebileceği yolların en azıdır ve diğerleri başarısız olunca kalan yoldur. Bu yüzden bir yazma ya da değişiklik listesi tek çağrının en çok `kMaxCallList` (400 KB) kadarını alır. `parts` daha uzun bir listeyi sırasını koruyarak sığan parçalara böler; tek başına daha büyük olan bir öğe kendi parçasıdır. `remote_data::take` ve `watch::run` kullanır; `remote_data::trip` kendi sayar.
@@ -74,11 +74,11 @@ HTTP üzerinden bir çağrı 640 KB taşır; bu, bir çağrının gidebileceği 
 #### `network::caller(request)`
 Bir isteği imzalayan üyenin adını döndürür; imza yanlışsa ya da çok eskiyse, çağrı başka bir üye içinse ya da daha önce geldiyse hiçbir şey döndürmez. Gossip'te format 3 konuşan bir üye alıcıyı yazmak zorundadır, önceki sürüme dönen biri yeniden o sürüm gibi imzalar; gossip onun hakkında bir şey bilmediği sürece daha önce yaptığı sayılır (`addresses`). Bu dosyadaki her handler onunla başlar. `site/alerts.cpp` tarafından da kullanılır.
 
-#### `network::pick(database, region)`
-Bir bölgede, bu sunucu olmayan sağlıklı bir üye seçer. Bir ping'i kaçıran ya da sessiz olan (`is_quiet`) yalnızca başka kimse yoksa alınır. Hiç yoksa boştur. Oda açılırken `rooms.cpp` tarafından kullanılır.
+#### `network::pick(database, region, game)`
+Bir oyunun odası için bir bölgede, bu sunucu olmayan sağlıklı bir üye seçer. Bir ping'i kaçıran ya da bu oyun için sessiz olan (`is_quiet`) yalnızca başka kimse yoksa alınır. Hiç yoksa boştur. Oda açılırken `rooms.cpp` tarafından kullanılır.
 
-#### `network::set_quiet(member, quiet)`, `network::is_quiet(member)`
-Bir odanın başlatılmasına cevap vermeyen üye `kQuietFor` (10 sn) boyunca sessiz sayılır: oraya başka başlatma gitmez. Herhangi bir cevap bunu bitirir.
+#### `network::set_quiet(member, quiet, game = "")`, `network::is_quiet(member, game = "")`
+Bir odanın başlatılmasına cevap vermeyen üye `kQuietFor` (10 sn) boyunca sessiz sayılır: oraya başka başlatma gitmez. Herhangi bir cevap bunu bitirir. Bir oyunla birlikte yalnızca o oyunun odaları için sessizdir: büyük bir world ile çok uzun süren bir başlatma sunucu hakkında bir şey söylemez.
 
 #### `network::regions(database)`
 Ağın bölgelerinin JSON listesi: ad, sunucu sayısı, sağlıklı sunucu sayısı, kaçının yeni odalara açık olduğu ve istemcilerin ping atabileceği bir "probe" adresi. `rooms.cpp`, `routes.cpp`, `site/site.cpp`, `site/status.cpp` tarafından kullanılır.
@@ -93,7 +93,7 @@ Rooms thread'inin döngüsü: eşleştirme, beat'ler, kaybolan odalar. `main.cpp
 Bir world dosyasını home'dan parça parça indirir. Bir oda sunucusunun seviyeye ihtiyacı olduğunda `rooms.cpp` tarafından kullanılır.
 
 #### `network::send_beats_now()`
-Beat'leri hemen, her home için ayrı bir thread'de gönderir ve onları bekler. `main.cpp` bunu kapanışta `stop_all`'dan sonra çağırır, böylece home'lar odaların bittiğini duyar.
+Beat'leri hemen, her home için ayrı bir thread'de gönderir ve onları bekler. `main.cpp` bunu kapanışta `stop_all`'dan sonra çağırır, böylece home'lar odaların bittiğini duyar; aynı anda yeniden başlayan bir home için son yazmalardan sonra bir kez daha çağırır.
 
 #### `network::add_routes(router)`
 On bir üyeden üyeye route'u kaydeder. `routes.cpp` tarafından çağrılır (`rooms::add_routes` içinde).
@@ -433,8 +433,8 @@ JSON'un bir string alanını alır; yoksa ya da string değilse boş string. Gü
 #### `bridge()`, `reads()`
 `kBridge` / `kReads`'i bir kez (fonksiyon-yerel static) tüm çağrıların paylaştığı Luau bytecode'una derler.
 
-#### `run_one(database, access, plugin, module, name, arguments)`
-Bir oda çağrısını köprü üzerinden kendi transaction'ında, `plugins::write_limits` ile çalıştırır: oda cevabını çoktan almıştır, bu yüzden bir çağrı bir satırı dört buçuk saniye bekler. `run_all` içindeki çok çağrılı run da aynısını, okumalar ise bir plugin çalıştırmasınınkini (`plugins::run_limits`) kullanır. Yalnızca run bittiyse ve cevapta `error` yoksa commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}` döndürür. Run bitmediyse `{"error": ...}` döndürür. Bütün bir run commit edilemediğinde yedek (fallback) olarak `run_all` tarafından çağrılır.
+#### `run_saved(database, run, limits, with_it)`, `run_one(database, access, plugin, module, name, arguments, limits, with_it)`, `end_of(...)`
+`run_saved`, bu limitlerle kendi transaction'ında tek bir run'dır. Cevabı, nasıl bittiğini (`End`) ve kendisinin yavaş olup olmadığını verir: `Done`, `Never` (yanlış, sonraki sefer de aynı biter), `Later` (yolda bir şey var: tutulan bir satır, yavaş bir veritabanı, bir deadlock) ya da `Away` (veritabanı yok). Kod hatasını kendine saklar, bu yüzden `end_of`, `Database::failure()`'a sorar. `with_it` transaction'da en son, yalnızca run bittiyse ve cevabında `error` yoksa çalışır; sonra commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}`, bitmeyen bir run `{"error": ...}` verir. `run_one` bunu köprü üzerinden tek bir oda çağrısı için yapar. `run_all` tarafından çağrılır.
 
 #### `struct Trips`, `trips_of(member, game)`, `struct TripName`, `name_of(body)`, `number_in(body, name)` (private)
 Bir üyenin bir oyun için yolculukları birbiri ardına çalışır (`turn`; bir yolculuk onu 3 saniye bekler, sonra 503 duyar ve yeniden gelir). Bir yolculuk `from`'u (üyenin oyunun kendi tarafına verdiği ad) ve numarasını taşır; `name_of` bunları bir `TripName` olarak okur. Home'un onlar hakkında hatırladıkları `mutex` altındadır, böylece bir yolculuk sırasını beklemeden onlara bakar. Numaralardan önceki bir üye yolculuğuna ad vermez, yolculukları yine sırayla çalışır. Liste bir oyunu son yolculuğundan on dakika sonraya kadar tutar.
@@ -456,7 +456,8 @@ En büyüğü: odalar için kopya tutan bir üyenin home'a tek gidişte gönderd
 3. Üyenin oyunun açık bir odası ya da son 10 dakikada kapanmış bir odası olmalıdır (yazmalar hâlâ yolda olabilir); aksi halde 404 `room_not_found`. Oyunun plugin erişimi mevcut olmalıdır (`find_access_by_id`).
 4. `came` yolculuğun geç kalıp kalmadığını söyler, oyun için bir CPU kapsamı (kullanım) başlar. Sonra `changes` yazılır (`leases::write_changes`), geç kalan bir yolculuğunkiler de: kendi numaraları vardır. Başarısızlıklar log satırı olur. Artık hiçbir şey almayan lease'lerin token'ları `gone` içinde döner, üye o kopyaları hemen bırakır.
 5. Yazma, çağrı ya da (adı varsa) lease taşıyan bir yolculuk sırasını alır. Geç kaldıysa, sırayı alamadıysa ya da beklerken geçildiyse 503 duyar. Yalnızca değişiklik taşıyan biri hiç beklemez: home bir oyuncunun verisini almak üzere olup önceki yolculuğun beklediği şeyi tutuyor olabilir.
-6. Önceki bir yolculuğun yaptığı yazmalar (`written_before`) dışarıda kalır. `run_all`, yazmaları 64'lük run'lar halinde yazar, her run `kReads` ile bir transaction'dır; bir run commit olmazsa her çağrı `run_one` ile tek başına tekrarlanır, böylece tek bir kötü çağrı diğerlerini götürmez. Her run'dan önce yolculuğun geçilip geçilmediğine bakar: geçildiyse durur ve cevap 503 olur, yapılmış olan yapılmış kalır. `usable` yalnızca bilinen bir odası (`template_of` ile bulunur, önbelleğe alınır), `kModules` içinde bir modülü ve dizi olan bir `arguments`'i olan çağrıları kabul eder. Başarısız yazmalar odanın loglarına yazılır ("didn't reach the data of the game").
+6. Önceki bir yolculuğun yaptığı yazmalar (`written_before`) dışarıda kalır. `run_all`, yazmaları 64'lük run'lar halinde yazar, her run `kReads` ile bir transaction'dır; bir run commit olmazsa her çağrı `run_one` ile tek başına tekrarlanır, böylece tek bir kötü çağrı diğerlerini götürmez. Her run'dan önce yolculuğun geçilip geçilmediğine bakar: geçildiyse durur ve cevap 503 olur, yapılmış olan yapılmış kalır. Yapılmış en yüksek numara, yazmaların kendi transaction'ında `room_writes` içine kaydedilir (`keep_written`) ve home yeniden başladıktan sonra ya da veritabanı bir transaction'ın sonunda gittiğinde okunur (`look_up_written`): aynı yazmalar o zaman yeniden gelir ve bir kez sayılır. `usable` yalnızca bilinen bir odası (`template_of` ile bulunur, önbelleğe alınır), `kModules` içinde bir modülü ve dizi olan bir `arguments`'i olan çağrıları kabul eder. Başarısız yazmalar odanın loglarına yazılır ("didn't reach the data of the game").
+   `Later` ile biten bir yazma üyeye bağlıdır. Parça kabul eden biri (`trip.parts`, `TripName::parts`) yazmalarının nereye kadar geldiğini `written` içinde duyar, ötekileri yeniden getirir ve yolculuğun geri kalanı onlarsız devam eder. Bir şeyin beklettiği bir run'dan sonra yazmaları `kAloneFor` (1 dk) boyunca tek tek gider ve bir satırı çoğunlukla `kLookForRow` (yarım saniye), her üçüncü seferde (`kPatientTry`) ilk seferki kadar bekler (`lock_of`). `stuck_too_long`, birinden `kStuckFor` (30 sn) sonra, yolculuğun bir çağrısı onu ya da arkasındakilerden birini görmek zorundaysa (`waited_for`) `kCallWaitsFor` (7 sn) sonra vazgeçer, satırını da o zaman bu süre kadar bekler; yalnızca kendisi yavaş olandan ise ikinci denemesinde vazgeçer. `held_since` ilk denemeyle başlar ve yazma yapılınca biter. Parça kabul etmeyen bir üye bütün yazmalarını yeniden gönderirdi: orada yazma ikinci denemesinde loglarda söylenir ve ötekiler devam eder. `Away` ile cevap herkes için 503'tür.
 7. `calls` (cevap bekleyen çağrılar) sırada sonra, sırayla çalışır ve `answers` içinde kendi yerlerine cevap verir; kullanılamayanlar `{"error":"room_not_found"}` olarak kalır. Lease'lerden önce çalışırlar, böylece daha önce yapılan bir çağrı, bir lease'in verdiği verinin içindedir.
 8. `leases`: her oyuncu için, üyenin başlangıcı olarak yolculuğun adıyla `leases::grant`, cevaplar `leases` içinde (verilmediyse null).
 9. `renew`: `leases::renew(member, keep, release)` `kept` verir.
@@ -484,7 +485,7 @@ Bu home'un oyunlarının odalarını çalıştıran bir sunucunun her saniye sö
 - Cevap: `{"close": [{id, reason}, ...]}`.
 Uç durumlar: veritabanı değerlerinin `std::stod` / `std::stoll` dönüşümü; adımlar arasında kaybolan bir oda basitçe atlanır.
 
-`home_batch` içinde dört küçük lambda vardır: `template_of(room)` (bu üyenin ve oyunun bir odasının şablon adını bulur ve önbelleğe alır, oda onların değilse boş), `run_all(list, ran)` (çağrıları `kWritesInRun` run'ları halinde çalıştırır, `ran` biten her birini duyar), `usable(call)` (6. adımda anlatılan denetim) ve `watch(call)` (bir okuma çağrısı için `watch::want` kaydeder).
+`home_batch` içinde dört küçük lambda vardır: `template_of(room)` (bu üyenin ve oyunun bir odasının şablon adını bulur ve önbelleğe alır, oda onların değilse boş), `run_all(list, of_writes, ran)` (çağrıları `kWritesInRun` run'ları halinde çalıştırır, `ran` biten her birini duyar; bir yazma yeniden gelebilir, bir çağrı hatasını duyar; her cache çağrısının hiç tekrarlanmayan kendi run'ı vardır, cache hiçbir şeyi geri almaz: yalnızca transaction'ın sonu başarısız olduysa cevabı yine geçerlidir), `usable(call)` (6. adımda anlatılan denetim) ve `watch(call)` (bir okuma çağrısı için `watch::want` kaydeder).
 
 #### `home_of_game(database, game)`
 Bir id için `games.home` okur; bulunamazsa ya da bir `DatabaseError`'da boş string.
@@ -524,6 +525,12 @@ Tek bir beat'i `/api/network/rooms/beat`'e gönderir. Home'un almadığı bir be
 
 #### `beat(stop)`
 Beat thread'inin döngüsü. Her saniye (`kBeatEvery`) beat'leri toplar ve her birini 16 thread'lik bir havuza (`kBeatThreads`) verir. Son beat'i hâlâ yolda olan bir home `busy` içindedir ve bu arada yenisini almaz. Böylece yavaş ya da gitmiş bir home başka hiçbir home'u, eşleştirme de hiçbir beat'i bekletmez: bir odadan 30 saniye hiçbir şey duymayan home onu kapatır.
+
+#### `total_of(entry)`, `fresh_use(entry, total, before)` (private)
+Bu home'un en son saydığından beri bir odanın kullandığı. Cevabı kaybolan bir beat yeniden gelir: son beat'ten beri olan kullanımın (`usage`) yanında odanın toplamda ne kullandığını da söyler (`total`) ve home, bildiği son toplamın üstündekini sayar. O toplam `rooms.told_use` içinde durur ve beat ile birlikte, her alanı en yüksek değeriyle yazılır (`kTotalKept`); böylece home'un yeniden başlamasından ve geç gelen bir beat'ten sonra da doğrudur. Yalnızca son beat onu yazdıysa alınır (`told_at`, `beat_at` ile aynıdır, `kTotalBefore`): arada 1.19.0'da olan bir main beat'leri onsuz saymıştır. Bundan önceki bir üye yalnızca `usage` yollar, o olduğu gibi sayılır.
+
+#### `follows(call, write)`, `alike(one, other)`, `player_in(call)` (private)
+Bir çağrı, bir yazmanın yaptığını görmek zorunda mı: ikisi aynı oyuncu hakkındadır ya da hiçbir oyuncu hakkında olmadıklarında aynı modüldendir (`alike`). Bir `rooms` çağrısı her yazmanın ardından gelir, açılan bir oda kodunun önceden yazdığı her şeyi okuyabilir. Böyle bir çağrı, yeniden gelen yazmayla birlikte bekler ve o oyuncunun verisi bu arada ödünç verilmez (`lend_and_read`).
 
 #### `repeatable(path, body)` (private)
 Çağrı ikinci seferinde hiçbir şey yapmıyor mu: bir oyunun home'unu sormak, katılmak, oyuncu eklemek, kapatmak, dünya parçaları, itilen değişiklikler, veriyi geri almak ve yazmasız, çağrısız bir yolculuk. Bunları taşıyan yolculuklar, beat'ler, yeni odalar ve ödünç verilen veriye yazmalar bunların arasında değildir.
@@ -609,7 +616,7 @@ Tüm handler'ları `RouteMode::Blocking` ile POST olarak kaydeder (veritabanın�
 - Her üye handler'ı önce `caller` çağırmalı ve yabancılara 404 `not_found` cevaplamalıdır. Farklı bir hata döndürmeyin (route'un var olduğunu sızdırır).
 - Kayıtlı anahtarı olan bir üye asla gossip HMAC'ine geri dönemez. `caller` içindeki bu sırayı zayıflatmayın.
 - İmzalanan metin, alıcı tarafta `request.path`'i, gönderen tarafta ise `call`'a verilen `path`'i kullanır. Eşit olmaları gerekir, bu yüzden bir query string eklemeyin ya da route'u yeniden yazmayın.
-- `home_batch` sırası önemlidir: lease değişiklikleri, yazmalar, calls (bekleyen), lease grant, renew, okumalar. Okumalar en sonda gelmeli ve `revision` ile `stamp` değerlerini çalışmadan hemen önce almalıdır.
+- `home_batch` sırası önemlidir: lease değişiklikleri, yazmalar, calls (bekleyen), lease grant, renew, okumalar (son üçü `lend_and_read` içinde; o en çok `kLendFor`, 5 sn, ödünç verir ve yolculuk geçildiyse durur). Okumalar en sonda gelmeli ve `revision` ile `stamp` değerlerini çalışmadan hemen önce almalıdır.
 - Leases `Caller` RAII'si thread-local bir caller ayarlar; destructor'ını atlayacak şekilde return etmeyin (zaten bir destructor olduğu için güvenlidir).
 - `matching.cpp`, mutex'ini bir veritabanı sorgusu ya da (başka bir sunucuyu çağırabilen) `rooms::open` sırasında asla tutmaz. Böyle kalmalı, `enter`, `leave` ve `waiting` onu bekler.
 - Odası açılan oyuncular `waiting_players` içinde kalır, onları yalnızca `finish` çıkarır. `open` geçmeyecek bir hatayla başarısız olursa oyuncular gitmiştir ve istemci tekrar sormalıdır.

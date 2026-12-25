@@ -66,7 +66,7 @@ Declares `ansekai::rooms::network`: signing and sending calls, checking who call
 The answer of a member that said no. Fields: `status` (HTTP status; 0 means no answer at all, for example timeout or network down), `body` (the JSON the member sent, or null) and `may_have_run` (the member had the call and only the answer is missing, so it may have done it). It is the error type of `call`.
 
 #### `network::call(member, path, body, timeout = 10 s)`
-Signs a call and sends it. Returns the JSON body on 2xx, else `Failure`. The timeout is for the whole call: the network transport and HTTP after it share it. A call runs once at most: HTTP takes it only when the member never had it, or when it does nothing the second time (`repeatable`). Callers: `rooms.cpp` (start, join, add, close of remote rooms), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp`, and inside `network.cpp` (`is_home_of`, `send_beat`, `fetch_world`).
+Signs a call and sends it. Returns the JSON body on 2xx, else `Failure`. The timeout is for the whole call: the network transport and HTTP after it share it. A call runs once at most: HTTP takes it only when the member never had it, or when it does nothing the second time (`repeatable`); a trip that goes the second way has the next number (`second_way`), with its own the home would take it for a late one. `Failure::may_have_run` says that the member had the call and only its answer is missing: whoever gets that doesn't do a counting write again and tells nothing bad about the member for others. Callers: `rooms.cpp` (start, join, add, close of remote rooms), `remote_data.cpp`, `watch.cpp`, `data/leases.cpp`, `site/alerts.cpp`, and inside `network.cpp` (`is_home_of`, `send_beat`, `fetch_world`).
 
 #### `network::parts(list)` and `kMaxCallList`
 A call over HTTP carries 640 KB, the least of all ways a call can go, and it is the way that is left when the others fail. So a list of writes or changes takes at most `kMaxCallList` (400 KB) of one call. `parts` cuts a longer list into parts that fit, in their order; one entry that is bigger alone is a part of its own. Used by `remote_data::take` and `watch::run`; `remote_data::trip` counts for itself.
@@ -74,11 +74,11 @@ A call over HTTP carries 640 KB, the least of all ways a call can go, and it is 
 #### `network::caller(request)`
 Returns the name of the member that signed a request, or nothing when the signature is wrong or too old, or the call was for another member or came before. A member that speaks format 3 in gossip has to name the receiver, one that went back to the release before signs like that release again; while gossip knows nothing of it, what it did before counts (`addresses`). Every handler in this file starts with it. Also used by `site/alerts.cpp`.
 
-#### `network::pick(database, region)`
-Picks a healthy member in a region that is not this server. One that missed a ping or is quiet (`is_quiet`) is taken only when there is no other. Empty when there is none. Used by `rooms.cpp` when opening a room.
+#### `network::pick(database, region, game)`
+Picks a healthy member in a region that is not this server for a room of a game. One that missed a ping or is quiet for this game (`is_quiet`) is taken only when there is no other. Empty when there is none. Used by `rooms.cpp` when opening a room.
 
-#### `network::set_quiet(member, quiet)`, `network::is_quiet(member)`
-A member that gave no answer to the start of a room is quiet for `kQuietFor` (10 s): no other start goes there. An answer of any kind ends it.
+#### `network::set_quiet(member, quiet, game = "")`, `network::is_quiet(member, game = "")`
+A member that gave no answer to the start of a room is quiet for `kQuietFor` (10 s): no other start goes there. An answer of any kind ends it. With a game it is quiet only for the rooms of that one: a start with a big world that takes too long says nothing about the server.
 
 #### `network::regions(database)`
 JSON list of the regions of the network: name, server count, healthy count, how many are open for new rooms, and a "probe" address clients can ping. Used by `rooms.cpp`, `routes.cpp`, `site/site.cpp`, `site/status.cpp`.
@@ -93,7 +93,7 @@ The loop of the rooms thread: matching, beats, lost rooms. Started from `main.cp
 Downloads a world file from the home, in pieces. Used by `rooms.cpp` when a room server needs the level.
 
 #### `network::send_beats_now()`
-Sends the beats immediately, each home on a thread of its own, and waits for them. `main.cpp` calls it at shutdown after `stop_all`, so homes hear that rooms ended.
+Sends the beats immediately, each home on a thread of its own, and waits for them. `main.cpp` calls it at shutdown after `stop_all`, so homes hear that rooms ended, and once more after the last writes, for a home that started again at the same moment.
 
 #### `network::add_routes(router)`
 Registers the eleven member-to-member routes. Called by `routes.cpp` (inside `rooms::add_routes`).
@@ -433,8 +433,8 @@ Gets a string field of JSON, or an empty string if missing or not a string. Used
 #### `bridge()`, `reads()`
 Compile `kBridge` / `kReads` once (function-local static) into Luau bytecode shared by all calls.
 
-#### `run_one(database, access, plugin, module, name, arguments)`
-Runs one room call through the bridge in its own transaction, with `plugins::write_limits`: the room had its answer already, so a call waits four and a half seconds for a row. The run of many calls in `run_all` has the same, the reads those of a plugin run (`plugins::run_limits`). Commits and releases held realtime changes only when the run finished and the answer has no `error`. A `DatabaseError` on commit returns `{"error":"the database refused the changes"}`. If the run did not finish returns `{"error": ...}`. Called by `run_all` as the fallback when a whole run could not commit.
+#### `run_saved(database, run, limits, with_it)`, `run_one(database, access, plugin, module, name, arguments, limits, with_it)`, `end_of(...)`
+`run_saved` is one run in a transaction of its own with these limits. It gives the answer, how it ended (`End`) and whether it was slow itself: `Done`, `Never` (wrong, the next time ends the same), `Later` (something in the way: a held row, a slow database, a deadlock) or `Away` (no database). The code keeps its error to itself, so `end_of` asks `Database::failure()`. `with_it` runs last in the transaction, only when the run finished and its answer has no `error`; then it commits and releases the held realtime changes. A `DatabaseError` on commit gives `{"error":"the database refused the changes"}`, a run that did not finish `{"error": ...}`. `run_one` does that for one room call through the bridge. Called by `run_all`.
 
 #### `struct Trips`, `trips_of(member, game)`, `struct TripName`, `name_of(body)`, `number_in(body, name)` (private)
 The trips of a member for one game run one after the other (`turn`, a trip waits 3 seconds for it, then it hears 503 and comes again). A trip carries `from`, the name the member gave its side of the game, and its number; `name_of` reads them as a `TripName`. What the home remembers of them is under `mutex`, so a trip looks at it without waiting for its turn. A member from before the numbers names no trip, its trips still run in turn. The list keeps a game for ten minutes after its last trip.
@@ -456,7 +456,8 @@ Order of work:
 3. The member must have an open room of the game, or one closed in the last 10 minutes (writes may still be on their way); else 404 `room_not_found`. The game's plugin access must exist (`find_access_by_id`).
 4. `came` says whether the trip is late, a CPU scope for the game (usage) begins. Then `changes` are written (`leases::write_changes`), those of a late trip too: they have numbers of their own. Failures become log lines. Tokens of leases that take nothing anymore come back in `gone`, the member drops those copies at once.
 5. A trip with writes, calls or, when it has a name, leases takes its turn. It hears 503 when it is late, doesn't get the turn or was overtaken while it waited. One with only changes never waits: the home may be about to take the data of a player and hold what the trip before this one waits for.
-6. Writes a trip before this one did already (`written_before`) are left out. `run_all` writes in runs of 64, each run one transaction through `kReads`; if a run does not commit, each call is repeated alone with `run_one` so one bad call cannot take the others. Before each run it looks whether the trip was overtaken: then it stops and the answer is 503, what is done stays done. `usable` only accepts calls with a known room (found by `template_of`, cached), a module in `kModules` and an array `arguments`. Failed writes are logged to the room's logs ("didn't reach the data of the game").
+6. Writes a trip before this one did already (`written_before`) are left out. `run_all` writes in runs of 64, each run one transaction through `kReads`; if a run does not commit, each call is repeated alone with `run_one` so one bad call cannot take the others. Before each run it looks whether the trip was overtaken: then it stops and the answer is 503, what is done stays done. The highest number that is done is saved in `room_writes` in the transaction of the writes themselves (`keep_written`), and read after a start of the home or when the database went away at the end of a transaction (`look_up_written`): the same writes come again then, and count once. `usable` only accepts calls with a known room (found by `template_of`, cached), a module in `kModules` and an array `arguments`. Failed writes are logged to the room's logs ("didn't reach the data of the game").
+   A write that ends with `Later` depends on the member. One that takes parts (`trip.parts`, `TripName::parts`) hears in `written` how far its writes got, brings the others again, and the rest of the trip goes on without them. After a run that something held up its writes go one by one for `kAloneFor` (1 min) and mostly wait `kLookForRow` (half a second) for a row, every third time (`kPatientTry`) as long as at first (`lock_of`). `stuck_too_long` gives one up after `kStuckFor` (30 s), after `kCallWaitsFor` (7 s) when a call of the trip has to see it or one behind it (`waited_for`), which then also is what it waits for its row, and one that is only slow itself at its second try. `held_since` begins with the first try and is gone once the write is done. A member that takes no parts would send all of its writes again: there the write is told in the logs at its second try and the others go on. With `Away` the answer is 503 for everybody.
 7. `calls` (calls that wait for an answer) run next, in order, giving `answers` at their places; unusable ones keep `{"error":"room_not_found"}`. They run before leases so a call made earlier is in the data a lease lends.
 8. `leases`: `leases::grant` for each player with the name of the trip as the start of the member, answers in `leases` (null when not granted).
 9. `renew`: `leases::renew(member, keep, release)` gives `kept`.
@@ -484,7 +485,7 @@ What a server running rooms of this home's games says every second. Body: `rooms
 - Answer: `{"close": [{id, reason}, ...]}`.
 Edge cases: `std::stod` / `std::stoll` of database values; a room that disappears between steps is simply skipped.
 
-Inside `home_batch` there are four small lambdas: `template_of(room)` (finds and caches the template name of a room of this member and game, empty if the room is not theirs), `run_all(list, ran)` (runs calls in runs of `kWritesInRun`, `ran` hears each one that is done), `usable(call)` (the check described in step 6) and `watch(call)` (registers `watch::want` for a read call).
+Inside `home_batch` there are four small lambdas: `template_of(room)` (finds and caches the template name of a room of this member and game, empty if the room is not theirs), `run_all(list, of_writes, ran)` (runs calls in runs of `kWritesInRun`, `ran` hears each one that is done; a write may come again, a call hears its error; calls of the cache have a run each that is never repeated, the cache undoes nothing: when only the end of the transaction failed, its answer still counts), `usable(call)` (the check described in step 6) and `watch(call)` (registers `watch::want` for a read call).
 
 #### `home_of_game(database, game)`
 Reads `games.home` for an id; empty string when not found or on a `DatabaseError`.
@@ -524,6 +525,12 @@ Sends one beat to `/api/network/rooms/beat`. A beat the home didn't take goes ba
 
 #### `beat(stop)`
 The loop of the beat thread. Every second (`kBeatEvery`) it collects the beats and gives each to a pool of 16 threads (`kBeatThreads`). A home whose last beat is still on its way is in `busy` and gets none meanwhile. So a home that is slow or gone holds up no other home, and matching holds up no beat: a home that hears nothing from a room for 30 seconds closes it.
+
+#### `total_of(entry)`, `fresh_use(entry, total, before)` (private)
+What a room used since this home counted it last. A beat whose answer got lost comes again: beside the use since the last beat (`usage`) it says what the room used in all (`total`), and the home counts what is above the last total it knows. That stands in `rooms.told_use` and is written with the beat, each field at its highest (`kTotalKept`), so it outlives a start of the home and a late beat. It is only taken when the last beat wrote it (`told_at` is `beat_at`, `kTotalBefore`): a main that was on 1.19.0 in between counted beats without it. A member from before this only sends `usage`, that counts as it is.
+
+#### `follows(call, write)`, `alike(one, other)`, `player_in(call)` (private)
+Has a call to see what a write does: both are about the same player, or of the same module when they are about none (`alike`). A call of `rooms` follows every write, a room that opens may read anything its code wrote before. Such a call waits with a write that comes again, and the data of that player isn't lent meanwhile (`lend_and_read`).
 
 #### `repeatable(path, body)` (private)
 Does the call do nothing the second time: asking for the home of a game, joining, adding a player, closing, pieces of worlds, pushed changes, taking data back, and a trip without writes and calls. Trips with them, beats, new rooms and writes on lent data aren't among them.
@@ -609,7 +616,7 @@ Registers all handlers as POST with `RouteMode::Blocking` (they run on a worker 
 - Every member handler must call `caller` first and answer 404 `not_found` for strangers. Do not return a different error (it would leak that the route exists).
 - A member with a registered key can never fall back to the gossip HMAC. Do not weaken that order in `caller`.
 - The signed text uses `request.path` on the receiving side and the `path` given to `call` on the sending side. They must be equal, so do not add a query string or rewrite the route.
-- `home_batch` order matters: leases changes, writes, calls (waiting), leases grant, renew, reads. Reads must come last and take `revision` and `stamp` just before they run.
+- `home_batch` order matters: leases changes, writes, calls (waiting), leases grant, renew, reads (the last three in `lend_and_read`, which lends for `kLendFor`, 5 s, at most and stops where the trip was overtaken). Reads must come last and take `revision` and `stamp` just before they run.
 - The leases `Caller` RAII sets a thread-local caller; do not return in a way that skips its destructor (it is a destructor so it is safe).
 - `matching.cpp` never holds its mutex during a database query or `rooms::open` (which may call another server). Keep it so, `enter`, `leave` and `waiting` wait for it.
 - Players whose room opens stay in `waiting_players`, only `finish` takes them out. If `open` fails with an error that won't go away, they are gone and the client must ask again.

@@ -257,6 +257,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - `test_database_outage`: PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503 `database_unavailable` alır; `/api/health`, `failing` içinde `database` listeleyerek 503 verir; adminler Discord'da "Problem: PostgreSQL doesn't answer" mesajını duyar; sunucu yaşar.
 - `test_slow_statement`: Bir tabloyu çok uzun bekleyen bir ifade 503 `database_unavailable` ile biter, bu sırada diğer herkes devam eder.
+- `test_ended_connections`: PostgreSQL boştaki bağlantıları bitirir, sonraki istekler hiçbir şey olmamış gibi cevaplanır.
 - `test_refused_upload`: Veritabanı bir yüklemenin sonunda gider: dosya yoktur ve baytları sonraki süpürmelerle gider.
 - `test_scylla_outage`: ScyllaDB yoksa atlanır (bir satır yazdırır). `down` ve `hang` için: oyuncular yine 2 sn'nin altında kaydolur (kullanım ve loglar için asla beklemezler), adminler sorunu duyar, health `scylla` listeler, panel yine çalışır, sonra "Resolved" gelir.
 - `test_main_crash`: Bir oda sırasında main'e SIGKILL gönderilir, `server_environment` ile yeniden başlatılır; adminler "started again after it stopped without a shutdown" mesajını duyar; ölen sürecin odası SQL'de kapatılır (`rooms.open = f`) ve ona katılmak 404 `room_not_found` verir; kayıtlar veritabanında olanla ...
@@ -349,6 +350,17 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_member_trips`: Test bir odanın sunucusunu oynar ve yolculuklarını gönderir. Neyi kanıtlar: bir çağrıyı alıp giden bir sunucuya çağrı yeniden gönderilmez, bir yazma kaç kez gelirse gelsin bir kez sayılır, geç gelen ya da bir başlangıçtan öncesine ait bir yolculuk bir şey yapmaz, aynı anda gelen iki yolculuk sırayla çalışır, 15.000 kez yazılmış bir lease bir kez yenilenir ve iyi bir anahtarı ya da değeri olmayan bir değişiklik hiçbir şeyi durdurmaz.
 - `test_older_member`: Test 1.18'deki bir sunucuyu oynar. Neyi kanıtlar: home ona meşgul olduğunu hiç söylemez, yazmaları bir beklemeden ve veritabanının yokluğundan sonra ulaşır.
 - `test_silent_region`: Kod, sunucusu hiç cevap vermeyen bir bölgede odalar açar. Neyi kanıtlar: kod hepsini birlikte kısa bir süre bekler, sunucuya her biri için sorulmaz, hiçbir kayıt açık kalmaz.
+- `test_failing_writes`: Bir odanın yazmasının kaydedildiğinde bittiğini kanıtlar: tutulan bir satır, her zaman çok yavaş olan bir yazma, uzakta olan ya da bağlantılarını bitiren bir veritabanı.
+- `test_calls_beside`, `test_writes_in_parts`: Tutulan bir satırın tek bir yazmayı durdurduğunu ve oyununun geri kalanını durdurmadığını, eski bir sunucunun hiçbir şeyinin iki kez yapılmadığını iki tarafta kanıtlar.
+- `test_busy_row`: Çoğunun istediği bir satır için yazmaların sırasının geldiğini kanıtlar.
+- `test_silent_server`: Hiçbir şey söylemeyen bir sunucuda oda kapatmanın ve oyuncu eklemenin kimseyi bekletmediğini kanıtlar.
+- `test_close_and_write`: Bir odayı bitirip yazan kodun, o odanın yazmalarını beklemediğini kanıtlar.
+- `test_many_starts`: Başka yerde birçok odanın yan yana başladığını ve giden bir oyunun onları beklemediğini kanıtlar.
+- `test_lost_answers`: Bir cevap kaybolduğunda sayan bir yazmanın ve bir odanın kullanımının bir kez sayıldığını, sessiz bir sunucunun oyuncularına ihtiyaç duyan kimseyi bekletmediğini kanıtlar.
+- `test_slow_games`, `test_slow_worlds`: Yavaş bir oyunun yolculuklarının ve başlatmalarının ötekileri rahat bıraktığını kanıtlar.
+- `test_home_starts_again`: Home yeniden başladıktan sonra yeniden gelen bir yolculuğun ve bir beat'in bir kez sayıldığını kanıtlar.
+- `test_join_while_it_starts`: Bir oyuncunun başka yerdeki bir odanın başlamasını beklediğini, bir tahminin ise hiçbir şey beklemediğini kanıtlar.
+- `test_home_takes_less`: Oda yazmalarının, tek çağrıda daha azını alan bir home'a da ulaştığını kanıtlar.
 - `test_member_quic`: Neyi kanıtlar: bir üye QUIC üzerinden cevabını alır ve bağlantısını korur, admin onu çıkarınca saniyeler içinde kaybeder. `aioquic` yoksa atlanır.
 - `test_far_clock`: Neyi kanıtlar: saati bir zamanlar bir ay ileri olan bir main, hatırladığı numarayla da yalnızca imzaladığı bir numarayla da kendisi için cevap verir, birinin uydurduğu numarayla vermez.
 - `test_forgotten_member`: Neyi kanıtlar: main'in sustuğunu yazdığı anda admin'in unuttuğu bir üye unutulmuş kalır ve temiz bir sunucu onun adıyla katılır.
@@ -404,6 +416,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/realtime.py`
 
 - `test_realtime`: Tüm Realtime modülünü tek uzun bir senaryoda kanıtlar. `__main__.py` içinden `Step(realtime, realtime.test_realtime)` olarak çağrılır.
+- `test_realtime_and_data`: Realtime Database'e yazan istemcilerle, bir oyuncunun verisini ve sonra veritabanını yazan kodun birbirini hiç beklemediğini kanıtlar: her yazma çalışır ve PostgreSQL hiç deadlock saymaz.
 
 [part 5](../../guide/tr/backend-tests/part-5.md#ansekaibackendtestse2erealtimepy--realtime-database-ve-ittiği-değişiklikler)
 
@@ -412,6 +425,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_rooms`: Bu bölümdeki en büyük test. `Step(rooms, rooms.test_rooms)` ile çağrılır.
 - `test_room_fairness`: Odalarını dolduran ya da odaları bütün zamanını alan bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
 - `test_limit_races`: Oda, şablon, plugin, loop ve deploy anahtarı limitlerinin çok istek aynı anda geldiğinde de tuttuğunu kanıtlar.
+- `test_join_at_once`: Eşleşmesi kaydedildiği an katılan bir oyuncunun içeri girdiğini kanıtlar.
 - `test_fps_example`: FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, ...
 - `test_cubes_example`: Godot demo odası Cube Party için aynı fikir (`SDKs/godot/demo/cubes.luau` ve `cubes.kumi.json`): tick 16, en fazla 16, `emptyClose` 60, `playersOpen` olan bir şablon.
 - `test_webtransport`: Odaları ve modülleri WebTransport (bir tarayıcıda QUIC/HTTP3) üzerinden `aioquic` Python kitaplığıyla test eder; kurulu değilse atlanır.
@@ -470,6 +484,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_hostile_arguments`: Ücretsiz bir planda bile bir oyunun, host fonksiyonlarına kötü argümanlar vererek sunucuyu çökertemeyeceğini kanıtlar.
 - `check_waits`: `test_hostile_arguments` çağırır. Başkasının tuttuğu bir satırı bekleyen çalıştırma bir saniye sonra biter, log nedenini söyler ve sonraki çalıştırma sorunsuzdur.
 - `test_lost_transaction`: Bir çalışmanın ortasında kopan bir veritabanı bağlantısının, kodu ne yakalarsa yakalasın çalışmadan hiçbir şey bırakmadığını ve sunucunun devam ettiğini kanıtlar.
+- `test_code_rests`: Sunucunun iki kez birlikte bittiği bir oyunun kodunun dinlendiğini, loop'unun beklediğini, nedenini söylediğini ve kendiliğinden geri geldiğini, üç ölümlü bir hesabın bütün oyunlarıyla dinlendiğini ve bir dinlenmeyi yalnızca yöneticinin görüp kaldırabildiğini kanıtlar.
 - `test_plugin_settings`: Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir.
 - `test_deploy_keys`: Deploy key'leri kanıtlar: bir oyun sahibinin CLI ya da CI gibi araçlar için yaptığı, tek bir oyuna bağlı, `read`, `write`, `publish`, `delete` kapsamlarına (scope) sahip gizli anahtarlar (ön ek `ansekai_dk_`).
 - `test_cli`: `SDKs/cli/bin/ansekai.mjs` komut satırı aracını (`node` ile çalıştırılır) bu sunucuya karşı kanıtlar.
@@ -586,6 +601,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `the_library_keeps_the_time`: Luau kütüphanesinin fonksiyonları kodun süresiyle biter.
 - `the_library_finds_the_same`: Yine aynısını bulur, böler ve sıralarlar.
 - `bodies_come_and_go`: On binlerce gövde bir dünyaya adım olmadan katılır ve ayrılır, sınırı `maxBodies`'tir ve bir arama her gövdeyi bulur.
+- `trees_stay_shallow`: Cisimler ve bölüm parçaları nasıl durursa dursun Jolt'un ağaçları dizilerinin içinde kalır.
+- `fast_bodies_end_in_time_and_hit`: 2B mermiler kodun süresiyle biter. Çiftler bittiğinde de bir mermi duvarda, bir yığın zemininde durur.
+- `pairs_fit_into_the_memory`: Duvarların üstündeki cisimlerle dolu dört 2B dünya makinenin belleğine yakın kalır.
 - `a_step_ends_in_time`: Kodun bir dünyasının adımı kodun süresiyle, bir odanınki `kMaxStepTime` sonra biter ve `late()` bunu söyler. Çiftlerini almış bir 2B dünya daha fazlasını aramaz.
 - `a_full_machine_goes_too`: Belleğini dolduran kod hatasını söyler ve geride hiçbir şey bırakmaz. Bir hata asla boş değildir ve her zaman UTF-8'dir.
 - `a_value_keeps_the_time`: Kodun bir değerini JSON'a çevirmek kodun süresiyle biter.
@@ -594,11 +612,14 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `crashes_test.cpp`
 
-- `code_it_died_with_twice_stays_out`: Kod bir gün içindeki iki ölümden sonra, başka bir derlemeye kadar `blamed` olur. Bir ölüm bir kez söylenir.
+- `a_game_it_died_with_twice_rests`: Bir oyunun kodu bir gün içindeki iki ölümden sonra, başka bir derlemeye kadar dinlenir. Bir ölüm bir kez söylenir, başka bir oyun çalışır.
+- `a_rest_ends_and_gets_longer`: Bir dinlenme bir gün, sonra iki, sonra en çok dört gün sürer; ileride olan bir saat kimseyi yıllarca dinlendirmez.
+- `an_account_rests_with_all_of_its_games`: Bir hesabın oyunlarının üç ölümü bütün oyunlarını dinlendirir.
 - `a_signal_from_outside_ends_it_too`: Birinin gönderdiği bir sinyal sunucuyu bitirir ve kimseye yazılmaz.
 - `a_death_without_code_blames_nobody`: Kod çalışmıyorken gelen bir ölüm kimseyi suçlamaz.
 - `a_full_stack_is_written_too`: Yığın doluyken de kod yazılır.
-- `blamed_code_says_why_it_does_not_run`: `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder.
+- `an_admin_lifts_a_rest`: Bir oyun ya da hesap yeniden çalışır, şimdi ve sonraki açılıştan sonra; diğerleri dinlenmeye devam eder.
+- `code_that_rests_says_why`: `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder, başka bir oyunun aynı kodu çalışır.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod)
 

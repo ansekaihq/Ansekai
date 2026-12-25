@@ -40,12 +40,12 @@ constexpr std::chrono::hours kStaleLife(1);      // One that didn't may still ho
 constexpr std::chrono::seconds kSealedFor(120);  // Changes of a lease that was taken back are left out for this long, the last trips were long done
 constexpr std::chrono::seconds kHomeKeeps(1);    // Data the home took back isn't lent again this soon, its code is likely not done with it
 constexpr std::chrono::seconds kMemberWait(2);   // A request of a player waits this long at most for the member that holds its data
-constexpr std::chrono::seconds kChangesWait(5);  // The changes of a trip wait this long in all for runs that hold their players, the member waits ten
+constexpr std::chrono::seconds kSilentFor(3);    // A member that didn't answer isn't asked for the data of the next player of a trip this long
 constexpr std::chrono::milliseconds kChangeRetry(5);
+constexpr std::chrono::minutes kStuckFor(2);     // A change the database refuses for now comes again this long, then it is given up and the ones behind it go on
 constexpr std::size_t kManyKeys = 1000;          // Keys one lease wrote, above it the ones that weren't heard of for a while are forgotten,
 constexpr std::chrono::minutes kHeardFor(2);     // which is this long: a trip that is still on its way then was given up long ago
 constexpr std::size_t kTokensAtOnce = 1000;      // Leases that are looked up or ended in one go, the calls of the others come between
-constexpr const char *kDeadlock = "40P01";
 constexpr std::size_t kShownKey = 100;           // Letters of a key that is none, in the logs
 
 namespace
@@ -245,6 +245,17 @@ namespace
 
     // Ask a member for the data of a player. One that gossip knows as dead isn't asked for each of its players again. A slow one is: it may still
     // hold changes, and it can be slow just because the run that asks holds rows its changes wait for
+    std::map<std::string, Clock::time_point> silent; // Members that didn't answer the last question about held data, under the mutex
+
+    // Did a member that holds data just leave a question without an answer. Whoever wants the data of many players from it would wait for each of them
+    bool is_silent(const std::string &node)
+    {
+        std::scoped_lock lock(mutex);
+        auto found = silent.find(node);
+
+        return found != silent.end() && Clock::now() - found->second < kSilentFor;
+    }
+
     std::expected<json, ansekai::rooms::network::Failure> ask(const std::string &node, std::string_view path, const json &body)
     {
         auto health = ansekai::network::gossip::health();
@@ -254,7 +265,19 @@ namespace
             return std::unexpected(ansekai::rooms::network::Failure{0, nullptr});
         }
 
-        return ansekai::rooms::network::call(node, path, body, kMemberWait);
+        auto answer = ansekai::rooms::network::call(node, path, body, kMemberWait);
+        std::scoped_lock lock(mutex);
+
+        if (!answer && answer.error().status == 0)
+        {
+            silent[node] = Clock::now();
+        }
+        else
+        {
+            silent.erase(node);
+        }
+
+        return answer;
     }
 
     class WritingChanges
@@ -386,6 +409,50 @@ namespace
         auto seal = sealed.find(token);
 
         return seal != sealed.end() ? &seal->second.written : nullptr;
+    }
+
+    // A change by its lease, number and key
+    std::string name_of(const Change &change)
+    {
+        return change.token.substr(0, kShownKey) + " " + std::to_string(change.number) + " " + change.key.substr(0, kShownKey);
+    }
+
+    std::map<std::string, Clock::time_point> stuck_since; // Changes the database refused for now, since the first time, under the mutex
+
+    // Something about this change may be what the database can't do, the others would wait behind it for ever
+    bool stuck_too_long(const Change &change)
+    {
+        std::scoped_lock lock(mutex);
+        auto now = Clock::now();
+
+        std::erase_if(stuck_since, [now](const auto &entry) { return now - entry.second > kStuckFor * 2; });
+
+        return now - stuck_since.try_emplace(name_of(change), now).first->second > kStuckFor;
+    }
+
+    std::map<std::string, Clock::time_point> refused_before; // Changes no lease remembers that were told, under the mutex
+
+    // Wasn't it told yet that this change can't be written: its trip may come many times until the rest of it is done. The caller holds the mutex
+    bool first_time(const Change &change)
+    {
+        auto now = Clock::now();
+
+        if (refused_before.size() >= kManyKeys)
+        {
+            std::erase_if(refused_before, [now](const auto &entry) { return now - entry.second > kSealedFor; });
+        }
+
+        // More than that at once is one member that sends nonsense, its trips are told as they come
+        if (refused_before.size() >= kManyKeys * 10)
+        {
+            return true;
+        }
+
+        auto [found, fresh] = refused_before.try_emplace(name_of(change), now);
+
+        found->second = now;
+
+        return fresh;
     }
 
     // The home takes the data back: the last changes of the member are written and the lease ends, all in the transaction of the caller. They come once
@@ -682,6 +749,15 @@ std::optional<json> ansekai::data::leases::forward(Database &database, const std
         taken_without_answer++;
         end_leases(database, {token}, [](const Lease &) { return true; });
 
+        // It had the write, and what it did with it may have come here with a trip before the lease ended. A plain set or delete is the same twice,
+        // the others would count twice or meet their own version
+        bool versioned = arguments.size() > (name == "delete" ? 2 : 3) && !arguments.back().is_null();
+
+        if (answer.error().may_have_run && (name == "increment" || versioned))
+        {
+            throw ansekai::http::AnswerLost("the server that holds the data of the player didn't answer");
+        }
+
         return std::nullopt;
     }
 
@@ -714,6 +790,7 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
     // Another member has it: it comes back here first, with what that member didn't send yet; outside the transaction below,
     // that member writes its changes on another thread
     bool other = false;
+    std::string holder;
 
     {
         std::scoped_lock lock(mutex);
@@ -727,6 +804,13 @@ std::optional<json> ansekai::data::leases::grant(Database &database, const std::
         }
 
         other = lease != active.end() && lease->second.node != member;
+        holder = other ? lease->second.node : "";
+    }
+
+    // The member that has it answers nobody now: the one that asks reaches the data over the network until it does or gossip says that it is dead
+    if (other && is_silent(holder))
+    {
+        return std::nullopt;
     }
 
     if (other)
@@ -918,12 +1002,12 @@ json ansekai::data::leases::renew(Database &database, const std::string &member,
 /**
  * Write the changes of a member
  */
-json ansekai::data::leases::write_changes(Database &database, const std::string &member, const std::string &game_of_trip, const json &changes, json &gone)
+void ansekai::data::leases::write_changes(Database &database, const std::string &member, const std::string &game_of_trip, const json &changes, json &gone, json &failed,
+                                          std::chrono::milliseconds wait)
 {
     std::string game_id = ansekai::db::id(game_of_trip);
-    json failed = json::array();
     std::set<std::string> told; // Tokens in gone
-    auto give_up = Clock::now() + kChangesWait;
+    auto give_up = Clock::now() + wait;
     auto refused = [&failed, &game_id](const std::string &key, const char *why) { failed.push_back({{"game", game_id}, {"key", key}, {"error", why}}); };
 
     auto tell_gone = [&told, &gone](const std::string &token)
@@ -945,8 +1029,11 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
         // Before the first minutes of this server are over nobody knows whether it was written by the one before
         if (written == nullptr)
         {
-            refused(change.key, "the lease is gone");
-            changes_lost += Clock::now() - loaded_at > kSealedFor ? 1 : 0;
+            if (first_time(change))
+            {
+                refused(change.key, "the lease is gone");
+                changes_lost += Clock::now() - loaded_at > kSealedFor ? 1 : 0;
+            }
         }
         else if (!written->knows(change.key, change.number))
         {
@@ -955,6 +1042,25 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
             refused(change.key, "the game took the data of the player back before this change came");
             changes_lost++;
         }
+    };
+
+    // It is wrong for good. The rest of the trip may still have to come once more, this one is known then and told once
+    auto never = [&refused](const Change &change, const char *why)
+    {
+        std::scoped_lock lock(mutex);
+        Written *written = written_of(change.token);
+
+        if (written != nullptr && written->knows(change.key, change.number))
+        {
+            return;
+        }
+
+        if (written != nullptr)
+        {
+            written->write(change.key, change.number);
+        }
+
+        refused(change.key, why);
     };
 
     for (const json &entry : changes.is_array() ? changes : json::array())
@@ -970,7 +1076,13 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
 
         if (!fits(change))
         {
-            refused(change.key.substr(0, kShownKey), "the key or the value is none the game could keep");
+            std::scoped_lock lock(mutex);
+
+            if (first_time(change))
+            {
+                refused(change.key.substr(0, kShownKey), "the key or the value is none the game could keep");
+            }
+
             continue;
         }
 
@@ -1023,7 +1135,7 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
                 catch (const ansekai::db::DatabaseError &error)
                 {
                     // Two that waited for each other after all, or a row that took too long: this one tries again
-                    if (!error.too_slow() && error.state() != kDeadlock)
+                    if (!error.too_slow() && !error.deadlock())
                     {
                         throw;
                     }
@@ -1042,13 +1154,13 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
                     closed(change);
                     break;
                 case Outcome::Missing:
-                    refused(change.key, "the player is gone");
+                    never(change, "the player is gone");
                     break;
                 case Outcome::Full:
-                    refused(change.key, "storage_full");
+                    never(change, "storage_full");
                     break;
                 case Outcome::TooManyKeys:
-                    refused(change.key, "too_many_keys");
+                    never(change, "too_many_keys");
                     break;
                 case Outcome::Waits:
                     // The member brings the whole trip again, what is written already is known then
@@ -1069,21 +1181,24 @@ json ansekai::data::leases::write_changes(Database &database, const std::string 
         }
         catch (const ansekai::db::DatabaseError &error)
         {
-            // The database went away, the trip comes again
+            // The database went away or has no room at this moment, the trip comes again
             if (error.unavailable())
             {
                 throw;
             }
 
-            refused(change.key, error.what());
+            if (error.passes() && !stuck_too_long(change))
+            {
+                throw ansekai::http::Busy(error.what());
+            }
+
+            never(change, error.what());
         }
         catch (const std::exception &error)
         {
-            refused(change.key, error.what());
+            never(change, error.what());
         }
     }
-
-    return failed;
 }
 
 /**

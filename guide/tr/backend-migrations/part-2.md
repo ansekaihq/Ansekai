@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 181 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
+# backend-migrations — bölüm 2: 128 ile 186 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 181 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 186 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -270,6 +270,21 @@ Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. 
 
 ### `181_limits_docs.sql` — sınırların belgeleri
 `cache`, `cluster`, `configuration`, `files`, `errors`, `player-data`, `luau`, `physics`, `worlds` ve `lag-compensation` sayfalarındaki cümleleri `replace` ile değiştirir: cache'teki bir anahtarın bellekte ne tuttuğu, en yavaş yükleme, `player_not_found`, `database_unavailable` ve `connection_lost`, kodun, bir dünya adımının ve bir çökmenin nasıl bittiği.
+
+### `182_cache_parts_docs.sql` — cache'in paylarının belgeleri
+`cluster` sayfasındaki bir cümleyi değiştirir: yalnızca bir hesabın payından kullandığı sayılır, hesaplar paylarının var olandan fazlasını kullanınca paylar küçülür.
+
+### `183_use_by_membership.sql` — yeniden katılan bir sunucu sıfırdan sayar
+`overage_use.joined`, saklanan sayıların ait olduğu sunucu üyeliğinin ne zaman başladığını milisaniye olarak söyler; bitmiş bir üyelik ve main'in kendisi için 0'dır. `joined_for`, onunla birlikte yazılan `seen_at` değeridir: eski bir sürüme dönen bir main yalnızca `seen_at` değerini değiştirir ve `joined` o zaman artık geçerli olmaz. Önceki satırlar boştur, `billing/counted.cpp`'nin sonraki bakışı onları doldurur.
+
+### `184_room_writes.sql` — bir home'un başka sunuculardaki odalar için yaptıkları
+`room_writes`, her oyun ve odalarının sunucusu için yapılmış son yazmanın numarasını, sunucunun oyunun kendi tarafına verdiği ad altında tutar ve yazmaların transaction'ında kaydedilir. Kendi tablosudur, çünkü satırlarını başka kimse kilitlemez. `rooms.told_use`, home'u onu en son saydığında başka sunucudaki bir odanın toplamda ne kullandığıdır; `told_at` ise bunu söyleyen beat'in anıdır: eski sürümdeki bir main yalnızca `beat_at` değerini ilerletir ve toplam o zaman artık geçerli olmaz. İkisi de kaybolan bir cevap içindir: yeniden gelen, home yeniden başladıktan sonra da bir kez sayılır. `rooms/network.cpp` yazar.
+
+### `185_files_counted.sql` — bir oyunun dosyaları sayılır
+`game_storage.files`, bir oyunun dosyalarını baytlarının yanında sayar, `storage_files`'ın trigger'ları tutar (`add_files`). Boş bir dosya bayt tutmaz ve bir hesabın sınırı bütün oyunları için bu sayıyı ister. İkinci kilidin 300 ms'si vardır: yanındaki daha eski bir sunucu iki tabloyu iki sırada da alabilir ve migration, PostgreSQL onun için bir yüklemeyi bitirmeden geri çekilir.
+
+### `186_resting_code_docs.sql` — dinlenen kodun belgeleri
+`luau` ve `files` sayfalarındaki birer cümleyi değiştirir: sunucunun birlikte bittiği oyunun kodu dinlenir ve bir hesabın dosyaları birlikte sayılır.
 
 ## Ayarlar, sabitler ve sınırlar
 

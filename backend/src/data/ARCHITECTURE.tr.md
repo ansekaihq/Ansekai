@@ -79,7 +79,8 @@ Kısaca: node önce `grant` ile veriyi alır, sonra `renew` ile lease'i canlı t
 ```
 home write ------> forward() --HTTP /api/network/data/apply--> node B
                       answer: used as the result (forwarded_write)
-                      no answer (status 0): seal lease, home writes itself, node's last changes lost
+                      no answer (status 0): seal lease, node's last changes lost; a plain set or delete the home writes itself,
+                      an increment or one with a version that may have arrived ends with AnswerLost (504 connection_lost)
 home write in a transaction, or any lease problem
           ------> before_access(): HTTP /api/network/data/take (release=true) --> node B
                       node B sends its changes on another thread; home writes them; answers
@@ -117,15 +118,15 @@ Bir lease'in bellekteki `written` numaraları (anahtar başına son değişiklik
 - `write_change` beklerken hiçbir şey tutmaz: oyunun sayılarını tutan bir home çalışması tam bu oyuncuyu almak üzere olabilir. Önce sayılar için sıraya girer ve oyuncuyu yalnızca satırı boşken alır, yoksa ikisini de bırakıp yeniden dener.
 - Bellek kilidi: `leases.cpp` içinde tek bir `std::mutex`. Kurallar: altında hiçbir şey veritabanına sormaz, her oyunun oyuncu verisinin her yazımı onu bekler. `seal` kilit tutulurken çağrılır; işaretler önce okunur, satırlar sonra silinir (`end_leases`). `before_access` ve `forward` ağ çağrılarını kilit bırakılmış olarak yapmalıdır; çünkü node başka bir thread'de cevap verir ve home'a geri çağrı yapabilir.
 - `grant` satır kilidini bekler; bu yüzden aynı transaction'da okumuş ve yazmak üzere olan home kodu (`line_up`) bir node tarafından geçilmez.
-- Ağ beklemeleri en çok `kMemberWait` (2 s) sürer ve çağıran thread'i bloklar. Gossip'in ölü bildiği bir member'a sorulmaz.
+- Ağ beklemeleri en çok `kMemberWait` (2 s) sürer ve çağıran thread'i bloklar. Gossip'in ölü bildiği bir member'a sorulmaz. Bir soruyu cevapsız bırakan birine, başka bir member'ın istediği oyuncuların verisi `kSilentFor` (3 sn) boyunca sorulmaz: çoğunu isteyen bir yolculuk yoksa her birini tek tek beklerdi.
 
 ## 5. Nasıl bozulur ve nasıl toparlanır
 
 - Node take'e cevap vermezse: home `std::cerr`'e uyarı yazar, `taken_without_answer` sayar, lease'i seal eder ve devam eder. Node'un gönderilmemiş son değişiklikleri kaybolur. `report()` `site::alerts::tell` ile uyarı verir.
-- Node forward'a cevap vermezse (`status == 0`): aynısı, sonra home kendisi yazar.
+- Node forward'a cevap vermezse (`status == 0`): aynısı. Yazma oraya ulaşmış olabilirse node'un yaptığı çoktan kaydedilmiş olabilir; bu yüzden burada yalnızca iki kez yapılınca aynı kalan bir yazma tekrarlanır: düz bir set ya da delete. Bir increment ya da sürümlü bir yazma `http::AnswerLost` fırlatır: client'lar `connection_lost` alır, kod bir hata alır ve kimse onu iki kez saymaz.
 - Başka bir forward hatası ya da `"answer"` yoksa: nullopt döner, lease kalır, sonra `before_access` onu geri alır.
 - Bir sunucu ya da ağ uzakta olduğu için lease'in süresi dolar (30 s `renew` yok): node odalarına devam eder; lease, veriye başkası ihtiyaç duyana kadar, en çok bir saat (`kStaleLife`), değişiklikleri almayı sürdürür ve yenilenebilir. Home sonra node'a, diğer her lease'te olduğu gibi sorar.
-- Geri alınmış bir lease'in geç değişiklikleri: home onlardan sonra yazdı, bu yüzden dışarıda kalırlar. Odanın loguna giden failed listesinde dururlar ve bir uyarı için sayılırlar; home'un daha önce yazdığı bir değişiklik tanınır ve bildirilmez. Node, token'ı `gone` içinde duyar. Yalnız, home veriyi alırken burada beklemek zorunda kalan ve home'un dokunmadığı bir anahtardaki değişiklik yine yazılır.
+- Geri alınmış bir lease'in geç değişiklikleri: home onlardan sonra yazdı, bu yüzden dışarıda kalırlar. Odanın loguna giden failed listesinde dururlar ve bir uyarı için sayılırlar; home'un daha önce yazdığı bir değişiklik tanınır ve bildirilmez. Her biri, yolculuğu kaç kez gelirse gelsin bir kez söylenir. Geçebilecek bir hata (`DatabaseError::passes`) bunlardan biri değildir: yolculuk 503 ile biter ve yeniden gelir. Node, token'ı `gone` içinde duyar. Yalnız, home veriyi alırken burada beklemek zorunda kalan ve home'un dokunmadığı bir anahtardaki değişiklik yine yazılır.
 - Home yeniden başlar: `load`, bu arada süresi dolanlar dahil lease'leri geri yükler; böylece home, bir room'un hâlâ tuttuğu verinin üzerine yazmaz ve odalar bir şey kaybetmez.
 - Node yeniden başlar: eski lease'i geçerliyken aynısını en yeni değişiklik numarasıyla (`seq`) yeniden alır ve oradan saymaya devam eder. Sonrasında yeni bir tane alır.
 - Plan dolu ya da çok fazla anahtar: transaction commit edilmez, hiçbir şey yazılmaz. `StorageFull` ya da `TooManyKeys` çağırana gider.

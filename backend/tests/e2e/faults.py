@@ -177,6 +177,27 @@ def test_slow_statement(admin, path):
     check(timed("GET", f"/api/game/loops?id={game_id}", cookie=owner)[0] == 200, "and so does that call afterwards")
 
 
+
+def test_ended_connections(admin, path):
+    # PostgreSQL starts again and ends every connection. A thread that did nothing meanwhile finds out with its next work: it opens a new one, and nobody hears of it
+    owner = new_account("faults.ended@example.com")
+
+    for _ in range(3):
+        threads = [threading.Thread(target=timed, args=("GET", "/api/games"), kwargs={"cookie": owner}) for _ in range(16)]
+
+        for one in threads:
+            one.start()
+
+        for one in threads:
+            one.join()
+
+        # Without a pause: a request may be on its way over a connection that ends under it. That one hears it, the ones after it don't
+        main_sql(f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{DATABASE}' AND pid <> pg_backend_pid() AND state = 'idle'")
+        answers = [timed("GET", "/api/games", cookie=owner)[0] for _ in range(30)]
+        check(answers.count(200) >= 24 and set(answers[-10:]) == {200}, f"nobody waits for the others, got {answers}")
+        time.sleep(1)
+
+
 def test_refused_upload(admin, path):
     owner = new_account("faults.upload@example.com")
     game_id = json.loads(create_game(owner, "Refused")[2])["game"]["id"]

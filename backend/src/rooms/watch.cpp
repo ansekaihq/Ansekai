@@ -191,9 +191,10 @@ void ansekai::rooms::watch::run(std::stop_token stop)
                 continue;
             }
 
-            // One member after the other would let a slow one hold up the rest, the changes of one member stay in their order.
+            // One member after the other would let a slow one hold up the rest. The changes of a game stay in their order, and the games of a member take turns:
+            // one that changes all the time fills only its own line.
             // A change that didn't arrive is found by the next read of the copy
-            static_cast<void>(pool.submit(ansekai::core::Lane{member, member}, [member, game, changes = std::move(changes)]
+            static_cast<void>(pool.submit(ansekai::core::Lane{member + "\n" + game, member}, [member, game, changes = std::move(changes)]
             {
                 try
                 {

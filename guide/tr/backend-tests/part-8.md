@@ -57,8 +57,11 @@ Bir oyuncu `kMaxPlayerKeys`'ten beş key fazla yazar: en eski beşi gitmiştir, 
 #### `shrinks_an_account()`
 Diskte 700 key, sonra hesap küçük bir disk alır: sıradaki yazma en yeni key'leri bırakır ve sığandan fazlasını bırakmaz. 0 ile `shrink_account` kalanını alır.
 
+#### `leaves_what_nobody_uses()`
+Var olan belleğin elli katına sahip bir hesap tek bir key tutar. Üçte birer payı olan iki hesap belleği art arda doldurur: ikincisi, birincinin ödünç aldığını geri alır, birincinin payı tam kalır ve `keeps_promises` hâlâ doğrudur.
+
 #### `shares_what_there_is()`
-Yirmi hesaba var olan belleğin iki katı söz verilir ve onu doldururlar, sonra yarısıyla bir hesap daha gelir. Payı, söz verilenin beşte biridir; bu yüzden var olanın yaklaşık beşte birini alır, diğerleri kendilerininkinin bir bölümünü korur ve `keeps_promises` planların var olandan fazlasını verdiğini söyler.
+Yirmi hesaba var olan belleğin iki katı söz verilir ve onu doldururlar, sonra yarısıyla bir hesap daha gelir. Payı, kullanılan bütün payların beşte biridir; bu yüzden var olanın yaklaşık beşte birini alır, diğerleri kendilerininkinin bir bölümünü korur ve `keeps_promises` paylarının var olandan fazlasını kullandıklarını söyler.
 
 ### `Ansekai/backend/tests/code_test.cpp` — zamanında biten kod, gövdeler ve adımlar
 
@@ -76,6 +79,15 @@ Aynı fonksiyonlar, saate baktıkları yerlerin çevresinde de, bulmaları, böl
 #### `bodies_come_and_go()`
 Üç boydaki dünyalara, arada hiç adım olmadan 30.000 gövde katılır ve ayrılır. Bir dünya `maxBodies`'ten sonraki gövdeyi reddeder ve bir raycast, tek tek katılan 1500 gövdenin her birini bulur.
 
+#### `trees_stay_shallow()`
+Alışılmadık biçimde duran cisimler ve bölüm parçaları: Jolt'un ağaçları onları gezdiği dizilerin içinde kalır (`cmake/jolt-trees.cmake`).
+
+#### `fast_bodies_end_in_time_and_hit()`
+Cisimlerin içinden geçen binlerce 2B mermi ve mermiler arasındaki mermiler kodun süresiyle biter (`cmake/box2d-hits.cmake`). Verecek çifti kalmamış bir dünyada bir mermi duvarda durur ve orada kalır, bir yığın karolardan zemininde ve platformunda, uzaktaki bir kutu da kendi zemininde durur.
+
+#### `pairs_fit_into_the_memory()`
+Bütün cisimleri duvarların üstünde duran dört dolu 2B dünya: bir adımdan sonra makine sınırından ancak biraz fazlasını tutar.
+
 #### `a_step_ends_in_time()`
 Tek bir yerde 4096 gövde: adım tick'in süresiyle biter. 2B bir dünyada aynı sayıda daire: üç adım yarım saniyeden az sürer, çünkü çiftlerini almış bir dünya daha fazlasını aramaz. Sonra tek bir yerde 12.000 şekli ve aralarında 256 nesnesi olan bir `RoomWorld`: adım biter ve `late()` bunu söyler. Küçük bir sahne hiç geç kalmaz ve nesnesi olması gereken yere iner.
 
@@ -89,11 +101,20 @@ Bir zamanlar büyük olan tek bir tabloyu 8000 kez tutan bir cevap: onu JSON'a �
 
 `ansekai/core/crashes.hpp` dosyasını test eder. Her "sunucu", `watch` çağıran, kod çalıştıran ve bir sinyalle ölen bir çocuk süreçtir (`fork`); test onun geride bıraktığını okur. Sinyalleri kendine ayıran sanitizer'lı bir derlemenin parçası değildir.
 
-#### `dies(code, death, build)`, `too_deep(level)`
-Özel yardımcılar: bu kod çalışırken böyle ölen bir sunucu, sinyali döndürür; ve yığını dolduran bir fonksiyon.
+#### `dies(game, death, build)`, `fresh(build)`, `wrote(deaths, build)`, `too_deep(level)`
+Özel yardımcılar: bu oyunun kodu çalışırken böyle ölen bir sunucu, sinyali döndürür; henüz kimsenin duymadığı ölümlerin oyunları; birkaç saniye önceki ölümlerin bir kaydı; ve yığını dolduran bir fonksiyon.
 
-#### `code_it_died_with_twice_stays_out()`
-Bir ölümden sonra kod hâlâ çalışır, bir gün içindeki ikiden sonra `blamed` olur ve başka kod olmaz. Ölümün sinyali neyse o kalır. `watch` bir ölümü bir kez söyler, suçlama kalır. Günler önceki bir ölüm (test kayda eski bir zaman yazar) yenisiyle birlikte sayılmaz ve başka bir derleme baştan başlar.
+#### `a_game_it_died_with_twice_rests()`
+Bir ölümden sonra oyunun kodu hâlâ çalışır, bir gün içindeki ikiden sonra dinlenir ve başka bir oyun dinlenmez. Ölümün sinyali neyse o kalır. `watch` bir ölümü bir kez söyler, dinlenme kalır ve başka bir derleme baştan başlar.
+
+#### `a_rest_ends_and_gets_longer()`
+Zamanlı kayıtlar: birbirinden uzak iki ölüm bir şeye mal olmaz, yakın iki ölüm bir güne, bir fazlası iki güne, sonra en çok dört güne. Yıllarca ileride olan bir saat kimseyi yıllarca dinlendirmez ve eski biçimdeki satırlar dışarıda kalır.
+
+#### `an_account_rests_with_all_of_its_games()`
+Bir hesabın iki ölümü bir şeye mal olmaz, üçüncüsü bütün oyunlarını dinlendirir, daha önce kimsenin görmediğini de. Hesabı olmayan ölümler yalnızca oyunu suçlar.
+
+#### `an_admin_lifts_a_rest()`
+`lift` bir oyunun ya da bir hesabın yeniden çalışmasını sağlar, şimdi ve sonraki açılıştan sonra; diğerleri dinlenmeye devam eder.
 
 #### `a_signal_from_outside_ends_it_too()`
 Başka bir sürecin gönderdiği bir sinyal sunucuyu hemen bitirir ve kimseye yazılmaz.
@@ -104,8 +125,8 @@ Hiç kod çalışmıyorken ölen bir sunucu suçlanacak bir şey bırakmaz.
 #### `a_full_stack_is_written_too()`
 Hiç yığın kalmadığında da kod yazılır.
 
-#### `blamed_code_says_why_it_does_not_run()`
-Bir `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder, başka kod yüklenir.
+#### `code_that_rests_says_why()`
+Bir `LoopMachine` ve `inspect` dinlenen bir oyunun kodunu düz bir metinle reddeder, başka bir oyunun aynı kodu çalışır.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
 

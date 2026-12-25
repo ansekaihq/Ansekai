@@ -49,6 +49,9 @@ namespace ansekai::network::homes
     // How such a call went. After 3 without an answer in a row the member rests for 10 s, then one more without an answer lets it rest again
     void asked(const std::string &member, bool answered);
 
+    // Did a call of asked() get an answer from the member since then
+    bool answered_since(const std::string &member, std::chrono::steady_clock::time_point moment);
+
     // What the calls of this server to a member did since it started
     struct CallStats
     {

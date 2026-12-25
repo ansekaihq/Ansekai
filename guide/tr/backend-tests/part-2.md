@@ -265,6 +265,9 @@ PostgreSQL `down` olur: panel ve bir oyuncunun kaydı 2 sn'den kısa sürede 503
 #### `test_slow_statement(admin, path)`
 Bir `psql` oturumu loop tablosunu bir ifadenin sürebileceğinden uzun tutar. Ona ihtiyacı olan çağrı `DATABASE_TIMEOUT` sonra 503 `database_unavailable` alır, bu sırada diğer bütün çağrılar 200 alır ve aynı çağrı sonradan çalışır.
 
+#### `test_ended_connections(admin, path)`
+Sunucunun boştaki her bağlantısı, yeniden başlayan bir PostgreSQL'in yapacağı gibi üç kez bitirilir. Hemen sonraki otuz istek cevaplanır: bir thread, bağlantısının bittiğini onu kullanmadan önce fark eder, tam o sırada kullanan ise tek başına başarısız olur.
+
 #### `test_refused_upload(admin, path)`
 Veritabanı bir yüklemenin baytları ile commit'i arasında `down` olur: dosya yoktur ve baytları sonraki süpürmelerle gider.
 

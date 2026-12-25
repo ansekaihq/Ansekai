@@ -98,6 +98,7 @@ namespace
 
     std::mutex breakers_mutex;
     std::map<std::string, Breaker> breakers;
+    std::map<std::string, Clock::time_point> last_answer; // When a member answered such a call last
     std::map<std::string, Breaker> asking; // For the calls that ask may_ask, a slow room must not close the panel of a game and the other way around
 
     // A call got no answer: a few in a row and the member is left alone for a while, after that a single one is enough.
@@ -717,11 +718,23 @@ void ansekai::network::homes::asked(const std::string &member, bool answered)
     if (answered)
     {
         asking.erase(member);
+        last_answer[member] = Clock::now();
     }
     else
     {
         count_failure(asking[member], Clock::now());
     }
+}
+
+/**
+ * Did a member answer since a moment
+ */
+bool ansekai::network::homes::answered_since(const std::string &member, std::chrono::steady_clock::time_point moment)
+{
+    std::scoped_lock lock(breakers_mutex);
+    auto found = last_answer.find(member);
+
+    return found != last_answer.end() && found->second >= moment;
 }
 
 /**

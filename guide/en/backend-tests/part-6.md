@@ -123,6 +123,9 @@ Called at the end of `test_hostile_arguments`. A run that waits for a row someon
 #### `test_lost_transaction()`
 Proves that a run whose connection to the database breaks in the middle leaves nothing behind. A plugin has `quick` (one increment) and `slow` (a write, 40 increments each in a `pcall`, another write). Four times `psql` holds the row of the player, four runs of `slow` wait for it, and `pg_terminate_backend` ends their connections. Afterwards `turns` is 40 for every run that answered 200 and nothing for the others, the marks before and after are there only when a run was kept, and twelve runs of `quick` on the same threads work.
 
+#### `test_code_rests(admin, path)`
+Writes a record of deaths beside the files of the main and starts it again, twice. Two deaths a day ago but some seconds: the loop of that game waits with its reason and runs once the rest is over, the one of another game runs all the time. Three deaths of the account: both games rest, publishing says why, `/api/admin/network/databases` names the rests, and `/api/admin/network/lift` ends the one of the account for an admin only. The start after that knows of nothing.
+
 #### `test_plugin_settings()`
 Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`. Inner helpers: `install(name, rpc)` (a public plugin with one RPC returning its own name), `rpc(name)` (returns status, headers, JSON), `module(name, cookie, **settings)` (POST `/api/game/module`, returns status), `own(plugin, value, cookie)` (POST `/api/game/plugins/settings` with `own`), `detail(plugin)`.
 

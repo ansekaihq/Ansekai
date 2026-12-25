@@ -262,7 +262,7 @@ Three dots drawn as SVG circles, 18x18, centered in the box (a text "..." sits o
 A row of pills instead of a native select. It is a `radiogroup` of `radio` buttons. The selected pill is shown by a sliding `thumb` element positioned with CSS variables `--count` (number of options) and `--index` (index of the chosen one; `max(findIndex, 0)`, so an unknown value shows the first). Used in the admin panel and its tabs (`admin-panel.tsx`, `incidents.tsx`, `pre-registrations.tsx`, `plan-requests.tsx`, `operations.tsx`), the plan apply form and the world editor.
 
 ### `Ansekai/frontend/src/components/ui/segmented.module.css`
-Styles `.segmented` and the sliding `.thumb`.
+Styles `.segmented` and the sliding `.thumb`. On a phone long names go over more than one line.
 
 ### `Ansekai/frontend/src/components/ui/select.tsx`
 

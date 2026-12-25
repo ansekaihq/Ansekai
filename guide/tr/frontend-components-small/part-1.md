@@ -262,7 +262,7 @@ SVG daireleriyle çizilmiş üç nokta, 18x18, kutuda ortalanmış (metin "..." 
 Yerel select yerine bir hap (pill) sırası. `radio` düğmelerinden oluşan bir `radiogroup`'tur. Seçili hap, CSS değişkenleri `--count` (seçenek sayısı) ve `--index` (seçilenin sırası; `max(findIndex, 0)`, yani bilinmeyen bir değer ilkini gösterir) ile konumlandırılan kayan bir `thumb` öğesiyle gösterilir. Yönetici panelinde ve sekmelerinde (`admin-panel.tsx`, `incidents.tsx`, `pre-registrations.tsx`, `plan-requests.tsx`, `operations.tsx`), plan başvuru formunda ve dünya editöründe kullanılır.
 
 ### `Ansekai/frontend/src/components/ui/segmented.module.css`
-`.segmented` ve kayan `.thumb` sınıflarını biçimlendirir.
+`.segmented` ve kayan `.thumb` sınıflarını biçimlendirir. Telefonda uzun adlar birden çok satıra geçer.
 
 ### `Ansekai/frontend/src/components/ui/select.tsx`
 

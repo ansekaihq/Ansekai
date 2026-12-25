@@ -257,6 +257,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - `test_database_outage`: PostgreSQL goes `down`: the panel and a player sign up get 503 `database_unavailable` in under 2 s; `/api/health` gives 503 listing `database` in `failing`; admins hear "Problem: PostgreSQL doesn't answer" on Discord; the server lives.
 - `test_slow_statement`: A statement that waits too long for a table ends with 503 `database_unavailable`, everyone else goes on meanwhile.
+- `test_ended_connections`: PostgreSQL ends the idle connections, the next requests are served as if nothing happened.
 - `test_refused_upload`: The database goes away at the end of an upload: no file, and its bytes go with the next sweeps.
 - `test_scylla_outage`: Skipped (prints a line) without ScyllaDB. For `down` and `hang`: players still register in under 2 s (they never wait for usage and logs), admins hear the problem, health lists `scylla`, panel still works, then "Resolved" arrives.
 - `test_main_crash`: SIGKILL main during a room, restart it with `server_environment`; admins hear "started again after it stopped without a shutdown"; the room of the dead process is closed in SQL (`rooms.open = f`) and joining it gives 404 `room_not_found`; saves equal what the database had; the player joins a new ...
@@ -349,6 +350,17 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_member_trips`: The test plays the server of a room and sends its trips. Proves: a server that takes a call and goes away isn't sent it again, a write counts once however often it comes, a trip that comes late or from before a start does nothing, two trips at once run in order, a lease named 15,000 times is renewed once, and a change without a good key or value stops nothing.
 - `test_older_member`: The test plays a server of 1.18. Proves: the home never tells it that it is busy, its writes arrive after a hold and after an outage of the database.
 - `test_silent_region`: Code opens rooms in a region whose server never answers. Proves: the code waits a moment for all of them together, the server isn't asked for each, no record stays open.
+- `test_failing_writes`: Proves that a write of a room is done when it is saved: a held row, a write that is always too slow, a database that is away or ends its connections.
+- `test_calls_beside`, `test_writes_in_parts`: Prove on both sides that a held row stops one write and not the rest of its game, and that an older server has nothing done twice.
+- `test_busy_row`: Proves that writes for a row many want get their turn.
+- `test_silent_server`: Proves that closing rooms and adding players on a server that says nothing holds up nobody.
+- `test_close_and_write`: Proves that code which ends a room and writes doesn't wait for the writes of that room.
+- `test_many_starts`: Proves that many rooms start side by side elsewhere, and that a game that goes doesn't wait for them.
+- `test_lost_answers`: Proves that a counting write and the use of a room count once when an answer gets lost, and that a silent server holds up nobody who needs its players.
+- `test_slow_games`, `test_slow_worlds`: Prove that the trips and the starts of a slow game leave the others alone.
+- `test_home_starts_again`: Proves that a trip and a beat that come again after a start of the home count once.
+- `test_join_while_it_starts`: Proves that a player waits for the start of a room elsewhere, and a guess for nothing.
+- `test_home_takes_less`: Proves that the writes of rooms arrive at a home that takes less in one call.
 - `test_member_quic`: Proves: a member has its answer over QUIC and keeps its connection, and loses it within seconds when the admin takes it out. Skipped without `aioquic`.
 - `test_far_clock`: Proves: a main whose clock was a month ahead once still answers for itself, with the number it remembers and with one it only signed, and not with one somebody made up.
 - `test_forgotten_member`: Proves: a member the admin forgets in the moment the main writes down that it went quiet stays forgotten, and a fresh server joins under its name.
@@ -404,6 +416,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/realtime.py`
 
 - `test_realtime`: Proves the whole Realtime module, in one long scenario. Called from `__main__.py` as `Step(realtime, realtime.test_realtime)`.
+- `test_realtime_and_data`: Proves that clients who write the Realtime Database and code that writes data of a player and then the database never wait for each other: every write works and PostgreSQL counts no deadlock.
 
 [part 5](../../guide/en/backend-tests/part-5.md#ansekaibackendtestse2erealtimepy--the-realtime-database-and-the-changes-it-pushes)
 
@@ -412,6 +425,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_rooms`: The biggest test in this part. Called by `Step(rooms, rooms.test_rooms)`.
 - `test_room_fairness`: Proves that one game flooding its rooms, or with rooms that take all of its time, does not stop the rooms of another game.
 - `test_limit_races`: Proves that the limits of rooms, templates, plugins, loops and deploy keys hold when many requests come at once.
+- `test_join_at_once`: Proves that a player who joins the moment its match is saved gets in.
 - `test_fps_example`: Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` ...
 - `test_cubes_example`: Same idea for Cube Party, the Godot demo room (`SDKs/godot/demo/cubes.luau` and `cubes.kumi.json`): a template with tick 16, max 16, `emptyClose` 60, `playersOpen`.
 - `test_webtransport`: Tests rooms and modules over WebTransport (QUIC/HTTP3 in a browser) using the `aioquic` Python library; skipped if it is not installed.
@@ -470,6 +484,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_hostile_arguments`: Proves that a game, even on a free plan, cannot crash the server by passing nasty arguments to host functions.
 - `check_waits`: Called by `test_hostile_arguments`. A run that waits for a row someone else holds ends after a second, the log says why, and the next run is fine.
 - `test_lost_transaction`: Proves that a connection to the database that breaks in the middle of a run leaves nothing of the run, whatever its code catches, and that the server goes on.
+- `test_code_rests`: Proves that code of a game the server ended with twice rests, that its loop waits, says why and comes back by itself, that an account with three deaths rests with all of its games, and that only the admin sees and lifts a rest.
 - `test_plugin_settings`: Proves per-plugin module settings: a plugin normally follows the settings of the `plugins` module, but can get its own settings under module key `plugin:<pluginId>`.
 - `test_deploy_keys`: Proves deploy keys: secret keys (prefix `ansekai_dk_`) a game owner makes for tools such as the CLI or CI, tied to one game, with scopes `read`, `write`, `publish`, `delete`.
 - `test_cli`: Proves the command line tool `SDKs/cli/bin/ansekai.mjs` (run with `node`) against this server.
@@ -586,6 +601,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `the_library_keeps_the_time`: Functions of the Luau library end with the time of the code.
 - `the_library_finds_the_same`: They still find, split and sort the same.
 - `bodies_come_and_go`: Tens of thousands of bodies join and leave a world without a step, its limit is `maxBodies` and a search finds every body.
+- `trees_stay_shallow`: The trees of Jolt stay inside its arrays, however the bodies and the parts of a level lie.
+- `fast_bodies_end_in_time_and_hit`: 2D bullets end with the time of the code. When the pairs are used up a bullet still stops at a wall and a pile still lies on its floor.
+- `pairs_fit_into_the_memory`: Four full 2D worlds of bodies on walls stay near the memory of the machine.
 - `a_step_ends_in_time`: A step of a world of code ends with the time of the code, one of a room after `kMaxStepTime`, and `late()` says so. A 2D world that has its pairs looks for no more.
 - `a_full_machine_goes_too`: Code that filled its memory tells its error and leaves nothing behind. An error is never empty and always UTF-8.
 - `a_value_keeps_the_time`: Turning a value of the code into JSON ends with the time of the code.
@@ -594,11 +612,14 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `crashes_test.cpp`
 
-- `code_it_died_with_twice_stays_out`: Code is `blamed` after two deaths in a day, until another build. A death is told once.
+- `a_game_it_died_with_twice_rests`: The code of a game rests after two deaths in a day, until another build. A death is told once, another game runs.
+- `a_rest_ends_and_gets_longer`: A rest takes a day, then two, then four at most, and a clock that was ahead makes nobody rest for years.
+- `an_account_rests_with_all_of_its_games`: Three deaths by games of one account let all of its games rest.
 - `a_signal_from_outside_ends_it_too`: A signal somebody sent ends the server and is written for nobody.
 - `a_death_without_code_blames_nobody`: A death while no code runs blames nobody.
 - `a_full_stack_is_written_too`: The code is written down also when the stack is full.
-- `blamed_code_says_why_it_does_not_run`: `LoopMachine` and `inspect` refuse such code with a plain text.
+- `an_admin_lifts_a_rest`: One game or account runs again, now and after the next start, the others go on resting.
+- `code_that_rests_says_why`: `LoopMachine` and `inspect` refuse such code with a plain text, the same code of another game runs.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--code-the-server-died-with)
 

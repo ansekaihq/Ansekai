@@ -570,6 +570,9 @@ int main(int argc, char **argv)
 
                 // Rooms of games on other servers send their last changes and give the data of their players back
                 ansekai::rooms::remote_data::flush_all();
+
+                // A home that started again at the same moment, like in an update of the whole network, hears now what the rooms used last
+                ansekai::rooms::network::send_beats_now();
                 ansekai::site::alerts::stopping();
 
                 // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that

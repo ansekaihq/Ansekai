@@ -218,13 +218,19 @@ Yalnızca yönetici, main üzerinde (409 `not_the_main`). Gövde `{name}`; boşs
 Yalnızca yönetici. Gövde `{id}`, `invites` içindeki id. Kullanılmamış kodu siler, artık hiçbir şeyi açmaz. Olmayan ya da kullanılmış bir kod için 404 `code_not_found`.
 
 #### `databases_here()` (özel)
-Bu sunucuya şu anda hangi veritabanlarının cevap verdiği: `{postgres, scylla, scyllaProblem}`. PostgreSQL'e `SELECT 1` ile, ScyllaDB'ye `scylla::probe()` ile sorulur; küme ayarlanmamışsa `scylla` null'dur. `scyllaProblem`, kümenin en son söylediğidir (`scylla::problem`).
+Bu sunucunun kendisi hakkında söylediği: `{postgres, scylla, scyllaProblem, rests}`. PostgreSQL'e `SELECT 1` ile, ScyllaDB'ye `scylla::probe()` ile sorulur; küme ayarlanmamışsa `scylla` null'dur. `scyllaProblem`, kümenin en son söylediğidir (`scylla::problem`). `rests`, `rests_here`'dan gelir.
+
+#### `rests_here()`, `rests_of(state)`, `name_rests(database, rests)` (özel)
+Kodu bu sunucuda dinlenen oyunlar ve hesaplar (`core::crashes::rests`), en çok `kMostRests` tane, `{game, account, until}` olarak. `rests_of` bir node'un cevabından yalnızca bu biçimde olanı alır. `name_rests` oyunun adını ya da hesabın e-postasını ekler.
 
 #### `node_databases(request)` (özel rota işleyicisi, `GET /api/network/databases`)
 Main bir node'a veritabanlarını sorar. `node_rekey` ile aynı bilet kuralı, yoksa 404. `databases_here()` cevaplar.
 
 #### `admin_databases(request)` (özel rota işleyicisi, `GET /api/admin/network/databases`)
 Yalnızca yönetici. Her node'a aynı anda sorar (`homes::call_member` ve 60 saniyelik bir biletle `std::async`) ve kendi veritabanlarına bakar. `{members, scylla}` cevaplar: `members` her adı durumuna eşler; cevap vermeyen ya da bu rotası olmayan bir sürüm çalıştıran node için null'dur ve bir node'dan yalnızca doğru türdeki alanlar alınır, bir sorunun metni bütün bir harfte 200 bayta kesilir. `scylla`, burada bir küme ayarlı olup olmadığını, sayfada yazılan kullanıcıyı ve bir şifre saklanıp saklanmadığını söyler, şifreyi asla söylemez.
+
+#### `lift_here(body)`, `admin_lift(request)`, `node_lift(request)` (özel, `POST /api/admin/network/lift`, `POST /api/network/lift`)
+Yönetici, bir sunucunun bitmesinin suçunun bir oyunda ya da hesapta olmadığını gördü. Gövde `{member, game, account}`, son ikisinden biri. Bu sunucu için `core::crashes::lift` çağırır, başka biri için gövdeyi `lift` için bir üye biletiyle gönderir. Orada dinlenmiyorsa 404 `rest_not_found`, kimsenin taşımadığı bir ad için `member_not_found`.
 
 #### `admin_scylla(request)` (özel rota işleyicisi, `POST /api/admin/network/scylla`)
 Yalnızca yönetici. Gövde `{user, password}`, her biri en fazla `kMaxLogin` harf; kullanıcısız bir şifre 400 `invalid_login` verir. Boş bir kullanıcı girişi kaldırır, şifresiz bir kullanıcı oradaki şifreyi korur. Girişi şifre kilitli olarak kaydeder, ayarları yeniden yükler, `scylla::login_changed` çağırır ve `push_keys` ile node'lara verir.
@@ -336,7 +342,7 @@ Kurulum sayfasının "bir ağa katıl" yolu. `code` değerini (400 `invalid_code
 Metin bir anahtar olarak ayrıştırılıyorsa, bu sunucunun bir ağ id'si varsa ve anahtar bu ağın id'si ve sırrıyla sabit zamanda eşleşiyorsa true. `releases.cpp` tarafından sürüm indirmelerini korumak için kullanılır; ağ anahtarının açtığı tek şey budur.
 
 #### `add_routes(router, config)` — public
-On beş rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
+On yedi rotayı kaydeder (hepsi `Blocking`): `POST /api/network/join`, `POST /api/network/key`, `POST /api/network/rekey`, `POST /api/network/update`, `GET /api/network/databases`, `POST /api/network/lift`, `POST /api/admin/network/lift`, `POST /api/admin/network/remove`, `POST /api/admin/network/update`, `GET /api/admin/network`, `POST /api/admin/network/invite`, `POST /api/admin/network/uninvite`, `POST /api/admin/network/renew`, `GET /api/admin/network/databases`, `POST /api/admin/network/scylla`, `POST /api/admin/network/transport`, `POST /api/admin/setup`. `join` lambda'sı `config` değerini referansla yakalar, bu yüzden config router'dan uzun yaşamalıdır. Çağıran: `main.cpp`.
 
 ### `backend/include/ansekai/network/peers.hpp` — peers.cpp'nin dış yüzü
 

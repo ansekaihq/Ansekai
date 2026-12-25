@@ -77,7 +77,8 @@ node B, its changes       --> leases::write_changes: per change check token, mem
 ```
 home write ------> forward() --HTTP /api/network/data/apply--> node B
                       answer: used as the result (forwarded_write)
-                      no answer (status 0): seal lease, home writes itself, node's last changes lost
+                      no answer (status 0): seal lease, node's last changes lost; a plain set or delete the home writes itself,
+                      an increment or one with a version that may have arrived ends with AnswerLost (504 connection_lost)
 home write in a transaction, or any lease problem
           ------> before_access(): HTTP /api/network/data/take (release=true) --> node B
                       node B sends its changes on another thread; home writes them; answers
@@ -115,15 +116,15 @@ The in-memory `written` numbers of a lease (last change number per key) are not 
 - `write_change` holds nothing while it waits: a run of the home that holds the numbers of the game may be about to take this player. It stands in line for the numbers first and takes the player only when the row is free, else it lets both go and tries again.
 - Memory lock: one `std::mutex` in `leases.cpp`. Rules: nothing under it asks the database, every write of player data of every game waits for it. `seal` is called with it held, the marks are read before and the rows deleted after (`end_leases`). `before_access` and `forward` must make their network call with it released, because the node answers on another thread and may call back into the home.
 - `grant` waits for the row lock, so home code that read and is about to write in the same transaction (`line_up`) is not overtaken by a node.
-- Network waits are at most `kMemberWait` (2 s) and block the calling thread. A member that gossip knows as dead isn't asked.
+- Network waits are at most `kMemberWait` (2 s) and block the calling thread. A member that gossip knows as dead isn't asked. One that left a question without an answer isn't asked for the data of players another member wants for `kSilentFor` (3 s): a trip that wants many of them would wait for each.
 
 ## 5. How it fails and recovers
 
 - Node does not answer on take: the home warns on `std::cerr`, counts `taken_without_answer`, seals the lease and goes on. The node's last unsent changes are lost. `report()` alerts through `site::alerts::tell`.
-- Node does not answer on forward (`status == 0`): same, then the home writes itself.
+- Node does not answer on forward (`status == 0`): same. When the write may have arrived there, what the node did may be saved already, so only a write that is the same twice is done again here: a plain set or delete. An increment, or a write with a version, throws `http::AnswerLost`: clients get `connection_lost`, code gets an error, and nobody counts it twice.
 - Other forward error or no `"answer"`: returns nullopt, the lease stays, `before_access` then takes it back.
 - Lease runs out (30 s without `renew`), because a server or the network was away: the node goes on with its rooms, and the lease still takes its changes and can be renewed until somebody else needs the data, for an hour at most (`kStaleLife`). The home then asks the node like for any other lease.
-- Late changes of a lease that was taken back: the home wrote after them, so they are left out. They are in the failed list, which goes to the log of the room, and count for an alert; one the home had written before is known and isn't told. The node hears of the token in `gone`. Only a change that had to wait here while the home took the data, on a key the home left alone, is still written.
+- Late changes of a lease that was taken back: the home wrote after them, so they are left out. They are in the failed list, which goes to the log of the room, and count for an alert; one the home had written before is known and isn't told. Each is told once, however often its trip comes. A failure that may pass (`DatabaseError::passes`) is none of these: the trip ends with 503 and comes again. The node hears of the token in `gone`. Only a change that had to wait here while the home took the data, on a key the home left alone, is still written.
 - Home restart: `load` restores the leases, also those that ran out meanwhile, so the home does not write over data a room still holds and the rooms lose nothing.
 - Node restart: while the old lease holds it gets the same one again with the newest change number (`seq`) and counts on from there. After that it gets a new one.
 - Plan full or too many keys: the transaction is not committed, so nothing is written. `StorageFull` or `TooManyKeys` goes to the caller.

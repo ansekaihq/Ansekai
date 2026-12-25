@@ -123,6 +123,9 @@ Kontrol grupları:
 #### `test_lost_transaction()`
 Veritabanı bağlantısı ortasında kopan bir çalışmanın geride hiçbir şey bırakmadığını kanıtlar. Bir plugin'de `quick` (tek bir artırma) ve `slow` (bir yazma, her biri `pcall` içinde 40 artırma, bir yazma daha) vardır. Dört kez `psql` oyuncunun satırını tutar, `slow`'un dört çalışması onu bekler ve `pg_terminate_backend` bağlantılarını bitirir. Sonrasında `turns`, 200 cevaplayan her çalışma için 40'tır, diğerleri için hiçbir şeydir; öncesinin ve sonrasının işaretleri yalnızca bir çalışma saklandıysa vardır ve aynı thread'lerdeki on iki `quick` çalışması sorunsuzdur.
 
+#### `test_code_rests(admin, path)`
+Main'in dosyalarının yanına bir ölüm kaydı yazar ve onu yeniden başlatır, iki kez. Birkaç saniye eksiğiyle bir gün önceki iki ölüm: o oyunun loop'u nedeniyle birlikte bekler ve dinlenme bitince çalışır, başka bir oyununki hep çalışır. Hesabın üç ölümü: iki oyun da dinlenir, yayımlamak nedenini söyler, `/api/admin/network/databases` dinlenmeleri adlandırır ve `/api/admin/network/lift` hesabınkini yalnızca bir yönetici için bitirir. Ondan sonraki açılış hiçbir şey bilmez.
+
 #### `test_plugin_settings()`
 Plugin başına modül ayarlarını kanıtlar: bir plugin normalde `plugins` modülünün ayarlarını izler, ama `plugin:<pluginId>` modül anahtarı altında kendi ayarlarını alabilir. İç yardımcılar: `install(name, rpc)` (kendi adını döndüren tek RPC'li public bir plugin), `rpc(name)` (durum, başlıklar, JSON döndürür), `module(name, cookie, **settings)` (POST `/api/game/module`, durum döndürür), `own(plugin, value, cookie)` (`own` ile POST `/api/game/plugins/settings`), `detail(plugin)`.
 

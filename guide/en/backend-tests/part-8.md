@@ -57,8 +57,11 @@ A player writes five keys more than `kMaxPlayerKeys`: its five oldest are gone, 
 #### `shrinks_an_account()`
 700 keys on disk, then the account gets a small one: the next write leaves the newest keys and not more than fits. `shrink_account` with 0 takes the rest.
 
+#### `leaves_what_nobody_uses()`
+An account with fifty times the memory there is keeps one key. Two others with a third each fill the memory after another: the second takes back what the first borrowed, the part of the first stays whole, and `keeps_promises` still holds.
+
 #### `shares_what_there_is()`
-Twenty accounts are promised two times the memory there is and fill it, then one more comes with half of it. Its part is a fifth of all that was promised, so it gets about a fifth of what there is, the others keep a part of theirs, and `keeps_promises` says that the plans give more than there is.
+Twenty accounts are promised two times the memory there is and fill it, then one more comes with half of it. Its part is a fifth of all the parts that are used, so it gets about a fifth of what there is, the others keep a part of theirs, and `keeps_promises` says that they use more of their parts than there is.
 
 ### `Ansekai/backend/tests/code_test.cpp` — code, bodies and steps that end in time
 
@@ -76,6 +79,15 @@ The same functions still find, split and sort what they should, also around the 
 #### `bodies_come_and_go()`
 30,000 bodies join and leave worlds of three sizes without a step in between. A world refuses the body after `maxBodies`, and a raycast finds each of 1500 bodies that joined one by one.
 
+#### `trees_stay_shallow()`
+Bodies of a world and parts of a level that lie in unusual ways: the trees of Jolt stay inside the arrays it walks them with (`cmake/jolt-trees.cmake`).
+
+#### `fast_bodies_end_in_time_and_hit()`
+Thousands of 2D bullets through bodies, and bullets among bullets, end with the time of the code (`cmake/box2d-hits.cmake`). In a world that has no more pairs to give a bullet stops at a wall and stays there, a pile lies on its floor of tiles and its platform, and a crate far away on its own floor.
+
+#### `pairs_fit_into_the_memory()`
+Four full 2D worlds whose bodies all lie on walls: after a step the machine holds no more than its limit and a little.
+
 #### `a_step_ends_in_time()`
 4096 bodies in one place: the step ends with the time of the tick. The same number of circles in a 2D world: three steps take less than half a second, because a world that has its pairs looks for no more. Then a `RoomWorld` of 12,000 shapes in one place with 256 objects among them: the step ends and `late()` says so. A small level is never late and its object lands where it should.
 
@@ -89,11 +101,20 @@ An answer that holds one table 8000 times that was big once: turning it into JSO
 
 Tests `ansekai/core/crashes.hpp`. Each "server" is a child process (`fork`) that calls `watch`, runs code and dies by a signal, the test reads what it left behind. Not part of a build with a sanitizer, which keeps the signals for itself.
 
-#### `dies(code, death, build)`, `too_deep(level)`
-Private helpers: a server that dies this way while this code runs, it returns the signal; and a function that fills the stack.
+#### `dies(game, death, build)`, `fresh(build)`, `wrote(deaths, build)`, `too_deep(level)`
+Private helpers: a server that dies this way while code of this game runs, it returns the signal; the games of the deaths nobody heard of yet; a record of deaths some seconds ago; and a function that fills the stack.
 
-#### `code_it_died_with_twice_stays_out()`
-After one death the code still runs, after two in a day it is `blamed` and other code isn't. The signal of the death stays what it was. `watch` tells a death once, the blame stays. A death that was days ago (the test writes an old time into the record) doesn't count together with a new one, and another build starts over.
+#### `a_game_it_died_with_twice_rests()`
+After one death the code of the game still runs, after two in a day it rests and another game doesn't. The signal of the death stays what it was. `watch` tells a death once, the rest stays, and another build starts over.
+
+#### `a_rest_ends_and_gets_longer()`
+Records with times: two deaths far apart cost nothing, two near ones a day, one more two days, then four at most. A clock that was years ahead makes nobody rest for years, and lines of an older format are left out.
+
+#### `an_account_rests_with_all_of_its_games()`
+Two deaths of an account cost nothing, the third one lets all of its games rest, also one nobody saw before. Deaths without an account blame the game alone.
+
+#### `an_admin_lifts_a_rest()`
+`lift` lets one game or one account run again, now and after the next start, and the others go on resting.
 
 #### `a_signal_from_outside_ends_it_too()`
 A signal another process sent ends the server at once and is written for nobody.
@@ -104,8 +125,8 @@ A server that dies while no code runs leaves nothing to blame.
 #### `a_full_stack_is_written_too()`
 The code is written down also when there is no stack left.
 
-#### `blamed_code_says_why_it_does_not_run()`
-A `LoopMachine` and `inspect` refuse such code with a plain text, other code loads.
+#### `code_that_rests_says_why()`
+A `LoopMachine` and `inspect` refuse the code of a game that rests with a plain text, the same code of another game runs.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
 

@@ -63,6 +63,9 @@ Sırasıyla kanıtladıkları:
 
 Bilinmesi gereken kenar durum: test, oyun veritabanına doğrudan SQL erişimine (`DATABASE`) ve tam sınır sayılarına (4096, 256, 16, 30, 200 değişiklik) dayanır. Sunucu bu sınırlardan birini değiştirirse bu test bilerek başarısız olur.
 
+#### `test_realtime_and_data()`
+Sekiz thread bir oyuncunun verisini ve sonra veritabanını yazan bir plugin çağırır, dördü istemci olarak veritabanına yazar, hepsi beş saniye boyunca tek bir oyunda. Her yazma çalışır ve PostgreSQL hiç deadlock saymaz.
+
 ### `Ansekai/backend/tests/e2e/rooms.py` — odalar, şablonlar, eşleştirme, gecikme telafisi, durum biçimleri, WebTransport
 
 Aynı uzun import listesi. Beş test fonksiyonu.
@@ -95,6 +98,9 @@ Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını
 
 #### `test_limit_races()`
 Çok istek aynı anda geldiğinde limitlerin tuttuğunu kanıtlar, çünkü saymak ve eklemek tek adımdır (`db::line_up`, odalar için `take_place`). Bir Solo oyununa aynı anda 24 oda açma isteği gelir: beşi 201'dir ve beş oda açıktır. Sonra SQL ile yazılan satırlar oyunu bir limite yaklaştırır ve aynı anda 16 istek gelir: 16 şablon, plugin ve loop'tan üçü 50'nin altına sığar, 30 deploy anahtarından da yirmisi. İç `at_once(count, path, body_of)` bir thread havuzundan post eder ve durumları döndürür.
+
+#### `test_join_at_once()`
+İki oyuncu eşleşir ve odalarını kaydeden bağlantı bir kez yavaş okur (bir trigger, bir view ve `search_path`, yalnızca o bağlantı için); böylece oda kaydından 0,7 saniye sonra başlar. Bu arada katılan bir oyuncu bekler ve bilet alır, bir tahmin hemen cevaplanır ve odayı kapatmak zaman almaz: başlatması bitince kapanır.
 
 #### `test_fps_example()`
 FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, `deaths`, `wins` birer `server` anahtarıdır), `kumi` dokümantasyon sayfasında "(lag-compensation)" ve "Get damage" geçtiğini kontrol eder, sonra `sdk_fps.mjs`'i 120 sn zaman aşımıyla çalıştırır. Çıkış kodu 0 ve son satır `ok` ise geçer. node ya da derlenmiş SDK yoksa bir mesaj yazdırılarak atlanır.

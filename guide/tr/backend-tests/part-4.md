@@ -76,6 +76,45 @@ Sırayla: üyede bir oyun açılır; bir cevap `nosniff` ve `sandbox` ile, çere
 #### `test_silent_region(admin, path)`
 Üye bir odanın başlatılmasını alır ve 25 saniye sonra cevap verir. Bir plugin orada altı oda açar: çağrı 3,5 saniyeden kısa sürede döner, sonraki çalıştırma beklemez, üyeye en çok üç kez sorulur ve her kayıt loglarda bir satırla kapanır. Ondan sonra `rooms.create` hemen `region_unavailable` verir.
 
+#### `test_failing_writes(admin, path)`
+Bir `psql` oturumu bir oyuncuyu bir yazmanın beklediğinden uzun tutar: cevap yazmaların nereye kadar geldiğini söyler (`written`), ondan önceki kaydedilir ve sonraki bir yolculukla her biri bir kez yazılır; kalıcı olarak yanlış olan bir kez söylenir. Her zaman çok yavaş olandan ikinci denemesinde vazgeçilir. Aynısı veritabanı uzaktayken ve yirmi yolculuk boyunca bağlantılarını bitiren bir veritabanıyla.
+
+#### `test_calls_beside(admin, path)`
+Bir yolculuğun yazması tutulan bir satıra rastlarken, onunla ilgisi olmayan çağrılar cevabını hemen alır, aynı oyuncu hakkındaki null olarak döner. Yazma, bir çağrı onu bekleyene kadar on iki saniye boyunca vazgeçilmeden yeniden gelir. Parça kabul etmeyen bir sunucunun, yolculuklarının adı olsa da olmasa da, öteki bütün yazmaları bir kez yapılır. Aynısı, üyenin tuttuğu bir oyuncunun değişiklikleriyle. Takılmış bir yazma, dakikalar sonraki bir başkası için iz bırakmaz.
+
+#### `test_writes_in_parts(admin, path)`
+Öteki taraf: üye bir oyunun home'udur ve beş yazmadan ikisinin yapıldığını söyler. Odanın sunucusu ötekileri ve onları bekleyen çağrıyı yeniden getirir; her yazma bir kez ve sırayla ulaşır.
+
+#### `test_busy_row(admin, path)`
+Üç oturum, bir oyunun sayılarını her biri 0,6 saniyeliğine sürekli arka arkaya ister. 42 saniye boyunca bir oda her yarım saniyede bir artırır: sonunda her biri oradadır ve hiçbirinden vazgeçilmez.
+
+#### `test_silent_server(admin, path)`
+Üye, bir odayı kapatma ya da oyuncu ekleme çağrılarını alır ve hiçbir şey söylemez. Yedi oda kapatan bir çalıştırma, istekler kayıtlardayken 1,5 saniyede biter, üyeye yalnızca birkaç kez sorulur ve altı oyuncu ekleyen bir çalıştırma 11 saniye içinde sona erer.
+
+#### `test_close_and_write(admin, path)`
+Kod, başka sunucudaki bir odayı bitirir ve o oda yazarken aynı çalıştırmada yazar: hiçbiri ötekini beklemez.
+
+#### `test_many_starts(admin, path)`
+Kod, 150 ms uzaktaki bir sunucuda kırk oda açar: sonuncunun oyuncusu 5 saniye içinde girer ve sonraki çalıştırma yine odasını bekler. Sıranın çok gerisindeki bir odanın on iki oyuncusundan ikisi bekler, ötekiler hemen `busy` duyar. Yolda on iki odası olan bir oyun hemen silinir, her birinin isteği kaydındadır.
+
+#### `test_lost_answers(admin, path)`
+Üye oyuncuları tutar ve cevap vermez: bir client'ın increment'i `connection_lost` ile biter ve home'da sayılmaz, bir set yazılır. Bu oyunculardan sekizini isteyen ikinci bir üye cevabını 8 saniyeden kısa sürede alır. Aynı toplamla üç kez gelen bir beat bir kez sayılır, toplamı olmayan olduğu gibi sayılır.
+
+#### `test_slow_games(admin, path)`
+Üye, odaları main'de çalışan beş oyunun home'udur ve dördünün yolculuklarına 11 saniye sonra cevap verir. Beşincisi devam eder: hiçbir iki yolculuğunun arası 2 saniyeyi geçmez.
+
+#### `test_slow_worlds(admin, path)`
+Üyenin world'lü odalar için bir dakikadan uzun zamana ihtiyacı vardır. Başka bir oyunun odası orada hem bu arada hem main büyük olandan vazgeçtikten sonra başlar, yalnızca world'lü oyun `region_unavailable` alır.
+
+#### `test_home_starts_again(admin, path)`
+Main bir yolculuk ve bir beat alır ve yeniden başlar. Aynıları, üstlerinde bir yazmayla bir kez daha gelir: her yazma ve odanın kullanımı bir kez sayılır.
+
+#### `test_join_while_it_starts(admin, path)`
+Üyenin bir odayı başlatması 1,2 saniye sürer. Bu arada katılan bir oyuncu başlatmadan sonra oraya gönderilir ve bilet alır. Başka bir oda başlarken yapılan on id tahmini hemen cevaplanır.
+
+#### `test_home_takes_less(admin, path)`
+Üye bir oyunun home'udur ve 60.000 bayttan uzun her yolculuğu 431 ile reddeder. Başta meşguldür ve bu arada buradaki bir oda 150 büyük ve 450 küçücük değer yazar: birkaç retten sonra hepsi daha kısa yolculuklarla ulaşır.
+
 #### `test_member_quic(admin, path)`
 `aioquic` ile peer portuna QUIC konuşur. aioquic'te bağlantının bir sırrını veren bir çağrı yoktur; test, el sıkışma anahtarlarını türetirken exporter sırrını saklar ve hello'nun imzasını ondan yapar. `/api/site` çağrısı cevaplanır, beş saniye sonra yine; sonra admin üyeyi çıkarır ve bağlantı sekiz saniye içinde kapanır.
 
@@ -111,6 +150,7 @@ Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yolu
 - `finally` içinde: node'u durdurur, node veritabanlarını siler. Sonrasında: yalnızca bir çağrıyla katılmış ve hiç çalışmamış n9 şüpheli (suspect) ya da ölü (dead) olmalı, ve yeni bir oyun yine yanıt veren ve açık bir sunucuda oluşturulabilmelidir.
 
 Yan etkiler: süreç başlatır ve öldürür, veritabanlarına yazar, sahte UDP gönderir. Risk: çok sayıda zamanlama beklemesi (`test_homes` içinde 70 sn'ye kadar), bu yüzden yavaştır.
+Düğüm yeniden başlamadan önce dosyalarının yanına bir ölüm kaydı yazılır: main orada neyin dinlendiğini gösterir ve yönetici onu yalnızca main üzerinden kaldırır.
 
 #### `test_updates(admin, path, node, node_url)`
 
@@ -417,6 +457,7 @@ Google ile girişi kanıtlar. Test, `google_id_token(claims, kid, signer, alg)` 
 #### `test_guest_cleanup()`
 
 Boşta kalmış misafirlerin temizliğini (sweep) kanıtlar. Yardımcılar `new_guest`, `players_left`, `age(player_id, days)` (veritabanında `created_at`, `last_seen_at`, `last_sign_in_at` değerlerini yeniden yazar), `idle(days)` (`GET /api/game/idle-guests`), `cleanup(days)` (`POST /api/game/guest-cleanup`). İddialar: API'yi çağırmak bir misafiri görülmüş işaretler; yalnızca görülmemiş misafirler sayılır (bir e-posta hesabı asla sayılmaz); `days` 30 ile 3650 arası olmalıdır (aksi halde 400); diğer hesaplar 404 alır; temizlik kapalıyken hiçbir şey silinmez; açmak `guestDays` değerini ayarlar. Kilitli (locked) bir oyun misafirlerini korur ve günleri kilitten itibaren sayılır (`guests_from`); kilit çok gerideyse boşta misafir ve Player Data'sı gider, diğerleri kalır. `cleanup(0)` onu kapatır ve hiçbir şey gitmez. Temizlik her beş saniyelik tick'te çalışır (test 6 saniye uyur).
+Sonda satırları silinmeyi reddeden ikinci bir oyun vardır (testin bir trigger'ı): üç misafiri kalır, bu sırada diğer oyunun 140 misafiri adım adım gider ve üçü de silinebildiklerinde gider.
 
 #### `test_player_list()`
 

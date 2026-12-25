@@ -358,6 +358,15 @@ The Paddle of the tests takes calls and says nothing (`paddle["answering"]` clea
 #### `test_payments_on_servers(admin, path)`
 Needs ScyllaDB. A node with a game of Solo that is asked for all the time and a game of an account with a card; ScyllaDB is cut off for the main (`proxies["scylla"]`) and for the node (a `FaultProxy` of its own). Payments stop and start while the main can't reach it: the admins hear both, the game never answers 403, use from between has no price and the ten dollars from before are owed. The node is cut off over a switch and tells its use later: it is free, and `waiting` names the node until then. The first region of the game changes: free use costs nothing in a region that counts twice. Use after that is paid.
 
+#### `class UseOfMember`, `test_use_of_members(admin, path)`
+Needs ScyllaDB. `UseOfMember` is a server the test plays that writes rows of use for one account itself: signed like a build of now (`signs`) or unsigned like 1.18 (`tells`). It goes back to 1.18 and forward twice, tells the oldest open month, is forgotten and joins again under its name with its old rows still there, and goes back and forward again: every run counts once, and the panel and the limits know of the use before it joined again.
+
+#### `test_use_of_two_rows(admin, path)`
+Needs ScyllaDB. A server that ran loops is forgotten, the one that joins under its name only serves reads and goes back to 1.18: the row about loops in ScyllaDB is of the one before and counts once. Runs within the plan are free on both together.
+
+#### `test_use_counted_twice(admin, path)`
+Needs ScyllaDB. The main starts with a row that 1.19.0 counted twice while gossip hears nothing of the server: nothing changes until its build is known, then what came twice is gone. A server on a build of now that tells less than was seen keeps what was counted.
+
 #### `test_prices(admin, path)`
 Admin picks the prices that are sold. Inner helpers `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 - At first the env file sells (`fromEnv` true) and `places` includes the env Studio month with its "again" twin. `available` lists only active, renewing prices (the archived one and the non-renewing one are not offered). Only the admin (404 otherwise) and only the two environments (`elsewhere` gives 400).

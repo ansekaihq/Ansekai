@@ -416,7 +416,15 @@ Response ansekai::data::client_call(const GameAccess &access, std::string_view m
         break;
     }
 
-    return run_call(access, player, method, params);
+    // The same code over every kind of connection, only HTTP goes through the router
+    try
+    {
+        return run_call(access, player, method, params);
+    }
+    catch (const ansekai::http::AnswerLost &)
+    {
+        return error_response(504, "connection_lost");
+    }
 }
 
 /**

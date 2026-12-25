@@ -2,6 +2,7 @@
 
 #include "ansekai/db/database.hpp"
 
+#include <chrono>
 #include <nlohmann/json.hpp>
 
 #include <optional>
@@ -30,9 +31,12 @@ namespace ansekai::data::leases
     nlohmann::json renew(db::Database &database, const std::string &member, const nlohmann::json &keep, const nlohmann::json &release);
 
     // Write the changes a member made under its leases: each once and in order. A lease that ran out still takes them, only one that was taken back
-    // doesn't: the home wrote after it. Gives the changes that weren't written, for the logs; throws when the database is away, the trip comes again
-    // The tokens of leases that are gone come in the last list, the member still counts on them
-    nlohmann::json write_changes(db::Database &database, const std::string &member, const std::string &game_id, const nlohmann::json &changes, nlohmann::json &gone);
+    // doesn't: the home wrote after it. Throws when something is in the way of a change that may pass, like a database that is away: the trip comes again
+    // The tokens of leases that are gone are added to gone, the member still counts on them. The changes that can't be written are added to failed, for
+    // the logs: each once, however often its trip comes, and also when this throws
+    // They wait this long in all for players that runs hold, then it throws http::Busy
+    void write_changes(db::Database &database, const std::string &member, const std::string &game_id, const nlohmann::json &changes, nlohmann::json &gone,
+                       nlohmann::json &failed, std::chrono::milliseconds wait = std::chrono::seconds(5));
 
     // The member that sent the request this thread works on, a lease of that member needs no call back to it
     void set_caller(std::string member);

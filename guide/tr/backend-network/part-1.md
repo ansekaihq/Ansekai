@@ -390,6 +390,9 @@ Her 10 s'de bir try/catch içinde döngü ("network jobs failed"). Ağı olan ma
 #### `homes::add_routes(router)`
 Kaydeder: `GET /api/regions`, `POST /api/game/ticket`, `POST /api/network/games`, `.../games/drop`, `.../games/stop`, `.../users` (hepsi `RouteMode::Blocking`), istemci route'u `GET /api/network/home` ve tarayıcıların bir bölgeye uzaklığı ölçmek için zamanladığı küçük `GET /api/network/ping` (gövde `{}`, `Cache-Control: no-store`, bir CORS preflight ile).
 
+#### `homes::answered_since(member, moment)`
+`asked`'in duyduğu bir çağrı, o andan beri üyeden cevap aldı mı. Bir home'a yolculukları cevapsız kalan bir oyun buna kadar dinlenir: beat'ler bu arada devam eder ve cevaplanan ilki home'un geri geldiğini söyler.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Name | Value | Meaning |

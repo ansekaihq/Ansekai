@@ -76,6 +76,45 @@ The member speaks format 2 and signs its trips like 1.18 does, over plain HTTP. 
 #### `test_silent_region(admin, path)`
 The member takes the start of a room and answers after 25 seconds. A plugin opens six rooms there: the call comes back in under 3.5 s, the next run doesn't wait, the member is asked three times at most, and every record is closed with a line in the logs. After that `rooms.create` gives `region_unavailable` at once.
 
+#### `test_failing_writes(admin, path)`
+A session of `psql` holds a player longer than a write waits: the answer says how far the writes got (`written`), the one before it is saved, and with a later trip every one is written once; one that is wrong for good is told once. One that is always too slow is given up at its second try. The same with the database away and with one that ends its connections during twenty trips.
+
+#### `test_calls_beside(admin, path)`
+While a write of a trip meets a held row, calls that have nothing to do with it have their answer at once, one about the same player comes back as null. The write comes again for twelve seconds without being given up, until a call waits for it. A server that takes no parts, with names for its trips and without, has all others of its writes done once. The same with changes of a player the member holds. A write that was stuck leaves no mark for one minutes later.
+
+#### `test_writes_in_parts(admin, path)`
+The other side: the member is the home of a game and says that two of five writes are done. The room's server brings the others again, and with them the call that waits for them; every write comes through once and in order.
+
+#### `test_busy_row(admin, path)`
+Three sessions want the numbers of a game after each other all the time, each for 0.6 seconds. For 42 seconds a room counts one up every half a second: every one is there in the end and none is given up.
+
+#### `test_silent_server(admin, path)`
+The member takes calls to close a room or add a player and says nothing. A run that closes seven rooms is over in 1.5 seconds with the requests in the records, the member is asked a few times only, and a run that adds six players ends within 11 seconds.
+
+#### `test_close_and_write(admin, path)`
+Code ends a room on another server and writes in the same run while that room writes: neither waits for the other.
+
+#### `test_many_starts(admin, path)`
+Code opens forty rooms on a server 150 ms away: a player of the last one gets in within 5 seconds, and the next run still waits for its room. Of twelve players of a room far back in line two wait and the others hear `busy` at once. A game with twelve rooms on their way is deleted at once, each of them has its request in the record.
+
+#### `test_lost_answers(admin, path)`
+The member holds players and doesn't answer: an increment of a client ends with `connection_lost` and isn't counted at home, a set is. A second member that wants eight of these players has its answer in under 8 s. A beat that comes three times with the same total is counted once, one without a total counts as it is.
+
+#### `test_slow_games(admin, path)`
+The member is the home of five games with rooms on the main and answers the trips of four of them after 11 seconds. The fifth one goes on: no two of its trips are more than 2 s apart.
+
+#### `test_slow_worlds(admin, path)`
+The member needs longer than a minute for rooms with a world. A room of another game starts there meanwhile and after the main gave up on the big one, only the game with the world gets `region_unavailable`.
+
+#### `test_home_starts_again(admin, path)`
+The main takes a trip and a beat and starts again. The same ones come once more with one write on top: every write and the use of the room count once.
+
+#### `test_join_while_it_starts(admin, path)`
+The member needs 1.2 seconds to start a room. A player who joins meanwhile is sent there after the start and gets a ticket. Ten guesses of an id while another room starts are answered at once.
+
+#### `test_home_takes_less(admin, path)`
+The member is the home of a game and refuses every trip above 60,000 bytes with 431. It is busy at first while a room here writes 150 big values and 450 tiny ones: all of it arrives in shorter trips after a few refusals.
+
 #### `test_member_quic(admin, path)`
 Speaks QUIC to the peer port with `aioquic`. aioquic has no call for a secret of the connection, so the test keeps the exporter secret when the handshake derives its keys and makes the signature of the hello from it. A call to `/api/site` is answered, again after five seconds, then the admin takes the member out and the connection closes within eight seconds.
 
@@ -111,6 +150,7 @@ The big story test. `admin` is the admin cookie, `path` is the hidden admin path
 - In `finally`: stops the node, drops the node databases. Afterwards: n9 (which only joined by a call and never ran) must become suspect or dead, and a new game must still be created on a server that answers and open.
 
 Side effects: starts and kills processes, writes to databases, sends forged UDP. Risk: many timing waits (up to 70 s in `test_homes`), so it is slow.
+Before the node starts again a record of deaths is written beside its files: the main shows what rests there, and the admin lifts it through the main only.
 
 #### `test_updates(admin, path, node, node_url)`
 
@@ -417,6 +457,7 @@ Proves Google sign in. The test makes its own fake Google ID tokens with `google
 #### `test_guest_cleanup()`
 
 Proves the idle-guest sweep. Helpers `new_guest`, `players_left`, `age(player_id, days)` (rewrites `created_at`, `last_seen_at`, `last_sign_in_at` in the database), `idle(days)` (`GET /api/game/idle-guests`), `cleanup(days)` (`POST /api/game/guest-cleanup`). Claims: calling the API marks a guest seen; only unseen guests count (an email account never does); `days` must be 30 to 3650 (400 otherwise); other accounts get 404; with cleanup off nothing is removed; turning it on sets `guestDays`. A locked game keeps its guests and their days count from the lock (`guests_from`); once the lock is far behind, the idle guest and its player data go, others stay. `cleanup(0)` turns it off and nothing goes. The sweep runs at every five-second tick (the test sleeps 6 seconds).
+At the end a second game whose rows refuse to be deleted (a trigger of the test): its three guests stay, the 140 of the other game go in steps meanwhile, and the three go too once they can.
 
 #### `test_player_list()`
 

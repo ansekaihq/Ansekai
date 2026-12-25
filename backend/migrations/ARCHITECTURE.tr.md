@@ -1,6 +1,6 @@
 # Migration modülünün mimarisi
 
-Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 181) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
+Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 186) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 

@@ -358,6 +358,15 @@ Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevapl
 #### `test_payments_on_servers(admin, path)`
 ScyllaDB ister. Sürekli istek alan bir Solo oyunu ve kartı olan bir hesabın oyunu bir node'dadır; ScyllaDB, main için (`proxies["scylla"]`) ve node için (kendi `FaultProxy`'si) kesilir. Main ona ulaşamazken ödemeler durur ve başlar: adminler ikisini de duyar, oyun hiç 403 vermez, aradaki kullanımın fiyatı yoktur ve önceki on dolar borçtur. Node bir değişim boyunca kesilir ve kullanımını sonra söyler: ücretsizdir ve o zamana kadar `waiting` node'un adını taşır. Oyunun ilk bölgesi değişir: ücretsiz kullanım, iki kat sayılan bir bölgede de bir şey tutmaz. Ondan sonraki kullanım ödenir.
 
+#### `class UseOfMember`, `test_use_of_members(admin, path)`
+ScyllaDB ister. `UseOfMember`, tek bir hesabın kullanım satırlarını kendisi yazan, testin oynadığı bir sunucudur: şimdiki bir sürüm gibi imzalı (`signs`) ya da 1.18 gibi imzasız (`tells`). İki kez 1.18'e döner ve ileri gelir, açık olan en eski ayı söyler, unutulur ve eski satırları dururken aynı adla yeniden katılır, sonra yine geri ve ileri gider: her çalıştırma bir kez sayılır, panel ve limitler yeniden katılmasından önceki kullanımı bilir.
+
+#### `test_use_of_two_rows(admin, path)`
+ScyllaDB ister. Loop çalıştırmış bir sunucu unutulur, onun adıyla katılan yalnızca okuma yapar ve 1.18'e döner: ScyllaDB'deki loop satırı öncekine aittir ve bir kez sayılır. Planın içindeki çalıştırmalar ikisinde birlikte ücretsizdir.
+
+#### `test_use_counted_twice(admin, path)`
+ScyllaDB ister. Main, 1.19.0'ın iki kez saydığı bir satırla ve gossip sunucudan hiçbir şey duymazken başlar: sürümü bilinene kadar hiçbir şey değişmez, sonra iki kez gelen gider. Şimdiki bir sürümde olup görülenden azını söyleyen bir sunucuda sayılmış olan kalır.
+
 #### `test_prices(admin, path)`
 Admin satılan fiyatları seçer. İç yardımcılar `prices(environment, cookie)`, `sell(items, environment)`, `place(plan, interval, price, again)`, `offer()`.
 - Başta env dosyası satar (`fromEnv` true) ve `places` env Studio aylığını "again" ikiziyle içerir. `available` yalnızca aktif, yenilenen fiyatları listeler (arşivlenmiş olan ve yenilenmeyen sunulmaz). Yalnızca admin (aksi halde 404) ve yalnızca iki ortam (`elsewhere` 400 verir).
