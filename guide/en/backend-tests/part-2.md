@@ -284,7 +284,7 @@ The port through which one player reaches main.
 A player behind a `FaultProxy` that goes `hang` (like a phone losing signal). The player answers `room.ping` with `pong` in a thread; after hang the room frees the seat within 20 s (players goes 2 to 1), the other player plays on (20 more ticks counted within 5 s, a busy machine may count slower), the silent one can join again. The proxy is closed in `finally`.
 
 #### `test_main_restart_keeps_regions(admin, path)`
-A node in Europe, a room there, then `restart_main()`. Four seconds later (four status minutes in the tests) no `region_down` incident of Europe was opened after the restart, and a room opens there at once. Before the fix the first status check of the new main ran before gossip had read its members and opened one.
+A node in Europe, a room there, three checks of the status that see the region up, and the main is made to remember that server as `suspect`. Then `restart_main()`. Four seconds later (four status minutes in the tests) no `region_down` incident of Europe was opened after the restart, and a room opens there at once. Before the fix the first status check of the new main ran before gossip had read its members and opened one.
 
 #### `cpu_seconds(pid)`
 Reads `/proc/<pid>/stat` user+system ticks and divides by `SC_CLK_TCK`.

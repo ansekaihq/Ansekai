@@ -901,7 +901,8 @@ namespace
             }
         }
 
-        bool changed = added || renewed || member.status != update.status;
+        bool turned = added || member.status != update.status;
+        bool changed = turned || renewed;
 
         if (update.status == Status::Suspect && member.status != Status::Suspect)
         {
@@ -948,6 +949,12 @@ namespace
         }
 
         learn_address(state, update.name);
+
+        // The end of the round is up to a second away, a member that was in doubt for a moment would count as down until then
+        if (turned)
+        {
+            publish(state);
+        }
     }
 
     void suspect(State &state, const std::string &name)
@@ -1005,7 +1012,9 @@ namespace
                     found->second.role = update.role;
                     found->second.region = update.region;
                     found->second.port = update.port;
-                    found->second.status = update.status;
+
+                    // Nobody knows since when it was in doubt, it gets the time to answer that any other has
+                    found->second.status = update.status == Status::Suspect ? Status::Alive : update.status;
                     found->second.resolving = update.port != 0; // Its address comes next
                     set_certificate(found->second, update.certificate);
                 }

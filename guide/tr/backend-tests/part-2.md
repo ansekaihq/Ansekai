@@ -284,7 +284,7 @@ Bir oyuncunun main'e ulaştığı port.
 `hang` olan bir `FaultProxy` arkasındaki oyuncu (telefonun sinyali kesilmiş gibi). Oyuncu bir thread içinde `room.ping`'e `pong` ile cevap verir; hang'den sonra oda koltuğu 20 sn içinde boşaltır (oyuncular 2'den 1'e düşer), diğer oyuncu oynamaya devam eder (5 sn içinde 20 tick daha sayılır, meşgul bir makine daha yavaş sayabilir), sessiz olan yeniden katılabilir. Proxy `finally` içinde kapatılır.
 
 #### `test_main_restart_keeps_regions(admin, path)`
-Europe'da bir node, orada bir oda, sonra `restart_main()`. Dört saniye sonra (testlerde dört durum dakikası) yeniden başlatmadan sonra Europe için hiç `region_down` olayı açılmamıştır ve orada hemen oda açılır. Düzeltmeden önce yeni main'in ilk durum kontrolü, gossip üyelerini okumadan çalışıyor ve bir olay açıyordu.
+Europe'da bir node, orada bir oda, durumun bölgeyi açık gördüğü üç kontrol; main o sunucuyu `suspect` olarak hatırlasın diye veritabanına yazılır. Sonra `restart_main()`. Dört saniye sonra (testlerde dört durum dakikası) yeniden başlatmadan sonra Europe için hiç `region_down` olayı açılmamıştır ve orada hemen oda açılır. Düzeltmeden önce yeni main'in ilk durum kontrolü, gossip üyelerini okumadan çalışıyor ve bir olay açıyordu.
 
 #### `cpu_seconds(pid)`
 `/proc/<pid>/stat` içindeki user+system tick'lerini okur ve `SC_CLK_TCK`'e böler.

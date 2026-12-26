@@ -240,7 +240,7 @@ Send the whole member list in as many packets as needed (about 1400 bytes each, 
 #### `send_told(state, port, to, target, names)`
 The answer to `who`: for each name, eight at most, that is alive here, a packet `told` with its state, its stamp and its certificate.
 #### `publish(state)`
-Copy member health (and this server as always alive) into `published` under the mutex, for `health()`.
+Copy member health (and this server as always alive) into `published` under the mutex, for `health()`. At the end of every round, and at once when `apply` changes the status of a member, so a doubt that is cleared up in a moment doesn't count until the next round.
 #### `persist(state, update)`
 Queue a database upsert into `network_members` on the Worker. The insert is skipped if the name is in `network_removed` or the key of the certificate in `network_forgotten`. It may still wait for the transaction that takes the row away and put it back right after, so a second statement in the same transaction deletes a row like that again: a name that was forgotten stays free. Region and certificate are kept when the new value is empty; port is kept when 0.
 #### `write_incarnation(state)`
@@ -276,7 +276,7 @@ The heart of gossip: take a fact if newer than known, then pass it on. Steps in 
 #### `start(state, port)`
 Runs each round until the server is ready. Reads settings; needs `setup_done`, network id, gossip key and node name, otherwise does nothing. Sets identity, keys and `signs`, then hands `remember` to the Worker. When the database doesn't answer the next round tries again (`starting`).
 #### `remember(state, port, name, v6)`
-On the Worker. Raises `site_settings.gossip_incarnation` to the clock, or to a thousand (`kUnwritten`) above the one kept there when that is higher, and loads the members of `network_members` and `network_removed`. Back on the loop this server is ready with that incarnation, applies members admitted early, fills `members` and publishes. Then it looks up all names at once, `kLookupTimeout` at most, and posts the addresses: each member with one gets the whole list ("sync").
+On the Worker. Raises `site_settings.gossip_incarnation` to the clock, or to a thousand (`kUnwritten`) above the one kept there when that is higher, and loads the members of `network_members` and `network_removed`. Back on the loop this server is ready with that incarnation, applies members admitted early, fills `members` and publishes. A member kept as `suspect` starts as alive: nobody knows since when it was in doubt, so it gets the time to answer that any other has. Then it looks up all names at once, `kLookupTimeout` at most, and posts the addresses: each member with one gets the whole list ("sync").
 #### `pick(state)`
 Choose whom to ping: every 5th round, a random reachable dead member (`look_again` first); otherwise the next in a shuffled order (members with no address are asked to learn one; dead ones skipped). Returns empty if nobody is pickable.
 #### `round(state, port)`

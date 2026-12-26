@@ -305,6 +305,17 @@ def test_main_restart_keeps_regions(admin, path):
 
     try:
         network.open("Europe")
+
+        # The status saw it up a few times, what it saw while the server joined doesn't count here
+        up = "SELECT COALESCE(sum(checked - down), 0) FROM status_days WHERE region = 'Europe'"
+        before, ending = int(main_sql(up)), time.monotonic() + 15
+
+        while int(main_sql(up)) < before + 3:
+            check(time.monotonic() < ending, "the status sees the region up")
+            time.sleep(0.2)
+
+        # The main last heard that its server was in doubt, that was cleared up while it was away
+        main_sql("UPDATE network_members SET status = 'suspect' WHERE region = 'Europe'")
         since = main_sql("SELECT now()")
         restart_main()
 

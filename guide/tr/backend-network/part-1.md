@@ -240,7 +240,7 @@ Tüm üye listesini gerektiği kadar pakette gönderir (her paketin başında du
 #### `send_told(state, port, to, target, names)`
 `who`'nun cevabı: burada ayakta olan her ad için, en çok sekiz tane, durumu, stamp'i ve sertifikasıyla bir `told` paketi.
 #### `publish(state)`
-Üye sağlığını (ve bu sunucuyu her zaman alive olarak) mutex altında `published` içine kopyalar, `health()` için.
+Üye sağlığını (ve bu sunucuyu her zaman alive olarak) mutex altında `published` içine kopyalar, `health()` için. Her turun sonunda ve `apply` bir üyenin durumunu değiştirdiğinde hemen; böylece bir anda giderilen bir şüphe bir sonraki tura kadar sayılmaz.
 #### `persist(state, update)`
 Worker üzerinde `network_members` tablosuna bir veritabanı upsert'ü kuyruğa alır. Ad `network_removed` içindeyse ya da sertifikanın anahtarı `network_forgotten` içindeyse insert atlanır. Yine de satırı kaldıran transaction'ı bekleyip satırı hemen ardından geri koyabilir; bu yüzden aynı transaction'daki ikinci bir komut böyle bir satırı yeniden siler: unutulan bir ad serbest kalır. Yeni değer boşsa bölge ve sertifika korunur; port 0 ise korunur.
 #### `write_incarnation(state)`
@@ -276,7 +276,7 @@ Gossip'in kalbi: bir bilgi bilinenden yeniyse alır, sonra iletir. Adımlar sır
 #### `start(state, port)`
 Sunucu hazır olana kadar her turda çalışır. Ayarları okur; `setup_done`, ağ id'si, gossip anahtarı ve node adı gerekir, yoksa hiçbir şey yapmaz. Kimliği, anahtarları ve `signs` değerini ayarlar, sonra `remember`'ı Worker'a verir. Veritabanı cevap vermezse bir sonraki tur yeniden dener (`starting`).
 #### `remember(state, port, name, v6)`
-Worker üzerinde. `site_settings.gossip_incarnation`'ı saate, orada duran daha yüksekse onun bin (`kUnwritten`) üstüne yükseltir ve `network_members` ile `network_removed` içindekileri yükler. Döngüye dönünce bu sunucu o incarnation ile hazırdır; erken kabul edilen üyeleri uygular, `members`'ı doldurur ve yayımlar. Sonra bütün adları aynı anda, en çok `kLookupTimeout` kadar arar ve adresleri döngüye verir: adresi olan her üye tüm listeyi ("sync") alır.
+Worker üzerinde. `site_settings.gossip_incarnation`'ı saate, orada duran daha yüksekse onun bin (`kUnwritten`) üstüne yükseltir ve `network_members` ile `network_removed` içindekileri yükler. Döngüye dönünce bu sunucu o incarnation ile hazırdır; erken kabul edilen üyeleri uygular, `members`'ı doldurur ve yayımlar. `suspect` olarak saklanan bir üye alive başlar: ne zamandan beri şüpheli olduğunu kimse bilmez, bu yüzden cevap vermek için diğerleri kadar zamanı olur. Sonra bütün adları aynı anda, en çok `kLookupTimeout` kadar arar ve adresleri döngüye verir: adresi olan her üye tüm listeyi ("sync") alır.
 #### `pick(state)`
 Kime ping atılacağını seçer: her 5. turda rastgele erişilebilir bir ölü üye (önce `look_again`); aksi hâlde karıştırılmış sıradaki bir sonraki (adresi olmayan üyelerden bir adres öğrenmeleri istenir; ölüler atlanır). Seçilebilecek kimse yoksa boş döndürür.
 #### `round(state, port)`
