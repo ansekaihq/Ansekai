@@ -128,6 +128,7 @@ PLAN = [
     Step(rooms, rooms.test_room_fairness),
     Step(rooms, rooms.test_limit_races),
     Step(rooms, rooms.test_join_at_once),
+    Step(rooms, rooms.test_lost_messages),
     Step(rooms, rooms.test_webtransport),
     Step(rooms, rooms.test_fps_example),
     Step(rooms, rooms.test_cubes_example),

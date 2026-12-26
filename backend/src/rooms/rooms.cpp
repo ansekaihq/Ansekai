@@ -3721,7 +3721,13 @@ namespace
 
         if (type == "leave")
         {
-            room->gone(player);
+            // One that was held up comes from a connection the player left already, it is in the room with another one since
+            auto here = room->connected.find(player);
+
+            if (here == room->connected.end() || here->second.expired() || here->second.lock() == channel)
+            {
+                room->gone(player);
+            }
 
             return status(200, json::object());
         }
@@ -4066,6 +4072,65 @@ std::string ansekai::rooms::link_message(const std::string &socket_game, const s
 
         return answer(socket_game, channel, type, given ? &(*params)["data"] : nullptr, false).dump();
     });
+}
+
+/**
+ * How a message of a link stands in line
+ */
+ansekai::link::Turn ansekai::rooms::link_turn(std::string_view message)
+{
+    using namespace ansekai::plugins::replica;
+    using ansekai::link::Turn;
+
+    uint8_t kind = message.empty() ? 0 : static_cast<uint8_t>(message.front());
+
+    if (kind == kMove || kind == kAck || kind == kPong)
+    {
+        return Turn::Passes;
+    }
+
+    // In JSON an input looks like a call of the same name, so it waits like one. Every client writes the method first, one that doesn't waits its time too
+    std::string_view start = message.substr(0, 32);
+    bool note = start.starts_with('{') && (start.contains("\"pong\"") || start.contains("\"ack\""));
+
+    return kind == kInput || note ? Turn::Follows : Turn::Ordered;
+}
+
+/**
+ * Take a move, an ack or a pong of a link on its thread
+ */
+std::optional<std::string> ansekai::rooms::link_quick(const std::string &socket_game, std::string_view message)
+{
+    using namespace ansekai::plugins::replica;
+
+    uint8_t kind = message.empty() ? 0 : static_cast<uint8_t>(message.front());
+
+    // An input takes longer to read and has to stay in line with the calls, it runs like them
+    if (kind != kMove && kind != kAck && kind != kPong)
+    {
+        return std::nullopt;
+    }
+
+    // One thread serves every link, a message that throws loses only itself
+    try
+    {
+        return socket_quick(socket_game, message, true);
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "a message of a player in " << socket_game << " failed: " << error.what() << std::endl;
+        return "";
+    }
+}
+
+/**
+ * The answer of a message of a link that finds no room
+ */
+std::string ansekai::rooms::link_refusal(std::string_view message)
+{
+    bool binary = !message.empty() && static_cast<uint8_t>(message.front()) >= 0x80;
+
+    return binary ? socket_refusal(message, true) : json{{"status", 503}, {"body", {{"error", "busy"}}}}.dump();
 }
 
 /**

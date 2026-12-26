@@ -224,7 +224,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `GET /api/content` | anahtarı olan herkes | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | oyuncu | Key (`rooms`), Token (`session_player`), Gate; ayarlıysa `tls_required` | eşleşme 120 sn bekleme; oda limitleri (bölüm 7) |
 | `POST /api/rooms/link` | oda bileti sahibi | tek kullanımlık 60 sn bilet, TLS | bilet ömrü |
-| Link ve WebTransport mesajları | oturum sahibi | AEAD oturum / bilet, sonra `players::link_call` / `socket_message` aynı Gate'i uygular | link: oturum başına 32 ilerisi (64 KB, 10 sn), 64 saklı cevap (128 KB); WebTransport: oturum başına 256 çağrı ve 4 MiB |
+| Link ve WebTransport mesajları | oturum sahibi | AEAD oturum / bilet, sonra `players::link_call` / `socket_message` aynı Gate'i uygular | link: oturum başına 256 bekleyen (64 KB, 10 sn), 320 saklı cevap (128 KB); WebTransport: oturum başına 256 çağrı ve 4 MiB |
 
 #### Panel route aileleri (giriş yapmış sahip; admin route'ları ayrıca gizli yol ister)
 

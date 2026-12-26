@@ -48,7 +48,7 @@ Step by step:
 5. `take_message` handles the request message: resend a stored answer, ignore a message that is already running, or run it now or later depending on order rules.
 6. `run_message` sends the work to `state.blocking` (a `core::ThreadPool`) in the lane of the client's address, inside the group of the game. The user `Handler` runs there. Its answer is posted back to the loop thread with `loop.post`, where `finish_message` seals and sends it and stores it for resends.
 7. Pushes: `open_channel` creates a hub channel for the game. When someone pushes, the callback posts to the loop thread and `send_message(kPush, 0, text)` sends it.
-8. Timers: every 10 s `SessionTable::expire` drops sessions quiet for 5 min or without a first packet for 30 s, and the messages that waited 10 s for one that didn't come. Every 10 s a sweep closes TCP connections that never sent a valid packet within 30 s, whose session went on to another connection 30 s ago, or that have been silent for 5 min.
+8. Timers: every 10 s `SessionTable::expire` drops sessions quiet for 5 min or without a first packet for 30 s, and the messages that wait in a session whose client said nothing for 10 s. Every 10 s a sweep closes TCP connections that never sent a valid packet within 30 s, whose session went on to another connection 30 s ago, or that have been silent for 5 min.
 
 Packet format (all numbers big endian):
 - Packet: version (1 byte, must be 1), session id (16), counter (8), sealed message (ciphertext plus 16 byte tag).
@@ -99,14 +99,17 @@ Includes `core/thread_pool.hpp`, `link/sessions.hpp`, `realtime/hub.hpp`.
 #### `using Handler`
 `std::function<std::string(game_id, transport, ip, channel, message)>`. It receives a client's message and returns the answer. It runs **on the thread pool**, not on the loop thread, so it may block. `transport` is the text "tcp" or "udp". `main.cpp` supplies one lambda that sends room sessions (game id starts with `rooms::kSocketPrefix`) to `rooms::link_message` and all others to `players::link_call`.
 
+#### `struct Handlers`
+What the server needs from the rest of the backend: `run`, the `Handler` above; `quick(game_id, message)`, on the thread of the server, takes a message nobody waits for or gives nothing when it has to run like the others; `turn(game_id, message)`; `refusal(game_id, message)`, the answer of one that finds no room.
+
 #### `struct ServerOptions`
 `address` (default "127.0.0.1"), `tcp_port` (4001), `udp_port` (4002), `address_limit` (256, TCP connections one address has at once). In `main.cpp` they come from `config.link_address`, `config.tcp_port`, `config.udp_port`, `config.address_limit`. The same TCP and UDP port numbers are sent to the client in the session answer.
 
 #### `class Server`
 Documents the protocol in a comment (packet layout above). A UDP client resends a message until its answer comes; a repeated message only repeats the stored answer. The server can start a push; a lost push is found by the client through a revision number (that revision logic is not in this module).
-- Constructor `Server(options, sessions, handler)`.
+- Constructor `Server(options, sessions, handlers)`.
 - `run()`: serve on the current thread, does not return normally.
-- Private members: `options_`, `sessions_` (reference, must outlive the server), `handler_`, `blocking_` (a `core::ThreadPool`).
+- Private members: `options_`, `sessions_` (reference, must outlive the server), `handlers_`, `blocking_` (a `core::ThreadPool`).
 
 ### `include/ansekai/link/sessions.hpp` — Session, SessionTable
 
@@ -115,16 +118,24 @@ Includes `link/cipher.hpp`, `realtime/hub.hpp`, `tsunagi/net/address.hpp`.
 #### `enum class Transport { Tcp, Udp }`
 Which way the last packet came.
 
+#### `enum class Turn { Passes, Follows, Ordered }`
+How a message of an ordered session stands in line: it waits for nothing, for the ones before it that are here, or for every one that was sent before it.
+
 #### `struct Session`
 One client. Everything except the table lookup happens on the link server's loop thread, so fields have no locks. Fields:
 - `id` (16 raw bytes), `key` (32 raw bytes), `cipher`, `game_id`, `counts_for` (the game whose share of the table and the threads it takes; a session of a room has the room and its player as its `game_id` and counts for the game of the room), `address` (whose place in the table it has).
 - `ordered` (default true): messages run in the order of their ids ("reliable" delivery in the HTTPS route).
 - `send_counter`: last counter the server used. Each sent packet increments it first.
 - `highest`, `seen`: replay window state for client counters (see `accept_counter`).
-- `next_id` (starts at 1): next message id an ordered session will run.
-- `waiting`: map of messages that came before their turn.
+- `next_id` (starts at 1): the first message of an ordered session that didn't come.
+- `once`: a session of a room. Its moves, inputs and pongs are sent once, so one that gets lost never comes. A session of a module sends everything until its answer comes.
+- `ahead`: the messages that came behind one that is missing, as rows: the first id, the last id and since when the one before them is missing.
+- `missed`: ranges of ids nobody waits for any more. One that comes after all still runs, once.
+- `newest_input`: the last input that ran, an older one that comes later doesn't run.
+- `looked_after`: the server looks at what waits by itself when the gap before it had its time.
+- `waiting`: map of messages whose turn didn't come, each with its `Turn`.
 - `responses`: map of answers kept in case the client asks again.
-- `waiting_bytes`, `response_bytes`: what the two maps hold. `held` points at the sum of all sessions, shared through the table. `waiting_since`: since when the message whose turn it is didn't come.
+- `waiting_bytes`, `response_bytes`: what the two maps hold. `held` points at the sum of all sessions, shared through the table.
 - `running`: ids of messages currently on the thread pool.
 - `via`, `connection`, `peer`, `ip`: where the last good packet came from. A client may change networks without a new session.
 - `proven_ips`, `probe`, `probed`, `unproven_in`, `unproven_out`: the address proof state described above.
@@ -134,7 +145,7 @@ One client. Everything except the table lookup happens on the link server's loop
 #### `Session::accept_counter(counter)`
 Returns true and remembers the counter, false if it was used before or is too old. See `sessions.cpp`.
 
-#### `Session::wait`, `take_next`, `keep_answer`, `give_up_waiting`, `~Session`
+#### `Session::is_new`, `came`, `wait`, `turn`, `take`, `keep_answer`, `drop_waiting`, `give_up_waiting`, `~Session`
 The messages that came before their turn and the answers that may be asked for again, each with a limit in number and bytes. The destructor gives what the session kept back to the shared sum. See `sessions.cpp`.
 
 #### `class SessionTable`
@@ -191,7 +202,7 @@ HKDF with SHA256. Input key material = the KEM `secret`, salt = `tls_key` (the r
 ### `src/link/sessions.cpp` — session table and replay window
 
 #### Constants
-`kIdSize` 16, `kMaxSessions` 200000, `kMaxSessionsOfGame` = 20000 (a tenth; a few games can't fill the table), `kMaxSessionsOfAddress` 512, `kWindow` 64, `kIdleLimit` 5 minutes, `kFirstPacket` 30 s, `kMaxAhead` 32, `kMaxWaitingBytes` 64 KB, `kMaxResponses` 64, `kMaxResponseBytes` 128 KB, `kMaxHeld` 256 MB (all sessions together), `kWaitForTurn` 10 s.
+`kIdSize` 16, `kMaxSessions` 200000, `kMaxSessionsOfGame` = 20000 (a tenth; a few games can't fill the table), `kMaxSessionsOfAddress` 512, `kWindow` 64, `kIdleLimit` 5 minutes, `kFirstPacket` 30 s, `kMaxWaiting` 256, `kMaxWaitingBytes` 64 KB, `kMaxRows` 64, `kMaxMissed` 256, `kMaxAhead` 32, `kEntry` 96, `kMayCome` 350 ms, `kMaxResponses` 64, `kMaxFresh` 320, `kFreshAnswer` 12 s, `kMaxResponseBytes` 128 KB, `kMaxHeld` 256 MB (all sessions together), `kWaitForTurn` 10 s.
 
 #### `random_bytes(size)` (anonymous)
 `RAND_bytes` into a string; throws `std::runtime_error("random failed")` on failure.
@@ -207,17 +218,32 @@ Important: this is called **after** the tag check in `take_packet`, so an attack
 #### `Session::~Session()`
 Lowers the shared sum by `waiting_bytes` and `response_bytes`.
 
-#### `Session::wait(id, text)`
-Keeps a message that came before its turn. False, so the client has to send it again, when it is more than 32 ids ahead of `next_id`, when the session would hold more than 64 KB of such messages, or when all sessions together would hold more than 256 MB. The first one that waits sets `waiting_since`; the same id twice is kept once.
+#### `Session::is_new(id)`
+Did this message not come before: an id from `next_id` on that is in no row of `ahead`, or one in `missed`.
 
-#### `Session::take_next()`
-Takes the message with id `next_id` out of `waiting`, empty when it didn't come. The time in `waiting_since` starts again for the ones behind it.
+#### `Session::came(id, now)`
+Notes that a message came. It takes the id out of the ranges of `missed`, moves `next_id`, or puts the id in a row of `ahead`; a gap that closes joins two rows, and a row that starts inside a known gap keeps the time of that gap. More than 64 rows in a session of a room, or over TCP, skip the oldest gap, so gaps made on purpose take no memory.
+
+#### `Session::wait(id, text, turn)`
+Keeps a message until its turn. False when 256 messages or 64 KB of them wait in the session, or 256 MB in all sessions together; each counts 96 bytes besides its text. When only the memory of all sessions is full, one message of each session waits all the same: without it a lost one would never be given up. In a module over UDP only the next 32 ids find room: there all of them wait for a lost one, and places taken by later ones would slow it down. The missing one that all others wait for always finds room, without it none of them would go. The same id twice is kept once.
+
+#### `Session::turn(now)`
+The id of the message whose turn it is, or nothing. A gap that is 350 ms old in a session of a room is skipped: a client sends a call again after 250 ms, so what didn't come until then was sent once. Over TCP nothing comes out of order, a gap there is skipped at once. A gap of a module over UDP is never skipped. An `Ordered` message waits while one before it is missing, the others only for the ones before them that are here.
+
+#### `Session::take(id)`
+Takes a message out of `waiting` and gives its text.
+
+#### `Session::skip()` (private)
+Puts the oldest gap in `missed` as one range, 256 of them at most, and moves `next_id` behind the first row of `ahead`.
+
+#### `Session::drop_waiting()`
+Lets go of everything in `waiting`. In a module over UDP all of it is new again and keeps its order. In a room, and over TCP, the calls go in `missed` and run when they come again, late; an input never comes again.
 
 #### `Session::keep_answer(id, answer)`
-Stores an answer for a client that asks again, then erases the ones with the smallest ids while there are more than 64 answers, more than 128 KB, or all sessions together hold more than 256 MB. The answer it just took always stays, however big and also when its id is the smallest, as it may be in a session without an order.
+Stores an answer for a client that asks again, then erases the ones with the smallest ids while there are more than 64 answers, or 320 younger than 12 s, more than 128 KB, or all sessions together hold more than 256 MB. The answer it just took always stays, however big and also when its id is the smallest, as it may be in a session without an order.
 
 #### `Session::give_up_waiting(now)`
-Drops everything in `waiting` when nothing of the session runs and the message whose turn it is didn't come for 10 s. A client sends a lost message again long before that. Called by `SessionTable::expire`.
+Calls `drop_waiting` when nothing of the session runs and its client said nothing for 10 s. Called by `SessionTable::expire`.
 
 #### `SessionTable::create(game_id, cipher, ordered, ip, counts_for = {})`
 Builds a `Session` with a random 16 byte id and a random 32 byte key; `address` is `limits::source_of(ip)`. Locks the mutex. If the table has 200000 sessions, the game 20000 or the address 512, returns `nullptr`; else counts it in `of_game_` and `of_address_`. The game it counts is `counts_for`, or the `game_id` when that is empty: a session of a room, whose `game_id` is the key of its socket, counts for the game of the room. The HTTPS route turns `nullptr` into a "busy" response. Caller: `link_session`, with the address of its request and the game of its access. The route must set the address-proof fields before the id leaves in the answer.
@@ -268,25 +294,27 @@ Builds the header (version, id, incremented `send_counter`), the message (kind, 
 #### `run_message` (forward declaration)
 Needed because `run_waiting` and `run_message` call each other (through `finish_message`).
 
+#### `look_later(state)`
+`state.later` has each session of a room once in which something waits for a missing message, by the time when it goes on without it (`Session::goes_on`). One timer runs for the next of them and calls `run_waiting`: the client may say nothing until then.
+
 #### `run_waiting(state, session)`
-For ordered sessions: when nothing is running, `take_next` gives the message with id `next_id` if it is waiting, and it runs.
+For ordered sessions: while nothing is running it takes the message whose `turn` it is and gives it to `run_message`, which holds up the ones behind it. An input that is older than the newest one that ran gets its empty answer and doesn't run: it would bring back a key the player let go of. When the pool has no room the message keeps its place, and the next packet of the client tries again. When a call of a room waits for a missing message, the session goes in `state.later`.
 
 #### `finish_message(state, session, id, answer)`
-Runs on the loop thread when the handler is done. Erases the id from `running`. For an ordered session, `next_id = id + 1`. Sends the response. Stores the answer with `keep_answer`. Then calls `run_waiting`.
+Runs on the loop thread when the handler is done. Erases the id from `running`. Sends the response. Stores the answer with `keep_answer`, but not the empty one of an input: many of them would take the places of the calls. Then calls `run_waiting` for an ordered session.
 
 #### `open_channel(state, session)`
 Gets a hub channel for the session's game from `realtime::hub().channel(game_id, callback)`. The callback can run on any thread: it posts to the loop thread, which locks the weak pointer and sends a `kPush` with id 0. If the session was freed meanwhile, nothing happens. Text and binary pushes both go as the same kind; the callback ignores the bool; the client tells them apart by the first byte (per the comment). Hold: it captures `&state`, so the loop and state must outlive the channel (they live inside `Server::run`).
 
 #### `run_message(state, session, id, text)`
-Marks the id as running, opens the channel if the session has none, and submits a job to `state.blocking`: the lane is `<counts_for>|<address>` (the address through `limits::source_of`), the group is `counts_for`, so the players of a room share the part of its game. The job calls the `Handler` and posts the answer back to the loop; a `Handler` that throws is logged and gives an empty answer, so the session goes on with its next message. If `submit` is refused (queue, lane or group full), the id is removed from `running` and the message is forgotten; the client tries again later. Side effect: handler work happens on the pool threads, may touch the database, etc.
+Marks the id as running, opens the channel if the session has none, and submits a job to `state.blocking`: the lane is `<counts_for>|<address>` (the address through `limits::source_of`), the group is `counts_for`, so the players of a room share the part of its game. The job calls `Handlers::run` and posts the answer back to the loop; a `Handler` that throws is logged and gives an empty answer, so the session goes on with its next message. If `submit` is refused (queue, lane or group full), the id is removed from `running` and it returns false: the caller keeps the message or refuses it. Side effect: handler work happens on the pool threads, may touch the database, etc.
 
 #### `take_message(state, session, message)`
 Only handles request kind (1), at least 5 bytes. Probe-back messages are handled earlier in `take_route`. Order of checks:
 1. If an answer for this id is stored, send it again and return.
 2. If it is running, ignore.
 3. Unordered session: run now.
-4. Ordered: id below `next_id` is old, ignore. If id is above `next_id`, or something is running, `session->wait` keeps it (at most 32 ahead and 64 KB; more are dropped, the client resends).
-5. Otherwise run now.
+4. Ordered: `Handlers::turn` says how it stands in line. One that came before is no new message, a move or an input gets its empty answer again. One that passes everything (a move, an ack, a pong of a room) goes to `Handlers::quick` at once, also while a call runs. All others go in `waiting`, and `run_waiting` runs what has its turn. One that finds no place in `waiting` is dropped over UDP, where a call comes again, and answered with the busy of `Handlers::refusal` over TCP.
 Example: ordered session, ids 1, 3, 2 arrive. 1 runs, 3 waits; 2 waits until 1 finishes; then 2 runs, then 3.
 
 #### `plain_ip(ip)`
@@ -351,8 +379,13 @@ Described in the flow. Specific points:
 | `kProbeAgain` | 250 ms | Minimum gap between probes |
 | `kProvenKept` | 4 | Proven addresses kept per session |
 | `kFromClient/kFromServer` | 0/1 | Nonce direction byte |
-| `kMaxAhead` / `kMaxWaitingBytes` | 32 / 64 KB | Out-of-order messages kept per session |
-| `kWaitForTurn` | 10 s | How long they wait for the missing one |
+| `kMaxWaiting` / `kMaxWaitingBytes` | 256 / 64 KB | Messages that wait for their turn per session |
+| `kMaxAhead` | 32 | How far ahead a message of a module over UDP may be |
+| `kEntry` | 96 B | What a message that waits counts besides its text |
+| `kMaxRows` / `kMaxMissed` | 64 / 256 | Gaps, and ranges of skipped ids, a session keeps in mind |
+| `kMayCome` | 350 ms | How long a call of a room over UDP waits for one before it that is missing |
+| `kWaitForTurn` | 10 s | What waits goes when its client says nothing for this long |
+| `kMaxFresh` / `kFreshAnswer` | 320 / 12 s | Answers kept while they are new: a client may still ask for each |
 | `kMaxResponses` / `kMaxResponseBytes` | 64 / 128 KB | Answers kept for resends per session |
 | `kMaxHeld` | 256 MB | Both, for all sessions together |
 | `kExpirePeriod` | 10 s | How often sessions are expired |
@@ -373,9 +406,10 @@ Cipher setting strings: `aes_256_gcm`, `aes_128_gcm`, `aes_256_gcm_siv`, `aes_12
 - **Key change order.** In `link_session` the key is replaced by `derive_key` after `create`. This is safe only because the id has not left yet. Do not publish the session earlier.
 - **No answer on failure.** Do not add error replies in `take_packet`; they help port scanners and reflection.
 - **UDP amplification guard.** Anything that sends to an unproven UDP address (even probes) is limited to 3x. If you add a new sender, use `send_bytes`.
-- **Dropped means "client retries".** Full queue, full waiting list, and unproven shares all drop silently. Clients resend; the stored answer in `responses` makes this safe. Only 64 answers and 128 KB are kept, so a very old retry may run again if it is not in `running` (for an unordered session). Handlers should be safe to see an old id twice. (unclear: the exact client-side retry window.)
-- **Ordered sessions wait for a lost message.** A message with id above `next_id` waits (at most 32 ahead and 64 KB) until the missing id arrives; the client must resend the missing one. After 10 s the waiting ones are dropped and have to come again too.
-- **`run_message` after refusal.** When the pool refuses, the id is not stored in anything, so the client's resend runs it fresh.
+- **Dropped means "client retries".** Over UDP a full waiting list and unproven shares drop silently. Clients resend; the stored answer in `responses` makes this safe. Only 64 answers, 320 of the last 12 seconds, and 128 KB are kept, so a very old retry may run again if it is not in `running` (for an unordered session). Handlers should be safe to see an old id twice. Over TCP nobody sends again, there a full waiting list answers `busy`. (unclear: the exact client-side retry window.)
+- **What waits for a lost message.** Everything a module gets is sent until its answer comes, so nothing passes a message that is missing. Moves, inputs and pongs of a room are sent once: moves and pongs pass everything, inputs wait only for the messages before them that are here, and a call waits 350 ms for a missing one, over TCP not at all. A call that comes later than that still runs, once, but behind the ones that didn't wait for it. In JSON an input looks like a call and waits like one.
+- **`run_message` after refusal.** In a session without an order the id is not stored in anything, so the client's resend runs it fresh, over TCP it ends with the timeout of the client. In an ordered one it keeps its place in `waiting` and the next packet of the client tries again. There is no timer for it on purpose: a crowd that waits for the threads would keep the thread of all links busy, and a call that runs after its client gave up does harm.
+- **The loop thread runs `Handlers::quick`.** One thread serves every link, so it may only do what is as short as putting a note in the inbox of a room, and it never touches the database.
 - **`remove_game` does not close anything.** It only forgets sessions.
 - **Handler exceptions.** The pool job catches a `std::exception` of `state.handler`, prints "a message over tcp/udp failed" and posts an empty answer, so `finish_message` always runs and the session goes on. The client gets an empty answer for that message, and a resend gets the same stored one.
 - **Reference lifetimes.** `Server` keeps a reference to `SessionTable`; `main.cpp` declares the table before the server. Keep that order.
@@ -388,4 +422,4 @@ Cipher setting strings: `aes_256_gcm`, `aes_128_gcm`, `aes_256_gcm_siv`, `aes_12
 2. **Add a new message kind.** In `server.cpp` add a `constexpr uint8_t k...` next to the kinds. Handle it in `take_message` (requests), or in `take_route` if it is about the address. Keep the kind in the first byte of the sealed message. Update the protocol comment in `server.hpp` and `SDKs/native/PROTOCOL.md` (named in project notes; not checked here).
 3. **Change a limit** (sessions, queue, window, timeouts). Edit the constants at the top of `sessions.cpp` or `server.cpp` (see the table). Window is capped at 64 by the `uint64_t seen` bitmap; a bigger window needs a different type.
 4. **Add a new key exchange algorithm.** `encapsulate` takes the algorithm name from the caller, so no change here if OpenSSL supports it. Change `algorithm_of` and the validation of `access.key_exchange` in `src/players/routes.cpp`, and the client SDKs.
-5. **Change the handler routing.** Edit the `Handler` lambda in `src/main.cpp` (where `ansekai::link::Server link(...)` is made). The `Handler` signature is in `server.hpp`.
+5. **Change the handler routing.** Edit the `Handlers` in `src/main.cpp` (where `ansekai::link::Server link(...)` is made): `run` on the pool, `quick` on the loop thread, `turn` and `refusal`. Their signatures are in `server.hpp`.

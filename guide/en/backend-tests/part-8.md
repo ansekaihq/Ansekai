@@ -222,16 +222,28 @@ Runs the ten tests in order.
 Tests `ansekai/link/sessions.hpp` without a network: a `SessionTable` makes the sessions, the test calls what the link server would call.
 
 #### `messages_wait_for_their_turn()`
-An ordered session gets messages of 16 KB for ids 3, 2, 5 and 4 while 1 is missing: they wait, `take_next` gives nothing. An id far ahead (1000) and one more byte than 64 KB are refused, and `waiting_bytes` and the shared `held` say 64 KB. When their turn comes, `take_next` gives each one and both counts go back to 0. A message behind one that never comes still waits after 5 seconds and is gone after 11 (`give_up_waiting` gets the time as an argument).
+An ordered session of a module gets messages of 16 KB for ids 3, 2, 5 and 4 while 1 is missing: they wait, also an hour later. One more byte than 64 KB is refused, and `waiting_bytes` and the shared `held` say 64 KB. When 1 comes, `turn` gives each one in order and both counts go back to 0. What waits when a client says nothing is there after 5 seconds and gone after 11 (`give_up_waiting` gets the time as an argument). In a module the same messages keep their order when they come again, in a room each runs when it comes.
+
+#### `a_lost_move_holds_up_nothing()`
+A session of a room where message 2 is lost: an input behind it runs at once, a call waits 350 ms for it and an input behind that call stays behind it. A pong passes all of them. When 2 comes after all it runs once and nothing else runs again. One that comes in time keeps its place, and over TCP nothing waits. A call from before a gap of 9,000 moves still runs once.
+
+#### `gaps_stay_small()`
+100,000 gaps made on purpose, one of four billion and the last number there is: never more than 65 rows and 256 ranges of skipped ids are kept. In a module over UDP the next 32 wait, elsewhere 256 messages, the next one is refused and is new when it comes again. A client that sends backwards stays within the limits, and with the memory of all sessions full only the message the others wait for finds room.
+
+#### `one_lost_input()`
+One of a thousand inputs, 144 a second, is lost: the 999 others run. When a player sends nothing after a gap, `goes_on` says when the last one runs.
+
+#### `a_bad_network(seed, once, loss)`
+400 messages of every kind over a network that loses up to 30 % of them, brings them late and more than once, 200 times with another seed: each one that came runs exactly once, the ones of a module in their order, and nothing is left behind.
 
 #### `answers_are_kept()`
-Of 100 small answers the last 64 stay. An answer of 1 MB leaves only itself, however big it is. In a session without an order the answer to id 1 that comes after those to 2 to 65 stays, the one to 2 goes. When the session goes, `held` is 0 again.
+Of 400 small answers that come at once the last 320 stay, and 64 of them 13 seconds later. An answer of 1 MB leaves only itself, however big it is. In a session without an order the answer to id 1 that comes after those to 2 to 321 stays, the one to 2 goes. When the session goes, `held` is 0 again.
 
 #### `the_table_is_shared()`
 One address (a /64 of IPv6 with a new address each time) gets 512 sessions, for another game it gets none either, and another address still gets one. Then many addresses fill one game: it stops at 20000, another game goes on. `remove_game` gives the places back, to the addresses too.
 
 #### `main()`
-Runs the three and prints `link tests passed`.
+Runs them and prints `link tests passed`.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — realtime paths, access rules, WebSocket frames, Hub
 

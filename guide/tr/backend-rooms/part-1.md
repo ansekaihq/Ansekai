@@ -245,8 +245,8 @@ Bir soketin hangi oyuna sayıldığı: bir odanın soketi için odanın oyunu, m
 #### `session_message`
 `socket_message` ile aynıdır ama WebTransport üzerinden: CONNECT ticket'ı `socket_accept`'e gösterir, sonra paketler ikilidir ve durum datagram'larla gider.
 
-#### `open_link`, `link_message`, `watch_sessions`
-TCP ya da UDP üzerinden aynısı: bir ticket TLS üzerinden bir anahtar alır, sonra link sunucusu mesajları getirir. `watch_sessions` oturum tablosunu izler.
+#### `open_link`, `link_message`, `link_turn`, `link_quick`, `link_refusal`, `watch_sessions`
+TCP ya da UDP üzerinden aynısı: bir ticket TLS üzerinden bir anahtar alır, sonra link sunucusu mesajları getirir. `link_turn` birinin sırada nasıl duracağını söyler, `link_quick` bir hareketi, ack'i ya da pong'u havuzsuz alır, `link_refusal` meşgul cevabıdır. `watch_sessions` oturum tablosunu izler.
 
 #### `client_call(access, method, params, token)`
 Giriş yapmış bir oyuncu için `rooms.join` ya da `rooms.current` fonksiyonunu HTTP veya oyun socket'i üzerinden çalıştırır.

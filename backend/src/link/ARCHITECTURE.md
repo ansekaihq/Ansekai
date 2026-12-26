@@ -62,13 +62,19 @@ take_message:
    answer stored for id?  -> send it again
    running?               -> ignore
    unordered              -> run
-   ordered: id < next_id  -> ignore (old)
-            id > next_id or something running -> wait (32 ahead, 64 KB, 10 s)
-            else run
+   ordered: came before   -> ignore; a move or an input gets its empty answer again
+            Passes  (move, ack, pong of a room) -> quick at once, also while a call runs
+            Follows (input of a room)           -> behind the calls before it that are here
+            Ordered (everything else)           -> behind every message before it
+run_waiting: while nothing runs, the lowest that waits (256, 64 KB; the next 32 in a module over UDP) has its turn: run_message
+   an input older than the newest one that ran -> empty answer, it doesn't run
+   a missing message: module over UDP -> waited for, it is sent until its answer comes
+                      room over UDP   -> 350 ms, then skipped; it still runs once if it comes
+                      TCP             -> skipped at once, nothing comes out of order there
 run_message: running.insert(id); ThreadPool.submit(lane = counts_for|address, group = counts_for, Handler)
-   (refused = forget; the client resends)
-loop.post -> finish_message: running.erase; next_id = id+1 (ordered);
-             send_message(kResponse); keep_answer (64, 128 KB); run_waiting
+   (refused: it keeps its place, the next packet of the client tries again)
+loop.post -> finish_message: running.erase;
+             send_message(kResponse); keep_answer (64, or 320 of the last 12 s, 128 KB; not of an input); run_waiting
 ```
 
 ### 2.3 Push
@@ -116,9 +122,10 @@ No database, no files. All session state is lost on restart; clients open a new 
 | What goes wrong | What happens |
 |---|---|
 | bad tag, old counter, unknown session, bad version, short packet | dropped, no reply |
-| pool queue, lane or group full | message forgotten, client resends |
-| a message more than 32 ahead, or more than 64 KB that wait | dropped, client resends |
-| the message whose turn it is doesn't come for 10 s | the ones behind it are dropped, client resends |
+| pool queue, lane or group full | the message keeps its place and the next packet of its client tries again |
+| more than 256 messages or 64 KB wait | UDP: dropped, a client resends a call; TCP: answered with `busy` |
+| a move or an input of a room gets lost | nothing waits for it, a call behind it goes on after 350 ms |
+| a client says nothing for 10 s | what waits is dropped, it runs when it comes again |
 | an address has all of its TCP places | the new connection closes at once |
 | TCP peer does not read (`writable()` false) or buffer alloc fails | connection closed |
 | TCP frame over 16 KiB, or `pending` over 4 + 2*16 KiB | connection closed |
@@ -142,16 +149,17 @@ The JSON content is checked by the `Handler`; callers pass a 32 byte key to `key
 - Sessions: 200000 total, 20000 per game, 512 per address.
 - Loop: 1024 entries, 1024 receive buffers of 2048 bytes (a practical UDP packet limit). TCP packet max 16384.
 - Pool: 8 threads, queue 1024, lane 64, group 256 and 4 threads.
-- Per session: 32 waiting (64 KB), 64 stored answers (128 KB), 4 proven addresses, replay window 64.
+- Per session: 256 waiting (64 KB), 64 gaps, 256 ranges of skipped ids, 64 stored answers, or 320 of the last 12 s (128 KB), 4 proven addresses, replay window 64.
 - Everything but handlers is on one thread, so it must stay fast. Cipher fetch is done once.
 
 ## 8. How it is tested
 
 - `backend/tests/e2e/connections.py`: `test_links` (sealed TCP and UDP links, KEM link), `test_link_new_address` (address change and proof), `test_limits`, `test_exclusive_connections`.
+- `backend/tests/e2e/rooms.py`: `test_lost_messages` (moves, inputs and calls that get lost over UDP and TCP, and more calls than the threads have room for).
 - `backend/tests/e2e/clients.py`: Python clients (`UdpLink`, `open_link`, `kem_link`, `udp_from`) that speak the protocol.
 - `backend/tests/e2e/security.py`: a link connection that sends nothing is closed.
 - `backend/tests/e2e/fuzz.py`: noise to the TCP and UDP link ports.
-- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `answers_are_kept`, `the_table_is_shared` (the limits of `Session` and `SessionTable`, without a network). (unclear: whether the SDK repos have their own tests.)
+- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `a_lost_move_holds_up_nothing`, `gaps_stay_small`, `a_bad_network`, `answers_are_kept`, `the_table_is_shared` (the limits of `Session` and `SessionTable`, without a network). (unclear: whether the SDK repos have their own tests.)
 
 ## 9. How to add or change
 

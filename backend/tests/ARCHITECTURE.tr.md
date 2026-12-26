@@ -426,6 +426,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_room_fairness`: Odalarını dolduran ya da odaları bütün zamanını alan bir oyunun başka bir oyunun odalarını durdurmadığını kanıtlar.
 - `test_limit_races`: Oda, şablon, plugin, loop ve deploy anahtarı limitlerinin çok istek aynı anda geldiğinde de tuttuğunu kanıtlar.
 - `test_join_at_once`: Eşleşmesi kaydedildiği an katılan bir oyuncunun içeri girdiğini kanıtlar.
+- `test_lost_messages`: UDP ya da TCP üzerinde kaybolan bir hareketin, girdinin ya da çağrının arkasındaki hiçbir şeyi durdurmadığını, çağrılarla girdilerin sırasını koruyup bir kez çalıştığını ve iş parçacıkları doluyken hiçbir çağrının unutulmadığını kanıtlar.
 - `test_fps_example`: FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, ...
 - `test_cubes_example`: Godot demo odası Cube Party için aynı fikir (`SDKs/godot/demo/cubes.luau` ve `cubes.kumi.json`): tick 16, en fazla 16, `emptyClose` 60, `playersOpen` olan bir şablon.
 - `test_webtransport`: Odaları ve modülleri WebTransport (bir tarayıcıda QUIC/HTTP3) üzerinden `aioquic` Python kitaplığıyla test eder; kurulu değilse atlanır.
@@ -656,7 +657,11 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `link_test.cpp`
 
-- `messages_wait_for_their_turn`: Sırasından önce gelen mesajlar en çok 32 id ilerisi ve 64 KB kadar bekler, sırayla çıkar ve eksik olan 10 saniye gelmezse gider.
+- `messages_wait_for_their_turn`: Bir modülün sırasından önce gelen mesajları bekler, en çok 64 KB, sırayla çıkar ve istemcileri 10 saniye hiçbir şey demezse gider.
+- `a_lost_move_holds_up_nothing`: Bir odada bir çağrı eksik mesajı 350 ms bekler, girdiler ve pong'lar beklemez, geç gelen bir kez çalışır.
+- `gaps_stay_small`: Bir istemci ne gönderirse göndersin boşluklar, atlanan id'ler ve bekleyenler az kalır.
+- `one_lost_input`: Bin girdiden yalnızca kaybolan eksiktir.
+- `a_bad_network`: Kaybeden, geciktiren ve tekrarlayan bir ağdaki yüzlerce mesajın her biri tam bir kez çalışır.
 - `answers_are_kept`: Son 64 cevap ve 128 KB kalır, en yenisi, id'si en küçük olsa da, her zaman kalır; giden bir oturum hiçbir şey tutmaz.
 - `the_table_is_shared`: Bir adresin (bir IPv6 /64'ü tek adrestir) 512, bir oyunun 20000 oturumu olur; `remove_game` ikisini de geri verir.
 

@@ -48,7 +48,7 @@ Adım adım:
 5. `take_message`, istek mesajını işler: saklanan bir cevabı yeniden gönderir, zaten çalışan bir mesajı yok sayar ya da sıra kurallarına göre hemen veya sonra çalıştırır.
 6. `run_message`, işi `state.blocking` (bir `core::ThreadPool`) içinde, oyunun grubundaki istemci adresinin şeridine (lane) gönderir. Kullanıcının `Handler`'ı orada çalışır. Cevabı `loop.post` ile loop iş parçacığına geri gönderilir; orada `finish_message` onu mühürler, gönderir ve yeniden gönderimler için saklar.
 7. Push'lar: `open_channel`, oyun için bir hub kanalı oluşturur. Biri push yaptığında callback, loop iş parçacığına gönderir ve `send_message(kPush, 0, text)` onu yollar.
-8. Zamanlayıcılar: her 10 sn'de bir `SessionTable::expire`, 5 dk sessiz kalan ya da 30 sn içinde ilk paketini göndermeyen oturumları ve gelmeyen bir mesajı 10 sn bekleyen mesajları düşürür. Her 10 sn'de bir tarama; 30 sn içinde hiç geçerli paket göndermemiş, oturumu 30 sn önce başka bir bağlantıya geçmiş ya da 5 dk sessiz kalmış TCP bağlantılarını kapatır.
+8. Zamanlayıcılar: her 10 sn'de bir `SessionTable::expire`, 5 dk sessiz kalan ya da 30 sn içinde ilk paketini göndermeyen oturumları ve istemcisi 10 sn hiçbir şey demeyen bir oturumda bekleyen mesajları düşürür. Her 10 sn'de bir tarama; 30 sn içinde hiç geçerli paket göndermemiş, oturumu 30 sn önce başka bir bağlantıya geçmiş ya da 5 dk sessiz kalmış TCP bağlantılarını kapatır.
 
 Paket biçimi (tüm sayılar big endian):
 - Paket: sürüm (1 bayt, 1 olmalı), oturum id'si (16), sayaç (8), mühürlü mesaj (şifreli metin artı 16 baytlık etiket).
@@ -99,14 +99,17 @@ KEM sırrını TLS üzerinden gelen anahtarla (oturumun rastgele anahtarı) birl
 #### `using Handler`
 `std::function<std::string(game_id, transport, ip, channel, message)>`. Bir istemcinin mesajını alır ve cevabı döndürür. Loop iş parçacığında değil, **iş parçacığı havuzunda** çalışır, bu yüzden bloklanabilir. `transport` "tcp" ya da "udp" metnidir. `main.cpp` tek bir lambda sağlar: oda oturumlarını (oyun id'si `rooms::kSocketPrefix` ile başlayan) `rooms::link_message`'a, diğerlerini `players::link_call`'a gönderir.
 
+#### `struct Handlers`
+Sunucunun backend'in geri kalanından istedikleri: `run`, yukarıdaki `Handler`; `quick(game_id, message)`, sunucunun iş parçacığında, kimsenin beklemediği bir mesajı alır ya da diğerleri gibi çalışması gerekiyorsa hiçbir şey vermez; `turn(game_id, message)`; `refusal(game_id, message)`, yer bulamayan birinin cevabı.
+
 #### `struct ServerOptions`
 `address` (varsayılan "127.0.0.1"), `tcp_port` (4001), `udp_port` (4002), `address_limit` (256, bir adresin aynı andaki TCP bağlantıları). `main.cpp` içinde `config.link_address`, `config.tcp_port`, `config.udp_port`, `config.address_limit` değerlerinden gelirler. Aynı TCP ve UDP port numaraları oturum cevabında istemciye gönderilir.
 
 #### `class Server`
 Protokolü bir yorumda belgeler (yukarıdaki paket düzeni). Bir UDP istemcisi, cevabı gelene kadar mesajı yeniden gönderir; tekrarlanan bir mesaj yalnızca saklanan cevabı tekrarlar. Sunucu bir push başlatabilir; kaybolan bir push'ı istemci bir revizyon numarası (revision) ile fark eder (bu revizyon mantığı bu modülde değildir).
-- Yapıcı `Server(options, sessions, handler)`.
+- Yapıcı `Server(options, sessions, handlers)`.
 - `run()`: mevcut iş parçacığında hizmet verir, normalde geri dönmez.
-- Özel üyeler: `options_`, `sessions_` (referans, sunucudan uzun yaşamalıdır), `handler_`, `blocking_` (bir `core::ThreadPool`).
+- Özel üyeler: `options_`, `sessions_` (referans, sunucudan uzun yaşamalıdır), `handlers_`, `blocking_` (bir `core::ThreadPool`).
 
 ### `include/ansekai/link/sessions.hpp` — Session, SessionTable
 
@@ -115,16 +118,24 @@ Protokolü bir yorumda belgeler (yukarıdaki paket düzeni). Bir UDP istemcisi, 
 #### `enum class Transport { Tcp, Udp }`
 Son paketin hangi yoldan geldiği.
 
+#### `enum class Turn { Passes, Follows, Ordered }`
+Sıralı bir oturumun mesajının sırada nasıl duracağı: hiçbir şeyi beklemez, önünde duran ve gelmiş olanları bekler ya da ondan önce gönderilen her şeyi bekler.
+
 #### `struct Session`
 Bir istemci. Tablo araması dışında her şey link sunucusunun loop iş parçacığında olur, bu yüzden alanlarda kilit yoktur. Alanlar:
 - `id` (16 ham bayt), `key` (32 ham bayt), `cipher`, `game_id`, `counts_for` (tabloda ve iş parçacıklarında payını aldığı oyun; bir odanın oturumunun `game_id`'si oda ve oyuncusudur, odanın oyununa sayılır), `address` (tabloda kimin yerini tuttuğu).
 - `ordered` (varsayılan true): mesajlar id sırasına göre çalışır (HTTPS rotasındaki "reliable" teslimat).
 - `send_counter`: sunucunun kullandığı son sayaç. Gönderilen her paket önce onu artırır.
 - `highest`, `seen`: istemci sayaçları için tekrar oynatma penceresi (replay window) durumu (bkz. `accept_counter`).
-- `next_id` (1'den başlar): sıralı bir oturumun çalıştıracağı bir sonraki mesaj id'si.
-- `waiting`: sırasından önce gelen mesajların haritası.
+- `next_id` (1'den başlar): sıralı bir oturumda henüz gelmemiş ilk mesaj.
+- `once`: bir odanın oturumu. Hareketleri, girdileri ve pong'ları bir kez gönderilir, kaybolan hiç gelmez. Bir modülün oturumu her şeyi cevabı gelene kadar gönderir.
+- `ahead`: eksik bir mesajın arkasından gelenler, sıralar halinde: ilk id, son id ve önlerindekinin ne zamandan beri eksik olduğu.
+- `missed`: artık kimsenin beklemediği id aralıkları. Yine de gelen biri çalışır, bir kez.
+- `newest_input`: çalışan son girdi, sonradan gelen daha eski biri çalışmaz.
+- `looked_after`: önündeki boşluğun süresi dolunca sunucu bekleyenlere kendiliğinden bakar.
+- `waiting`: sırası gelmemiş mesajların haritası, her biri `Turn` değeriyle.
 - `responses`: istemci tekrar sorarsa diye saklanan cevapların haritası.
-- `waiting_bytes`, `response_bytes`: iki haritanın tuttuğu bayt. `held`, tablo üzerinden paylaşılan, bütün oturumların toplamını gösterir. `waiting_since`: sırası gelen mesajın ne zamandan beri gelmediği.
+- `waiting_bytes`, `response_bytes`: iki haritanın tuttuğu bayt. `held`, tablo üzerinden paylaşılan, bütün oturumların toplamını gösterir.
 - `running`: şu anda iş parçacığı havuzunda olan mesajların id'leri.
 - `via`, `connection`, `peer`, `ip`: son iyi paketin geldiği yer. Bir istemci yeni oturum açmadan ağ değiştirebilir.
 - `proven_ips`, `probe`, `probed`, `unproven_in`, `unproven_out`: yukarıda anlatılan adres kanıtı durumu.
@@ -134,7 +145,7 @@ Bir istemci. Tablo araması dışında her şey link sunucusunun loop iş parça
 #### `Session::accept_counter(counter)`
 Sayacı hatırlayıp true döndürür; daha önce kullanıldıysa ya da çok eskiyse false döndürür. Bkz. `sessions.cpp`.
 
-#### `Session::wait`, `take_next`, `keep_answer`, `give_up_waiting`, `~Session`
+#### `Session::is_new`, `came`, `wait`, `turn`, `take`, `keep_answer`, `drop_waiting`, `give_up_waiting`, `~Session`
 Sırasından önce gelen mesajlar ve tekrar istenebilecek cevaplar; ikisinin de sayı ve bayt sınırı vardır. Yıkıcı, oturumun tuttuğunu ortak toplama geri verir. Bkz. `sessions.cpp`.
 
 #### `class SessionTable`
@@ -191,7 +202,7 @@ SHA256 ile HKDF. Girdi anahtar malzemesi = KEM `secret`, salt = `tls_key` (rastg
 ### `src/link/sessions.cpp` — oturum tablosu ve tekrar oynatma penceresi
 
 #### Sabitler
-`kIdSize` 16, `kMaxSessions` 200000, `kMaxSessionsOfGame` = 20000 (onda biri; birkaç oyun tabloyu dolduramasın), `kMaxSessionsOfAddress` 512, `kWindow` 64, `kIdleLimit` 5 dakika, `kFirstPacket` 30 sn, `kMaxAhead` 32, `kMaxWaitingBytes` 64 KB, `kMaxResponses` 64, `kMaxResponseBytes` 128 KB, `kMaxHeld` 256 MB (bütün oturumlar birlikte), `kWaitForTurn` 10 sn.
+`kIdSize` 16, `kMaxSessions` 200000, `kMaxSessionsOfGame` = 20000 (onda biri; birkaç oyun tabloyu dolduramasın), `kMaxSessionsOfAddress` 512, `kWindow` 64, `kIdleLimit` 5 dakika, `kFirstPacket` 30 sn, `kMaxWaiting` 256, `kMaxWaitingBytes` 64 KB, `kMaxRows` 64, `kMaxMissed` 256, `kMaxAhead` 32, `kEntry` 96, `kMayCome` 350 ms, `kMaxResponses` 64, `kMaxFresh` 320, `kFreshAnswer` 12 sn, `kMaxResponseBytes` 128 KB, `kMaxHeld` 256 MB (bütün oturumlar birlikte), `kWaitForTurn` 10 sn.
 
 #### `random_bytes(size)` (anonim)
 `RAND_bytes` ile bir string'e yazar; başarısız olursa `std::runtime_error("random failed")` fırlatır.
@@ -207,17 +218,32 @@ IPsec/DTLS gibi 64 bitlik kayan bir pencere. `highest` görülen en büyük saya
 #### `Session::~Session()`
 Ortak toplamı `waiting_bytes` ve `response_bytes` kadar azaltır.
 
-#### `Session::wait(id, text)`
-Sırasından önce gelen bir mesajı saklar. `next_id`'nin 32'den fazla ilerisindeyse, oturum böyle mesajlardan 64 KB'den fazla tutacaksa ya da bütün oturumlar birlikte 256 MB'ı aşacaksa false döner; istemci onu yeniden göndermelidir. İlk bekleyen `waiting_since`'i ayarlar; aynı id iki kez gelirse bir kez saklanır.
+#### `Session::is_new(id)`
+Bu mesaj daha önce gelmedi mi: `next_id`'den başlayan ve `ahead` içinde bir sırada olmayan bir id, ya da `missed` içindeki biri.
 
-#### `Session::take_next()`
-`next_id` id'li mesajı `waiting` içinden alır, gelmediyse boş döner. Arkasındakiler için `waiting_since` süresi yeniden başlar.
+#### `Session::came(id, now)`
+Bir mesajın geldiğini not eder. Id'yi `missed` aralıklarından çıkarır, `next_id`'yi ilerletir ya da id'yi `ahead` içinde bir sıraya koyar; kapanan bir boşluk iki sırayı birleştirir ve bilinen bir boşluğun içinde başlayan bir sıra o boşluğun zamanını korur. Bir oda oturumunda ya da TCP üzerinde 64'ten fazla sıra en eski boşluğu atlatır, bilerek açılan boşluklar bellek tutmaz.
+
+#### `Session::wait(id, text, turn)`
+Bir mesajı sırası gelene kadar saklar. Oturumda 256 mesaj ya da 64 KB, bütün oturumlarda birlikte 256 MB bekliyorsa false döner; her biri metninin yanında 96 bayt sayılır. Yalnızca bütün oturumların belleği doluysa her oturumun bir mesajı yine de bekler: o olmadan kaybolan birinden hiç vazgeçilmezdi. UDP üzerindeki bir modülde yalnızca sıradaki 32 id'ye yer vardır: orada hepsi kaybolan birini bekler ve sonrakilerin tuttuğu yerler onu yavaşlatırdı. Herkesin beklediği eksik mesaja her zaman yer vardır, o olmadan hiçbiri gidemezdi. Aynı id iki kez gelirse bir kez saklanır.
+
+#### `Session::turn(now)`
+Sırası gelen mesajın id'si ya da hiçbir şey. Bir oda oturumunda 350 ms'lik bir boşluk atlanır: istemci bir çağrıyı 250 ms sonra yeniden gönderir, o zamana kadar gelmeyen şey bir kez gönderilmiştir. TCP üzerinde hiçbir şey sırasız gelmez, oradaki boşluk hemen atlanır. Bir modülün UDP üzerindeki boşluğu hiç atlanmaz. `Ordered` bir mesaj önünde eksik varken bekler, diğerleri yalnızca önlerinde duran, gelmiş mesajları bekler.
+
+#### `Session::take(id)`
+Bir mesajı `waiting` içinden alır ve metnini verir.
+
+#### `Session::skip()` (private)
+En eski boşluğu tek bir aralık olarak `missed` içine koyar, en çok 256 tane, ve `next_id`'yi `ahead`'in ilk sırasının arkasına taşır.
+
+#### `Session::drop_waiting()`
+`waiting` içindeki her şeyi bırakır. UDP üzerindeki bir modülde hepsi yeniden yeni sayılır ve sırasını korur. Bir odada ve TCP üzerinde çağrılar `missed` içine girer ve yeniden geldiklerinde, geç de olsa çalışır; bir girdi bir daha gelmez.
 
 #### `Session::keep_answer(id, answer)`
-Tekrar soran bir istemci için cevabı saklar; sonra 64'ten fazla cevap, 128 KB'den fazla bayt varsa ya da bütün oturumlar birlikte 256 MB'dan fazla tutuyorsa en küçük id'lileri siler. Az önce aldığı cevap, ne kadar büyük olursa olsun ve sırasız bir oturumda olabileceği gibi id'si en küçük olsa da, her zaman kalır.
+Tekrar soran bir istemci için cevabı saklar; sonra 64'ten fazla cevap ya da 12 sn'den genç 320'den fazlası, 128 KB'den fazla bayt varsa ya da bütün oturumlar birlikte 256 MB'dan fazla tutuyorsa en küçük id'lileri siler. Az önce aldığı cevap, ne kadar büyük olursa olsun ve sırasız bir oturumda olabileceği gibi id'si en küçük olsa da, her zaman kalır.
 
 #### `Session::give_up_waiting(now)`
-Oturumun çalışan bir mesajı yoksa ve sırası gelen mesaj 10 sn boyunca gelmediyse `waiting` içindeki her şeyi bırakır. Bir istemci kaybolan mesajı bundan çok önce yeniden gönderir. `SessionTable::expire` çağırır.
+Oturumun çalışan bir mesajı yoksa ve istemcisi 10 sn boyunca hiçbir şey demediyse `drop_waiting` çağırır. `SessionTable::expire` çağırır.
 
 #### `SessionTable::create(game_id, cipher, ordered, ip, counts_for = {})`
 Rastgele 16 baytlık id ve rastgele 32 baytlık anahtarla bir `Session` kurar; `address`, `limits::source_of(ip)`'dir. Mutex'i kilitler. Tabloda 200000, oyunda 20000 ya da adreste 512 oturum varsa `nullptr` döndürür; değilse `of_game_` ve `of_address_` içinde sayar. Saydığı oyun `counts_for`'dur, o boşsa `game_id`: `game_id`'si soketinin anahtarı olan bir oda oturumu, odanın oyununa sayılır. HTTPS rotası `nullptr`'ı "busy" cevabına çevirir. Çağıran: isteğinin adresi ve erişiminin oyunuyla `link_session`. Rota, id cevapla birlikte çıkmadan önce adres kanıtı alanlarını ayarlamalıdır.
@@ -268,25 +294,27 @@ Başlığı (sürüm, id, artırılmış `send_counter`), mesajı (tür, id, met
 #### `run_message` (ileri bildirim)
 `run_waiting` ve `run_message` birbirini (`finish_message` üzerinden) çağırdığı için gereklidir.
 
+#### `look_later(state)`
+`state.later`, içinde bir şeyin eksik bir mesajı beklediği her oda oturumunu bir kez tutar, onsuz devam edeceği zamana göre (`Session::goes_on`). Sıradaki için tek bir zamanlayıcı çalışır ve `run_waiting` çağırır: istemcisi o zamana kadar hiçbir şey demeyebilir.
+
 #### `run_waiting(state, session)`
-Sıralı oturumlar için: hiçbir şey çalışmıyorsa `take_next`, bekliyorsa `next_id` id'li mesajı verir ve mesaj çalışır.
+Sıralı oturumlar için: hiçbir şey çalışmadığı sürece sırası (`turn`) gelen mesajı alır ve `run_message`'a verir, o da arkasındakileri bekletir. Çalışan en yeni girdiden eski bir girdi boş cevabını alır ve çalışmaz: oyuncunun bıraktığı bir tuşu geri getirirdi. Havuzda yer yoksa mesaj yerini korur ve istemcinin bir sonraki paketi yeniden dener. Bir odanın çağrısı eksik bir mesajı bekliyorsa oturum `state.later` içine girer.
 
 #### `finish_message(state, session, id, answer)`
-İşleyici (handler) bitince loop iş parçacığında çalışır. Id'yi `running` içinden siler. Sıralı bir oturum için `next_id = id + 1` yapar. Cevabı gönderir. Cevabı `keep_answer` ile saklar. Sonra `run_waiting` çağırır.
+İşleyici (handler) bitince loop iş parçacığında çalışır. Id'yi `running` içinden siler. Cevabı gönderir. Cevabı `keep_answer` ile saklar, ama bir girdinin boş cevabını saklamaz: çoğu çağrıların yerini alırdı. Sonra sıralı bir oturum için `run_waiting` çağırır.
 
 #### `open_channel(state, session)`
 `realtime::hub().channel(game_id, callback)` ile oturumun oyunu için bir hub kanalı alır. Callback herhangi bir iş parçacığında çalışabilir: loop iş parçacığına gönderir, o da zayıf işaretçiyi (weak pointer) kilitler ve id 0 ile bir `kPush` yollar. Oturum bu arada serbest bırakıldıysa hiçbir şey olmaz. Metin ve ikili push'ların ikisi de aynı tür olarak gider; callback bool'u yok sayar; istemci (yoruma göre) ikisini ilk bayttan ayırır. Dikkat: `&state` yakalar, bu yüzden loop ve state kanaldan uzun yaşamalıdır (`Server::run` içinde yaşarlar).
 
 #### `run_message(state, session, id, text)`
-Id'yi çalışıyor olarak işaretler, oturumda kanal yoksa kanalı açar ve `state.blocking` içine bir iş gönderir: şerit `<counts_for>|<adres>` (adres `limits::source_of` üzerinden), grup `counts_for`'dur; böylece bir odanın oyuncuları oyununun payını paylaşır. İş `Handler`'ı çağırır ve cevabı loop'a geri gönderir; fırlatan bir `Handler` loglanır ve boş cevap verir, oturum sıradaki mesajıyla devam eder. `submit` reddedilirse (kuyruk, şerit ya da grup dolu), id `running` içinden kaldırılır ve mesaj unutulur; istemci sonra tekrar dener. Yan etki: işleyici işi havuz iş parçacıklarında olur, veritabanına vb. dokunabilir.
+Id'yi çalışıyor olarak işaretler, oturumda kanal yoksa kanalı açar ve `state.blocking` içine bir iş gönderir: şerit `<counts_for>|<adres>` (adres `limits::source_of` üzerinden), grup `counts_for`'dur; böylece bir odanın oyuncuları oyununun payını paylaşır. İş `Handlers::run`'ı çağırır ve cevabı loop'a geri gönderir; fırlatan bir `Handler` loglanır ve boş cevap verir, oturum sıradaki mesajıyla devam eder. `submit` reddedilirse (kuyruk, şerit ya da grup dolu), id `running` içinden kaldırılır ve false döner: çağıran mesajı saklar ya da reddeder. Yan etki: işleyici işi havuz iş parçacıklarında olur, veritabanına vb. dokunabilir.
 
 #### `take_message(state, session, message)`
 Yalnızca istek türünü (1), en az 5 bayt işler. Yoklama cevabı mesajları daha önce `take_route` içinde işlenir. Kontrol sırası:
 1. Bu id için saklanmış bir cevap varsa, tekrar gönderir ve döner.
 2. Çalışıyorsa yok sayar.
 3. Sırasız oturum: hemen çalıştırır.
-4. Sıralı: `next_id`'den küçük id eskidir, yok sayılır. Id `next_id`'den büyükse ya da bir şey çalışıyorsa, `session->wait` onu saklar (en fazla 32 ilerisi ve 64 KB; fazlası atılır, istemci yeniden gönderir).
-5. Aksi halde hemen çalıştırır.
+4. Sıralı: `Handlers::turn` sırada nasıl duracağını söyler. Daha önce gelen biri yeni mesaj değildir, bir hareket ya da girdi boş cevabını yeniden alır. Her şeyi geçen bir mesaj (bir odanın hareketi, ack'i, pong'u) bir çağrı çalışırken bile hemen `Handlers::quick`'e gider. Diğerlerinin hepsi `waiting` içine girer ve `run_waiting` sırası geleni çalıştırır. `waiting` içinde yer bulamayan mesaj, çağrının yeniden geldiği UDP üzerinde atılır, TCP üzerinde `Handlers::refusal`'ın meşgul cevabını alır.
 Örnek: sıralı oturum, 1, 3, 2 id'leri gelir. 1 çalışır, 3 bekler; 2, 1 bitene kadar bekler; sonra 2 çalışır, sonra 3.
 
 #### `plain_ip(ip)`
@@ -351,8 +379,13 @@ Akışta anlatıldı. Özel noktalar:
 | `kProbeAgain` | 250 ms | Yoklamalar arası en az boşluk |
 | `kProvenKept` | 4 | Oturum başına tutulan kanıtlanmış adresler |
 | `kFromClient/kFromServer` | 0/1 | Nonce yön baytı |
-| `kMaxAhead` / `kMaxWaitingBytes` | 32 / 64 KB | Oturum başına tutulan sırasız mesajlar |
-| `kWaitForTurn` | 10 sn | Eksik mesajı ne kadar bekledikleri |
+| `kMaxWaiting` / `kMaxWaitingBytes` | 256 / 64 KB | Oturum başına sırasını bekleyen mesajlar |
+| `kMaxAhead` | 32 | UDP üzerindeki bir modülün mesajının ne kadar ileride olabileceği |
+| `kEntry` | 96 B | Bekleyen bir mesajın metninin yanında sayıldığı bayt |
+| `kMaxRows` / `kMaxMissed` | 64 / 256 | Bir oturumun aklında tuttuğu boşluklar ve atlanan id aralıkları |
+| `kMayCome` | 350 ms | Bir odanın UDP üzerindeki çağrısının önündeki eksik mesajı ne kadar beklediği |
+| `kWaitForTurn` | 10 sn | İstemcisi bu kadar süre sessiz kalırsa bekleyenler gider |
+| `kMaxFresh` / `kFreshAnswer` | 320 / 12 sn | Yeniyken tutulan cevaplar: istemci her birini hâlâ isteyebilir |
 | `kMaxResponses` / `kMaxResponseBytes` | 64 / 128 KB | Oturum başına yeniden gönderimler için tutulan cevaplar |
 | `kMaxHeld` | 256 MB | İkisi birlikte, bütün oturumlar için |
 | `kExpirePeriod` | 10 sn | Oturumların ne sıklıkla süresinin doldurulduğu |
@@ -373,9 +406,10 @@ Akışta anlatıldı. Özel noktalar:
 - **Anahtar değişim sırası.** `link_session` içinde anahtar, `create`'ten sonra `derive_key` ile değiştirilir. Bu yalnızca id henüz dışarı çıkmadığı için güvenlidir. Oturumu daha erken yayınlamayın.
 - **Hatada cevap yok.** `take_packet` içine hata cevapları eklemeyin; port tarayıcılara ve yansımaya yardım ederler.
 - **UDP yükseltme (amplification) koruması.** Kanıtlanmamış bir UDP adresine gönderen her şey (yoklamalar dahil) 3 katla sınırlıdır. Yeni bir gönderici eklerseniz `send_bytes` kullanın.
-- **Atılmak, "istemci yeniden dener" demektir.** Dolu kuyruk, dolu bekleme listesi ve kanıtlanmamış paylar sessizce atar. İstemciler yeniden gönderir; `responses` içindeki saklı cevap bunu güvenli kılar. Yalnızca 64 cevap ve 128 KB tutulur, bu yüzden çok eski bir yeniden deneme `running` içinde değilse (sırasız bir oturum için) tekrar çalışabilir. İşleyiciler eski bir id'yi iki kez görmeye karşı güvenli olmalıdır. (belirsiz: istemci tarafındaki tam yeniden deneme penceresi.)
-- **Sıralı oturumlar kaybolan bir mesajı bekler.** `next_id`'den büyük id'li bir mesaj, eksik id gelene kadar bekler (en fazla 32 ilerisi ve 64 KB); istemci eksik olanı yeniden göndermelidir. 10 sn sonra bekleyenler de bırakılır ve yeniden gelmeleri gerekir.
-- **Reddedildikten sonra `run_message`.** Havuz reddettiğinde id hiçbir yerde saklanmaz, bu yüzden istemcinin yeniden göndermesi onu sıfırdan çalıştırır.
+- **Atılmak, "istemci yeniden dener" demektir.** UDP üzerinde dolu bekleme listesi ve kanıtlanmamış paylar sessizce atar. İstemciler yeniden gönderir; `responses` içindeki saklı cevap bunu güvenli kılar. Yalnızca 64 cevap, son 12 saniyeninkilerden 320, ve 128 KB tutulur, bu yüzden çok eski bir yeniden deneme `running` içinde değilse (sırasız bir oturum için) tekrar çalışabilir. İşleyiciler eski bir id'yi iki kez görmeye karşı güvenli olmalıdır. TCP üzerinde kimse yeniden göndermez, orada dolu bir bekleme listesi `busy` cevabı verir. (belirsiz: istemci tarafındaki tam yeniden deneme penceresi.)
+- **Kaybolan bir mesajı kim bekler.** Bir modüle gelen her şey cevabı gelene kadar gönderilir, bu yüzden eksik bir mesajı hiçbir şey geçmez. Bir odanın hareketleri, girdileri ve pong'ları bir kez gönderilir: hareketler ve pong'lar her şeyi geçer, girdiler yalnızca önlerinde duran, gelmiş mesajları bekler, bir çağrı eksik olanı 350 ms bekler, TCP üzerinde hiç beklemez. Bundan geç gelen bir çağrı yine çalışır, bir kez, ama onu beklemeyenlerin arkasından. JSON'da bir girdi çağrı gibi görünür ve onun gibi bekler.
+- **Reddedildikten sonra `run_message`.** Sırasız bir oturumda id hiçbir yerde saklanmaz, istemcinin yeniden göndermesi onu sıfırdan çalıştırır, TCP üzerinde istemcinin zaman aşımıyla biter. Sıralı bir oturumda `waiting` içindeki yerini korur ve istemcinin bir sonraki paketi yeniden dener. Bunun için bilerek zamanlayıcı yoktur: iş parçacığı bekleyen bir kalabalık bütün link'lerin iş parçacığını meşgul ederdi ve istemcisi vazgeçtikten sonra çalışan bir çağrı zarar verir.
+- **`Handlers::quick` loop iş parçacığında çalışır.** Bütün link'lere tek bir iş parçacığı bakar; bu yüzden yalnızca bir odanın gelen kutusuna not koymak kadar kısa şeyler yapabilir ve veritabanına hiç dokunmaz.
 - **`remove_game` hiçbir şeyi kapatmaz.** Yalnızca oturumları unutur.
 - **İşleyici istisnaları.** Havuz işi `state.handler`'ın `std::exception`'ını yakalar, "a message over tcp/udp failed" yazar ve boş bir cevap gönderir; böylece `finish_message` her zaman çalışır ve oturum devam eder. İstemci o mesaj için boş cevap alır, yeniden gönderirse aynı saklı cevabı alır.
 - **Referans ömürleri.** `Server`, `SessionTable`'a bir referans tutar; `main.cpp` tabloyu sunucudan önce bildirir. Bu sırayı koruyun.
@@ -388,4 +422,4 @@ Akışta anlatıldı. Özel noktalar:
 2. **Yeni bir mesaj türü ekleme.** `server.cpp` içinde türlerin yanına bir `constexpr uint8_t k...` ekleyin. Onu `take_message` içinde (istekler için), ya da adresle ilgiliyse `take_route` içinde işleyin. Türü mühürlü mesajın ilk baytında tutun. `server.hpp` içindeki protokol yorumunu ve `SDKs/native/PROTOCOL.md` dosyasını güncelleyin (proje notlarında adı geçer; burada kontrol edilmedi).
 3. **Bir sınırı değiştirme** (oturumlar, kuyruk, pencere, zaman aşımları). `sessions.cpp` ya da `server.cpp` başındaki sabitleri düzenleyin (tabloya bakın). Pencere, `uint64_t seen` bit haritasıyla 64'te sınırlıdır; daha büyük bir pencere farklı bir tür ister.
 4. **Yeni bir anahtar değişimi algoritması ekleme.** `encapsulate` algoritma adını çağırandan alır, bu yüzden OpenSSL destekliyorsa burada değişiklik gerekmez. `src/players/routes.cpp` içindeki `algorithm_of` ile `access.key_exchange` doğrulamasını ve istemci SDK'larını değiştirin.
-5. **İşleyici yönlendirmesini değiştirme.** `src/main.cpp` içindeki `Handler` lambdasını düzenleyin (`ansekai::link::Server link(...)` oluşturulan yerde). `Handler` imzası `server.hpp` içindedir.
+5. **İşleyici yönlendirmesini değiştirme.** `src/main.cpp` içindeki `Handlers`'ı düzenleyin (`ansekai::link::Server link(...)` oluşturulan yerde): `run` havuzda, `quick` loop iş parçacığında, `turn` ve `refusal`. İmzaları `server.hpp` içindedir.

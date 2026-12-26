@@ -224,7 +224,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `GET /api/content` | anyone with the key | Key (`content`), Gate | Gate |
 | `POST /api/rooms/join,current,match,cancel,create,list,regions` | player | Key (`rooms`), Token (`session_player`), Gate; `tls_required` where set | matching 120 s wait; room limits (section 7) |
 | `POST /api/rooms/link` | holder of a room ticket | one-use 60 s ticket, TLS | ticket life |
-| Link and WebTransport messages | session holder | AEAD session / ticket, then `players::link_call` / `socket_message` apply the same Gate | link: per session 32 ahead (64 KB, 10 s), 64 stored answers (128 KB); WebTransport: 256 calls and 4 MiB per session |
+| Link and WebTransport messages | session holder | AEAD session / ticket, then `players::link_call` / `socket_message` apply the same Gate | link: per session 256 waiting (64 KB, 10 s), 320 stored answers (128 KB); WebTransport: 256 calls and 4 MiB per session |
 
 #### Panel route families (signed-in owner; admin routes also need the hidden path)
 

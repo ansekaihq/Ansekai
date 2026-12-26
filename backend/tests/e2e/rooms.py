@@ -1167,6 +1167,249 @@ def test_limit_races():
     check(made.count(201) == 20, f"20 deploy keys, got {sorted(made)}")
 
 
+class RawLink:
+    """A player on UDP or TCP whose packets can get lost on the way: it says which number a message has, sends it when it wants and hears what comes."""
+
+    def __init__(self, link):
+        self.link = link
+        self.answers = {}
+        self.events = []
+        self.link.unseal = self.unseal
+        link.socket.settimeout(0.05)
+
+    def unseal(self, packet):
+        message = self.link.aead.decrypt(b"\x01" + b"\x00" * 3 + packet[17:25], packet[25:], packet[:25])
+
+        if message[0] == 2:
+            self.answers.setdefault(struct.unpack(">I", message[1:5])[0], []).append(message[5:])
+        elif message[0] == 3:
+            event = json.loads(message[5:])
+
+            # A room lets go of a player that answers no ping
+            if event["event"] == "room.ping":
+                self.link.message += 1
+                self.send(self.link.message, {"method": "pong", "params": {"data": {"time": event["time"]}}})
+            else:
+                self.events.append(event)
+
+        return 0, None
+
+    def number(self):
+        self.link.message += 1
+        return self.link.message
+
+    def send(self, number, body):
+        text = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.link.counter += 1
+        header = bytes([1]) + self.link.id + struct.pack(">Q", self.link.counter)
+        nonce = b"\x00" * 4 + struct.pack(">Q", self.link.counter)
+        self.link.send(header + self.link.aead.encrypt(nonce, bytes([1]) + struct.pack(">I", number) + text, header))
+
+    def hear(self, seconds, until=lambda: False):
+        ending = time.monotonic() + seconds
+
+        while time.monotonic() < ending and not until():
+            try:
+                self.link.receive()
+            except TimeoutError:
+                continue
+
+        return until()
+
+    def ask(self, number, body, seconds=5, every=0.25):
+        """Like an SDK asks: over UDP the same message goes again until its answer comes. How long that took, nothing when none came."""
+        started = time.monotonic()
+
+        while time.monotonic() - started < seconds:
+            if number not in self.answers:
+                self.send(number, body)
+
+            if self.hear(every if isinstance(self.link, UdpLink) else seconds, lambda: number in self.answers):
+                return time.monotonic() - started
+
+        return None
+
+
+def test_lost_messages():
+    # Moves, inputs and pongs of a player are sent once. One that gets lost on UDP, or that the SDK drops itself on a slow TCP connection, holds up nothing: the ones
+    # after it arrive, calls keep their order and run once
+    owner = new_account("lost.owner@example.com")
+    game = json.loads(create_game(owner, "Lost Messages")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game)["apiKey"]}
+
+    def panel(route, body):
+        status, _, text = call("POST", f"/api/game/{route}", {"gameId": game, **body}, cookie=owner)
+        check(status in (200, 201), f"{route}, got {status} {text}")
+        return json.loads(text) if text else {}
+
+    panel("auth-method", {"method": "email_password", "enabled": True})
+    source = "ansekai.on('message', function(ctx, player, message) ansekai.room.send(player, { heard = message }) end)"
+    joined = iter(range(100))
+
+    def enter(mode):
+        name = f"lost_{mode}_{next(joined)}"
+        template = panel("rooms/templates/create", {"name": name, "source": source, "tickRate": 8, "connection": {"mode": mode}})["id"]
+        panel("rooms/templates/publish", {"templateId": template})
+        room = panel("rooms/open", {"template": name})["id"]
+        session = json.loads(call("POST", "/api/players/register", {"email": f"{name}@example.com", "password": "a good password"}, extra=key)[2])
+        who = {**key, "Authorization": f"Bearer {session['token']}"}
+
+        def connect():
+            ticket = json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])["ticket"]
+            status, _, text = call("POST", "/api/rooms/link", {"ticket": ticket}, extra=key, base=SECURE_BASE)
+            check(status == 201, f"a link over {mode}, got {status} {text}")
+            player = RawLink((UdpLink if mode == "udp" else TcpLink)(json.loads(text)))
+            check(player.ask(player.number(), {"method": "hello"}) is not None, f"hello over {mode}")
+            player.again = connect
+            return player
+
+        return connect()
+
+    def input_of(value):
+        return bytes([0x82]) + wire_value(value)
+
+    def message_of(value):
+        return {"method": "message", "params": {"data": value}}
+
+    def heard(player):
+        return [event["data"]["heard"] for event in player.events if event["event"] == "room.message"]
+
+    for mode in ("udp", "tcp"):
+        player = enter(mode)
+
+        # Three of a hundred inputs are gone, in both formats
+        for form in (input_of, message_of):
+            player.events.clear()
+            wanted = []
+
+            for index in range(100):
+                number = player.number()
+
+                if index not in (10, 40, 41):
+                    player.send(number, form(index))
+                    wanted.append(index)
+
+                player.hear(0.005)
+
+            player.hear(5 * SLOWER, lambda: len(heard(player)) >= len(wanted))
+            check(heard(player) == wanted, f"{mode}: the others arrive in their order, got {len(heard(player))} of {len(wanted)}: {heard(player)}")
+
+        # A call right behind a lost one is answered, over TCP nothing older can come any more
+        player.number()
+        took = player.ask(player.number(), {"method": "leaves"})
+        check(took is not None and took < 2 * SLOWER, f"{mode}: a call behind a lost input is answered, after {took} s")
+
+        # An input and a call right after it arrive as they were sent, the room reads both in one step
+        player.events.clear()
+
+        for index in range(20):
+            player.send(player.number(), input_of(f"input {index}"))
+            player.send(player.number(), message_of(f"call {index}"))
+
+        player.hear(5 * SLOWER, lambda: len(heard(player)) >= 40)
+        check(heard(player) == [f"{kind} {index}" for index in range(20) for kind in ("input", "call")], f"{mode}: calls and inputs keep their order, got {heard(player)}")
+
+        # The room still has the player after the time it gives one that says nothing
+        player.number()
+        check(not player.hear(11, lambda: any(event["event"] == "room.kicked" or event["event"] == "room.closed" for event in player.events)), f"{mode}: the player stays")
+        check(player.ask(player.number(), message_of("still here")) is not None and player.hear(2 * SLOWER, lambda: "still here" in heard(player)), f"{mode}: and plays on")
+
+        # A leave that was held up comes when the player is in the room with a new connection already, it takes nothing from that one
+        back = player.again()
+        check(player.ask(player.number(), {"method": "leave"}) is not None, f"{mode}: the late leave is answered")
+        check(json.loads(back.answers[1][0])["status"] == 200 and back.ask(back.number(), message_of("back again")) is not None and
+              back.hear(2 * SLOWER, lambda: "back again" in heard(back)), f"{mode}: the player who came back stays, got {back.answers} {back.events}")
+
+    # Calls keep the order they were sent in when the first packet of one got lost and it comes again in time
+    player = enter("udp")
+    first, second = player.number(), player.number()
+    player.send(second, {"method": "nothing.second"})
+    check(not player.hear(0.15, lambda: second in player.answers), "a call waits a moment for the one before it")
+    player.send(first, {"method": "nothing.first"})
+    check(player.hear(2 * SLOWER, lambda: second in player.answers) and list(player.answers)[-2:] == [first, second], f"both are answered in their order, got {list(player.answers)[-3:]}")
+
+    # One that comes when nobody waited for it any more still runs, and once however often it comes
+    player.events.clear()
+    late, on_time = player.number(), player.number()
+    check(player.ask(on_time, {"method": "nothing.here"}) is not None, "the one after it doesn't wait for ever")
+
+    for times in range(1, 4):
+        player.send(late, message_of("late"))
+        check(player.hear(3 * SLOWER, lambda: len(player.answers.get(late, [])) == times), f"a late one is answered each time it comes, got {player.answers.get(late)}")
+
+    player.hear(0.3)
+    check(heard(player) == ["late"], f"and runs once, got {heard(player)}")
+
+    # An input that comes twice counts once, a client that sends it again gets its empty answer again
+    player.events.clear()
+    twice = player.number()
+
+    for times in range(1, 3):
+        player.send(twice, input_of("twice"))
+        check(player.hear(3 * SLOWER, lambda: player.answers.get(twice) == [b""] * times), f"an input that comes again gets its empty answer, got {player.answers.get(twice)}")
+
+    player.hear(0.3)
+    check(heard(player) == ["twice"], f"and counts once, got {heard(player)}")
+
+    # The SDK for Node sends inputs again. One that comes after a newer one would bring back a key the player let go of
+    player.events.clear()
+    pressed, released = player.number(), player.number()
+    player.send(released, input_of("released"))
+    check(player.hear(3 * SLOWER, lambda: released in player.answers), "the newer input is taken at once")
+    player.send(pressed, input_of("pressed"))
+    check(player.hear(3 * SLOWER, lambda: pressed in player.answers), "the older one gets its answer")
+    player.hear(0.3)
+    check(heard(player) == ["released"], f"and doesn't run any more, got {heard(player)}")
+
+    # A module is stricter, everything there is sent until its answer comes: nothing passes one that is missing
+    panel("module", {"module": "data", "mode": "udp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"})
+    session = json.loads(call("POST", "/api/players/register", {"email": "strict@example.com", "password": "a good password"}, extra=key)[2])
+
+    def module_link(kind):
+        status, _, text = call("POST", "/api/link/session", {"module": "data"}, extra=key, base=SECURE_BASE)
+        check(status == 201, f"a link of the module, got {status} {text}")
+        return RawLink(kind(json.loads(text)))
+
+    strict = module_link(UdpLink)
+    missing, behind = strict.number(), strict.number()
+    value = lambda name, amount: {"method": "data.set", "params": {"key": name, "value": amount}, "token": session["token"]}
+    check(strict.ask(behind, value("order", 2), seconds=1.5) is None, "a call of a module waits for the one before it")
+    check(strict.ask(missing, value("order", 1)) is not None and strict.ask(behind, value("order", 2)) is not None, "until it comes")
+    check(strict.ask(strict.number(), {"method": "data.get", "params": {"key": "order"}, "token": session["token"]}) is not None, "the value is read")
+    kept = json.loads(strict.answers[strict.link.message][0])["body"]
+    check(kept["entry"]["value"] == 2 and kept["entry"]["version"] == 2, f"and they ran in their order, got {kept}")
+
+    # Many calls at once on a TCP connection: none is sent again there, so each has to get an answer
+    panel("module", {"module": "data", "mode": "tcp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"})
+    many = module_link(TcpLink)
+    numbers = [many.number() for _ in range(200)]
+
+    for index, number in enumerate(numbers):
+        many.send(number, value(f"many{index % 5}", index))
+
+    many.hear(20, lambda: all(number in many.answers for number in numbers))
+    statuses = [json.loads(many.answers[number][0])["status"] if number in many.answers else None for number in numbers]
+    check(None not in statuses and statuses.count(200) > 100, f"each of two hundred calls gets its answer, got {statuses.count(200)} done, {statuses.count(503)} busy and {statuses.count(None)} without one")
+
+    # Ninety connections of one address each ask for something slow at once, more than its place in line holds: the ones without room keep theirs and go on with the next packet
+    code = "ansekai.rpc('slow', function() local start = os.clock() while os.clock() - start < 0.02 do end return 1 end)"
+    plugin = panel("plugins/create", {"name": "slow", "source": code})["id"]
+    panel("plugins/publish", {"pluginId": plugin})
+    panel("module", {"module": "plugins", "mode": "tcp", "delivery": "reliable", "encryption": "chacha20_poly1305", "keyExchange": "tls"})
+    crowd = [RawLink(TcpLink(open_link(key, {"module": "plugins"}))) for _ in range(90)]
+    ask = {"method": "plugins.call", "params": {"name": "slow"}, "token": session["token"]}
+
+    for one in crowd:
+        one.send(1, ask)
+
+    time.sleep(3 * SLOWER)
+
+    for one in crowd:
+        one.send(2, ask)
+        check(one.hear(15 * SLOWER, lambda: 1 in one.answers and 2 in one.answers), f"a connection that found the server busy goes on, got {one.answers}")
+        check([json.loads(one.answers[number][0])["status"] for number in (1, 2)] == [200, 200] and list(one.answers) == [1, 2], f"and both of its calls are done in their order, got {one.answers}")
+
+
 def test_join_at_once():
     # A player who sees its match the moment the record is saved joins it: the room starts a little later, and nobody hears that it isn't there. That moment is
     # short, so the database makes it longer: the connection that saved a room reads slowly once, and only that one

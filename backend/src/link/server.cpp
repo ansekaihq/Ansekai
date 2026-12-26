@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -21,12 +22,13 @@
  * Usings
  */
 using ansekai::core::ThreadPool;
-using ansekai::link::Handler;
+using ansekai::link::Handlers;
 using ansekai::link::Server;
 using ansekai::link::ServerOptions;
 using ansekai::link::Session;
 using ansekai::link::SessionTable;
 using ansekai::link::Transport;
+using ansekai::link::Turn;
 
 using tsunagi::net::Address;
 using tsunagi::net::tcp::AcceptResult;
@@ -86,10 +88,12 @@ namespace
         tsunagi::Loop &loop;
         UdpSocket &socket;
         SessionTable &sessions;
-        const Handler &handler;
+        const Handlers &handlers;
         ThreadPool &blocking;
         std::unordered_map<uint64_t, Connection> connections;
         uint64_t next_connection = 0;
+        std::multimap<std::chrono::steady_clock::time_point, std::weak_ptr<Session>> later = {}; // Each once: what waits in it goes on then
+        tsunagi::Timer again = tsunagi::Timer(loop);
     };
 
     struct Route
@@ -196,35 +200,105 @@ namespace
         send_bytes(state, session, header + ansekai::link::seal(session.cipher, session.key, nonce, header, message));
     }
 
-    void run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string text);
+    bool run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, const std::string &text, bool keep = true);
+    void run_waiting(State &state, const std::shared_ptr<Session> &session);
 
-    // Start the messages whose turn came while they waited
-    void run_waiting(State &state, const std::shared_ptr<Session> &session)
+    // JSON starts with a brace, the binary format of rooms with a byte from 0x80
+    bool binary(std::string_view text)
     {
-        if (!session->running.empty())
+        return !text.empty() && static_cast<uint8_t>(text.front()) >= 0x80;
+    }
+
+    // Look at the sessions whose time came, and again when the next one is due
+    void look_later(State &state)
+    {
+        if (state.later.empty())
         {
             return;
         }
 
-        if (auto text = session->take_next())
+        auto wait = std::max<std::chrono::nanoseconds>(state.later.begin()->first - std::chrono::steady_clock::now(), std::chrono::milliseconds(1));
+
+        state.again.after(wait, [&state]
         {
-            run_message(state, session, session->next_id, std::move(*text));
+            for (auto now = std::chrono::steady_clock::now(); !state.later.empty() && state.later.begin()->first <= now;)
+            {
+                auto session = state.later.begin()->second.lock();
+
+                state.later.erase(state.later.begin());
+
+                if (session)
+                {
+                    session->looked_after = false;
+                    run_waiting(state, session);
+                }
+            }
+
+            look_later(state);
+        });
+    }
+
+    // Run the messages whose turn it is, a call holds up the ones behind it until it is done
+    void run_waiting(State &state, const std::shared_ptr<Session> &session)
+    {
+        while (session->running.empty())
+        {
+            auto id = session->turn(std::chrono::steady_clock::now());
+
+            if (!id)
+            {
+                // A call of a room goes on when the one before it had its time to come, its client may say nothing until then
+                if (auto due = session->goes_on(); due && !session->looked_after)
+                {
+                    session->looked_after = true;
+
+                    if (state.later.emplace(*due, session) == state.later.begin())
+                    {
+                        look_later(state);
+                    }
+                }
+
+                return;
+            }
+
+            const Session::Waiting &message = session->waiting.at(*id);
+            bool input = message.turn == Turn::Follows && binary(message.text);
+
+            // A newer input ran already, this one would bring back what the player did before
+            if (input && *id < session->newest_input)
+            {
+                session->take(*id);
+                send_message(state, *session, kResponse, *id, "");
+                continue;
+            }
+
+            // The threads have no room for it: it keeps its place, and the next packet of the client tries again
+            if (!run_message(state, session, *id, message.text, !input))
+            {
+                return;
+            }
+
+            session->newest_input = input ? *id : session->newest_input;
+            session->take(*id);
         }
     }
 
-    void finish_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string answer)
+    void finish_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string answer, bool keep)
     {
         session->running.erase(id);
 
-        if (session->ordered)
-        {
-            session->next_id = id + 1;
-        }
-
         send_message(state, *session, kResponse, id, answer);
 
-        session->keep_answer(id, std::move(answer));
-        run_waiting(state, session);
+        // The empty answers of many inputs would take the places of those a client may ask for again
+        if (keep)
+        {
+            session->keep_answer(id, std::move(answer), std::chrono::steady_clock::now());
+        }
+
+        if (session->ordered)
+        {
+            run_waiting(state, session);
+        }
     }
 
     // The push runs on any thread, the session is only touched on the thread of the loop
@@ -243,8 +317,8 @@ namespace
         });
     }
 
-    // Run the message on the thread pool, the answer comes back to the thread of the loop
-    void run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, std::string text)
+    // Run the message on the thread pool, the answer comes back to the thread of the loop. False when the pool has no room for it
+    bool run_message(State &state, const std::shared_ptr<Session> &session, uint32_t id, const std::string &text, bool keep)
     {
         session->running.insert(id);
 
@@ -257,31 +331,32 @@ namespace
 
         // Each address of a game stands in line by itself and the game has a share of the threads, nobody waits in front of the others
         ansekai::core::Lane lane{session->counts_for + "|" + ansekai::limits::source_of(session->ip), session->counts_for};
-        bool accepted = state.blocking.submit(lane, [&state, session, id, transport, ip = session->ip, channel = session->channel, text = std::move(text)]
+        bool accepted = state.blocking.submit(lane, [&state, session, id, transport, ip = session->ip, channel = session->channel, text, keep]
         {
             auto answer = std::make_shared<std::string>();
 
             // The next message of the session waits for this one, one that fails loses only its answer
             try
             {
-                *answer = state.handler(session->game_id, transport, ip, channel, text);
+                *answer = state.handlers.run(session->game_id, transport, ip, channel, text);
             }
             catch (const std::exception &error)
             {
                 std::cerr << "a message over " << transport << " failed: " << error.what() << std::endl;
             }
 
-            state.loop.post([&state, session, id, answer]
+            state.loop.post([&state, session, id, answer, keep]
             {
-                finish_message(state, session, id, std::move(*answer));
+                finish_message(state, session, id, std::move(*answer), keep);
             });
         });
 
-        // A busy server doesn't remember the message, the client tries again
         if (!accepted)
         {
             session->running.erase(id);
         }
+
+        return accepted;
     }
 
     void take_message(State &state, const std::shared_ptr<Session> &session, std::string_view message)
@@ -297,7 +372,7 @@ namespace
         // The answer of this one was lost
         if (auto answer = session->responses.find(id); answer != session->responses.end())
         {
-            send_message(state, *session, kResponse, id, answer->second);
+            send_message(state, *session, kResponse, id, answer->second.text);
             return;
         }
 
@@ -308,22 +383,38 @@ namespace
 
         if (!session->ordered)
         {
-            run_message(state, session, id, std::move(text));
+            run_message(state, session, id, text);
             return;
         }
 
-        if (id < session->next_id)
+        auto turn = state.handlers.turn(session->game_id, text);
+        auto now = std::chrono::steady_clock::now();
+
+        if (!session->is_new(id))
         {
-            return;
+            // The empty answer of a move or an input isn't kept, one that comes again gets it again
+            if (turn != Turn::Ordered && binary(text) && !session->waiting.contains(id))
+            {
+                send_message(state, *session, kResponse, id, "");
+            }
         }
-
-        if (id > session->next_id || !session->running.empty())
+        else if (auto answer = turn == Turn::Passes ? state.handlers.quick(session->game_id, text) : std::nullopt)
         {
-            session->wait(id, std::move(text));
-            return;
+            session->came(id, now);
+            send_message(state, *session, kResponse, id, *answer);
+        }
+        else if (session->wait(id, text, turn))
+        {
+            session->came(id, now);
+        }
+        else if (session->via == Transport::Tcp)
+        {
+            // Over UDP a call that finds no room comes again, over TCP nobody sends it again
+            session->came(id, now);
+            send_message(state, *session, kResponse, id, state.handlers.refusal(session->game_id, text));
         }
 
-        run_message(state, session, id, std::move(text));
+        run_waiting(state, session);
     }
 
     // An IPv4 client on a dual socket looks like ::ffff:1.2.3.4, the same client over HTTP like 1.2.3.4
@@ -479,8 +570,8 @@ namespace
     }
 } // namespace
 
-Server::Server(ServerOptions options, SessionTable &sessions, Handler handler)
-    : options_(std::move(options)), sessions_(sessions), handler_(std::move(handler)),
+Server::Server(ServerOptions options, SessionTable &sessions, Handlers handlers)
+    : options_(std::move(options)), sessions_(sessions), handlers_(std::move(handlers)),
       blocking_(kBlockingThreads, ansekai::core::PoolLimits{.queue = kBlockingQueue, .lane = 64, .group = kBlockingQueue / 4, .running = kBlockingThreads / 2})
 {
 }
@@ -495,7 +586,7 @@ void Server::run()
     auto listener = Listener::listen(loop, options_.address, options_.tcp_port);
     auto socket = UdpSocket::bind(loop, options_.address, options_.udp_port);
 
-    State state{loop, socket, sessions_, handler_, blocking_, {}};
+    State state{loop, socket, sessions_, handlers_, blocking_, {}};
     ansekai::core::Places places(options_.address_limit, ansekai::core::descriptors_for_connections() / 2);
 
     listener.on_accept([&state, &places](AcceptResult accepted)

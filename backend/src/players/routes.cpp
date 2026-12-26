@@ -702,6 +702,8 @@ Response ansekai::players::link_session(const Config &config, SessionTable &sess
         return ansekai::http::busy_response();
     }
 
+    session->once = session_game != access.game_id;
+
     // The address that asked over TLS is the client's, its packets get everything from the first one; nothing reads the session before its id leaves with the answer
     session->proven_ips.push_back(request.peer.starts_with("::ffff:") ? request.peer.substr(7) : request.peer);
 

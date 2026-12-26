@@ -222,16 +222,28 @@ On testi sırayla çalıştırır.
 `ansekai/link/sessions.hpp` dosyasını ağ olmadan test eder: oturumları bir `SessionTable` yapar, test link sunucusunun çağıracağı şeyleri çağırır.
 
 #### `messages_wait_for_their_turn()`
-Sıralı bir oturum, 1 eksikken 3, 2, 5 ve 4 id'leri için 16 KB'lık mesajlar alır: beklerler, `take_next` bir şey vermez. Çok ilerideki bir id (1000) ve 64 KB'nin üstüne bir bayt fazlası reddedilir; `waiting_bytes` ve ortak `held` 64 KB der. Sıraları gelince `take_next` her birini verir ve iki sayaç da 0'a döner. Hiç gelmeyen bir mesajın arkasındaki mesaj 5 saniye sonra hâlâ bekler, 11 saniye sonra gitmiştir (`give_up_waiting` zamanı argüman olarak alır).
+Bir modülün sıralı oturumu, 1 eksikken 3, 2, 5 ve 4 id'leri için 16 KB'lık mesajlar alır: beklerler, bir saat sonra da. 64 KB'nin üstüne bir bayt fazlası reddedilir; `waiting_bytes` ve ortak `held` 64 KB der. 1 gelince `turn` her birini sırayla verir ve iki sayaç da 0'a döner. İstemcisi hiçbir şey demeyen bir oturumda bekleyenler 5 saniye sonra durur, 11 saniye sonra gitmiştir (`give_up_waiting` zamanı argüman olarak alır). Bir modülde aynı mesajlar yeniden geldiklerinde sırasını korur, bir odada her biri geldiğinde çalışır.
+
+#### `a_lost_move_holds_up_nothing()`
+2 numaralı mesajın kaybolduğu bir oda oturumu: arkasındaki girdi hemen çalışır, bir çağrı onu 350 ms bekler ve o çağrının arkasındaki girdi arkasında kalır. Bir pong hepsini geçer. 2 yine de gelirse bir kez çalışır ve başka hiçbir şey yeniden çalışmaz. Zamanında gelen yerini korur, TCP üzerinde hiçbir şey beklemez. 9.000 hareketlik bir boşluktan önceki bir çağrı yine bir kez çalışır.
+
+#### `gaps_stay_small()`
+Bilerek açılan 100.000 boşluk, dört milyarlık bir boşluk ve en son numara: hiçbir zaman 65'ten fazla sıra ve 256'dan fazla atlanan id aralığı tutulmaz. UDP üzerindeki bir modülde sıradaki 32, diğer yerlerde 256 mesaj bekler, sonraki reddedilir ve yeniden geldiğinde yenidir. Geriye doğru gönderen bir istemci sınırların içinde kalır; bütün oturumların belleği doluyken yalnızca diğerlerinin beklediği mesaja yer vardır.
+
+#### `one_lost_input()`
+Saniyede 144 tane gelen bin girdiden biri kaybolur: diğer 999'u çalışır. Bir oyuncu bir boşluktan sonra hiçbir şey göndermezse sonuncunun ne zaman çalışacağını `goes_on` söyler.
+
+#### `a_bad_network(seed, once, loss)`
+Her türden 400 mesaj; onları yüzde 30'a kadar kaybeden, geç ve birden fazla kez getiren bir ağda, her seferinde başka bir tohumla 200 kez: gelen her biri tam bir kez çalışır, bir modülünkiler sırasıyla, ve geride hiçbir şey kalmaz.
 
 #### `answers_are_kept()`
-100 küçük cevabın son 64'ü kalır. 1 MB'lık bir cevap, ne kadar büyük olursa olsun, yalnızca kendini bırakır. Sırasız bir oturumda 2 ile 65 arasındakilerden sonra gelen 1 id'li cevap kalır, 2'ninki gider. Oturum gidince `held` yine 0'dır.
+Aynı anda gelen 400 küçük cevabın son 320'si kalır, 13 saniye sonra da 64'ü. 1 MB'lık bir cevap, ne kadar büyük olursa olsun, yalnızca kendini bırakır. Sırasız bir oturumda 2 ile 321 arasındakilerden sonra gelen 1 id'li cevap kalır, 2'ninki gider. Oturum gidince `held` yine 0'dır.
 
 #### `the_table_is_shared()`
 Bir adres (her seferinde yeni bir adresiyle bir IPv6 /64'ü) 512 oturum alır, başka bir oyun için de artık alamaz; başka bir adres hâlâ alır. Sonra çok sayıda adres bir oyunu doldurur: 20000'de durur, başka bir oyun devam eder. `remove_game` yerleri geri verir, adreslere de.
 
 #### `main()`
-Üçünü çalıştırır ve `link tests passed` yazar.
+Hepsini çalıştırır ve `link tests passed` yazar.
 
 ### `Ansekai/backend/tests/realtime_test.cpp` — gerçek zamanlı yollar, erişim kuralları, WebSocket çerçeveleri, Hub
 

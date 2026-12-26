@@ -18,6 +18,7 @@ __main__.py  (list of Step(...))
    |        |-- node sdk_room.mjs   (Web SDK in a room, prints JSON)
    +-- rooms.test_room_fairness
    +-- rooms.test_limit_races       -> many requests at once at a limit
+   +-- rooms.test_lost_messages     -> moves, inputs and calls that get lost over UDP and TCP
    +-- rooms.test_webtransport      -> aioquic client (+ optional real Chromium)
    +-- rooms.test_fps_example  ---- node sdk_fps.mjs
    +-- rooms.test_cubes_example --- node sdk_cubes.mjs
@@ -101,6 +102,12 @@ Proves that limits hold when many requests come at once, because counting and ad
 
 #### `test_join_at_once()`
 Two players get a match, and the connection that saved its room reads slowly once (a trigger, a view and `search_path`, only for that connection), so the room starts 0.7 seconds after its record. A player who joins meanwhile waits and gets a ticket, a guess is answered at once, and closing the room takes no time: it closes when its start is over.
+
+#### `class RawLink`
+A player over UDP or TCP whose packets the test can lose: it says which number a message has, sends it when it wants (`send`, `number`), keeps every answer and event (`hear`) and asks like an SDK, the same message again every 250 ms over UDP (`ask`). It answers the pings of the room.
+
+#### `test_lost_messages()`
+Over UDP and over TCP a player sends a hundred inputs in both formats and three never leave: the other 97 arrive in the room. They keep their order. A call behind a lost input is answered within two seconds, inputs and calls sent in turns arrive in turns, and after 11 seconds the player is still in the room. A leave of an old connection that comes after the player joined again takes nothing from the new one. Over UDP two calls whose first packet got lost keep their order, a call nobody waited for any more runs once however often it comes, an input that comes twice counts once, and one that comes after a newer one doesn't run any more. A module over UDP is strict: a write waits until the one before it came. At last 200 calls at once on one TCP connection each get an answer, done or `busy`, and ninety connections that ask for something slow at once, more than one address has places in line, all go on with their next packet. Before the fix 10 of the 97 arrived.
 
 #### `test_fps_example()`
 Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` keys), checks the docs page `kumi` mentions "(lag-compensation)" and "Get damage", then runs `sdk_fps.mjs` with a 120 s timeout. Passes when exit code is 0 and the last line is `ok`. Skipped with a printed message when node or the built SDK is missing.

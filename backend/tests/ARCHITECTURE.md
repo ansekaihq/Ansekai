@@ -426,6 +426,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_room_fairness`: Proves that one game flooding its rooms, or with rooms that take all of its time, does not stop the rooms of another game.
 - `test_limit_races`: Proves that the limits of rooms, templates, plugins, loops and deploy keys hold when many requests come at once.
 - `test_join_at_once`: Proves that a player who joins the moment its match is saved gets in.
+- `test_lost_messages`: Proves that a move, an input or a call that gets lost over UDP or TCP stops nothing behind it, that calls and inputs keep their order and run once, and that no call is forgotten when the threads are full.
 - `test_fps_example`: Loads the FPS example from `SDKs/web/examples/fps` (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), publishes the arena as a room template (tick 32, max 12 players, `playersOpen`) and the profile as a plugin, sets Player Data rules (`kills`, `deaths`, `wins` are `server` ...
 - `test_cubes_example`: Same idea for Cube Party, the Godot demo room (`SDKs/godot/demo/cubes.luau` and `cubes.kumi.json`): a template with tick 16, max 16, `emptyClose` 60, `playersOpen`.
 - `test_webtransport`: Tests rooms and modules over WebTransport (QUIC/HTTP3 in a browser) using the `aioquic` Python library; skipped if it is not installed.
@@ -656,7 +657,11 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `link_test.cpp`
 
-- `messages_wait_for_their_turn`: Messages that come before their turn wait up to 32 ids ahead and 64 KB, come out in order, and go after 10 seconds without the missing one.
+- `messages_wait_for_their_turn`: Messages of a module that come before their turn wait, 64 KB of them, come out in order, and go when their client says nothing for 10 seconds.
+- `a_lost_move_holds_up_nothing`: In a room a call waits 350 ms for a missing message, inputs and pongs don't, and one that comes late runs once.
+- `gaps_stay_small`: Gaps, skipped ids and what waits stay few, whatever a client sends.
+- `one_lost_input`: Of a thousand inputs only the lost one is missing.
+- `a_bad_network`: Hundreds of messages over a network that loses, delays and repeats them each run exactly once.
 - `answers_are_kept`: The last 64 answers and 128 KB stay, the newest one always does, also when its id is the smallest, and a session that is gone keeps nothing.
 - `the_table_is_shared`: 512 sessions of one address (an IPv6 /64 is one), 20000 of one game, and `remove_game` gives both back.
 

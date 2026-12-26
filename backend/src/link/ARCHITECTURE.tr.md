@@ -62,13 +62,19 @@ take_message:
    bu id için cevap saklı mı? -> tekrar gönder
    çalışıyor mu?              -> yok say
    sırasız                    -> çalıştır
-   sıralı: id < next_id       -> yok say (eski)
-           id > next_id veya bir şey çalışıyor -> wait (32 ilerisi, 64 KB, 10 sn)
-           yoksa çalıştır
+   sıralı: daha önce geldi    -> yok say; bir hareket ya da girdi boş cevabını yeniden alır
+           Passes  (odanın hareketi, ack'i, pong'u) -> hemen quick, bir çağrı çalışırken bile
+           Follows (odanın girdisi)                 -> önündeki, gelmiş çağrıların arkasında
+           Ordered (başka her şey)                  -> önündeki her mesajın arkasında
+run_waiting: hiçbir şey çalışmıyorken bekleyenlerin (256, 64 KB; UDP üzerindeki bir modülde sıradaki 32) en küçüğünün sırasıdır: run_message
+   çalışan en yeni girdiden eski bir girdi -> boş cevap, çalışmaz
+   eksik bir mesaj: UDP üzerinde modül -> beklenir, cevabı gelene kadar gönderilir
+                    UDP üzerinde oda   -> 350 ms, sonra atlanır; gelirse yine bir kez çalışır
+                    TCP                -> hemen atlanır, orada hiçbir şey sırasız gelmez
 run_message: running.insert(id); ThreadPool.submit(lane = counts_for|adres, grup = counts_for, Handler)
-   (reddedilirse unut; istemci tekrar yollar)
-loop.post -> finish_message: running.erase; next_id = id+1 (sıralıysa);
-             send_message(kResponse); keep_answer (64, 128 KB); run_waiting
+   (reddedilirse: yerini korur, istemcinin bir sonraki paketi yeniden dener)
+loop.post -> finish_message: running.erase;
+             send_message(kResponse); keep_answer (64, son 12 sn'ninkilerden 320, 128 KB; girdininki değil); run_waiting
 ```
 
 ### 2.3 Push
@@ -116,9 +122,10 @@ Veritabanı yok, dosya yok. Yeniden başlatınca bütün oturum durumu kaybolur;
 | Ne ters gider | Ne olur |
 |---|---|
 | kötü etiket, eski sayaç, bilinmeyen oturum, kötü sürüm, kısa paket | atılır, cevap yok |
-| havuz kuyruğu, şerit ya da grup dolu | mesaj unutulur, istemci tekrar yollar |
-| 32'den fazla ilerideki bir mesaj ya da 64 KB'den fazla bekleyen | atılır, istemci tekrar yollar |
-| sırası gelen mesaj 10 sn gelmez | arkasındakiler bırakılır, istemci tekrar yollar |
+| havuz kuyruğu, şerit ya da grup dolu | mesaj yerini korur ve istemcisinin bir sonraki paketi yeniden dener |
+| 256'dan fazla mesaj ya da 64 KB'den fazlası bekliyor | UDP: atılır, istemci çağrıyı tekrar yollar; TCP: `busy` ile cevaplanır |
+| bir odanın hareketi ya da girdisi kaybolur | hiçbir şey onu beklemez, arkasındaki çağrı 350 ms sonra devam eder |
+| bir istemci 10 sn hiçbir şey demez | bekleyenler bırakılır, yeniden gelirse çalışır |
 | bir adresin bütün TCP yerleri dolu | yeni bağlantı hemen kapanır |
 | TCP karşısı okumuyor (`writable()` false) ya da tampon alınamıyor | bağlantı kapatılır |
 | TCP çerçevesi 16 KiB'den büyük ya da `pending` 4 + 2*16 KiB'den büyük | bağlantı kapatılır |
@@ -142,16 +149,17 @@ JSON içeriğini `Handler` denetler; çağıranlar `key_for` içine 32 bayt anah
 - Oturum: toplam 200000, oyun başına 20000, adres başına 512.
 - Loop: 1024 giriş, her biri 2048 baytlık 1024 alma tamponu (pratik UDP paket sınırı). TCP paketi en çok 16384.
 - Havuz: 8 thread, kuyruk 1024, şerit 64, grup 256 ve 4 thread.
-- Oturum başına: 32 bekleyen (64 KB), 64 saklı cevap (128 KB), 4 kanıtlı adres, pencere 64.
+- Oturum başına: 256 bekleyen (64 KB), 64 boşluk, 256 atlanan id aralığı, 64 saklı cevap, son 12 sn'ninkilerden 320 (128 KB), 4 kanıtlı adres, pencere 64.
 - Handler'lar dışında her şey tek thread'de, bu yüzden hızlı kalmalı. Şifre getirme (fetch) bir kez yapılır.
 
 ## 8. Nasıl test edilir
 
 - `backend/tests/e2e/connections.py`: `test_links` (mühürlü TCP ve UDP linkleri, KEM linki), `test_link_new_address` (adres değişimi ve kanıt), `test_limits`, `test_exclusive_connections`.
+- `backend/tests/e2e/rooms.py`: `test_lost_messages` (UDP ve TCP üzerinde kaybolan hareketler, girdiler ve çağrılar, bir de iş parçacıklarının yerinden fazla çağrı).
 - `backend/tests/e2e/clients.py`: protokolü konuşan Python istemcileri (`UdpLink`, `open_link`, `kem_link`, `udp_from`).
 - `backend/tests/e2e/security.py`: hiçbir şey yollamayan link bağlantısının kapatıldığı test.
 - `backend/tests/e2e/fuzz.py`: link'in TCP ve UDP portlarına gürültü.
-- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `answers_are_kept`, `the_table_is_shared` (`Session` ve `SessionTable` sınırları, ağ olmadan). (unclear: SDK repolarının kendi testleri olup olmadığı.)
+- `backend/tests/link_test.cpp`: `messages_wait_for_their_turn`, `a_lost_move_holds_up_nothing`, `gaps_stay_small`, `a_bad_network`, `answers_are_kept`, `the_table_is_shared` (`Session` ve `SessionTable` sınırları, ağ olmadan). (unclear: SDK repolarının kendi testleri olup olmadığı.)
 
 ## 9. Nasıl eklenir ya da değiştirilir
 

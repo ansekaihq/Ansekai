@@ -61,7 +61,7 @@ Daha derin tasarım (parçalar, akışlar, kilitler, hatalar, testler) [ARCHITEC
 - **Tekrar oynatma penceresi**: 64 sayaçlık kayan pencere (`Session::accept_counter`). Tekrar eden sayaç atılır.
 - **KEM**: anahtar kapsülleme. İstemci bir açık anahtar yollar, sunucu sadece istemcinin açabileceği bir gizli değer üretir. `derive_key` bunu TLS anahtarıyla karıştırır; biri kırılsa yetmez.
 - **Mesaj türleri**: 1 istek, 2 cevap, 3 push, 4 probe, 5 probe cevabı.
-- **Sıralı oturum**: mesajlar id sırasıyla çalışır; erken gelenler bekler (en fazla 32 ilerisi, 64 KB ve 10 sn).
+- **Sıralı oturum**: mesajlar id sırasıyla çalışır; erken gelenler bekler (en fazla 256 tane ve 64 KB, UDP üzerindeki bir modülde sıradaki 32). Bir odada kaybolan bir hareketi ya da girdiyi hiçbir şey uzun süre beklemez.
 - **Saklanan cevaplar**: son 64 cevap (128 KB) tutulur; tekrar gelen bir istek sadece cevabı yineletir.
 - **Paylar**: bir oyunun, odalarının oturumlarıyla birlikte (`counts_for`), oturum tablosunun onda biri ve havuzun iş parçacıklarının yarısı, bir adresin 512 oturumu ve 256 TCP bağlantısı olabilir.
 - **Adres kanıtı**: kanıtlanmamış bir UDP adresi, yolladığının en fazla 3 katını alabilir; sunucu başkasını boğmak için kullanılamaz. Probe adresi kanıtlar.

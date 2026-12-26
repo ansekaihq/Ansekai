@@ -429,7 +429,7 @@ Bir oyuncunun söylediği şeyin ana işleyicisi. `{status, body}` JSON'u dönd�
 - `ack`: `acked`'i `data.seq`'ten yükseltir (işaretsiz). 200.
 - `pong`: `take_pong(player, data.time, now)`. 200.
 - `message`: data var olmalı, `data::storable` olmalı ve `data::kMaxValueSize`'dan büyük olmamalı; aksi halde 400 `invalid_message`. `takes_message` hayır derse: 429 `room_busy`. Aksi halde `add_message` ve 202.
-- `leave`: `gone(player)`; 200. (`kicked`'e eklemez.)
+- `leave`: `gone(player)`; 200. Oyuncu artık odada başka bir bağlantıyla duruyorsa geç kalmış bir ayrılma hiçbir şeyi değiştirmez. (`kicked`'e eklemez.)
 - `sync.spawn`: yalnızca ikili seat'ler için (400 `sync_needs_binary`); `sync.spawn(player, data, now)` çağırır; nesne id'sini ya da sync'ten gelen hata metnini döndürür.
 - `sync.list`: bu oyuncuya görünen her nesne (`sync.everything(player)`), bir snapshot içinde bilinmeyen bir nesne gören istemci için (bir UDP olayı kaybolabilir, bir çağrı yeniden denenir).
 - `sync.despawn`: tamsayı bir `object` >= 0 gerekir (32 bite kırpılır); `sync.despawn` kabul ettiyse 200, aksi halde 404 `object_not_found`.
@@ -457,6 +457,15 @@ WebTransport yolu: her zaman ikili, `datagrams = true` ile (yani `viewer.reliabl
 
 ##### `link_message(socket_game, channel, message)`
 TCP/UDP yolu. 0x80 ya da daha büyük bir ilk bayt ikili biçim demektir; aksi halde bir modül çağrısı biçiminde JSON: `{"method": <type>, "params": {"data": ...}}` (method, türdür) ve yanıt `{status, body}` JSON'udur. `guarded` içinde sarılıdır.
+
+##### `link_turn(message)`
+Bir link mesajının sırada nasıl duracağı (`link::Turn`), ilk baytına göre: bir hareket, ack ve pong her şeyi geçer, bir girdi önünde duran, gelmiş çağrıları izler, başka her şey sıralıdır. JSON'da metnin başına yakın bir `ack` ya da `pong` izler, bir girdi ise çağrı gibi görünür ve onun gibi bekler; yanlış bir tahmin yalnızca mesajın ne kadar beklediğini değiştirir.
+
+##### `link_quick(socket_game, message)`
+Bir link'in hareketi, ack'i ya da pong'u için `socket_quick`, diğerleri için hiçbir şey. Bir girdinin okunması daha uzun sürer ve çağrılarla aynı sırada kalır, bu yüzden havuzdan geçer. Link sunucusunun tek thread'inde çalışır; bu yüzden `socket_quick`'in fırlattığını yakalar, loglar ve boş bir metinle cevaplar.
+
+##### `link_refusal(message)`
+TCP üzerinde yer bulamayan bir link mesajı için meşgul (503): ikili biçimde `socket_refusal`, JSON'da `{status, body}`. Modüller de onu kullanır.
 
 ##### `game_of_socket(socket_game)`
 `room:<oda>:<oyuncu>` içinden odayı alır (`socket_target`) ve o odanın `game_id`'sini döndürür; bir odanın soketi olmayan id olduğu gibi döner, gitmiş bir oda kendi id'sini verir. Bir odanın bütün oyuncularının çağrıları bununla odanın oyunu olarak sıraya girer. Çağıranlar: HTTP sunucusunun `Sockets::counts_for`'u (`main.cpp`) ve `webtransport/server.cpp`'nin oda oturumları.

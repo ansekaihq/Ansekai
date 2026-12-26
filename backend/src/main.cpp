@@ -322,12 +322,18 @@ int main(int argc, char **argv)
         ansekai::rooms::forget_lost(ansekai::db::thread_connection());
 
         ansekai::link::Server link({.address = config.link_address, .tcp_port = config.tcp_port, .udp_port = config.udp_port, .address_limit = config.address_limit},
-                                   sessions, [](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
-                                   {
-                                       // A session of a room was opened with its ticket, everything else belongs to the modules of a game
-                                       return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::link_message(game_id, channel, message)
-                                                                                                 : ansekai::players::link_call(game_id, transport, ip, channel, message);
-                                   });
+                                   sessions,
+                                   {[](const std::string &game_id, std::string_view transport, std::string_view ip, const std::shared_ptr<ansekai::realtime::Channel> &channel, std::string_view message)
+                                    {
+                                        // A session of a room was opened with its ticket, everything else belongs to the modules of a game
+                                        return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::link_message(game_id, channel, message)
+                                                                                                  : ansekai::players::link_call(game_id, transport, ip, channel, message);
+                                    },
+                                    [](const std::string &game_id, std::string_view message)
+                                    { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::link_quick(game_id, message) : std::nullopt; },
+                                    [](const std::string &game_id, std::string_view message)
+                                    { return game_id.starts_with(ansekai::rooms::kSocketPrefix) ? ansekai::rooms::link_turn(message) : ansekai::link::Turn::Ordered; },
+                                    [](const std::string &, std::string_view message) { return ansekai::rooms::link_refusal(message); }});
 
         std::unique_ptr<ansekai::webtransport::Server> webtransport;
 

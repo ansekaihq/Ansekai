@@ -429,7 +429,7 @@ The main handler of what a player says. Returns `{status, body}` JSON. Steps: ro
 - `ack`: raises `acked` from `data.seq` (unsigned). 200.
 - `pong`: `take_pong(player, data.time, now)`. 200.
 - `message`: data must exist, be `data::storable` and not bigger than `data::kMaxValueSize`; else 400 `invalid_message`. When `takes_message` says no: 429 `room_busy`. Else `add_message` and 202.
-- `leave`: `gone(player)`; 200. (It does not add to `kicked`.)
+- `leave`: `gone(player)`; 200. When the player is in the room with another connection by now, a leave that was held up changes nothing. (It does not add to `kicked`.)
 - `sync.spawn`: only for binary seats (400 `sync_needs_binary`); calls `sync.spawn(player, data, now)`; returns the object id or the error text from sync.
 - `sync.list`: every object visible to this player (`sync.everything(player)`), for a client that saw an unknown object in a snapshot (a UDP event may be lost, a call is retried).
 - `sync.despawn`: needs an integer `object` >= 0 (clamped to 32 bits); 200 if `sync.despawn` accepted it else 404 `object_not_found`.
@@ -457,6 +457,15 @@ WebTransport path: always binary, with `datagrams = true` (so `viewer.reliable =
 
 ##### `link_message(socket_game, channel, message)`
 TCP/UDP path. A first byte of 0x80 or more means the binary format; otherwise JSON shaped like a module call: `{"method": <type>, "params": {"data": ...}}` (the method is the type), and the reply is the `{status, body}` JSON. Wrapped in `guarded`.
+
+##### `link_turn(message)`
+How a message of a link stands in line (`link::Turn`), by its first byte: a move, an ack and a pong pass everything, an input follows the calls before it that are here, everything else is ordered. In JSON an `ack` or a `pong` near the start of the text follows, and an input looks like a call and waits like one; a wrong guess only changes how long the message waits.
+
+##### `link_quick(socket_game, message)`
+`socket_quick` for a move, an ack or a pong of a link, nothing for any other. An input takes longer to read and stays in line with the calls, so it goes over the pool. It runs on the one thread of the link server, so it catches what `socket_quick` throws, logs it and answers with an empty text.
+
+##### `link_refusal(message)`
+Busy (503) for a message of a link over TCP that finds no room: `socket_refusal` for the binary format, `{status, body}` in JSON. Modules use it too.
 
 ##### `game_of_socket(socket_game)`
 Takes the room out of `room:<room>:<player>` (`socket_target`) and returns the `game_id` of that room; an id that is no socket of a room comes back as it is, and a room that is gone gives its own id. The calls of all players of a room stand in line as the game of the room with it. Callers: `Sockets::counts_for` of the HTTP server (`main.cpp`) and the room sessions of `webtransport/server.cpp`.

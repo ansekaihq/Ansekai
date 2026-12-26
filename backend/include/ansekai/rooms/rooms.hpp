@@ -181,6 +181,16 @@ namespace ansekai::rooms
     // The same over TCP or UDP: a ticket gets a key over TLS, then the link server brings the messages
     http::Response open_link(const core::Config &config, const http::Request &request);
     std::string link_message(const std::string &socket_game, const std::shared_ptr<realtime::Channel> &channel, std::string_view message);
+
+    // How a message of a link stands in line, a move doesn't wait for a call
+    link::Turn link_turn(std::string_view message);
+
+    // Like socket_quick for a move, an ack or a pong of a link, empty for anything else
+    std::optional<std::string> link_quick(const std::string &socket_game, std::string_view message);
+
+    // Busy for a message of a link that finds no room, of a room or of a module
+    std::string link_refusal(std::string_view message);
+
     void watch_sessions(link::SessionTable &table);
 
     // Run rooms.join or rooms.current for a signed in player, through HTTP or the socket of the game

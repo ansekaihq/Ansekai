@@ -245,8 +245,8 @@ The game a socket counts for: the game of the room for a socket of a room, its o
 #### `session_message`
 Same as `socket_message` but over WebTransport: CONNECT shows the ticket to `socket_accept`, then packets are binary and state goes in datagrams.
 
-#### `open_link`, `link_message`, `watch_sessions`
-Same over TCP or UDP: a ticket gets a key over TLS, then the link server brings the messages. `watch_sessions` follows the session table.
+#### `open_link`, `link_message`, `link_turn`, `link_quick`, `link_refusal`, `watch_sessions`
+Same over TCP or UDP: a ticket gets a key over TLS, then the link server brings the messages. `link_turn` says how one stands in line, `link_quick` takes a move, an ack or a pong without the pool, `link_refusal` is the busy answer. `watch_sessions` follows the session table.
 
 #### `client_call(access, method, params, token)`
 Runs `rooms.join` or `rooms.current` for a signed-in player, over HTTP or the game socket.

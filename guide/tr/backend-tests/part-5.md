@@ -18,6 +18,7 @@ __main__.py  (list of Step(...))
    |        |-- node sdk_room.mjs   (Web SDK in a room, prints JSON)
    +-- rooms.test_room_fairness
    +-- rooms.test_limit_races       -> many requests at once at a limit
+   +-- rooms.test_lost_messages     -> moves, inputs and calls that get lost over UDP and TCP
    +-- rooms.test_webtransport      -> aioquic client (+ optional real Chromium)
    +-- rooms.test_fps_example  ---- node sdk_fps.mjs
    +-- rooms.test_cubes_example --- node sdk_cubes.mjs
@@ -101,6 +102,12 @@ Odalarını dolduran bir oyunun başka bir oyunun odalarını durdurmadığını
 
 #### `test_join_at_once()`
 İki oyuncu eşleşir ve odalarını kaydeden bağlantı bir kez yavaş okur (bir trigger, bir view ve `search_path`, yalnızca o bağlantı için); böylece oda kaydından 0,7 saniye sonra başlar. Bu arada katılan bir oyuncu bekler ve bilet alır, bir tahmin hemen cevaplanır ve odayı kapatmak zaman almaz: başlatması bitince kapanır.
+
+#### `class RawLink`
+UDP ya da TCP üzerinde, paketlerini testin kaybedebildiği bir oyuncu: bir mesajın numarasını kendisi söyler, istediği zaman gönderir (`send`, `number`), her cevabı ve olayı saklar (`hear`) ve bir SDK gibi sorar, UDP üzerinde aynı mesajı 250 ms'de bir yeniden (`ask`). Odanın ping'lerine cevap verir.
+
+#### `test_lost_messages()`
+Bir oyuncu UDP ve TCP üzerinden iki biçimde de yüz girdi gönderir, üçü hiç yola çıkmaz: diğer 97'si odaya ulaşır. Sıraları da bozulmaz. Kaybolan bir girdinin arkasındaki çağrı iki saniye içinde cevaplanır, sırayla gönderilen girdilerle çağrılar sırayla ulaşır ve 11 saniye sonra oyuncu hâlâ odadadır. Oyuncu yeniden katıldıktan sonra gelen, eski bağlantıya ait bir ayrılma yenisinden hiçbir şey almaz. UDP üzerinde ilk paketi kaybolan iki çağrı sırasını korur, artık kimsenin beklemediği bir çağrı kaç kez gelirse gelsin bir kez çalışır iki kez gelen bir girdi bir kez sayılır ve daha yenisinden sonra gelen bir girdi artık çalışmaz. UDP üzerindeki bir modül katıdır: bir yazma, önündeki gelene kadar bekler. En sonda tek bir TCP bağlantısında aynı anda 200 çağrının her biri bir cevap alır, yapılmış ya da `busy`; aynı anda yavaş bir şey isteyen doksan bağlantının, tek bir adresin sıradaki yerinden fazlasının, hepsi sonraki paketiyle devam eder. Düzeltmeden önce 97'nin 10'u ulaşıyordu.
 
 #### `test_fps_example()`
 FPS örneğini `SDKs/web/examples/fps` içinden yükler (`arena.luau`, `arena.kumi.json`, `profile.luau`, `profile.kumi.json`), arena'yı bir oda şablonu olarak yayımlar (tick 32, en fazla 12 oyuncu, `playersOpen`) ve profile'ı bir eklenti olarak yayımlar, Player Data kurallarını ayarlar (`kills`, `deaths`, `wins` birer `server` anahtarıdır), `kumi` dokümantasyon sayfasında "(lag-compensation)" ve "Get damage" geçtiğini kontrol eder, sonra `sdk_fps.mjs`'i 120 sn zaman aşımıyla çalıştırır. Çıkış kodu 0 ve son satır `ok` ise geçer. node ya da derlenmiş SDK yoksa bir mesaj yazdırılarak atlanır.
