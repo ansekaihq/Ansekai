@@ -58,7 +58,7 @@ Kim kullanır: Next bunu derleme zamanında (`next build`) ve başlangıçta oku
 
 ### `package.json` — ad, sürüm, script'ler ve bağımlılıklar
 
-Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.19.0` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
+Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.20.0` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
 
 #### Script'ler
 - `dev`: `node server.mjs --dev`. Geliştirmede `next dev` yerine kendi sunucumuzu çalıştırır; böylece başlık damgalama uygulanır.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.20.0
 
 - Security: a 3D world or an uploaded level can't end the server any more, however its bodies lie. An ordinary level is built like before.
 - Security: when the server itself ends twice in a day while code of a game runs, the code of that game rests on this server for a day, and longer when it happens again, whatever the game changes. No other game with the same code pays for it, and an account whose games did it three times rests with all of them. Its loops wait and start by themselves after that. The network page of the admin shows what rests on each server and lets it run again.

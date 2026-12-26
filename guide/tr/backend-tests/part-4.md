@@ -134,7 +134,7 @@ Büyük hikâye testi. `admin` yönetici çerezidir, `path` gizli yönetici yolu
 
 - Kurulum bir ağ kurdu: sayfa id'sini (12 hex) verir, açık kod ve anahtar yoktur; main ilk üyedir (rol main, durum alive); ağ sayfası yalnızca yöneticiye açıktır (yanlış yönetici yolu 404 verir).
 - Bir katılım kodu (`join_code`) `ansekai-join:<id>:<64 hex>:<main'in ticket anahtarı>:<main'in adı>` biçimindedir; veritabanında yalnızca SHA-256'sı vardır; onu yalnızca admin yapar.
-- Katılma (`POST /api/network/join`): yanlış bir kod, kod olmayan bir metin, ağ anahtarı ve başka bir ağın kodu 403 `wrong_join_code` verir; bir sunucunun adresi olmayan adlar (`-o.example.com`, bir yol, addan önce bir kullanıcı) 400 `invalid_name` verir; main'in kendi adı 409 verir. Tek bir ad için olan bir kod başkasını almaz; geri alınan (`uninvite`) ya da bir saatten eski bir kod hiçbir şeyi açmaz. Yalnızca 5 ile 6 arası biçimleri destekleyen bir node 426 `protocol_unsupported` alır. `X-Ansekai-Protocol: 9` başlığı 426 verir. Ağ sayfası main için "1.19.0" yazılımını, biçim 3'ü ve protokol `[2, 3]`'ü gösterir (not: sürüm numarası testte yazılıdır, bu yüzden sürüm artırımı testi bozar).
+- Katılma (`POST /api/network/join`): yanlış bir kod, kod olmayan bir metin, ağ anahtarı ve başka bir ağın kodu 403 `wrong_join_code` verir; bir sunucunun adresi olmayan adlar (`-o.example.com`, bir yol, addan önce bir kullanıcı) 400 `invalid_name` verir; main'in kendi adı 409 verir. Tek bir ad için olan bir kod başkasını almaz; geri alınan (`uninvite`) ya da bir saatten eski bir kod hiçbir şeyi açmaz. Yalnızca 5 ile 6 arası biçimleri destekleyen bir node 426 `protocol_unsupported` alır. `X-Ansekai-Protocol: 9` başlığı 426 verir. Ağ sayfası main için "1.20.0" yazılımını, biçim 3'ü ve protokol `[2, 3]`'ü gösterir (not: sürüm numarası testte yazılıdır, bu yüzden sürüm artırımı testi bozar).
 - `ANSEKAI_INSECURE_NETWORK=false` ile başlatılan bir node, düz HTTP üzerindeki bir main'i ve IP olan bir adı (`insecure_name`) reddeder.
 - Normal bir node: dış bir istemci adresinden `/api/setup` 404 verir (kurulum yalnızca yereldir); kod olmayan bir metin `invalid_code` verir; cevap vermeyen bir main `main_unreachable` verir; bölge olarak `<b>` `invalid_region` verir; yanlış bir kod `wrong_join_code` verir; main'in başka bir anahtarını taşıyan bir kod, o adresteki sunucu ne cevaplarsa cevaplasın `main_unreachable` verir; doğru kurulum üye listesiyle 201 verir; ikinci kurulum 404 verir.
 - Node'un sitesi yoktur: `/api/site` `role: node` der; `/api/games` ve `/api/auth/login` 404 verir; oyuncu giriş rotası vardır (kötü anahtar için 401).
@@ -238,7 +238,7 @@ Oyun silmeyi kanıtlar. Yardımcılar `create` (bir oyun yapar ve e-posta/şifre
 
 #### `test_holds(admin, path, node, node_url)`
 
-Hesaplar üzerindeki yönetici hold'larını (suspend, ban) kanıtlar. Node'u döndürür (yeniden başlamış olabilir). İddialar: yönetici listesi `/api/admin/users` hesapları/oyunları/hold'lu olanları sayar; arama çalışır; yönetici olmayanlar 404 alır; yönetici kendine hold koyamaz (`cannot_hold_admin`). Bağlı bir oyun istemcisi soketi, sahibi askıya alındığında (suspend) saniyeler içinde kesilir (`closed_soon`); oyuncu girişi `game_stopped` verir; panel hâlâ açılır ama bir değişiklik 403 `account_suspended` verir; `/api/auth/me` hold'u gösterir. Kaldırmak oyunları yeniden başlatır. Bir ban hesabın oturumunu kapatır, giriş 403 `account_banned` verir. `status_until` süresi geçmiş bir hold her iki veritabanında da yok sayılır. Home kapalıyken, planı iptal etmek ve askıya almak main tarafından hatırlanır ve yeniden başlatmadan sonra iletilir (node planı `solo` olur). `/api/admin/observe` yazılımı "1.19.0" olarak, Scylla'yı `lastShared` ile bağlı olarak, her üyeyi çağrı sayılarıyla ve temizlenmiş oyunları ve hesapları gösterir.
+Hesaplar üzerindeki yönetici hold'larını (suspend, ban) kanıtlar. Node'u döndürür (yeniden başlamış olabilir). İddialar: yönetici listesi `/api/admin/users` hesapları/oyunları/hold'lu olanları sayar; arama çalışır; yönetici olmayanlar 404 alır; yönetici kendine hold koyamaz (`cannot_hold_admin`). Bağlı bir oyun istemcisi soketi, sahibi askıya alındığında (suspend) saniyeler içinde kesilir (`closed_soon`); oyuncu girişi `game_stopped` verir; panel hâlâ açılır ama bir değişiklik 403 `account_suspended` verir; `/api/auth/me` hold'u gösterir. Kaldırmak oyunları yeniden başlatır. Bir ban hesabın oturumunu kapatır, giriş 403 `account_banned` verir. `status_until` süresi geçmiş bir hold her iki veritabanında da yok sayılır. Home kapalıyken, planı iptal etmek ve askıya almak main tarafından hatırlanır ve yeniden başlatmadan sonra iletilir (node planı `solo` olur). `/api/admin/observe` yazılımı "1.20.0" olarak, Scylla'yı `lastShared` ile bağlı olarak, her üyeyi çağrı sayılarıyla ve temizlenmiş oyunları ve hesapları gösterir.
 
 #### `test_releases(admin, path)`
 
@@ -267,7 +267,7 @@ Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `
 
 ## Dikkat edilecek noktalar
 
-- Test "1.19.0" sürümünü birebir kontrol eder (`test_network`, `test_holds`). Sürüm artırımı, test değiştirilene kadar bunları bozar.
+- Test "1.20.0" sürümünü birebir kontrol eder (`test_network`, `test_holds`). Sürüm artırımı, test değiştirilene kadar bunları bozar.
 - Sıra önemlidir: `test_network` diğer testleri kendisi çağırır ve node'u ileri geri aktarır; `test_holds` ve `test_updates` yeni bir süreç olabilecek bir node döndürür. Her zaman döndürülen node'u kullanın.
 - `__main__.py` içindeki bir yorum, metrics adımının ağ testlerinden önce çalışması gerektiğini söyler, çünkü onlar yeni oyunların gidebileceği üyeler bırakır.
 - Birçok bekleme gossip hızına bağlıdır; yavaş bir makine daha büyük zaman sınırları ister.
@@ -281,7 +281,7 @@ Node'lar için sürüm indirme rotalarını kanıtlar. `/api/network/release`, `
 - Yeni bir üye rotası testi eklemek için: `network.py` içine bir fonksiyon yazın, çağrıyı `member_call(base, path, body, member, signer)` ile kurun ve imzalayıcı olarak `member_private(NODE_DATABASES[0])` kullanın. Onu `test_network` içinde doğru noktadan (üyeler alive iken) çağırın.
 - Bir gossip saldırısı eklemek için: `gossip_packet(message, packet_format, signer)` kullanın ve `test_gossip_attacks` içinde bir UDP soketiyle `("127.0.0.1", GOSSIP_PORT)` adresine gönderin.
 - Çalıştırmaya yeni bir adım eklemek için: `__main__.py` içinde `test_rollouts`'tan sonra `Step(network, network.test_x, needs="admin")` ekleyin.
-- Bir sürümden sonra sürüm kontrolünü güncellemek için: `test_network` ve `test_holds` içindeki "1.19.0" metinlerini değiştirin.
+- Bir sürümden sonra sürüm kontrolünü güncellemek için: `test_network` ve `test_holds` içindeki "1.20.0" metinlerini değiştirin.
 
 ### `Ansekai/backend/tests/e2e/oauth.py` — OAuth 2.1 ve MCP sunucusu
 
