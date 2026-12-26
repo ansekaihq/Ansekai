@@ -21,9 +21,9 @@ on:
         description: Names of end to end tests, like "test_setup test_worlds". Empty runs all of them
         default: ""
 
-# A run of a few tests by hand goes beside the others
+# A run of a few tests by hand and those of the clock go beside the others: a late one of the night would end the run of a push
 concurrency:
-  group: backend-${{ github.ref }}${{ inputs.tests && format('-{0}', github.run_id) || '' }}
+  group: backend-${{ github.ref }}${{ (inputs.tests || github.event_name == 'schedule') && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 # Read only, a job that writes asks for it on its own
