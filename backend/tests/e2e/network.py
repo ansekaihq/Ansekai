@@ -1362,26 +1362,26 @@ def test_member_keys(admin, path, network, node_url, second_url):
     # nothing below zero, and the end of a room once
     owner = new_account("beat.owner@example.com")
     game = json.loads(create_game(owner, "Beat Game")[2])["game"]["id"]
-    room = main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, created_at) "
-                    f"VALUES ('{game}', 'beat', 1, '{node_url}', 'Europe', 8, now() + interval '1 hour', now() - interval '60 seconds') RETURNING id").splitlines()[0]
+    room = main_sql(f"INSERT INTO rooms (game_id, template_name, version, node, region, tick_rate, closes_at, created_at, beat_at) "
+                    f"VALUES ('{game}', 'beat', 1, '{node_url}', 'Europe', 8, now() + interval '1 hour', now() - interval '60 seconds', now() - interval '60 seconds') RETURNING id").splitlines()[0]
 
     def loops():
         return json.loads(call("GET", f"/api/game/usage?id={game}", cookie=owner)[2])["bill"]["estimate"]["loops"]
 
     huge = {"ticks": 10 ** 12, "errors": 10 ** 12, "micros": 10 ** 15, "cpuMicros": 10 ** 15, "byteSeconds": 10 ** 18, "late": 10 ** 12, "sent": 10 ** 15, "received": 10 ** 15}
+    first = time.time()
     check(member_call(BASE, "/api/network/rooms/beat", {"rooms": [{"id": room, "players": 1, "usage": huge}], "ended": []}, node_url, attacker)[0] == 200, "a beat of its room")
     check(loops() < 1, f"a beat can't bill more than its time allows, the estimate of the loops is {loops()} dollars")
 
     # The ten seconds for a late word are there once: neither the same room many times in a beat nor many beats at once add up
     billed = loops()
-    started = time.time()
     member_call(BASE, "/api/network/rooms/beat", {"rooms": [{"id": room, "players": 1, "usage": huge}] * 300, "ended": []}, node_url, attacker)
 
     for _ in range(20):
         member_call(BASE, "/api/network/rooms/beat", {"rooms": [{"id": room, "players": 1, "usage": huge}], "ended": []}, node_url, attacker)
 
-    # The first beat was for the 60 seconds since the room opened and those ten, and what went by between it and here counts too
-    took = time.time() - started
+    # The first beat was for the 60 seconds since the room opened and those ten, what went by since then counts too
+    took = time.time() - first
     check(loops() - billed <= billed / 70 * (took + 5), f"a room said to have done a lot again and again costs only the time that went by, {billed} then {loops()} dollars in {took:.1f} s")
 
     below = {name: -(10 ** 12) for name in huge}
