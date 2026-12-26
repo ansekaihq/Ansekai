@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.1
+
+- Fixed: a room goes on over UDP and TCP when a move, an input or an answer to a ping gets lost. Until now nothing the player sent after it arrived any more, for as long as the connection lasted.
+- Fixed: a call over UDP or TCP that finds the server busy no longer stops everything behind it on its connection, it keeps its place. More than 32 calls at once on one connection are fine.
+- Fixed: a player who leaves a room and joins it again at once stays in it when the leave of the old connection arrives late.
+- Rooms: over UDP and TCP moves don't wait for a call that runs, like over WebTransport. An input that comes after a newer one is left out.
+- Regions: a server that was in doubt for a moment doesn't count as down for the rest of the second, and not after a restart of the main either.
+
 ## 1.20.0
 
 - Security: a 3D world or an uploaded level can't end the server any more, however its bodies lie. An ordinary level is built like before.
