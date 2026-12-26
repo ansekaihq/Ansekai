@@ -1233,7 +1233,7 @@ class RawLink:
 def test_lost_messages():
     # Moves, inputs and pongs of a player are sent once. One that gets lost on UDP, or that the SDK drops itself on a slow TCP connection, holds up nothing: the ones
     # after it arrive, calls keep their order and run once
-    owner = new_account("lost.owner@example.com")
+    owner = new_account("lost.messages@example.com")
     game = json.loads(create_game(owner, "Lost Messages")[2])["game"]["id"]
     key = {"X-Ansekai-Key": game_detail(owner, game)["apiKey"]}
 
