@@ -1935,7 +1935,9 @@ def test_rollouts(admin, path):
         status, body = change({"action": "settings", "wave": 3, "canaryMinutes": 0})
         check(status == 200 and body["rollout"]["wave"] == 3 and body["rollout"]["canaryMinutes"] == 0, f"the admin changes the wave, got {status} {body}")
         check(change({"action": "pause"})[1]["rollout"]["state"] == "paused", "and pauses it")
-        check(given() == 0 and given("approved") == 10 and given("latest") == 11, "a paused release is only for a node that was asked")
+        # The main may be asking its node in this moment, that one trip still ends
+        wait_for(lambda: given() == 0, "a paused release is only for a node that was asked", 10)
+        check(given("approved") == 10 and given("latest") == 11, f"and the one before stays the approved one, got {given('approved')} and {given('latest')}")
 
         # A node that has the release without being asked, like with ship.sh: it says so without a restart, and is done once it stays on it with the
         # units and scripts of the release. An install that was cut off has only its files

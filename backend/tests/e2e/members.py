@@ -721,6 +721,9 @@ def test_far_clock(admin, path):
         restart(before)
     finally:
         member.close()
+
+        # Out of the memory of the main too: as long as it asks for one that is gone, it notices the silence of the next one later
+        call("POST", "/api/admin/network/remove", {"name": member.name, "forget": True}, cookie=admin, extra={"X-Ansekai-Admin": path})
         main_sql(f"DELETE FROM network_members WHERE name = '{member.name}'")
 
 
