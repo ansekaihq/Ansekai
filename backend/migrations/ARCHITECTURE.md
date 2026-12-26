@@ -1,6 +1,6 @@
 # Architecture of the migrations module
 
-Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 186) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
+Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 187) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
 
 ## 1. The parts and how they talk
 

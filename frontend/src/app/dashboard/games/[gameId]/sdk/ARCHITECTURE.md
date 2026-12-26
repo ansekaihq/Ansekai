@@ -83,7 +83,7 @@ No test file exists for this module (none found next to the two files). (unclear
 
 1. Add an SDK switch: in `sdk-picker.tsx` move the entry from `engines` into `kinds` (`id`, `label`, `on`, `off`); add the id to the backend's known SDK list (`known_sdk`); in `page.tsx` add a snippet and a card, gated on `game.sdks.includes("<id>")`.
 2. Change a snippet: edit the template string in `Sdk` (`web`, `native`, `unity`, `godot`, `login`, `link`). Keep `${game.apiKey}`, the guest/login ternary, and the escapes (`\\` for curl line breaks, `\\n` and `\\"` in the C code).
-3. Bump the Unity package version: edit `upm/v1.4.0` in the Unity hint in `page.tsx`.
+3. Bump the Unity package version: edit `upm/v1.4.2` in the Unity hint in `page.tsx`.
 4. Change on/off explanations: edit `on` / `off` in `kinds`.
 5. New connection mode in the last card: adjust `overTls`, `quantum` and the hint, add a snippet, choose it in the last `<pre>`.
 

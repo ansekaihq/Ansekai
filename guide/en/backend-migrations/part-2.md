@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 186 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
+# backend-migrations — part 2: migrations 128 to 187 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 186, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 187, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -285,6 +285,9 @@ Changes a sentence on the page `cluster`: only what an account uses of its part 
 
 ### `186_resting_code_docs.sql` — the docs of code that rests
 Changes a sentence on the pages `luau` and `files`: the code of a game the server ended with rests, and the files of an account count together.
+
+### `187_unity_sdk_1_4_2.sql` — Unity install tag
+Replaces `#upm/v1.4.0` with `#upm/v1.4.2` on `unity-sdk`. Must come after 162.
 
 ## Settings, constants and limits
 

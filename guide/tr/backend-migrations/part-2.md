@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 186 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
+# backend-migrations — bölüm 2: 128 ile 187 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 186 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 187 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -285,6 +285,9 @@ Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. 
 
 ### `186_resting_code_docs.sql` — dinlenen kodun belgeleri
 `luau` ve `files` sayfalarındaki birer cümleyi değiştirir: sunucunun birlikte bittiği oyunun kodu dinlenir ve bir hesabın dosyaları birlikte sayılır.
+
+### `187_unity_sdk_1_4_2.sql` — Unity kurulum etiketi
+`unity-sdk` üzerinde `#upm/v1.4.0` değerini `#upm/v1.4.2` ile değiştirir. 162'den sonra gelmelidir.
 
 ## Ayarlar, sabitler ve sınırlar
 
