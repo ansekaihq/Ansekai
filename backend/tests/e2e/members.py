@@ -1074,7 +1074,21 @@ def test_failing_writes(admin, path):
         wait_for(lambda: trip(next(turns), [write("data", "increment", [player, "coins", 5], 10)])[0] == 200, "it comes again")
         check(value("coins") == "10", f"and counts once, got {value('coins')}")
 
-        # A database that ends its connections, like one that starts again, is no refusal either
+        # A connection that ends in the middle of a write is no refusal either: the write waits for the row of the player while the database ends it
+        holder = hold_row(game, player)
+        heard = []
+        caught = threading.Thread(target=lambda: heard.append(trip(60, [write("data", "increment", [player, "many", 1], 60)])[0]))
+
+        try:
+            caught.start()
+            wait_for(lambda: main_sql(f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{DATABASE}' AND wait_event_type = 'Lock'") != "0", "the write waits")
+            caught.join()
+        finally:
+            let_go(holder)
+
+        check(heard == [503], f"the member hears that it may come again, got {heard}")
+
+        # Nor is a database that ends all of them, like one that starts again. A trip between two of its ends hears nothing of it
         def end_connections():
             for _ in range(4):
                 main_sql(f"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '{DATABASE}' AND pid <> pg_backend_pid()")
@@ -1083,17 +1097,17 @@ def test_failing_writes(admin, path):
         ending = threading.Thread(target=end_connections)
         ending.start()
         statuses = []
-        waiting = []
+        waiting = [write("data", "increment", [player, "many", 1], 60)]
 
         # Like a server does it: everything that wasn't taken yet goes with the next trip, under the numbers it had
-        for number in range(60, 80):
+        for number in range(61, 80):
             waiting.append(write("data", "increment", [player, "many", 1], number))
             statuses.append(trip(number, waiting)[0])
             waiting = [] if statuses[-1] == 200 else waiting
             time.sleep(0.3)
 
         ending.join()
-        check(set(statuses) == {200, 503}, f"the member hears that it may come again, got {statuses}")
+        check(set(statuses) <= {200, 503}, f"every trip is taken or may come again, got {statuses}")
         turns = iter(range(80, 140))
         wait_for(lambda: trip(next(turns), waiting)[0] == 200, "what wasn't taken comes again")
         check(value("many") == "20", f"every one counts once, got {value('many')} after {statuses}")
