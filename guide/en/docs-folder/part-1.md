@@ -80,7 +80,7 @@ Header comment: the server builds in Debian 13 and runs e2e against PostgreSQL a
 - `push` to `main` when `backend/**`, `frontend/**`, `deploy/install.sh`, the workflow itself, `.github/scripts/backend-ci.sh` or `.github/scripts/e2e-requirements.txt` change.
 - `pull_request` only for `frontend/**` or the workflow file (so PRs run just the panel job; see the `if` on e2e below).
 - `schedule`: `23 2 * * *` (every night: tests and fuzzers) and `41 3 * * 0` (every Sunday: sanitizers).
-- `workflow_dispatch` for manual runs.
+- `workflow_dispatch` for manual runs. Its input `tests` takes names of end to end tests (`test_setup test_worlds`): only these run, without the fuzzers and the sanitizers, and beside a run of a push instead of ending it. A test that needs what an earlier one made needs that one in the list too.
 
 #### `concurrency`
 Group `backend-${{ github.ref }}` with `cancel-in-progress: true`: a new run on the same branch cancels the old one.

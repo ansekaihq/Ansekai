@@ -2,7 +2,7 @@
 # The backend in CI, inside a Debian 13 container: its OpenSSL 3.5 is what the server needs, the runners of GitHub have 3.0
 # The workflow mounts the folder that holds Ansekai, Tsunagi and Kura side by side at /work, what it keeps between runs is in /work/.ci
 #
-#   backend-ci.sh e2e    build the server and run the end to end tests
+#   backend-ci.sh e2e    build the server and run the end to end tests, only those E2E_TESTS names when it names some
 #   backend-ci.sh tsan   the same with ThreadSanitizer, a race fails the run
 #   backend-ci.sh asan   the same with AddressSanitizer and UndefinedBehaviorSanitizer, a bad access, a leak or undefined behavior fails the run
 #   backend-ci.sh fuzz   build the fuzzers and run each of them for FUZZ_SECONDS
@@ -206,7 +206,8 @@ export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1 
 [[ "$mode" == "e2e" ]] || export E2E_SLOWER=3
 
 cd "$BACKEND"
-"$KEEP/venv/bin/python" tests/e2e "$build/ansekai" 2>&1 | tee "$WORK/e2e.log"
+read -ra picked <<< "${E2E_TESTS:-}"
+"$KEEP/venv/bin/python" tests/e2e "$build/ansekai" "${picked[@]}" 2>&1 | tee "$WORK/e2e.log"
 
 report="runtime error:\|UndefinedBehaviorSanitizer\|AddressSanitizer\|LeakSanitizer"
 
