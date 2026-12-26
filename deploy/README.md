@@ -153,7 +153,7 @@ A server that installs releases can't build in place anymore, `push.sh` and a pl
 
 ### Going back
 
-On one server, `ansekai-release rollback` goes back to the release before, one step and not two. The next start doesn't take the release it left; it comes again when the admin tries the node again on the network page, or with `ansekai-release update`. For every server, go back on the main and give that release a new sequence, it goes out in a rollout like a new one. A node that never left it only takes the new number, nothing restarts there:
+On one server, `ansekai-release rollback` goes back to the release before, one step and not two. The next start doesn't take the release it left; it comes again when the admin tries the node again on the network page, or with `ansekai-release update`. For every server, go back on the main and give that release a new sequence, it goes out in a rollout like a new one. A node that never left it only takes the new number, nothing restarts there. Press Pause on the network page before that: the rollout of the release the main left goes on to the nodes that still wait until `announce` is done:
 
 ```sh
 ansekai-release rollback                 # on the main, when it runs the bad one
