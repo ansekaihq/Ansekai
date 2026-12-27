@@ -456,7 +456,8 @@ namespace
                 part.erase("image");
             }
 
-            content["rows"].push_back({std::move(part)});
+            // Said in full: with braces alone one compiler makes a list of it and the other one the part itself
+            content["rows"].push_back(json::array({std::move(part)}));
         }
 
         return content;

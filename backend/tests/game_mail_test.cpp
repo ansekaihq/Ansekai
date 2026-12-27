@@ -343,7 +343,7 @@ namespace
 
         for (int index = 0; index < 20; index++)
         {
-            long_one["rows"].push_back({{{"type", "text"}, {"text", {{"en", "x"}, {"tr", std::string(4000, 'x')}}}}});
+            long_one["rows"].push_back(json::array({{{"type", "text"}, {"text", {{"en", "x"}, {"tr", std::string(4000, 'x')}}}}}));
         }
 
         ANSEKAI_CHECK(wrong_with(long_one) == "mail_too_large");
