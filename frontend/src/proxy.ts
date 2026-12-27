@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { listed } from "@/lib/listing";
+import { pageGroups, pagePaths } from "@/lib/pages";
 import { adminState, fetchSite } from "@/lib/site-fetch";
 
 // A path that no page has, so the visitor gets the usual 404 page with a 404 status
@@ -9,7 +11,7 @@ const missing = "/_/missing";
 const pages = new Set(["", "dashboard", "login", "connect", "setup", "share-image", "robots.txt", "sitemap.xml", "sitemaps", "llms.txt", "manifest.webmanifest", "terms", "privacy", "refunds"]);
 
 // The pages of the admin side below its home
-const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "incidents", "operations", "observe", "stats"]);
+const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "plan-requests", "incidents", "operations", "observe", "stats"]);
 
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {
@@ -42,9 +44,31 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // Only the signed in admin with the right path gets past this, a guess sees the same 404 as a typo
   const parts = path.split("/").filter(Boolean);
 
+  // The engines, comparisons and guides belong to the landing, without one they are missing too
+  // next.config lets a cache in front keep them for a minute. A 404 has the no-store of Next instead, so a site that opens shows its pages at once
+  if (parts.length >= 2 && (pageGroups as string[]).includes(parts[0])) {
+    if (!site.landing || !pagePaths.has(path)) {
+      return NextResponse.rewrite(new URL(missing, request.url), { status: 404 });
+    }
+
+    const response = NextResponse.next();
+
+    // Only this machine sees the pages of a site that isn't public, a cache in front would hand them to the internet
+    if (!site.public) {
+      response.headers.set("Cache-Control", "private, no-store");
+    }
+
+    // They are built before anybody knows whether the site wants to be found, so the answer says it instead of the page
+    if (!listed(site)) {
+      response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+
+    return response;
+  }
+
+  // Only the signed in admin with the right path gets past this, a guess sees the same 404 as a typo
   // The admin side has its home and a few pages below it, all behind the same check
   if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && adminPages.has(parts[1])))) {
     const state = await adminState(parts[0], request.headers.get("cookie") ?? "", request.headers.get("x-ansekai-client"));
@@ -59,5 +83,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // The API, OAuth and the MCP server have their own gate in the backend, files of the public folder are only pictures
-  matcher: ["/((?!api/|oauth/|mcp$|\\.well-known/oauth-|_next/|characters/|models/|draco/|logo.svg|icon.svg|favicon.ico).*)"],
+  // Only names with a dot are files: /models/users would reach the admin side without the check above, and so would a favicon.ico nobody made
+  matcher: ["/((?!api/|oauth/|mcp$|\\.well-known/oauth-|_next/|(?:characters|models|landing|worlds|draco)/.*\\.|logo\\.svg$|icon\\.svg$).*)"],
 };

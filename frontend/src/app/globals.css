@@ -160,3 +160,37 @@ input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
   -webkit-appearance: none;
 }
+
+/* A picture on its way: a soft light goes over the place it will have, then it fades in. Small signs like the logo are there at once and need none */
+[data-pictures] img:not([data-there], [src$=".svg"], [src^="data:"], [src^="blob:"]) {
+  background: linear-gradient(100deg, rgb(120 108 90 / 0.1) 38%, rgb(255 255 255 / 0.5) 50%, rgb(120 108 90 / 0.1) 62%) 0 0 / 300% 100%;
+  color: transparent; /* The alternative text isn't written over it, a screen reader still says it */
+  animation: picture-waits 1.5s linear infinite;
+}
+
+[data-pictures] img[data-there="yes"]:not([src$=".svg"], [src^="data:"], [src^="blob:"]) {
+  animation: picture-comes 420ms ease backwards;
+}
+
+@keyframes picture-waits {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes picture-comes {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-pictures] img:not([data-there]),
+  [data-pictures] img[data-there="yes"] {
+    animation: none !important;
+  }
+}

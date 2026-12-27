@@ -159,6 +159,7 @@ PLAN = [
     Step(server_code, server_code.test_code_rests, needs="admin"),
     Step(kumi, kumi.test_kumi),
     Step(website, website.test_site, needs="admin"),
+    Step(website, website.test_hero, needs="admin"),
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
     Step(website, website.test_status, needs="admin"),

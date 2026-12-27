@@ -53,7 +53,7 @@ export async function GET(request: Request) {
         { name: "Fredoka", data: medium, weight: 500, style: "normal" },
         { name: "Fredoka", data: bold, weight: 700, style: "normal" },
       ],
-      headers: { "Cache-Control": "public, max-age=600" },
+      headers: { "Cache-Control": "public, max-age=60" },
     },
   );
 }

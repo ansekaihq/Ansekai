@@ -16,6 +16,7 @@
 #include "ansekai/network/peers.hpp"
 #include "ansekai/network/protocol.hpp"
 #include "ansekai/rooms/network.hpp"
+#include "ansekai/site/hero.hpp"
 #include "ansekai/site/secrets.hpp"
 
 #include <nlohmann/json.hpp>
@@ -106,7 +107,8 @@ namespace
                 {"planRequests", settings.plan_requests},
                 {"docsUrl", settings.docs_url},
                 {"legal", ansekai::core::parse_json(settings.legal)},
-                {"content", ansekai::core::parse_json(settings.content)}};
+                {"content", ansekai::core::parse_json(settings.content)},
+                {"hero", ansekai::site::hero::shown()}};
     }
 
     // The regions of the network for the landing: how many servers and how many of them answer
@@ -506,6 +508,9 @@ namespace
  */
 void ansekai::site::load(db::Database &database)
 {
+    // One after the other: a look from before a change never replaces the one from after it
+    static std::mutex loading;
+    std::scoped_lock turn(loading);
     auto rows = database.query("SELECT setup_done, language, public, landing, sign_in, sign_up, admin_path, content::text, role, network_id, network_secret, node_name, gossip_key, region, ticket_public, ticket_private, certificate, member_secret, unlimited, pre_registration, "
                                "peer_transport, docs_url, heartbeat_url, legal::text, paddle_environment, alerts::text, payments_enabled, payments_note, plan_requests, member_private, member_public, trials::text, prices::text, scylla_user, scylla_password FROM site_settings");
 
@@ -540,6 +545,8 @@ void ansekai::site::load(db::Database &database)
 
     // Only the main decides it, a node learns the plan of every account from the main
     ansekai::auth::set_everyone_unlimited(loaded->unlimited && loaded->role == "main");
+
+    hero::load(database);
 
     std::scoped_lock lock(mutex);
 
@@ -712,4 +719,5 @@ void ansekai::site::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/admin/settings", [](const Request &request) { return admin_settings(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/legal", [](const Request &request) { return admin_legal(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/content", [](const Request &request) { return admin_content(request); }, RouteMode::Blocking);
+    hero::add_routes(router);
 }

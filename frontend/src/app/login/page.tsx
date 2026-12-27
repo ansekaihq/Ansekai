@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { dictionaries } from "@/lib/i18n";
 import { safeReturn } from "@/lib/return-to";
 import { getSite } from "@/lib/site";
+import { pictureAlt } from "@/lib/site-data";
 
 import { AuthForm } from "./auth-form";
 import styles from "./login.module.css";
@@ -28,7 +29,7 @@ async function LeaveIfSignedIn({ searchParams }: { searchParams: Promise<{ next?
 async function Form() {
   const site = await getSite();
 
-  return <AuthForm words={dictionaries[site.language].login} signUpOpen={site.signUp} preRegistration={Boolean(site.preRegistration)} />;
+  return <AuthForm words={dictionaries[site.language].login} mascot={pictureAlt[site.language].dragon} signUpOpen={site.signUp} preRegistration={Boolean(site.preRegistration)} />;
 }
 
 export default function LoginPage({ searchParams }: PageProps<"/login">) {

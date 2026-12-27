@@ -1,3 +1,4 @@
+import type { SavedHero } from "@/lib/hero";
 import { isLanguage, type Language } from "@/lib/i18n";
 import type { Legal } from "@/lib/legal";
 
@@ -13,6 +14,7 @@ export type Site = {
   signIn: boolean;
   signUp: boolean;
   content: unknown;
+  hero?: SavedHero; // The scenes behind the headline of the landing, only those that are shown
   role: "main" | "node"; // A node has no site, every page of it is missing
   unlimited?: boolean; // Everyone has every limit lifted, there are no plans to buy
   preRegistration?: boolean; // A sign up leaves a request that the admin lets in

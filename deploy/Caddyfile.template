@@ -61,9 +61,11 @@
 	}
 
 	# The panel takes the last address of X-Forwarded-For, behind Cloudflare that would be Cloudflare itself: it gets only the visitor
+	# The real host, the sitemap, robots.txt and share links are written with it
 	handle {
 		reverse_proxy 127.0.0.1:@PANEL_PORT@ {
 			header_up X-Forwarded-For {client_ip}
+			header_up X-Forwarded-Host {hostport}
 		}
 	}
 }

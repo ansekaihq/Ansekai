@@ -273,9 +273,9 @@ function FileDetail({ gameId, file, onClose, onChanged, onDeleted }: { gameId: s
       <div className={styles.filePreview}>
         {/* The optimizer of Next fetches without the cookie of the panel, a private file only answers this way */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {kind === "image" && <img src={`${address}&v=${file.etag}`} alt="" />}
-        {kind === "audio" && <audio src={`${address}&v=${file.etag}`} controls />}
-        {kind === "video" && <video src={`${address}&v=${file.etag}`} controls />}
+        {kind === "image" && <img src={`${address}&v=${file.etag}`} alt={file.name} />}
+        {kind === "audio" && <audio src={`${address}&v=${file.etag}`} aria-label={file.name} controls />}
+        {kind === "video" && <video src={`${address}&v=${file.etag}`} aria-label={file.name} controls />}
         {kind !== "image" && kind !== "audio" && kind !== "video" && (
           <span className={styles.fileKindLarge} style={{ background: toneOf(file.contentType) }}>
             {kindOf(file)}

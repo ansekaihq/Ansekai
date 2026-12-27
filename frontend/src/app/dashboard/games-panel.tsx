@@ -7,6 +7,7 @@ import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import type { Game, Region } from "@/lib/auth";
 import { speedOf, timePing } from "@/lib/ping";
+import { pictureAlt } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
 
@@ -209,7 +210,7 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
 
       {games.length === 0 ? (
         <div className={styles.empty}>
-          <Image src="/characters/engineer.webp" width={720} height={900} alt="" />
+          <Image src="/characters/engineer.webp" width={720} height={900} alt={pictureAlt.en.engineer} />
           <h3>No games yet</h3>
           <p>Create your first game and it will show up here.</p>
         </div>

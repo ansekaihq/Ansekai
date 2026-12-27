@@ -23,7 +23,7 @@ async function Chrome() {
       {user && (
         <Link className={styles.me} href="/dashboard/account" aria-label={words.account} title={user.displayName || user.email}>
           {/* eslint-disable-next-line @next/next/no-img-element -- A picture of the account behind its cookie, nothing to optimize */}
-          {user.avatar ? <img src={user.avatar} alt="" width={36} height={36} /> : initials(user.displayName, user.email)}
+          {user.avatar ? <img src={user.avatar} alt={user.displayName || user.email} width={36} height={36} /> : initials(user.displayName, user.email)}
         </Link>
       )}
       <SignOutButton label={words.signOut} />

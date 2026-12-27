@@ -11,7 +11,7 @@ export function AppMark({ name, logo, size = "large" }: { name: string; logo: st
     return (
       <span className={tile}>
         {/* eslint-disable-next-line @next/next/no-img-element -- the address is the program's own, the optimizer would fetch any site */}
-        <img src={logo} alt="" referrerPolicy="no-referrer" />
+        <img src={logo} alt={`Logo of ${name}`} referrerPolicy="no-referrer" />
       </span>
     );
   }

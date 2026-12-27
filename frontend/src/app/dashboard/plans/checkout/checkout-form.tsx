@@ -11,7 +11,7 @@ import type { PlanRequest } from "@/lib/auth";
 import { dollarsOf, everyText, pausedNote, money, priceText, trialText, twelveMonthsText, type Billing, type Interval } from "@/lib/billing";
 import { guessCountry } from "@/lib/countries";
 import { loadPaddle, onPaddleEvent, type CheckoutTotals } from "@/lib/paddle";
-import { plans, planStats } from "@/lib/site-data";
+import { pictureAlt, plans, planStats } from "@/lib/site-data";
 
 import styles from "./checkout.module.css";
 
@@ -281,7 +281,7 @@ export function CheckoutForm({ plan, interval, current, gameCount, billing, aski
         </section>
 
         <aside className={styles.summary} aria-label="Order">
-          <Image className={styles.hero} src="/characters/mage.webp" width={720} height={900} alt="" priority />
+          <Image className={styles.hero} src="/characters/mage.webp" width={720} height={900} alt={pictureAlt.en.mage} priority />
 
           <h2>{plan.name}</h2>
           <p className={styles.price}>

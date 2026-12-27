@@ -1,15 +1,17 @@
 import { legalPaths } from "@/lib/legal";
 import { listed } from "@/lib/listing";
+import { pages, siteAddress } from "@/lib/pages";
+import { worldOf } from "@/lib/pages/worlds";
 import { getSite, siteOrigin } from "@/lib/site";
 import { escape, sitemapParts, xml, type SitemapPart } from "@/lib/sitemaps";
 
-// A part of the sitemap: the landing with its share image, or every legal page in both languages, each pointing at the other
+// A part of the sitemap: the landing with its share image and the pages of lib/pages with their pictures, or every legal page in both languages, each pointing at the other
 export async function GET(_request: Request, { params }: { params: Promise<{ name: string }> }) {
   const part = (await params).name.replace(/\.xml$/, "") as SitemapPart;
   const [site, origin] = await Promise.all([getSite(), siteOrigin()]);
 
   if (!sitemapParts.includes(part) || !listed(site)) {
-    return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   }
 
   const head = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
@@ -24,7 +26,22 @@ export async function GET(_request: Request, { params }: { params: Promise<{ nam
       "  </url>",
     ];
 
-    return xml(`${head}\n${page.join("\n")}\n</urlset>`);
+    // On another address they are copies whose canonical leads to ansekai.dev, a sitemap lists only the pages of its own site
+    const written = origin === siteAddress ? pages : [];
+    const entries = written.map((entry) => {
+      const { scene, choices, view } = worldOf(entry.path);
+      const pictures = [scene, ...(choices ? [choices.ours, ...choices.theirs] : []).map(({ file }) => file), ...(view ? [view.file] : [])];
+
+      return [
+        "  <url>",
+        `    <loc>${escape(`${siteAddress}${entry.path}`)}</loc>`,
+        `    <lastmod>${entry.updated}</lastmod>`,
+        ...pictures.map((file) => `    <image:image><image:loc>${escape(`${siteAddress}/worlds/${file}.webp`)}</image:loc></image:image>`),
+        "  </url>",
+      ].join("\n");
+    });
+
+    return xml(`${head}\n${[...page, ...entries].join("\n")}\n</urlset>`);
   }
 
   // The language of the site has the plain address, the other one ?lang=

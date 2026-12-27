@@ -1,10 +1,35 @@
+import type { Language } from "@/lib/i18n";
+
 // Pictures and chart data of the landing page, its words live in landing.ts
 
+// What Ansekai is in two sentences, for search results and shared links. The share image prints only the first one, so it stands alone
+export const siteDescription = "Open source backend for multiplayer games, hosted or on your own server. Matchmaking, server rooms, player accounts, cloud saves, realtime data and files.";
+
+export type Picture = "dragon" | "robot" | "mage" | "engineer" | "inkpop";
+
+// What each picture shows, for people who don't see it and for search engines. It belongs to the picture and not to the words of the admin
+export const pictureAlt: Record<Language, Record<Picture, string>> = {
+  en: {
+    dragon: "A child in a green dragon costume, jumping",
+    robot: "A small round robot with one green eye and a backpack",
+    mage: "A young mage with purple hair, a patched hat and a glowing staff",
+    engineer: "A girl with teal hair and goggles, sitting on a crate and playing a handheld console",
+    inkpop: "The mascot of Inkpop, a smiling purple drop of ink with a yellow pencil",
+  },
+  tr: {
+    dragon: "Yeşil ejderha kostümüyle zıplayan bir çocuk",
+    robot: "Tek gözü yeşil, sırt çantalı küçük yuvarlak bir robot",
+    mage: "Mor saçlı, yamalı şapkalı ve ışıldayan asalı genç bir büyücü",
+    engineer: "Sandığın üstünde oturup el konsoluyla oynayan, gözlüklü ve yeşil saçlı bir kız",
+    inkpop: "Inkpop'un maskotu, sarı kalemli, gülümseyen mor bir mürekkep damlası",
+  },
+};
+
 export const crew = [
-  { image: "/characters/dragon.webp", width: 720, height: 900, title: "Action", text: "Lobbies, invites and quick rounds with friends.", tone: "#ffe0d2" },
-  { image: "/characters/robot.webp", width: 720, height: 900, title: "Adventure", text: "Saves and worlds that are still there tomorrow.", tone: "#d5e9f6" },
-  { image: "/characters/mage.webp", width: 720, height: 900, title: "RPG", text: "Guilds, inventories and progress on every account.", tone: "#e4dff7" },
-  { image: "/characters/engineer.webp", width: 720, height: 900, title: "Survival", text: "Shared bases, loot and wipes on your schedule.", tone: "#dbf3e0" },
+  { picture: "dragon", image: "/characters/dragon.webp", width: 720, height: 900, tone: "#ffe0d2" },
+  { picture: "robot", image: "/characters/robot.webp", width: 720, height: 900, tone: "#d5e9f6" },
+  { picture: "mage", image: "/characters/mage.webp", width: 720, height: 900, tone: "#e4dff7" },
+  { picture: "engineer", image: "/characters/engineer.webp", width: 720, height: 900, tone: "#dbf3e0" },
 ] as const;
 
 export const panelGames = [
@@ -19,9 +44,9 @@ export const panelChart = [38, 42, 40, 47, 55, 52, 61, 68, 64, 73, 79, 76, 84, 9
 export type PlanId = "solo" | "studio" | "live";
 
 export const plans: { id: PlanId; name: string; action: string; featured?: boolean; price: string; note: string; perks: string[] }[] = [
-  { id: "solo", name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Every module, any region"] },
-  { id: "studio", name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Every module, any region"] },
-  { id: "live", name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Every module, any region"] },
+  { id: "solo", name: "Solo", action: "Start for free", price: "$0", note: "For your first game", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Mails from 1 address of your own", "Every module, any region"] },
+  { id: "studio", name: "Studio", action: "Choose Studio", featured: true, price: "$49", note: "per month", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Mails from 5 addresses a game", "Every module, any region"] },
+  { id: "live", name: "Live", action: "Go Live", price: "$299", note: "per month", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Mails from 100 addresses a game", "Every module, any region"] },
 ];
 
 // What each plan gives in numbers, the payment page shows them before and after like stats after a level up

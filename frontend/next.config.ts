@@ -8,7 +8,6 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
-  // Models and the pictures of the landing change rarely, a visitor who comes back doesn't fetch them again for a week
   poweredByHeader: false,
   async headers() {
     return [
@@ -20,10 +19,22 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
         ],
       },
-      ...["/models/:path*", "/landing/:path*"].map((source) => ({
+      // Models, the characters, the logo and the pictures of the landing and its pages change rarely, a visitor who comes back doesn't fetch them again for a week
+      // They are files of the public folder without a word of any account in them, so a cache in front may keep them as well
+      // Only names with a dot: /models/users has no file, the admin side would answer it and no cache may keep that
+      ...["/(models|landing|worlds|characters)/(.*\\.[a-z0-9]+)", "/logo.svg"].map((source) => ({
         source,
         headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
       })),
+      // The pages of lib/pages are the same for everybody, a cache in front may keep them for a minute. A browser always asks and gets a 304 while
+      // nothing changed. The router of Next asks the same address with the header RSC and gets data or a redirect: a cache that kept those would
+      // hand them to everybody instead of the page, and Next itself allows a year for them. The proxy can't tell the two apart, it never sees that header
+      { source: "/(engines|compare|guides)/(.*)", headers: [{ key: "Cache-Control", value: "private, no-cache, no-store, max-age=0, must-revalidate" }] },
+      {
+        source: "/(engines|compare|guides)/([a-z0-9-]+)",
+        missing: [{ type: "header", key: "rsc" }],
+        headers: [{ key: "Cache-Control", value: "public, max-age=0, s-maxage=60" }],
+      },
     ];
   },
   async rewrites() {

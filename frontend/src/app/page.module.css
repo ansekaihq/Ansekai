@@ -35,7 +35,7 @@
   margin: 0 auto;
 }
 
-/* The whole first screen is a snowy village at dusk, under the floating nav, the words over its sky */
+/* The whole first screen is a winter scene, under the floating nav, the words over its sky. Its colors come with the scene, from lib/hero.ts */
 .hero {
   position: relative;
   isolation: isolate;
@@ -44,12 +44,12 @@
   overflow: hidden;
 }
 
-/* The village melts into the page below instead of ending on a straight edge */
+/* The scene melts into the page below instead of ending on a straight edge */
 .hero::after {
   position: absolute;
   inset: auto 0 0;
-  height: min(28vh, 16rem);
-  background: linear-gradient(rgb(246 243 238 / 0), var(--page) 92%);
+  height: min(15vh, 8.5rem);
+  background: linear-gradient(rgb(246 243 238 / 0), rgb(246 243 238 / 0.5) 55%, var(--page) 96%);
   content: "";
   pointer-events: none;
 }
@@ -69,13 +69,13 @@
 .headline {
   font-size: clamp(2.6rem, 6vw, 5.4rem);
   line-height: 1;
-  color: #2b2350;
+  color: var(--hero-title);
   text-wrap: balance;
 }
 
 .heroText {
   max-width: 36rem;
-  color: #3d3463;
+  color: var(--hero-text);
   font-size: clamp(1.05rem, 1.5vw, 1.25rem);
   line-height: 1.5;
 }
@@ -1090,35 +1090,6 @@
 .closing h2 {
   max-width: 15ch;
   font-size: clamp(2.75rem, 7vw, 5.5rem);
-}
-
-.legal {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-}
-
-.legal a {
-  color: var(--ink-soft);
-  text-decoration: none;
-}
-
-.legal a:hover {
-  color: var(--ink);
-  text-decoration: underline;
-}
-
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.4rem 1.5rem;
-  width: min(calc(100% - 2rem), 80rem);
-  margin: 0 auto;
-  padding: 1.25rem 0 2rem;
-  border-top: 1px solid var(--line);
-  color: var(--ink-soft);
-  font-size: 0.88rem;
 }
 
 @media (max-width: 960px) {

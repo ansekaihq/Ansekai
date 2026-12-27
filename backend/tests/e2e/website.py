@@ -642,3 +642,97 @@ def test_numbers(admin, path):
     check(call("GET", "/api/admin/games", cookie=admin)[0] == 404, "only on the admin path")
     check(call("GET", "/api/network/numbers")[0] == 404, "the main asks members, nobody asks the main")
     check(call("POST", "/api/game/delete", {"gameId": game_id, "name": "Counted Game"}, cookie=admin)[0] == 200, "clean up")
+
+
+def test_hero(admin, path):
+    # The scenes behind the headline of the landing: the admin adds videos, a visitor gets only what is shown, and nothing else gets in through there
+    head = {"X-Ansekai-Admin": path}
+    stranger = new_account("hero.stranger@example.com")
+    remote = {"X-Ansekai-Client": "203.0.113.9"}
+    video = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp42" + bytes(range(256)) * 1200
+    picture = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x07" * 5000
+
+    def upload(kind, body, cookie=admin, extra=head):
+        return raw_call("POST", f"/api/admin/hero/upload?kind={kind}", body, cookie, extra)
+
+    def raw_call(method, url, body=None, cookie=None, extra=None):
+        request = urllib.request.Request(BASE + url, data=body, method=method, headers={**PANEL, **(extra or {}), **({"Cookie": cookie} if cookie else {}), "Content-Type": "application/octet-stream"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as answer:
+                return answer.status, answer.read(), answer.headers
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(), error.headers
+
+    def save(scenes, order="turn", cookie=admin, extra=head):
+        status, _, text = call("POST", "/api/admin/hero", {"order": order, "scenes": scenes}, cookie=cookie, extra=extra)
+        return status, json.loads(text) if text else {}
+
+    def shown(extra=None):
+        return json.loads(call("GET", "/api/site", extra=extra)[2]).get("hero")
+
+    check(shown() == {}, f"nothing was changed yet, got {shown()}")
+
+    # Only the admin: not another account, not without the path, and not from a page of another site
+    for cookie, extra, what in ((stranger, head, "another account"), (admin, {}, "no path"), (None, head, "nobody")):
+        check(upload("video", video, cookie, extra)[0] == 404 and save([], cookie=cookie, extra=extra)[0] == 404 and call("GET", "/api/admin/hero", cookie=cookie, extra=extra)[0] == 404, f"{what} finds nothing there")
+    check(upload("video", video, admin, {**head, "Origin": "https://evil.example.com"})[0] == 403, "another site can't send with the session of the admin")
+
+    # What isn't a video or a picture stays out, whatever it calls itself
+    for body in (b"<html><script>alert(1)</script></html>", b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", b"\x7fELF" + b"\x00" * 100, b"\x00\x00\x00\x18ftypheic" + b"\x00" * 100, b"\x1a\x45\xdf\xa3" + b"matroska" * 20, b"x"):
+        for kind in ("video", "picture"):
+            status, text, _ = upload(kind, body)
+            check(status == 400 and json.loads(text)["error"] == f"invalid_{kind}", f"{body[:12]} is no {kind}, got {status} {text}")
+    check(upload("picture", video)[0] == 400 and upload("video", picture)[0] == 400 and upload("script", video)[0] == 400 and upload("video", b"")[0] == 400, "each only as what it is")
+    check(upload("picture", picture + b"\x00" * (2 * 1024 * 1024))[0] == 413 and upload("video", video + b"\x00" * (16 * 1024 * 1024))[0] == 413, "too large ones are refused")
+    check(sql_count("SELECT count(*) FROM hero_files") == "0", "and none of these left anything")
+
+    files = [json.loads(upload(kind, body)[1])["id"] for kind, body in (("video", video), ("picture", picture), ("video", video), ("picture", picture))]
+    scene = {"id": files[1], "shown": True, "words": "dark", "sky": "#a0b1c2", "focus": 30, "alt": {"en": "A quiet lake", "tr": ""}, "wide": files[0], "wideStill": files[1]}
+    link = f"/api/site/hero?id={files[0]}"
+    check(raw_call("GET", link)[0] == 404, "a file is nobody's before it is saved in a scene")
+
+    # Every field is checked, the page puts them into its rules and its script
+    bad = [{"id": "../fjord"}, {"id": "Fjord"}, {"words": "red"}, {"sky": "red;}</style><script>"}, {"sky": "#A0B1C2"}, {"focus": 101}, {"focus": "30"}, {"focus": -1}, {"alt": "text"}, {"alt": {"en": "x" * 301}}, {"alt": {}},
+           {"wide": files[1]}, {"wideStill": files[0]}, {"wide": None}, {"wide": "x' OR 1=1"}, {"wide": "00000000-0000-0000-0000-000000000001"}, {"tall": files[2]}, {"tallStill": files[3]}, {"shown": "yes"}]
+    for change in bad:
+        status, body = save([{"id": "fjord", "shown": True}, {**scene, **change}])
+        check(status == 400, f"{change} is refused, got {status} {body}")
+    check(save([scene, scene])[0] == 400 and save([{"id": "fjord", "shown": False}])[1]["error"] == "nothing_shown" and save([scene], order="maybe")[0] == 400, "no scene twice, one is shown, a known order")
+    check(save([{"id": "a" * (index + 1), "shown": True} for index in range(20)] + [scene])[1]["error"] == "too_many_scenes", "twenty at most")
+    check(shown() == {}, "none of that was kept")
+
+    # Saved: a visitor gets the shown ones in their order, the hidden ones only the admin
+    status, body = save([scene, {"id": "cave", "shown": False, "extra": "<script>"}, {"id": "fjord", "shown": True, "wide": files[2]}], order="random")
+    check(status == 200, f"saved, got {status} {body}")
+    check(shown() == {"order": "random", "scenes": [scene, {"id": "fjord", "shown": True}]}, f"only what is known and shown, got {shown()}")
+    everything = json.loads(call("GET", "/api/admin/hero", cookie=admin, extra=head)[2])["hero"]
+    check([one["id"] for one in everything["scenes"]] == [files[1], "cave", "fjord"], f"the admin has them all, got {everything}")
+
+    # The whole file, a part of it like Safari asks for it, the end, and nothing beyond
+    status, body, headers = raw_call("GET", link)
+    check(status == 200 and body == video and headers["Content-Type"] == "video/mp4" and headers["Accept-Ranges"] == "bytes" and "immutable" in headers["Cache-Control"], f"the video, got {status} {dict(headers)}")
+    check(headers["X-Content-Type-Options"] == "nosniff" and "sandbox" in headers["Content-Security-Policy"], "a browser opens it as nothing else")
+    status, body, headers = raw_call("GET", link, extra={"Range": "bytes=0-1"})
+    check(status == 206 and body == video[:2] and headers["Content-Range"] == f"bytes 0-1/{len(video)}", f"the first two bytes, got {status} {dict(headers)}")
+    check(raw_call("GET", link, extra={"Range": "bytes=1000-300999"})[1] == video[1000:301000] and raw_call("GET", link, extra={"Range": "bytes=-10"})[1] == video[-10:], "any part of it")
+    check(raw_call("GET", link, extra={"Range": f"bytes={len(video)}-"})[0] == 416 and raw_call("GET", link, extra={"If-None-Match": headers["ETag"]})[0] == 304, "not beyond its end, and not twice")
+    for id in ("", "x", files[2], "../" + files[0], files[0].upper()):
+        check(raw_call("GET", "/api/site/hero?" + urllib.parse.urlencode({"id": id}))[0] == 404, f"no other id gives anything, not {id!r}")
+
+    # A site that isn't open shows a stranger neither the scenes nor their files
+    settings = {"landing": True, "signIn": True, "signUp": True, "language": "en"}
+    was = json.loads(call("GET", "/api/site")[2])["public"]
+    call("POST", "/api/admin/settings", {**settings, "public": False}, cookie=admin, extra=head)
+    check(shown(remote) is None and raw_call("GET", link, extra=remote)[0] in (403, 404), "closed for a stranger")
+    call("POST", "/api/admin/settings", {**settings, "public": True}, cookie=admin, extra=head)
+    check(shown(remote)["order"] == "random" and raw_call("GET", link, extra=remote)[0] == 200, "open for everybody")
+    call("POST", "/api/admin/settings", {**settings, "public": was}, cookie=admin, extra=head)
+
+    # What no scene has any more goes, a file that was only just brought stays for the next save
+    check(save([{**scene, "wide": files[2]}, {"id": "fjord", "shown": True}])[0] == 200, "another video for the scene")
+    check(raw_call("GET", link)[0] == 404 and sql_count(f"SELECT count(*) FROM hero_files WHERE id = '{files[0]}'") == "0", "the old one is deleted")
+    check(sql_count("SELECT count(*) FROM hero_files") == "3", "the one that waits stays")
+    sql(DATABASE, f"UPDATE hero_files SET created_at = now() - interval '2 days' WHERE id = '{files[3]}'")
+    check(save([{"id": "valley", "shown": True}])[0] == 200 and sql_count("SELECT count(*) FROM hero_files") == "0", "and with the scene all of its files")
+    check(shown() == {"order": "turn", "scenes": [{"id": "valley", "shown": True}]}, "the list is what was saved last")
+    sql(DATABASE, "UPDATE site_settings SET hero = '{}'")

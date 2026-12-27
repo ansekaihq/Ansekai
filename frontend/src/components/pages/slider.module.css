@@ -1,0 +1,143 @@
+.slider {
+  position: relative;
+  height: clamp(21rem, 42vw, 35rem);
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 2.4rem;
+  background: #ddd6ca;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: pan-y; /* A finger still scrolls the page up and down */
+}
+
+.side {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--to)) 0 var(--from));
+}
+
+.side img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.side b {
+  position: absolute;
+  top: 1.7rem;
+  padding: 0.5rem 1.4rem;
+  border-radius: 999px;
+  background: #fff;
+  font-family: var(--display);
+  font-size: clamp(1.1rem, 2vw, 1.6rem);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: opacity 220ms ease;
+}
+
+.side b[data-place="start"] {
+  left: 1.7rem;
+}
+
+.side b[data-place="middle"] {
+  left: calc((var(--from) + var(--to)) / 2);
+  transform: translateX(-50%);
+}
+
+.side b[data-place="end"] {
+  right: 1.7rem;
+}
+
+/* A name that has no room any more would be cut in the middle of a letter */
+.side[data-narrow="true"] b {
+  opacity: 0;
+}
+
+.handle {
+  position: absolute;
+  inset: 0 auto;
+  width: 5px;
+  margin-left: -2.5px;
+  background: #fff;
+}
+
+.handle:focus-visible {
+  outline: none;
+}
+
+.handle svg {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  width: 4.4rem;
+  height: 4.4rem;
+  padding: 1.15rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.4;
+  transform: translate(-50%, -50%);
+  transition: transform 260ms var(--ease-out);
+}
+
+.slider:hover .handle svg {
+  transform: translate(-50%, -50%) scale(1.07);
+}
+
+.handle:focus-visible svg {
+  outline: 4px solid var(--brand);
+  outline-offset: 3px;
+}
+
+@media (max-width: 40rem) {
+  .slider {
+    border-radius: 1.8rem;
+  }
+
+  .side b {
+    top: 1rem;
+    padding: 0.35rem 0.95rem;
+    font-size: 1rem;
+  }
+
+  .side b[data-place="start"] {
+    left: 1rem;
+  }
+
+  .side b[data-place="end"] {
+    right: 1rem;
+  }
+
+  /* Three names in the width of a phone */
+  .slider:has(.handle + .handle) .side b {
+    padding: 0.25rem 0.65rem;
+    font-size: 0.82rem;
+  }
+
+  .slider:has(.handle + .handle) .side b[data-place="start"] {
+    left: 0.6rem;
+  }
+
+  .slider:has(.handle + .handle) .side b[data-place="end"] {
+    right: 0.6rem;
+  }
+
+  .handle svg {
+    width: 3.4rem;
+    height: 3.4rem;
+    padding: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handle svg,
+  .side b {
+    transition: none;
+  }
+}

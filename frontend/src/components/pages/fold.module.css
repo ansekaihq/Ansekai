@@ -1,0 +1,62 @@
+.fold {
+  overflow: hidden;
+  border-radius: 1.8rem;
+  background: var(--card);
+}
+
+.fold summary {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 1.3rem 1.6rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.4;
+  transition: transform 420ms var(--ease-out);
+}
+
+.fold[open]:not([data-closing="true"]) svg {
+  transform: rotate(180deg);
+}
+
+.inside {
+  padding: 0 1.6rem 1.6rem;
+  opacity: 0;
+  transform: translateY(-0.6rem);
+  transition:
+    opacity 300ms ease,
+    transform 420ms var(--ease-out);
+}
+
+.fold[open]:not([data-closing="true"]) .inside {
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .fold[open]:not([data-closing="true"]) .inside {
+    opacity: 0;
+    transform: translateY(-0.6rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fold svg,
+  .inside {
+    transition: none;
+  }
+}

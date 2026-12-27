@@ -1,0 +1,640 @@
+/* Each page is a place of its own: its picture stands on top, and the colors that lib/pages/worlds.ts takes from it go through everything below */
+.page {
+  min-height: 100vh;
+  padding: 0.75rem 0.75rem 2.5rem;
+  background: var(--page);
+}
+
+.header {
+  position: sticky;
+  top: 1.35rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(calc(100% - 1.5rem), 74rem);
+  margin: 0.6rem auto 0;
+  padding: 0.5rem 0.55rem 0.5rem 1.2rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 92%);
+}
+
+.links {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.9rem, 3vw, 1.6rem);
+}
+
+.links a:not(:global(.button)) {
+  font-size: 0.95rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.links a:not(:global(.button)):hover {
+  color: var(--accent);
+}
+
+/* The world, with the headline in its sky */
+.hero {
+  position: relative;
+  isolation: isolate;
+  height: clamp(35rem, 90svh, 54rem);
+  margin-top: -4.45rem;
+  overflow: hidden;
+  border-radius: 2.4rem;
+  background: var(--behind);
+}
+
+.hero img {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 100%;
+}
+
+.words {
+  width: min(calc(100% - 3rem), 70rem);
+  margin: 0 auto;
+  padding-top: clamp(7.5rem, 16svh, 10rem);
+  color: var(--words);
+}
+
+.words h1 {
+  max-width: 15ch;
+  font-size: clamp(2.6rem, 6.4vw, 5.4rem);
+  line-height: 0.98;
+  text-wrap: balance;
+}
+
+.versus .words {
+  text-align: center;
+}
+
+.versus .words h1 {
+  max-width: 20ch;
+  margin: 0 auto;
+  font-size: clamp(2.3rem, 5vw, 4.3rem);
+}
+
+/* The names of the two sides, each on its shore */
+.flags {
+  position: absolute;
+  inset: auto 0 clamp(1.4rem, 5svh, 3rem);
+  display: flex;
+  justify-content: space-between;
+  width: min(100%, 100rem);
+  margin: 0 auto;
+  padding: 0 clamp(1.2rem, 15%, 17rem);
+}
+
+.flags span {
+  padding: 0.5rem 1.3rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 94%);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: clamp(1.1rem, 2.2vw, 1.7rem);
+  font-weight: 600;
+}
+
+
+.body {
+  width: min(calc(100% - 1.5rem), 74rem);
+  margin: 0 auto;
+}
+
+.body a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+.answer {
+  max-width: 52rem;
+  margin: clamp(3rem, 7vw, 5.5rem) auto 0;
+  font-family: var(--display);
+  font-size: clamp(1.35rem, 2.5vw, 1.95rem);
+  font-weight: 400;
+  line-height: 1.38;
+  text-wrap: pretty;
+}
+
+.checked {
+  max-width: 52rem;
+  margin: 1.2rem auto 0;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.choices {
+  margin-top: clamp(3rem, 7vw, 5rem);
+}
+
+/* What speaks for each side, on a sheet that lies in front of its picture */
+.sheets {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.2rem;
+  margin: -7.5rem clamp(0.8rem, 3vw, 2.1rem) 0;
+}
+
+.sheets section {
+  padding: clamp(1.5rem, 3vw, 2.2rem);
+  border-radius: 1.9rem;
+  background: var(--card);
+  box-shadow: 0 18px 50px rgb(23 21 31 / 0.09);
+  scroll-margin-top: 7rem;
+}
+
+.sheets h2 {
+  font-size: clamp(1.6rem, 2.7vw, 2.1rem);
+}
+
+.sheets .list {
+  gap: 0.85rem;
+  margin-top: 1.2rem;
+}
+
+.sheets .list li {
+  padding-left: 2.1rem;
+}
+
+.sheets .list li::first-letter {
+  text-transform: uppercase;
+}
+
+.sheets .list li::before {
+  left: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-top: 0.13em;
+  border-radius: 50%;
+  background: #efeae1 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2317151f' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center / 0.95rem no-repeat;
+  transform: none;
+}
+
+.sheets p {
+  margin-top: 1.1rem;
+  color: var(--ink-soft);
+  line-height: 1.6;
+}
+
+.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.three section {
+  padding: 1.5rem;
+}
+
+.three h2 {
+  font-size: clamp(1.4rem, 2vw, 1.7rem);
+}
+
+/* A heading beside its texts */
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 1.4rem clamp(2rem, 5vw, 4.5rem);
+  padding-top: clamp(4.5rem, 9vw, 7.5rem);
+  scroll-margin-top: 1rem;
+}
+
+.lead h2,
+.asked h2 {
+  max-width: 14ch;
+  font-size: clamp(2rem, 4.2vw, 3.3rem);
+  text-wrap: balance;
+}
+
+.side,
+.lead,
+.wideSide {
+  min-width: 0;
+}
+
+.side > * + *,
+.lead > * + * {
+  margin-top: 1.1rem;
+}
+
+.side:empty {
+  display: none;
+}
+
+/* Two short tables stand side by side, everything else takes the whole width */
+.wideSide {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+  margin-top: 0.6rem;
+}
+
+.wideSide > * {
+  grid-column: 1 / -1;
+}
+
+.wideSide > .small {
+  grid-column: auto;
+}
+
+.wideSide > .small:only-of-type {
+  grid-column: 1 / -1;
+}
+
+.wideSide > p {
+  max-width: 52rem;
+}
+
+.part p,
+.list,
+.steps {
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+
+.part p {
+  color: #37343f;
+}
+
+/* Text and steps left, their code right */
+.withCode {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+}
+
+.list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.list li {
+  position: relative;
+  padding-left: 1.6rem;
+}
+
+.list li::before {
+  position: absolute;
+  left: 0.1rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-top: 0.52em;
+  border-radius: 0.25rem;
+  background: var(--accent);
+  content: "";
+  transform: rotate(45deg);
+}
+
+/* Steps are stops on a way */
+.steps {
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  gap: 1rem;
+  padding-bottom: 1.3rem;
+  counter-increment: step;
+}
+
+.steps li::before {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  content: counter(step);
+  place-items: center;
+}
+
+.steps li:not(:last-child)::after {
+  position: absolute;
+  top: 2.9rem;
+  bottom: 0.3rem;
+  left: 1.2rem;
+  border-left: 3px dotted var(--accent);
+  content: "";
+  opacity: 0.45;
+}
+
+.steps li > span {
+  padding-top: 0.45rem;
+}
+
+.body code {
+  padding: 0.12em 0.4em;
+  border-radius: 0.45em;
+  background: var(--accent-soft);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  overflow: hidden;
+  border-radius: 1.6rem;
+  background: #16142a;
+  color: #eceaf6;
+}
+
+.code figcaption {
+  padding: 0.95rem 1.4rem 0;
+  color: rgb(255 255 255 / 62%);
+  font-family: var(--display);
+  font-size: 0.95rem;
+}
+
+.code pre {
+  max-height: 34rem;
+  padding: 0.8rem 1.4rem 1.4rem;
+  overflow: auto;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.body .code code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+/* Every row is a card of its own under small names of the columns */
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 0.6rem;
+}
+
+.table th,
+.table td {
+  padding: 1.1rem 1.6rem;
+  line-height: 1.5;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table thead th,
+.table thead td {
+  padding-block: 0;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.table tbody th,
+.table tbody td {
+  background: var(--card);
+}
+
+.table tbody th {
+  width: 24%;
+  border-radius: 1.4rem 0 0 1.4rem;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.table tbody td {
+  color: #37343f;
+}
+
+.table tbody td:last-child {
+  border-radius: 0 1.4rem 1.4rem 0;
+}
+
+.small tbody th {
+  width: 66%;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.small tbody td {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.view {
+  display: block;
+  width: 100%;
+  height: clamp(16rem, 40vw, 32rem);
+  margin-top: clamp(4rem, 8vw, 6.5rem);
+  border-radius: 2.2rem;
+  object-fit: cover;
+}
+
+.asked {
+  padding-top: clamp(4.5rem, 9vw, 7.5rem);
+}
+
+.asked > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.asked > div > div {
+  padding: 1.6rem 1.8rem 1.8rem;
+  border-radius: 1.8rem;
+  background: var(--accent-soft);
+}
+
+.asked h3 {
+  font-size: 1.35rem;
+  line-height: 1.15;
+}
+
+.asked p {
+  margin-top: 0.6rem;
+  color: #37343f;
+}
+
+/* Other pages are other worlds, a look into each of them */
+.related {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: clamp(4.5rem, 9vw, 7rem);
+}
+
+.body .related a {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  height: 17rem;
+  padding: 1.4rem 1.5rem;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 1.9rem;
+  text-decoration: none;
+}
+
+.related img {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 100%;
+  transition: transform 700ms var(--ease-out);
+}
+
+.related a:hover img {
+  transform: scale(1.05);
+}
+
+.related b {
+  max-width: 16ch;
+  font-family: var(--display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.12;
+}
+
+.sources {
+  margin-top: 1rem;
+}
+
+.sources h2 {
+  font-size: 1.35rem;
+}
+
+.sources span {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.sources ul {
+  columns: 3;
+  font-size: 0.95rem;
+}
+
+.sources li {
+  break-inside: avoid;
+  padding-bottom: 0.5rem;
+}
+
+@media (max-width: 56rem) {
+  .part,
+  .withCode {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sheets,
+  .asked > div,
+  .wideSide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wideSide > .small {
+    grid-column: 1 / -1;
+  }
+
+  .related {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sources ul {
+    columns: 1;
+  }
+}
+
+@media (max-width: 40rem) {
+  .hero {
+    border-radius: 1.8rem;
+  }
+
+  .words {
+    width: calc(100% - 2.2rem);
+  }
+
+  .links a:not(:global(.button)) {
+    display: none;
+  }
+
+  .related {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .body .related a {
+    height: 13rem;
+  }
+
+  .sheets {
+    margin: -3.5rem 0.7rem 0;
+  }
+
+  /* The cells of a card stand below each other, each with the name of its column */
+  .wide thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .wide,
+  .wide tbody,
+  .wide tr,
+  .wide th,
+  .wide td {
+    display: block;
+    width: 100%;
+  }
+
+  .wide tr {
+    margin-bottom: 0.7rem;
+    padding: 1.2rem 1.3rem 1.3rem;
+    border-radius: 1.5rem;
+    background: var(--card);
+  }
+
+  .table.wide tbody th {
+    width: 100%;
+    padding: 0;
+    font-size: 1.25rem;
+  }
+
+  .wide tbody td {
+    padding: 0.7rem 0 0;
+  }
+
+  .wide td::before {
+    display: block;
+    color: var(--ink-soft);
+    font-size: 0.85rem;
+    font-weight: 600;
+    content: attr(data-head);
+  }
+
+  .small th,
+  .small td {
+    padding-inline: 1.2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .related img {
+    transition: none;
+  }
+}

@@ -1,0 +1,104 @@
+.foot {
+  width: min(calc(100% - 2rem), 80rem);
+  margin: clamp(4rem, 8vw, 6rem) auto 0;
+  padding: clamp(2.2rem, 4vw, 3.2rem) 0 2rem;
+  border-top: 1px solid var(--line);
+}
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto;
+  gap: 2.5rem clamp(2rem, 6vw, 6rem);
+}
+
+.brand p {
+  max-width: 17rem;
+  margin-top: 0.9rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 2rem clamp(1.8rem, 4vw, 4rem);
+}
+
+.groups h2 {
+  margin-bottom: 0.7rem;
+  font-size: 1.05rem;
+}
+
+.groups li {
+  font-size: 0.94rem;
+  line-height: 1.35;
+}
+
+.groups a {
+  display: inline-block;
+  padding: 0.3rem 0;
+  color: var(--ink-soft);
+  text-decoration: none;
+  transition: color 180ms ease;
+}
+
+.groups a:hover,
+.bottom a:hover {
+  color: var(--ink);
+}
+
+.groups a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bottom {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: clamp(2rem, 4vw, 3rem);
+  padding-top: 1.3rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.bottom nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.6rem;
+}
+
+.bottom a {
+  color: inherit;
+  text-decoration: none;
+  transition: color 180ms ease;
+}
+
+@media (max-width: 68rem) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .groups {
+    justify-content: space-between;
+  }
+}
+
+/* Two and two: the short lists beside each other, the long ones beside each other */
+@media (max-width: 46rem) {
+  .groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2rem 1.5rem;
+  }
+
+  /* A finger needs more room than a pointer */
+  .groups a {
+    padding: 0.5rem 0;
+  }
+
+  .bottom a {
+    padding: 0.4rem 0;
+  }
+}

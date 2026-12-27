@@ -20,7 +20,7 @@ type Step = "form" | "code" | "forgot" | "reset" | "second"; // A sign in and a 
 // What the auth routes answer, a step that mailed a code gives the ticket that goes with it
 type Answer = { error?: string; code?: { ticket: string; email: string }; secondFactor?: { ticket: string } } | null;
 
-export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictionary["login"]; signUpOpen: boolean; preRegistration: boolean }) {
+export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words: Dictionary["login"]; mascot: string; signUpOpen: boolean; preRegistration: boolean }) {
   const searchParams = useSearchParams();
   const redirectError = searchParams.get("error");
   const secondFromGoogle = /^[0-9a-f]{64}$/.test(searchParams.get("second") ?? "") ? (searchParams.get("second") as string) : ""; // Google sends an account with an authenticator app back here
@@ -210,7 +210,7 @@ export function AuthForm({ words, signUpOpen, preRegistration }: { words: Dictio
         src="/characters/dragon.webp"
         width={720}
         height={900}
-        alt=""
+        alt={mascot}
         priority
       />
 

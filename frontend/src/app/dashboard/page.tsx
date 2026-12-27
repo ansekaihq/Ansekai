@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getCurrentUser, getGames, getRegions } from "@/lib/auth";
-import { plans } from "@/lib/site-data";
+import { pictureAlt, plans } from "@/lib/site-data";
 
 import styles from "./dashboard.module.css";
 import { GamesPanel } from "./games-panel";
@@ -37,7 +37,7 @@ async function Overview() {
         <GamesPanel games={games} gameLimit={user.gameLimit} regions={regions.regions} defaultRegion={regions.default} />
 
         <aside className={styles.planCard}>
-          <Image className={styles.guide} src="/characters/mage.webp" width={720} height={900} alt="" priority />
+          <Image className={styles.guide} src="/characters/mage.webp" width={720} height={900} alt={pictureAlt.en.mage} priority />
 
           <small>Your plan</small>
           <h2>{unlimited ? "Unlimited" : plan.name}</h2>

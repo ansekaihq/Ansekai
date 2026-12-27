@@ -8,6 +8,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
+#include "ansekai/http/range.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/network/network.hpp"
 #include "ansekai/players/routes.hpp"
@@ -85,12 +86,6 @@ namespace
         response.headers.emplace_back("X-Ansekai-Files", ansekai::storage::file_road(access));
         return ansekai::players::name_protocol(std::move(response), access);
     }
-
-    struct Range
-    {
-        uint64_t offset = 0;
-        uint64_t length = 0;
-    };
 
     std::string text_field(const json &body, const char *name)
     {
@@ -261,71 +256,6 @@ namespace
         }
 
         return named(ansekai::storage::client_call(*access, method, params, ansekai::players::request_token(request)), *access);
-    }
-
-    std::optional<Range> parse_range(std::string_view header, uint64_t size, bool &invalid)
-    {
-        invalid = false;
-
-        // Only one range, a header this server doesn't understand gets the whole file
-        if (!header.starts_with("bytes=") || header.find(',') != std::string_view::npos)
-        {
-            return std::nullopt;
-        }
-
-        std::string_view spec = header.substr(6);
-        std::size_t dash = spec.find('-');
-
-        if (dash == std::string_view::npos)
-        {
-            return std::nullopt;
-        }
-
-        auto number = [](std::string_view text, uint64_t &value)
-        {
-            auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-
-            return !text.empty() && error == std::errc() && end == text.data() + text.size();
-        };
-
-        uint64_t first = 0;
-        uint64_t last = 0;
-        std::string_view left = spec.substr(0, dash);
-        std::string_view right = spec.substr(dash + 1);
-
-        if (left.empty())
-        {
-            // The last bytes
-            if (!number(right, last) || last == 0)
-            {
-                return std::nullopt;
-            }
-
-            last = std::min(last, size);
-
-            if (size == 0)
-            {
-                invalid = true;
-                return std::nullopt;
-            }
-
-            return Range{size - last, last};
-        }
-
-        if (!number(left, first) || (!right.empty() && (!number(right, last) || last < first)))
-        {
-            return std::nullopt;
-        }
-
-        if (first >= size)
-        {
-            invalid = true;
-            return std::nullopt;
-        }
-
-        last = right.empty() ? size - 1 : std::min(last, size - 1);
-
-        return Range{first, last - first + 1};
     }
 
     // A value for the query of a request, every byte but the plain ones as %XX
@@ -549,7 +479,7 @@ namespace
     class Download : public Exchange, public std::enable_shared_from_this<Download>
     {
     public:
-        Download(StreamContext context, File file, std::optional<Range> range, bool metered)
+        Download(StreamContext context, File file, std::optional<ansekai::http::Range> range, bool metered)
             : context_(context), file_(std::move(file)), range_(range), metered_(metered)
         {
         }
@@ -619,7 +549,7 @@ namespace
     private:
         StreamContext context_;
         File file_;
-        std::optional<Range> range_;
+        std::optional<ansekai::http::Range> range_;
         bool metered_;
         std::optional<kura::ObjectReader> reader_;
         std::string buffer_;
@@ -926,7 +856,7 @@ namespace
         }
 
         bool invalid = false;
-        auto range = parse_range(request.header("Range"), static_cast<uint64_t>(file->size), invalid);
+        auto range = ansekai::http::parse_range(request.header("Range"), static_cast<uint64_t>(file->size), invalid);
 
         if (invalid)
         {

@@ -36,3 +36,8 @@ const markdown = new Marked({
 export function renderMarkdown(text: string) {
   return markdown.parse(text, { async: false }) as string;
 }
+
+// One line of it: links, code and emphasis without a paragraph around them, for a cell of a table or an entry of a list
+export function renderInline(text: string) {
+  return markdown.parseInline(text, { async: false }) as string;
+}

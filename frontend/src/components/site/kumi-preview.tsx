@@ -115,7 +115,7 @@ export function KumiPreview({ mistake }: { mistake: string }) {
       </div>
 
       <figure className={styles.canvas}>
-        <svg viewBox="0 0 916 220" role="img" aria-label="On tick → Step → Set state">
+        <svg viewBox="0 0 916 220" role="img" aria-label="On tick, then Step, then Set state">
           <defs>
             <pattern id="kumi-dots" width="18" height="18" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.1" fill="#d9d3c7" />

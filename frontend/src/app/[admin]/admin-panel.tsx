@@ -20,6 +20,7 @@ import game from "../dashboard/games/[gameId]/game.module.css";
 import { DashboardNav } from "../dashboard/dashboard-nav";
 import { SignOutButton } from "../dashboard/sign-out-button";
 import { AdminEmail, AdminEmailMissing } from "./admin-email";
+import { AdminHero } from "./admin-hero";
 import { AdminLegal } from "./admin-legal";
 import { AdminAlerts } from "./admin-alerts";
 import { AdminMetrics } from "./admin-metrics";
@@ -1261,6 +1262,8 @@ export function AdminPanel({ state, tab, network }: { state: AdminState; tab: Ta
 
             {tab === "landing" && settings.landing && (
               <>
+                <AdminHero adminPath={state.adminPath} words={words} language={settings.language} content={content.hero} />
+
                 <div className={styles.toolbar}>
                   <div className={styles.inline}>
                     <b>{words.editing}</b>

@@ -1,4 +1,5 @@
 import type { Language } from "@/lib/i18n";
+import { siteDescription } from "@/lib/site-data";
 
 // Everything the landing page says, the admin can change any of it and hide any section
 // Pictures, chart data and the fill of the dials stay in the code, only words and lists live here
@@ -122,9 +123,8 @@ export type StoredContent = Partial<Record<Language, Partial<LandingContent>>>;
 const english: LandingContent = {
   seo: {
     visible: true,
-    title: "Ansekai · Backend for multiplayer games",
-    description:
-      "Matchmaking, lag-compensated rooms, player accounts, cloud saves and realtime data for multiplayer games. Hosted, or open source on your own servers. SDKs for Web, Unity, Godot and native.",
+    title: "Ansekai • Multiplayer game backend for Godot, Unity & Web",
+    description: siteDescription,
   },
   nav: { visible: true, games: "Games", worlds: "Worlds", features: "Features", rooms: "Rooms", panel: "Panel", engine: "Engine", developers: "Developers", docs: "Docs", pricing: "Pricing", faq: "FAQ", start: "Get started", open: "Open panel" },
   hero: { visible: true, title: "One backend for every kind of world", text: "Accounts, saves, realtime data, rooms with physics and files for your multiplayer game, without writing a server." },
@@ -157,7 +157,7 @@ const english: LandingContent = {
     visible: true,
     steps: [
       { title: "Players arrive", text: "Logins, invites and reconnects from every game land in one queue." },
-      { title: "The match gets made", text: "Skill, region and party size sort them into fair rooms." },
+      { title: "The match gets made", text: "Who waits for the same mode goes into one room, in the region with the best ping." },
       { title: "Your world goes live", text: "Every room starts on a nearby server and stays there until the round ends." },
     ],
   },
@@ -179,16 +179,16 @@ const english: LandingContent = {
     visible: true,
     title: "Built for the game you're making",
     cards: [
-      { title: "Action", text: "Lobbies, invites and quick rounds with friends." },
+      { title: "Action", text: "Quick rounds, and room codes for friends." },
       { title: "Adventure", text: "Saves and worlds that are still there tomorrow." },
-      { title: "RPG", text: "Guilds, inventories and progress on every account." },
+      { title: "RPG", text: "Inventories, gold and progress on every account." },
       { title: "Survival", text: "Shared bases, loot and wipes on your schedule." },
     ],
   },
   features: {
     visible: true,
     title: "Everything players expect, ready on day one",
-    matchmaking: { title: "Matchmaking", text: "Fair fights by skill, ping and party size." },
+    matchmaking: { title: "Matchmaking", text: "A line for every mode, and a room in the region with the best ping." },
     regions: {
       title: "Global regions",
       text: "The regions of this network right now, pinged from your browser. Players land on the closest one.",
@@ -203,8 +203,8 @@ const english: LandingContent = {
       missing: "Not in this browser",
     },
     saves: { title: "Cloud saves", text: "Progress follows players across devices." },
-    liveOps: { title: "Live ops", text: "Run a season from the browser, without shipping a patch.", tiers: ["Daily quests", "Limited skins", "Double XP weekend", "Guild war", "Season finale"] },
-    economy: { title: "Economy", text: "Stores, currencies and a ledger for every item." },
+    liveOps: { title: "Live ops", text: "Run a season from the browser, without shipping a patch.", tiers: ["Daily quests", "Limited skins", "Double XP weekend", "Boss rush", "Season finale"] },
+    economy: { title: "Economy", text: "Gold, items and prices that only your code on the server can change." },
   },
   rooms: {
     visible: true,
@@ -391,21 +391,21 @@ const english: LandingContent = {
     month: "month",
     months: "months",
     plans: [
-      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Every module, any connection"] },
-      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Every module, any connection"] },
-      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Every module, any connection"] },
+      { name: "Solo", price: "$0", note: "For your first game", action: "Start for free", perks: ["1 game", "1 GB cloud saves", "1 MB cache in memory", "1 loop at 5 ticks a second", "5 rooms at 8 ticks a second", "Rooms in 1 region", "1 million plugin runs a month", "$2 of use included a month", "Files up to 50 MB", "Mails from 1 address of your own", "Every module, any connection"] },
+      { name: "Studio", price: "$49", note: "per month", action: "Choose Studio", perks: ["5 games", "50 GB cloud saves", "32 MB cache in memory", "5 loops at 20 ticks a second", "100 rooms at 32 ticks a second", "Rooms in 3 regions", "10 million plugin runs a month", "$20 of use included a month", "Files up to 1 GB", "Mails from 5 addresses a game", "Every module, any connection"] },
+      { name: "Live", price: "$299", note: "per month", action: "Go Live", perks: ["Unlimited games", "500 GB cloud saves", "256 MB cache in memory", "20 loops at 60 ticks a second", "1000 rooms at 128 ticks a second", "Rooms in 10 regions", "100 million plugin runs a month", "$75 of use included a month", "Files up to 5 GB", "Mails from 100 addresses a game", "Every module, any connection"] },
     ],
   },
   faq: {
     visible: true,
     title: "Questions before you start",
     items: [
-      { question: "Which engines can I use?", answer: "Anything that can open a socket. Unity, Unreal, Godot and custom engines all talk to the same API." },
+      { question: "Which engines can I use?", answer: "Godot, Unity and web games have an SDK of their own. Any other engine can use the C and C++ library, there is no Unreal plugin." },
       { question: "Can I run my own game server code?", answer: "Yes. Rooms, loops and plugins run your Luau on our servers, with physics, the data of the game and lag compensation. A room opens when a match is ready and closes when the round ends." },
       { question: "Can a browser game use UDP?", answer: "Yes, over WebTransport. A browser joins a room over HTTP/3 and gets its state as datagrams. Where UDP is blocked the SDK takes the WebSocket by itself." },
-      { question: "Do I need one account per game?", answer: "No. One studio account holds every game, and each person gets a role for each game." },
-      { question: "What happens when I pass my player limit?", answer: "Players keep getting in. You get an email and can move to a bigger plan before the next billing date." },
-      { question: "Can I export my data?", answer: "Accounts, saves and economy history can be exported as JSON at any time." },
+      { question: "Do I need one account per game?", answer: "No. One account holds as many games as its plan allows, each with its own players, data and keys." },
+      { question: "Is there a limit of players?", answer: "No plan counts players. A plan has a number of open rooms and some use included, above that you pay for what your game uses, up to a limit you set." },
+      { question: "Is my data locked in?", answer: "No. Your code on the server can read every save, and Ansekai is open source: the whole backend also runs on a server of your own." },
       { question: "How do regions work?", answer: "Pick the regions for each game. Players land on the closest one that has room." },
     ],
   },
@@ -416,7 +416,7 @@ const english: LandingContent = {
 const turkish: LandingContent = {
   seo: {
     visible: true,
-    title: "Ansekai · Çok oyunculu oyunlar için backend",
+    title: "Ansekai • Godot, Unity ve web için çok oyunculu oyun backend'i",
     description:
       "Çok oyunculu oyunlar için eşleştirme, gecikme telafili odalar, oyuncu hesapları, bulut kayıtları ve gerçek zamanlı veri. Bizde barındır ya da açık kaynak olarak kendi sunucunda çalıştır. Web, Unity, Godot ve native SDK'ları var.",
   },
@@ -451,7 +451,7 @@ const turkish: LandingContent = {
     visible: true,
     steps: [
       { title: "Oyuncular gelir", text: "Her oyundan girişler, davetler ve yeniden bağlanmalar tek bir kuyrukta toplanır." },
-      { title: "Maç kurulur", text: "Beceri, bölge ve parti büyüklüğü onları adil odalara ayırır." },
+      { title: "Maç kurulur", text: "Aynı oyun modunu bekleyenler, en iyi ping'li bölgede tek bir odaya girer." },
       { title: "Dünyan yayına girer", text: "Her oda yakındaki bir sunucuda başlar ve tur bitene kadar orada kalır." },
     ],
   },
@@ -473,16 +473,16 @@ const turkish: LandingContent = {
     visible: true,
     title: "Yaptığın oyun için kuruldu",
     cards: [
-      { title: "Aksiyon", text: "Lobiler, davetler ve arkadaşlarla hızlı turlar." },
+      { title: "Aksiyon", text: "Hızlı turlar ve arkadaşlar için oda kodları." },
       { title: "Macera", text: "Yarın da yerinde duran kayıtlar ve dünyalar." },
-      { title: "RPG", text: "Loncalar, envanterler ve her hesapta ilerleme." },
+      { title: "RPG", text: "Envanterler, altın ve her hesapta ilerleme." },
       { title: "Hayatta kalma", text: "Ortak üsler, ganimetler ve senin takvimine göre sıfırlamalar." },
     ],
   },
   features: {
     visible: true,
     title: "Oyuncuların beklediği her şey, ilk günden hazır",
-    matchmaking: { title: "Eşleştirme", text: "Beceri, ping ve parti büyüklüğüne göre adil maçlar." },
+    matchmaking: { title: "Eşleştirme", text: "Her oyun modu için bir sıra, en iyi ping'li bölgede bir oda." },
     regions: {
       title: "Dünya çapında bölgeler",
       text: "Bu ağın şu anki bölgeleri, senin tarayıcından ölçülen pinglerle. Oyuncular en yakınına düşer.",
@@ -497,8 +497,8 @@ const turkish: LandingContent = {
       missing: "Bu tarayıcıda yok",
     },
     saves: { title: "Bulut kayıtları", text: "İlerleme oyuncuyu her cihazda takip eder." },
-    liveOps: { title: "Canlı etkinlikler", text: "Bir sezonu yama çıkarmadan tarayıcıdan yönet.", tiers: ["Günlük görevler", "Sınırlı kostümler", "Çift XP haftası", "Lonca savaşı", "Sezon finali"] },
-    economy: { title: "Ekonomi", text: "Mağazalar, para birimleri ve her eşya için bir kayıt defteri." },
+    liveOps: { title: "Canlı etkinlikler", text: "Bir sezonu yama çıkarmadan tarayıcıdan yönet.", tiers: ["Günlük görevler", "Sınırlı kostümler", "Çift XP haftası", "Boss haftası", "Sezon finali"] },
+    economy: { title: "Ekonomi", text: "Altını, eşyaları ve fiyatları yalnızca sunucudaki kodun değiştirebilir." },
   },
   rooms: {
     visible: true,
@@ -684,21 +684,21 @@ const turkish: LandingContent = {
     month: "ay",
     months: "ay",
     plans: [
-      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "Ayda 2 $ kullanım dahil", "50 MB'a kadar dosya", "Tüm modüller, her bağlantı"] },
-      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "Ayda 20 $ kullanım dahil", "1 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
-      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "Ayda 75 $ kullanım dahil", "5 GB'a kadar dosya", "Tüm modüller, her bağlantı"] },
+      { name: "Solo", price: "$0", note: "İlk oyunun için", action: "Ücretsiz başla", perks: ["1 oyun", "1 GB bulut kaydı", "Bellekte 1 MB önbellek", "Saniyede 5 tick ile 1 döngü", "Saniyede 8 tick ile 5 oda", "1 bölgede oda", "Ayda 1 milyon plugin çalıştırma", "Ayda 2 $ kullanım dahil", "50 MB'a kadar dosya", "Sana ait 1 adresten mail", "Tüm modüller, her bağlantı"] },
+      { name: "Studio", price: "$49", note: "aylık", action: "Studio'yu seç", perks: ["5 oyun", "50 GB bulut kaydı", "Bellekte 32 MB önbellek", "Saniyede 20 tick ile 5 döngü", "Saniyede 32 tick ile 100 oda", "3 bölgede oda", "Ayda 10 milyon plugin çalıştırma", "Ayda 20 $ kullanım dahil", "1 GB'a kadar dosya", "Oyun başına 5 adresten mail", "Tüm modüller, her bağlantı"] },
+      { name: "Live", price: "$299", note: "aylık", action: "Live'a geç", perks: ["Sınırsız oyun", "500 GB bulut kaydı", "Bellekte 256 MB önbellek", "Saniyede 60 tick ile 20 döngü", "Saniyede 128 tick ile 1000 oda", "10 bölgede oda", "Ayda 100 milyon plugin çalıştırma", "Ayda 75 $ kullanım dahil", "5 GB'a kadar dosya", "Oyun başına 100 adresten mail", "Tüm modüller, her bağlantı"] },
     ],
   },
   faq: {
     visible: true,
     title: "Başlamadan önce sorular",
     items: [
-      { question: "Hangi oyun motorlarını kullanabilirim?", answer: "Soket açabilen her şeyi. Unity, Unreal, Godot ve kendi motorların aynı API ile konuşur." },
+      { question: "Hangi oyun motorlarını kullanabilirim?", answer: "Godot, Unity ve web oyunlarının kendi SDK'sı var. Diğer motorlar C ve C++ kütüphanesini kullanabilir, Unreal eklentisi yok." },
       { question: "Kendi oyun sunucusu kodumu çalıştırabilir miyim?", answer: "Evet. Odalar, döngüler ve plugin'ler Luau kodunu bizim sunucularımızda fizik, oyunun verileri ve gecikme telafisiyle çalıştırır. Maç hazır olunca bir oda açılır, tur bitince kapanır." },
       { question: "Tarayıcı oyunu UDP kullanabilir mi?", answer: "Evet, WebTransport ile. Tarayıcı odaya HTTP/3 ile girer ve durumu datagram olarak alır. UDP engelliyse SDK kendiliğinden WebSocket'e geçer." },
-      { question: "Her oyun için ayrı hesap gerekir mi?", answer: "Hayır. Tek bir stüdyo hesabı tüm oyunları tutar, her kişi her oyunda bir rol alır." },
-      { question: "Oyuncu sınırımı geçince ne olur?", answer: "Oyuncular girmeye devam eder. Sana e-posta gelir, bir sonraki faturadan önce daha büyük bir plana geçebilirsin." },
-      { question: "Verilerimi dışa aktarabilir miyim?", answer: "Hesaplar, kayıtlar ve ekonomi geçmişi her an JSON olarak dışa aktarılabilir." },
+      { question: "Her oyun için ayrı hesap gerekir mi?", answer: "Hayır. Tek hesap, planının izin verdiği kadar oyunu tutar; her oyunun oyuncuları, verileri ve anahtarları ayrıdır." },
+      { question: "Oyuncu sınırı var mı?", answer: "Hiçbir plan oyuncu saymaz. Planda belirli sayıda açık oda ve bir miktar kullanım vardır; üstünde, senin koyduğun sınıra kadar, oyununun kullandığı kadar ödersin." },
+      { question: "Verilerim burada mı kilitli kalır?", answer: "Hayır. Sunucudaki kodun bütün kayıtları okuyabilir. Ansekai açık kaynak, bütün backend'i kendi sunucunda da çalıştırabilirsin." },
       { question: "Bölgeler nasıl çalışır?", answer: "Her oyun için bölgeleri seç. Oyuncular yeri olan en yakın bölgeye düşer." },
     ],
   },

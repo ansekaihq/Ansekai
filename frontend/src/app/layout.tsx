@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { CookieNotice } from "@/components/legal/cookie-notice";
 import { IrisTransition } from "@/components/motion/iris-transition";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
+import { siteDescription } from "@/lib/site-data";
 
 import "./globals.css";
 
@@ -28,7 +29,7 @@ const body = DM_Sans({
 
 export const metadata: Metadata = {
   title: "Ansekai",
-  description: "Backend infrastructure and a web panel for multiplayer games",
+  description: siteDescription,
   applicationName: "Ansekai",
 };
 
@@ -37,9 +38,16 @@ export const viewport: Viewport = {
   themeColor: "#5b4bff",
 };
 
+// Every picture of the site has a soft placeholder until it is there, the rules are in globals.css. One listener hears all of them, also those that load
+// before React runs and those that come later. Without scripts there is no placeholder that could stay
+const pictures = `(function(d){d.documentElement.dataset.pictures="";function on(e){var t=e.target;if(t&&t.tagName==="IMG")t.dataset.there=e.type==="load"?"yes":"no"}d.addEventListener("load",on,true);d.addEventListener("error",on,true)})(document)`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={`${display.variable} ${body.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: pictures }} />
+      </head>
       <body>
         <Suspense fallback={null}>
           <SmoothScroll />

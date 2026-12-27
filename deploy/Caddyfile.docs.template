@@ -5,8 +5,10 @@
 	# A browser that came once only comes back over HTTPS
 	header Strict-Transport-Security "max-age=31536000"
 	# The docs take the last address of X-Forwarded-For like the panel, behind Cloudflare that would be Cloudflare itself
+	# And the real host like the panel, their addresses are written with it
 	reverse_proxy 127.0.0.1:@DOCS_PORT@ {
 		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Host {hostport}
 	}
 }
 

@@ -1,0 +1,38 @@
+.scene {
+  position: absolute;
+  inset: 0;
+  background: var(--hero-sky);
+}
+
+/* The one that is on is shown by the rules of heroStyle() in lib/hero.ts */
+.scene picture {
+  display: none;
+}
+
+/* On a wide window the sky gives way first, what stands on the ground stays */
+.fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--hero-focus) 72%;
+  pointer-events: none; /* It is a backdrop: a right click there gets the menu of the page and none of a video */
+  user-select: none;
+}
+
+/* Over the picture only once it runs, the two are the same at that moment */
+.scene video {
+  opacity: 0;
+}
+
+.scene video[data-ready="true"] {
+  opacity: 1;
+}
+
+/* Lies over the video, so nothing of the page reaches it. It also calms the sky behind the words, whatever goes on there */
+.cover {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(62% 46% at 50% 30%, var(--hero-shade), transparent);
+}

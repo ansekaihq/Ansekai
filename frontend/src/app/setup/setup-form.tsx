@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import { Arrow } from "@/components/ui/arrow";
 import { SwitchRow } from "@/components/ui/switch";
 import { dictionaries, languages, type Language } from "@/lib/i18n";
+import { pictureAlt } from "@/lib/site-data";
 
 import login from "../login/login.module.css";
 import styles from "./setup.module.css";
@@ -203,7 +204,7 @@ export function SetupForm({ needsToken }: { needsToken: boolean }) {
 
   return (
     <div className={`${login.wrap} ${styles.wrap}`}>
-      <Image className={login.guide} src="/characters/dragon.webp" width={720} height={900} alt="" priority />
+      <Image className={login.guide} src="/characters/dragon.webp" width={720} height={900} alt={pictureAlt[language].dragon} priority />
 
       <div className={`${login.card} ${styles.card}`}>
         {step !== "welcome" && step !== "done" && (

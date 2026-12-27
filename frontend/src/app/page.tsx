@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Image from "next/image";
-import Link from "next/link";
 import { Suspense } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
 import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion/reveal";
 import { TiltCard } from "@/components/motion/tilt-card";
+import { PageLinks } from "@/components/pages/page-links";
 import { CodeTabs } from "@/components/site/code-tabs";
 import { ConnectionLanes } from "@/components/site/connection-lanes";
 import { Faq } from "@/components/site/faq";
@@ -24,23 +24,24 @@ import { RewindShot } from "@/components/site/rewind-shot";
 import { ServerBrowser } from "@/components/site/server-browser";
 import { StartLink } from "@/components/site/start-link";
 import { EngineStrip } from "@/components/site/engine-strip";
-import { HeroVillage } from "@/components/site/hero-village";
+import { HeroScene } from "@/components/site/hero-scene";
 import { StatStrip } from "@/components/site/stat-strip";
 import { PricingPlans } from "@/components/site/pricing-plans";
 import { Stories } from "@/components/site/stories";
 import { WorldLayers } from "@/components/site/world-layers";
 import { ScrollWorld } from "@/components/world/scroll-world";
-import { dictionaries, isLanguage } from "@/lib/i18n";
+import { heroPick, heroScenes, heroStyle, type SavedHero } from "@/lib/hero";
+import type { Language } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
-import { legalPaths, type LegalDocument } from "@/lib/legal";
-import { crew, panelChart, panelGames, plans, type PlanId } from "@/lib/site-data";
+import { crew, panelChart, panelGames, pictureAlt, plans, type PlanId } from "@/lib/site-data";
 import { listed, monthlyPrice, publicOffers, type PublicOffers } from "@/lib/listing";
 import { getSite, siteOrigin } from "@/lib/site";
 
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c, docsUrl, language, offers }: { content: LandingContent; docsUrl: string; language: string; offers: PublicOffers | null }) {
+function Landing({ content: c, docsUrl, language, offers, hero }: { content: LandingContent; docsUrl: string; language: Language; offers: PublicOffers | null; hero?: SavedHero }) {
+  const scenes = heroScenes(hero, language);
   // A row left empty in the admin isn't a story
   const stories = c.stories.items.filter((story) => story.quote.trim() && story.name.trim());
 
@@ -66,8 +67,10 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
       )}
 
       {c.hero.visible && (
-        <section className={styles.hero}>
-          <HeroVillage />
+        <section className={styles.hero} data-scenes suppressHydrationWarning>
+          <style dangerouslySetInnerHTML={{ __html: heroStyle(scenes) }} />
+          <script dangerouslySetInnerHTML={{ __html: heroPick(scenes, hero?.order === "random" ? "random" : "turn") }} />
+          <HeroScene scenes={scenes} />
           <Reveal className={styles.heroCopy}>
             <h1 className={styles.headline}>{c.hero.title}</h1>
             <p className={styles.heroText}>{c.hero.text}</p>
@@ -125,7 +128,7 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
                     <Reveal delay={index * 90}>
                       <TiltCard className={styles.member}>
                         <div className={styles.portrait} style={{ background: member.tone }}>
-                          <Image className={styles.character} src={member.image} width={member.width} height={member.height} alt="" />
+                          <Image className={styles.character} src={member.image} width={member.width} height={member.height} alt={pictureAlt[language][member.picture]} />
                         </div>
                         <h3>{card.title}</h3>
                         <p>{card.text}</p>
@@ -512,9 +515,9 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
             {c.demos.items.map((demo, index) => (
               <Reveal key={index} delay={100}>
                 <article className={styles.demo}>
-                  <div className={styles.demoArt} aria-hidden="true">
-                    <Image src="/landing/inkpop.svg" alt="" width={220} height={220} className={styles.demoPop} unoptimized />
-                    <span className={styles.demoLogo}>
+                  <div className={styles.demoArt}>
+                    <Image src="/landing/inkpop.svg" alt={pictureAlt[language].inkpop} width={220} height={220} className={styles.demoPop} unoptimized />
+                    <span className={styles.demoLogo} aria-hidden="true">
                       {demo.name.slice(0, 3)}
                       <em>{demo.name.slice(3)}</em>
                     </span>
@@ -590,19 +593,10 @@ function Landing({ content: c, docsUrl, language, offers }: { content: LandingCo
       </main>
 
       {c.footer.visible && (
-        <footer className={styles.footer}>
-          <span>Ansekai</span>
-          {c.footer.note && <span>{c.footer.note}</span>}
-          {/* The terms, the privacy and the refunds, Paddle looks for them before it sells for the site */}
-          <nav className={styles.legal} aria-label="Legal">
-            {(Object.keys(legalPaths) as LegalDocument[]).map((document) => (
-              <Link key={document} href={legalPaths[document]}>
-                {dictionaries[isLanguage(language) ? language : "en"].login.legalNames[document]}
-              </Link>
-            ))}
-          </nav>
-          <span>{c.footer.credit}</span>
-        </footer>
+        <PageLinks language={language} docs={docsUrl} pricing={c.pricing.visible}>
+          {c.footer.note && <p>{c.footer.note}</p>}
+          <p>{c.footer.credit}</p>
+        </PageLinks>
       )}
     </>
   );
@@ -692,7 +686,7 @@ async function SiteLanding() {
   return (
     <>
       {listed(site) && <StructuredData content={content} offers={offers} docsUrl={site.docsUrl ?? ""} />}
-      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} />
+      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} hero={site.hero} />
     </>
   );
 }

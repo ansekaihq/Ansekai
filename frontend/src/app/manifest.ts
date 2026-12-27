@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Ansekai",
     short_name: "Ansekai",
-    description: "Backend for multiplayer games",
+    description: "Open source backend for multiplayer games",
     start_url: "/dashboard",
     display: "standalone",
     background_color: "#f6f3ee",
