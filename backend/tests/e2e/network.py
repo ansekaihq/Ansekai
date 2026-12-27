@@ -252,7 +252,8 @@ def test_network(admin, path):
                 check(False, name)
 
             wait_until(lambda: statuses().get(second_url) == "alive", 10, "the main hears of the second node")
-            check(statuses() == {MAIN_NAME: "alive", node_url: "alive", second_url: "alive"}, "every member is healthy")
+            # One that answers late while the second one makes its database is in doubt for a moment
+            wait_until(lambda: statuses() == {MAIN_NAME: "alive", node_url: "alive", second_url: "alive"}, 10, "every member is healthy")
             wait_until(lambda: next(member for member in network()[1]["members"] if member["name"] == second_url)["lastSeen"] > 0, 10, "then pings it itself")
             test_member_keys(admin, path, network, node_url, second_url)
 

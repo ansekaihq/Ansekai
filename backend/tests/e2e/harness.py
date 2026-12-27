@@ -379,13 +379,19 @@ def check(condition, name):
 
 
 def wait_for_server(port=PORT):
-    # Every migration runs on an empty database first, a busy machine needs a while for them
+    # Every migration runs on an empty database first, a busy machine needs a while for them. An answer counts and not a connection: the port of a
+    # server that just ended takes one for a few milliseconds more
     for _ in range(1200):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+
         try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            connection.request("GET", "/api/hello")
+            connection.getresponse().read()
             return
-        except OSError:
+        except (OSError, http.client.HTTPException):
             time.sleep(0.05)
+        finally:
+            connection.close()
 
     check(False, "server starts")
 
