@@ -1850,7 +1850,8 @@ def test_rollouts(admin, path):
         started = rollout()
         before = given("approved")
         check(given("latest") == 10 and before < 10, f"a node that is asked gets it, one that starts gets no release whose canary didn't run it yet, got {before}")
-        check(given() == 0, "an ansekai-release that doesn't say what it wants would take the files alone when it starts, it gets nothing while nobody is asked")
+        # The main asks its first node in the same check that starts the rollout, a node that is down is asked for a moment again and again
+        wait_for(lambda: given() == 0, "an ansekai-release that doesn't say what it wants would take the files alone when it starts, it gets nothing while nobody is asked")
         check(started["state"] == "running" and started["version"] == "20261208-000010" and member(node_url) is not None, f"with every node in it, got {started}")
 
         # Nodes of the tests before are down, they are skipped so the canary is this node
