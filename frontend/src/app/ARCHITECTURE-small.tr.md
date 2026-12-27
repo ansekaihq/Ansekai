@@ -1,4 +1,4 @@
-# Mimari: küçük route klasörleri (connect, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms)
+# Mimari: küçük route klasörleri (compare, connect, engines, guides, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms)
 
 Sembol sembol ayrıntılı anlatım: [guide/tr/frontend-app-small](../../../guide/tr/frontend-app-small/README.md) ([part-1](../../../guide/tr/frontend-app-small/part-1.md)). İngilizce: [ARCHITECTURE-small.md](ARCHITECTURE-small.md).
 
@@ -8,12 +8,13 @@ Sembol sembol ayrıntılı anlatım: [guide/tr/frontend-app-small](../../../guid
  src/proxy.ts  --(pages kümesi, site rolü, public bayrağı)-->  route klasörleri
    connect/page.tsx -> connect/consent-form.tsx (istemci) -> /api/oauth/approve | /api/oauth/deny
    terms|privacy|refunds/page.tsx -> components/legal/legal-page (LegalPage, legalMetadata)
-   llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent
+   engines|compare|guides/[slug]/page.tsx -> components/pages/article (Article, articleMetadata, articleSlugs) -> lib/pages
+   llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent, pages
    share-image/route.tsx -> fetchSite, landingContent, originOf, next/og ImageResponse
    sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, sitemapParts, xml, escape
 ```
 
-Her klasör incedir. Hukuki sayfa metinleri `lib/legal` içinde, onay metinleri `lib/i18n` içinde, tanıtım metinleri `lib/landing` içinde, planlar `lib/site-data` içindedir.
+Her klasör incedir. Motor sayfalarının, karşılaştırmaların ve rehberlerin metni, resimleri ve renkleri `lib/pages` içinde, görünüşleri `components/pages` içinde, hukuki sayfa metinleri `lib/legal` içinde, onay metinleri `lib/i18n` içinde, tanıtım metinleri `lib/landing` içinde, planlar `lib/site-data` içindedir.
 
 ## Ana veri akışları
 
@@ -30,8 +31,8 @@ program -> backend /oauth/authorize -> tarayıcı /connect?request=<id>
 Makine tarafından okunanlar:
 ```
 bot   -> /sitemap.xml -> /sitemaps/pages.xml ve /sitemaps/legal.xml indeksi
-      -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image; legal: her yol için hreflang'lı 2 dil)
-model -> /llms.txt -> site + planlar (ödeme açıksa Paddle fiyatı, değilse sabit fiyat) + hukuki bağlantılar
+      -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image ve yalnızca ansekai.dev'de lastmod ve resimleriyle lib/pages sayfaları; legal: her yol için hreflang'lı 2 dil)
+model -> /llms.txt -> site + planlar (ödeme açıksa Paddle fiyatı, değilse sabit fiyat) + hukuki bağlantılar + lib/pages sayfaları
 sohbet uygulaması -> /share-image -> 1200x630 PNG
 ```
 `llms.txt`, `sitemap.xml` ve `sitemaps/*` yalnızca `listed(site)` iken cevap verir; yoksa 404 (indeks: boş). `share-image` `listed` kontrolü yapmaz.
@@ -64,10 +65,11 @@ Bu modülde yok. Next.js sunucusunda (async) ve tarayıcıda çalışır. `fonts
 - Approve ya da deny sonrası yönlendirme, onu kontrol etmiş olan backend'in cevabından gelir; form onu yalnızca şeması sayfadan çıkıyorsa izler (`leavesThePage`: `javascript:`, `data:` ve benzerleri olmaz).
 - Site haritası URL'leri `escape()` içinden geçer. Harita parçasının adı `sitemapParts` ile kontrol edilir.
 - `llms.txt` sır içermez.
+- `engines`, `compare` ve `guides` altındaki sayfalar herkes için aynıdır ve istekten hiçbir şey okumaz (`ensureStatic = "navigation"`, aksi halde derlemeyi hatayla durdurur). Kimin görebileceğine her istekte `src/proxy.ts` karar verir.
 
 ## Başarım sınırları
 
-Cache-Control: `llms.txt` 300 sn, `share-image` 600 sn, haritalar 3600 sn (`xml()`). Paylaşım resmi yalnızca ilk 4 motoru gösterir. Teklifler `cache: "no-store"` ile alınır.
+`lib/pages` sayfaları bir kez derlenir; bir istek yalnızca proxy'nin sitenin açık olup olmadığını sormasına mal olur. Cache-Control: bu sayfalar ortak önbelleklerde 60 sn (`next.config.ts` koyar), `llms.txt`, `share-image` ve haritalar (`xml()`) 60 sn; böylece adminin değişikliği bir dakika içinde görünür. `llms.txt` ya da bir haritanın 404'ü `no-store` olur. Paylaşım resmi yalnızca ilk 4 motoru gösterir. Teklifler `cache: "no-store"` ile alınır.
 
 ## Nasıl test edilir
 
@@ -80,4 +82,5 @@ Cache-Control: `llms.txt` 300 sn, `share-image` 600 sn, haritalar 3600 sn (`xml(
 3. Yeni harita parçası: `lib/sitemaps.ts` içindeki `sitemapParts` listesine ekleyin ve `sitemaps/[name]/route.ts` içine bir dal ekleyin (yoksa legal dalına düşer).
 4. Paylaşım resmini değiştirmek: `share-image/route.tsx` içindeki `GET` fonksiyonunun JSX'ini düzenleyin; kelimeler `lib/landing` içinden gelir.
 5. Model metnini değiştirmek: `llms.txt/route.ts` içindeki `GET` fonksiyonunu düzenleyin; planlar `lib/site-data` içinden gelir.
-6. Yeni her route klasörü: ilk yol parçasını `src/proxy.ts` içindeki `pages` kümesine ekleyin.
+6. Yeni motor sayfası, karşılaştırma ya da rehber: burada bir şey yok, [lib](../lib/ARCHITECTURE.tr.md)'e bakın. Klasörler gruplarının her sayfasını listeden üretir. Yeni bir grup, `pageGroups` içinde bir ad, bu üçü gibi bir klasör ve `next.config.ts` içindeki iki önbellek kuralında adını ister.
+7. Yeni her route klasörü: ilk yol parçasını `src/proxy.ts` içindeki `pages` kümesine ekleyin.

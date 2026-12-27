@@ -1,4 +1,4 @@
-# backend-site — bölüm 1: uyarılar (alerts), bildirimler (notifications), yasal metinler (legal), dokümanlar (docs), sayılar (numbers), gözlem (observe) ve site başlıkları (headers)
+# backend-site — bölüm 1: uyarılar (alerts), bildirimler (notifications), yasal metinler (legal), dokümanlar (docs), sayılar (numbers), sahneler (hero), gözlem (observe) ve site başlıkları (headers)
 
 ## Bu bölüm nedir
 
@@ -21,7 +21,8 @@ Bu parçada olanlar:
 4. `docs` — doküman sitesinin sayfaları; yönetim tarafında yazılır, herkes tarafından okunur.
 5. `numbers` — ana sayfadaki (landing) hero bölümünün altındaki şerit: çevrimiçi oyuncular, maçlar, oyunlar, çalışma süresi (uptime).
 6. `observe` — admin "gözlem" sayfası: üyelerin sağlığı, çağrılar, sayılar.
-7. Başlıklar (`site.hpp`, `operations.hpp`): ortak `Settings` yapısı (struct) ve gövdeleri modülün başka dosyalarında olan fonksiyonların bildirimleri (`site.cpp`, `status.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`, `users.cpp`, `operations.cpp`). Bu diğer dosyalar bölüm 2'ye aittir; burada yalnızca bildirimlerinden anlatılır.
+7. `hero`: ana sayfanın başlığının arkasındaki sahneler, bir adminin eklediği video ve resimlerle birlikte.
+8. Başlıklar (`site.hpp`, `operations.hpp`): ortak `Settings` yapısı (struct) ve gövdeleri modülün başka dosyalarında olan fonksiyonların bildirimleri (`site.cpp`, `status.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`, `users.cpp`, `operations.cpp`). Bu diğer dosyalar bölüm 2'ye aittir; burada yalnızca bildirimlerinden anlatılır.
 
 Her şey düz C++ fonksiyonları ve `Router` üzerinde kayıtlı HTTP rotalarıdır. Rotaların çoğu `RouteMode::Blocking`'dir; yani işleyici (handler) bekleyebilir (veritabanı, curl) ve beklemeye izin verilen yerde çalışır.
 
@@ -73,6 +74,20 @@ user opens the link, bot gets "/start CODE" -> run_telegram() -> hear() -> user_
 Doküman akışı: admin dokümanları `POST /api/admin/docs/*` ile oluşturur, kaydeder, taşır ve siler; doküman sitesi `GET /api/docs` (menü) ve `GET /api/docs/page?slug=...` ile okur.
 
 Sayı akışı: main her dakika `count_numbers` fonksiyonunu çağırır; bu fonksiyon yaşayan her node'a kısa ömürlü bir bilet (ticket) ile `GET /api/network/numbers` sorar, cevapları toplayıp `last_numbers` içine koyar; ana sayfa `GET /api/site/numbers` ile okur.
+
+Ana sayfanın başlığının arkasına yeni bir videonun yolu:
+
+```
+admin side -> POST /api/admin/hero/upload?kind=picture|video   (bytes)
+     -> open_upload: admin, kind, size, number of files, room on the disk
+     -> Upload collects the bytes -> keep(): kind by the first bytes -> row in hero_files -> bucket "site" of the file store
+     <- 201 { id }                 nobody gets the file yet
+admin side -> POST /api/admin/hero { order, scenes }
+     -> read() checks every field -> every file has to be there -> site_settings.hero -> load()
+     -> files no scene has any more are deleted
+visitor    -> GET /api/site  -> "hero": the order and the shown scenes
+           -> GET /api/site/hero?id=<id>  -> the bytes, or a part of them
+```
 
 ## Dosyalar
 
@@ -249,6 +264,60 @@ Yalnızca main (`status.cpp` içinden, `run_status` tarafından çağrılır). `
 
 #### `add_numbers_routes(router)`
 Yukarıdaki üç rotayı kaydeder.
+
+### `include/ansekai/site/hero.hpp` ve `src/site/hero.cpp`: ana sayfanın başlığının arkasındaki sahneler
+
+Sahne, bir resim ve onunla başlayan bir videodur. Bazıları frontend ile gelir, bir admin kendi dosyalarıyla başkalarını ekler. Bu dosya listeyi (`site_settings`'in `hero` sütunu), dosyaların satırlarını (`hero_files` tablosu) ve baytları (dosya deposunun `site` bucket'ı; oyunların dosyalarından ayrıdır, bu yüzden onların hiçbir planı ve süpürmesi bunları saymaz) tutar. Her şey `ansekai::site::hero` isim alanındadır. Migration'ı `195_hero_scenes.sql`'dir.
+
+#### Sabitler
+`kSiteBucket` `"site"`, `kMaxVideo` 16 MiB, `kMaxPicture` 2 MiB, `kMaxScenes` 20, `kMaxAlt` 300 (harf), `kMaxFiles` 100 (henüz hiçbir sahnede olmayanlarla birlikte), `kPiece` 256 KiB (bir dosyadan bir seferde ne kadar okunduğu), `kFileFields` (`wide`, `wideStill`, `tall`, `tallStill`).
+
+#### `struct Stored`, `struct State`, `state()`
+`Stored` bir dosya hakkında bilinenlerdir: tür, boyut ve etag. `State`; `scenes` (adminin kaydettiği her şey), `shown` (ziyaretçinin aldığı) ve `files` (kaydedilmiş bir sahnenin adını verdiği dosyalar) tutar. Ayarlar gibi bir mutex altında `shared_ptr<const State>`'tir: okuyanlar işaretçiyi kopyalar ve veritabanını asla beklemez.
+
+#### `text_field`, `files_of(scenes)`, `is_built_in(id)`, `is_color(text)`
+`files_of`, sahnelerin adını verdiği bütün dosyaların id'lerini toplar. `is_built_in`, en çok 20 küçük harften oluşan bir ad için doğrudur: bu frontend'in bir sahnesidir. `is_color`, `#` ve altı küçük hex harf ister.
+
+#### `video_type(bytes)` ve `picture_type(bytes)` (herkese açık)
+Bir dosyanın ilk baytlarına göre türü; gönderenin ne iddia ettiği sayılmaz. Video, MP4 (on iki bilinen markadan biriyle `ftyp` adlı bir kutu) ya da WebM'dir; resim PNG, JPEG ya da WebP'dir. Başka her şey boş döner: QuickTime, HEIC, düz Matroska, SVG, HTML.
+
+#### `read(body, wrong)` (herkese açık)
+Adminin kaydettiğini okur ve yalnızca bildiği alanları geri verir. Boş dönerse reddedilmiştir, sözcüğü `wrong` içindedir.
+
+- `order`, `turn` ya da `random`'dır; `scenes` en çok 20 öğeli bir listedir (`too_many_scenes`). Her sahnenin başka hiçbirinde olmayan bir `id`'si ve boolean bir `shown` değeri vardır.
+- Frontend'in bir sahnesinde yalnızca `id` ve `shown` kalır, geri kalan her şeyi oradadır.
+- Eklenen bir sahnenin id'si UUID'dir; ayrıca `words` (`light` ya da `dark`), `sky` (bir renk), `focus` (0 ile 100 arasında bir tam sayı), `en` ve `tr` ile `alt` (300 harfin üstünde `alt_too_long`, bayt değil harf sayılır; ikisi de boşsa `alt_missing`: videoyu göremeyen ne gösterdiğini duyar) ve dosyaları vardır. `wide` ile `wideStill` gereklidir, `tall` ile `tallStill` ya birlikte gelir ya hiç gelmez.
+- En az bir sahne gösterilir (`nothing_shown`). Yanlış olan başka her şey `invalid_request`'tir.
+
+Bu değerler sayfanın bir stiline ve bir betiğine girer; her birinin denetlenmesi ve geri kalanın atılması bu yüzdendir.
+
+#### `load(database)` (herkese açık)
+Sütunu ve sahnelerin adını verdiği dosyaların satırlarını yeni bir `State` içine okur ve yerine koyar. Etag'i olmayan satırlar alınmaz, onların baytları hiç gelmemiştir. Yüklemeler birbiri ardına çalışır, böylece bir değişiklikten önceki bakış sonrakinin yerine asla geçmez. Bunu `site::load` çağırır, yani başlangıçta ve ayarların her değişiminden sonra çalışır; `admin_save` de çağırır.
+
+#### `shown()` (herkese açık)
+Sıra ve gösterilen sahneler, admin bir şey değiştirmediyse `{}`. `site.cpp` içindeki `settings_json` bunu `/api/site` cevabına `hero` olarak koyar.
+
+#### `admin_list(request)`
+`GET /api/admin/hero`, yalnızca admin. `{hero, limits: {video, picture, scenes}}`: kaydedilen her şey, gizli sahneler de.
+
+#### `admin_save(request)`
+`POST /api/admin/hero`, yalnızca admin. Gövde `read`'den geçer (sözcüğüyle 400). Tek bir transaction içinde ve aynı anda tek bir kayıt olacak şekilde (`line_up`): her dosya var olmalı ve sahnenin onu gösterdiği şey, yani video ya da resim olmalıdır (400 `file_not_found`), sonra sütun yazılır. Commit'ten sonra durumu yükler ve bir sahnenin önceden sahip olduğu, artık hiçbirinde olmayan dosyaları ve bir günden uzun süredir sahnesiz duranları siler. Silinemeyen loglanır ve sonraki kayda kalır; ona ne olursa olsun sahneler kaydedilmiştir. `{hero}` döndürür.
+
+#### `forget(database, ids)`
+Dosyaları siler: önce baytlar, sonra satır. Baytları silinemeyen bir dosyanın satırı kalır, böylece yeniden denenir.
+
+#### `open_upload(request, size, context)`, `class Upload`
+`POST /api/admin/hero/upload?kind=video|picture`, bir akış (stream) rotası. Tek bayt okunmadan önce: admin (404), bilinen bir tür ve bir boyut (400 `invalid_request`), çok büyük değil (413 `file_too_large`), 100'den az dosya (403 `too_many_files`), diskte yer (507 `disk_full`).
+
+`Upload` baytları bellekte toplar, bunun için yeterince azdırlar, ve bir şey saklanmadan önce bütününe bakar. `keep()` thread havuzunda çalışır: ilk baytlardan tür (400 `invalid_video` ya da `invalid_picture`), veritabanından bir id, henüz yoksa bucket, sonra etag'i boş bir satır, sonra baytlar, sonra etag. Satır önce gelir, çünkü satırsız baytlar orada kalıcı olarak dururdu, baytsız bir satır ise sonraki bir kayıtla gider. Başarısız bir yazma satırı geri alır ve 507 `disk_full` ya da 500 `storage_failed` cevaplar. Başarı 201 `{id, type, size}`'dır.
+
+#### `open_download(request, size, context)`, `class Download`
+`GET /api/site/hero?id=<id>`, gate'in geçirdiği herkes için bir akış rotası. Yalnızca kaydedilmiş bir sahnenin adını verdiği dosya bilinir, başka her şey 404 `file_not_found`'dur; yalnızca yüklenmiş bir dosya kimsenin değildir. Aynı etag'li `If-None-Match` 304 alır. `Range` başlığı 206 ile bir parça alır, sonunu aşan 416 `invalid_range`: Safari bunsuz video oynatmaz. Başlığı `http::parse_range` okur, oyunların dosyaları da onu kullanır.
+
+Başka bir dosyanın id'si de başkadır, bu yüzden cevap bir yıl saklanabilir (`max-age=31536000, immutable`); herkese açık bir sitede `public`, değilse `private` olarak. Tür, sunucunun bulduğu türdür; yanında `X-Content-Type-Options: nosniff`, hiçbir şeye izin vermeyen bir `Content-Security-Policy` (`default-src 'none'; sandbox`) ve `Cross-Origin-Resource-Policy: same-origin` gider.
+
+#### `add_routes(router)` (herkese açık)
+Dört rotayı kaydeder. `site::add_routes` çağırır.
 
 ### `src/site/docs.cpp` — veritabanında saklanan doküman sayfaları
 
@@ -472,6 +541,9 @@ Boş değer, zaten `enc1:` ile başlayan değer veya hiç anahtar yoksa: değer 
 #### `open(value)`
 `enc1:` ile başlamayan değer olduğu gibi döner (kilitten önceki düz değer). Aksi halde `auth::decrypt_text`; başarısız olursa (anahtar dosyası kilitleyen değil veya değer değişmiş) sorunu loglar ve boş metin döndürür.
 
+#### `derived(purpose)`
+Tek bir amaç için kendine ait bir anahtar: amacın, bu sunucunun anahtarı altında hex olarak HMAC-SHA256'sı. Bu anahtarlardan birinin imzaladığı ya da gizlediği şey ötekine bir şey söylemez. Anahtar dosyası yoksa boştur, ona ihtiyacı olan o zaman işini reddetmelidir. Oyuncu kodları (`players/codes.cpp`) ve oyunların postası (`game_mail/`) için kullanılır.
+
 #### `seal_alerts(alerts)` ve `open_alerts(alerts)`
 `alerts` JSON metnini alır, `telegramToken` ve `discordWebhook` string alanlarını (`kAlertSecrets`) kilitler veya açar ve JSON'u geri verir. JSON nesnesi olmayan metin değişmeden döner.
 
@@ -519,6 +591,10 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 | docs `kStep` | 10 | Pozisyonlar arası boşluk |
 | numbers `kMaxMemberNumber` | 10 000 000 | Bir üyenin cevabının sıkıştırma sınırı |
 | numbers bilet ömrü | 60 s | Main'in node'lara gönderdiği bilet |
+| hero `kMaxVideo` / `kMaxPicture` | 16 MiB / 2 MiB | Bir sahnenin en büyük dosyası |
+| hero `kMaxScenes` / `kMaxFiles` | 20 / 100 | Listedeki sahneler, bekleyenlerle birlikte dosyalar |
+| hero `kMaxAlt` | 300 harf | Bir sahnenin metni, her dil için |
+| hero bekleyen dosyalar | 1 gün | Ondan sonra bir sonraki kayıt, hiçbir sahnede olmayanı siler |
 | `admin_games` sınırı | 500 | Ana sayfa için listelenen oyunlar |
 | `Settings` | yapıya bakın | Varsayılanlar dosya bölümünde listelidir |
 
@@ -535,6 +611,8 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 - `notify::tell` beş olay sabitinden birini almalıdır; bilinmeyen bir adın `settings_of(...)[event]` değeri null'dır (yukarıdaki belirsiz notuna bakın).
 - `settings.alerts` JSON'u Telegram token'ını ve Discord webhook'unu taşır; veritabanında kilitlidir (`enc1:`), `site::load` açar, yani `settings()` bellekte düz metin tutar. `admin_view` bunları gizler, tam ayarları asla bir cevaba koyma. `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`, `alerts`, `network_members.secret`, `users.totp_secret` veya `users.totp_pending` yazan her yeni kod değeri önce `secrets::seal` ya da `seal_alerts` ile kilitlemelidir.
 - İşaretçi dosya depolama klasöründe durur; depolama yolu değişirse bir çökme bir kez fark edilmez, yeni yolda temiz bir çalışma ise sorun değildir.
+- `hero::read` bilmediği her alanı mesaj vermeden atar. Bir sahnenin yeni bir ayarı orada kendi satırını ister.
+- Bir sahnenin baytları veritabanında değil dosya deposundadır: tek başına bir veritabanı kopyasında liste vardır ama dosyaları yoktur.
 - İstemciden gelen `docs` id'leri PostgreSQL'e ulaşmadan önce `is_uuid` kontrolünden geçmelidir, yoksa kötü bir çevirme 500 fırlatır.
 - `docs` slug değişimi herkese açık bağlantıları bozar; burada doküman sitesinin yönlendirmesi yoktur.
 - `count_numbers` node'ları tek tek bloklayan çağrılarla çağırır; yavaş bir yaşayan node diğerlerini ve main'in durum iş parçacığını geciktirir. Ölü bir node gossip sağlığı tarafından atlanır.
@@ -547,4 +625,5 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 2. **Yeni bir uyarı kanalı ekleme (örneğin Slack).** `alerts.cpp` içinde `good_webhook` yanına bir doğrulayıcı (validator), `admin_set` içinde bir alan, `send()` içinde `post_json` ile gönderimi ve `admin_view()` içinde bayrağı ekleyin. `site_settings` içindeki `alerts` JSON'u yeni key'leri migration olmadan kabul eder (jsonb'dir), ama admin frontend'inin bir alana ihtiyacı vardır.
 3. **Yeni bir geliştirici bildirim olayı ekleme.** `notify.hpp` içine `inline constexpr const char *kMyEvent = "my_event";` ekleyin. `notify.cpp` içinde varsayılanlarını `kDefaults` içine ekleyin (kanallar ve varsa sayı; `merged` yalnızca varsayılanlarda var olan ve aynı türde olan alanları tuttuğunu unutmayın). Bir sayısı varsa, aralık kontrolünü `save_notifications` içine ekleyin. Sonra billing ya da usage kodundan `notify::tell(database, user_id, notify::kMyEvent, title, text, once)` çağırın ve koşul bittiğinde `notify::clear` çağırın. Frontend panelinin yeni kutuya ihtiyacı vardır.
 4. **Şartları değiştirme.** Frontend'deki yasal sayfaları düzenleyin, sonra `legal.hpp` içindeki `kTermsVersion` değerini yeni tarihe çevirin. Eski satırlar eski sürümlerini korur. (Kayıt olmanın yeni bir kabulü zorlayıp zorlamadığı bu bölümde yok: belirsiz.)
-5. **Sayılar şeridine yeni bir alan ekleme ya da yeni bir admin docs kuralı ekleme.** Sayılar için: değeri `Numbers` yapısına, `own()` içine, `member_numbers` ve `site_numbers` JSON'una, `count_numbers` içindeki doğrulama ve toplama ekleyin (sıkıştırmayı koruyun), hepsi `numbers.cpp` içinde. Alanı göndermeyen eski node'lar mevcut doğrulama tarafından atlanır (döngü `continue` eder), bu yüzden yeni alanı önce isteğe bağlı yapın. Docs için: sınırları `docs.cpp` başındaki sabitlere koyun ve `check_fields` ya da `admin_save` içinde kontrol edin.
+5. **Ana sayfanın bir sahnesine ayar ekleme.** Onu `hero.cpp` içindeki `hero::read`'de denetleyin ve `kept` içine koyun; yeni bir dosya için alanını `kFileFields`'a ekleyin (`Still` ile biten bir ad resimdir). Veritabanı bir şey istemez, sütun JSON'dur. Sonra frontend'de `lib/hero.ts` ve `admin-hero.tsx`, bir satır da `backend/tests/e2e/website.py` içindeki `test_hero`'ya.
+6. **Sayılar şeridine yeni bir alan ekleme ya da yeni bir admin docs kuralı ekleme.** Sayılar için: değeri `Numbers` yapısına, `own()` içine, `member_numbers` ve `site_numbers` JSON'una, `count_numbers` içindeki doğrulama ve toplama ekleyin (sıkıştırmayı koruyun), hepsi `numbers.cpp` içinde. Alanı göndermeyen eski node'lar mevcut doğrulama tarafından atlanır (döngü `continue` eder), bu yüzden yeni alanı önce isteğe bağlı yapın. Docs için: sınırları `docs.cpp` başındaki sabitlere koyun ve `check_fields` ya da `admin_save` içinde kontrol edin.

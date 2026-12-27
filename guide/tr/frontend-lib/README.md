@@ -12,7 +12,7 @@ Ansekai, çok oyunculu oyunlar için bir backend'dir. Önce bilmen gereken kelim
 `frontend/src/lib` **sitenin alet çantasıdır**. Site, `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. Bu klasörde sayfaların ve bileşenlerin içe aldığı (import) düz TypeScript dosyaları var. İçinde sunucu yok, veritabanı yok. Dört tür iş yapar:
 
 1. HTTP ile **backend'e sormak** (`auth.ts`, `site-fetch.ts`, `site.ts`, `listing.ts`) ve tipli cevap vermek.
-2. **Metin ve veri tutmak**: İngilizce ve Türkçe tüm metinler (`i18n.ts`, `landing.ts`, `legal.ts`), seçenek listeleri (`modules.ts`, `countries.ts`), demo veri (`site-data.ts`), başlangıç betikleri (`starter-code.ts`).
+2. **Metin ve veri tutmak**: İngilizce ve Türkçe tüm metinler (`i18n.ts`, `landing.ts`, `legal.ts`), motor sayfaları, karşılaştırmalar ve rehberler (`pages/`), başlığın arkasındaki sahneler (`hero.ts`), seçenek listeleri (`modules.ts`, `countries.ts`), demo veri (`site-data.ts`), başlangıç betikleri (`starter-code.ts`).
 3. **Gösterim için biçimlendirmek**: para, tarih, bayt, avatar harfleri, grafik sayıları (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`).
 4. **Küçük tarayıcı aletleri**: Paddle.js yüklemek, ping ölçmek, bölgeleri bulmak, bir dünya dosyasını okumak, girişten sonra güvenli dönüş adresi tutmak, Markdown'ı güvenli HTML'e çevirmek (`paddle.ts`, `ping.ts`, `use-regions.ts`, `world-file.ts`, `return-to.ts`, `markdown.ts`).
 
@@ -27,7 +27,7 @@ tarayıcı
 server.mjs (özel Next sunucusu, x-ansekai-client = ziyaretçi adresi başlığını ekler)
   |
   v
-proxy.ts --------> lib/site-fetch.ts (fetchSite, adminState)
+proxy.ts --------> lib/site-fetch.ts (fetchSite, adminState), lib/pages (hangi sayfalar var), lib/listing.ts (listed)
   |
   v
 app/*  sayfalar ve route'lar  ------>  lib/*  (bu modül)
@@ -54,19 +54,21 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | `billing.ts` | Abonelik, teklif, bakiye tipleri; para ve tarih metin yardımcıları | [part-1](part-1.md#ansekaifrontendsrclibbillingts--para-ve-abonelik-tipleri-ile-metin-yardımcıları) |
 | `countries.ts` | `countryCodes` (izin verilen alıcı ülkeleri) ve `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--alıcı-ülkeleri) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--küçük-gösterim-yardımcıları) |
+| `hero.ts` | Açılış sayfasının başlığının arkasındaki sahneler, kuralları ve birini seçen betik: `heroScenes`, `savedScenes`, `sceneToShow`, `heroStyle`, `heroPick` | [part-1](part-1.md#ansekaifrontendsrclibherots-açılış-sayfasının-başlığının-arkasındaki-sahneler) |
 | `i18n.ts` | Panelin tüm metinleri İngilizce ve Türkçe, `Language`, `isLanguage` | [part-1](part-1.md#ansekaifrontendsrclibi18nts--sitenin-ingilizce-ve-türkçe-metinleri) |
 | `initials.ts` | Resmi olmayan hesap için iki harf | [part-1](part-1.md#ansekaifrontendsrclibinitialsts--avatar-için-harfler) |
 | `known-apps.ts` | MCP ile bağlanan yapay zekâ uygulamalarının logoları, `knownApp` | [part-1](part-1.md#ansekaifrontendsrclibknown-appsts--yapay-zekâ-uygulamalarının-logoları) |
 | `landing.ts` | Açılış sayfasının her kelimesi, iki dil, ve yönetici düzenlemelerinin birleştirilmesi | [part-2](part-2.md#frontendsrcliblandingts--açılış-sayfasının-her-kelimesi-ingilizce-ve-türkçe-ve-birleştirme-mantığı) |
 | `legal.ts` | Şartlar, gizlilik ve iade metni, iki dil, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--kullanım-şartları-gizlilik-politikası-ve-iade-politikası-ingilizce-ve-türkçe) |
 | `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--paddleın-ne-sattığı-ve-arama-motorlarının-siteyi-listeleyip-listeleyemeyeceği) |
-| `markdown.ts` | `renderMarkdown`: Markdown'dan güvenli HTML'e | [part-2](part-2.md#frontendsrclibmarkdownts--docs-markdownını-güvenli-htmle-çevirir) |
+| `markdown.ts` | `renderMarkdown` ve `renderInline`: Markdown'dan güvenli HTML'e | [part-2](part-2.md#frontendsrclibmarkdownts--docs-markdownını-güvenli-htmle-çevirir) |
 | `metrics.ts` | Grafik tipleri ve sayı biçimlendiricileri | [part-2](part-2.md#frontendsrclibmetricsts--grafikler-için-tipler-ve-sayı-biçimlendiriciler) |
 | `modules.ts` | Oyun modülleri menüsü ve modül ayarlarının seçenek listeleri | [part-2](part-2.md#frontendsrclibmodulests--modül-ayarlarının-seçenek-listeleri) |
+| `pages/` | Motor sayfaları, karşılaştırmalar ve rehberler: liste, içerikleri, tipleri ve her birinin yeri (resimler ve renkler) | [part-2](part-2.md#frontendsrclibpages-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, ödeme tipleri | [part-2](part-2.md#frontendsrclibpaddlets--paddlejsi-yükler-ve-olaylarını-paylaşır) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--bu-tarayıcıdan-bir-sunucuya-ping-ölçer) |
 | `return-to.ts` | `safeReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--bir-oturum-açmanın-devam-ettiği-yer) |
-| `site-data.ts` | Demo resimler, grafik sayıları, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-plan-tablosu-kod-örnekleri) |
+| `site-data.ts` | `siteDescription`, `pictureAlt`, demo resimler, grafik sayıları, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-plan-tablosu-kod-örnekleri) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--backende-site-ve-yönetici-durumunu-sorar) |
 | `site.ts` | Sayfa tarafı `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--fetchsiteın-sayfa-tarafı-sürümü) |
 | `sitemaps.ts` | Elle yazılmış site haritası XML yardımcıları | [part-2](part-2.md#frontendsrclibsitemapsts--elle-yazılmış-site-haritaları) |

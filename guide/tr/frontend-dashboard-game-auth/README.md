@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir. Geliştirici, Ansekai panelinde (`Ansekai/frontend` içindeki Next.js uygulaması) bir oyun kaydeder. Her oyunun modülleri vardır (auth, data, rooms...). Bu modül, **bir oyunun Auth sayfasıdır**: `/dashboard/games/<gameId>/auth` (Methods) ve `/dashboard/games/<gameId>/auth/users` (Users) ekranları.
 
-Geliştirici burada oyuncuların nasıl giriş yapacağını (e-posta ve parola, Google, misafir), hangi Google OAuth istemci kimliklerinin kabul edileceğini, boştaki misafirlerin ne zaman silineceğini, girişten sonra oyuncunun hangi token'ı tutacağını seçer. Oyunculara bakar ve yönetici işlemleri yapar (kimliği kopyala, parolayı sıfırla, oturumları sıfırla, sil).
+Geliştirici burada oyuncuların nasıl giriş yapacağını (e-posta ve parola, Google, misafir), hangi Google OAuth istemci kimliklerinin kabul edileceğini, boştaki misafirlerin ne zaman silineceğini, girişten sonra oyuncunun hangi token'ı tutacağını seçer. Oyunculara bakar ve yönetici işlemleri yapar (kimliği kopyala, parolayı sıfırla, e-postayı değiştir, oturumları sıfırla, sil).
 
 Basit sözlük: **main** = paneli ve yönetim API'sini sunan merkezi Ansekai sunucusu. **Modül** = bir oyunun kendi ayarları olan özellik alanı. **Misafir** = e-postası olmayan oyuncu. **Oturum** = giriş yapmış tek bir cihaz. **Token** = oyuncunun kim olduğunu kanıtlamak için sakladığı şey.
 
@@ -22,7 +22,7 @@ istemci bileşenleri (kartlar, liste) -+
 ```
 
 - Onu çağıranlar: Next.js yönlendirmesi `layout.tsx`, `page.tsx`, `users/page.tsx` dosyalarını çağırır. Ortak `ModuleSettings` (`../module-settings`) `auth-settings.tsx` tarafından çağrılır.
-- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/modules` ve `@/lib/format` yardımcıları ve backend'in dokuz `/api/game/...` rotası: `auth-method`, `google-clients`, `guest-cleanup`, `idle-guests`, `tokens`, `players`, `player/delete`, `player/reset-sessions`, `player/reset-password`.
+- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/modules` ve `@/lib/format` yardımcıları ve backend'in on `/api/game/...` rotası: `auth-method`, `google-clients`, `guest-cleanup`, `idle-guests`, `tokens`, `players`, `player/delete`, `player/reset-sessions`, `player/reset-password`, `player/email`.
 - C++ motoruyla doğrudan konuşmaz.
 
 ## Dosyalar
@@ -50,6 +50,7 @@ Kaynak klasör: [auth/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/a
 - Sunucu bileşeni ve istemci bileşeni: `"use client"` olan dosyalar durumu tarayıcıda tutar; diğerleri veriyi sunucuda okur ve düz prop geçirir.
 - `router.refresh()`: kayıttan sonra kart, Next.js'ten sunucu bileşenlerini yeniden okumasını ister.
 - Listeyi bütünüyle değiştirme: Google istemcileri her seferinde tam liste olarak gönderilir.
+- Email verified: oyuncu, oyunun gönderdiği e-postadaki kodla adresini kanıtlamıştır. Kodlar için [Mail sayfasında](../frontend-dashboard-game-mail/README.md) bir adres gerekir.
 - İki adımlı silme: Remove, sonra onayla ya da Keep.
 - Debounce: misafir önizlemesi 300 ms, kullanıcı araması 250 ms bekler.
 - Ön yüz sınırları yalnızca kolaylıktır; backend zorlamalıdır.

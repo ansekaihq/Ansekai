@@ -1,8 +1,8 @@
-# frontend-components-small — bölüm 1: billing, legal, motion, ui ve world bileşenleri
+# frontend-components-small — bölüm 1: billing, legal, motion, pages, ui ve world bileşenleri
 
 ## Bu bölüm nedir
 
-Ansekai, bu depodaki oyun backend platformudur. Web sitesi ve paneli (oyun sahibinin oyununu yönettiği kontrol ekranı) `Ansekai/frontend` içinde Next.js ve React ile yazılmıştır. Bu bölüm, `Ansekai/frontend/src/components` altındaki beş küçük bileşen klasörünü kapsar: `billing` (harcama limiti kartı), `legal` (çerez bildirimi, yasal bağlantılar, yasal sayfalar), `motion` (sayfa geçişi, belirme efekti, yumuşak kaydırma, eğilen kart), `ui` (küçük, yeniden kullanılabilir kontroller) ve `world` (açılış sayfasındaki 3B parçacık küresi).
+Ansekai, bu depodaki oyun backend platformudur. Web sitesi ve paneli (oyun sahibinin oyununu yönettiği kontrol ekranı) `Ansekai/frontend` içinde Next.js ve React ile yazılmıştır. Bu bölüm, `Ansekai/frontend/src/components` altındaki altı küçük bileşen klasörünü kapsar: `billing` (harcama limiti kartı), `legal` (çerez bildirimi, yasal bağlantılar, yasal sayfalar), `motion` (sayfa geçişi, belirme efekti, yumuşak kaydırma, eğilen kart), `pages` (motor sayfalarının, karşılaştırmaların ve rehberlerin şablonu ile sitenin alt kısmı), `ui` (küçük, yeniden kullanılabilir kontroller) ve `world` (açılış sayfasındaki 3B parçacık küresi).
 
 Her klasör aşağıda ayrı bir bölümdür. Bunlar tek bir özellik değildir. Daha büyük sayfaların kullandığı küçük ortak parçalardır. Neredeyse her dosya bir React bileşenidir (component). Bileşen, neyin çizileceğini döndüren bir fonksiyondur. `"use client"` ile başlayan dosyalar tarayıcıda çalışır. Bu satırı taşımayanlar sunucuda çalışır (Next.js "server components") ya da her iki yerde de çalışabilir.
 
@@ -42,6 +42,8 @@ SpendLimit (initial Overage from the server page)
 ```
 
 Yasal sayfalar: `app/terms`, `app/privacy`, `app/refunds` sayfaları `LegalPage` ve `legalMetadata` fonksiyonlarını çağırır. Bunlar metni `lib/legal` içinden, site kurulumunu ise `lib/site` içinden okur.
+
+Motor sayfaları, karşılaştırmalar ve rehberler: `app/engines`, `app/compare` ve `app/guides` içindeki sayfalar `Article`, `articleMetadata` ve `articleSlugs` fonksiyonlarını çağırır, bunlar da `lib/pages`'i okur. Bu, derlemede bir kez olur. Tarayıcıda yalnızca `Slider` ve `Fold` çalışır.
 
 ## Dosyalar
 
@@ -102,12 +104,15 @@ Harcama limiti kartını biçimlendirir: başlık ve durum rozeti renkleri, iki 
 `"ansekai-cookie-notice"`, bildirimin kapatıldığını hatırlayan `localStorage` anahtarı.
 
 #### `CookieNotice()`
-Prop almaz. Metinler `components/site/use-language` içindeki `useWords().cookies` (`text`, `more`, `ok`) üzerinden gelir, yani site diline uyar. Yalnızca bilgi verir, onay istemez: site yalnızca oturum açmak için gereken çerezleri koyar. `app/layout.tsx` içinde bir kez bağlanır (mount).
+Prop almaz. Yalnızca bildirimin açılıp açılmayacağına karar verir, onu aşağıdaki `Notice` çizer. Yalnızca bilgi verir, onay istemez: site yalnızca oturum açmak için gereken çerezleri koyar. `app/layout.tsx` içinde bir kez bağlanır (mount).
 
-Bir effect, `localStorage` değerini okur (try/catch içinde, çünkü depolama engellenmiş olabilir). Görülmemişse bildirimi ilk çizimi bozmamak için 1200 ms sonra açar. Görülmüşse aynı zamanlayıcı 0 gecikmeyle çalışır ve `open` değerini false yapar (kapalı kalsın diye). Bildirim, `role="region"` ve `aria-label` değeri `words.more` olan bir `div`'dir. Zamanlayıcı, bileşen kaldırılırken (unmount) temizlenir. Kapalıyken `null` döndürür. Bildirimde `/privacy` bağlantısı ve bir OK düğmesi bulunur.
+Bir effect, `localStorage` değerini okur (try/catch içinde, çünkü depolama engellenmiş olabilir). Görülmemişse bildirimi ilk çizimi bozmamak için 1200 ms sonra açar. Görülmüşse aynı zamanlayıcı 0 gecikmeyle çalışır ve `open` değerini false yapar (kapalı kalsın diye). Zamanlayıcı, bileşen kaldırılırken (unmount) temizlenir. Kapalıyken `null` döndürür.
 
 #### `close()`
 Bildirimi gizler ve `seenKey` altına `"1"` yazar (try/catch içinde). Depolama engelliyse bir sonraki ziyarette yeniden görünür.
+
+#### `Notice({ onClose })` (özel)
+`role="region"` taşıyan bir `div`: metin, `/privacy` bağlantısı ve `onClose` çağıran bir OK düğmesi. Metinler `useWords().cookies` (`text`, `more`, `ok`) üzerinden gelir, yani site diline uyar. Ayrı bir bileşen olmasının nedeni `useWords`'ün sunucuya sormasıdır: bildirimi kapatmış bir tarayıcı onu hiç çizmez ve hiç sormaz.
 
 ### `Ansekai/frontend/src/components/legal/cookie-notice.module.css`
 Çerez bildiriminin `.notice` çubuğunu biçimlendirir.
@@ -189,7 +194,7 @@ Hiçbir şey çizmez. Bağlandığında `lib/return-to` içindeki `takeReturn()`
 ### `Ansekai/frontend/src/components/motion/smooth-scroll.tsx`
 
 #### `SmoothScroll()`
-Hiçbir şey çizmez. Tekerlek adımlarını yumuşak harekete çevirmek için `lenis` kitaplığını kullanır. Azaltılmış harekette her şeyi atlar. Seçenekler: `lerp: 0.085`, `anchors: { offset: -90 }` (bölüm bağlantıları kayarak gider ve yapışkan başlık için 90px üstte durur), `allowNestedScroll: true` (kendi kendine kayan bir kod bloğu ya da editör tekerleği önce alır; öğeler `data-lenis-prevent` ile de dışarıda kalabilir, `Select` bunu yapar). Lenis'i bir `requestAnimationFrame` döngüsüyle sürer ve `cancelAnimationFrame` ile `destroy` ile temizler. `pathname` üzerindeki ikinci bir effect, yeni sayfa en üstten başlasın diye `resize()` ve `scrollTo(0, { immediate: true, force: true })` çağırır. `app/layout.tsx` içinde bir kez bağlanır.
+Hiçbir şey çizmez. Tekerlek adımlarını yumuşak harekete çevirmek için `lenis` kitaplığını kullanır. Azaltılmış harekette her şeyi atlar. Seçenekler: `lerp: 0.085`, `anchors: { offset: -90 }` (bölüm bağlantıları kayarak gider ve yapışkan başlık için 90px üstte durur), `allowNestedScroll: true` (kendi kendine kayan bir kod bloğu ya da editör tekerleği önce alır; öğeler `data-lenis-prevent` ile de dışarıda kalabilir, `Select` bunu yapar). Lenis'i bir `requestAnimationFrame` döngüsüyle sürer ve `cancelAnimationFrame` ile `destroy` ile temizler. `pathname` üzerindeki ikinci bir effect, yeni sayfa en üstten başlasın diye `resize()` ve `scrollTo(0, { immediate: true, force: true })` çağırır. Adres `/#pricing` gibi bir bölümü adlandırıyorsa onun yerine o bölüme gider, üstten `sectionOffset` (-90) kadar aşağıda durur. Açılış sayfası, yol değiştikten sonra akarak gelir; bu yüzden bir `MutationObserver` bölümü en çok beş saniye bekler, Next'in gizli tuttuğu eski sayfa sayılmaz. Lenis yokken (azaltılmış hareket) bunu `scrollIntoView` yapar. `app/layout.tsx` içinde bir kez bağlanır.
 
 ### `Ansekai/frontend/src/components/motion/tilt-card.tsx`
 
@@ -208,12 +213,88 @@ Eğimi 0deg'e ve `--shine` değerini 0'a sıfırlar.
 ### `Ansekai/frontend/src/components/motion/tilt-card.module.css`
 `.card` (değişkenlerden perspektif dönüşümü) ve `.shine` (hareketli vurgu) sınıflarını biçimlendirir.
 
+## pages
+
+Motor sayfaları, karşılaştırmalar ve rehberler (`/engines/*`, `/compare/*`, `/guides/*`). Ne söyledikleri `lib/pages` içindedir, bu klasör onları çizer. `article.tsx` yalnızca derlemede çalışır, ziyaretçi hazır HTML alır. `page-links.tsx` de bir server component'tir, açılış sayfası onu her istekte çizer. `slider.tsx` ve `fold.tsx` client component'tir: betik çalışmazsa sürgü resimleriyle yerinde durur, açılır kutu da düz bir `details` öğesidir.
+
+Her sayfanın kendine ait bir yeri, bir dünyası vardır (`lib/pages/worlds.ts`): en üstte, gökyüzünde başlığıyla geniş bir resim, aşağıda yakın resimler ve altındaki her şeye yayılan renkler.
+
+### `Ansekai/frontend/src/components/pages/article.tsx`: bu sayfaların tek şablonu
+
+#### `articleSlugs(group)`
+`generateStaticParams` için bir grubun slug'ları, `lib/pages` içindeki listeden.
+
+#### `articleMetadata(group, slug)`
+`<head>`: listede yazdığı gibi başlık, açıklama, canonical, Open Graph (`article`) ve Twitter kartı. Adresler her zaman `siteAddress` (`https://ansekai.dev`) ile başlar, yani başka bir sunucudaki kopya aslını gösterir. Robots alanı yoktur: sitenin bulunmak isteyip istemediği derlemede bilinmez, bunu proxy `X-Robots-Tag` ile söyler.
+
+#### `Article({ group, slug })`
+Sayfanın tamamı. Dünyanın renklerini CSS değişkenlerine koyar (`--words`, `--accent`, `--accent-soft` ve resmin altındaki renk olan `--behind`; böylece başlık resim gelmeden de okunur) ve sırasıyla şunları çizer:
+
+1. **Başlık çubuğu**: logo, dokümanlar, fiyatlar, başla. Resmin üstünde yüzer ve sayfa kayarken üstte kalır.
+2. **Resim ve başlık**: eni boyundan küçük pencereler için `-phone` dosyası (`max-aspect-ratio: 1/1`), dar pencereler için `-small` (1280 piksel) ve tam boy dosya (2400) ile bir `<picture>`. `fetchPriority="high"` taşıyan düz bir `<img>`'dir: dosyalar zaten kendi boylarındadır, optimizer yalnızca bir adım eklerdi. `flags` olan bir karşılaştırmada iki tarafın adı kendi yakasında durur; başlık onları zaten söylediği için ekran okuyuculardan gizlidir.
+3. **Cevap**: sorunun cevabını baştan veren iki üç cümle, sonra son değişiklik günü. İçerikteki `checked`, başkalarına ait bilgi ve fiyatların okunduğu günü ekler.
+4. **Seçimler**: başlığı "Choose Photon when" gibi olan bölümler, aşağıya bakın. Yalnızca dünyasında `choices` olan sayfalarda.
+5. **Bölümler**: geri kalanlar, her biri bir `Part`. Dünyanın yakın resmi (`view`), adını verdiği bölümün üstünde durur.
+6. **Sorular**: her soru için cevabıyla bir kart.
+7. **Okumaya devam**: üç ya da altı ilgili sayfaya bağlantı, her birinde o sayfanın dünyasına bir bakış.
+8. **Kaynaklar**: başlığında kaynak sayısı yazan bir `Fold`.
+9. **Alt kısım**: `PageLinks`.
+
+#### `Choices({ sections, sides })`, `isChoice(section)` (özel)
+`isChoice`, "Choose ... when" biçimindeki bir başlık için doğrudur. `Choices` Ansekai'yi başa, ötekileri sayfadaki sıralarıyla arkasına koyar. Her tarafın yakın resmini taşıyan tek bir `Slider` çizer, altına da her taraf için onu seçme nedenlerini yazan bir kâğıt koyar. İki taraf yan yana durur, üç taraf daha küçük kâğıtlar alır, dar bir pencerede alt alta gelirler.
+
+#### `Part({ section })` (özel)
+Başlığı solda, metinleri sağda duran bir bölüm. İlk tablo ya da kod penceresi ve ondan sonraki her şey yer ister ve altlarında bütün genişliğe yayılır. Bunların ilki kodsa ve ondan önce metin varsa, başlık ve metin solda, o kod sağda durur. İki sütunlu iki tablo bir satırı paylaşır.
+
+#### `Piece({ block, heading })` ve `Table({ head, rows, label })` (özel)
+`Piece` tek bir bloğu çizer: paragraf, liste, numaraları noktalı bir çizgide duran adımlar, tablo ya da üstünde dili yazan bir kod penceresi. Kod penceresi yana kayar ve klavyeyle de kaydırılabilsin diye `tabIndex` taşır.
+
+Bir `Table`'da her satır, sütunların küçük adlarının altında kendi kartıdır. İkiden çok sütunlu bir tablo `wide`'dır: telefonda bir satırın hücreleri alt alta gelir, her birinin üstünde sütununun adı yazar (`data-head`). `role` nitelikleri onu orada ekran okuyucular için tablo olarak bırakır. İki sütunlu olan `small`'dur ve tablo olarak kalır.
+
+#### `Picture({ view, sizes, className })` (özel)
+Pencerenin ihtiyacı olan boyda, `next/image` ile bir yakın resim (`/worlds/<file>.webp`, 1600x898).
+
+#### `StructuredData({ page, content })` (özel)
+JSON-LD: sayfanın geniş resmi ve paylaşım resmiyle, karşılaştırma için `Article`, diğerleri için `TechArticle`, soruları sayfada göründüğü gibi taşıyan `FAQPage` ve açılış sayfasından gelen bir `BreadcrumbList`. Puan yoktur, çünkü öyle bir şey yok. `<`, açılış sayfasındaki gibi kaçışlanır.
+
+#### `pageOf(group, slug)`, `inline(text)`, `plain(text)`, `anchor(heading)`, `dayText(day)` (özel)
+Listedeki kayıt ya da `notFound()`, tek satırlık Markdown'dan HTML (`renderInline`), aynı metnin JSON-LD için Markdown'sız hâli, bir bölümün `id`'si ve "26 December 2026" biçiminde gün.
+
+### `Ansekai/frontend/src/components/pages/slider.tsx`: iki ya da üç tarafın resimleri tek çerçevede
+
+#### `Slider({ sides, label })`
+Client component. `sides`, `{ name, picture }` listesidir. Bütün resimler üst üste durur ve her biri çerçevenin yalnızca kendi parçasını gösterir (`--from` ile `--to` arasında `clip-path`). İkisinin arasında, birine daha çok, ötekine daha az yer veren bir tutamaç vardır. State: `cuts`, her tutamacın yüzde olarak yeri; başta eşit parçalar.
+
+- `move(index, to)`: bir tutamacı yerleştirir. Komşularından ve kenarlardan yüzde 10 (`least`) uzakta kalır, böylece hiçbir taraf tümüyle kaybolmaz.
+- `take(event)`: resimlerin herhangi bir yerine basmak en yakın tutamacı alır, bırakılana kadar imleci izler. Yalnızca ana düğme sayılır. Parmak sayfayı yine yukarı aşağı kaydırır (`touch-action: pan-y`).
+- `step(event, index)`: ok tuşları odaktaki tutamacı yüzde 4 oynatır, Home ve End gidebildiği yere kadar götürür. Tutamaç, değeri ve arasında durduğu iki adla `role="slider"` taşır.
+- Yüzde 60'ı ilk kez göründüğünde tutamaçlar 1,7 saniye hafifçe sallanır, böylece oynadıkları anlaşılır. Dokunmak bunu bitirir, `prefers-reduced-motion` ayarında hiç olmaz.
+- Genişliğin yüzde 22'sinden az yeri kalan bir tarafın adı gizlenir, yoksa ortasından kesilirdi.
+
+### `Ansekai/frontend/src/components/pages/fold.tsx`: hareketle açılıp kapanan uzun bir şey
+
+#### `Fold({ id, head, children })`
+Bir `<details>` çevresinde client component. Özete tıklamak `turn`'ü çalıştırır: önceki ve sonraki yüksekliği ölçer ve ikisinin arasında canlandırır (420 ms), içerik bu sırada belirir. Kapanırken öğe `open` kalır ve `data-closing="true"` taşır; `open` ancak sonda kalkar. Yoldayken ikinci bir tıklama, bulunduğu yerden geri döndürür. `prefers-reduced-motion` ayarında ya da betik çalışmıyorken tarayıcı onu kendisi açıp kapatır. Bir sayfanın kaynakları için kullanılır.
+
+### `Ansekai/frontend/src/components/pages/page-links.tsx`: sitenin alt kısmı
+
+#### `PageLinks({ language, current, docs, pricing, legalLanguage, children })`
+Açılış sayfasının ve `lib/pages` içindeki her sayfanın alt kısmı. Bu sayfaların dizin sayfası yoktur, onlara buradan gidilir.
+
+- Ansekai'yi anlatan bir satırla logo ve dört liste: sitenin kendisi (başla, dokümanlar, fiyatlar) ve `pages`'in her grubu için bir tane. Sayfaların bağlantı yazıları sayfalar gibi İngilizcedir, geri kalan her şey `language`'a uyar (verilmezse İngilizce).
+- `current` bulunulan sayfayı işaretler (`aria-current`). `docs` dokümanların adresidir, boşsa bağlantı çıkmaz. `pricing={false}`, `/#pricing` bağlantısını çıkarır.
+- Altlarında kullanım şartları, gizlilik politikası ve iade politikası durur; ödeme şirketi bir site için satış yapmadan önce bunları arar. Ziyaretçinin dilinde ya da verildiyse `legalLanguage` dilinde açılırlar; İngilizce sayfalar `"en"` verir.
+- `children`, sayfanın kendi küçük yazısıdır; açılış sayfası notunu ve künyesini oraya koyar.
+
+### `Ansekai/frontend/src/components/pages/*.module.css`
+`article.module.css` sayfayı, `slider.module.css` tutamaçlarıyla çerçeveyi, `fold.module.css` açılan kutuyu, `page-links.module.css` alt kısmı biçimlendirir. Her liste bir sütundur ve en uzun adı kadar geniştir; 46rem altında ikişer ikişer dizilirler.
+
 ## ui
 
 ### `Ansekai/frontend/src/components/ui/app-mark.tsx`
 
 #### `AppMark({ name, logo, size })`
-OAuth ile bağlanan bir programın (örneğin bir yapay zeka uygulaması) işareti. `size`, `"large"` (varsayılan) ya da `"small"`. Öncelik sırası: (1) `logo` varsa, `referrerPolicy="no-referrer"` ile onun `<img>` öğesi ve düz bir img (lint kuralı bilerek kapatılmıştır: adres programın kendi adresidir ve Next'in görsel optimize edicisi her siteyi çekerdi); (2) `knownApp(name)` (`lib/known-apps` içinden) eşleşirse, o uygulamanın yerleşik SVG şekilleriyle renkli bir kutucuk, `dangerouslySetInnerHTML` ile; bu güvenlidir çünkü şekiller o dosyadaki sabitlerdir, bir programın gönderdiği bir şey değildir; (3) aksi halde adın büyük harfe çevrilmiş ilk harfi, ad boşsa `?`. `app/dashboard/account/connected-apps.tsx` ve `app/connect/consent-form.tsx` içinde kullanılır.
+OAuth ile bağlanan bir programın (örneğin bir yapay zeka uygulaması) işareti. `size`, `"large"` (varsayılan) ya da `"small"`. Öncelik sırası: (1) `logo` varsa, `referrerPolicy="no-referrer"` ve "Logo of" ile adından oluşan alternatif metniyle onun `<img>` öğesi, düz bir img (lint kuralı bilerek kapatılmıştır: adres programın kendi adresidir ve Next'in görsel optimize edicisi her siteyi çekerdi); (2) `knownApp(name)` (`lib/known-apps` içinden) eşleşirse, o uygulamanın yerleşik SVG şekilleriyle renkli bir kutucuk, `dangerouslySetInnerHTML` ile; bu güvenlidir çünkü şekiller o dosyadaki sabitlerdir, bir programın gönderdiği bir şey değildir; (3) aksi halde adın büyük harfe çevrilmiş ilk harfi, ad boşsa `?`. `app/dashboard/account/connected-apps.tsx` ve `app/connect/consent-form.tsx` içinde kullanılır.
 
 ### `Ansekai/frontend/src/components/ui/app-mark.module.css`
 `.tile`, `.small`, `.letter` sınıflarını biçimlendirir.
@@ -300,7 +381,7 @@ Uç durum: "Nothing to choose yet" liste metni ve varsayılan placeholder yalnı
 ### `Ansekai/frontend/src/components/ui/side-menu.tsx`
 
 #### `icons`
-Simge adından, 24'lük ızgara üzerindeki SVG yol içeriğine giden bir kayıt (record): home, sdk, auth, data, realtime, storage, cache, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. Metin rengini kullanırlar.
+Simge adından, 24'lük ızgara üzerindeki SVG yol içeriğine giden bir kayıt (record): home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. Metin rengini kullanırlar.
 
 #### `SideMenuItem`, `SideMenuGroup`
 `SideMenuItem`, `{ href, icon, label, exact? }` tipidir. `SideMenuGroup`, `{ label?, items }` tipidir.
@@ -412,6 +493,9 @@ Bir effect, `measure()` fonksiyonunu tanımlar ve başlangıçta, `scroll` (pass
 | `maxDegrees` | 7 | `TiltCard` eğimi |
 | `listHeight` | 260 px | Select, bu kadar yer yoksa yukarı açılır |
 | Select en küçük genişlik | 140 px | Listenin en küçük genişliği |
+| `least` (slider) | yüzde 10 | Bir karşılaştırmada her tarafa kalan yer |
+| ok tuşlarının adımı (slider) | yüzde 4 | Bir tutamacın ne kadar oynadığı |
+| `slow` (fold) | 420 ms | Açılma ve kapanma |
 | `count` | 110000 | Parçacıklar |
 | `radius` | 1.3 | Küre yarıçapı |
 | `land` | -0.06 | Kara için gürültü eşiği |
@@ -431,9 +515,11 @@ Bir effect, `measure()` fonksiyonunu tanımlar ve başlangıçta, `scroll` (pass
 - `ConfirmDialog` var olarak gösterilir. Üst bileşen onu kapandıktan sonra bağlı tutarsa yeniden açılmaz (`showModal` yalnızca bağlanırken çalışır). Koşullu olarak çizin.
 - `ParticleStage` ve shader: her öznitelik adı `buildField` ile `vertexShader` arasında eşleşmelidir. Buffer'lar dispose edilmelidir (`stop` içinde yapılır).
 - `ScrollWorld`: `stops` sayısı `cuts.length + 1` olmalıdır.
+- `Article` derlemede çalışır. İçindeki herhangi bir şey başlık, cookie ya da backend isterse bütün bu sayfaların derlemesi durur; yalnızca kullandığı bir bileşen olsa bile.
+- `Choices` resimleri sayfadaki bölüm sırasına göre alır. `lib/pages/worlds.ts` içindeki `theirs` aynı sırada olmalıdır.
 - `AppMark`, `dangerouslySetInnerHTML` kullanır; içine yalnızca `lib/known-apps` içindeki sabit SVG girebilir.
 - `LegalPage`, node üzerinde bulunamadı döndürür; yasal metin ve satıcı bu dosyadan değil, yönetici kurulumundan gelir.
-- Azaltılmış harekete saygı gösterin: `IrisTransition`, `SmoothScroll` ve `ParticleStage` `prefers-reduced-motion` değerini kontrol eder. Yeni hareket kodu da bunu yapmalıdır.
+- Azaltılmış harekete saygı gösterin: `IrisTransition`, `SmoothScroll`, `Slider`, `Fold` ve `ParticleStage` `prefers-reduced-motion` değerini kontrol eder. Yeni hareket kodu da bunu yapmalıdır.
 
 ## Nasıl değiştirilir
 
@@ -442,4 +528,5 @@ Bir effect, `measure()` fonksiyonunu tanımlar ve başlangıçta, `scroll` (pass
 3. Bir yasal belge eklemek: anahtarı `LegalDocument`, `legalPaths` ve `lib/legal` içindeki metne ekleyin; adını `legal/legal-page.tsx` içindeki `names` nesnesine ekleyin; regex belirtecini `legal/legal-links.tsx` içine ekleyin; `LegalPage` ve `legalMetadata` çağıran bir `app/<name>/page.tsx` ekleyin.
 4. Bilinen bir yapay zeka uygulaması işareti eklemek: `lib/known-apps.ts` içindeki `apps` listesine bir kayıt ekleyin (bir `match` regex, `color`, `name`, `svg`); `AppMark` bunu değişiklik gerektirmeden alır.
 5. Küreyi değiştirmek: şekiller ve renkler `world/particle-field.ts` içindeki `buildField` ve shader'larda; kaydırma zamanlaması `ParticleStage.draw` içinde (`ramp` aralıkları) ve `scroll-world.tsx` içindeki `cuts` değerinde durur. `cuts.length + 1` değerini, `app/page.tsx` içinden gönderilen durak sayısına eşit tutun.
-6. Geçiş hızını değiştirmek: `motion/iris-transition.tsx` içindeki `closeMs`, `openMs` değerleri; ve `iris-transition.module.css` içindeki CSS animasyon sürelerini aynı tutun.
+6. Sayfalara yeni bir blok türü eklemek: `lib/pages/types.ts` içindeki `Block`'a ekleyin ve `pages/article.tsx` içindeki `Piece`'te çizin. Bütün genişliği istiyorsa `Part` içindeki `isWide`'da da adını verin.
+7. Geçiş hızını değiştirmek: `motion/iris-transition.tsx` içindeki `closeMs`, `openMs` değerleri; ve `iris-transition.module.css` içindeki CSS animasyon sürelerini aynı tutun.

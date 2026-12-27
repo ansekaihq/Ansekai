@@ -84,6 +84,7 @@ browser -> main  /api/game/...  (signed-in owner)
    router.set_forward -> homes::forward
         home down -> 503 node_down;  pending -> 503 game_pending
         else call_member(home, same method/path/body, 60 s ticket) -> passed_on: status and bytes, as JSON or a file and never as a page
+             a change of the mail accounts of the game -> game_mail::tell_owner: a mail of the site to the owner
 game client -> main with a key of a remote game -> homes::misdirected -> 421 wrong_home (+ home), 503 node_down when the home is out of the network
 ```
 
@@ -194,7 +195,7 @@ What it checks:
 - Gossip: format readable, MAC (current or old key), replay memory, JSON shape, time skew of 60 s, signature with the member key (format 2), certificate for unknown members or changed role/region, a member's own build info only from itself, "down" claims need two accusers in 30 s, an "alive" relayed by someone else needs the member's own stamp. A field of another type counts as missing, and a packet that can't be read is lost and nothing else.
 - Join: a code that is unused, less than an hour old and for this name, on the main only; a name that is taken or removed is refused, whatever the code.
 - Key requests: HMAC proof with the member secret over network, name and time (60 s) and a signature with the member key over the same; a new member key must be signed by the old key; removed names are refused. The key of a forgotten member opens nothing.
-- Tickets: signature, expiry, member hash, purpose; a `t2` never opens a `t3` route. Only `/api/storage/file` may take a ticket in its address. Game ids go through `is_uuid`. Member routes answer 404 (not 403) to hide themselves.
+- Tickets: signature, expiry, member hash, purpose; a `t2` never opens a `t3` route. Only `/api/storage/file` may take a ticket in its address, and the ticket the panel gets for it says that no person asks: it opens no mail page of a game and shows no emails of players. Game ids go through `is_uuid`. Member routes answer 404 (not 403) to hide themselves.
 - Peers TCP: signed hello with time window of 60 s, X25519 key exchange, per-direction keys, counters as nonces, frames up to 32 MiB, at most 256 connections without hello, hello within 5 s, 16 connections of one member and 64 MiB of answers it doesn't read; a member that is out or has a new key loses the connections it had.
 - Answers of members: 32 MiB at most on every transport. What the panel gets of a node is JSON or the bytes of a file, with `nosniff` and a policy that lets nothing run, without headers or redirects of the node.
 - Peers QUIC: every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection, checked with the key gossip knows. Before that at most 64 KiB are kept, for 5 s; 32 MiB of calls per connection, 256 connections per address.

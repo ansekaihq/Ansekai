@@ -407,7 +407,7 @@ Tek gidişteki en fazla çağrı (daha fazlası olan bir sunucu geri kalanını 
 `realtime.get`, `realtime.list`, `data.get`, `data.list`, `cache.get`: bir kopyanın okuma olarak saklayabileceği tek çağrılar (hiçbir şeyi değiştirmezler).
 
 #### `kModules` (set)
-`data`, `realtime`, `storage`, `cache`, `rooms`: uzak bir odanın çağrısının kullanabileceği tek modüller.
+`data`, `realtime`, `storage`, `cache`, `rooms`, `mail`: uzak bir odanın çağrısının kullanabileceği tek modüller.
 
 #### `now_seconds()`
 Saniye cinsinden Unix zamanı. İmzalama ve yaş denetimi için kullanılır.
@@ -434,7 +434,7 @@ JSON'un bir string alanını alır; yoksa ya da string değilse boş string. Gü
 `kBridge` / `kReads`'i bir kez (fonksiyon-yerel static) tüm çağrıların paylaştığı Luau bytecode'una derler.
 
 #### `run_saved(database, run, limits, with_it)`, `run_one(database, access, plugin, module, name, arguments, limits, with_it)`, `end_of(...)`
-`run_saved`, bu limitlerle kendi transaction'ında tek bir run'dır. Cevabı, nasıl bittiğini (`End`) ve kendisinin yavaş olup olmadığını verir: `Done`, `Never` (yanlış, sonraki sefer de aynı biter), `Later` (yolda bir şey var: tutulan bir satır, yavaş bir veritabanı, bir deadlock) ya da `Away` (veritabanı yok). Kod hatasını kendine saklar, bu yüzden `end_of`, `Database::failure()`'a sorar. `with_it` transaction'da en son, yalnızca run bittiyse ve cevabında `error` yoksa çalışır; sonra commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}`, bitmeyen bir run `{"error": ...}` verir. `run_one` bunu köprü üzerinden tek bir oda çağrısı için yapar. `run_all` tarafından çağrılır.
+`run_saved`, bu limitlerle kendi transaction'ında tek bir run'dır. Cevabı, nasıl bittiğini (`End`) ve kendisinin yavaş olup olmadığını verir: `Done`, `Never` (yanlış, sonraki sefer de aynı biter), `Later` (yolda bir şey var: tutulan bir satır, yavaş bir veritabanı, bir deadlock) ya da `Away` (veritabanı yok). Kod hatasını kendine saklar, bu yüzden `end_of`, `Database::failure()`'a sorar. `with_it` transaction'da en son, yalnızca run bittiyse ve cevabında `error` yoksa çalışır; sonra commit eder ve tutulan realtime değişikliklerini serbest bırakır. Commit'te bir `DatabaseError` `{"error":"the database refused the changes"}`, bitmeyen bir run `{"error": ...}` verir. Çağrının loglara yazdığı şey, örneğin bir mailin neden gitmediği, `logs` içinde birlikte gider: odaya aittir. `run_one` bunu köprü üzerinden tek bir oda çağrısı için yapar. `run_all` tarafından çağrılır.
 
 #### `struct Trips`, `trips_of(member, game)`, `struct TripName`, `name_of(body)`, `number_in(body, name)` (private)
 Bir üyenin bir oyun için yolculukları birbiri ardına çalışır (`turn`; bir yolculuk onu 3 saniye bekler, sonra 503 duyar ve yeniden gelir). Bir yolculuk `from`'u (üyenin oyunun kendi tarafına verdiği ad) ve numarasını taşır; `name_of` bunları bir `TripName` olarak okur. Home'un onlar hakkında hatırladıkları `mutex` altındadır, böylece bir yolculuk sırasını beklemeden onlara bakar. Numaralardan önceki bir üye yolculuğuna ad vermez, yolculukları yine sırayla çalışır. Liste bir oyunu son yolculuğundan on dakika sonraya kadar tutar.
@@ -485,7 +485,7 @@ Bu home'un oyunlarının odalarını çalıştıran bir sunucunun her saniye sö
 - Cevap: `{"close": [{id, reason}, ...]}`.
 Uç durumlar: veritabanı değerlerinin `std::stod` / `std::stoll` dönüşümü; adımlar arasında kaybolan bir oda basitçe atlanır.
 
-`home_batch` içinde dört küçük lambda vardır: `template_of(room)` (bu üyenin ve oyunun bir odasının şablon adını bulur ve önbelleğe alır, oda onların değilse boş), `run_all(list, of_writes, ran)` (çağrıları `kWritesInRun` run'ları halinde çalıştırır, `ran` biten her birini duyar; bir yazma yeniden gelebilir, bir çağrı hatasını duyar; her cache çağrısının hiç tekrarlanmayan kendi run'ı vardır, cache hiçbir şeyi geri almaz: yalnızca transaction'ın sonu başarısız olduysa cevabı yine geçerlidir), `usable(call)` (6. adımda anlatılan denetim) ve `watch(call)` (bir okuma çağrısı için `watch::want` kaydeder).
+`home_batch` içinde dört küçük lambda vardır: `template_of(room)` (bu üyenin ve oyunun bir odasının şablon adını bulur ve önbelleğe alır, oda onların değilse boş), `run_all(list, of_writes, ran)` (çağrıları `kWritesInRun` run'ları halinde çalıştırır, `ran` biten her birini duyar; bir yazma yeniden gelebilir, bir çağrı hatasını duyar; her cache çağrısının hiç tekrarlanmayan kendi run'ı vardır, cache hiçbir şeyi geri almaz: yalnızca transaction'ın sonu başarısız olduysa cevabı yine geçerlidir; `mail` çağrısının da kendi run'ı vardır, böylece `logs`'u yalnız soran odaya ulaşır), `usable(call)` (6. adımda anlatılan denetim) ve `watch(call)` (bir okuma çağrısı için `watch::want` kaydeder).
 
 #### `home_of_game(database, game)`
 Bir id için `games.home` okur; bulunamazsa ya da bir `DatabaseError`'da boş string.

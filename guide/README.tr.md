@@ -42,6 +42,7 @@ Bu, Ansekai için okuma rehberidir: oyun arka ucu sunucusu (Tsunagi ve Kura ile 
 | `backend-logs` | [en](en/backend-logs/README.md) | [tr](tr/backend-logs/README.md) | [EN](../backend/src/logs/ARCHITECTURE.md) / [TR](../backend/src/logs/ARCHITECTURE.tr.md) | Kayıt tutucu ve saklama süresi. |
 | `backend-metrics` | [en](en/backend-metrics/README.md) | [tr](tr/backend-metrics/README.md) | [EN](../backend/src/metrics/ARCHITECTURE.md) / [TR](../backend/src/metrics/ARCHITECTURE.tr.md) | Sunucu ölçümleri. |
 | `backend-mail` | [en](en/backend-mail/README.md) | [tr](tr/backend-mail/README.md) | [EN](../backend/src/mail/ARCHITECTURE.md) / [TR](../backend/src/mail/ARCHITECTURE.tr.md) | E-posta gönderme ve şablonlama. |
+| `backend-game-mail` | [en](en/backend-game-mail/README.md) | [tr](tr/backend-game-mail/README.md) | [EN](../backend/src/game_mail/ARCHITECTURE.md) / [TR](../backend/src/game_mail/ARCHITECTURE.tr.md) | Oyunların oyuncularına mailleri, geliştiricilerin mail hesapları üzerinden. |
 | `backend-site` | [en](en/backend-site/README.md) | [tr](tr/backend-site/README.md) | [EN](../backend/src/site/ARCHITECTURE.md) / [TR](../backend/src/site/ARCHITECTURE.tr.md) | Sunucunun tuttuğu açılış sayfası, kurulum ve site ayarları. |
 | `backend-tests` | [en](en/backend-tests/README.md) | [tr](tr/backend-tests/README.md) | [EN](../backend/tests/ARCHITECTURE.md) / [TR](../backend/tests/ARCHITECTURE.tr.md) | Birim, uçtan uca ve fuzz testleri. |
 
@@ -53,13 +54,13 @@ Bu, Ansekai için okuma rehberidir: oyun arka ucu sunucusu (Tsunagi ve Kura ile 
 | `frontend-lib` | [en](en/frontend-lib/README.md) | [tr](tr/frontend-lib/README.md) | [EN](../frontend/src/lib/ARCHITECTURE.md) / [TR](../frontend/src/lib/ARCHITECTURE.tr.md) | Ortak istemci kodu ve API yardımcıları. |
 | `frontend-kumi` | [en](en/frontend-kumi/README.md) | [tr](tr/frontend-kumi/README.md) | [EN](../frontend/src/lib/kumi/ARCHITECTURE.md) / [TR](../frontend/src/lib/kumi/ARCHITECTURE.tr.md) | Paneldeki Kumi düzenleyicisi ve derleyicisi. |
 | `frontend-app-root` | [en](en/frontend-app-root/README.md) | [tr](tr/frontend-app-root/README.md) | [EN](../frontend/src/app/ARCHITECTURE.md) / [TR](../frontend/src/app/ARCHITECTURE.tr.md) | Açılış sayfası ve app/ kök dosyaları. |
-| `frontend-app-small` | [en](en/frontend-app-small/README.md) | [tr](tr/frontend-app-small/README.md) | [EN](../frontend/src/app/ARCHITECTURE.md) / [TR](../frontend/src/app/ARCHITECTURE.tr.md) | Web uygulamasının küçük rota klasörleri. |
+| `frontend-app-small` | [en](en/frontend-app-small/README.md) | [tr](tr/frontend-app-small/README.md) | [EN](../frontend/src/app/ARCHITECTURE-small.md) / [TR](../frontend/src/app/ARCHITECTURE-small.tr.md) | Web uygulamasının küçük rota klasörleri: onay sayfası, motor sayfaları, karşılaştırmalar, rehberler, yasal sayfalar, site haritası. |
 | `frontend-app-login` | [en](en/frontend-app-login/README.md) | [tr](tr/frontend-app-login/README.md) | [EN](../frontend/src/app/login/ARCHITECTURE.md) / [TR](../frontend/src/app/login/ARCHITECTURE.tr.md) | Giriş sayfası. |
 | `frontend-app-setup` | [en](en/frontend-app-setup/README.md) | [tr](tr/frontend-app-setup/README.md) | [EN](../frontend/src/app/setup/ARCHITECTURE.md) / [TR](../frontend/src/app/setup/ARCHITECTURE.tr.md) | Kurulum sihirbazı. |
 | `frontend-app-admin` | [en](en/frontend-app-admin/README.md) | [tr](tr/frontend-app-admin/README.md) | [EN](../frontend/src/app/%5Badmin%5D/ARCHITECTURE.md) / [TR](../frontend/src/app/%5Badmin%5D/ARCHITECTURE.tr.md) | Gizli yönetici alanı. |
-| `frontend-components-site` | [en](en/frontend-components-site/README.md) | [tr](tr/frontend-components-site/README.md) | [EN](../frontend/src/components/site/ARCHITECTURE.md) / [TR](../frontend/src/components/site/ARCHITECTURE.tr.md) | Açılış sitesinin bileşenleri. |
+| `frontend-components-site` | [en](en/frontend-components-site/README.md) | [tr](tr/frontend-components-site/README.md) | [EN](../frontend/src/components/site/ARCHITECTURE.md) / [TR](../frontend/src/components/site/ARCHITECTURE.tr.md) | Açılış sitesinin ve hata sayfalarının bileşenleri. |
 | `frontend-components-notifications` | [en](en/frontend-components-notifications/README.md) | [tr](tr/frontend-components-notifications/README.md) | [EN](../frontend/src/components/notifications/ARCHITECTURE.md) / [TR](../frontend/src/components/notifications/ARCHITECTURE.tr.md) | Bildirim çekmecesi. |
-| `frontend-components-small` | [en](en/frontend-components-small/README.md) | [tr](tr/frontend-components-small/README.md) | [EN](../frontend/ARCHITECTURE.md) / [TR](../frontend/ARCHITECTURE.tr.md) | Küçük ortak bileşenler. |
+| `frontend-components-small` | [en](en/frontend-components-small/README.md) | [tr](tr/frontend-components-small/README.md) | [EN](../frontend/src/components/ARCHITECTURE-small.md) / [TR](../frontend/src/components/ARCHITECTURE-small.tr.md) | Küçük ortak bileşenler ve motor sayfalarının, karşılaştırmaların, rehberlerin görünüşü. |
 | `frontend-dashboard-root` | [en](en/frontend-dashboard-root/README.md) | [tr](tr/frontend-dashboard-root/README.md) | [EN](../frontend/src/app/dashboard/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/ARCHITECTURE.tr.md) | Panel iskeleti ve oyun listesi. |
 | `frontend-dashboard-account` | [en](en/frontend-dashboard-account/README.md) | [tr](tr/frontend-dashboard-account/README.md) | [EN](../frontend/src/app/dashboard/account/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/account/ARCHITECTURE.tr.md) | Hesap ayarları. |
 | `frontend-dashboard-balance` | [en](en/frontend-dashboard-balance/README.md) | [tr](tr/frontend-dashboard-balance/README.md) | [EN](../frontend/src/app/dashboard/balance/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/balance/ARCHITECTURE.tr.md) | Bakiye ve ödeme sayfası. |
@@ -71,6 +72,7 @@ Bu, Ansekai için okuma rehberidir: oyun arka ucu sunucusu (Tsunagi ve Kura ile 
 | `frontend-dashboard-game-data` | [en](en/frontend-dashboard-game-data/README.md) | [tr](tr/frontend-dashboard-game-data/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/data/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/data/ARCHITECTURE.tr.md) | Oyun sayfası: oyuncu verisi. |
 | `frontend-dashboard-game-down` | [en](en/frontend-dashboard-game-down/README.md) | [tr](tr/frontend-dashboard-game-down/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/down/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/down/ARCHITECTURE.tr.md) | Oyun sayfası: durdurma durumu. |
 | `frontend-dashboard-game-loops` | [en](en/frontend-dashboard-game-loops/README.md) | [tr](tr/frontend-dashboard-game-loops/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/loops/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/loops/ARCHITECTURE.tr.md) | Oyun sayfası: döngüler. |
+| `frontend-dashboard-game-mail` | [en](en/frontend-dashboard-game-mail/README.md) | [tr](tr/frontend-dashboard-game-mail/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/mail/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/mail/ARCHITECTURE.tr.md) | Oyun sayfası: e-posta hesapları ve şablonlar. |
 | `frontend-dashboard-game-plugins` | [en](en/frontend-dashboard-game-plugins/README.md) | [tr](tr/frontend-dashboard-game-plugins/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/plugins/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/plugins/ARCHITECTURE.tr.md) | Oyun sayfası: eklentiler. |
 | `frontend-dashboard-game-realtime` | [en](en/frontend-dashboard-game-realtime/README.md) | [tr](tr/frontend-dashboard-game-realtime/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/realtime/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/realtime/ARCHITECTURE.tr.md) | Oyun sayfası: gerçek zamanlı veritabanı. |
 | `frontend-dashboard-game-rooms` | [en](en/frontend-dashboard-game-rooms/README.md) | [tr](tr/frontend-dashboard-game-rooms/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/rooms/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/rooms/ARCHITECTURE.tr.md) | Oyun sayfası: odalar ve bölgeler. |
@@ -80,7 +82,7 @@ Bu, Ansekai için okuma rehberidir: oyun arka ucu sunucusu (Tsunagi ve Kura ile 
 | `frontend-dashboard-game-storage` | [en](en/frontend-dashboard-game-storage/README.md) | [tr](tr/frontend-dashboard-game-storage/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/storage/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/storage/ARCHITECTURE.tr.md) | Oyun sayfası: dosyalar. |
 | `frontend-dashboard-game-worlds` | [en](en/frontend-dashboard-game-worlds/README.md) | [tr](tr/frontend-dashboard-game-worlds/README.md) | [EN](../frontend/src/app/dashboard/games/%5BgameId%5D/worlds/ARCHITECTURE.md) / [TR](../frontend/src/app/dashboard/games/%5BgameId%5D/worlds/ARCHITECTURE.tr.md) | Oyun sayfası: dünyalar ve fizik eşitleme. |
 
-### Tools and operations
+### Araçlar ve işletim
 
 | Modül | İngilizce | Türkçe | Mimari | Ne olduğu |
 |---|---|---|---|---|
@@ -90,7 +92,7 @@ Bu, Ansekai için okuma rehberidir: oyun arka ucu sunucusu (Tsunagi ve Kura ile 
 
 ## Okuma sırası
 
-1. [00-overview, İngilizce](en/00-overview/README.md) ve [Türkçe](tr/00-overview/README.md): sistem tek resimde (yazılıyor, geldiğinde önce onu oku).
+1. [00-overview, İngilizce](en/00-overview/README.md) ve [Türkçe](tr/00-overview/README.md): sistem tek resimde, önce onu oku.
 2. `backend-root`, `backend-core`, `backend-http`, `backend-network`: sunucu nasıl açılır ve isteği nasıl alır.
 3. `backend-db`, `backend-migrations`, `backend-auth`, `backend-games`, `backend-players`: her oyunun üstünde durduğu taban.
 4. İlgilendiğin özellik modülleri (`backend-realtime`, `backend-rooms`, `backend-worlds`, `backend-plugins`, `backend-storage`...).

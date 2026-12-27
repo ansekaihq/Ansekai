@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun arka ucudur (backend; hesaplar, odalar, dosyalar, eklentiler ve daha fazlası). Herkese açık açılış sayfası (landing page), `Ansekai/frontend/src/app/page.tsx` dosyasındaki bir Next.js (React) sayfasıdır. `Ansekai/frontend/src/components/site` klasörü bu sayfanın yapı taşlarını barındırır. Bu bölüm o klasördeki dokuz dosyayı alfabetik sırayla ele alır: 3D bir meyhane sahnesi (`physics-3d.tsx`), fiyat kartları (`pricing-plans.tsx`), canvas üzerinde bir killcam animasyonu (`rewind-shot.tsx`), kayıt yuvalarından oluşan bir "yükleme ekranı" (`save-slots.tsx`), gerçek bölgelere ping atan bir sunucu listesi (`server-browser.tsx`), "başla" düğmesi (`start-link.tsx`), sayı şeridi (`stat-strip.tsx`), müşteri alıntıları (`stories.tsx`) ve bir dil kancası (`use-language.ts`).
+Ansekai bir oyun arka ucudur (backend; hesaplar, odalar, dosyalar, eklentiler ve daha fazlası). Herkese açık açılış sayfası (landing page), `Ansekai/frontend/src/app/page.tsx` dosyasındaki bir Next.js (React) sayfasıdır. `Ansekai/frontend/src/components/site` klasörü bu sayfanın yapı taşlarını barındırır. Bu bölüm o klasördeki on dosyayı alfabetik sırayla ele alır: 3D bir meyhane sahnesi (`physics-3d.tsx`), fiyat kartları (`pricing-plans.tsx`), canvas üzerinde bir killcam animasyonu (`rewind-shot.tsx`), kayıt yuvalarından oluşan bir "yükleme ekranı" (`save-slots.tsx`), gerçek bölgelere ping atan bir sunucu listesi (`server-browser.tsx`), "başla" düğmesi (`start-link.tsx`), sayı şeridi (`stat-strip.tsx`), müşteri alıntıları (`stories.tsx`), bir dil kancası (`use-language.ts`) ve bir yarış pistini hem oyuncuların gördüğü hem de odanın kontrol ettiği haliyle gösteren kart (`world-layers.tsx`).
 
 Burada kullanılan terimler. "Region" (bölge) = Ansekai düğümlerinin (node) çalıştığı yer, örneğin Frankfurt. "Main" = veritabanına ve yönetim paneline sahip merkezi Ansekai sunucusu; "node" (düğüm) = bir bölgedeki ek sunucu. "Room" (oda) = oyuncuların katıldığı canlı maç oturumu. "Rewind" (geri sarma) = odanın gecikme telafisi (lag compensation): bir atış geldiğinde oda, oyuncunun pingi kadar zamanda geriye bakar ve isabeti hedefin o andaki yerine göre kontrol eder. "Paddle" = planları satan ödeme sağlayıcısı. "Jolt" = Jolt Physics fizik motoru; burada tarayıcıda çalışması için WebAssembly olarak derlenmiştir. "Three" = three.js, bir 3D kütüphanesi. "Admin" = site sahibi; açılış sayfasındaki yazıları yönetim panelinde yazar (bu yazılar `LandingContent` olarak gelir).
 
@@ -10,7 +10,7 @@ Dosyaların çoğu salt görüntüdür. Yalnızca birkaçı sunucuyla konuşur: 
 
 ## Baştan sona nasıl çalışır
 
-`app/page.tsx`, buradaki tüm bileşenlerin tek çağıranıdır; `useWords` bunun dışındadır, onu `app/error.tsx`, `app/global-error.tsx` ve `components/legal/cookie-notice.tsx` kullanır.
+`app/page.tsx`, buradaki tüm bileşenlerin tek çağıranıdır; yalnızca kancalar bunun dışındadır: `useWords`'ü `app/error.tsx`, `app/global-error.tsx` ve `components/legal/cookie-notice.tsx`, `useSite`'ı 404 sayfası (`missing-page.tsx`, bölüm 1) kullanır.
 
 ```
 page.tsx (server component, static page)
@@ -25,6 +25,7 @@ page.tsx (server component, static page)
  '- PricingPlans               -> admin words + Paddle offers, month/year toggle
 
 error pages / cookie notice -> useWords() -> fetch /api/site -> dictionary of the site language
+404 page                    -> useSite()  -> fetch /api/site -> dictionary and address of the docs
 ```
 
 İki animasyonlu sahne aynı kalıbı paylaşır: bir `ResizeObserver` boyutu doğru tutar, bir `IntersectionObserver` kart ekran dışındayken çizimi durdurur ve `prefers-reduced-motion: reduce` (azaltılmış hareket tercihi) animasyon yerine tek bir durağan resim çizdirir. `useEffect` içinden dönen temizlik (cleanup) fonksiyonu kareyi iptal eder ve gözlemcileri keser.
@@ -225,8 +226,11 @@ Her öğe `{ quote, name, role, studio }` biçimindedir. Bir liste çizer; her g
 
 ### `Ansekai/frontend/src/components/site/use-language.ts` — sitenin yazılarına ihtiyaç duyan istemci sayfaları için bir kanca
 
+#### `useSite()` (dışa aktarılan)
+`{ words, docsUrl }` döndürür: bir `Dictionary` (`@/lib/i18n` içinden) ve dokümanların adresi. İngilizce ve doküman adresi olmadan başlar, sonra bir `AbortController` ile `/api/site` adresini çağırır; yanıtta `isLanguage` kontrolünden geçen bir `language` varsa o sözlüğe geçer. Hatalar yok sayılır, böylece İngilizce kalır. Temizlik isteği iptal eder. Çağıran: `missing-page.tsx` içindeki `MissingPage`, 404 sayfası. Tarayıcıda sorar, çünkü ayarları sunucuda okuyan bir 404, `lib/pages` sayfalarının düz HTML olmasını engellerdi.
+
 #### `useWords()` (dışa aktarılan)
-Bir `Dictionary` döndürür (`@/lib/i18n` içinden). İngilizce olarak başlar, sonra bir `AbortController` ile `/api/site` adresini çağırır; yanıtta `isLanguage` kontrolünden geçen bir `language` varsa o sözlüğe geçer. Hatalar yok sayılır, böylece İngilizce kalır. Temizlik isteği iptal eder. Çağıranlar: `app/error.tsx` ve `app/global-error.tsx` (`lost` yazıları) ile `components/legal/cookie-notice.tsx` (`cookies` yazıları). Tuzak: yavaş bir yanıtta kullanıcı önce İngilizce görür, sonra metin site diline sıçrar.
+`useSite()`'ın `words` alanı. Çağıranlar: `app/error.tsx` ve `app/global-error.tsx` (`lost` yazıları) ile `components/legal/cookie-notice.tsx` (`cookies` yazıları). Tuzak: yavaş bir yanıtta kullanıcı önce İngilizce görür, sonra metin site diline sıçrar.
 
 ### `Ansekai/frontend/src/components/site/world-layers.tsx` — bir bölüm iki kez, oyuncuların gördüğü ve odanın kontrol ettiği haliyle
 

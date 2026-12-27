@@ -1,6 +1,6 @@
 # Migration modülünün mimarisi
 
-Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 187) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
+Önce sade anlatım. Ansekai (oyun backend'i) veriyi PostgreSQL ve ScyllaDB'de tutar. Bu modül, tabloları kuran ve değiştiren numaralı SQL dosyaları (`backend/migrations/*.sql`, 001 ile 196) ve CQL dosyaları (`backend/cql/*.cql`, 001 ile 004) ile bunları açılışta uygulayan iki küçük çalıştırıcıdır. Migration başına ayrıntılı notlar: [bölüm 1](../../guide/tr/backend-migrations/part-1.md) ve [bölüm 2](../../guide/tr/backend-migrations/part-2.md). İndeks: [README](../../guide/tr/backend-migrations/README.md).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
@@ -77,12 +77,12 @@ scylla::start -> arka plan std::thread
 
 - Dosyalar güvenilen koddur: sunucunun veritabanı hesabıyla çalışır. Çalışma anında kimse onlara metin göndermez.
 - İsimler `directory_iterator`'dan gelir ve sorguya parametre (`$1`) olarak gider, SQL metnine değil.
-- Şema, yapabildiği yerde sırları hash olarak saklar (`sessions.token_hash`, OAuth hash'leri, `email_codes`); imza anahtarları (oyun token anahtarları, `member_private`, `ticket_private`) düz sütunda durur çünkü sunucunun onlara ihtiyacı var.
+- Şema, yapabildiği yerde sırları hash olarak saklar (`sessions.token_hash`, OAuth hash'leri, `email_codes`); sunucunun yeniden okuması gereken anahtarlar sütundur. Ağınkiler (`member_private`, `ticket_private` ve diğerleri, bkz. `site/secrets.cpp`) ve oyunların mail hesaplarının parolaları (188) sunucunun anahtar dosyasıyla kilitlidir. Bir oyuncunun kodu hiç saklanmaz (189).
 - `site_settings.ticket_private` ve `network_members.secret` yalnızca main'de bulunur.
 
 ## 7. Performans sınırları
 
-- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 177 dosyayla bu küçüktür.
+- Her açılışta dosya listesi okunur ve dosya başına bir `SELECT 1` yapılır. 196 dosyayla bu küçüktür.
 - Büyük tabloyu yeniden yazan migration (014, 020, 143'teki backfill'ler) çalışırken kilit tutar; diğerleri `kLock` üstünde bekler.
 - Scylla: loglar için bir partition bir oyun ve bir gündür (`game_logs`), 30 gün TTL ve 1 günlük compaction penceresiyle, partition'lar küçük kalır.
 
@@ -95,7 +95,7 @@ scylla::start -> arka plan std::thread
 
 ## 9. Nasıl eklenir ya da değiştirilir
 
-1. Yeni tablo ya da sütun: `backend/migrations/165_name.sql` oluştur (sıradaki boş üç haneli numara). Tek satırlık `--` nedenle başla. Ucuzsa `IF NOT EXISTS` kullan. Onu kullanan modülün C++ kodunu güncelle.
+1. Yeni tablo ya da sütun: `backend/migrations/197_name.sql` oluştur (sıradaki boş üç haneli numara). Tek satırlık `--` nedenle başla. Ucuzsa `IF NOT EXISTS` kullan. Onu kullanan modülün C++ kodunu güncelle.
 2. Yazılmış migration'ı asla düzenleme, yazım hatası için bile; dev sunucu çalıştırmış olabilir. 041 bu yüzden var.
 3. Docs sayfası değişikliği: yeni `NNN_name_docs.sql`, `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`. Eski metni birebir kopyala. Yeni sayfa: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. CHECK genişletme: yeni dosyada sil ve yeniden ekle (bkz. 006, 013, 051, 055, 079, 121).

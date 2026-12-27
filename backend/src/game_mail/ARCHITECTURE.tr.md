@@ -1,0 +1,204 @@
+# game_mail modülünün mimarisi
+
+Bir geliştirici oyununa kendi mail hesaplarını bağlar, oyun da oyuncularına bu hesaplarla yazar: unutulan bir parola ya da yeni bir adres için kodlar ve sunucu kodunun gönderdiği mailler. Yeni başlayanlar için rehber [guide/tr/backend-game-mail/README.md](../../../guide/tr/backend-game-mail/README.md) dosyasındadır; her fonksiyon [bölüm 1](../../../guide/tr/backend-game-mail/part-1.md) (veritabanı gerektirmeyenler) ve [bölüm 2](../../../guide/tr/backend-game-mail/part-2.md) (hesaplar, şablonlar, kuyruk, route'lar) içinde anlatılır. İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Kelimeler: **hesap**, geliştiricinin sunucusu ve girişiyle birlikte bir mail adresidir. **Sahip**, panele giriş yapmış geliştiricidir. **Oyuncu**, oyunun kullanıcısıdır. **Şablon**, panelde parçalardan kurulan bir maildir. **Kod**, bir posta kutusunu kanıtlayan sekiz harftir. **Home**, oyunun yaşadığı sunucudur, **main** panelin durduğu sunucudur. Sitenin kendi mailleri (giriş kodları, bildirimler) başka bir modülündür: [mail](../mail/ARCHITECTURE.tr.md). İkisi hiçbir kuyruğu, hesabı ya da thread'i paylaşmaz.
+
+## 1. Parçalar
+
+| Parça | Dosyalar | İş |
+|---|---|---|
+| Biçimler | `forms.hpp`, `forms.cpp` | Adresler, host'lar, satırlar, metinler, adlar ve başlıklar için tek bir katı biçim |
+| Koruma | `guard.hpp`, `guard.cpp` | Bir soketin hangi adrese açılabileceği ve `ANSEKAI_MAIL_TEST` test sunucusu |
+| Bağlantı | `smtp.hpp`, `smtp.cpp` | libcurl üzerinden tek bir mail sunucusuyla konuşma; `Watch` süresi dolan soketleri bitirir |
+| Mektup | `letter.hpp`, `letter.cpp` | Bir mailin baytlarını yazar, kod ve deneme maillerinin sözleri buradadır |
+| Şablon | `template.hpp`, `template.cpp` | Şablonu okur ve kontrol eder, HTML'ini ve metnini yazar, PNG temizler |
+| Şablonlar | `templates.hpp`, `templates.cpp` | Şablonlar, sürümler, resimler ve kod maillerinin görünümü, veritabanında |
+| Hesaplar | `accounts.hpp`, `accounts.cpp` | Bir oyunun mail hesapları ve kilitli parolaları |
+| Sipariş | `order.hpp`, `order.cpp` | Sunucu kodunun `ansekai.mail.send` çağrısı: bütün kontroller, sonra kuyrukta bir satır |
+| Tercihler | `choices.hpp`, `choices.cpp` | Her mailin altındaki, oyuncunun mailleri kapattığı sayfa |
+| Gönderici | `sender.hpp`, `sender.cpp` | Kuyruktan mail alan ve sonuçlarını yazan thread |
+| Route'lar | `routes.hpp`, `routes.cpp` | Oyunun paneldeki mail sayfası ve sahibe giden bildirim |
+
+Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir.
+
+```
+panel (sahip) --HTTP--> routes.cpp --> accounts.cpp, templates.cpp -----+
+oyun istemcisi --> players/routes.cpp --> players/codes.cpp --add_code--+--> PostgreSQL
+sunucu kodu --> plugins/vm.cpp (ansekai.mail.send) --> order.cpp -------+      game_mails
+                                                                                 |
+                         sender.cpp: veritabanıyla tek thread  <-----------------+
+                              |  işler                ^  sonuçlar
+                              v                       |
+                         48 hızlı, 16 yavaş, 8 deneme thread'i (smtp.cpp, veritabanı yok)
+                              |
+                              v
+                         geliştiricinin mail sunucusu
+
+oyuncu --> mailin altındaki link --> choices.cpp --> mail_refusals
+```
+
+Modülün dışında: `players/codes.cpp` biletleri ve kodları yapar, `code_account`, `add_code` ve `wake` çağırır. `plugins/vm.cpp` `ansekai.mail.send` çağrısını sunar. `rooms/network.cpp` başka sunucudaki bir oda için çağrıyı çalıştırır. `network/homes.cpp`, başka sunucudaki bir oyun için `tell_owner` çağırır. `forget_logins` silinen bir oyun için çağrılır, `games/routes.cpp` içinde ve node'da `network/homes.cpp` içinde; satırları daha sonra `games/games.cpp` siler. `site/secrets.cpp` parolaları kilitler ve anahtarları yapar. `main.cpp` route'ları ekler ve göndericiyi çalıştırır.
+
+## 2. Ana veri akışları
+
+### 2.1 Bir hesap
+
+```
+POST /api/game/mail/save
+  caller_of: giriş yapmış sahibin kendisi, deploy anahtarı ve program değil  (401 / 404)
+  bir saatte 60 değişiklik
+  save_account
+    biçimler: adres, ad, host, port 465 / 587 / 2525, giriş, günlük mail sayısı
+    anahtar dosyası var, adres ağdaki bir adın altında değil
+    oyunun sırası (db::line_up) -> adres boşta, planda yer var
+    başka host, port ya da kullanıcı adı parolayı yeniden ister
+    parola id, host, port ve adla birlikte kilitlenir
+  tell_owner: sahibe sitenin bir maili
+  200 + bütün hesaplar, parola asla yok
+```
+
+Yeni bir hesabın ve sunucusu, girişi ya da adresi değişen bir hesabın `tested_at` değeri yoktur. Bir deneme ulaşana kadar yalnız deneme gönderir.
+
+### 2.2 Bir oyuncunun kodu
+
+```
+POST /api/players/forgot, verify ya da email   (players/routes.cpp)
+  codes::ask: code_account (ana hesap, denenmiş, planın içinde, 10 dakikadan uzun dinlenmiyor), yoksa 503 mail_off
+  tek transaction: player_codes'ta satır + add_code: game_mails'te satır, öncelik 0
+  wake
+gönderici: bileti yeniden okur, kodu onun hash'inden yapar, maili yazar
+```
+
+Kod hiçbir tabloda ve hiçbir log'da yoktur. Biletin hash'inden bu sunucunun bir anahtarıyla üretilir: bir kez mail yazılırken, bir kez de oyuncu onu yazdığında.
+
+### 2.3 Sunucu kodunun bir maili
+
+```
+ansekai.mail.send(player, { from, template, params, key })
+  order.cpp place(), çalışmanın transaction'ı içinde
+    key, gönderen, hesap denenmiş ve planın içinde, şablon, değerler, boyut
+    oyuncu: var, e-postası var, kanıtlanmış, istemiyorum dememiş
+    aynı key gitmiş -> true, already_sent
+    bir oyuncuya günde on, bir müşterinin bekleyen 1000 ya da 10000 maili
+    game_mails'e INSERT, şablonun sürümü ve değerlerle
+  çalışma commit eder -> mail bekler;  hata verdi ya da denemeydi -> hiçbir şey yok
+```
+
+Bir ret, kod için `false` ve bir kelime, oyunun logları için bir satırdır. İkisinde de oyuncunun adresi yoktur.
+
+### 2.4 Gönderici
+
+```
+run(), her saniye ya da biri wake() çağırınca:
+  write_down      thread'lerin sonuçlarını satırlara yazar
+  give_back       veritabanı giderken alınmış mailler
+  look_for_mails  önce denemeler, sonra bekleyen maili olan hesaplar, en uzun süredir sıra gelmeyen önce
+     take         günün ve dakikanın sayıları, parola açılır, satırlar UPDATE ... FOR UPDATE SKIP LOCKED
+                  oyuncuyla ilgili her şey şimdi okunur, mail yazılır
+     submit       hızlı, yavaş ya da deneme thread'lerine bir iş
+```
+
+### 2.5 Tercih sayfası
+
+```
+GET  /api/mail/choices?t=...   iki tercihi gösterir, hiçbir şeyi değiştirmez
+POST /api/mail/choices?t=...   what = template | address, wish = stop | allow
+                               ya da bir mail uygulamasının List-Unsubscribe=One-Click'i: adresi kapat
+  t bu sunucunun bir anahtarıyla açılır -> mail_links'teki satırın anahtarı -> bugün o posta kutusu olan oyuncu
+```
+
+## 3. Durum ve nerede yaşadığı
+
+| Durum | Nerede | Ömrü |
+|---|---|---|
+| Hesaplar | `game_mail_accounts` | Sahip kaldırana kadar. Silinen bir oyun parolaları hemen kaybeder |
+| Kuyruk ve geçmiş | `game_mails` | Biten bir mail 7 gün, key'i olan 30 gün. Adresi, değerleri ve bileti mail bitince gider |
+| Şablonlar | `mail_templates`, `mail_template_versions`, `mail_template_names` | Kaydederken beş sürüm, bir saat sonra yalnız en yenisi ve bir mailin beklediği sürümler. Bir şablonun 20 adı |
+| Resimler | `mail_images` | Bir şablon ya da görünüm onları gösterdiği sürece, ilk günlerinde her durumda |
+| Kodların görünümü | `mail_looks` | Oyun başına bir satır: bir renk ve bir logo |
+| Oyuncuların istemediği şeyler | `mail_refusals` | Oyuncuyla birlikte |
+| Linkler | `mail_links` | Onu taşıyan son mailden iki yıl sonrasına kadar ya da oyuncuyla birlikte |
+| Kodların biletleri | `player_codes` (players modülü) | Bir gün, bir günün mailleri buradan sayılır |
+| Dakikalar, reddedilen girişler, gönderecek bir şeyi olmayan hesaplar | bellek (`Sender`) | Sunucu durana kadar |
+| Test sunucusu, sitenin adresi | bellek, `configure` ayarlar | Sunucu durana kadar |
+
+Migration'lar: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.sql`, `191_mail_refusals.sql`, `192_mail_template_images.sql`, `193_mail_queue.sql`, `194_mail_accounts_apart.sql`. Bütün satırlar oyunun home'undadır.
+
+`game_mails` içindeki bir satırın dört durumundan biri vardır: `waiting`, `sent`, `unsure` (sunucu metnin tamamını aldı ve hiç cevap vermedi) ve `failed`. `stage` nereye kadar geldiğini söyler: konuşmadan `connect`, `secure`, `certificate`, `blocked`, `login`, `no_login`, `sender`, `recipient`, `data`, `text`, `day_is_full`, `unsure`, `sent`; bu sunucudan `sending`, `account`, `password`, `template`, `no_address`, `opted_out`, `late`, `written`. `code` sunucunun üç rakamını tutar, cevabından başka bir şey tutmaz.
+
+## 4. Thread'ler ve kilitler
+
+- Veritabanıyla her şeyi tek bir thread yapar (`game_mail::run`, `main.cpp` başlatır). Gönderen thread'ler ona hiç dokunmaz; bu yüzden yavaş bir mail sunucusu hiçbir veritabanı bağlantısını tutmaz ve bir mail gönderilirken açık bir transaction olmaz.
+- Çabuk cevap veren hesaplar için 48, yeni hesaplar ve 5 saniye ya da daha uzun sürenler için 16, denemeler için 8 thread vardır. Yavaş bir sunucu yalnız başka yavaşlarla karşılaşır.
+- `Sender::done_mutex` biten işlerin listesini korur. Genel `mutex` test sunucusunu ve `wake` bayrağını korur. `Watch`'ın 256 yeri için kendi mutex'i vardır.
+- Bir saat thread'i her saniye `Watch::look` çağırır. Bir temizlik thread'i dakikada bir kendi bağlantısıyla `clean` çalıştırır.
+- Göndericinin transaction'ları bir satır için en çok 1 saniye, bir ifade için 5 saniye bekler (`kPatience`). `settle` önce hesabın satırını `NOWAIT` ile alır: hesabını birinin tuttuğu bir iş sonraki turda yazılır, diğerleri onu beklemez.
+- Bir oyunun hesap ve şablon değişiklikleri tek sırada durur (`game mail <oyun>` ile `db::line_up`), böylece sayılar ve ana hesap doğrudur.
+- `place` oyuncunun satırını asla kilitlemez. Hesabın satırını `FOR KEY SHARE` ile tutar; o anda çıkarılan bir adresin ya maili vardır ya da onu reddeder.
+- Bir mail `FOR UPDATE SKIP LOCKED` ile alınır ve 15 dakika sonra yeniden serbesttir (`kLeaseMinutes`).
+
+## 5. Nasıl bozulur ve nasıl toparlanır
+
+| Ne olur | Sunucu ne yapar |
+|---|---|
+| Mail sunucusu yok, girişi ya da göndereni reddediyor, ya da gün dolu | Hesap 5, 10, 20, 40 ve sonra 60 dakika dinlenir. Mailleri deneme hakkı kaybetmez |
+| Bir mail şimdilik reddedildi | 1, 2, 4, 8 diye 60 dakikaya kadar sonra yeniden, 8 deneme |
+| Bir mail kesin reddedildi | `failed`. Reddedilen bir metnin 3 denemesi vardır |
+| Art arda üç ayrı mailin metni reddedildi | Kodun gönderdikleri 30 dakika dinlenir, oyuncuların kodları devam eder |
+| Metnin tamamından sonra cevap yok | `unsure`. Bir kod bir dakika sonra bir kez daha gider, başka bir mail asla |
+| Bir müşterinin bir saatte beş reddedilen girişi | Son derdi giriş olan hesapları ve denemeleri bekler |
+| Veritabanına ulaşılamıyor | Sonuçlar bellekte kalır ve sonra yazılır |
+| Veritabanının hiç almadığı bir sonuç | Ulaşmış olabilecek mailler `unsure` olur ve bir daha gitmez |
+| Bir hesap kaldırıldı | Bekleyen mailler başarısız olur; yolda olan `unsure` olur ve sonucu bilinene kadar key'ini tutar |
+| Anahtar dosyası başka biri | Hiçbir parola açılmaz, hesap `password` aşamasıyla bir saat dinlenir ve bağlantı kurulmaz |
+| Sunucu duruyor | Yeni mail almaz, yoldakilerin 8 saniyesi vardır, başlamayanlar satırlarında bekler |
+| Sunucu öldü | Aldığı mailler 15 dakika sonra yeniden serbesttir. İki kez ölümüne yol açan bir oyun dinlenir (`core/crashes.cpp`) |
+
+## 6. Güvenlik sınırları
+
+- **Kim bir şeyi değiştirebilir.** Yalnız sahibin kendisi: `caller_of`, `Authorization` başlığı olan her isteği ve bir node'da giriş yapmış bir insan için verilmemiş bileti reddeder. Başka bir hesap 404 alır. Her tür değişiklik sahibe sitenin bir mailiyle söylenir, on dakikada en çok üç kez.
+- **Parola.** Sunucunun anahtar dosyasıyla, hesabın id'si, host, port ve kullanıcı adıyla birlikte AES-256-GCM ile kilitlenir (`locked_text`). `login_of` onu yalnız tam olarak bunlar için açar. Hiçbir route'un cevabında yoktur.
+- **Bir soket nereye gider.** Her soketin adresine açılırken bakılır (`open_socket`, `may_connect`): yalnız herkese açık internetin IPv4'ü, bir mail için bir adres. Adın daha önce söylediği bir şey sayılmaz.
+- **Bir mail sunucusu ne yapabilir.** Girişten önce TLS 1.2 ya da yenisi ve o ada ait bir sertifika gerekir, TLS'ten önceki cevaplar unutulur, yalnız PLAIN ve LOGIN konuşulur, giriş istemeyen bir sunucu metni almaz. Bir konuşmanın 30, metnin cevabının 120 saniyesi, bir maile verilen bütün cevapların 64 KiB'ı vardır. Sözleri asla gösterilmez ya da saklanmaz, yalnız üç rakam.
+- **Bir maile ne girer.** Her adres, satır ve ad kaydedilirken ve `write_letter` içinde yeniden `forms.cpp`'den geçer. Her gövde base64'tür. HTML yalnız `template.cpp` içinde yazılır ve her metin `html_text`'ten geçer. `player` türündeki bir değere, link'e dönüşmesini önleyen işaretler konur. Resimler mailin içindeki PNG'lerdir, hiçbir yerden bir şey yüklenmez.
+- **Sunucu kodu ne öğrenir.** Asla bir adres değil. Kodun mailleri yalnız oyuncunun kanıtladığı bir adrese gider ve istemiyorum diyen birine asla gitmez.
+- **Mailin altındaki linkler.** 256 bitlik rastgele bir anahtarları vardır, bu sunucunun bir anahtarıyla kilitlidir. Birini açmak hiçbir şeyi değiştirmez. Link, mailin gittiği posta kutusundan söz eder.
+- **Loglar.** Bu modülün log satırları oyunu ya da bir mailin numarasını söyler, bir oyuncunun adresini asla. `reason` bir veritabanı hatasının metnini, satır gösteren kısmından önce keser.
+
+Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.md).
+
+## 7. Sınırlar
+
+| Sınır | Değer | Nerede |
+|---|---|---|
+| Bir oyunun hesapları | Solo 1, Studio 5, Live ve limitsiz bir sunucu 100 | `auth/plans.cpp`, `kMostAccounts` |
+| Portlar | 465, 587, 2525 | `kPorts` |
+| Aynı anda gönderen hesaplar | bir oyunun 2, bir müşterinin 6 | `kOfGame`, `kOfOwner` |
+| Bir bağlantıdaki mailler | 5, yavaş bir hesapta 1 | `kBatch` |
+| Kodun bir dakikadaki mailleri | bir Solo müşterisinin bütün oyunlarıyla 10, diğerlerinin bir oyununun 60 | `kSoloPace`, `kPace` |
+| Kodun bir oyuncuya mailleri | günde 10 | `kPlayerADay` |
+| Bekleyen mailler | bir Solo müşterisinin 1000, diğerlerinin 10000 | `kWaitingSolo`, `kWaiting` |
+| Bir hesabın gününün payı | kodun mailleri %80'de, kanıtlanmamış adreslere kodlar %90'da durur | `kSharePlayers`, `kShareUnproven` |
+| Kodun bir mailinin ömrü | 3 gün | `kLife` |
+| Bir oyunun şablonları, resimleri | 50, 100 | `kMostTemplates`, `kMostImages` |
+| Bir şablonun parçaları, parametreleri, resimleri | 30, 20, 3 | `kMaxParts`, `kMaxParameters`, `kMaxImages` |
+| Bir resim | 200 KB, her kenarda 1200 nokta, bir mailde toplam 300 KB | `kMaxImageBytes`, `kMaxPictureSide`, `kMaxImagesOfMail` |
+| Bir mail | 95 KB HTML, 400 satır | `kMaxMail`, `kMaxLines` |
+| Panel, bir sahip için | saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım ve 120 bakış, 10 dakikada 120 kaydedilen şablon | `routes.cpp` |
+| Bir linkin düğmeleri | dakikada 30 | `kPresses` |
+
+## 8. Nasıl test edilir
+
+- `backend/tests/game_mail_test.cpp`: biçimler, özel aralıkların iki ucu ve komşularıyla koruma, test sunucusunun ayarı, her alanı yanlış şablonlar, linkler, bir mailin boyutu ve her baytı değiştirilmiş resimler.
+- `backend/tests/e2e/game_mail.py`: gerçek bir sunucu, kötü alışkanlıkları olan bir mail sunucusu (`mailserver.py`), Web SDK ve native SDK ile on beş test. Hesapları, göndermeyi, reddedilen girişleri, kodları, adres taşımayı, şablonları, tercihleri, ele geçirilmiş bir hesabı, bir node'u, limitsiz bir sunucuyu, şeritleri, bir durmayı, kaldırılan bir hesabı ve şablon adlarını kapsar.
+- Bkz. [backend/tests/ARCHITECTURE.tr.md](../../tests/ARCHITECTURE.tr.md).
+
+## 9. Nasıl eklenir ya da değiştirilir
+
+1. **Şablona yeni bir parça.** Onu `Part::Type`'a, `kTypes`'a, `read_template` içindeki uzunluğa ve HTML ile metin için `write_template` içinde bir case'e ekleyin. Her metin `html_text`'ten geçer. Unit teste ve panelin tasarımcısına da ekleyin.
+2. **Kodlu yeni bir mail.** Amacı `players/codes.hpp`'ye, sözlerini `code_letter`'a, türü yeni bir migration ile `game_mails.type` CHECK'ine, adresi `take`'in seçtiği yere ekleyin.
+3. **Kodun bir mailini reddetmek için yeni bir sebep.** Satır yazılmadan önce `place` içinde `refuse` ile döndürün, cümlesini `log_line`'a ekleyin ve kelimeyi SDK'ların belgelerine koyun.
+4. **Başka bir sınır.** Sabitler `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp` ve `routes.cpp` dosyalarının başındadır. Bir planın hesap sayısı `auth/plans.cpp` içindedir.
+5. **Mail sayfası için yeni bir route.** `caller_of` ya da `designer_of`, `too_often` ile bir kural ve `RouteMode::Blocking` kullanın. Maillerin gittiği yeri değiştiriyorsa yolunu `tell_owner`'a ekleyin.
+6. **Yeni bir sütun.** Sonraki numarayla yeni bir migration. `game_id` taşıyan yeni bir tablo `games/games.cpp` içindeki `kTables`'a da girer.

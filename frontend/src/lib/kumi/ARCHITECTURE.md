@@ -59,7 +59,7 @@ Open a saved graph: the three editors call `readGraph(value)` on what the server
 ## State and where it lives
 
 - Graph: plain JSON, owned by the editors and stored by the server together with the plugin, loop or room template. This folder stores nothing itself (database and files: none here).
-- Memory: one module variable, `templates` in `import.ts`, built lazily by `templatesOf()` from the catalog and reused. Nothing in this folder resets it.
+- Memory: one module variable, `templates` in `import.ts`, built lazily by `templatesOf()` from the catalog and reused. Send mail isn't in it: its inputs are the parameters of its mail, so `mailTemplateOf` makes one for each call. Nothing in this folder resets it.
 - `compile`, `tidy` and `readGraph` are pure: same input, same output, no input is changed.
 
 ## Threads and locks
@@ -79,6 +79,7 @@ Plain TypeScript in the browser (and in `node --test` for tests). No threads, no
 - The server never trusts the drawing: it runs only the Luau text, inside its Luau sandbox (the restricted place where plugins run).
 - `readGraph` checks the types of ids, names, `x` and `y` of data from the server.
 - Text constants go through `luauString` (escapes). Names go through `identifier` and a `keywords` list, so a variable cannot take a Luau word or a name the generated code uses. Event names for `rpc` and `job` must match `^[A-Za-z_][\w.-]*$`.
+- A Send mail node holds the name of a template, never a text of a mail. The names of its parameters must match `^[a-z][a-z0-9_]{0,39}$` (`mailParams`) before they get into the code, and everything a person picked is written through `luauString`.
 - The catalog only offers what exists in the sandbox. A node for a missing function compiles but fails on the server.
 - Kind checks (plugin, loop, room) happen here for the user's comfort; the real enforcement is on the server (unclear: not read in this module).
 
@@ -93,17 +94,18 @@ Plain TypeScript in the browser (and in `node --test` for tests). No threads, no
 Run `node --test src/lib/kumi/*.test.ts` (the `test` script in `Ansekai/frontend/package.json`).
 
 - `compile.test.ts`: generated text, line map, problems, and one test that compiles every catalog node in every kind it supports.
-- `import.test.ts`: hand written Luau to graph, error lines, and round trips (compile, import, compile gives the same shape).
+- `import.test.ts`: hand written Luau to graph, error lines, round trips (compile, import, compile gives the same shape), and a mail that keeps its template and its parameters.
 - `layout.test.ts`: no overlap, wires go left to right, tidy is idempotent.
 - Set the environment variable `LUAU_COMPILE` to the `luau-compile` program and compiler and importer outputs are also checked by the real Luau compiler.
 
 ## How to add or change
 
 - **New API call node**: add one `api(...)` line to the right list in `nodes.ts`. Compiler and importer pick it up on their own. Run the tests and add a CHANGELOG line.
+- **Node whose pins come from outside, like Send mail**: keep what decides the pins in a `hidden` field, let `inputs(values)` read it, and give the importer its own way to the template like `mailTemplateOf`.
 - **New kind of problem**: call `problem(nodeId, "text")` in `compile`; add a test with the `node`, `wire`, `graph` helpers.
 - **New event**: catalog entry with shape `event` and a unique `key`; add its parameters to `eventShapes` and its call form to `eventOf` in `import.ts`.
 - **Node with its own control flow**: a new `case` in `chain` (`compile.ts`) and in `Importer.statement` (`import.ts`).
 - **New Luau syntax**: `symbols`, `statement`, `simple` or `levels` in `luau.ts`, then handle it in `Importer`.
-- **New hook**: add the name to `hooks` in `nodes.ts`.
+- **New hook**: add the name to `hooks` in `nodes.ts`; the server and `completions.ts` have lists of their own.
 - **Layout spacing**: constants at the top of `layout.ts`, then run `layout.test.ts`.
 - Never rename a node `type`: saved graphs and the importer use it. Never push to `lines` directly: use `emit`.

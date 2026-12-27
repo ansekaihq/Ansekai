@@ -16,7 +16,7 @@ Klasör `Ansekai/frontend/src/app/login`. İçinde dört dosya var: bir sunucu s
 
 | Dosya | İçeriği | Bölümde nerede |
 |---|---|---|
-| [`page.tsx`](../../../frontend/src/app/login/page.tsx) | sunucu sayfası: `metadata`, `LeaveIfSignedIn`, `Form`, `LoginPage` | [bölüm 1](part-1.md#ansekaifrontendsrcapploginpagetsx--sunucu-sayfası-koruma-ayarlar-düzen) |
+| [`page.tsx`](../../../frontend/src/app/login/page.tsx) | sunucu sayfası: `metadata`, `LeaveIfSignedIn`, `Form`, `LoginPage` | [bölüm 1](part-1.md#ansekaifrontendsrcapploginpagetsx--sunucu-sayfası-koruma-ayarlar-yerleşim) |
 | [`auth-form.tsx`](../../../frontend/src/app/login/auth-form.tsx) | istemci formu: `Mode`, `Step`, `Answer` tipleri; `AuthForm`, `changeMode`, `changeStep`, `send`, `submit`, `submitCode`, `submitForgot`, `sendAgain`, `passwordField`, `errorLine` | [bölüm 1](part-1.md) |
 | [`second-step.tsx`](../../../frontend/src/app/login/second-step.tsx) | ikinci faktör adımının parçaları: `CodeBoxes` (tek input üstünde altı kutu, altıncı rakamda gönderir), `CodeWindow` (30 sn'lik TOTP penceresinin kalan saniyesi) | [bölüm 1](part-1.md) |
 | [`login.module.css`](../../../frontend/src/app/login/login.module.css) | sayfanın stilleri (düzen, maskot, kart, sekmeler, alanlar, kod kutusu, kod kutuları ve pencere, bitti kartı) | [bölüm 1](part-1.md) |

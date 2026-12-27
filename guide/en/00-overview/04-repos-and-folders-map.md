@@ -53,7 +53,7 @@ Two kinds of guide files exist for every module:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | The build recipe. Builds `ansekai_core` and the executable `ansekai`. `cmake/luau-saturate.cmake` and `cmake/luau-time.cmake` patch Luau after download, `cmake/box2d-pairs.cmake` and `cmake/box2d-hits.cmake` Box2D, `cmake/jolt-trees.cmake` Jolt |
 | `src/` and `include/ansekai/` | The source (`.cpp`) and the headers (`.hpp`), one folder per module |
-| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (174 files at the time of writing, the last is `174_join_docs.sql`). [guide](../backend-migrations/README.md) |
+| `migrations/` | The numbered SQL files that create and change PostgreSQL tables (196 files at the time of writing, the last is `196_mail_docs.sql`). [guide](../backend-migrations/README.md) |
 | `cql/` | Four CQL files for ScyllaDB: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Unit tests, the end to end tests in Python, and fuzzers. [guide](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Local development files: test certificates, mail logo, and the default folders where Kura keeps files and the disk cache |
@@ -77,7 +77,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `auth` | "Who is asking?" for panel accounts: sign-up, sign-in, sessions | [backend-auth](../backend-auth/README.md) | [file](../../../backend/src/auth/ARCHITECTURE.md) |
 | `oauth` | General OAuth 2.1 so programs can act for an owner. The MCP server is its first client | [backend-oauth](../backend-oauth/README.md) | [file](../../../backend/src/oauth/ARCHITECTURE.md) |
 | `mcp` | The remote MCP endpoint at `/mcp` for AI assistants | [backend-mcp](../backend-mcp/README.md) | [file](../../../backend/src/mcp/ARCHITECTURE.md) |
-| `players` | Players of a game: register, login, guest, Google, tokens, the gate for game calls | [backend-players](../backend-players/README.md) | [file](../../../backend/src/players/ARCHITECTURE.md) |
+| `players` | Players of a game: register, login, guest, Google, tokens, codes by mail, the gate for game calls | [backend-players](../backend-players/README.md) | [file](../../../backend/src/players/ARCHITECTURE.md) |
 | `games` | Games of a developer: create, modules, plan limits, purge | [backend-games](../backend-games/README.md) | [file](../../../backend/src/games/ARCHITECTURE.md) |
 | `limits` | The small gate: "may this client come in right now?" (rate limits and rules) | [backend-limits](../backend-limits/README.md) | [file](../../../backend/src/limits/ARCHITECTURE.md) |
 | `data` | Player Data, the cloud saves | [backend-data](../backend-data/README.md) | [file](../../../backend/src/data/ARCHITECTURE.md) |
@@ -97,6 +97,7 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `logs` | The lines plugins, loops and rooms print, for the developer to read | [backend-logs](../backend-logs/README.md) | [file](../../../backend/src/logs/ARCHITECTURE.md) |
 | `metrics` | Numbers about the server for the admin charts | [backend-metrics](../backend-metrics/README.md) | [file](../../../backend/src/metrics/ARCHITECTURE.md) |
 | `mail` | Sends the emails of the platform | [backend-mail](../backend-mail/README.md) | [file](../../../backend/src/mail/ARCHITECTURE.md) |
+| `game_mail` | The mails of games to their players, through the mail accounts of the developers | [backend-game-mail](../backend-game-mail/README.md) | [file](../../../backend/src/game_mail/ARCHITECTURE.md) |
 | `migrations` (folder `backend/migrations`) | The SQL history of the tables | [backend-migrations](../backend-migrations/README.md) | [file](../../../backend/migrations/ARCHITECTURE.md) |
 | `tests` (folder `backend/tests`) | Unit, end to end and fuzz tests | [backend-tests](../backend-tests/README.md) | [file](../../../backend/tests/ARCHITECTURE.md) |
 
@@ -107,14 +108,14 @@ Each row: the module, what it does in one line, then its guide and architecture 
 | `server.mjs` | A Node server that hosts Next.js and stamps every request with the real address of the visitor and the secret `ANSEKAI_FRONTEND_SECRET`, so the backend can believe the address | [frontend-root](../frontend-root/README.md) |
 | `src/proxy.ts` | The gate before pages: not set up gives 404 (or the setup page for this machine), a node gives 404 | [frontend-root](../frontend-root/README.md) |
 | `next.config.ts`, `package.json` | Next.js settings; scripts `dev`, `build`, `start`, `lint`, `test` | [frontend-root](../frontend-root/README.md) |
-| `src/app/` | One folder per URL. `page.tsx` draws a page. Top: landing, `login`, `setup`, `connect` (OAuth consent), `privacy`, `terms`, `refunds`, `sitemaps` | [frontend-app-root](../frontend-app-root/README.md), [login](../frontend-app-login/README.md), [setup](../frontend-app-setup/README.md), [small ones](../frontend-app-small/README.md) |
-| `src/app/[admin]/` | The admin side: network, alerts, operations, docs editor, landing editor, incidents, plan requests, pre-registrations and more | [frontend-app-admin](../frontend-app-admin/README.md) |
+| `src/app/` | One folder per URL. `page.tsx` draws a page. Top: landing, `login`, `setup`, `connect` (OAuth consent), `engines`, `compare` and `guides` (the pages a search leads to), `privacy`, `terms`, `refunds`, `llms.txt`, `share-image`, `sitemap.xml`, `sitemaps` | [frontend-app-root](../frontend-app-root/README.md), [login](../frontend-app-login/README.md), [setup](../frontend-app-setup/README.md), [small ones](../frontend-app-small/README.md) |
+| `src/app/[admin]/` | The admin side: network, alerts, operations, docs editor, landing editor, users, incidents, plan requests, pre-registrations and more | [frontend-app-admin](../frontend-app-admin/README.md) |
 | `src/app/dashboard/` | The panel: games list, plans, balance, account | [root](../frontend-dashboard-root/README.md), [account](../frontend-dashboard-account/README.md), [balance](../frontend-dashboard-balance/README.md), [plans](../frontend-dashboard-plans/README.md) |
-| `src/app/dashboard/games/[gameId]/` | One page per feature of a game | [game root](../frontend-dashboard-game-root/README.md), [auth](../frontend-dashboard-game-auth/README.md), [cache](../frontend-dashboard-game-cache/README.md), [content](../frontend-dashboard-game-content/README.md), [data](../frontend-dashboard-game-data/README.md), [down](../frontend-dashboard-game-down/README.md), [loops](../frontend-dashboard-game-loops/README.md), [plugins](../frontend-dashboard-game-plugins/README.md), [realtime](../frontend-dashboard-game-realtime/README.md), [rooms](../frontend-dashboard-game-rooms/README.md), [sdk](../frontend-dashboard-game-sdk/README.md), [settings](../frontend-dashboard-game-settings/README.md), [stats](../frontend-dashboard-game-stats/README.md), [storage](../frontend-dashboard-game-storage/README.md), [worlds](../frontend-dashboard-game-worlds/README.md) |
-| `src/components/` | Reusable pieces: `site` (landing widgets), `notifications`, `billing`, `legal`, `motion`, `ui`, `world`... | [site](../frontend-components-site/README.md), [notifications](../frontend-components-notifications/README.md), [small ones](../frontend-components-small/README.md) |
-| `src/lib/` | Helpers: auth, billing, i18n, site data and more | [frontend-lib](../frontend-lib/README.md) |
+| `src/app/dashboard/games/[gameId]/` | One page per feature of a game | [game root](../frontend-dashboard-game-root/README.md), [auth](../frontend-dashboard-game-auth/README.md), [cache](../frontend-dashboard-game-cache/README.md), [content](../frontend-dashboard-game-content/README.md), [data](../frontend-dashboard-game-data/README.md), [down](../frontend-dashboard-game-down/README.md), [loops](../frontend-dashboard-game-loops/README.md), [mail](../frontend-dashboard-game-mail/README.md), [plugins](../frontend-dashboard-game-plugins/README.md), [realtime](../frontend-dashboard-game-realtime/README.md), [rooms](../frontend-dashboard-game-rooms/README.md), [sdk](../frontend-dashboard-game-sdk/README.md), [settings](../frontend-dashboard-game-settings/README.md), [stats](../frontend-dashboard-game-stats/README.md), [storage](../frontend-dashboard-game-storage/README.md), [worlds](../frontend-dashboard-game-worlds/README.md) |
+| `src/components/` | Reusable pieces: `site` (landing widgets), `notifications`, `billing`, `legal`, `motion`, `pages` (the template of the engine pages, comparisons and guides), `ui`, `world`... | [site](../frontend-components-site/README.md), [notifications](../frontend-components-notifications/README.md), [small ones](../frontend-components-small/README.md) |
+| `src/lib/` | Helpers: auth, billing, i18n, site data, the content of the engine pages, comparisons and guides (`pages/`) and more | [frontend-lib](../frontend-lib/README.md) |
 | `src/lib/kumi/` | The engine of Kumi: plain TypeScript that turns graphs into Luau. Has its own tests (`npm test`) | [frontend-kumi](../frontend-kumi/README.md) |
-| `public/` | Static files: logo, 3D models, characters, landing media |  |
+| `public/` | Static files: logo, 3D models, characters, landing media (`landing/`), the pictures of the engine pages, comparisons and guides (`worlds/`) |  |
 
 ### `deploy/` ([guide](../deploy/README.md))
 

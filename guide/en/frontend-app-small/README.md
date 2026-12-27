@@ -4,9 +4,10 @@
 
 Ansekai is a backend for multiplayer games (accounts, saves, realtime database, rooms, plugins) with a web panel. The panel and the landing site are one Next.js app in `Ansekai/frontend`. In Next.js, each folder under `src/app` is a URL. A `page.tsx` draws an HTML page. A `route.ts` / `route.tsx` answers an HTTP request with any content (text, XML, a picture).
 
-This module is eight small folders of that app. Each is thin: it reads the site settings and returns a result.
+This module is eleven small folders of that app. Each is thin: it reads the site settings, or a list in `lib`, and returns a result.
 
 - `connect`: the OAuth consent page. An outside program (for example Claude Code through the remote MCP server) sends its user here to ask "may this app use your Ansekai account?".
+- `engines/[slug]`, `compare/[slug]`, `guides/[slug]`: the pages people find with a search, like "Multiplayer backend for Godot" or a comparison with Nakama.
 - `llms.txt`: a plain text summary of the site for AI models.
 - `terms`, `privacy`, `refunds`: the three legal pages.
 - `share-image`: the 1200x630 picture shown when a site link is pasted in Discord, X and so on.
@@ -34,6 +35,7 @@ Who calls them: browsers, crawlers and the backend `/oauth/authorize` redirect (
 |---|---|---|
 | `connect/consent-form.tsx` | Client form: scope switches, games choice, Allow / Deny | [part-1](part-1.md#ansekaifrontendsrcappconnectconsent-formtsx--the-client-side-consent-form) |
 | `connect/page.tsx` | Server page: checks request, login, expiry | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--the-connect-server-page) |
+| `engines`, `compare`, `guides`: `[slug]/page.tsx` | The three routes of the engine pages, comparisons and guides | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-engine-pages-comparisons-and-guides) |
 | `llms.txt/route.ts` | Text for language models: plans, prices, links | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--text-for-language-models) |
 | `privacy/page.tsx` | Privacy page | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--the-privacy-page) |
 | `refunds/page.tsx` | Refund policy page | [part-1](part-1.md#ansekaifrontendsrcapprefundspagetsx--the-refund-policy-page) |
@@ -49,7 +51,8 @@ Architecture of the whole module: [ARCHITECTURE-small.md](../../../frontend/src/
 ## Key concepts
 
 - **Route folder**: a folder under `src/app` that becomes a URL.
-- **Proxy** (`src/proxy.ts`): runs before every request. Its `pages` set must contain the first path part of every route here.
+- **Proxy** (`src/proxy.ts`): runs before every request. Its `pages` set must contain the first path part of every route here. The engine pages, comparisons and guides are checked against the list of `lib/pages` instead.
+- **Built page**: the engine pages, comparisons and guides are made once, in the build, and are the same for everybody.
 - **`listed(site)`**: true when the site is public, has a landing page and the landing SEO setting is visible. `llms.txt`, `sitemap.xml` and `sitemaps/*` answer only then.
 - **Scope**: one permission string like `games:read`. The consent form shows scopes in groups.
 - **Suspense**: wraps async server components that read the query or cookies.
@@ -59,7 +62,7 @@ Architecture of the whole module: [ARCHITECTURE-small.md](../../../frontend/src/
 
 1. [What this part is](part-1.md#what-this-part-is) and [the flow](part-1.md#how-it-works-from-start-to-finish).
 2. The three legal pages (the simplest files), then `sitemap.xml` and `sitemaps/[name]`.
-3. `llms.txt` and `share-image`.
+3. `llms.txt`, `share-image` and the three folders of the engine pages, comparisons and guides.
 4. `connect/page.tsx`, then `connect/consent-form.tsx` (the biggest file).
 5. [Pitfalls](part-1.md#things-that-bite) and [how to change](part-1.md#how-to-change-it).
 6. Then [ARCHITECTURE-small.md](../../../frontend/src/app/ARCHITECTURE-small.md).

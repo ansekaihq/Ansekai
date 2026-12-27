@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers twelve of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers thirteen of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
@@ -17,6 +17,7 @@ ctest
   |-- cache_test        -> what goes when the cache gets smaller
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
+  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -28,7 +29,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `game_mail_test` prints `game mail tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -127,6 +128,43 @@ The code is written down also when there is no stack left.
 
 #### `code_that_rests_says_why()`
 A `LoopMachine` and `inspect` refuse the code of a game that rests with a plain text, the same code of another game runs.
+
+### `Ansekai/backend/tests/game_mail_test.cpp`: what may go into a mail and where it may go
+
+Tests the parts of [game_mail](../backend-game-mail/part-1.md) that need no database: `forms.hpp`, `guard.hpp`, `letter.hpp` and `template.hpp`.
+
+#### `addresses_are_strict()`, `hosts_are_names()`
+Lists of good and bad addresses and hosts. Bad are a line break, a second address, quotes, signs old mail servers read as another host, numbers like `127.1` and `0x7f.1`, letters outside of ASCII, and names that are too long.
+
+#### `texts_are_clean()`
+Line breaks, control characters and hidden letters go out of a line. Emoji of families, Persian joiners and the flag of England stay. The limit counts letters. A sender name with `@` or a bracket, also in its wide form, is refused.
+
+#### `headers_stay_one()`
+A text with a line break or with `=?` in it goes into words of base64. Every line but the first starts with a space and none is longer than 76 signs.
+
+#### `only_public_addresses()`
+Both ends of the special ranges of IPv4 are refused and their neighbours are not.
+
+#### `the_test_server_is_one_name()`
+The setting of the tests leads one name to one address and port of loopback. IPv6 is refused. Twelve wrong settings throw.
+
+#### `gift()`, `wrong_with(content)`, `written(values)`
+Private helpers: a good template as JSON, the word for what is wrong with one, and the mail of it with these values.
+
+#### `templates_take_only_what_they_know()`
+A template that is read and saved reads back the same. Each changed field gives its word, like `invalid_color` for `url(x)`.
+
+#### `nothing_typed_is_html()`
+A script tag in every value stays a text, also in the name of the game. A name in braces that is no parameter stays as it is, and a value isn't read for names again. The two choices stand in both versions of the mail.
+
+#### `links_stay_with_the_developer()`
+A name like an address or a phone number is nothing to click, also in the finished bytes of the mail. The value of a link is written as `%XX`. A list of addresses a button may not lead to.
+
+#### `mails_have_an_end()`
+A template that is too large is refused, one that grows with its values throws `TooLarge`. Many line breaks become one empty line. Missing and too long values give their word, and `..` as the value of a link is refused.
+
+#### `pictures_are_only_pictures()`
+A PNG of one point: cut at every place or with any byte changed it is none, and nothing behind its end is kept.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
 

@@ -21,15 +21,22 @@ The module has no running parts of its own. It is a set of files that pages impo
                   countries.ts           known-apps.ts     return-to.ts
                   site-data.ts                             markdown.ts
                   starter-code.ts                          sitemaps.ts (server, XML)
+                  hero.ts (scenes of the landing)
+                  pages/ (engine pages, comparisons, guides)
 ```
 
 Imports between files of the module:
 
 ```
-site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal)
+site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal), hero.ts (type SavedHero)
 auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), site-data.ts (type PlanId)
 listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), site-data.ts (plans), billing.ts (types)
-landing.ts -> i18n.ts (type Language)
+landing.ts -> i18n.ts (type Language), site-data.ts (siteDescription)
+hero.ts ---> i18n.ts (type Language)
+site-data.ts -> i18n.ts (type Language)
+pages/index.ts -> i18n.ts (type Language)   read by proxy.ts, so it stays small
+pages/content.ts -> pages/content/*.ts      read by components/pages/article.tsx only
+pages/worlds.ts  -> nothing                 pictures and colors of each page, read by article.tsx and the sitemap
 billing.ts -> site-data.ts (plans price strings, type PlanId)
 modules.ts -> auth.ts (module setting types)
 ```
@@ -63,6 +70,7 @@ getSite() [site.ts] -> fetchSite(client) [site-fetch.ts] -> GET /api/site
       ok                      -> {...fallbackSite, ...json}, language checked by isLanguage
 publicOffers(client) [listing.ts] -> GET /api/billing/offers   (null on any failure)
 landingContent(language, site.content) [landing.ts] = merge(defaults, saved edits)
+heroScenes(site.hero, language) [hero.ts] -> heroStyle (rules) + heroPick (script) + the scenes for HeroScene
 monthlyPrice(plan, offers) -> offer price, else plans[] of site-data.ts
 listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
@@ -72,6 +80,13 @@ listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
 admin panel form -> changedFrom(default, edited) -> only the differences are sent and saved by the backend
 page render      -> merge(default, saved)        -> full LandingContent
+```
+
+The scenes behind the headline go their own way. The admin side saves the list whole:
+
+```
+GET /api/admin/hero -> savedScenes(hero): saved ones + the ones of the site that are new -> list, edits, previews (sceneToShow)
+                    -> POST /api/admin/hero { order, scenes } -> /api/site gives every visitor the shown ones
 ```
 
 ### 4. Paying
@@ -100,6 +115,8 @@ useRegions(): GET /api/site/regions  -> list (names first)
 | `legalVersion` | Source code, also kept by the backend | Until legal text changes |
 | Paddle object and listeners | Module variables `loading`, `listeners` in `paddle.ts` (browser memory) | One page load |
 | Regions and pings | Module variables `regions`, `listed` in `use-regions.ts` (browser memory) | One page load; a failed list is cached as `[]` |
+| Scenes behind the headline | Backend: the order and the scenes. Source code (`hero.ts`, `public/landing/hero/`): the ones of the site | Until the admin or a deploy changes them |
+| Last scene of a visitor | `sessionStorage` key `hero`, written by the script of `heroPick` | One tab |
 | Return address after sign in | `sessionStorage` key `ansekai-return` | One tab; removed when read by `takeReturn` |
 | Environment | `ANSEKAI_BACKEND_URL` (default `http://127.0.0.1:4000`), `ANSEKAI_FRONTEND_SECRET` | Process start |
 
@@ -122,6 +139,8 @@ None. Server files run inside Next's request handling and keep no shared mutable
 | `getRegions`, `getOAuthRequest` | Non-OK gives an empty value or `null`; a network error throws. |
 | `publicOffers` fails | `null`; prices fall back to `plans` in `site-data.ts`. |
 | Paddle script fails | `loadPaddle` rejects and resets `loading` so a retry works. If the script loads but `window.Paddle` is missing, `loading` is not reset. |
+| Nothing saved for the scenes, or only names this version doesn't have | The scenes of the site, at least the first one. |
+| A page without a world | `worldOf` throws, the build stops. |
 | Ping fails | `timePing` and `measure` give `null`. |
 | `takeReturn` with blocked storage | `null`. |
 | `readWorld` on a bad file | Throws `not the file of a world` or a JSON error. |
@@ -139,12 +158,14 @@ What it checks:
 - `backendHeaders` sends nothing when there is no visitor, so a request without `server.mjs` is a stranger to the backend.
 - `getOAuthRequest` sends only ids that match `/^[0-9a-f-]{36}$/`.
 - `safeReturn` allows only `^/connect\?request=[0-9a-f-]{36}$`.
+- `pages/` holds constants only. The proxy imports `pages/index.ts` and `listing.ts`, neither may read a header.
+- `hero.ts` puts values of the admin into a `<style>` and a `<script>`: only UUIDs, a color of `#` and six hex letters and a number from 0 to 100 get there, and `heroPick` escapes `<`. The server checks the same before it saves.
 - `markdown.ts` escapes raw HTML and uses `safeSrc` and `safeHref` allow-lists.
 - `fetchSite` accepts only `"en"` or `"tr"` as language.
 - Paddle.js loads only from `https://cdn.paddle.com/paddle/v2/paddle.js`; the card never reaches Ansekai.
 - `countryCodes` leaves out Cuba, Iran, North Korea and Syria.
 - `server-only` imports stop `auth.ts` and `site.ts` from entering a client bundle.
-- Weak spot: `pluginStarter` puts the name straight into Luau text (unclear: the caller may validate it).
+- `pluginStarter` writes the name of the plugin into the Luau as the owner typed it. It is the first code of the owner's own plugin and runs in the sandbox like any other.
 
 ## Performance limits
 
@@ -169,6 +190,8 @@ No test file covers the files of this module directly (unclear: none found for t
 7. **New game module in the menu.** Add a line to `gameModules` in `modules.ts`, add the page under `app/dashboard/games/[gameId]/`, and make sure the id exists in the types of `auth.ts` and in the backend.
 8. **New known AI app.** Add `{ name, match, color, svg }` to `apps` in `known-apps.ts`, before any entry whose regex could also match it.
 9. **New buyer country.** Add the ISO code to `countryCodes` in alphabetical order.
-10. **New sitemap part.** Add the name to `sitemapParts`, handle it in `app/sitemaps/[name]/route.ts`, list it in `app/sitemap.xml/route.ts`.
-11. **New starter script.** Edit `pluginStarter`, `loopStarter` or `roomStarter` in `starter-code.ts` and check the Luau API names first.
-12. **Plan price change.** Change it in `landing.ts` (both languages), `site-data.ts` (`plans`, `planStats`), `legal.ts` if named, and the backend. Nothing updates the others.
+10. **New engine page, comparison or guide.** Write `pages/content/<slug>.ts` (type `PageContent`), add it to the map in `pages/content.ts` and an entry to the list in `pages/index.ts`: title up to 60 letters, description 120 to 155. Give it a world in `pages/worlds.ts`, with pictures no other page has in `public/worlds/`; the build stops without one. The route, the sitemap, `llms.txt` and the links at the foot follow from the list. Texts are Markdown of one line. The rules: the answer first, what the other one does better said clearly, a source for every fact about somebody else, `checked` for the day they were read, code only from the docs and the examples. Change `updated` when the text changes, and `checked` when prices were read again.
+11. **New scene that comes with the site.** Five files in `public/landing/hero/`, an entry in `builtIn` of `hero.ts` and a name in `admin.hero.names` of `i18n.ts`. The admin adds others without a deploy.
+12. **New sitemap part.** Add the name to `sitemapParts`, handle it in `app/sitemaps/[name]/route.ts`, list it in `app/sitemap.xml/route.ts`.
+13. **New starter script.** Edit `pluginStarter`, `loopStarter` or `roomStarter` in `starter-code.ts` and check the Luau API names first.
+14. **Plan price change.** Change it in `landing.ts` (both languages), `site-data.ts` (`plans`, `planStats`), `legal.ts` if named, the texts in `pages/content/` that name prices and limits, and the backend. Nothing updates the others.

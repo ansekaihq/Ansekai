@@ -291,9 +291,6 @@ Maps a Kura write error to a response: `TooLarge` gives 413 `file_too_large`; el
 #### `named(response, access)` (private)
 Adds header `X-Ansekai-Files` (where this game wants file bytes to go, from `file_road(access)`) and runs `players::name_protocol`. Every answer to a game client goes through it.
 
-#### `struct Range` (private)
-`offset` and `length` of a byte range.
-
 #### `text_field(body, name)` and `optional_text(body, name)` (private)
 Read a string field of a JSON object: the first gives an empty string when missing or not a string; the second gives `nullopt`.
 
@@ -323,9 +320,6 @@ Reads `id`, checks it is a UUID, finds the file and returns it only if it belong
 
 #### `http_call(request, method)` (private)
 Handler of the five JSON routes. Needs a JSON body that is an object (400 `invalid_request`). `players::request_access(request, "storage")` finds the game by key (401 `invalid_key`), then `check_gate` (stopped game, limits, addresses). Calls `client_call` and wraps with `named`.
-
-#### `parse_range(header, size, invalid)` (private)
-Parses one `Range: bytes=...` header. Several ranges or a bad form give `nullopt` (the whole file is sent). Forms: `first-last`, `first-` (to the end), `-N` (the last N bytes). The last is clamped to the size. If the start is at or past the size, or the suffix form is used on an empty file, `invalid` is set (the caller answers 416). Example: `bytes=0-99` on a 1000 byte file gives offset 0 length 100.
 
 #### `url_encode(text)` (private)
 Percent-encodes everything except letters, digits and `-._~`. Used to build the fake query in `open_tunnel`.

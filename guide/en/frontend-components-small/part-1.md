@@ -1,8 +1,8 @@
-# frontend-components-small — part 1: billing, legal, motion, ui and world components
+# frontend-components-small — part 1: billing, legal, motion, pages, ui and world components
 
 ## What this part is
 
-Ansekai is the game backend platform in this repository. Its web site and panel (the dashboard where a game owner manages a game) are written in Next.js and React, in `Ansekai/frontend`. This part covers five small component folders under `Ansekai/frontend/src/components`: `billing` (the spending limit card), `legal` (cookie notice, legal links, legal pages), `motion` (page transition, reveal, smooth scroll, tilt card), `ui` (small reusable controls) and `world` (the 3D particle globe on the landing page).
+Ansekai is the game backend platform in this repository. Its web site and panel (the dashboard where a game owner manages a game) are written in Next.js and React, in `Ansekai/frontend`. This part covers six small component folders under `Ansekai/frontend/src/components`: `billing` (the spending limit card), `legal` (cookie notice, legal links, legal pages), `motion` (page transition, reveal, smooth scroll, tilt card), `pages` (the template of the engine pages, comparisons and guides, and the foot of the site), `ui` (small reusable controls) and `world` (the 3D particle globe on the landing page).
 
 Each folder is its own section below. They are not one feature. They are the small shared pieces that bigger pages use. Almost every file is a React component. A component is a function that returns what to draw. Files that start with `"use client"` run in the browser. Files without it run on the server (Next.js "server components"), or can run in both.
 
@@ -42,6 +42,8 @@ SpendLimit (initial Overage from the server page)
 ```
 
 Legal pages: `app/terms`, `app/privacy`, `app/refunds` pages call `LegalPage` and `legalMetadata`, which read text from `lib/legal` and the site setup from `lib/site`.
+
+Engine pages, comparisons and guides: the pages in `app/engines`, `app/compare` and `app/guides` call `Article`, `articleMetadata` and `articleSlugs`, which read `lib/pages`. This happens once, in the build. In the browser only `Slider` and `Fold` run.
 
 ## Files
 
@@ -102,12 +104,15 @@ Styles the spending limit card: header and state badge colors, the usage bar wit
 `"ansekai-cookie-notice"`, the `localStorage` key that remembers the notice was closed.
 
 #### `CookieNotice()`
-Takes no props. Texts come from `useWords().cookies` (`text`, `more`, `ok`) from `components/site/use-language`, so it follows the site language. It only tells, it does not ask: the site sets only the cookies needed for sign in. Mounted once in `app/layout.tsx`.
+Takes no props. It only decides whether the notice opens, `Notice` below draws it. It only tells, it does not ask: the site sets only the cookies needed for sign in. Mounted once in `app/layout.tsx`.
 
-An effect reads `localStorage` (inside try/catch, because storage can be blocked). If not seen, it opens the notice after 1200 ms so it does not disturb the first paint. If seen, the same timer runs with delay 0 and sets `open` false (so it stays closed). The notice is a `div` with `role="region"` and `aria-label` set to `words.more`. The timer is cleared on unmount. Renders `null` when closed. The notice has a link to `/privacy` and an OK button.
+An effect reads `localStorage` (inside try/catch, because storage can be blocked). If not seen, it opens the notice after 1200 ms so it does not disturb the first paint. If seen, the same timer runs with delay 0 and sets `open` false (so it stays closed). The timer is cleared on unmount. Renders `null` when closed.
 
 #### `close()`
 Hides the notice and stores `"1"` under `seenKey` (try/catch). If storage is blocked, it will show again on the next visit.
+
+#### `Notice({ onClose })` (private)
+A `div` with `role="region"`, the text, a link to `/privacy` and an OK button that calls `onClose`. The words come from `useWords().cookies` (`text`, `more`, `ok`), so it follows the site language. It is a component of its own because `useWords` asks the server: a browser that has closed the notice never draws it and never asks.
 
 ### `Ansekai/frontend/src/components/legal/cookie-notice.module.css`
 Styles the `.notice` bar of the cookie notice.
@@ -189,7 +194,7 @@ Styles `.reveal` (hidden, shifted) and `.visible` (in place).
 ### `Ansekai/frontend/src/components/motion/smooth-scroll.tsx`
 
 #### `SmoothScroll()`
-Renders nothing. Uses the `lenis` library to turn wheel steps into soft movement. Skips everything for reduced motion. Options: `lerp: 0.085`, `anchors: { offset: -90 }` (section links glide and stop 90px above, for the sticky header), `allowNestedScroll: true` (a code block or editor that scrolls on its own takes the wheel first; elements can also opt out with `data-lenis-prevent`, as `Select` does). It drives Lenis with a `requestAnimationFrame` loop and cleans up with `cancelAnimationFrame` and `destroy`. A second effect on `pathname` calls `resize()` and `scrollTo(0, { immediate: true, force: true })` so a new page starts at the top. Mounted once in `app/layout.tsx`.
+Renders nothing. Uses the `lenis` library to turn wheel steps into soft movement. Skips everything for reduced motion. Options: `lerp: 0.085`, `anchors: { offset: -90 }` (section links glide and stop 90px above, for the sticky header), `allowNestedScroll: true` (a code block or editor that scrolls on its own takes the wheel first; elements can also opt out with `data-lenis-prevent`, as `Select` does). It drives Lenis with a `requestAnimationFrame` loop and cleans up with `cancelAnimationFrame` and `destroy`. A second effect on `pathname` calls `resize()` and `scrollTo(0, { immediate: true, force: true })` so a new page starts at the top. When the address names a section, like `/#pricing`, it goes to that section instead, `sectionOffset` (-90) under the top. The landing streams in after the path changed, so a `MutationObserver` waits for the section, five seconds at most; a page that Next keeps hidden doesn't count. Without Lenis (reduced motion) `scrollIntoView` does it. Mounted once in `app/layout.tsx`.
 
 ### `Ansekai/frontend/src/components/motion/tilt-card.tsx`
 
@@ -208,12 +213,88 @@ Resets tilt to 0deg and `--shine` to 0.
 ### `Ansekai/frontend/src/components/motion/tilt-card.module.css`
 Styles `.card` (perspective transform from the variables) and `.shine` (the moving highlight).
 
+## pages
+
+The engine pages, comparisons and guides (`/engines/*`, `/compare/*`, `/guides/*`). What they say is in `lib/pages`, this folder draws it. `article.tsx` runs in the build only, a visitor gets finished HTML. `page-links.tsx` is a server component too, the landing draws it with every request. `slider.tsx` and `fold.tsx` are client components: without scripts the slider stands still with its pictures, and the fold is a plain `details` element.
+
+Every page has a place of its own, its world (`lib/pages/worlds.ts`): a wide picture on top with the headline in its sky, closer pictures further down, and colors that go through everything below.
+
+### `Ansekai/frontend/src/components/pages/article.tsx`: the one template of these pages
+
+#### `articleSlugs(group)`
+The slugs of a group for `generateStaticParams`, from the list in `lib/pages`.
+
+#### `articleMetadata(group, slug)`
+The `<head>`: the title as it stands in the list, description, canonical, Open Graph (`article`) and Twitter card. The addresses always start with `siteAddress` (`https://ansekai.dev`), so a copy on another server names the original. There is no robots field: whether the site wants to be found isn't known in the build, the proxy says it with `X-Robots-Tag`.
+
+#### `Article({ group, slug })`
+The whole page. It puts the colors of the world into CSS variables (`--words`, `--accent`, `--accent-soft`, and `--behind`, the color under the picture, so the headline can be read before the picture is there) and draws in this order:
+
+1. **Header**: logo, docs, prices, get started. It floats over the picture and stays on top while one scrolls.
+2. **Picture and headline**: a `<picture>` with the `-phone` file for windows that are higher than wide (`max-aspect-ratio: 1/1`), the `-small` one (1280 pixels) for narrow windows and the full one (2400). It is a plain `<img>` with `fetchPriority="high"`: the files are already in their sizes, the optimizer would only add a step. On a comparison with `flags` the names of both sides stand on their shores, hidden from screen readers because the headline says them.
+3. **Answer**: the two or three sentences that already answer the question, then the day of the last change. `checked` of the content adds the day on which facts and prices of others were read.
+4. **Choices**: the sections with a heading like "Choose Photon when", see below. Only on pages whose world has `choices`.
+5. **Sections**: all others, each a `Part`. The closer picture of the world (`view`) stands above the section it names.
+6. **Questions**: a card for each question with its answer.
+7. **Read on**: links to three or six related pages, each with a look into the world of that page.
+8. **Sources**: a `Fold` with the number of the sources in its head.
+9. **Foot**: `PageLinks`.
+
+#### `Choices({ sections, sides })`, `isChoice(section)` (private)
+`isChoice` is true for a heading of the form "Choose ... when". `Choices` puts Ansekai first and the others behind it in the order of the page. It draws one `Slider` with the closer picture of every side, and below it a sheet for each side with what speaks for it. Two sides stand beside each other, three get smaller sheets, on a narrow window they stand below each other.
+
+#### `Part({ section })` (private)
+A section with its heading on the left and its texts on the right. The first table or code window and everything after it needs room and goes over the whole width under them. When the first of these is code and there is text before it, heading and text stand left and that code right. Two tables of two columns share a row.
+
+#### `Piece({ block, heading })` and `Table({ head, rows, label })` (private)
+`Piece` draws one block: a paragraph, a list, steps with their numbers on a dotted line, a table or a code window with its language on top. A code window scrolls sideways and has a `tabIndex` so the keyboard can scroll it.
+
+In a `Table` every row is a card of its own under the small names of the columns. A table with more than two columns is `wide`: on a phone the cells of a row stand below each other, each with the name of its column (`data-head`). The `role` attributes keep it a table for screen readers there. One with two columns is `small` and stays a table.
+
+#### `Picture({ view, sizes, className })` (private)
+A closer picture (`/worlds/<file>.webp`, 1600x898) through `next/image`, in the size the window needs.
+
+#### `StructuredData({ page, content })` (private)
+JSON-LD: `Article` for a comparison and `TechArticle` for the rest, with the wide picture of the page and the share image, `FAQPage` with the questions as the page shows them, and a `BreadcrumbList` from the landing. No ratings, there are none. `<` is escaped like on the landing.
+
+#### `pageOf(group, slug)`, `inline(text)`, `plain(text)`, `anchor(heading)`, `dayText(day)` (private)
+The entry of the list or `notFound()`, Markdown of one line to HTML (`renderInline`), the same text without Markdown for JSON-LD, the `id` of a section, and a day as "26 December 2026".
+
+### `Ansekai/frontend/src/components/pages/slider.tsx`: the pictures of two or three sides in one frame
+
+#### `Slider({ sides, label })`
+Client component. `sides` is a list of `{ name, picture }`. All pictures lie on top of each other and each shows only its part of the frame (`clip-path` between `--from` and `--to`). Between two of them stands a handle that gives the one more room and the other less. State: `cuts`, the place of each handle in percent, at the start equal parts.
+
+- `move(index, to)`: sets a handle. It keeps 10 percent (`least`) from its neighbours and from the edges, so no side goes away entirely.
+- `take(event)`: a press anywhere on the pictures takes the handle that is closest, it follows the pointer until it is let go. Only the main button counts. A finger still scrolls the page up and down (`touch-action: pan-y`).
+- `step(event, index)`: the arrow keys move a focused handle by 4 percent, Home and End as far as it goes. A handle has `role="slider"` with its value and the two names it stands between.
+- The first time 60 percent of it are in sight, the handles swing a little for 1.7 seconds, so one sees that they can move. A touch ends that, and with `prefers-reduced-motion` it doesn't happen.
+- The name of a side with less than 22 percent of the width is hidden, it would be cut in the middle.
+
+### `Ansekai/frontend/src/components/pages/fold.tsx`: something long that opens and closes with a movement
+
+#### `Fold({ id, head, children })`
+Client component around a `<details>`. A click on the summary runs `turn`: it measures the height before and after and animates between the two (420 ms), the content fades in meanwhile. While it closes, the element stays `open` and has `data-closing="true"`; only at the end `open` goes away. A second click on the way turns around from where it is. With `prefers-reduced-motion`, or without scripts, the browser opens and closes it by itself. Used for the sources of a page.
+
+### `Ansekai/frontend/src/components/pages/page-links.tsx`: the foot of the site
+
+#### `PageLinks({ language, current, docs, pricing, legalLanguage, children })`
+The foot of the landing and of every page of `lib/pages`. These have no index page, this is the way to them.
+
+- The logo with one line about Ansekai, and four lists: the site itself (get started, docs, pricing) and one for each group of `pages`. The labels of the pages are English like the pages, everything else follows `language` (English unless it is given).
+- `current` marks the page one is on (`aria-current`). `docs` is the address of the docs, empty leaves the link out. `pricing={false}` leaves out the link to `/#pricing`.
+- Below them the terms, the privacy policy and the refund policy, the payment company looks for them before it sells for a site. They open in the language of the visitor, or in `legalLanguage` when it is given; the English pages give `"en"`.
+- `children` is small print of the page itself, the landing puts its note and its credit there.
+
+### `Ansekai/frontend/src/components/pages/*.module.css`
+`article.module.css` styles the page, `slider.module.css` the frame with its handles, `fold.module.css` the box that opens, `page-links.module.css` the foot. One list a column, each as wide as its longest name; below 46rem two and two.
+
 ## ui
 
 ### `Ansekai/frontend/src/components/ui/app-mark.tsx`
 
 #### `AppMark({ name, logo, size })`
-The mark of a program connected over OAuth (for example an AI app). `size` is `"large"` (default) or `"small"`. Priority: (1) if `logo` is set, an `<img>` of it with `referrerPolicy="no-referrer"` and a plain img (the lint rule is disabled on purpose: the address is the program's own, and Next's image optimizer would fetch any site); (2) if `knownApp(name)` (from `lib/known-apps`) matches, a colored tile with that app's built-in SVG shapes through `dangerouslySetInnerHTML`, which is safe because the shapes are constants in that file, nothing a program sent; (3) otherwise the first letter of the name uppercased, or `?` if the name is empty. Used in `app/dashboard/account/connected-apps.tsx` and `app/connect/consent-form.tsx`.
+The mark of a program connected over OAuth (for example an AI app). `size` is `"large"` (default) or `"small"`. Priority: (1) if `logo` is set, an `<img>` of it with `referrerPolicy="no-referrer"` and the alternative text "Logo of" and the name, a plain img (the lint rule is disabled on purpose: the address is the program's own, and Next's image optimizer would fetch any site); (2) if `knownApp(name)` (from `lib/known-apps`) matches, a colored tile with that app's built-in SVG shapes through `dangerouslySetInnerHTML`, which is safe because the shapes are constants in that file, nothing a program sent; (3) otherwise the first letter of the name uppercased, or `?` if the name is empty. Used in `app/dashboard/account/connected-apps.tsx` and `app/connect/consent-form.tsx`.
 
 ### `Ansekai/frontend/src/components/ui/app-mark.module.css`
 Styles `.tile`, `.small`, `.letter`.
@@ -300,7 +381,7 @@ Styles `.trigger`, `.small`, `.placeholder`, `.swatch`, `.chevron`, `.list`, `.u
 ### `Ansekai/frontend/src/components/ui/side-menu.tsx`
 
 #### `icons`
-A record from icon name to SVG path content on a 24 grid: home, sdk, auth, data, realtime, storage, cache, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. They use the text color.
+A record from icon name to SVG path content on a 24 grid: home, sdk, auth, data, realtime, storage, cache, mail, content, plugins, loops, rooms, worlds, setup, site, docs, landing, network, users, waitlist, requests, incidents, stats, operations, observe. They use the text color.
 
 #### `SideMenuItem`, `SideMenuGroup`
 `SideMenuItem` is `{ href, icon, label, exact? }`. `SideMenuGroup` is `{ label?, items }`.
@@ -412,6 +493,9 @@ Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (s
 | `maxDegrees` | 7 | Tilt of `TiltCard` |
 | `listHeight` | 260 px | Select opens up below this room |
 | Select min width | 140 px | Minimum list width |
+| `least` (slider) | 10 percent | What every side of a comparison keeps |
+| step of the arrow keys (slider) | 4 percent | How far a handle moves |
+| `slow` (fold) | 420 ms | Opening and closing |
 | `count` | 110000 | Particles |
 | `radius` | 1.3 | Globe radius |
 | `land` | -0.06 | Noise cut for land |
@@ -431,9 +515,11 @@ Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (s
 - `ConfirmDialog` is shown by existing. If the parent keeps it mounted after close, it will not reopen (`showModal` runs only on mount). Render it conditionally.
 - `ParticleStage` and the shader: any attribute name must match between `buildField` and `vertexShader`. Buffers must be disposed (done in `stop`).
 - `ScrollWorld`: the number of `stops` should be `cuts.length + 1`.
+- `Article` runs in the build. Anything in it that asks for a header, a cookie or the backend stops the build of all these pages, also a component it only uses.
+- `Choices` takes the pictures by the order of the sections on the page. The order of `theirs` in `lib/pages/worlds.ts` has to be the same.
 - `AppMark` uses `dangerouslySetInnerHTML`; only constant SVG from `lib/known-apps` may ever go in.
 - `LegalPage` returns not found on a node; legal text and seller come from the admin setup, not from this file.
-- Respect reduced motion: `IrisTransition`, `SmoothScroll` and `ParticleStage` check `prefers-reduced-motion`. New motion code should too.
+- Respect reduced motion: `IrisTransition`, `SmoothScroll`, `Slider`, `Fold` and `ParticleStage` check `prefers-reduced-motion`. New motion code should too.
 
 ## How to change it
 
@@ -442,4 +528,5 @@ Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (s
 3. Add a legal document: add the key to `LegalDocument`, `legalPaths` and the text in `lib/legal`; add its name in `names` in `legal/legal-page.tsx`; add the regex token in `legal/legal-links.tsx`; add an `app/<name>/page.tsx` calling `LegalPage` and `legalMetadata`.
 4. Add a known AI app mark: add an entry to `apps` in `lib/known-apps.ts` (a `match` regex, `color`, `name`, `svg`); `AppMark` picks it up with no change.
 5. Change the globe: shapes and colors live in `buildField` and the shaders in `world/particle-field.ts`; the scroll timing is in `ParticleStage.draw` (the `ramp` ranges) and `cuts` in `scroll-world.tsx`. Keep `cuts.length + 1` equal to the number of stops sent from `app/page.tsx`.
-6. Change the transition speed: `closeMs`, `openMs` in `motion/iris-transition.tsx`, and keep the CSS animation durations in `iris-transition.module.css` the same.
+6. Add a kind of block to the pages: add it to `Block` in `lib/pages/types.ts` and draw it in `Piece` in `pages/article.tsx`. If it needs the whole width, name it in `isWide` of `Part` too.
+7. Change the transition speed: `closeMs`, `openMs` in `motion/iris-transition.tsx`, and keep the CSS animation durations in `iris-transition.module.css` the same.

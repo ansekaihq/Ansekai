@@ -6,7 +6,7 @@ Bu bölüm `backend/src/plugins/vm.cpp` dosyasıdır, sonunda da onun derlediği
 
 Önce birkaç terim. **Ansekai** oyun backend'idir. **Game** (oyun), bir müşterinin oyunudur. **Plugin**, bir oyun geliştiricisinin sunucuda kod çalıştırmak için yazdığı küçük bir Luau betiğidir. **Luau**, Ansekai'nin kullandığı Lua lehçesidir (Roblox tarafından yapılmıştır). **Bytecode** (bayt kodu), kaynak kodun derlenmiş halidir; Luau bytecode'u doğrulamaz, bu yüzden bytecode yalnızca aşağıdaki `compile` fonksiyonundan gelmelidir. **Handler** (işleyici), betiğin kaydettiği bir fonksiyondur: `rpc` (bir istemci onu adıyla çağırır), `hook` (`player.signed_in` gibi bir şey olduğunda çalışır) veya `job` (her N saniyede bir çalışır). **Loop** (döngü), adımlar arasında değişkenlerini koruyan ve `start`, `tick`, `stop` evrelerine (phase) sahip olan bir betiktir. **Room** (oda), canlı bir maçtır (oyunculu bir loop); oda kodu ayrıca `join`, `leave`, `message` ve `cheat` olaylarını da dinler. **Home** (ana sunucu), bir oyunun verisine sahip olan sunucudur. **Remote room** (uzak oda), oyunun home sunucusundan farklı bir sunucuda çalışan bir odadır, bu yüzden veri çağrıları home'a kadar gitmek zorundadır. **Player Data** (oyuncu verisi), oyuncu başına anahtar/değer deposudur (`ansekai.data`). **Sandbox** (korumalı alan), dosyalara, ağa ve diğer çalıştırmalara erişemeyen kilitli bir Luau makinesidir. **Kumi** görsel betiklemedir; grafikleri buraya gelmeden önce Luau'ya çevrilir.
 
-Dosya dört iş yapar. Korumalı bir Luau makinesi kurar (`open_machine`) ve ona sunucu API'sini taşıyan `ansekai` adlı bir tablo verir: veri, realtime, storage, cache, rooms, physics, oda kendisi ve kayıt fonksiyonları. Bellek, süre, API çağrısı sayısı, log ve mesaj hacmi üzerinde sınırları uygular. Üç herkese açık giriş noktası sunar: `compile` (kaynaktan bytecode'a), `inspect` (kodun üst kısmını çalıştırıp hangi handler'ları sunduğunu öğrenir) ve `run` (tek bir handler'ı yeni bir makinede çalıştırır). Ayrıca `LoopMachine`'i barındırır; bu, loop'lar ve room'lar için adımlar arasında canlı kalan bir makinedir ve uzak bir odanın handler'ının, odayı durdurmadan home'unu beklemesini sağlayan özel mantığı da içerir.
+Dosya dört iş yapar. Korumalı bir Luau makinesi kurar (`open_machine`) ve ona sunucu API'sini taşıyan `ansekai` adlı bir tablo verir: veri, realtime, storage, cache, rooms, mail, physics, oda kendisi ve kayıt fonksiyonları. Bellek, süre, API çağrısı sayısı, log ve mesaj hacmi üzerinde sınırları uygular. Üç herkese açık giriş noktası sunar: `compile` (kaynaktan bytecode'a), `inspect` (kodun üst kısmını çalıştırıp hangi handler'ları sunduğunu öğrenir) ve `run` (tek bir handler'ı yeni bir makinede çalıştırır). Ayrıca `LoopMachine`'i barındırır; bu, loop'lar ve room'lar için adımlar arasında canlı kalan bir makinedir ve uzak bir odanın handler'ının, odayı durdurmadan home'unu beklemesini sağlayan özel mantığı da içerir.
 
 ## Baştan sona nasıl çalışır
 
@@ -30,7 +30,7 @@ loop / room:
   step(tick) x many                           -> calls "start", "tick", "stop", "join"...
   ~LoopMachine                                -> lua_close
 
-every ansekai.data / realtime / storage / cache / rooms call:
+every ansekai.data / realtime / storage / cache / rooms / mail call:
   Lua -> api_call<Function> -> counts calls, runs before_data once,
          calls Function, turns ApiError into a Lua error,
          adds the waiting time back to the deadline
@@ -42,7 +42,7 @@ every ansekai.data / realtime / storage / cache / rooms call:
 
 ### `backend/src/plugins/vm.cpp` — korumalı Luau makinesi, sunucu API'si ve loop makinesi
 
-Include'lar Luau derleyicisini (`Luau/Compiler.h`), Lua C API'sini (`lua.h`, `lualib.h`) ve API'nin konuştuğu Ansekai modüllerini getirir: data, db, cache, realtime, rooms, storage, physics, replica, history ve CPU kullanım ölçümü.
+Include'lar Luau derleyicisini (`Luau/Compiler.h`), Lua C API'sini (`lua.h`, `lualib.h`) ve API'nin konuştuğu Ansekai modüllerini getirir: data, db, cache, realtime, rooms, storage, game_mail, physics, replica, history ve CPU kullanım ölçümü.
 
 En üstteki takma adlar (alias): `Clock`, `std::chrono::steady_clock`'tur, `json`, `nlohmann::json`'dur ve birkaç `using` satırı `ansekai::plugins` ile `ansekai::db` içinden isimleri getirir.
 
@@ -75,7 +75,7 @@ Derleme ThreadSanitizer veya AddressSanitizer kullanıyorsa (`__has_feature` ile
 - `kTurnWrapper`: her Player Data fonksiyonunu saran küçük bir Luau kaynağı (bkz. `wrap_data_calls`): `busy()` doğru olduğu sürece işareti yield eder, sonra gerçek fonksiyonu çağırır.
 - `kTurnsInStep` 4: bir adımda kaç sıra bekleyen handler'ın devam edebileceği.
 - `kMaxWaitingHandlers` 1024: bir odanın kaç handler'ının aynı anda home'u bekleyebileceği (saniyede 128 tick ile yaklaşık sekiz saniyelik tick); bunun ötesinde bir çağrı yield etmez, home'da eşzamanlı (synchronous) olarak bekler.
-- `kHooks`: bir plugin'in dinleyebileceği hook adları: `player.registered` ve `player.signed_in`.
+- `kHooks`: bir plugin'in dinleyebileceği hook adları: `player.registered`, `player.signed_in` ve `player.verified`.
 
 #### `struct ApiError` (anonim namespace)
 Plugin'in koduna yönelik hatalar için bir C++ istisnasıdır (bir `std::runtime_error`). `api_call` onu yakalar ve plugin'in `pcall` ile yakalayabileceği bir Lua hatasına çevirir. Aşağıdaki yardımcılarda her yerde fırlatılır.
@@ -160,6 +160,12 @@ Seçeneklerden bir `cache::Write` kurar: `tier` (varsayılan "memory", `cache::t
 
 #### `cache_set(state, context)`
 `ansekai.cache.set(name, value, options?)`. Seçenekler `player`, `tier`, `ttl`, `onlyIfAbsent` içerebilir. Boyutu kontrol eder (`cache::kMaxValueSize`, "value_too_large"), tier için sahibi `cache::owner_of` ile seçer ve `cache::set` çağırır. Yazıldıysa true, `onlyIfAbsent` istenmiş ve anahtar zaten varsa false döndürür.
+
+#### `parameter_text(value, name)`
+Bir mail parametresinin değeri, metin olarak. Tam sayının noktası olmaz, boolean `true` ya da `false` olur. Bir tablo ya da nil "the parameter ... must be a text or a number" fırlatır.
+
+#### `mail_send(state, context)`
+`ansekai.mail.send(player, { from, template, params, key })`. Bir oyuncuya giden maili `game_mail::place` ile, çalışmanın transaction'ı içinde sıraya koyar. Başka bir seçenek "mail.send takes from, template, params and key" fırlatır. True, true ve `already_sent`, ya da false ve neden olmadığının kelimesini döndürür. Bir mail gidemediğinde hiçbir şeyi bozmaz: sebep oyunun loglarında da durur, aynı satır bir çalışmada bir kez. Kelimeler [game_mail rehberindedir](../backend-game-mail/part-2.md#orderhpp-ve-ordercpp-sunucu-kodunun-bir-maili).
 
 #### `cache_delete(state, context)`
 `ansekai.cache.delete(name, player?)`. Silindiyse true döndürür.
@@ -255,7 +261,7 @@ Her sunucu çağrısının sarmalayıcısıdır. Adımlar: `context.access` null
 Home'un cevapladığı bir hataya bakar. Home cevap vermediyse, meşgulse ya da veritabanı yoksa veya çok uzun sürdüyse `context.waited_for_data`'yı ayarlar: başka sunucudaki bir oda bunu çağrısının hatası olarak duyar, ama bu kodunun hatası değildir. `push_answer` ve bekleyen her handler için çağrılır.
 
 #### `push_answer(state, answer)`
-Home'dan gelen cevaplar için kullanılır. Cevap, `n` (sayı) ve `values` ("1", "2"... değerlere eşleyen harita) içeren bir nesnedir veya `error` içerir. Bir hata (veya nesne olmayan bir şey) `ApiError` fırlatır. Aksi halde `n` değeri iter (eksik veya null nil olarak) ve `n` döndürür.
+Home'dan gelen cevaplar için kullanılır. Cevap, `n` (sayı) ve `values` ("1", "2"... değerlere eşleyen harita) içeren bir nesnedir veya `error` içerir. Bir hata (veya nesne olmayan bir şey) `ApiError` fırlatır. `logs` içindeki satırlar, örneğin bir mailin neden gitmediği, bu çalışmanın loglarına girer; her biri bir kez ve `readable_start` ile kesilerek. Sonra `n` değeri iter (eksik veya null nil olarak) ve `n` döndürür.
 
 #### `home_call(state, context)`
 Uzak bir odada veri fonksiyonunun yerine geçer. Modül ve ad, closure'ın iki upvalue'sudur. Tüm argümanları JSON'a okur (bütçe `kMaxResultSize`) ve `room->call_home` çağırır. Kod bekleyebiliyorsa (`context.yieldable == state` ve state yield edilebilirse) çağrı bir future döndürebilir: bu durumda, modül `data` ise ve sırayı kimse tutmuyorsa bu coroutine `data_turn`'ü alır; future'ı `context.yielded` içinde saklar ve `lua_yield` yapar. Aksi halde cevap hemen gelir ve `push_answer` onu iter.
@@ -291,7 +297,7 @@ Kodun bir metninin, logların, veritabanlarının ve JSON'ın kabul ettiği baş
 Bir C fonksiyonu iter ve onu yığının tepesindeki tablonun alanı olarak ayarlar.
 
 #### `add_api(state, context, module, name, function)`
-Veri benzeri bir fonksiyonu kaydeder. Normal bir makinede yalnızca `function`'ı ekler. Uzak bir odada, `module` ve `name` upvalue'larıyla `api_call<home_call>`'ın bir closure'ını ekler, böylece çağrı home'a gider. Bu, `add_api` kullanan her gruba uygulanır (data, realtime, storage, cache, rooms), yalnızca Player Data'ya değil; yalnızca `data` ayrıca sıra sarmalayıcısını da alır.
+Veri benzeri bir fonksiyonu kaydeder. Normal bir makinede yalnızca `function`'ı ekler. Uzak bir odada, `module` ve `name` upvalue'larıyla `api_call<home_call>`'ın bir closure'ını ekler, böylece çağrı home'a gider. Bu, `add_api` kullanan her gruba uygulanır (data, realtime, storage, cache, mail, rooms), yalnızca Player Data'ya değil; yalnızca `data` ayrıca sıra sarmalayıcısını da alır.
 
 #### `data_busy(state)`
 Player Data sırasını başka bir handler tutuyorsa ve bu state bekleyebilen tek handler ise true döndürür. Sıra sarmalayıcısı tarafından kullanılır.
@@ -300,7 +306,7 @@ Player Data sırasını başka bir handler tutuyorsa ve bu state bekleyebilen te
 Uzak bir oda için: yığının tepesindeki tabloda `get`, `list`, `set`, `delete`, `increment` fonksiyonlarının her birini `kTurnWrapper`'dan yapılmış bir sarmalayıcıyla değiştirir (bir kez derlenir, fonksiyon yerel bir static içinde). Sarmalayıcı, `busy()` true olduğu sürece `kTurnMarker` yield eder, sonra gerçek fonksiyonu çağırır. Neden: bir handler home'da Player Data'yı beklerken, diğer handler'lar araya girip okuma veya yazma yapmamalıdır; yoksa onun yazmasını kaçırabilirler.
 
 #### `open_machine(context)`
-Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Makineyi bir `Machine` olarak geri verir, yarıda başarısız olan da kapatılır. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
+Bir makine kurar. Sırayla adımlar: `allocate` ile `lua_newstate` (null ise `bad_alloc` fırlatır); context'i saklar; `luaL_openlibs`; `debug`'ı kaldırır; `print`'i log fonksiyonu yapar; `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log` ile `ansekai` tablosunu oluşturur; alt tablolar `data` (5 fonksiyon, uzak odalar için sarılmış, salt okunur), `realtime` (4), `storage` (6), `physics` ve `physics2d` (physics modülü tarafından açılır; o modül bellek sayaçlarına işaretçiler de alır), `cache` (4), `mail` (1), `rooms` (4); ve yalnızca oda kodu için `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, ayrıca odanın bir replica'sı varsa `state`, bir world'ü varsa `world`, her zaman `sync`) ve odanın history'si varsa `ansekai.history`. Sonra `lua_setglobal "ansekai"`, `luaL_sandbox` (tüm yerleşik kütüphaneleri ve global'leri kilitler) ve `interrupt`'ı kurar. Makineyi bir `Machine` olarak geri verir, yarıda başarısız olan da kapatılır. Her alt tablo elle salt okunur yapılır, çünkü sandbox yalnızca ilk seviyeyi kilitler.
 
 #### `struct Machine`
 Luau state'ini tutar ve yıkıcısında `lua_close` çağırır; böylece makine ne olursa olsun (istisnalar dahil) kapatılır. Taşınabilir, kopyalanamaz. `open_machine`, `inspect`, `run` ve `LoopMachineState` tarafından kullanılır.
@@ -404,7 +410,7 @@ Bir oyunun sahibinin gönderdiğini oyunun adına (`crashes::Running`) derler. B
 | `kMaxCodeSize` | 64 | ad ve fail kodu uzunluğu |
 | `kTurnsInStep` | 4 | adım başına devam ettirilen sıra bekleyen handler |
 | `kMaxWaitingHandlers` | 1024 | bir odanın home'unu bekleyen handler'ları |
-| `kHooks` | `player.registered`, `player.signed_in` | hook adları |
+| `kHooks` | `player.registered`, `player.signed_in`, `player.verified` | hook adları |
 | mesaj boyutu | `data::kMaxValueSize` (hata metni 12 KB der) | tek bir JSON mesajı |
 
 ## Dikkat edilmesi gerekenler

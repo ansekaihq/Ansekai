@@ -83,7 +83,7 @@ Bu modül için test dosyası yok (iki dosyanın yanında bulunmadı). (unclear:
 
 1. SDK anahtarı eklemek: `sdk-picker.tsx` içinde girişi `engines`'ten `kinds`'a taşı (`id`, `label`, `on`, `off`); kimliği backend'in bilinen SDK listesine (`known_sdk`) ekle; `page.tsx` içinde bir kod parçası ve kart ekle, `game.sdks.includes("<id>")` ile koşulla.
 2. Kod parçasını değiştirmek: `Sdk` içindeki şablon metnini düzenle (`web`, `native`, `unity`, `godot`, `login`, `link`). `${game.apiKey}`, guest/login üçlü ifadesini ve kaçışları (curl satır sonları için `\\`, C kodunda `\\n` ve `\\"`) koru.
-3. Unity paket sürümünü yükseltmek: `page.tsx` içindeki Unity notunda `upm/v1.4.2` metnini düzenle.
+3. Unity paket sürümünü yükseltmek: `page.tsx` içindeki Unity notunda `upm/v1.5.0` metnini düzenle.
 4. Açık/kapalı açıklamalarını değiştirmek: `kinds` içindeki `on` / `off` metinlerini düzenle.
 5. Son kartta yeni bağlantı modu: `overTls`, `quantum` ve notu ayarla, bir kod parçası ekle, son `<pre>` içinde seç.
 

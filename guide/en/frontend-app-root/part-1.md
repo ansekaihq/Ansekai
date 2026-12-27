@@ -12,7 +12,7 @@ Two words used here. "Site" is the site settings object (language, content, publ
 
 ```
 browser asks "/"
-  -> layout.tsx (fonts, SmoothScroll, IrisTransition, CookieNotice)
+  -> layout.tsx (fonts, the script of the picture placeholders, SmoothScroll, IrisTransition, CookieNotice)
      -> page.tsx LandingPage
         -> Suspense -> SiteLanding (async server component)
              getSite()  +  publicOffers(x-ansekai-client header)   (parallel)
@@ -22,7 +22,7 @@ browser asks "/"
   generateMetadata() runs for the <head> (title, Open Graph, Twitter, robots meta)
 
 crawler asks "/robots.txt" -> robots.ts
-unknown URL            -> not-found.tsx -> LostPage
+unknown URL            -> not-found.tsx -> MissingPage -> LostPage
 exception while render -> error.tsx     -> LostPage
 ```
 
@@ -42,7 +42,7 @@ A client component (`"use client"`). Next.js shows it when rendering a route thr
 
 ### `Ansekai/frontend/src/app/layout.tsx` — the root layout around every page
 
-Wraps all pages. Loads two fonts, sets the page title and the phone browser bar color, and mounts three site-wide pieces.
+Wraps all pages. Loads two fonts, sets the page title and the phone browser bar color, puts the script of the picture placeholders into the `<head>` and mounts three site-wide pieces.
 
 #### `display` (constant)
 A local font (`next/font/local`) named Fredoka in weights 300, 400, 500, 600, 700, from `./fonts/fredoka-*.woff2`. It exposes the CSS variable `--font-display`. The comment says Fredoka has no ş, ğ or İ (Turkish letters), so those font files were built with those letters added (script `fonts/build.py`).
@@ -51,37 +51,40 @@ A local font (`next/font/local`) named Fredoka in weights 300, 400, 500, 600, 70
 DM Sans from Google Fonts, subsets `latin` and `latin-ext`, CSS variable `--font-body`. (Named `body`, not to be confused with the `<body>` tag.)
 
 #### `metadata` (exported constant)
-Default title `Ansekai`, description "Backend infrastructure and a web panel for multiplayer games", application name `Ansekai`. The landing page overrides it with `generateMetadata`.
+Default title `Ansekai`, description `siteDescription` (from `lib/site-data`, what Ansekai is in two sentences), application name `Ansekai`. The landing page overrides it with `generateMetadata`.
 
 #### `viewport` (exported constant)
 `themeColor: "#5b4bff"`. This colors the browser bar on phones and the edge of a shared link on Discord.
 
+#### `pictures` (constant)
+A small script as text. Every picture of the site has a soft placeholder until it is there, and this script says when that is. It sets `data-pictures` on `<html>` and listens on the document for `load` and `error` in the capture phase, since these events of an image don't bubble. An `<img>` that has loaded gets `data-there="yes"`, one that failed `data-there="no"`. One listener hears all of them, also those that load before React runs and those that come later. Without scripts `data-pictures` is missing, so there is no placeholder that could stay.
+
+The look is in `globals.css`: while an image has no `data-there`, a light goes over the place it will have (`picture-waits`, 1.5 s) and its alternative text is transparent, a screen reader still says it. Once it is there it fades in (`picture-comes`, 420 ms). Files that end in `.svg` and addresses with `data:` or `blob:` have no placeholder. With `prefers-reduced-motion` nothing moves.
+
 #### `RootLayout({ children })` (default export)
-Renders `<html lang="en">` with both font variables as class names, then `<body>` with, inside a `Suspense` (fallback nothing): `SmoothScroll` and `IrisTransition` (motion components); then `children`; then `CookieNotice`. They sit in `Suspense` because they probably read the URL (unclear: the components are not part of this chunk). Edge case: `lang` is always `"en"` here even if the site language is `tr` (unclear whether something else fixes it later).
+Renders `<html lang="en">` with both font variables as class names. The `<head>` holds the script of `pictures`; `suppressHydrationWarning` on `<html>` is there because that script adds an attribute before React runs. Then comes `<body>` with, inside a `Suspense` (fallback nothing), `SmoothScroll` and `IrisTransition` (motion components, both read the path), then `children`, then `CookieNotice`. Edge case: `lang` is always `"en"` here even if the site language is `tr`.
 
 ### `Ansekai/frontend/src/app/not-found.tsx` — the 404 page
 
 #### `metadata` (exported constant)
 Title `Page not found · Ansekai`.
 
-#### `Lost({ words, docsUrl })` (private)
-Builds the list of ways out and returns `LostPage`. Ways: home (brand, `/`), panel (green, `/dashboard`), and docs (pink, `docsUrl`) only when `docsUrl` is set. Uses the 404 texts `notFoundCode`, `notFoundTitle`, `notFoundText`, and `go`. No `warm` flag.
-
-#### `InLanguage()` (private, async)
-Calls `getSite()`, then renders `Lost` with `dictionaries[site.language].lost` and `site.docsUrl`. So the 404 page speaks the language the admin chose.
-
 #### `NotFound()` (default export)
-Wraps `InLanguage` in `Suspense` with a fallback that shows `Lost` in English (`dictionaries.en.lost`, no docs link). The fallback shows while the site settings load. Called by Next.js on an unknown URL or when code calls `notFound()`.
+Renders `MissingPage` from `components/site/missing-page.tsx`, a client component with the ways home, to the panel and to the docs. It starts in English and takes the language and the docs address from `/api/site` in the browser. Called by Next.js on an unknown URL or when code calls `notFound()`. Why not on the server: the 404 belongs to every route, and a 404 that reads `headers()` (what `getSite()` does) keeps the pages of `lib/pages` from being built into plain HTML.
 
 ### `Ansekai/frontend/src/app/page.tsx` — the landing page
 
 The biggest file. It has the whole layout of the landing in one component, a metadata function, a structured-data component, and the entry component. Styles come from `page.module.css` (CSS module, imported as `styles`).
 
-#### `Landing({ content, docsUrl, language, offers })` (private)
-Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the docs address or empty string, `language` a string, `offers` the public price offers or null. First it filters `c.stories.items`, dropping rows where the quote or name is empty after trim ("a row left empty in the admin isn't a story"). Then it renders, in this order, each block only if its `visible` flag is true:
+#### `Landing({ content, docsUrl, language, offers, hero })` (private)
+Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the docs address or empty string, `language` the `Language` of the site, `offers` the public price offers or null, `hero` what the admin set for the scenes behind the headline (`site.hero`). First it makes the list of scenes with `heroScenes(hero, language)` from `lib/hero`. Then it filters `c.stories.items`, dropping rows where the quote or name is empty after trim ("a row left empty in the admin isn't a story"). Then it renders, in this order, each block only if its `visible` flag is true:
 
-1. **Nav** (`c.nav.visible`): `Logo`, an `<nav aria-label="Sections">` with anchor links to `#games`, `#features`, `#rooms`, `#panel`, `#engine`, `#developers`, a docs link (only if `docsUrl`), `#pricing`, `#faq`, each shown only if its section is visible; and `StartLink` (button, labels `nav.start` and `nav.open`).
-2. **Hero** (`c.hero`): `HeroVillage` picture and a `Reveal` (scroll-in animation) with `h1` title and text.
+1. **Nav** (`c.nav.visible`): `Logo`, an `<nav aria-label="Sections">` with anchor links to `#games`, `#worlds`, `#features`, `#rooms`, `#panel`, `#engine`, `#developers`, a docs link (only if `docsUrl`), `#pricing`, `#faq`, each shown only if its section is visible; and `StartLink` (button, labels `nav.start` and `nav.open`).
+2. **Hero** (`c.hero`): a section with the attribute `data-scenes` and four things in it, in this order:
+   - a `<style>` with the rules of `heroStyle(scenes)`: the colors of each scene, and which picture is shown,
+   - a `<script>` with `heroPick(scenes, order)`: it runs before anything of the section is drawn, picks the scene of this visit and writes its id into `data-hero` of the section. `suppressHydrationWarning` on the section is there for that attribute,
+   - `HeroScene`, the pictures and the video,
+   - a `Reveal` (scroll-in animation) with the `h1` title and the text. Their colors are `--hero-title` and `--hero-text`, they come with the scene.
 3. Inside `<main>`:
    - **Stats** (`c.stats`): `StatStrip` with labels and language.
    - **Highlights** (`c.highlights` and at least one engine): `EngineStrip` with `c.engines.items`.
@@ -89,7 +92,7 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Marquee** (`c.marquee`, needs games): `GameMarquee`.
    - **World** (`c.world`): `ScrollWorld` with `c.world.steps` as stops.
    - **Worlds** (`#worlds`): `WorldLayers` with the words of `c.worlds`, the card that shows a level and the shapes a room checks.
-   - **Games** (`#games`): cards. Each card gets a picture from `crew[index % crew.length]` (from `lib/site-data`): "the pictures stay in the code, a card past the last picture starts again from the first". Uses `TiltCard` and `next/image` with empty alt (decoration).
+   - **Games** (`#games`): cards. Each card gets a picture from `crew[index % crew.length]` (from `lib/site-data`): "the pictures stay in the code, a card past the last picture starts again from the first". Uses `TiltCard` and `next/image`; the alt text is `pictureAlt[language][member.picture]` from `lib/site-data`.
    - **Features** (`#features`): a "bento" grid of five cells: matchmaking (a fixed fake match "KAYRA 1,842 VS MOONWORM 1,851", hard-coded, not from content), regions (`ServerBrowser`), saves (health and mana bars, decoration), live ops (a track of `tiers`, the first two get the done style `tierDone`), economy (`TiltCard` with three decorative cards).
    - **Rooms** (`#rooms`): `RewindShot` (saw/now words), 32 tick bars (each gets CSS variable `--tick` = index), and a delta size comparison (JSON bar 52 B vs binary bar 14 B; these numbers are hard-coded, the labels come from content).
    - **Physics** (`#physics`): two cards from a tuple array `[card, style, Scene]`: `Physics3d` and `Physics2d`, each with an engine tag; then a "live" line and a list of facts.
@@ -102,12 +105,12 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Testing** (`#testing`): a `<dl>` of number/label pairs and a footnote.
    - **Developers** (`#developers`): text, optional docs link with `Arrow`, and `CodeTabs` (`fill`).
    - **Engines** (`#engines`): cards per game engine item. Status `ready`, `progress`, or anything else (soon) picks one of three styles. Optional install command in `<code>` and optional external link (`target="_blank"`, `rel="noopener noreferrer"`).
-   - **Demos** (`#demos`, needs items): per demo an article with the image `/landing/inkpop.svg` (always this same picture, `unoptimized`), a logo made by splitting the name at 3 characters (first 3 plain, rest in `<em>`), tags, text, optional `uses`, optional download link (`download` attribute), optional store text.
+   - **Demos** (`#demos`, needs items): per demo an article with the image `/landing/inkpop.svg` (always this same picture, `unoptimized`, with its alt text from `pictureAlt`), a logo made by splitting the name at 3 characters (first 3 plain, rest in `<em>`), tags, text, optional `uses`, optional download link (`download` attribute), optional store text.
    - **Stories** (`#stories`, needs at least one valid story): `Stories`.
    - **Pricing** (`#pricing`): `PricingPlans`. Plan ids and featured flags come from the static list `plans` in `lib/site-data` by index (`plans[index]?.id`, `Boolean(plans[index]?.featured)`). `offers` is passed only when `offers?.enabled`. `yearly` is true when payments are enabled and any plan has a `"year"` interval.
    - **FAQ** (`#faq`): `Faq`.
    - **Closing** (`c.closing`): a title and another `StartLink` (label `c.closing.button`, open text `c.nav.open`).
-4. **Footer** (`c.footer.visible`): "Ansekai", optional note, a legal nav built from the keys of `legalPaths` (terms, privacy, refunds), the link text from `dictionaries[language].login.legalNames[document]` (falls back to English if `isLanguage(language)` is false), and the credit. The comment says Paddle (payment provider) looks for these links before it sells for the site.
+4. **Footer** (`c.footer.visible`): `PageLinks` from `components/pages/page-links.tsx`, the same foot that the engine pages, comparisons and guides have. It gets the language, the docs address and whether the pricing section is shown (`pricing={c.pricing.visible}`, else its link would lead nowhere). It draws the logo, the links of the site, every page of `lib/pages` in three groups and the legal links. The optional note and the credit of the content are its children, small print below them.
 
 Edge cases: the section ids in the nav must match the section ids below. The Physics section has an id `physics` but no nav link. `connections`, `network`, `files`, `testing`, `engines`, `demos`, `stories` also have no nav link.
 
@@ -124,7 +127,7 @@ Called by Next.js for the `<head>`. Gets `getSite()` and `siteOrigin()`, then ta
 Emits a `<script type="application/ld+json">` (schema.org data) so search engines read facts. The graph has: `WebSite`, `Organization` (logo `/icon.svg`, `sameAs` the docs when set), `SoftwareApplication` (category `DeveloperApplication`, OS `Linux`, `image` the share image, `publisher` the organization, `softwareHelp` the docs url when set, offers for plans `solo`, `studio`, `live`, each named from the `plans` list in `lib/site-data` (falls back to the id), with price from `monthlyPrice(plan, offers)` (monthly dollar price from `lib/listing.ts`) formatted with 2 decimals, currency, URL `/#pricing`, category `free` when the price is 0 else `subscription`), and `FAQPage` only when the FAQ is visible and has items. The JSON has every `<` replaced by the text `\u003c` so a `<` in an admin's word cannot close the script tag (an injection guard). Uses `dangerouslySetInnerHTML` for that reason; keep the escape.
 
 #### `SiteLanding()` (private, async)
-Loads `getSite()` and `publicOffers(header "x-ansekai-client")` at the same time with `Promise.all`. The header holds the client address (set by the proxy; unclear exactly, see `lib/listing.ts`). Computes the landing content. Renders `StructuredData` only if `listed(site)` (public, landing on, seo visible), then `Landing`. `docsUrl` falls back to `""`.
+Loads `getSite()` and `publicOffers(header "x-ansekai-client")` at the same time with `Promise.all`. The header holds the client address (set by the proxy; unclear exactly, see `lib/listing.ts`). Computes the landing content. Renders `StructuredData` only if `listed(site)` (public, landing on, seo visible), then `Landing` with `hero={site.hero}`. `docsUrl` falls back to `""`.
 
 #### `LandingPage()` (default export)
 The route component for `/`. Wraps `SiteLanding` in `Suspense` with a null fallback (blank until loaded).
@@ -143,6 +146,7 @@ Builds `/robots.txt`. If the site is not public, or has no landing, or the SEO v
 | `body` font subsets | latin, latin-ext | DM Sans, variable `--font-body` |
 | `gaugeFills` | 0.72, 0.9, 0.56 | engine dial levels |
 | `slotScenes` | meadow, peaks, lake | save slot pictures |
+| placeholder of a picture | light 1.5 s, fade 420 ms | `picture-waits` and `picture-comes` in `globals.css` |
 | share image | `/share-image`, 1200x630 | Open Graph and Twitter picture |
 | Tick bars | 32 | decorative bars in Rooms |
 | Delta sizes | 52 B vs 14 B | hard-coded bars in Rooms |
@@ -155,16 +159,20 @@ Builds `/robots.txt`. If the site is not public, or has no landing, or the SEO v
 - Hidden sections: the nav links check the same `visible` flags as the sections. If you add a section, add both.
 - Lists that use `index % length` (crew, gaugeFills, slotScenes) repeat pictures; they never crash on more items.
 - Pricing relies on index matching between `c.pricing.plans` (words) and `plans` in `lib/site-data` (ids). If the admin has more plan cards than `plans` entries, the id is `undefined`.
-- The `StructuredData` `<` escape must stay.
+- The `StructuredData` `<` escape must stay. `heroPick` has the same one for its list of scenes.
+- `<style>`, `<script>` and `HeroScene` of the hero belong together and in this order: the script reads its section with `document.currentScript.parentElement`, and without the rules no picture of a scene is shown.
+- A new `<img>` or `Image` gets the placeholder by itself. One that must never have it needs a `src` with `.svg`, `data:` or `blob:`.
 - Three places decide "is this site listed" (`generateMetadata`, `robots`, `listed`). They must agree: public, landing on, `seo.visible`.
-- `error.tsx` is a client component; do not use server-only calls in it. `not-found.tsx` is server and uses `Suspense` because `getSite()` is async.
+- `error.tsx` is a client component; do not use server-only calls in it. `not-found.tsx` must not read `headers()`, a cookie or the backend on the server: the build of the pages of `lib/pages` fails then.
 - Hard-coded demo numbers (Panel preview, matchmaking names) do not come from the admin content.
 - The demo picture is always `inkpop.svg`, whatever the demo name.
 
 ## How to change it
 
 - **Add a new landing section:** add its block (with `visible`) to the content type and defaults in `lib/landing.ts` (and the admin editor), add the words in `lib/i18n` if needed, then add a `{c.x.visible && (<section id="x" ...>)}` block in `Landing` in `page.tsx`, styles in `page.module.css`, and a nav link in the nav block if wanted.
-- **Add another way out on the error or 404 page:** add an item to the `ways` array in `error.tsx` or in `Lost` in `not-found.tsx` and the texts to `dictionaries[...].lost` in `lib/i18n`.
+- **Add another way out on the error or 404 page:** add an item to the `ways` array in `error.tsx` or in `MissingPage` in `components/site/missing-page.tsx` and the texts to `dictionaries[...].lost` in `lib/i18n`.
 - **Change what crawlers may read:** edit the `disallow` list in `robots.ts`.
+- **Change the scenes behind the headline:** an admin does it on the Landing page of the admin side (`[admin]/admin-hero.tsx`). The ones that come with the site are in `lib/hero.ts`.
+- **Change the placeholder of pictures:** the look is in `globals.css`, when it ends is the script `pictures` in `layout.tsx`.
 - **Change fonts or the phone bar color:** edit `display`, `body` or `viewport` in `layout.tsx`.
 - **Add a plan to search-engine prices:** add its id to `sellable` in `StructuredData` (it must be a `PlanId`).

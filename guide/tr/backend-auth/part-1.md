@@ -91,7 +91,7 @@ Ayrıca `google_login_url` ve `google_profile` bildirilir.
 ### `include/ansekai/auth/plans.hpp` — plan tablosu API'si
 
 #### `struct Plan`
-Bir limit satırı. Alanlar sırasıyla: `id`; `game_limit` (isteğe bağlı, boş = limit yok); `storage_bytes` (hesabın tüm oyunlarının bulut kayıtları: Player Data, Realtime Database, dosyalar ve disk önbelleği); `max_loops` (bir oyunda aynı anda çalışan loop sayısı); `max_tick_rate` (saniyedeki tick sayısı); `loop_budget_ms` (bir oyunun tüm loop'larının bir saniyedeki kod süresi); `included_runs` (ayda ücretsiz plugin çalıştırma sayısı; aşılması oyunu asla durdurmaz); `max_file_size` (tek dosya; bir oyun daha azını isteyebilir); `cache_memory` (bu sunucunun hesap için her zaman tuttuğu bellek içi önbellek; yer olduğu sürece fazlası ödünç verilir); `cache_disk` (disk önbelleği, bulut kayıtlarından sayılır); `dollars` (aylık fiyat; bunun üstündeki kullanım ayrıca eklenir); `max_room_tick_rate` (room'lar 1, 2, 4 ... bu değere kadar tick atar); `max_rooms` (bir oyunun aynı anda açık room sayısı); `room_budget_ms` (bir oyunun bütün room'larının paylaşılan thread'lerden bir saniyede aldığı zaman); `max_room_regions` (bir oyunun room'lar için seçtiği bölge sayısı); `included_cents` (planın ayda karşıladığı kullanım; üstünde yalnızca geliştiricinin aşım limitlerinde izin verdiği kadar).
+Bir limit satırı. Alanlar sırasıyla: `id`; `game_limit` (isteğe bağlı, boş = limit yok); `storage_bytes` (hesabın tüm oyunlarının bulut kayıtları: Player Data, Realtime Database, dosyalar ve disk önbelleği); `max_loops` (bir oyunda aynı anda çalışan loop sayısı); `max_tick_rate` (saniyedeki tick sayısı); `loop_budget_ms` (bir oyunun tüm loop'larının bir saniyedeki kod süresi); `included_runs` (ayda ücretsiz plugin çalıştırma sayısı; aşılması oyunu asla durdurmaz); `max_file_size` (tek dosya; bir oyun daha azını isteyebilir); `cache_memory` (bu sunucunun hesap için her zaman tuttuğu bellek içi önbellek; yer olduğu sürece fazlası ödünç verilir); `cache_disk` (disk önbelleği, bulut kayıtlarından sayılır); `dollars` (aylık fiyat; bunun üstündeki kullanım ayrıca eklenir); `max_room_tick_rate` (room'lar 1, 2, 4 ... bu değere kadar tick atar); `max_rooms` (bir oyunun aynı anda açık room sayısı); `room_budget_ms` (bir oyunun bütün room'larının paylaşılan thread'lerden bir saniyede aldığı zaman); `max_room_regions` (bir oyunun room'lar için seçtiği bölge sayısı); `included_cents` (planın ayda karşıladığı kullanım; üstünde yalnızca geliştiricinin aşım limitlerinde izin verdiği kadar); `mail_accounts` (bir oyunun bağladığı kendi mail hesapları; boş = planın limiti yok, `game_mail` 100'de durur).
 
 #### `kUnlimited`
 `"unlimited"` stringi. Sahibinin kendi sunucusu herkese sınırsız planı verebilir (Ansekai açık kaynaktır).
@@ -349,18 +349,18 @@ Kodu `config.google_token_url` adresinde bir `id_token` ile takas eder. `iss` Go
 
 #### `kPlans`
 Üç plan (alan sırası `Plan` içindeki gibi):
-- `solo`: 1 oyun, 1 GB depolama, 1 loop, tick 5, loop bütçesi 50 ms, 1M çalıştırma, 50 MB dosya, 1 MB önbellek belleği, 50 MB disk önbelleği, $0, room tick 8, 5 room, 500 ms room bütçesi, 1 bölge, 200 cent dahil.
-- `studio`: 5 oyun, 50 GB, 5 loop, tick 20, 200 ms, 10M çalıştırma, 1 GB dosya, 32 MB önbellek belleği, 500 MB disk önbelleği, $49, room tick 32, 100 room, 2000 ms room bütçesi, 3 bölge, 2000 cent.
-- `live`: sınırsız oyun, 500 GB, 20 loop, tick 60, 1000 ms, 100M çalıştırma, 5 GB dosya, 256 MB önbellek belleği, 5 GB disk önbelleği, $299, room tick 128, 1000 room, 4000 ms room bütçesi, 10 bölge, 7500 cent.
+- `solo`: 1 oyun, 1 GB depolama, 1 loop, tick 5, loop bütçesi 50 ms, 1M çalıştırma, 50 MB dosya, 1 MB önbellek belleği, 50 MB disk önbelleği, $0, room tick 8, 5 room, 500 ms room bütçesi, 1 bölge, 200 cent dahil, oyun başına 1 mail hesabı.
+- `studio`: 5 oyun, 50 GB, 5 loop, tick 20, 200 ms, 10M çalıştırma, 1 GB dosya, 32 MB önbellek belleği, 500 MB disk önbelleği, $49, room tick 32, 100 room, 2000 ms room bütçesi, 3 bölge, 2000 cent, 5 mail hesabı.
+- `live`: sınırsız oyun, 500 GB, 20 loop, tick 60, 1000 ms, 100M çalıştırma, 5 GB dosya, 256 MB önbellek belleği, 5 GB disk önbelleği, $299, room tick 128, 1000 room, 4000 ms room bütçesi, 10 bölge, 7500 cent, mail hesabı limiti yok.
 
 #### `kUnlimitedPlan`
-Yalnızca taşmayı önleyen büyük sayılar: oyun limiti yok, depolama 10^6 GB, 100 loop, tick 60, 1000 ms loop bütçesi, 10^6 milyon çalıştırma, 50 GB dosya, 256 MB önbellek belleği, 1000 GB disk önbelleği, $0, room tick 128, 10000 room, 4000 ms room bütçesi, 100 bölge, 0 cent. Kimliği `kUnlimited`.
+Yalnızca taşmayı önleyen büyük sayılar: oyun limiti yok, depolama 10^6 GB, 100 loop, tick 60, 1000 ms loop bütçesi, 10^6 milyon çalıştırma, 50 GB dosya, 256 MB önbellek belleği, 1000 GB disk önbelleği, $0, room tick 128, 10000 room, 4000 ms room bütçesi, 100 bölge, 0 cent, mail hesabı limiti yok. Kimliği `kUnlimited`.
 
 #### `unlimited_for_everyone`
 Genel bir `std::atomic<bool>`, varsayılan false.
 
 #### `find_plan(id)`
-Genel bayrak ayarlıysa ya da kimlik `"unlimited"` ise sınırsız planı döndürür (bir node `unlimited` değerini hesabın planı olarak duyar). Aksi halde kimliğe göre bulur, bilinmeyen kimlikte `nullopt`. Çok sayıda çağıranı var (billing, games, cache, loops, homes).
+Genel bayrak ayarlıysa ya da kimlik `"unlimited"` ise sınırsız planı döndürür (bir node `unlimited` değerini hesabın planı olarak duyar). Aksi halde kimliğe göre bulur, bilinmeyen kimlikte `nullopt`. Çok sayıda çağıranı var (billing, games, cache, loops, homes, game_mail).
 
 #### `choosable_plan(id)`
 Yalnızca `solo`/`studio`/`live` için true (böylece `unlimited` yalnızca sunucu yöneticisinden gelebilir). Çağıranlar: billing, games route'ları, plan istekleri.

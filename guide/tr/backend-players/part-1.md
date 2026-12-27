@@ -2,13 +2,14 @@
 
 ## Bu bölüm nedir
 
-Ansekai, oyunlar için bir backend'dir. Oyun sahibi panelde bir "oyun" oluşturur ve bir API anahtarı alır. Oyunun istemcileri (oyuncuların makinelerindeki programlar) sunucuyla bu anahtarı kullanarak konuşur. Bu modül, hepsinin geçtiği ilk kapıdır. Beş iş yapar:
+Ansekai, oyunlar için bir backend'dir. Oyun sahibi panelde bir "oyun" oluşturur ve bir API anahtarı alır. Oyunun istemcileri (oyuncuların makinelerindeki programlar) sunucuyla bu anahtarı kullanarak konuşur. Bu modül, hepsinin geçtiği ilk kapıdır. Altı iş yapar:
 
 1. **Oyuncular.** Bir oyunun oyuncularını saklar (e-posta ile parola, Google hesabı veya misafir) ve onlar için "oturum" açar (oturum, giriş yapılmış durumdur; istemciye bir token olarak gösterilir).
 2. **Token'lar.** İmzalı token'ları üretir ve doğrular (HS256 ile JWT, EdDSA ile JWT, PASETO v4 public veya düz rastgele bir "opaque" token).
 3. **Google ile giriş.** Bir Google ID token'ını Google'ın açık anahtarlarıyla doğrular. Oyuncu hakkında Google'a hiç sormaz.
 4. **Durdurulan oyunlar.** Hangi oyunların kesildiğini (silinmiş, kilitlenmiş veya hesabı askıda) hatırlar ve bağlı istemcilerini atar.
 5. **İstemci route'ları ve geçit (gate).** `/api/players/*` ve `/api/link/*` HTTP route'larını ekler ve her modülün (data, realtime, storage, cache, plugins, rooms) pahalı bir iş yapmadan önce sorduğu "geçidi" (`refused`) tutar. Ayrıca link sunucusu (TCP/UDP), WebSocket ve WebTransport üzerinden gelen mesajları yönlendirir.
+6. **Kodlar.** Parolasını unutan, adresini kanıtlamak isteyen ya da başka bir adrese geçen oyuncu maille bir kod alır. Bu bölüm bileti ve kodu yapar, maili [game_mail](../backend-game-mail/README.md) modülü gönderir.
 
 Bilinmesi gereken kelimeler:
 - **Ansekai**: bu backend'in tamamı.
@@ -31,7 +32,7 @@ client --HTTP--> add_client_route wrapper (cpu scope + CORS)
                         -> parse JSON body, check Content-Type
                         -> access_of(): header X-Ansekai-Key -> find_access() (one SQL query)
                         -> refused(): the gate (stopped? sdk off? over limit? wrong connection? rate limit)
-                        -> the handler (login / register_player / guest / google / upgrade)
+                        -> the handler (login / register_player / guest / google / upgrade / forgot / reset / verify / change_email / confirm)
                               -> players.cpp functions (SQL)
                               -> signed_in() -> create_session() -> token
                         -> with_protocol(): add X-Ansekai-Protocol headers
@@ -57,6 +58,16 @@ POST /api/link/session (HTTPS only) -> open_link -> own_road -> refused -> link_
    -> optional ML-KEM key exchange -> sessions.create -> answer {sessionId, key, ports...}
 ```
 
+Unutulan bir parola:
+
+```
+POST /api/players/forgot {email}            -> {ticket}, kimsede olmayan bir adres için de aynısı
+   -> code_checks -> codes::ask -> player_codes'ta satır + game_mails'te satır
+kodlu mail gelir, oyuncu kodu oyuna yazar
+POST /api/players/reset {ticket, code, password}
+   -> codes::reset -> yeni parola, bütün oturumlar kapanır, adres kanıtlanmış olur
+```
+
 Durdurma listesi: bir oyun silindiğinde, kilitlendiğinde veya hesabı askıya alındığında `stop_clients` oyunu bellekte bir map'e koyar ve onun link oturumlarını kaldırır. Sonrasında `link_call`, WebSocket döngüsü ve WebTransport `clients_stopped` fonksiyonuna sorar ve bağlantıyı kapatır.
 
 ## Dosyalar
@@ -66,7 +77,7 @@ Durdurma listesi: bir oyun silindiğinde, kilitlendiğinde veya hesabı askıya 
 Küçük bir header. Yalnızca ihtiyacı olanı include eder. `google.cpp` içinde tanımlanan struct'ı ve iki fonksiyonu bildirir.
 
 #### `struct GoogleAccount`
-Geçerli bir Google token'ının bize söylediği şey: `id` ("subject"; e-posta değişse bile aynı kalır), `email` ve `expires` (token'ın süresinin dolduğu an, Unix saniyesi). `google_player`, `upgrade_guest_google` ve `google` route'u tarafından kullanılır.
+Geçerli bir Google token'ının bize söylediği şey: `id` ("subject"; e-posta değişse bile aynı kalır), `email`, `expires` (token'ın süresinin dolduğu an, Unix saniyesi) ve `authority` (posta kutusunu Google'ın kendisi işletiyorsa true; diğerlerinde yalnız birinin bir zamanlar ona sahip olduğunu bilir). `google_player`, `upgrade_guest_google` ve `google` route'u tarafından kullanılır.
 
 #### `set_google_keys_url(std::string url)`
 Google'ın açık anahtarlarının nereden okunacağını ayarlar. Testler bunu sahte bir sunucuya yönlendirir. `add_routes` tarafından `config.google_keys_url` ile bir kez çağrılır.
@@ -79,7 +90,7 @@ Bir ID token'ı kontrol eder. Hesabı ya da boş bir optional döndürür. Ayrı
 Merkezî header. Buradaki her şey `players.cpp` içinde gerçeklenir.
 
 #### `struct Player`
-`id`, `game_id`, `email` (misafir için boş), `guest` (e-posta sütunu NULL ise true). Özel yardımcı `player_from` ile oluşturulur.
+`id`, `game_id`, `email` (misafir için boş), `guest` (e-posta sütunu NULL ise true), `verified` (oyuncu adresini kanıtladı) ve `access_epoch` (bir oturum yalnız bu hâlâ hesabın sayısıysa açılır). Özel yardımcı `player_from` ile oluşturulur.
 
 #### `struct GameAccess`
 Bir modül için "bir oyun anahtarının o oyun hakkında söylediği". `find_access` / `find_access_by_id` tarafından tek SQL sorgusuyla yüklenir ve sonra her istekte dolaştırılır. Alanlar:
@@ -96,16 +107,35 @@ Bir oyunun token'ı nasıl ürettiği: `type`, `days` (0 = hiç bitmez), `keys` 
 `token` (istemci bunu saklar) ve `expires_at` (ISO 8601 UTC metni; hiç bitmiyorsa boş optional).
 
 #### `struct PlayerRow`, `struct PlayerPage`
-Panelin oyuncu listesi için bir satır ve bir sayfa. Satırda `id`, `email` (misafir için boş), `google` (oyuncunun bir Google kimliği varsa true), `created_at`, `last_sign_in_at` (hiç giriş yapmadıysa boş) ve `active_sessions` (henüz süresi dolmamış oturumların sayısı) bulunur. Satırda parola bilgisi yoktur. Sayfada `total` (aramanın eşleşme sayısı) ile `all_players`, `signed_in`, `new_this_week` (tüm oyun için sayılar, aramadan etkilenmez) bulunur.
+Panelin oyuncu listesi için bir satır ve bir sayfa. Satırda `id`, `email` (misafir için boş), `google` (oyuncunun bir Google kimliği varsa true), `created_at`, `last_sign_in_at` (hiç giriş yapmadıysa boş) `active_sessions` (henüz süresi dolmamış oturumların sayısı) ve `verified` (e-postasını kanıtladı) bulunur. Satırda parola bilgisi yoktur. Sayfada `total` (aramanın eşleşme sayısı) ile `all_players`, `signed_in`, `new_this_week` (tüm oyun için sayılar, aramadan etkilenmez) bulunur.
 
 #### `enum class SessionState`
 `Active`, `Missing` (hiç var olmadı veya çıkış yapıldı), `Expired`.
 
 #### `enum class Upgrade`
-`Done`, `EmailTaken`, `NotGuest` (oyuncunun zaten bir e-postası var). Misafir yükseltme fonksiyonlarının sonucu.
+`Done`, `EmailTaken`, `NotGuest` (oyuncunun zaten bir e-postası var). Misafir yükseltme fonksiyonlarının sonucu. `set_email` de kullanır; orada `NotGuest`, bu id'yle e-postası olan bir oyuncu yok demektir.
 
 #### Fonksiyon bildirimleri
-`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `reset_password`, `create_session`, `session_player`, `delete_session`. Her biri `players.cpp` başlığı altında anlatılır.
+`find_access`, `game_of_key`, `find_access_by_id`, `create_player`, `create_guest`, `upgrade_guest`, `google_player`, `upgrade_guest_google`, `verify_player`, `token_settings`, `set_token_settings`, `set_guest_days`, `count_idle_guests`, `delete_idle_guests`, `list_players`, `delete_player`, `reset_sessions`, `player_by_email`, `has_password`, `set_email`, `reset_password`, `create_session`, `close_access`, `session_player`, `delete_session`. Her biri `players.cpp` başlığı altında anlatılır.
+
+### `backend/include/ansekai/players/codes.hpp`: kodların tipleri ve fonksiyonları
+
+Her şey `ansekai::players::codes` namespace'indedir.
+
+#### `kReset`, `kVerify`, `kChange`
+Amaçlar: yeni bir parola, adresi kanıtlamak, başka bir adrese geçmek.
+
+#### `struct Wish`
+Bir biletin ne için istendiği: `purpose`, `game_id`, `player` (adres kimsede yoksa boş), `address` (kodun gittiği yer) ve `locale`.
+
+#### `enum class Answer`
+`Done`, `Wrong` (bir deneme daha var, ya da yok ve sonraki süresi doldu der), `Expired` (böyle bir bilet yok, çok eski, kullanılmış, denemesi bitmiş, ya da hesap o zamandan beri değişmiş), `Taken` (yeni adres bu arada başka bir oyuncunun).
+
+#### `struct Done`, `struct Confirmed`
+Oyuncunun id'siyle `reset`'in cevabı ve oyuncunun şimdiki haliyle `confirm`'in cevabı. `verified`, oyuncu ilk kez bir adres kanıtladıysa true'dur.
+
+#### Bildirimler
+`code_of`, `ask`, `reset`, `confirm`. `codes.cpp` içinde tanımlanır.
 
 ### `backend/include/ansekai/players/routes.hpp` — diğer modüllerin çağırabileceği şeyler
 
@@ -183,7 +213,8 @@ Herkese açık. Adımlar sırayla; başarısız olan her adım boş döndürür:
 4. Anahtarı `google_key` ile al ve `header.payload` üzerindeki imzayı doğrula.
 5. Claim'leri ayrıştır. `iss`, `https://accounts.google.com` veya `accounts.google.com` olmalıdır. `aud`, `client_ids` içinde bulunan bir string olmalıdır. `exp`, gelecekte bir tamsayı olmalıdır.
 6. `email_verified` boolean true, `sub` ve `email` boş olmayan string olmalıdır. (Google, e-postası doğrulanmamış olabilecek başka alan adları da sunar.)
-`GoogleAccount{sub, email, exp}` döndürür. Çağıranlar: `routes.cpp` içindeki `google_account`. Not: `nbf` veya `iat` kontrolü yoktur.
+7. `authority`, `gmail.com` adresleri için ve alan adı `hd` iddiasında olan adresler için true'dur: o şirketin maillerini Google işletir. Bir Google hesabı, başka bir sağlayıcıda bir kez ve uzun zaman önce kontrol edilmiş bir adresi taşıyabilir.
+`GoogleAccount{sub, email, exp, authority}` döndürür. Çağıranlar: `routes.cpp` içindeki `google_account`. Not: `nbf` veya `iat` kontrolü yoktur.
 
 ### `backend/src/players/stopped.cpp` — hangi oyunların kesildiği
 
@@ -272,8 +303,8 @@ Tüm fonksiyonlar bir `Database&` (bir bağlantı) alır. Çoğu tek bir SQL ifa
 #### `checked_mutex`, `checked_keys` (özel)
 Bu sunucuda yakın zamanda bir oyun açmış anahtarlar, her biri oyununun id'siyle; bir `std::shared_mutex` arkasında.
 
-#### `player_from(row)` (özel)
-Satırdan `Player`'a; NULL e-posta misafir demektir.
+#### `ANSEKAI_PLAYER`, `player_from(row)` (özel)
+SQL olarak bir `Player`'ın sütunları ve onların bir satırından `Player`'a; NULL e-posta misafir demektir.
 
 #### `to_hex`, `from_hex` (özel)
 İkili anahtarlar `game_tokens` içinde hex metni olarak saklanır. `from_hex` `std::stoi` kullanır, bu yüzden bozuk hex fırlatır (yalnızca kendi verimiz okunur).
@@ -301,16 +332,16 @@ Yalnızca oyun kimliğiyle bir oyuncu ekler. Onu döndürür.
 
 #### `google_player(database, game_id, account, created)`
 Google ile giriş yap veya kaydol. En fazla iki kez döner (iki ilk girişin yarışından kurtulmak için):
-1. `google_id` ile bul. Bulunursa: döndür.
-2. Bir transaction içinde, aynı e-postaya sahip ve Google kimliği olmayan bir oyuncuyu "sahiplen" (claim): `google_id`'yi ayarla, `password_hash = NULL` yap ve tüm oturumlarını sil. Neden (kod yorumundan): Google e-postayı doğruladı, bir kayıt doğrulamadı; yani biri başkasının adresini önce kaydetmiş olabilir.
+1. `google_id` ile bul. Bulunursa: döndür. Google adresin yetkilisiyse ve adres hâlâ oyuncununkiyse, bundan sonra kanıtlanmış sayılır.
+2. Bir transaction içinde, aynı e-postaya sahip ve Google kimliği olmayan bir oyuncuyu "sahiplen" (claim): `google_id`'yi ayarla, `password_hash = NULL` yap ve hesaba giren bütün yolları kapat (`close_access`). Adresini bir kodla kanıtlamış bir oyuncuyu yalnız o adresin yetkilisi sahiplenir. Neden (kod yorumundan): Google e-postayı doğruladı, bir kayıt doğrulamadı; yani biri başkasının adresini önce kaydetmiş olabilir.
 3. Aksi halde yeni bir oyuncu INSERT et (`created = true`). Benzersizlik ihlalinde (bir yarış ya da e-posta başka bir Google hesabına sahip bir oyuncuda) bir kez daha dener; iki turdan sonra boş döndürür.
 Boş sonucu route `409 email_taken` yapar.
 
 #### `upgrade_guest_google(...)`
-`upgrade_guest` gibi ama e-posta ve `google_id` ayarlar. Benzersizlik ihlali `EmailTaken` döndürür (route buna `google_taken` adını verir).
+`upgrade_guest` gibi ama e-posta ve `google_id` ayarlar; Google adresin yetkilisiyse adres kanıtlanmış sayılır. Benzersizlik ihlali `EmailTaken` döndürür (route buna `google_taken` adını verir).
 
 #### `verify_player(database, game_id, email, password)`
-E-postaya göre seçer. Satır yoksa veya satırda parola yoksa (bir Google oyuncusu), süre aynı olsun ve kimse hangi e-postaların var olduğunu öğrenemesin diye `waste_password_check` çalıştırır ve boş döndürür. Aksi halde `verify_password`; false ise boş döndürür.
+E-postaya göre seçer, özetin yanında hesabın `access_epoch`'uyla. Satır yoksa veya satırda parola yoksa (bir Google oyuncusu, adresini geliştiricinin değiştirdiği de), süre aynı olsun ve kimse hangi e-postaların var olduğunu öğrenemesin diye `waste_password_check` çalıştırır ve boş döndürür. Aksi halde `verify_password`; false ise boş döndürür.
 
 #### `token_settings(database, game_id)`
 `game_tokens` tablosunu okur. Satır yoksa anahtar üretir, `ON CONFLICT DO NOTHING` ile INSERT eder (iki ilk çağrı yarışabilir) ve tekrar okur. Tipi, günleri, anahtarları (hex'ten çözülmüş) ve misafir günlerini döndürür. Yan etki: okuma yazabilir. Çağıranlar: `create_session`, `session_player`, panel kodu, storage (dosya linklerini imzalamak için `keys.secret` kullanır), realtime (bilet/ticket için secret).
@@ -322,7 +353,7 @@ E-postaya göre seçer. Satır yoksa veya satırda parola yoksa (bir Google oyun
 Bu günlerle yapılacak bir temizliğin sileceği misafirlerin sayısı (panel önizlemesi). Önce `token_settings` çağırır, bu yüzden yan etki olarak oyunun anahtar satırını oluşturabilir.
 
 #### `delete_rows(database, game_id, condition, value)` (özel)
-Bir oyunun, bir koşulun adlandırdığı oyuncularını tek transaction içinde siler. Oyuncu verisinin her yazımı gibi önce oyunun sayıları için sıraya girer (`data::line_up`) ve başka bir transaction ile ters sırada karşılaştıysa yeniden çalışır (`db::again_on_deadlock`). Önbelleğin key'leri satır tanımaz, bu yüzden her biri için onları `cache::drop_player` unutur: süresi olmayan bir key sonsuza kadar kalırdı. Giden satırları verir.
+Bir oyunun, bir koşulun adlandırdığı oyuncularını tek transaction içinde siler. Oyuncu verisinin her yazımı gibi önce oyunun sayıları için sıraya girer (`data::line_up`) ve başka bir transaction ile ters sırada karşılaştıysa yeniden çalışır (`db::again_on_deadlock`). Önbelleğin key'leri satır tanımaz, bu yüzden her biri için onları `cache::drop_player` unutur: süresi olmayan bir key sonsuza kadar kalırdı. Oyuncunun aldığı maillerin altındaki linkler (`mail_links`) e-postasını bilir ve aynı ifadede gider. Giden satırları verir.
 
 #### `delete_idle_guests(database)`
 Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, temizliği açık olan ve şu anda durdurulmuş oyunlar için `guests_from = now()` ayarlar, böylece misafirlerinin günleri oyun döndüğünde yeniden başlar. Sonra boşta misafiri olan oyunları rastgele bir sırayla gezer ve onları `delete_rows` ile `kGuestBatch`'er siler. Hata veren bir oyun log'a yazılır ve başkasını bekletmez, veritabanına ulaşılamıyorsa süpürme biter. İlişkili satırlar veritabanı üzerinden gider (oturumlar, kayıtlar, dosyalar, odalardaki koltuklar cascade/trigger ile; kod yorumu trigger'ların baytları plana geri verdiğini söyler). Misafirler bitmeden `kGuestTime` dolduysa false döndürür, `main.cpp` onu sonraki tick ile yeniden çağırır.
@@ -331,16 +362,25 @@ Bir tick tarafından çalıştırılır (`main.cpp`, "guests" adımı). Önce, t
 Bir oyunun ait olduğu hesap, bu sunucuda böyle bir oyun yoksa boş.
 
 #### `list_players(database, game_id, search, offset, limit)`
-Aramadaki `%`, `_` ve `\` karakterlerini düz metin olsun diye kaçırır (escape), `ILIKE` kullanır. Misafirler boş e-posta olarak eşleşir (yani boş bir arama onları bulur). Toplamı, oyun genelindeki üç sayıyı ve en yeni önce sıralı sayfayı alır. Bir oturum, `expires_at` NULL ise veya gelecekteyse aktif sayılır. Çağıran: `games/routes.cpp` (panel route'u). MCP aracı `list_players` bunu doğrudan çağırmaz: `/api/game/players` HTTP route'unu çağırır.
+Aramadaki `%`, `_` ve `\` karakterlerini düz metin olsun diye kaçırır (escape), `ILIKE` kullanır. Misafirler boş e-posta olarak eşleşir (yani boş bir arama onları bulur). Toplamı, oyun genelindeki üç sayıyı ve en yeni önce sıralı sayfayı, her oyuncunun e-postasını kanıtlayıp kanıtlamadığıyla alır. Bir oturum, `expires_at` NULL ise veya gelecekteyse aktif sayılır. Çağıran: `games/routes.cpp` (panel route'u). MCP aracı `list_players` bunu doğrudan çağırmaz: `/api/game/players` HTTP route'unu çağırır.
 
 #### `delete_player`, `reset_sessions`
-`delete_rows` ile, oyun kontrolüyle sil (bir satır gitti mi diye döndürür). `reset_sessions` önce oyuncunun bu oyunda var olduğunu kontrol eder, sonra oturumları siler.
+`delete_rows` ile, oyun kontrolüyle sil (bir satır gitti mi diye döndürür). `reset_sessions` bir transaction içinde oyuncunun bu oyunda var olduğunu kontrol eder, sonra `close_access` çağırır.
+
+#### `close_access(database, player_id, keep_token)`
+Bir hesaba şu anda açık olan her yolu kapatır: `access_epoch` artar, `keep_token`'ınki dışındaki oturumlar gider ve kodlarının biletleri biter. Biletler silinmez, kapatılır; çünkü bir günün mailleri onlardan sayılır. Önce sayı artar: yolda olan bir giriş satırı okumak için tutar, yani oturumu ya silinmek için oradadır ya da yeni sayıyı bulur ve hiç açmaz. Hesabın neyle açıldığını değiştiren transaction'ın içinde çağırın. Çağıranlar: `google_player`, `reset_sessions`, `set_email`, `reset_password` ve `codes.cpp` içindeki `reset` ile `confirm`.
+
+#### `player_by_email(database, game_id, email)`, `has_password(database, player_id)`
+Bir adresin oyuncusu, parola hakkında bir şey kontrol edilmez. Ve bir oyuncunun parolası olup olmadığı: Google'lı birinin olmayabilir.
+
+#### `set_email(database, game_id, player_id, email)`
+Posta kutusunu kaybeden ya da adresini yanlış yazan bir oyuncuyu başka bir adrese koyar. Panel çağırır (`games/routes.cpp`). Yeni adresi kimse kanıtlamamıştır, Google hesabı çıkarılır ve `close_access` bütün oturumları bitirir. Yalnız Google'ı olan bir hesap hiçbir şey açmayan boş bir parola alır; yenisi yeni adrese giden bir kodla ya da geliştiriciden gelir. Oyunda e-postası olan böyle bir oyuncu yoksa `NotGuest`, adres birindeyse `EmailTaken`.
 
 #### `reset_password(database, game_id, player_id, password)`
-Önce hash'ler (yavaş, transaction dışında), sonra bir transaction içinde yalnızca e-postası olan oyuncuları günceller (bir misafirin parolası işe yaramaz) ve tüm oturumları siler. Böyle bir oyuncu yoksa false.
+Önce hash'ler (yavaş, transaction dışında), sonra bir transaction içinde yalnızca e-postası olan oyuncuları günceller (bir misafirin parolası işe yaramaz) ve `close_access` çağırır. Böyle bir oyuncu yoksa false.
 
 #### `create_session(database, player)`
-Oyunun token ayarlarını okur. `expires` hesaplar (hiç bitmiyorsa 0). Token: `opaque` için rastgele, aksi halde rastgele bir oturum kimliğiyle `issue_token`. Bu oyuncunun 30 günden önce süresi dolmuş oturumlarını siler ("geç kalan bir istemci bilinmiyor değil, süresi doldu mesajını duysun diye"). Token'ın SHA-256 hash'ini ekler (ham token asla saklanmaz). `last_sign_in_at` ve `last_seen_at` değerlerini günceller. Token'ı ve bitiş metnini döndürür.
+Oyunun token ayarlarını okur. `expires` hesaplar (hiç bitmiyorsa 0). Token: `opaque` için rastgele, aksi halde rastgele bir oturum kimliğiyle `issue_token`. Bu oyuncunun 30 günden önce süresi dolmuş oturumlarını siler ("geç kalan bir istemci bilinmiyor değil, süresi doldu mesajını duysun diye"). Token'ın SHA-256 hash'ini ekler (ham token asla saklanmaz), ama yalnız `access_epoch` hâlâ `player`'ınkiyse. Aynı ifadede oyuncunun satırı `FOR SHARE` ile okunur, böylece hesabın bir değişikliği oturum kapatılmak için orada olana kadar bekler. `last_sign_in_at` ve `last_seen_at` değerlerini günceller. Token'ı ve bitiş metnini döndürür; oyuncu okunduğundan beri hesap kapandıysa, örneğin yeni bir parolayla, hiçbir şey döndürmez.
 
 #### `session_player(database, game_id, token, player)`
 Boş token `Missing` verir. Token'da nokta varsa önce sorgu yapmadan `check_token` çalışır: Invalid `Missing`, Expired `Expired` verir. Sonra token hash'i, bu oyun kimliği için `players` ile birleştirilmiş `player_sessions` içinde aranır (böylece bir token yalnızca kendi oyununda çalışır). Satır yok: `Missing`. Süresi dolmuş satır: `Expired`. Aksi halde `player` doldurulur ve `last_seen_at` bir günden eskiyse güncellenir (gün sayılarıyla yapılan temizlik için günde bir yeterlidir ve çağrıların çoğundan bir yazmayı uzak tutar). `Active` döndürür.
@@ -348,9 +388,45 @@ Boş token `Missing` verir. Token'da nokta varsa önce sorgu yapmadan `check_tok
 #### `delete_session(database, game_id, token)`
 Bu oyun için bu token hash'inin oturumunu siler. Çıkış (logout).
 
+### `backend/src/players/codes.cpp`: biletler ve kodlar
+
+Bilet oyun istemcisinin elindekidir, kod posta kutusuna gelir. Yalnız ikisi birlikte bir şey yapar. Mailin kendisini [game_mail](../backend-game-mail/part-2.md#senderhpp-ve-sendercpp-gönderen-thread) yazar ve gönderir.
+
+#### Sabitler
+- `kLetters`: birbirine benzeyenler olmadan 32 harf ve rakam (0, 1, I, O yok).
+- `kCodeLetters` 8, `kTicketBytes` 32.
+- `kMaxTries` 5: bir biletin denemeleri.
+- `kLife` 60 dakika: istendiği andan sonra bir bilet ve kodu, maili olsun olmasın her adres için aynı. Mail 30 der, kalanı yolu içindir.
+- `kMailsAtOnce` 3: on dakikada bir oyuncuya bir amaç için mailler. `kMailsADay` 10: sonra saatte bir.
+- `kMaxTickets` 1000: bir adres ve amacın maili olmayan biletleri, en eskiler önce gider.
+
+#### `letters_of(code)` (özel)
+Bir oyuncunun yazdığı şey, kodun harfleri olarak. Küçük harf, boşluk ve tire olabilir. En çok 64 işarete bakılır.
+
+#### `room_for(database, wish)` (özel)
+Bu oyuncu şimdi bu türden bir mail daha alabilir mi. Son bir günün maili olan biletlerini sayar. Kimsenin kanıtlamadığı bir adrese ve yeni bir adrese oyunun bütün mailleri, ne için olurlarsa olsunlar ve kim isterse istesin, birlikte sayılır. Bu on tane bitince yeni bir parola için saatte bir tane kalır; böylece hiçbir yabancı, posta kutusunun sahibinin girmek için ihtiyaç duyduğunu tüketemez.
+
+#### `take_try(database, game_id, ticket, purposes)` (özel)
+Hiçbir şey karşılaştırılmadan önce, tek bir `UPDATE` ile biletin bir denemesini alır. Aynı anda gönderilen tahminlerin her biri bir tane alır, altıncı bir şey bulamaz. Bilet bu oyunun ve amacın olmalı, süresi dolmamış olmalı ve hesabın şimdiki `access_epoch`'unu taşımalıdır.
+
+#### `right_code(database, player_id, purpose, address, what, to, typed)` (özel)
+Kod doğru mu? Hâlâ geçerli bir mailin her kodu sayılır, oyuncu hangisini açtıysa. Hepsini sabit zamanda karşılaştırır (`auth::same_text`).
+
+#### `code_of(purpose, ticket_hash, address)`
+Sekiz harf. Amaç, biletin özeti ve adres üzerinde, sunucunun anahtar dosyasından gelen kendine ait bir anahtarla (`secrets::derived("player codes")`) alınan bir HMAC-SHA256'nın 40 bitidir. Yani kod hiçbir tabloda yoktur ve iki kez gönderilen aynı mail aynı şeyi söyler. Anahtar dosyası yoksa boştur. Mail yazılırken `game_mail/sender.cpp` çağırır.
+
+#### `ask(database, wish)`
+Bir bilet yapar. Oyunun gönderebilen bir mail hesabı yoksa boştur. Tek transaction içinde ve aynı anda tek oyuncu için: maili olmayan biletlerin `kMaxTickets`'ten fazlası gider, `room_for` mail olup olmayacağına karar verir, satır `player_codes`'a girer ve `game_mail::add_code` maili sıraya koyar. Oyuncusu olmayan bir adres, mail gidemeyecek bir adres ve yeterince mail almış bir adres de bilet alır, yalnızca mailsiz. Hepsinin ömrü aynı `kLife` kadardır. Maili olmayan bir bilet, gelen kutusunda zaten duran bir mailin koduyla açılır. Kanıtlanmış bir adresten ayrılan değişiklik, hesabın ayrıldığı adrese ikinci bir mail sıraya koyar.
+
+#### `reset(database, game_id, ticket, code, password)`
+Bir kodla yeni parola. Özet yalnız doğru bir kod için ve her transaction'ın dışında yapılır, zaman alır. Sonra tek transaction içinde bilet biter, parola konur ve `close_access` gerisini kapatır. Maili okuyan adresin sahibidir, bu yüzden adres kanıtlanmış olur. Kimse kanıtlamadan önce bağlanmış bir Google hesabı çıkarılır.
+
+#### `confirm(database, player, token, ticket, code, current_code)`
+Adresi kanıtlar ya da hesabı yenisine taşır. Bilet bu oyuncunun olmalıdır. Kanıtlanmış bir adresten taşınma iki posta kutusunun da kodunu ister. Değişiklik istendikten sonra kanıtlanan bir adrese sorulmamıştır, bu yüzden o değişiklik hiçbir yere varmaz. Taşınmadan sonra yalnız onu yapan oturum kalır. Adres bu arada birinin olduysa `Taken`.
+
 ### `backend/src/players/routes.cpp` — istemci route'ları, geçit ve mesaj yönlendirici
 
-Sabitler: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kGoogleAgainSeconds` 120 (yanıtı kaybeden bir istemci Google token'ını bu süre boyunca yeniden gönderebilir), `kGuessWindow` 15 dakika ile `kGuessesFromOne` 10, `kGuessesFromAll` 50 ve `kGuessesFew` 3 (bir oyuncunun yanlış parolaları: bir adresten, her yerden ve ondan sonra her adrese kalan), `kGuessesOfAddress` (bir `limits::Rule`: bir adresin bir oyunda `kGuessWindow` içinde, hangi oyuncunun olursa olsun, 50 yanlış parolası), `kEmailChecks` (bir hız kuralı `limits::Rule`: kapsam aynı IP, pencere 3600 sn, 100 istek, `block_seconds` 0).
+Sabitler: `kBearer` "Bearer ", `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxGoogleTokenSize` 4096, `kGoogleAgainSeconds` 120 (yanıtı kaybeden bir istemci Google token'ını bu süre boyunca yeniden gönderebilir), `kGuessWindow` 15 dakika ile `kGuessesFromOne` 10, `kGuessesFromAll` 50 ve `kGuessesFew` 3 (bir oyuncunun yanlış parolaları: bir adresten, her yerden ve ondan sonra her adrese kalan), `kGuessesOfAddress` (bir `limits::Rule`: bir adresin bir oyunda `kGuessWindow` içinde, hangi oyuncunun olursa olsun, 50 yanlış parolası), `kEmailChecks` (bir hız kuralı `limits::Rule`: kapsam aynı IP, pencere 3600 sn, 100 istek, `block_seconds` 0), `kCodesOfLine` (aynısı, kod isteyen bütün bir IPv6 hattı için 300 ile).
 
 İsimsiz namespace içindeki her şey özeldir; dışa açık fonksiyonlar en alttadır.
 
@@ -361,7 +437,7 @@ Link yanıtı için hex yardımcıları. Buradaki `from_hex`, `from_chars` kulla
 `ml_kem_512` / `ml_kem_768` değerlerini isme çevirir; başka her şey `ML-KEM-1024` verir.
 
 #### `player_json(player)`
-`{"id","email" (misafir için null),"guest"}`.
+`{"id","email" (misafir için null),"guest","verified"}`.
 
 #### `text_field(body, name)`
 String alan veya boş (yanlış tipte asla fırlatmaz).
@@ -379,19 +455,43 @@ Yalnızca-plugin bağlantısı için (modül adı bir plugin anahtarıdır): oyu
 `Authorization` içinde `Bearer ` sonrasındaki metin, ya da boş.
 
 #### `signed_in(player, status)`
-Bir oturum oluşturur ve verilen durumla `{player, token, expiresAt}` yanıtını verir (201 yeni, 200 eski).
+Bir oturum oluşturur ve verilen durumla `{player, token, expiresAt}` yanıtını verir (201 yeni, 200 eski). Giriş yoldayken hesap kapandıysa 401 `invalid_credentials`.
 
 #### `email_checks(access, ip)`
-Bir e-postanın var olup olmadığını söyleyen route'lar (register ve upgrade) için oyun ve IP başına hız sınırı: adres başına saatte 100 yanıt. İzin verildiğinde durum 0 döndürür; aksi halde `retryAfter` ve bir `Retry-After` header'ı olan bir hata. Fonksiyon-statik bir `Limiter` vardır.
+Bir e-postanın var olup olmadığını söyleyen (register ve upgrade) ya da kod gönderen (`code_checks` üzerinden) route'lar için oyun ve IP başına hız sınırı: adres başına saatte 100 yanıt. İzin verildiğinde durum 0 döndürür; aksi halde `retryAfter` ve bir `Retry-After` header'ı olan bir hata. Fonksiyon-statik bir `Limiter` vardır.
 
 #### `register_player(access, body, ip)`
 `email_password` açık olmalıdır (değilse 403 `method_disabled`). E-postayı normalleştirir; boşsa 400 `invalid_email`; parola uzunluğu 8-128 değilse 400 `invalid_password`; sonra e-posta sınırı; `create_player`; boşsa 409 `email_taken`; `player.registered` plugin olayını tetikler; 201 yanıtlar.
 
 #### `wait_for(seconds)`
-`retryAfter` ve bir `Retry-After` header'ı olan 429 `rate_limited` yanıtı. Çağıran: `login`.
+`retryAfter` ve bir `Retry-After` header'ı olan 429 `rate_limited` yanıtı. Çağıranlar: `check_password`, `code_checks`.
+
+#### `check_password(access, email, password, ip, refusal)`
+Parola alan her yer buraya gelir: `login` ve `change_email`. 128'den uzun bir parola hemen 401 `invalid_credentials` verir (uzun bir parola yalnızca hash'i yavaşlatırdı). Ardından, kendi limiti olsun olmasın her oyunda, yanlış parolaları sayan iki sayaç gelir: adresin bu oyundaki denemeleri için statik bir `Limiter` (`kGuessesOfAddress`) ve oyuncu için statik bir `limits::Guesses` (`game id|email`). Biri dolduysa parola hash'i çalışmadan `wait_for` ile yanıt verilir. `verify_player`; yanlışsa 401 `invalid_credentials` (yanlış e-posta ve yanlış parola için aynı metin). Doğru parola iki denemeyi de geri verir, yani tek adresin arkasındaki birçok oyuncu istediği gibi girer. Oyuncuyu döndürür, ya da hiçbir şey, yanıt `refusal` içinde.
 
 #### `login(access, body, ip)`
-Kapalıysa 403. 128'den uzun bir parola hemen 401 `invalid_credentials` verir (uzun bir parola yalnızca hash'i yavaşlatırdı). Ardından, kendi limiti olsun olmasın her oyunda, yanlış parolaları sayan iki sayaç gelir: adresin bu oyundaki denemeleri için statik bir `Limiter` (`kGuessesOfAddress`) ve oyuncu için statik bir `limits::Guesses` (`game id|email`). Biri dolduysa parola hash'i çalışmadan `wait_for` ile yanıt verilir. `verify_player`; yanlışsa 401 `invalid_credentials` (yanlış e-posta ve yanlış parola için aynı metin). Doğru parola iki denemeyi de geri verir, yani tek adresin arkasındaki birçok oyuncu istediği gibi girer. `player.signed_in` tetikler. 200.
+E-postalar kapalıysa 403 `method_disabled`. `check_password`, sonra `player.signed_in` tetikler ve `signed_in` üzerinden 200 yanıtlar.
+
+#### `locale_of(body)`, `player_of(access, token, refusal)`, `code_fields(body, ticket, code)`, `wrong_code(answer)`
+Bir mail için `tr` ya da `en`. Bir token'ın oyuncusu, ya da 401 `not_signed_in` / `token_expired`. Gövdedeki bilet ve kod; bu sunucunun yaptığından uzun olanlara bakılmaz. Bir `Answer`, 409 `email_taken`, 400 `wrong_code` ya da 400 `code_expired` olarak.
+
+#### `code_checks(access, ip)`
+Bir adresin ne kadar sık kod istediği: `email_checks` ve bütün IPv6 hattı için saatte 300 (`limits::line_of`).
+
+#### `forgot(access, body, ip)`
+403 `method_disabled`, 400 `invalid_email`, sınırlar, sonra yeni bir parola için `codes::ask`. Adresin bir oyuncusu olup olmadığı hiçbir yerde görünmez: her adres bir bilet alır. Oyunun gönderebilen bir mail hesabı yoksa 503 `mail_off`.
+
+#### `reset(access, body)`
+Bilet ve kodla yeni bir parola. Önce parolanın uzunluğu kontrol edilir, yani kısa bir parola deneme harcamaz. Adres ilk kez kanıtlandığında `player.verified` tetikler. `{}` yanıtlar ve oturum açmaz: yeni parolayı bilen onunla giriş yapar.
+
+#### `verify(access, body, token, ip)`
+Giriş yapmış oyuncu kendi adresine kod ister. Misafir için 409 `no_email`, 409 `already_verified`, mail gidemeyen bir adres için 400 `invalid_email`.
+
+#### `change_email(access, body, token, ip)`
+Yeni bir adrese kod ister. Oturum tek başına yetmez, kayıp bir telefon olabilir: yeni adres hakkında bir şey söylenmeden önce parola `check_password` ile kontrol edilir. Parolası olmayan bir hesap önce adresini kanıtlamalıdır (409 `verify_first`). Yeni adres birindeyse 409 `email_taken`. `{ticket, currentCode}` yanıtlar: hesabın ayrıldığı adres kendi koduyla onay vermeliyse `currentCode` true'dur.
+
+#### `confirm(access, body, token)`
+`verify` ya da `change_email`'in kodu, ikincisi için `currentCode` ile. `{player}` yanıtlar ve ilk seferinde `player.verified` tetikler.
 
 #### `google_account(access, body)`
 `idToken` okur (boş veya 4096 karakterden uzunsa boş), oyunun istemci kimlikleriyle doğrular ve e-postayı normalleştirir. Sonra token kullanılmış sayılır: hash'i (oyun kimliğiyle birlikte) token'ın süresi dolana kadar `google_tokens_used` tablosunda durur, süresi dolan satırlar silinir. Bir token bir kez giriş yapar; yanıtı kaybeden istemci için aynı token ilk kullanımdan sonra `kGoogleAgainSeconds` boyunca yeniden kabul edilir, sonrasında boş döner. Çağıranlar: `google`, `upgrade`.
@@ -406,7 +506,7 @@ Misafirler kapalıysa 403. Bir misafir oluşturur, `player.registered` tetikler,
 Giriş yapmış bir misafir için. Gövdede Google için `idToken`, ya da e-posta ve parola bulunur. Yöntemin açık olduğunu kontrol eder, oturumu kontrol eder (401 `not_signed_in` / `token_expired`), sonra Google yolunu (hatalar: 401 `invalid_google_token`, 409 `google_taken`, 409 `not_a_guest`) veya e-posta yolunu (register ile aynı kontroller, e-posta sınırı, 409 `email_taken` / `not_a_guest`) izler. Başarıda yeni token olmadan `{player}` yanıtlar (oturum devam eder).
 
 #### `me(access, token)`
-Oturum kontrolü, `{player}` yanıtlar.
+`player_of`, `{player}` yanıtlar.
 
 #### `logout(access, token)`
 `delete_session`, `{}` yanıtlar. Kötü bir token için asla hata vermez.
@@ -464,10 +564,10 @@ Kendi başına yanıt veren streaming route'lar için herkese açık sarmalayıc
 `refused` ve `with_protocol` için herkese açık sarmalayıcılar.
 
 #### `add_routes(router, config, sessions)`
-`watch_sessions` ve `set_google_keys_url` çağırır, sonra şunları ekler: `POST /api/players/register`, `login`, `guest`, `google`, `upgrade`, `logout`, `GET /api/players/me`, `POST /api/link/session` ve `GET /api/link/webtransport` (`{"webtransport": info}` yanıtlar; sunucuda yoksa null). Bu son route'ta anahtar, CORS sarmalayıcısı ve geçit yoktur.
+`watch_sessions` ve `set_google_keys_url` çağırır, sonra şunları ekler: `POST /api/players/register`, `login`, `guest`, `google`, `upgrade`, `logout`, `GET /api/players/me`, `POST /api/players/forgot`, `reset`, `verify`, `email`, `confirm`, `POST /api/link/session` ve `GET /api/link/webtransport` (`{"webtransport": info}` yanıtlar; sunucuda yoksa null). Bu son route'ta anahtar, CORS sarmalayıcısı ve geçit yoktur.
 
 #### `link_call(game_id, transport, ip, channel, message)`
-Link sunucusundan, WebSocket'ten ve WebTransport'tan gelen mesajların yönlendiricisi. Oyun için bir CPU scope açar. Özel lambda `reply`, `{"status","body"}` kurar ve `protocol`, `browser`, `lane`, `files` alanlarını yalnızca ayarlıysa ekler (paketleri küçük tutar). Sıra: durdurulmuş oyun 403 verir; ayrıştır (400 `invalid_request`); `method` `module.name` gibi; erişimi kimlikle bul (rooms için `plugins` modülü, data, realtime, plugins, storage, cache için kendi modülü, yoksa `auth`; oyun yoksa 401 `invalid_key`); plugins için `call_access` ve `lane_of`; modül kipi transport'tan farklıysa yanıt doğru protokolü adlandırır; geçit (`realtime` için 403 ile kanalı temizler, böylece erişimini kaybeden bir istemci dinlemeyi bırakır); sonra `data`, `realtime`, `plugins`, `storage` (dosya yolunu ekler), `cache`, `rooms` `client_call` ya da `auth.*` yöntemlerine (`register`, `login`, `guest`, `google`, `upgrade`, `me`, `logout`) dağıtır; başka her şey 404 `unknown_method` verir. Her istisna yakalanır: stderr'e yazılır ve 500 `server_error` verilir. Not: `reply` içindeki `json::parse(response.body)`, JSON olmayan bir gövdede fırlatır. İlk `reply` çağrısı (durdurulmuş oyun) ve catch'in kendisi dışındaki her `reply` çağrısı `try` içindedir, yani böyle bir fırlatma 500 `server_error` olur. Çağıranlar: `main.cpp` (link sunucusunun mesaj handler'ı) ve `socket_message`.
+Link sunucusundan, WebSocket'ten ve WebTransport'tan gelen mesajların yönlendiricisi. Oyun için bir CPU scope açar. Özel lambda `reply`, `{"status","body"}` kurar ve `protocol`, `browser`, `lane`, `files` alanlarını yalnızca ayarlıysa ekler (paketleri küçük tutar). Sıra: durdurulmuş oyun 403 verir; ayrıştır (400 `invalid_request`); `method` `module.name` gibi; erişimi kimlikle bul (rooms için `plugins` modülü, data, realtime, plugins, storage, cache için kendi modülü, yoksa `auth`; oyun yoksa 401 `invalid_key`); plugins için `call_access` ve `lane_of`; modül kipi transport'tan farklıysa yanıt doğru protokolü adlandırır; geçit (`realtime` için 403 ile kanalı temizler, böylece erişimini kaybeden bir istemci dinlemeyi bırakır); sonra `data`, `realtime`, `plugins`, `storage` (dosya yolunu ekler), `cache`, `rooms` `client_call` ya da `auth.*` yöntemlerine (`register`, `login`, `guest`, `google`, `upgrade`, `me`, `forgot`, `reset`, `verify`, `email`, `confirm`, `logout`) dağıtır; başka her şey 404 `unknown_method` verir. Her istisna yakalanır: stderr'e yazılır ve 500 `server_error` verilir. Not: `reply` içindeki `json::parse(response.body)`, JSON olmayan bir gövdede fırlatır. İlk `reply` çağrısı (durdurulmuş oyun) ve catch'in kendisi dışındaki her `reply` çağrısı `try` içindedir, yani böyle bir fırlatma 500 `server_error` olur. Çağıranlar: `main.cpp` (link sunucusunun mesaj handler'ı) ve `socket_message`.
 
 #### `socket_accept(request, game_id)`
 Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyemez, bu yüzden `module` ve `key` sorgu dizesinden gelir. Modül varsayılanı `realtime`'dır. Aynı modül kontrolleri, `own_road`, SDK adı, geçit (boş transport). Başarıda `game_id` ayarlar ve durum 0 döndürür. Çağıranlar: `main.cpp` (`ticket` sorgusu yoksa) ve WebTransport.
@@ -485,7 +585,11 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 | `kGoogleAgainSeconds` | 120 | Kullanılmış bir Google token'ının yeniden gönderilebileceği süre |
 | `kGuessWindow`, `kGuessesFromOne`, `kGuessesFromAll`, `kGuessesFew` | 15 dk, 10, 50, 3 | Bir oyuncunun bir adresten, her yerden ve ondan sonra her adresten yanlış parolaları |
 | `kGuessesOfAddress` | IP ve oyun başına, 15 dk, 50 | Bir adresin bir oyundaki yanlış parolaları |
-| `kEmailChecks` | IP başına, 3600 sn, 100 | Bir adresin saatte alabileceği, e-postalar hakkındaki register/upgrade yanıtı sayısı |
+| `kEmailChecks` | IP başına, 3600 sn, 100 | Bir adresin saatte alabileceği, e-postalar hakkındaki yanıt sayısı (register, upgrade, kodlar) |
+| `kCodesOfLine` | IPv6 hattı başına, 3600 sn, 300 | Bütün bir hattın isteyebileceği kodlar |
+| `kCodeLetters`, `kMaxTries` | 8, 5 | Bir kodun harfleri, bir biletin denemeleri |
+| `kLife` | 60 dk | Bir biletin ve kodunun ömrü, herkes için aynı |
+| `kMailsAtOnce`, `kMailsADay` | 10 dk'da 3, 10 | Kodlu mailler, sonra saatte bir |
 | `kBearer` | `Bearer ` | Authorization öneki |
 | `kTokenSize` / `kSessionIdSize` | 32 / 16 | Rastgele opaque token ve JWT `jti` için boyutlar |
 | `kExpiredLife` | 30 gün | Süresi dolmuş oturumlar, sonraki girişte temizlenmeden önce bu kadar kalır |
@@ -499,17 +603,20 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 | `config.insecure_link` | config'ten | `/api/link/session` için düz HTTP'ye izin verir |
 | `config.tcp_port`, `config.udp_port` | config'ten | İstemciye söylenen portlar |
 | Header'lar | `X-Ansekai-Key`, `X-Ansekai-SDK`, `X-Ansekai-Protocol`, `X-Ansekai-Browser`, `X-Ansekai-Lane`, `X-Ansekai-Files`, `X-Ansekai-Ticket` | İstemci header'ları ve yanıtlar |
-| Hata kodları | `invalid_key`, `invalid_request`, `method_disabled`, `invalid_email`, `invalid_password`, `email_taken`, `google_taken`, `not_a_guest`, `invalid_credentials`, `invalid_google_token`, `not_signed_in`, `token_expired`, `game_stopped`, `sdk_disabled`, `sdk_off`, `overage_limit`, `wrong_connection`, `tls_required`, `invalid_public_key`, `invalid_module`, `unknown_method`, `server_error` | İstemcilerin gördüğü şeyler |
-| Tetiklenen plugin olayları | `player.registered`, `player.signed_in` | Oyunun plugin'lerine gönderilir |
+| Hata kodları | `invalid_key`, `invalid_request`, `method_disabled`, `invalid_email`, `invalid_password`, `email_taken`, `google_taken`, `not_a_guest`, `invalid_credentials`, `invalid_google_token`, `not_signed_in`, `token_expired`, `mail_off`, `wrong_code`, `code_expired`, `no_email`, `already_verified`, `verify_first`, `rate_limited`, `game_stopped`, `sdk_disabled`, `sdk_off`, `overage_limit`, `wrong_connection`, `tls_required`, `invalid_public_key`, `invalid_module`, `unknown_method`, `server_error` | İstemcilerin gördüğü şeyler |
+| Tetiklenen plugin olayları | `player.registered`, `player.signed_in`, `player.verified` | Oyunun plugin'lerine gönderilir |
 
 ## Dikkat edilecekler
 
 - **Durdurma listesi yalnızca bellektedir.** Yeniden başlatmadan sonra boştur. Yalnızca bir hesap için `follow_hold` çalıştığında yeniden kurulur. (belirsiz: başlangıçta her sahip için `follow_hold` çağrılıp çağrılmadığı; taranan dosyalarda başlangıçta bir çağıran bulunamadı.) `games/routes.cpp` içinde silinmiş bir oyun için `stop_clients` asla geri alınmaz (`resume_clients` yalnızca `follow_hold` içinde çağrılır).
-- **`refused` sırası önemlidir.** Durdurma kontrolü ilk, hız sınırı sonuncudur; böylece durdurulmuş bir oyun hız bütçesi harcamaz. Parola hash'i geçidin arkasında kalmalıdır, `login` içinde yanlış parola sayaçlarının da arkasında.
+- **`refused` sırası önemlidir.** Durdurma kontrolü ilk, hız sınırı sonuncudur; böylece durdurulmuş bir oyun hız bütçesi harcamaz. Parola hash'i geçidin arkasında kalmalıdır, `check_password` içinde yanlış parola sayaçlarının da arkasında.
 - **`overage_limit`, `auth` ve `data` modüllerini bilerek atlar.** Bu modüllere düşünmeden pahalı iş eklemeyin.
 - **Yanlış e-posta ve yanlış parola için aynı mesaj.** Böyle kalsın ve eksik e-postalar ile Google oyuncuları için `waste_password_check` korunsun; aksi halde zamanlama hangi e-postaların var olduğunu sızdırır.
 - **Bir Google token'ı bir kez giriş yapar.** İstemci her girişte Google'dan yenisini alır; iki kez giriş yapan testlere iki token gerekir.
-- **Google sahiplenme adımı.** Gerçek sahip Google ile girdiğinde bir parola kaydı iptal edilir (hash NULL olur, oturumlar silinir). Bu bilerek yapılmıştır.
+- **Google sahiplenme adımı.** Gerçek sahip Google ile girdiğinde bir parola kaydı iptal edilir (hash NULL olur, oturumlar silinir). Bu bilerek yapılmıştır. Bir kodla kanıtlanmış bir adresi yalnız o adresin yetkilisi alır.
+- **`forgot` herkese aynı şeyi söyler.** Bir adresin oyuncusu olup olmadığını belli eden bir yanıt, gecikme ya da log satırı eklemeyin.
+- **Boş bir parola özeti hiçbir şey açmaz.** `set_email`, yalnız Google'ı olan bir hesapta boş bir metin bırakır. Yalnız NULL'a değil, `password_hash <> ''` koşuluna bakın.
+- **Bir hesabın nasıl açıldığını değiştiren her şey** kendi transaction'ında `close_access` çağırır. Yeni bir oturum, kontrolle birlikte okunan `access_epoch`'u ister, bu yüzden aynı `Player`'ı iletin.
 - **Token'lar tip değişikliğinden sonra geçerli kalır.** `check_token` her tipi kabul eder. `game_tokens` içindeki anahtarları asla silmeyin, yoksa eski token'lar başarısız olur.
 - **Token'lar hash'lenmiş saklanır.** `player_sessions` içinde yalnızca `sha256_hex(token)` bulunur. İmzalı bir token'ın ayrıca bir satırı da olmalıdır, böylece logout ve reset onu gerçekten kapatır.
 - **Base64url'ün iki kopyası var** (`google.cpp`, `tokens.cpp`). Bir hatayı ikisinde de düzeltin.
@@ -530,6 +637,12 @@ Bir WebSocket yükseltmesine (upgrade) karar verir. Tarayıcılar header ekleyem
 3. `google_player` / `upgrade_guest_google` yanına saklama fonksiyonları ekleyin (yeni migration'da yeni sütun).
 4. `routes.cpp` içinde `google` gibi bir handler ekleyin, `add_routes` içinde `POST /api/players/<name>` kaydedin ve `link_call` içinde bir `auth.<name>` dalı ekleyin.
 5. Bir CHANGELOG satırı ekleyin ve paneli ve SDK'leri güncelleyin (diğer repolar).
+
+**Bir kod için yeni bir amaç eklemek.**
+1. `codes.hpp`'ye bir sabit ve yeni bir migration ile `player_codes` CHECK'ine amacı ekleyin.
+2. `routes.cpp`'ye `code_checks` ve `codes::ask` ile bir handler, route'unu ve `link_call`'a `auth.<ad>` dalını ekleyin.
+3. Kodun yaptığı işi `codes.cpp`'ye ekleyin: önce `take_try`, sonra `right_code`, sonra bileti bitiren tek bir transaction.
+4. Maili ekleyin, bkz. [game_mail](../backend-game-mail/part-2.md#nasıl-değiştirilir).
 
 **Yeni bir token tipi eklemek.**
 1. Adını `tokens.cpp` içindeki `kTypes`'a ekleyin.

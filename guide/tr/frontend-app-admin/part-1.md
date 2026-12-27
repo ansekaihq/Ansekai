@@ -4,7 +4,7 @@
 
 Ansekai, oyunlar için bir backend'dir (arka uç). Gizli bir yönetim alanı olan bir web sitesi vardır. Bu modül, web sitesinin yönetim alanıdır. React ile yazılmıştır (Next.js, "use client" bileşenleri). Klasör `Ansekai/frontend/src/app/[admin]` yoludur. `[admin]` adı dinamik bir rota parçasıdır (dynamic route segment): gerçek URL öneki, kurulumda seçilen gizli bir "admin path"tir (kodda `adminPath` olarak geçer). Yönetim ekranlarının yaptığı her istek bu yolu `X-Ansekai-Admin` başlığında (header) taşır; böylece sunucu, çağıranın gizli yolu bildiğini kontrol edebilir.
 
-Bu bölümde (chunk 0) on bir dosya var: yan menüyü ve tüm sekmeleri çizen büyük kabuk `admin-panel.tsx` ve kabuğun gösterdiği on küçük "kart": uyarılar (alerts), yönetici e-postası, yasal bilgiler, metrik grafikleri, ödemeler, fiyatlar, rollout (sürümün node'lara kademeli dağıtımı), sunucular (katılım kodları, veritabanları, ScyllaDB girişi) ve ikinci adım güvenliği (second-factor) ve ikinci adım kapısı. Klasörün geri kalan dosyaları (docs editörü, incidents, operations, revenue, ön kayıtlar, plan istekleri, oyun seçici, CSS, `page.tsx` dosyaları) 2. bölümdedir.
+Bu bölümde (chunk 0) on üç dosya var: yan menüyü ve tüm sekmeleri çizen büyük kabuk `admin-panel.tsx`, kabuğun gösterdiği on bir küçük "kart" ve bir yardımcı (`video-file.ts`). Kartlar: uyarılar (alerts), yönetici e-postası, açılış sayfasının başlığının arkasındaki videolar, yasal bilgiler, metrik grafikleri, ödemeler, fiyatlar, rollout (sürümün node'lara kademeli dağıtımı), sunucular (katılım kodları, veritabanları, ScyllaDB girişi) ve ikinci adım güvenliği (second-factor) ve ikinci adım kapısı. Klasörün geri kalan dosyaları (docs editörü, incidents, operations, revenue, ön kayıtlar, plan istekleri, oyun seçici, CSS, `page.tsx` dosyaları) 2. bölümdedir.
 
 Burada kullanılan proje terimleri. **main** = hesapları ve ayarları tutan tek sunucu. **node** = main'in ağına katılan ve oyun odalarını çalıştıran ek sunucu. **network** / **member** (ağ / üye) = main artı node'lar; her sunucu bir "member"dır. **room** (oda) = bir oyunun çalışan tek bir maçı. **Paddle** = sitenin planları üzerinden sattığı ödeme şirketi. **landing** = sitenin herkese açık ön sayfası. **plan** = abonelik seviyesi (solo ücretsizdir; diğerleri ücretlidir, örneğin studio). **Tsunagi** = sunucuların altındaki io_uring ağ motoru. Bu bölüm yalnızca `/api/admin/...` altındaki HTTP rotalarıyla konuşur; Tsunagi'ye doğrudan hiç dokunmaz.
 
@@ -22,7 +22,8 @@ browser opens /<adminPath>/<tab>
    |-- tab "site"    : switches + docs URL + heartbeat URL  -> POST /api/admin/settings
    |-- tab "setup"   : AdminEmail, AdminSecurity, AdminAlerts, AdminPayments(+AdminPrices), AdminLegal,
    |                   then language/access/region/name card -> POST /api/admin/setup
-   |-- tab "landing" : section editor (Field tree)            -> POST /api/admin/content
+   |-- tab "landing" : AdminHero (videos behind the headline)  -> POST /api/admin/hero/upload, /api/admin/hero
+   |                   section editor (Field tree)            -> POST /api/admin/content
    |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
@@ -76,6 +77,39 @@ Kod girişi: `autoComplete="one-time-code"`, `autoCapitalize="characters"`, yaz�
 
 #### `AdminEmailMissing({ words, adminPath })`
 `/<adminPath>/setup` bağlantısı olan bir banner. `GET /api/auth/me` çağırır ve yalnızca çağrı başarılıysa ve kullanıcının e-postası yoksa görünür. `AdminPanel` bunu "setup" dışındaki her sekmede çizer. `/api/auth/me` başarısız olursa gizli kalır.
+
+### `Ansekai/frontend/src/app/[admin]/admin-hero.tsx`: açılış sayfasının başlığının arkasındaki videolar
+
+Landing sekmesinin en üstündeki kart. İlk ekranın bütün sahnelerini gösterir: siteyle gelenleri ve yöneticinin eklediklerini. Yönetici hangilerinin gösterileceğini, hangi sırayla geleceklerini, sıradakinin bu sırayı mı izleyeceğini yoksa rastgele mi olacağını belirler ve yenilerini ekler. Sahnenin ne olduğu ve ziyaretçinin birini nasıl aldığı `lib/hero.ts` içindedir ([lib, bölüm 1](../frontend-lib/part-1.md)). Stiller: `admin-hero.module.css` ve `admin.module.css`.
+
+İki şey ayrı ayrı kaydedilir: dosyalar, video listeye eklenince sunucuya gider; liste, yönetici kaydet düğmesine basınca gider. O ana kadar hiçbir ziyaretçi bunlardan bir şey görmez.
+
+#### `type Words`, `type Draft`, `emptyDraft`, `mostScenes`, `blankId`
+`Draft`, henüz listede olmayan bir videodur: `wide` ve `tall` (bir `ReadVideo` ya da null), `words` (açık ya da koyu), `focus` ve iki dilde `alt`. `mostScenes` 20'dir, sunucu daha fazlasını almaz. `blankId`, hâlâ bu tarayıcıda olan dosyaların yerine geçer, böylece `sceneToShow` bir taslağı da çizebilir.
+
+#### `Preview({ scene, words, content })`
+Sahnenin resminin üstünde açılış sayfasının başlığı ve metni; bilgisayarda ve telefonda, ziyaretçinin göreceği yerde ve renkte. Dikey bir video yoksa telefon yatay resmin bir parçasını gösterir. `content`, düzenlenen dilin hero bölümüdür.
+
+#### `Settings({ scene, words, tall, onChange })`
+Eklenen bir sahnede ayarlanabilenler: İngilizce ve Türkçe ne gösterdiği (300'er harf, videoyu göremeyenlere okunur), açık ya da koyu yazı ve telefonda nerenin görünür kalacağı (soldan yüzde 0 ile 100 arası). Sonuncusu yalnızca dikey video yokken vardır.
+
+#### `PickVideo({ label, video, tall, words, onPick, onProblem })`
+Gizli bir dosya girişi (`video/mp4`, `video/webm`) olan bir düğme. Dosyayı `readVideo`'ya verir, sonra adını, piksel ve MB olarak boyutunu gösterir. `onProblem`, dosyada neyin yanlış olduğunun adını alır.
+
+#### `AdminHero({ adminPath, words, language, content })`
+State: `order` (`turn` ya da `random`), `scenes` (yüklenene kadar null), `open` (ayarları gösterilen sahne), `draft`, `sent` (yoldaki dosyaların yüzdesi), `changed`, `saving`, `problem`, `saved`, `removing` (onay penceresini bekleyen sahne) ve `fresh`: yeni eklenen sahnelerin bu tarayıcıdan alınan resimleri, çünkü sunucu onları liste kaydedilmeden kimseye vermez.
+
+- Yükleme: `GET /api/admin/hero`, sonra `lib/hero.ts` içindeki `savedScenes(hero)`; bu, kaydedilen listede olmayan site sahnelerini ekler.
+- `change(next)`, `patch(id, part)`, `move(index, by)`: ekrandaki listeyi değiştirir ve kaydedilmemiş olarak işaretler.
+- `insert()`: iki dilden birinde bir metin ister. Dosyaları `sendFile` ile art arda gönderir, resimleri videolarından önce, ve bütün baytların yüzdesini gösterir. Yeni sahne kendi id'si olarak resminin id'sini alır; bu başka kimsede olmayan bir addır. Listenin sonunda, gösterilir halde durur.
+- `save()`: `{ order, scenes }` ile `POST /api/admin/hero`; cevap listenin yerine geçer.
+- Çizim: kaydet düğmesiyle başlık, bir durum satırı, sırayla ile rastgele arasında seçim, liste ve yeni video formu. Bir satırda küçük bir resim, ad (ya da ne gösterdiği), siteyle mi geldiği yoksa eklendiği mi, yukarı ve aşağı düğmeleri, düzenle ve gösterilip gösterilmediği için bir anahtar (`role="switch"`) vardır. Açık bir satır `Preview`'u gösterir; eklenen bir sahnede ayrıca `Settings` ve `ConfirmDialog` açan bir sil düğmesi bulunur.
+- Gösterilen son sahne gizlenemez ve silinemez, kart bunun yerine bunu söyler (`nothing_shown`). Sunucu da böyle bir listeyi reddeder.
+- Silinen sahne listeden hemen, dosyaları liste kaydedilince gider. Sitenin kendi sahneleri gizlenebilir, silinemez.
+- Hatalar: sunucunun ve `readVideo`'nun sözcükleri `words.hero.errors` anahtarlarıdır; bilinmeyen biri `words.failed` gösterir.
+
+#### `Chevron({ down })`
+İki taşıma düğmesinin küçük oku.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-legal.tsx` — bu site üzerinden kimin sattığı
 
@@ -195,7 +229,7 @@ Export edilen kabuk. `state`, `@/lib/site-fetch` içindeki `AdminState`'tir; `ne
   - setup: `AdminEmail`, `AdminSecurity`, `AdminAlerts`, `AdminPayments`, `AdminLegal`, sonra dil, erişim (yerel ya da herkese açık), landing anahtarı, bölge (`maxLength` 40), sunucu adı (`state.nameLocked` ise devre dışı), rol metni, kaydet içeren bir kart.
   - network: `Network`.
   - site: `signIn`, `signUp`, `preRegistration`, `unlimited` anahtarları; `docsUrl` ve `heartbeatUrl` girişleri (ikisi de `type=url`, `maxLength` 300, değişimde kırpılır (trim)); admin path'i `/<adminPath>` olarak gösterir; kaydet tüm `settings`'i `/api/admin/settings`'e gönderir.
-  - landing: `settings.landing` kapalıysa bir not; değilse dil anahtarı, kaydet ve `sectionOrder` sıralı listesi. Her bölümün bir genişletici (önizleme), bir görünürlük anahtarı (`role="switch"`) ve açıkken `AdminPathContext` ile sarılmış bir `Field` ağacı (`GamePicker`'a admin path'ini verir) ve görünürlüğü koruyup varsayılan metni geri yükleyen bir sıfırla düğmesi vardır.
+  - landing: `settings.landing` kapalıysa bir not; değilse düzenlenen dilin hero bölümüyle `AdminHero`, sonra dil anahtarı, kaydet ve `sectionOrder` sıralı listesi. Her bölümün bir genişletici (önizleme), bir görünürlük anahtarı (`role="switch"`) ve açıkken `AdminPathContext` ile sarılmış bir `Field` ağacı (`GamePicker`'a admin path'ini verir) ve görünürlüğü koruyup varsayılan metni geri yükleyen bir sıfırla düğmesi vardır.
 Çağıranlar: klasördeki her `page.tsx` (`docs`, `pre-registrations`, `incidents`, `landing`, kök `page.tsx`, `users`, `operations`, `network`, `setup`, `plan-requests`, `stats`, `observe`).
 Dikkat: sekme başlığı ve açıklaması uzun iç içe üçlü (ternary) ifadelerdir. Yeni bir sekme ikisine de eklenmelidir.
 
@@ -294,6 +328,36 @@ Dikkat: kurtarma kodları yalnızca React state'inde bulunur; admin "saved"e bas
 Client component. Metinlerini `dictionaries[language].admin` içinden alır. State: `enabled` (false). `words.secondRequired` (başlık) ve `words.secondRequiredText` içeren bir kart çizer, sonra `onEnabled={() => setEnabled(true)}` ile `AdminSecurity`'yi, `enabled` true olunca da `window.location.reload()` çağıran `words.secondContinue` düğmesini. Yenileme `adminState`'i yeniden sorar; artık `secondStep` true'dur ve kök `page.tsx` paneli çizer.
 Dikkat: düğme adım açılır açılmaz görünür ve yenileme henüz kopyalanmamış kurtarma kodlarını kaybettirir, önce kaydet.
 
+### `Ansekai/frontend/src/app/[admin]/video-file.ts`: gönderilmeden önce panelin bir video hakkında öğrendikleri
+
+İçinde React yoktur, onu yalnızca `admin-hero.tsx` kullanır.
+
+#### `type ReadVideo`
+`file` (seçildiği haliyle), `still` (ilk karesinin resmi), `preview` (o resmin bu tarayıcıdaki adresi), `width`, `height`, `sky` (bir renk) ve `words` (açık ya da koyu).
+
+#### `mostWide` = 2560, `mostBytes` = 1.9 MB
+Yapılan en geniş resim ve onun en büyük boyutu. Sunucu bir resim için 2 MB alır.
+
+#### `picture(canvas, type, quality)`, `average(canvas, left, top, width, height)` (özel)
+Promise olarak `canvas.toBlob` ve canvas'ın, boyunun oranlarıyla verilen bir parçasının ortalama rengi. Parçayı 16x16 piksele çizer ve onları toplar.
+
+#### `readVideo(file, tall)`
+Dosyayı sayfada olmayan bir `<video>` içinde açar ve bir `ReadVideo` döndürür. Mesajı sorunun adı olan bir `Error` fırlatır:
+
+| Ad | Ne zaman |
+|---|---|
+| `file_too_large` | 16 MB'tan büyük |
+| `unreadable` | bu tarayıcı oynatamıyor ya da 15 saniye içinde ilk karesi gelmedi |
+| `upright`, `wide` | ilk video eni boyundan büyük, telefon için olan boyu eninden büyük olmalı |
+| `small` | uzun kenarı 1280 pikselden küçük |
+| `long` | 60 saniyeden uzun |
+| `invalid_picture` | ilk kareden 1.9 MB'ın altında bir resim çıkmadı |
+
+İlk kare resim olur. WebP olarak, WebP yazmayan bir tarayıcıda JPEG olarak yazılır; yeterince küçülene kadar önce 0.84, sonra 0.72 ve 0.6 kalitesiyle. `sky`, üstteki yüzde 12'nin ortalamasıdır. `words`, başlığın duracağı yer koyuysa (255 üzerinden 165'in altında parlaklık) `light` olur; yönetici bunu değiştirebilir. Sonda dosyanın adresi tarayıcıya geri verilir.
+
+#### `sendFile(body, kind, adminPath, onProgress)`
+Baytlarla `application/octet-stream` olarak `POST /api/admin/hero/upload?kind=video|picture`. `XMLHttpRequest` kullanır, çünkü `fetch` bir yüklemenin nereye vardığını söylemez. 201'de dosyanın id'siyle çözülür, yoksa sunucunun sözcüğü ya da `failed` ile reddedilir.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlamı |
@@ -318,11 +382,17 @@ Dikkat: düğme adım açılır açılmaz görünür ve yenileme henüz kopyalan
 | Rollout canary | 0..10080 dk | giriş (7 gün) |
 | Code input (email) | 6-7 karakter | pattern `[0-9 ]{6,7}` |
 | Second-factor code | en fazla 12 karakter | `maxLength` |
+| Başlığın arkasındaki sahneler | 20 (`mostScenes`) | o zaman yeni ekleme düğmesi kapanır |
+| Video | 16 MB, 60 sn, 1280 piksel ya da üstü | `readVideo`; sunucu boyutu ve türü yeniden denetler |
+| Bir videonun resmi | 2560 piksel genişlik, 1.9 MB | ilk kareden yapılır |
+| Bir sahnenin metni | 300 karakter | giriş `maxLength` |
 | Header | `X-Ansekai-Admin` | gizli admin path, her admin çağrısında gönderilir |
 
 ## Dikkat edilecek şeyler
 
 - Her admin çağrısı `X-Ansekai-Admin` ister. Bu başlık olmadan yazılan yeni bir fetch sunucu tarafından reddedilir.
+- `AdminHero`'nun kendi kaydet düğmesi vardır, altındaki bölüm editörününki sahneleri kaydetmez.
+- Gönderilip hiçbir sahnede kaydedilmeyen bir dosya sunucuda en az bir gün kalır, sonraki bir kayıt onu götürür. Kaydetmeden sayfayı yenilemek taslağı ve listenin yeni sahnelerini kaybettirir.
 - Gizli girişler (Telegram token'ı, Discord webhook'u, parola alanları) asla önceden doldurulmaz. Boş değer "koru" demektir; silmek için tam o alan için boş bir string gönderilir (`AdminAlerts` içindeki `remove` bunu yapar).
 - `AdminPanel`, `settings.language`'i admin arayüzünün dili, `editing`'i ise landing metninin dili olarak tutar. Bunlar farklı şeylerdir.
 - Landing kaydı yalnızca `defaultContent`'ten farkı saklar (`changedFrom`). Sıfırla düğmesi `visible`'ı korur ama her metni varsayılana döndürür.
@@ -342,4 +412,5 @@ Dikkat: düğme adım açılır açılmaz görünür ve yenileme henüz kopyalan
 2. **Setup sekmesine bir kart ekleme.** `AdminAlerts` gibi `admin-<name>.tsx` oluşturun (props `words`, `adminPath`, mount'ta `X-Ansekai-Admin` başlığıyla fetch, yüklenene kadar `null` dönme), metinlerini sözlüğe ekleyin, `admin-panel.tsx` içinde import edin ve setup bloğuna `{tab === "setup" && <AdminName .../>}` yerleştirin. Sunucu rotası `/api/admin/<name>` mevcut olmalıdır.
 3. **Yeni bir uyarı kanalı ekleme.** `admin-alerts.tsx` içinde `type Alerts`'e bir alan, bir state ve bir giriş ekleyin, `save` gövdesine dahil edin, sunucu hata kodunu `save` içindeki `errors` haritasına ekleyin ve `test()` içindeki `names` haritasına ekleyin. Sunucu tarafı `sent[channel]` ile cevap vermelidir.
 4. **Metrik grafiği ekleme.** Sunucu anahtarı her metrik noktasına koymalıdır. `admin-metrics.tsx` içinde ızgaraya bir `chart(title, [{ key, label, slot }], formatter)` çağrısı ve sözlük etiketini ekleyin. `@/lib/metrics` içinden bir biçimlendirici kullanın (`count`, `bytes`, `milliseconds`, `percent`).
-5. **Kullanıcı bağlam menüsüne öğe ekleme.** `admin-panel.tsx` içinde `AccountActions`'a bir `onX` prop'u, `onClose()` sonra `onX(account)` çağıran `role="menuitem"` taşıyan bir düğme, `Users` içinde yeni bir `/api/admin/users/<x>` rotasına POST eden ve `version`'ı artıran bir async fonksiyon ekleyin ve `<AccountActions>` çizilen yerde prop olarak geçirin.
+5. **Açılış sayfasının bir sahnesine ayar ekleme.** Alanı `lib/hero.ts` içindeki `SavedScene`'e ekleyin ve `sceneOf`'ta kullanın, `admin-hero.tsx` içindeki `Settings`'e bir giriş koyun, `insert()` içinde sahneye yazın ve sunucunun onu `hero::read` içinde (`backend/src/site/hero.cpp`) tutmasını sağlayın: tanımadığı alanlar atılır.
+6. **Kullanıcı bağlam menüsüne öğe ekleme.** `admin-panel.tsx` içinde `AccountActions`'a bir `onX` prop'u, `onClose()` sonra `onX(account)` çağıran `role="menuitem"` taşıyan bir düğme, `Users` içinde yeni bir `/api/admin/users/<x>` rotasına POST eden ve `version`'ı artıran bir async fonksiyon ekleyin ve `<AccountActions>` çizilen yerde prop olarak geçirin.

@@ -291,9 +291,6 @@ Bir Kura yazma hatasını bir cevaba çevirir: `TooLarge` 413 `file_too_large` v
 #### `named(response, access)` (özel)
 `X-Ansekai-Files` header'ını ekler (bu oyunun dosya baytlarının nereye gitmesini istediği, `file_road(access)`'ten gelir) ve `players::name_protocol`'ü çalıştırır. Bir oyun istemcisine verilen her cevap buradan geçer.
 
-#### `struct Range` (özel)
-Bir bayt aralığının `offset` ve `length` değerleri.
-
 #### `text_field(body, name)` ve `optional_text(body, name)` (özel)
 Bir JSON nesnesinin string alanını okurlar: birincisi alan eksikse ya da string değilse boş string verir; ikincisi `nullopt` verir.
 
@@ -323,9 +320,6 @@ Boş token: oyuncu yok, hata yok. Aksi halde `players::session_player` şunlarda
 
 #### `http_call(request, method)` (özel)
 Beş JSON rotasının handler'ı. Nesne olan bir JSON gövde gerekir (400 `invalid_request`). `players::request_access(request, "storage")` oyunu key ile bulur (401 `invalid_key`), sonra `check_gate` (durdurulmuş oyun, sınırlar, adresler). `client_call`'ı çağırır ve `named` ile sarar.
-
-#### `parse_range(header, size, invalid)` (özel)
-Tek bir `Range: bytes=...` header'ını ayrıştırır. Birden çok aralık ya da bozuk biçim `nullopt` verir (dosyanın tamamı gönderilir). Biçimler: `first-last`, `first-` (sona kadar), `-N` (son N bayt). Son değer boyuta sıkıştırılır. Başlangıç boyuta eşit ya da büyükse veya boş bir dosyada sonek biçimi kullanılırsa `invalid` ayarlanır (çağıran 416 cevaplar). Örnek: 1000 baytlık bir dosyada `bytes=0-99` offset 0, length 100 verir.
 
 #### `url_encode(text)` (özel)
 Harfler, rakamlar ve `-._~` dışındaki her şeyi yüzde ile kodlar. `open_tunnel` içinde sahte sorguyu kurmak için kullanılır.

@@ -39,7 +39,7 @@ Herkese açık fonksiyonları kimlerin çağırdığı (grep ile kontrol edildi)
 - `mail::configure`, `mail::run`: yalnızca `src/main.cpp`.
 - `mail::enabled`: `src/auth/codes.cpp` (mail kodu vermeden önce bunu kontrol eder).
 - `mail::client_address`: `src/auth/routes.cpp` (ziyaretçi adresini "giriş yapıldı" mailine koyar).
-- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`.
+- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/game_mail/routes.cpp` (`tell_owner`).
 
 ## Dosyalar
 
@@ -66,7 +66,7 @@ Başlık dosyası hangi maillerin var olduğunu (şablon adları) ve dört fonks
 | `kPreRejected` | `pre_rejected` | Yönetici reddetti. |
 | `kGameCreated` | `game_created` | Bir oyun oluşturuldu. |
 | `kGameDeleted` | `game_deleted` | Bir oyun silindi. |
-| `kSecurityChanged` | `security_changed` | Bir oyunun oyuncularının giriş yapma veya token saklama biçimi değişti (deploy anahtarları da dahil). |
+| `kSecurityChanged` | `security_changed` | Bir oyunun oyuncularının giriş yapma veya token saklama biçimi değişti (deploy anahtarları ve bir oyunun mail hesapları da dahil). |
 | `kPlanChanged` | `plan_changed` | Bir hesabın planı değişti. |
 | `kPlanRequested` | `plan_requested` | Bir hesap plan istedi; yöneticilere gönderilir. |
 | `kPlanRequestRejected` | `plan_request_rejected` | Yönetici isteği reddetti. |
@@ -152,7 +152,7 @@ Metnin kalbi. Parametreler: şablon adı, dil (`tr` Türkçe demektir, başka he
 - `pre_registered`, `pre_approved` (login'e düğme), `pre_rejected`.
 - `game_created`: konu oyun adı + "is ready"; `Game` bilgisi ve `region` boş değilse `Region`; "Open the game" düğmesi.
 - `game_deleted`: "Gone for good on" bilgisi = `purge` değeri; not, verinin o zamana kadar saklandığını söyler.
-- `security_changed`: `change` değerini okur: `deploy_key` (eylem `created`, `scopes`, yoksa silindi; Key ve Scopes bilgileri ", " ile birleştirilir), `auth_method` (`method` değeri `email_password`, `guest`, `google` veya ham değer; `enabled` bool), `google_clients` (`clientIds` listesi, boşsa "None"), `guest_cleanup` (`days`, 0 = Off) ve başka her değer token ayarları olarak ele alınır (`type`, `days`, 0 = Forever). Daldan sonra konuyu, başlığı ayarlar, `Game` bilgisini en başa ekler, bir not ve dashboard'a düğme ekler.
+- `security_changed`: `change` değerini okur: `deploy_key` (eylem `created`, `scopes`, yoksa silindi; Key ve Scopes bilgileri ", " ile birleştirilir), `mail_account` (eylem `saved`, `deleted` veya `main`; bir kayıt adres söylediyse Address bilgisi), `auth_method` (`method` değeri `email_password`, `guest`, `google` veya ham değer; `enabled` bool), `google_clients` (`clientIds` listesi, boşsa "None"), `guest_cleanup` (`days`, 0 = Off) ve başka her değer token ayarları olarak ele alınır (`type`, `days`, 0 = Forever). Daldan sonra konuyu, başlığı ayarlar, `Game` bilgisini en başa ekler, bir not ve dashboard'a düğme ekler.
 - `plan_changed`: `plan` içeren başlık.
 - `plan_requested`: yöneticilere; Account (`account`, hesabın e-postası), Kind (`kind`), Plan bilgileri. Başvuruda yazılanlar (ad, şirket) admin tarafındaki Plan başvuruları sayfasında kalır.
 - `plan_request_rejected`: `plan` adını belirtir; dashboard'a düğme.

@@ -2,24 +2,25 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir (game backend): çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık web sitesi ("karşılama sayfası", landing page), `Ansekai/frontend` içinde bulunan bir Next.js uygulamasıdır. `Ansekai/frontend/src/components/site` klasörü bu karşılama sayfasının görsel parçalarını (widget) barındırır. Bu bölüm alfabetik sırayla ilk 13 dosyayı kapsar: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-village`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status` ve `physics-2d`.
+Ansekai bir oyun backend'idir (game backend): çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık web sitesi ("karşılama sayfası", landing page), `Ansekai/frontend` içinde bulunan bir Next.js uygulamasıdır. `Ansekai/frontend/src/components/site` klasörü bu karşılama sayfasının görsel parçalarını (widget) barındırır. Bu bölüm alfabetik sırayla ilk 14 dosyayı kapsar: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `missing-page`, `network-status` ve `physics-2d`.
 
-Hemen hepsi "sunumsal"dır (presentational): sayfa (`src/app/page.tsx`) ya da hata sayfaları metni ve veriyi prop olarak verir, bileşen yalnızca çizer. Birkaçı elle bir `<canvas>` üzerine (connection-lanes, physics-2d) ya da three.js ile WebGL'de (hero-village) çizer. Kumi, Ansekai'nin görsel (düğüm grafiği, node graph) betik düzenleyicisidir; `kumi-preview` ve `kumi-tour` yalnızca onun bir resmini gösterir. Her bileşenin yanında bir CSS modülü vardır (aynı ad artı `.module.css`).
+Hemen hepsi "sunumsal"dır (presentational): sayfa (`src/app/page.tsx`) ya da hata sayfaları metni ve veriyi prop olarak verir, bileşen yalnızca çizer. İkisi elle bir `<canvas>` üzerine çizer (connection-lanes, physics-2d), biri bir resim ve bir video gösterir (hero-scene). Kumi, Ansekai'nin görsel (düğüm grafiği, node graph) betik düzenleyicisidir; `kumi-preview` ve `kumi-tour` yalnızca onun bir resmini gösterir. Her bileşenin yanında bir CSS modülü vardır (aynı ad artı `.module.css`).
 
-Aşağıda geçen iki terim: "client component", en üstünde `"use client"` bulunan, tarayıcıda çalışan ve state ile effect kullanabilen bir React bileşenidir. "Server component" ise bu satırı taşımaz ve sunucuda render edilir. Burada `"use client"` olan dosyalar: code-tabs, connection-lanes, faq, gauge, hero-village, kumi-tour, launch-chart, network-status, physics-2d. Olmayanlar: engine-strip, game-marquee, kumi-preview, lost-page.
+Aşağıda geçen iki terim: "client component", en üstünde `"use client"` bulunan, tarayıcıda çalışan ve state ile effect kullanabilen bir React bileşenidir. "Server component" ise bu satırı taşımaz ve sunucuda render edilir. Burada `"use client"` olan dosyalar: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, launch-chart, missing-page, network-status, physics-2d. Olmayanlar: engine-strip, game-marquee, kumi-preview, lost-page.
 
 ## Baştan sona nasıl çalışır
 
 ```
 src/app/page.tsx (landing)           src/app/not-found.tsx, error.tsx, global-error.tsx
    |                                       |
-   | passes text + data (props)            | LostPage(code,title,text,ways,go)
+   | passes text + data (props)            | LostPage(code,title,text,ways,go), the 404 through missing-page.tsx
    v                                       v
  EngineStrip, Faq, GameMarquee,         lost-page.tsx
  Gauge, KumiTour(+KumiPreview),
  NetworkStatus, ConnectionLanes,
- CodeTabs, LaunchChart, Physics2d, HeroVillage
+ CodeTabs, LaunchChart, Physics2d, HeroScene
    |
+   +-- scenes from src/lib/hero.ts     (HeroScene)
    +-- data from src/lib/site-data.ts  (codeSamples, launchNight)
    +-- data from /api/site/status      (NetworkStatus; route added by add_status_routes in backend/src/site/status.cpp)
    +-- regions from src/lib/use-regions (NetworkStatus ping bars)
@@ -113,33 +114,24 @@ Stil: `gauge.module.css`.
 #### `Gauge({ value, label, fill })`
 Client component. `running` state'i (başta false). Bir effect `IntersectionObserver` oluşturur; öğe ilk kez görülünce `running`'i true yapar ve bağlantıyı keser, yani bir kez oynar. `track = circumference*0.75`; `offset = track*(1 - (running ? fill : 0))`. 135 derece döndürülmüş iki daire çizer (boşluk altta kalsın diye): gri iz (track) ve renkli dolgu (`track circumference` stroke-dasharray, dashoffset `offset`); ve çalışırken `135 + fill*270` derece döndürülen bir ibre grubu. CSS geçişleri (transition) değişimi canlandırır. SVG'nin altında: büyük `value` metni ve `label`. SVG `aria-hidden`'dır; anlamı metin taşır. `app/page.tsx` içinde `gaugeFills`'ten gelen dolgu değerleriyle çağrılır.
 
-### `Ansekai/frontend/src/components/site/hero-village.tsx` — hero'nun arkasındaki 3B karlı köy
+### `Ansekai/frontend/src/components/site/hero-scene.tsx`: başlığın arkasındaki resim ve video
 
-En büyük dosya. Alacakaranlıkta düşük poligonlu (low-poly) karlı bir köyü, sıcak ışıklı pencereleri, yağan karı ve oyuncak bir treni three.js (bir WebGL kütüphanesi) ile çizer. Modeller Kenney Holiday Kit'tendir (CC0) ve hepsi tek bir `/models/village/village.glb` dosyasında birleştirilmiştir (38 dosya yerine yaklaşık 280 KB). 3B hazır olana kadar hareketsiz bir poster resmi görünür. Stil: `hero-village.module.css`.
+Açılış sayfasının başlığının arkasında duran şey: `lib/hero.ts` sahnelerinden biri. Önce bir resim gelir, sonra tam o resimle başlayan videosu. Stil: `hero-scene.module.css`.
 
-#### Sabitler
-`pack = "/models/village/village.glb"`. `posters = { desktop: "/landing/village-desktop.webp", phone: "/landing/village-phone.webp" }`. `models`, kısa adları (wall, corner, window, windowB, doorway, roofSlope, chimney, roofGreen, chimneyGreen, porch, logs, locomotive, tender, wagon, presentB, patch, ridge, gable, pine, pineB, pineC, festive, snowman, lantern, reindeer, sled, present, presentRound, rocks, rocksLarge, rocksSmall, fir, pile, bunker, fence, bench, wreath, lights) glb içindeki sahne adlarına eşler (örneğin `cabin-wall`, `tree-snow-a`). `sky` (üst/orta/ufuk renkleri) ve `fog` (0xe8cbe3). `frameMs = 1000/30`: saniyede en çok 30 kare çizer ("fazlası makineyi yalnızca ısıtırdı").
+Hangi sahnenin gösterileceğine burada karar verilmez. `app/page.tsx`, bu bileşenden önce bölümün içine `heroStyle`'ın kurallarını ve `heroPick`'in betiğini koyar. Betik, bölümden hiçbir şey çizilmeden sahnenin id'sini bölümün `data-hero` özniteliğine yazar, kurallar da ona ait resmi gösterir. İki fonksiyon da `lib` rehberindedir ([hero.ts](../frontend-lib/part-1.md)).
 
-#### Tipler `Three`, `Object3D`, `Model`, `Asset`, `Merge`
-Tip takma adları (type alias). Three en üstte yalnızca tip olarak içe aktarılır; gerçek kütüphane dinamik olarak yüklenir, böylece ilk JS paketinin (bundle) dışında kalır.
+#### `HeroScene({ scenes })`
+Client component. `scenes`, `heroScenes`'in listesidir: ziyaretçinin görebileceği bütün sahneler. State: `scene` (videosu oynayan sahne, yalnızca resmi alanlar için `null`) ve `ready` (videosu oynayan sahnenin id'si, oynayana kadar `null`).
 
-#### `HeroVillage({ className })`
-Client component. `ready` state'i. react-dom'dan `preload(pack, {as:"fetch", ...low priority})` çağırır, böylece dosya sayfayla birlikte inmeye başlar. Bir effect `three`, `GLTFLoader`, `SkeletonUtils`, `BufferGeometryUtils` ve meshopt kod çözücüsünü paralel yükler (dosya meshopt ile sıkıştırılmıştır); glb'yi yükler; istenen her sahneyi adıyla bularak `assets`'i oluşturur (biri yoksa `the pack has no <name>` hatası fırlatır ve catch sessizce posteri bırakır); iptal edilmemişse `start(...)` çağırır ve `ready`'yi ayarlar. Cleanup `cancelled`'ı ayarlar ve `stop()` çağırır. `data-ready={ready}` taşıyan (CSS posterden canvas'a çapraz geçiş yapar), `aria-hidden` olan bir div çizer; içinde uzun ekranlar için (`max-aspect-ratio: 1/1`) telefon posterli bir `<picture>` ve düz bir `<img>` masaüstü posteri (`fetchPriority="high"`, düz img olduğundan optimizer ek bir adım eklemez) vardır. Hatalar bilerek yutulur.
+- **Resimler.** Her sahne için bir `<picture data-scene={id}>`: sahnenin dikey resmi varsa `heroTall`'a uyan pencereler için o, ayrıca ne gösterdiğini söyleyen metniyle 2560x1440'lık bir `<img>`. CSS bütün `<picture>`'ları gizler, `heroStyle`'ın kuralları birini gösterir. Resimler `loading="lazy"` olduğu için gizli olanların dosyaları hiç yüklenmez.
+- **Hangi video.** Bir effect, çevresindeki bölümün `data-hero` değerini okur ve o sahneyi alır. Sitenin başka bir sayfasından gelen biri için sayfanın betiği çalışmaz, o zaman ilk sahne gösterilir.
+- **Videosuz.** `prefers-reduced-motion: reduce` varsa ya da tarayıcı veri tasarrufu istediğini söylüyorsa (`navigator.connection.saveData`) resim kalır ve videodan hiçbir şey yüklenmez. Hareket ayarı değişirse hemen uyulur.
+- **Dinlenme.** Bir `IntersectionObserver`, video görünürken onu oynatır, görünmezken durdurur.
+- **Menü yok.** Bir effect bütün bölümün `contextmenu` olayını durdurur. Bazı tarayıcılar videoyu üstündeki her şeyin altında arar ve onun menüsünü açar, bu yüzden ilk ekranda sağ tıklamanın hiç menüsü yoktur.
+- **Video.** `muted`, `loop`, `playsInline`, `aria-hidden`, sekme sırasının dışında; resim içinde resim ve başka bir cihazda oynatma kapalı. Kaynaklarında önce dikey dosyalar gelir, her biri `media={heroTall}` ile, sonra yatay olanlar; tarayıcı oynatabildiği ilkini alır. `onPlaying`, sahnesinin id'sini `ready` içine koyar ve CSS videoyu ancak o zaman gösterir (`data-ready`). Hareket ayarı değişirse `ready` yeniden boşalır, böylece yeni bir video da ilki gibi resminin arkasında bekler. O anda altındaki resimle aynı görünür.
 
-#### `start(element, three, clone, merge, assets)`
-Sahneyi kurar ve çalıştırır; bir durdurma fonksiyonu döndürür. Bir WebGLRenderer oluşturur (antialias, piksel oranı en çok 1.5, VSM gölgeler, `autoUpdate = false` ve bir kez `needsUpdate = true`: köy hareket etmediği için gölgeler bir kez çizilir, ACES tone mapping). Sahne: gradyan arka plan, 30..95 doğrusal sis, hemisphere ışığı, 1536 gölge haritalı, bias -0.0008 ve normalBias 0.04 olan (çizgili öz-gölgelenmeyi önler) tek bir ay yönlü ışığı. `build` ve `snowfall` çağrılır. Kamera: perspektif, near 8, far 140 (near düzlemini en yakın nesneye yakın tutmak derinliği hassas tutar, böylece değen yüzler titremez). `resize()`: boyutu, en-boy oranını ayarlar; dar ekranlarda (oran 1'in altında) fov 44 ve bakış yüksekliği 8.6, aksi halde 36 ve 6.5; sonra render eder. `render(time, delta)`: kamera (-4,10,40) noktasında sabittir ve (-3, look, -4) noktasına bakar (herhangi bir kayma ince kütükleri titretir), hareketlileri ve karı günceller, render eder. `loop(stamp)`: requestAnimationFrame; görünür değilse ya da `frameMs`'ten az süre geçmişse atlar; bir three Timer kullanır; delta 0..0.1 aralığına sıkıştırılır. Bir ResizeObserver ve bir IntersectionObserver (görünürlük bayrağı). Reduced motion'da yalnızca tek bir hareketsiz kare render eder ve döngü yoktur. Durdurma fonksiyonu: frame'i iptal eder, observer'ları keser, her Mesh ve Points'in geometri ve materyallerini, arka plan dokusunu ve renderer'ı dispose eder, canvas'ı kaldırır.
-
-#### `gradient(three)`
-`sky` kullanarak (0, 0.5, 0.72, 1 duraklarıyla) dikey gradyanlı 4x256'lık bir canvas yapar ve sRGB bir CanvasTexture döndürür. Alacakaranlık göğü.
-
-#### `snowfall(three, scene)`
-`Points` nesnesi olarak 900 kar tanesi. Başlangıç konumları x'te (-30..30), y'de (0..18), z'de (-30..28) rastgeledir; hızlar 0.5..1.3. Kar tanesi dokusu 32px'lik radyal gradyanlı bir canvas'tır. `{ update(delta) }` döndürür: her tanesini x'te sinüs rüzgarı ve sürüklenmeyle hareket ettirir, `speed*delta` kadar düşürür; y = 0'ın altına inince y = 18'de yeni rastgele bir x ile yeniden başlar; `needsUpdate` bayrağını ayarlar. Math.random kullanır, dolayısıyla kar her ziyarette farklıdır.
-
-#### `bake(three, merge, scene, apart)`
-Performans adımı. Hareketsiz her mesh'i materyal başına tek bir mesh'te birleştirir (birkaç yüz draw call bir avuca iner). Atası `apart` içinde olan mesh'leri (hareketli şeyler ve zemin) atlar. Tüm modeller tek bir renk haritası materyalini paylaşır, bu yüzden `map` içeren ilk materyal paylaşılan "atlas" anahtarı olur. Her mesh için: geometriyi kopyala (indekssiz, non-indexed), küçük normalize tamsayı öznitelikleri (position/normal/uv) Float32'ye çevir (dünya koordinatları tamsayıya sığmaz), dünya matrisini uygula, aynalanmış parçaları (negatif determinant) her üçgenin iki köşesini değiştirerek düzelt, position/normal/uv dışındaki tüm öznitelikleri at, eksikse boş uv ekle ya da normalleri hesapla. Sonra özgün mesh'leri kaldırır, her grubu birleştirir, geçici nesneleri dispose eder ve birleşmiş mesh'leri cast ve receive shadow ile ekler. Dizi (array) materyalli mesh'leri atlar.
-
-#### `build(three, clone, merge, assets, scene)`
-Köyü kurar ve hareketliler için `{ update(time) }` döndürür. Adımlar: tüm asset materyallerinde gölgeleri aç ve roughness 0.85 / metalness 0 ayarla; bir `warmth` emissive materyali (ışıklı odalar); yardımcı `piece(name, parent, x, y, z, turn, scale)` bir asset'i klonlar ve yerleştirir; yardımcı `cabin(x, z, long, turn, scale, lodge)` kat başına wall, window, corner, doorway parçalarından bir ev kurar (lodge: iki kat, kütük köşeler, sundurma, yeşil çatı), 1. hücrede ridge ve bacası olan bir çatı sırası (çakışmalar z-fight yapmasın diye dönüşümlü hücreler 0.012 yükseltilir), dört gable (0.03 içeri alınmış, aynalı yarılar `scale.x = -1` ile), bir çelenk ve pencereler parlasın diye içte emissive bir kutu. Sonra: 200x200 kar zemin düzlemi; sabit noktalarda sekiz kulübe; 17 sabit ağaç (rastgele dönüşlü); tohumlu bir üreteçten (`seed = 7`, Park-Miller `*16807 % 2147483647`, böylece her ziyarette aynı) 110 dağınık ağaç ve kaya; açık meydandaki (`abs(x)<13 && z>-16`), bir eve yakın (< 4.5) ya da önde (`z > 9 - abs(x)*0.1`) noktalar reddedilir; meydan: süslü bir ağaç, iki torus ray, 40 travers, `[0, 0.36, 0.7, 1.08]` boşluklarıyla 0.35 rad/s hızla 2.7 yarıçaplı bir daire üzerinde hareket eden dört vagonlu tren (`locomotive, tender, wagon, wagon`), beş hediye; altı kar yaması; kardan adam, bank, kızak, hediyeler, yönü sallanan bir ren geyiği, kayalar, yığın (pile), sığınak (bunker), çitler, ışıklar, dört fener. Tren, ren geyiği ve zemin `apart` kümesine konur, gölge atmaları kapatılır (bir kez çizilen gölge haritası eski bir gölge bırakırdı), sonra `bake` çalışır. Not: ağaçlardan kaçınmak için kullanılan `houses` listesi kulübe listesinden biraz farklıdır (ikinci ev (2.6,-1.8) iken kulübe (3.4,-2.4); beşinci ev -10.6 yerine (-2.6,-10)), yani yaklaşıktır.
+#### `hero-scene.module.css`
+`.fill`, bölümü `object-fit: cover` ve `var(--hero-focus) 72%` konumuyla kaplar: geniş bir pencerede önce gökyüzü kırpılır, yerde duran şey kalır. İmleci almaz. `.cover`, resmin ve videonun tamamının üstünde duran bir `div`'dir: sayfadaki hiçbir şey onlara ulaşmaz, sözlerin arkasına da yumuşak bir gölge (`--hero-shade`) koyar. Değişkenler `heroStyle`'dan gelir.
 
 ### `Ansekai/frontend/src/components/site/kumi-preview.tsx` — bir editör penceresi içinde çizilmiş Kumi grafiği
 
@@ -203,7 +195,7 @@ Client component. `hovered` state'i (indeks ya da null). `move` (çizim alanınd
 
 ### `Ansekai/frontend/src/components/site/lost-page.tsx` — 404, hata ve genel hata sayfaları için ortak düzen
 
-Stil: `lost-page.module.css`. `Logo` ve `Arrow` bileşenlerini kullanır. `app/not-found.tsx`, `app/error.tsx` ve `app/global-error.tsx` tarafından içe aktarılır.
+Stil: `lost-page.module.css`. `Logo` ve `Arrow` bileşenlerini kullanır. `missing-page.tsx` (404), `app/error.tsx` ve `app/global-error.tsx` tarafından içe aktarılır.
 
 #### `type Icon`, `type Way`
 Icon şunlardan biridir: home, panel, docs, retry, mail. `Way` dışa aktarılır (hata sayfaları ondan diziler kurar). `Way = { title, text, icon, tone: "brand"|"green"|"pink", href?, onClick? }`: bir çıkış yolu, ya bir bağlantı ya da bir düğme (örneğin "tekrar dene").
@@ -215,7 +207,12 @@ Her simge için SVG yol çizimlerinin kaydı (record).
 Özel (private). Kart içeriğini çizer (`data-tone` taşıyan simge, başlık, küçük metin, `aria-label={go}` olan bir ok). `way.onClick` varsa bir `<button>`; yoksa `href` "/" ile başlıyorsa bir Next `Link` (istemci tarafı gezinme); aksi halde düz bir `<a>` (harici ya da mailto). Uç durum: ne onClick ne href olan bir Way, `<a href={undefined}>` çizer.
 
 #### `LostPage({ code, title, text, ways, go, warm = false })`
-Logolu (`"/"` adresine bağlanır) ve köşede hata `code`'u olan bir başlık; h1 başlık, bir metin ve `way.title` ile key verilmiş kartlardan oluşan bir nav (`aria-label={title}`) içeren main (başlıklar benzersiz olmalıdır). `data-warm`, `warm` bayrağıdır (CSS daha sıcak bir görünüm seçer). `app/error.tsx` ve `app/global-error.tsx` `warm` geçirir; `app/not-found.tsx` geçirmez. İçe aktarımlar: `Logo` `@/components/logo`'dan, `Arrow` `@/components/ui/arrow`'dan.
+Logolu (`"/"` adresine bağlanır) ve köşede hata `code`'u olan bir başlık; h1 başlık, bir metin ve `way.title` ile key verilmiş kartlardan oluşan bir nav (`aria-label={title}`) içeren main (başlıklar benzersiz olmalıdır). `data-warm`, `warm` bayrağıdır (CSS daha sıcak bir görünüm seçer). `app/error.tsx` ve `app/global-error.tsx` `warm` geçirir; `MissingPage` geçirmez. İçe aktarımlar: `Logo` `@/components/logo`'dan, `Arrow` `@/components/ui/arrow`'dan.
+
+### `Ansekai/frontend/src/components/site/missing-page.tsx`: sitenin dilinde 404 sayfası
+
+#### `MissingPage()`
+Prop'suz bir client component. Yazıları ve dokümanların adresini `useSite()`'tan alır ve `LostPage`'i ana sayfaya (`/`), panele (`/dashboard`) ve sitenin dokümanları varsa onlara giden yollarla çizer. Tarayıcıda sorar: 404 her rotaya aittir ve sunucuda soran bir 404, `lib/pages` sayfalarının düz HTML olarak derlenmesini engellerdi. Çağıran: `app/not-found.tsx`.
 
 ### `Ansekai/frontend/src/components/site/network-status.tsx` — canlı ping çubukları ve günlük çalışma süresi (uptime) şeridi
 
@@ -276,11 +273,7 @@ Dışa aktarılan client component. `rootMargin: "400px"` olan bir `Intersection
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `pack` (hero-village) | `/models/village/village.glb` | Birleştirilmiş tek model dosyası, yaklaşık 280 KB |
-| `frameMs` (hero-village) | 1000/30 | Köy saniyede en çok 30 kare render eder |
-| pixel ratio cap (hero-village) | 1.5 | Renderer çözünürlük sınırı |
-| snow `count` | 900 | Kar taneleri |
-| scatter placed | 110 | Ağaçlar ve kayalar, seed 7 |
+| `<img>` boyutu (hero-scene) | 2560x1440 | Resmin yerini tutar, CSS onu bölümün tamamına yayar |
 | `ceiling` (launch-chart) | 500 | Grafiğin tepesi, K oyuncu |
 | `badShare` (network-status) | 0.05 | Kesinti dakikası yüzde 5 ya da üstü olan gün "down" sayılır |
 | `/api/site/status` | bir kez getirilir, no-store | Uptime verisinin kaynağı |
@@ -296,9 +289,9 @@ Dışa aktarılan client component. `rootMargin: "400px"` olan bir `Intersection
 
 ## Can yakan noktalar
 
-- Her animasyonlu bileşen effect'inde kendi arkasını toplamalıdır: frame'leri iptal et, observer'ları kes ve (hero-village, physics-2d) GPU ya da wasm nesnelerini serbest bırak. Box2D wasm nesneleri açık bir `.delete()` ister; unutmak wasm belleğini sızdırır.
-- hero-village: glb sahne adları `models` eşlemesiyle birebir uyuşmalıdır, yoksa 3B sessizce hiç görünmez (poster kalır). Gölgeler bir kez çizilir, bu yüzden hareket eden her şeyin `castShadow`'u false olmalı ve `apart` kümesinde olmalıdır. Kamera bilerek sabittir.
-- `bake`, tüm parçalar yerleştirildikten sonra çalışmalıdır; sonradan eklenen parçalar birleştirilmez.
+- Her animasyonlu bileşen effect'inde kendi arkasını toplamalıdır: frame'leri iptal et, observer'ları kes ve (physics-2d) wasm nesnelerini serbest bırak. Box2D wasm nesneleri açık bir `.delete()` ister; unutmak wasm belleğini sızdırır.
+- hero-scene: aynı bölümde `heroStyle`'ın `<style>`'ını ister. O olmadan hiçbir resim görünmez, çünkü `.scene picture` varsayılan olarak gizlidir.
+- hero-scene: video tam olarak resminin karesiyle başlamalıdır. Birinden ötekine geçiş yumuşatılmaz, en küçük fark bir sıçrama olurdu.
 - connection-lanes: `replies`, tam olarak `"HTTP"` adlı bir kipe, "drops" ise `lost` dizgisinin tam olarak `"drops"` olmasına bağlıdır.
 - Sayfada genel olan id'ler: `faq-N` (Faq), `launch-fill` (LaunchChart gradyanı), `kumi-dots` (KumiPreview deseni), `#kumi` ve `#engines` çapaları. Bir bileşeni aynı sayfada çoğaltmak çakışmaya yol açar.
 - KumiPreview parçaları yalnızca CSS ve KumiTour'un section'ındaki `data-kumi-step` özniteliği ile renklendirir; bunlar sayfa içeriğindeki nokta sayısıyla uyumlu kalmalıdır.
@@ -310,6 +303,6 @@ Dışa aktarılan client component. `rootMargin: "400px"` olan bir `Intersection
 
 - Kod sekmelerine bir dil eklemek için: `src/lib/site-data.ts` içindeki `codeSamples`'a bir `{ label, code }` girdisi ekle; `CodeTabs` hiçbir değişiklik olmadan bunu alır.
 - Yeni bir bağlantı kipi eklemek için: karşılama sayfasının `ConnectionLanes`'e verdiği `modes` listesine ekle (sayfa içeriği; `name`, `text`, `browsers`, `lost` ile); datagram benzeri davranış için `lost: "drops"` ayarla. Kip HTTP gibi yanıt göstermeliyse `ConnectionLanes` içindeki `replies` kuralını değiştir.
-- Köye model eklemek için: modeli glb paketine ekle, `hero-village.tsx` içindeki `models`'e kısa bir anahtar ve sahne adı ekle, sonra `bake` çalışmadan önce `build` içinde `piece(...)` ile yerleştir (hareket ediyorsa `apart`'a da ekle).
+- Başlığın arkasına sahne eklemek için: bunu yönetici, yönetim tarafının Landing sayfasında yapar. Siteyle birlikte gelecek bir sahnenin dosyaları `public/landing/hero/` altına, kaydı `src/lib/hero.ts` içindeki `builtIn`'e girer; `HeroScene` değişmez.
 - Kumi resmini değiştirmek için: `kumi-preview.tsx` içindeki `cards` ve `wires`'ı düzenle; bir tur noktasının vurgulaması gereken bir düğüm eklersen id'sini `physicsCards`'a ekle ya da `kumi-preview.module.css` içinde `data-kumi-step`'e bağlı bir CSS kuralı ekle.
-- Hata sayfasına yeni bir yol eklemek için: sayfanın (`app/not-found.tsx`, `app/error.tsx`, `app/global-error.tsx`) `ways` dizisine bir `Way` nesnesi (title, text, icon, tone, href veya onClick) ekle; yeni bir simge için onu `Icon` tipine ve `lost-page.tsx` içindeki `paths` kaydına ekle.
+- Hata sayfasına yeni bir yol eklemek için: sayfanın (`missing-page.tsx`, `app/error.tsx`, `app/global-error.tsx`) `ways` dizisine bir `Way` nesnesi (title, text, icon, tone, href veya onClick) ekle; yeni bir simge için onu `Icon` tipine ve `lost-page.tsx` içindeki `paths` kaydına ekle.

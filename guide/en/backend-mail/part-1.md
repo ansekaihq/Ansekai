@@ -39,7 +39,7 @@ Who calls the public functions (checked with grep):
 - `mail::configure`, `mail::run`: only `src/main.cpp`.
 - `mail::enabled`: `src/auth/codes.cpp` (it checks before it issues an email code).
 - `mail::client_address`: `src/auth/routes.cpp` (puts the visitor address into the "signed in" mail).
-- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`.
+- `mail::send` / `mail::send_to_user`: `src/auth/routes.cpp`, `src/auth/codes.cpp`, `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/site/pre_registrations.cpp`, `src/site/alerts.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/site/notify.cpp`, `src/billing/billing.cpp`, `src/game_mail/routes.cpp` (`tell_owner`).
 
 ## Files
 
@@ -66,7 +66,7 @@ A list of `inline constexpr const char *` names. The string is stored in the `te
 | `kPreRejected` | `pre_rejected` | Admin turned it away. |
 | `kGameCreated` | `game_created` | A game was created. |
 | `kGameDeleted` | `game_deleted` | A game was deleted. |
-| `kSecurityChanged` | `security_changed` | How players of a game sign in or keep tokens changed (also deploy keys). |
+| `kSecurityChanged` | `security_changed` | How players of a game sign in or keep tokens changed (also deploy keys and the mail accounts of a game). |
 | `kPlanChanged` | `plan_changed` | Plan of an account changed. |
 | `kPlanRequested` | `plan_requested` | An account asked for a plan; sent to admins. |
 | `kPlanRequestRejected` | `plan_request_rejected` | Admin rejected the request. |
@@ -152,7 +152,7 @@ The heart of the text. Parameters: template name, language (`tr` means Turkish, 
 - `pre_registered`, `pre_approved` (button to login), `pre_rejected`.
 - `game_created`: subject is game name + "is ready"; fact `Game`, and `Region` when `region` is non-empty; button "Open the game".
 - `game_deleted`: fact "Gone for good on" = `purge` value; note says data kept until then.
-- `security_changed`: reads `change`: `deploy_key` (action `created`, `scopes`, or else deleted; facts Key and Scopes joined by ", "), `auth_method` (`method` is `email_password`, `guest`, `google` or raw; `enabled` bool), `google_clients` (list `clientIds`, "None" when empty), `guest_cleanup` (`days`, 0 = Off), and any other value is treated as token settings (`type`, `days`, 0 = Forever). After the branch it sets subject, title, adds the `Game` fact at the front, adds a note and button to dashboard.
+- `security_changed`: reads `change`: `deploy_key` (action `created`, `scopes`, or else deleted; facts Key and Scopes joined by ", "), `mail_account` (action `saved`, `deleted` or `main`; the fact Address when a save named one), `auth_method` (`method` is `email_password`, `guest`, `google` or raw; `enabled` bool), `google_clients` (list `clientIds`, "None" when empty), `guest_cleanup` (`days`, 0 = Off), and any other value is treated as token settings (`type`, `days`, 0 = Forever). After the branch it sets subject, title, adds the `Game` fact at the front, adds a note and button to dashboard.
 - `plan_changed`: title with `plan`.
 - `plan_requested`: to admins; facts Account (`account`, the email of the account), Kind (`kind`), Plan. The words of the request (name, company) stay on the Plan requests page of the admin side.
 - `plan_request_rejected`: names the `plan`; button to dashboard.

@@ -38,9 +38,9 @@ request -> site::gate()
              /api/game with two game names? -> 400 game_mismatch
              flood limit (not game, not network, not local, not /api/site) -> limiter's status + Retry-After
              unreadable protocol on member calls -> 426
-             node: only games, network, panel with ticket, /api/site -> else 404
+             node: only games, network, panel with ticket, /api/site, /api/mail/choices -> else 404
              game on main for a game homed elsewhere -> redirect answer
-             public site -> go on; local or /api/site -> go on; else 404
+             public site -> go on; local or /api/site -> go on; /api/mail/choices -> go on; else 404
         -> router finds the route -> handler
              admin route: admin_of(request) checks header X-Ansekai-Admin
                            (constant-time compare with admin_path) + signed-in user + is_admin
@@ -346,7 +346,7 @@ Bu çekirdek dosyadır. Ayarların kopyasını tutar, bu sunucunun hangi istekle
 
 #### `settings_json(settings, local)`
 
-Ayarların herkese açık JSON'u: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (ayrıştırılmış JSON), `content` (ayrıştırılmış JSON). Gizli bilgiler asla içinde yoktur.
+Ayarların herkese açık JSON'u: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (ayrıştırılmış JSON), `content` (ayrıştırılmış JSON), `hero` (`hero::shown()`, başlığın arkasındaki sahnelerin sırası ve gösterilenleri). Gizli bilgiler asla içinde yoktur.
 
 #### `regions(request)`
 
@@ -400,7 +400,7 @@ Flood sınırı. `kAuthPaths` içindeki yollar için auth sınırını, aksi hal
 
 #### `site::load(database)`
 
-`site_settings` tablosunun tek satırını (33 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir) ve `current` değerini mutex altında değiştirir. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
+`site_settings` tablosunun tek satırını (35 sütun) yeni bir `Settings` içine okur, eş (peer) taşımasını ayarlar (`network::peers::set_transport`, bilinmiyorsa varsayılan Http), `auth::set_everyone_unlimited(unlimited && role == "main")` ayarlar (yalnızca main karar verir; node'lar planları main'den öğrenir), ana sayfanın sahneleri için `hero::load` çağırır (onların kendi bellek kopyası vardır) ve `current` değerini mutex altında değiştirir. Tabloda satır yoksa döner ve eski kopyayı korur. Başlangıçta ve neredeyse her ayar değişikliğinden sonra birçok modül (network, billing, setup) tarafından çağrılır.
 
 Sır kolonları (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) ve `alerts` burada `secrets::open` ve `secrets::open_alerts` ile açılır, böylece bellekteki `Settings` kopyası düz değerler tutar.
 
@@ -434,16 +434,16 @@ Dosyanın en önemli fonksiyonu; `router.set_gate` ile ayarlanır, ayrıca `stor
 3. `homes::games_differ` isteğin iki oyun adlandırdığını söylüyorsa, `/api/game` ya da `/api/game/...` 400 `game_mismatch` verir.
 4. Bir oyun yolu, ağ yolu (`/api/network/`), yerel ya da `/api/site` değilse: `limited` uygulanır.
 5. Bu yapının okuyamadığı bir protokol sürümü belirten bir üye çağrısı (bir ağ yolu ya da `X-Ansekai-Ticket` taşıyan bir istek) en eski ve en yeni sürümlerle birlikte 426 `protocol_unsupported` alır. Hiçbir sürüm belirtmeyen bir çağrı daha sonra imzasına göre değerlendirilir.
-6. Kurulumu yapılmış bir node'da: yalnızca oyun yolları, ağ yolları, aynı oyun için ticket'lı panelin oyun route'ları ve `/api/site` geçer; geri kalan her şey 404.
+6. Kurulumu yapılmış bir node'da: yalnızca oyun yolları, ağ yolları, aynı oyun için ticket'lı panelin oyun route'ları, `/api/site` ve `/api/mail/choices` geçer; geri kalan her şey 404.
 7. Oyunu başka yerde barındırılan bir oyun yolu `homes::misdirected` cevabını alır (istemciye nereye gideceğini söyler).
 8. Kurulmuş herkese açık bir site geçer.
 9. Yerel bir istek ya da `/api/site` geçer.
-10. Aksi halde: kurulmamışsa ya da oyun/ağ yolu değilse 404; değilse geçer.
+10. Aksi halde: kurulmamışsa ya da oyun/ağ yolu değilse 404; değilse geçer. `/api/mail/choices` da burada geçer: bir oyunun postasının altındaki bağlantıdır ve postayı alan kişi onu o oyunun home'unda açar, site özel olsa da.
 404, var olmayan bir route'unkiyle aynıdır, bu yüzden özel bir sunucu hiçbir şey göstermez.
 
 #### `site::add_routes(router, config)`
 
-Sınırları ve herkese açık origin'i saklar, sonra `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (o ve `GET /api/site`, `config`'i referansla yakalar, yani config router'dan uzun yaşamalıdır), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content` route'larını kaydeder.
+Sınırları ve herkese açık origin'i saklar, sonra `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (o ve `GET /api/site`, `config`'i referansla yakalar, yani config router'dan uzun yaşamalıdır), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content` route'larını kaydeder ve `hero::add_routes` çağırır (bölüm 1).
 
 ### `src/site/status.cpp` — durum sayfası ve dakikalık kontrol
 

@@ -41,6 +41,7 @@ Rehberin geri kalanında bu resmi aklında tut.
  |   players, auth, data, realtime, storage, cache, content   <- özellikler |
  |   plugins, loops, rooms, worlds, kumi   <- geliştirici kodunu (Luau) işletir |
  |   billing, usage, limits, site, mail, mcp, oauth   <- hizmeti işletir    |
+ |   game_mail   <- oyunların mailleri, geliştiricilerin hesaplarıyla       |
  |   network   <- diğer Ansekai sunucularıyla konuşur                       |
  +--------+-----------------+----------------------+------------------------+
           | üstüne kurulu   | üstüne kurulu        | şuraya saklar
@@ -86,7 +87,7 @@ TCP ve UDP için sunucu önce güvenli bir HTTPS çağrısıyla istemciye bir gi
              webtransport (QUIC, başlayabildiyse)
              peers_tcp, peers_quic  (diğer sunuculardan gelen çağrılar)
              gossip       (diğer sunuculara "yaşıyorum" der)
-             billing, mail, alerts, metrics, status, telegram ...
+             billing, mail, oyun mailleri, alerts, metrics, status, telegram ...
              rooms, remote_data, watch   (odalar ve veri kopyaları)
              files, cache (artık hiçbir şeyin ihtiyaç duymadığını siler, Kura depolarını küçültür)
              ticker       (5 saniyede bir: sayaçları kaydet)
@@ -94,7 +95,7 @@ TCP ve UDP için sunucu önce güvenli bir HTTPS çağrısıyla istemciye bir gi
  her biri gerektiğinde kendi veritabanı bağlantısını kullanır
 ```
 
-Başlatma ve durdurma sırası `backend/ARCHITECTURE.md`'dedir. Kısaca: ayarları oku, PostgreSQL'e bağlan ve migration'ları çalıştır (tabloları oluşturan ya da değiştiren betikler), Kura depolarını aç, ağ parçalarını başlat, sonra `server.run()` içinde bekle. Durdururken (SIGTERM) odalara kapanmak için 20 saniye verilir, sayaçlar yazılır ve süreç çıkar.
+Başlatma ve durdurma sırası `backend/ARCHITECTURE.md`'dedir. Kısaca: ayarları oku, PostgreSQL'e bağlan ve migration'ları çalıştır (tabloları oluşturan ya da değiştiren betikler), Kura depolarını aç, ağ parçalarını başlat, sonra `server.run()` içinde bekle. Durdururken (SIGTERM) odalara kapanmak için 20 saniye verilir, sayaçlar ve yoldaki maillerin durumu yazılır ve süreç çıkar.
 
 ## Main, node ve home: sunucu ağı
 

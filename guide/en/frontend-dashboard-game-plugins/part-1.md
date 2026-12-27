@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a game backend. A game developer owns a "game" in the Ansekai dashboard (the website panel, written with Next.js and React). A "plugin" is a piece of Luau code (Luau is a small, safe scripting language) that runs on the Ansekai server, not on the player's device. The game calls it, so players cannot change it or cheat around it. Plugins can offer three kinds of handlers: an `rpc` (shown in the UI as "call": a function the game calls by name), a `hook` (shown as "event": runs when something happens) and a `job` (shown as "timer": runs every N seconds).
+Ansekai is a game backend. A game developer owns a "game" in the Ansekai dashboard (the website panel, written with Next.js and React). A "plugin" is a piece of Luau code (Luau is a small, safe scripting language) that runs on the Ansekai server, not on the player's device. The game calls it, so players cannot change it or cheat around it. Plugins can offer three kinds of handlers: an `rpc` (shown in the UI as "call": a function the game calls by name), a `hook` (shown as "event": runs when something happens, like `player.registered`, `player.signed_in` or `player.verified`) and a `job` (shown as "timer": runs every N seconds).
 
 This part is the front end of that feature, in the folder `Ansekai/frontend/src/app/dashboard/games/[gameId]/plugins`. There are two screens. The list screen (`/dashboard/games/<gameId>/plugins`) shows all plugins of the game as cards, a few numbers (live plugins, runs, errors, average run time), a log console, and a "New plugin" dialog. The editor screen (`/dashboard/games/<gameId>/plugins/<pluginId>`) has a code editor, a "Try it" test box, a list of what the plugin offers, its own connection settings, a version history, and turn-off/delete buttons.
 
@@ -180,6 +180,7 @@ Edge case: the optimistic state is not used; the switch moves only after the ser
 
 - Publish does not stop when the save before it fails; it publishes whatever the server has. Check the notice.
 - Save, toggle and delete show no error text on failure (only the network-failure text from `act`). A refused request looks like nothing happened.
+- A test run undoes everything, so `ansekai.mail.send` puts no mail in line there. It still answers: false, a reason and a line in the logs when the mail couldn't go out, for example `unknown_template` or `not_verified`. To see the mail itself use "Send it to me" of the template on the [Mail page](../frontend-dashboard-game-mail/README.md).
 - Rollback and publish reload the plugin with `load()`, which deliberately does not replace the editor text. The draft in the editor can differ from the live version.
 - `text` and `drawn` are refs: changing them alone does not redraw. Always call `setChanged(true)` (done in `onChange`).
 - `PluginEditor` must keep `key={pluginId}` in `page.tsx`, or state from the previous plugin leaks into the next one.

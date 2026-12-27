@@ -4,7 +4,7 @@
 
 Ansekai is a backend for games. It has a website with a hidden admin area. This module is the admin area of the website. It is written in React (Next.js, "use client" components). The folder is `Ansekai/frontend/src/app/[admin]`. The `[admin]` name is a dynamic route segment: the real URL prefix is a secret "admin path" chosen at setup (called `adminPath` in the code). Every request the admin screens make carries that path in the header `X-Ansekai-Admin`, so the server can check that the caller knows the hidden path.
 
-This part (chunk 0) has eleven files: the big shell `admin-panel.tsx` that draws the side menu and all tabs, and ten smaller "cards" that the shell shows: alerts, admin email, legal data, metrics graphs, payments, prices, rollout (release roll-out to nodes), servers (join codes, databases, the login of ScyllaDB) and second-factor security and the second-step gate. The remaining files of the folder (docs editor, incidents, operations, revenue, pre-registrations, plan requests, game picker, CSS, `page.tsx` files) are in part 2.
+This part (chunk 0) has thirteen files: the big shell `admin-panel.tsx` that draws the side menu and all tabs, eleven smaller "cards" that the shell shows, and one helper (`video-file.ts`). The cards: alerts, admin email, the videos behind the headline of the landing, legal data, metrics graphs, payments, prices, rollout (release roll-out to nodes), servers (join codes, databases, the login of ScyllaDB) and second-factor security and the second-step gate. The remaining files of the folder (docs editor, incidents, operations, revenue, pre-registrations, plan requests, game picker, CSS, `page.tsx` files) are in part 2.
 
 Project words used here. **main** = the one server that owns the accounts and settings. **node** = an extra server that joins the network of the main and runs game rooms. **network** / **member** = the main plus its nodes; every server is a "member". **room** = one running match of a game. **Paddle** = the payment company the site sells plans through. **landing** = the public front page of the site. **plan** = a subscription level (solo is free; the others are paid, for example studio). **Tsunagi** = the io_uring network engine under the servers. This part only talks to HTTP routes under `/api/admin/...`; it never touches Tsunagi directly.
 
@@ -22,7 +22,8 @@ browser opens /<adminPath>/<tab>
    |-- tab "site"    : switches + docs URL + heartbeat URL  -> POST /api/admin/settings
    |-- tab "setup"   : AdminEmail, AdminSecurity, AdminAlerts, AdminPayments(+AdminPrices), AdminLegal,
    |                   then language/access/region/name card -> POST /api/admin/setup
-   |-- tab "landing" : section editor (Field tree)            -> POST /api/admin/content
+   |-- tab "landing" : AdminHero (videos behind the headline)  -> POST /api/admin/hero/upload, /api/admin/hero
+   |                   section editor (Field tree)            -> POST /api/admin/content
    |-- tab "network" : Network (AddServer, transport, members + DatabasePills, shared keys, ScyllaLogin) + AdminRollout
    |-- tab "users"   : Users (list, hold, gift, cancel plan)
    |-- tab "observe" : Observe (numbers, polled every 5 s)
@@ -76,6 +77,39 @@ The code input: `autoComplete="one-time-code"`, `autoCapitalize="characters"`, n
 
 #### `AdminEmailMissing({ words, adminPath })`
 A banner with a link to `/<adminPath>/setup`. It calls `GET /api/auth/me` and shows only if the call succeeded and the user has no email. `AdminPanel` draws it on every tab except "setup". If `/api/auth/me` fails it stays hidden.
+
+### `Ansekai/frontend/src/app/[admin]/admin-hero.tsx`: the videos behind the headline of the landing
+
+A card on top of the landing tab. It shows every scene of the first screen, the ones that come with the site and the ones the admin added. The admin sets which are shown, in which order they come, whether the next one follows the order or is random, and adds new ones. What a scene is and how a visitor gets one is in `lib/hero.ts` ([lib, part 1](../frontend-lib/part-1.md)). Styles: `admin-hero.module.css` and `admin.module.css`.
+
+Two things are saved on their own: the files go to the server when a video is added to the list, the list goes when the admin presses save. Before that no visitor sees anything of it.
+
+#### `type Words`, `type Draft`, `emptyDraft`, `mostScenes`, `blankId`
+`Draft` is a video that isn't in the list yet: `wide` and `tall` (a `ReadVideo` or null), `words` (light or dark), `focus` and `alt` in both languages. `mostScenes` is 20, the server takes no more. `blankId` stands for files that are still in this browser, so that `sceneToShow` can draw a draft.
+
+#### `Preview({ scene, words, content })`
+The headline and the text of the landing over the picture of the scene, on a computer and on a phone, in the places and colors a visitor sees. Without an upright video the phone shows a part of the wide picture. `content` is the hero section of the language that is being edited.
+
+#### `Settings({ scene, words, tall, onChange })`
+What can be set for an added scene: what it shows in English and in Turkish (300 letters each, read out for people who can't see the video), light or dark words, and what stays in sight on a phone (0 to 100 percent from the left). The last one is only there without an upright video.
+
+#### `PickVideo({ label, video, tall, words, onPick, onProblem })`
+A button with a hidden file input (`video/mp4`, `video/webm`). It gives the file to `readVideo` and then shows its name, its size in pixels and in MB. `onProblem` gets the name of what is wrong with a file.
+
+#### `AdminHero({ adminPath, words, language, content })`
+State: `order` (`turn` or `random`), `scenes` (null until loaded), `open` (the scene whose settings are shown), `draft`, `sent` (percent of the files on their way), `changed`, `saving`, `problem`, `saved`, `removing` (the scene that waits for the confirm dialog) and `fresh`: pictures of scenes that were only just added, taken from this browser, since the server gives them to nobody before the list is saved.
+
+- Load: `GET /api/admin/hero`, then `savedScenes(hero)` of `lib/hero.ts`, which adds the scenes of the site that are not in the saved list.
+- `change(next)`, `patch(id, part)`, `move(index, by)`: change the list on the screen and mark it as not saved.
+- `insert()`: needs a text in one of the two languages. It sends the files one after the other with `sendFile`, pictures before their videos, and shows the percent of all bytes. The new scene gets the id of its picture as its own, that is a name nobody else has. It stands at the end of the list, shown.
+- `save()`: `POST /api/admin/hero` with `{ order, scenes }`; the answer replaces the list.
+- Render: head with the save button, a status line, the switch between in order and random, the list, and the form for a new video. A row has a small picture, the name (or what it shows), whether it comes with the site or was added, buttons up and down, edit, and a switch (`role="switch"`) for whether it is shown. An open row shows the `Preview`; an added one also has its `Settings` and a delete button with a `ConfirmDialog`.
+- The last scene that is shown can't be hidden or deleted, the card says so instead (`nothing_shown`). The server refuses such a list too.
+- A deleted scene is gone from the list at once and its files go when the list is saved. The scenes of the site can be hidden, not deleted.
+- Errors: the words of the server and of `readVideo` are keys of `words.hero.errors`; an unknown one shows `words.failed`.
+
+#### `Chevron({ down })`
+The small arrow of the two move buttons.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-legal.tsx` — who sells through this site
 
@@ -195,7 +229,7 @@ The exported shell. `state` is `AdminState` from `@/lib/site-fetch`; `network` i
   - setup: `AdminEmail`, `AdminSecurity`, `AdminAlerts`, `AdminPayments`, `AdminLegal`, then a card with language, access (local or public), landing switch, region (`maxLength` 40), server name (disabled when `state.nameLocked`), role text, save.
   - network: `Network`.
   - site: switches `signIn`, `signUp`, `preRegistration`, `unlimited`; inputs `docsUrl` and `heartbeatUrl` (both `type=url`, `maxLength` 300, trimmed on change); shows the admin path as `/<adminPath>`; save posts all of `settings` to `/api/admin/settings`.
-  - landing: if `settings.landing` is off, a note; otherwise language switch, save, and an ordered list of `sectionOrder`. Each section has an expander (preview), a visibility switch (`role="switch"`), and when open a `Field` tree wrapped in `AdminPathContext` (gives `GamePicker` the admin path), and a reset button that restores the default text but keeps the visibility.
+  - landing: if `settings.landing` is off, a note; otherwise `AdminHero` with the hero section of the language that is being edited, then language switch, save, and an ordered list of `sectionOrder`. Each section has an expander (preview), a visibility switch (`role="switch"`), and when open a `Field` tree wrapped in `AdminPathContext` (gives `GamePicker` the admin path), and a reset button that restores the default text but keeps the visibility.
 Callers: each `page.tsx` of the folder (`docs`, `pre-registrations`, `incidents`, `landing`, root `page.tsx`, `users`, `operations`, `network`, `setup`, `plan-requests`, `stats`, `observe`).
 Gotcha: the tab title and lead are long nested ternaries. A new tab must be added to both.
 
@@ -294,6 +328,36 @@ An admin without a second step sees nothing of the admin side but this page. The
 Client component. Takes its words from `dictionaries[language].admin`. State: `enabled` (false). Draws a card with `words.secondRequired` (title) and `words.secondRequiredText`, then `AdminSecurity` with `onEnabled={() => setEnabled(true)}`, and, once `enabled` is true, a button `words.secondContinue` that calls `window.location.reload()`. The reload asks `adminState` again; now `secondStep` is true and the root `page.tsx` draws the panel.
 Gotcha: the button appears right after the step is on, and the reload loses recovery codes that were not copied yet, so save them first.
 
+### `Ansekai/frontend/src/app/[admin]/video-file.ts`: what the panel finds out about a video before it is sent
+
+No React in it, only `admin-hero.tsx` uses it.
+
+#### `type ReadVideo`
+`file` (as it was picked), `still` (the picture of its first frame), `preview` (an address of that picture in this browser), `width`, `height`, `sky` (a color) and `words` (light or dark).
+
+#### `mostWide` = 2560, `mostBytes` = 1.9 MB
+The widest picture that is made, and its largest size. The server takes 2 MB for a picture.
+
+#### `picture(canvas, type, quality)`, `average(canvas, left, top, width, height)` (private)
+`canvas.toBlob` as a promise, and the average color of a part of the canvas, given in parts of its size. It draws the part into 16x16 pixels and adds them up.
+
+#### `readVideo(file, tall)`
+Opens the file in a `<video>` that isn't on the page and returns a `ReadVideo`. It throws an `Error` whose message is the name of the problem:
+
+| Name | When |
+|---|---|
+| `file_too_large` | over 16 MB |
+| `unreadable` | this browser can't play it, or it has no first frame within 15 seconds |
+| `upright`, `wide` | the first video has to be wider than high, the one for phones higher than wide |
+| `small` | under 1280 pixels on its long side |
+| `long` | over 60 seconds |
+| `invalid_picture` | no picture under 1.9 MB came out of the first frame |
+
+The first frame becomes the picture. It is written as WebP, or as JPEG in a browser that writes no WebP, first with a quality of 0.84, then 0.72 and 0.6 until it is small enough. `sky` is the average of the upper 12 percent. `words` is `light` when the part where the headline stands is dark (a brightness under 165 of 255), the admin can change that. In the end the address of the file is given back to the browser.
+
+#### `sendFile(body, kind, adminPath, onProgress)`
+`POST /api/admin/hero/upload?kind=video|picture` with the bytes as `application/octet-stream`. It uses `XMLHttpRequest`, because `fetch` doesn't tell how far an upload is. Resolves with the id of the file on a 201, else rejects with the word of the server or `failed`.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -318,11 +382,17 @@ Gotcha: the button appears right after the step is on, and the reload loses reco
 | Rollout canary | 0..10080 min | input (7 days) |
 | Code input (email) | 6-7 chars | pattern `[0-9 ]{6,7}` |
 | Second-factor code | up to 12 chars | `maxLength` |
+| Scenes behind the headline | 20 (`mostScenes`) | the button for a new one is off then |
+| Video | 16 MB, 60 s, 1280 pixels or more | `readVideo`; the server checks the size and the kind again |
+| Picture of a video | 2560 pixels wide, 1.9 MB | made from the first frame |
+| Text of a scene | 300 chars | input `maxLength` |
 | Header | `X-Ansekai-Admin` | the hidden admin path, sent on every admin call |
 
 ## Things that bite
 
 - Every admin call needs `X-Ansekai-Admin`. A new fetch without it will be refused by the server.
+- `AdminHero` has a save button of its own, the one of the section editor below it doesn't save the scenes.
+- A file that was sent and never saved in a scene stays on the server for a day at least, a later save takes it away. A reload of the page before saving loses the draft and the new scenes of the list.
 - Secret inputs (Telegram token, Discord webhook, password fields) are never pre-filled. An empty value means "keep"; to delete, send an empty string for that exact field (done by `remove` in `AdminAlerts`).
 - `AdminPanel` keeps `settings.language` as the language of the admin UI, and `editing` as the language of the landing text. They are different things.
 - Landing save stores only the difference from `defaultContent` (`changedFrom`). A reset button keeps `visible` but sets every text back to the default.
@@ -342,4 +412,5 @@ Gotcha: the button appears right after the step is on, and the reload loses reco
 2. **Add a card to the setup tab.** Create `admin-<name>.tsx` like `AdminAlerts` (props `words`, `adminPath`, fetch on mount with the `X-Ansekai-Admin` header, return `null` until loaded), add its texts to the dictionary, import it in `admin-panel.tsx` and place `{tab === "setup" && <AdminName .../>}` in the setup block. The server route `/api/admin/<name>` must exist.
 3. **Add a new alert channel.** In `admin-alerts.tsx` add a field to `type Alerts`, a state and an input, include it in the `save` body, add its server error code to the `errors` map in `save`, and add it to the `names` map in `test()`. The server side must answer `sent[channel]`.
 4. **Add a metric graph.** The server must put the key in each metric point. In `admin-metrics.tsx` add a `chart(title, [{ key, label, slot }], formatter)` call to the grid, and the dictionary label. Use a formatter from `@/lib/metrics` (`count`, `bytes`, `milliseconds`, `percent`).
-5. **Add an item to the user context menu.** In `admin-panel.tsx` add an `onX` prop to `AccountActions`, a button with `role="menuitem"` that calls `onClose()` then `onX(account)`, an async function in `Users` that POSTs to a new `/api/admin/users/<x>` route and bumps `version`, and pass it as a prop where `<AccountActions>` is rendered.
+5. **Add a setting to a scene of the landing.** Add the field to `SavedScene` in `lib/hero.ts` and use it in `sceneOf`, add an input to `Settings` in `admin-hero.tsx`, put it into the scene in `insert()`, and let the server keep it in `hero::read` (`backend/src/site/hero.cpp`): fields it doesn't know are dropped.
+6. **Add an item to the user context menu.** In `admin-panel.tsx` add an `onX` prop to `AccountActions`, a button with `role="menuitem"` that calls `onClose()` then `onX(account)`, an async function in `Users` that POSTs to a new `/api/admin/users/<x>` route and bumps `version`, and pass it as a prop where `<AccountActions>` is rendered.

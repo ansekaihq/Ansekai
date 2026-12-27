@@ -22,7 +22,7 @@ browser / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrites, src/proxy.ts
 ```
 
 - Who calls it: the browser, or Caddy in production. The systemd unit `deploy/systemd/ansekai-panel.service` runs `node server.mjs`.
-- What it calls: the backend over HTTP, through `fetchSite` and `adminState` in `src/lib/site-fetch.ts` (outside this module) and through the rewrites.
+- What it calls: the backend over HTTP, through `fetchSite` and `adminState` in `src/lib/site-fetch.ts` (outside this module) and through the rewrites. The proxy also reads the list of the engine pages, comparisons and guides (`src/lib/pages/index.ts`) and `listed` (`src/lib/listing.ts`).
 
 ## File table
 
@@ -40,6 +40,7 @@ The architecture view is in [ARCHITECTURE.md](../../../frontend/ARCHITECTURE.md)
 - **Header stamping.** `server.mjs` always overwrites `x-ansekai-client` and `x-ansekai-frontend`. The backend believes the client address only with the right secret.
 - **Fail closed.** If the backend cannot be reached, `fallbackSite` keeps the site closed.
 - **Hidden admin path.** Any single first path segment that is not in `pages` is treated as a possible admin path and checked with `adminState`. A wrong guess sees the same 404 as a typo (`/_/missing`).
+- **Built pages.** The engine pages, comparisons and guides are finished HTML. The proxy still decides with every request whether they are shown, and a cache in front may keep them for a minute.
 - **Rewrites order.** OAuth and MCP rewrites are in `beforeFiles` so the admin catch-all never takes them. `/api` is in `afterFiles`.
 - **Standalone build.** A release runs `output: "standalone"`; `server.mjs` hands the build config back to Next.
 

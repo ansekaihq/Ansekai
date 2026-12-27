@@ -20,6 +20,7 @@ Contents:
 9. Billing and Paddle
 10. OAuth and MCP
 11. Deploy, release signing and the root key
+12. Mails of games
 
 ---
 
@@ -64,13 +65,14 @@ Contents:
 | Ticket private key, network secret, gossip key, member secrets | database `site_settings`, `network_members.secret` (main), locked with AES-256-GCM | forge member calls, sign members, read releases |
 | Password of ScyllaDB | database `site_settings.scylla_password`, locked with AES-256-GCM, on every server; or the env file | read and write the shared usage and logs |
 | Admin authenticator secrets | database `users.totp_secret`, `users.totp_pending`, locked with AES-256-GCM | pass the admin second step |
-| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database; back it up apart from the database backups, a backup that leaks with its key gives both |
+| Secret key file | `/etc/ansekai/secret.key` (`secret_key_path`), made by `install.sh`, `root:ansekai` 640 | opens the locked secrets in the database, and the codes of players and the links below their mails are made with keys from it; back it up apart from the database backups, a backup that leaks with its key gives both |
 | Network key (`ansekai-net:...`) | `site_settings` of every member | download releases; it lets nobody join |
 | Join code (`ansekai-join:...`) | shown to the admin once, the database has its SHA-256 (`network_invites`) | lets one server in, once and within an hour |
 | Master database (PostgreSQL) | main | accounts, games, players, billing state |
 | Game API key | public by design | picks a game; proves nothing |
 | Game token secret | per game, database | signs player tokens, storage links, realtime cursors |
 | Player passwords and sessions | database (Argon2id hashes, SHA-256 of tokens) | account takeover |
+| Logins of the mail accounts of games | database `game_mail_accounts.password` on the home of the game, locked with AES-256-GCM together with the server they are for | sending mails as the developer |
 | Paddle API key and webhook secret | env file | payments |
 | Telegram token | `site_settings.alerts` (`site/ARCHITECTURE.md`) | alert channel |
 | Player files and cloud saves | Kura (`config.storage_path`) and PostgreSQL | player privacy |
@@ -114,7 +116,7 @@ The main is the most valuable target: it holds the account database, signs ticke
 
 ### Signed node calls
 
-- Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
+- Panel ticket `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`, with `.p` before the signature when a deploy key or the token of a program asked, and in the ticket for files that stands in addresses, so the node gives it less than a person; member ticket `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. Signature by the main's ticket key, checked with `ticket_public` on the node. A `t2` never opens a `t3` route; a deploy key never gets a panel ticket; `read_member_ticket(request, purpose)` demands the exact purpose (`network/homes.cpp`).
 - Only `/api/storage/file` may take a ticket in its address (`kFileRoute`).
 - Calls between members (rooms, data lease, world pieces) go through `rooms::network::caller`: member name, gossip key, time within 60 s, not our own name, then the Ed25519 member signature when the member has a key (no fall back to the shared HMAC). The signature covers the receiver, a number used once, the time, the path and the body: a call is good for one member and once, so the one that got it can't send it on. A member of format 3 can't leave them out; only members without a key use the HMAC compare (`rooms/ARCHITECTURE.md` section 6). A wrong caller gets 404. A member writes the data of a player only under an open lease it was given, and a home reaches only rooms that run for it, in the answer to a beat too (`homed_by`).
 - Transport between members: TCP link (signed hello, X25519, per-direction ChaCha20-Poly1305 keys, counters as nonces, 60 s hello window, hello within 5 s, at most 256 connections without hello and 16 of one member, frames up to 32 MiB), or QUIC with ALPN `ansekai-peer/2` (every call starts with the name of its member and an Ed25519 signature over the network, the name and a secret exported from this TLS connection; 64 KiB and 5 s at most before that, and a member that was taken out loses the connection), or HTTPS with `X-Ansekai-Ticket` (`network/peers.cpp`).
@@ -194,7 +196,7 @@ Pieces: the hidden path, the admin header, TOTP, the setup wizard, local-only ga
 
 Every client route calls `request_access` then `check_gate` (`players/routes.cpp` `refused`), in this order: game stopped (403 `game_stopped`), SDK off (403 `sdk_disabled`), engine SDK off (403 `sdk_off`), overage limit except for `auth` and `data` (403 `overage_limit`), wrong connection mode (403 `wrong_connection`), then the per-game-and-module IP policy from `limits` (`backend/src/limits`).
 
-`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register and upgrade (`players/routes.cpp` `kEmailChecks`). Wrong passwords of players are counted in every game, with rules of its owner or without: 10 per player and address in 15 min, after 50 from everywhere 3 per address, and 50 per game and address (`login`). Work is also bounded by the pools: each address of a game has a lane with 64 queued jobs on HTTP and the link, and all lanes of a game share a quarter of the queue and half of the threads (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
+`src/limits` details: allow and block lists (CIDR, up to 100 per list), up to 10 rules, windows up to 7 days, block time up to 30 days, up to 1,000,000 requests; scopes per IP or global; IPv6 counted per /64; allow/block lists win over rules; counters in 16 shards each with 200,000 counters at most, old ones dropped first, blocked keys survive a flood; a random seed stops aiming keys at one shard (`limits/ARCHITECTURE.md`). Counters are kept in memory. Rules are set per game and module by the game owner in the panel. A separate fixed limit of 100 e-mail answers per hour per game and IP protects register, upgrade and the routes that send codes (`players/routes.cpp` `kEmailChecks`), those also 300 per line of IPv6 (`kCodesOfLine`). Wrong passwords of players are counted in every game, with rules of its owner or without: 10 per player and address in 15 min, after 50 from everywhere 3 per address, and 50 per game and address (`check_password`). Work is also bounded by the pools: each address of a game has a lane with 64 queued jobs on HTTP and the link, and all lanes of a game share a quarter of the queue and half of the threads (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
 
 ### Route table
 
@@ -209,6 +211,9 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `POST /api/players/guest` | same | Key, Gate | Gate; idle guests cleaned by owner setting |
 | `POST /api/players/google` | same | Key, Gate; RS256 with `kid`, issuer, audience, expiry, `email_verified`, token at most 4096, a token signs in once (again for 2 min) | Gate |
 | `POST /api/players/upgrade` | signed-in guest | Key, Gate, bearer token | Gate; 100 e-mail answers/h |
+| `POST /api/players/forgot` | anyone with the game key | Key, Gate; the same ticket for every address | Gate; 100 e-mail answers/h; mails per player and per address (section 12) |
+| `POST /api/players/reset` | holder of a ticket and its code | Key, Gate; 5 tries per ticket; password 8-128 | Gate; Argon2 pool only after a right code |
+| `POST /api/players/verify`, `email`, `confirm` | the player | Key, Gate, Token; `email` asks for the password and, when the address is proven, for its code too | Gate; 100 e-mail answers/h; wrong passwords as for login |
 | `POST /api/players/logout`, `GET /api/players/me` | the player | Key, Token | Gate (token calls) |
 | `POST /api/link/session` | anyone with the key (TLS) | Key, Gate; `tls_required` unless insecure_link | 200000 sessions, 20000 per game, 512 per address |
 | `GET /api/link/webtransport` | anyone | none (public connection info) | site limit not applied to game paths |
@@ -233,6 +238,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; mails per e-mail, wrong passwords per account, sign ups per address |
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
+| `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs and 120 looks a minute |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
 | `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | per account and hour: 10 top-ups, 20 checkouts, 20 customer pages, 3 tries again of a refused charge |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
@@ -242,6 +248,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/game/ticket`, `/api/regions` | owner / anyone | sign-in and ownership | site limit |
 | `/metrics` | local panel or scraper | `is_local` or bearer token | none |
 | `/api/health`, `/api/site*`, `/api/docs*` | anyone | none | `/api/site` exempt from the site limit |
+| `GET, POST /api/mail/choices` | holder of the link below a mail, also on a node | key of the link, locked by the server | 30 presses a minute for one link |
 
 #### Member routes (404 to everyone else)
 
@@ -269,6 +276,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | T | Replay of Self packets | counter nonce with direction byte, 64-bit replay window after the tag |
 | R | Player denies an action | plugin and room logs (owner only) |
 | I | Existence of other players' data | private data and files answer 404 |
+| I | Which e-mails have a player, asked with a forgotten password | the same ticket and the same answers for every address (`players/codes.cpp`) |
 | I | Uploaded file runs script in the browser | `shown_inline` only safe types; `Content-Security-Policy: sandbox`, `nosniff` |
 | D | Flood of register/login | Argon2 pool with fair share, Gate, e-mail limit, wrong passwords refused before the hash, guard nft |
 | D | Many sessions | a game has 20000 of 200000, an address 512; one that never sends a packet goes after 30 s (`link/sessions.cpp`) |
@@ -324,6 +332,7 @@ Errors to clients: `Failed` 422 with the plugin's code, `TimedOut` 500 `plugin_t
 | T | Code corrupts other games | one game id per run; Transaction rolls back on failure |
 | T | Metatable tricks, global changes | read-only API, raw reads, sandboxed globals |
 | I | Reads outside its game | database access only through the API |
+| I | Code learns the address of a player or writes to anybody | `ansekai.mail.send` names a player, only to an address that player proved, never after a no (section 12) |
 | D | Infinite loop or memory bomb | interrupt hook, also inside the functions of the library, and allocator limit; a full machine is closed like any other |
 | D | Code the server dies with | written down at the death (`core/crashes.cpp`): the code of a game it died with twice in a day rests on that server for a day and longer every time, whatever the game changes, and an account with three deaths rests with all of its games; no other game pays for it, its loops come back by themselves, and the admins hear of each death once and can lift a rest |
 | D | Queue flood by one game | 256 waiting hooks and 256 waiting jobs of a game, in lanes of their own; dropped when full or over the usage limit |
@@ -520,7 +529,67 @@ From `deploy/ARCHITECTURE.md` and the scripts.
 
 Backups: `deploy/scripts/backup.sh` makes nightly dumps in `/var/backups/ansekai`, a folder only root reads (700), kept 14 days, the newest three always. One that fails, a result that can't be read, or none for two nights, is an alert. They are restored as the role `ansekai`.
 
-This document was written from the state of the code on 2026-12-22. Update it when a trust boundary, a route or a limit changes.
+## 12. Mails of games
+
+A developer connects own mail accounts to a game, and codes for players and mails of server code go out through them (`backend/src/game_mail/ARCHITECTURE.md`). Everything is on the home of the game. Not trusted here: the mail server of a developer and its name, what a developer typed, server code, the names and addresses of players, and whoever has a mail or its link.
+
+### The login of a mail account
+
+- The password is locked with AES-256-GCM under the key file of the server, in one text with the id of the account, the host, the port and the user name (`locked_text` in `game_mail/accounts.cpp`). It opens only for exactly these (`login_of`), so a changed row takes it nowhere else. Without a key file no account is saved.
+- No route gives it back. Another host, port or user name asks for it again, so a session alone can't point an account at another server.
+- Only the owner in person reaches the page: no deploy key, no token of a program, and on a node only a ticket of the main that says so (`caller_of` in `game_mail/routes.cpp`).
+- The owner gets a mail of the site for each kind of change of the accounts, also for a game on another server (`tell_owner`).
+- A deleted game loses the passwords at once (`forget_logins`).
+
+### The way to a mail server
+
+- The address of every socket is looked at when it opens (`open_socket` in `game_mail/smtp.cpp`, `may_connect` in `game_mail/guard.cpp`): only IPv4 of the public internet, only one address for one mail, no proxy. What a name leads to before or after counts for nothing.
+- TLS 1.2 or newer with a certificate of that name before the login. What was said before the TLS is forgotten. Only PLAIN and LOGIN inside of it, and a server that asks for no login gets no text.
+- A talk has 30 seconds, the answer to a text 120, all answers to one mail 64 KiB, and a clock of its own ends the socket after that (`Watch`). Threads that talk never hold the database, and slow servers have 16 threads apart from the 48 of the others.
+- A customer has five refused logins in an hour. Of an answer only three digits are kept and shown.
+- `ANSEKAI_MAIL_TEST` leads one name below `.test` to one address of loopback, any other setting ends the start of the server.
+
+### What goes into a mail
+
+- Every address, line and name passes one strict form when it is saved and again when the mail is written (`game_mail/forms.cpp`, `write_letter`): one address, no line break, no control characters, no marks that turn a text around, no address in the name of a sender. Every body is base64.
+- A developer puts known parts together and never writes HTML. The server writes it (`game_mail/template.cpp`), every text goes through `html_text`, and a field that isn't known refuses the template. A button leads to `https` and a host of the developer, a parameter can only stand behind the host. A value a player typed gets marks that keep it from turning into a link.
+- Pictures are PNG that were taken apart and hold only what is needed to see them. They travel in the mail, nothing is loaded from anywhere.
+- An address below the name of a server of the network is no sender (`of_the_site`). Mails with codes have the words of the server, a game picks a color and a logo.
+
+### Codes of players
+
+- A client gets a ticket, the code comes to the mailbox, and only both together do something (`players/codes.cpp`). The database has the SHA-256 of the ticket and no code: the eight letters (40 bits) are made from it with a key from the key file, when the mail is written and when they are checked.
+- Five tries for a ticket, each taken before anything is compared, in constant time. An address nobody has gets a ticket too, and the question answers the same for it.
+- Three mails of one kind in ten minutes and ten a day for a player. To an address nobody proved all mails of the game count together. Above that one an hour is left for a new password, and a ticket without a mail opens with the code of a mail that is in the inbox, so nobody closes the way of a player by asking. One address asks 100 times an hour in a game, a line of IPv6 300 times.
+- A new password closes every session and every waiting code (`close_access`). A session opens only while the account still has the number that was read with the password (`access_epoch`), so a sign in on its way opens nothing.
+- Another address needs the password, and the code of the old mailbox when that one was proven. A Google account takes a proven address only when Google runs that mailbox.
+
+### Mails of server code and the choices of players
+
+- `ansekai.mail.send` names a player and never an address, and neither the code nor the logs hear one. The mail goes only to an address the player proved, and never to a player who said no. A run that fails or is a test sends nothing.
+- Below every such mail stand two links: no more of this kind, no more from this address. A link has a random key of 256 bits, locked with a key of the server (`link_with` in `game_mail/choices.cpp`): a made up one ends before the database is asked, and a copy of the table opens nothing.
+- Opening a link changes nothing, only its button does. The page has no address of the player, runs no script and loads nothing. It speaks of the mailbox the mail went to: an old mailbox changes nothing for the new one.
+
+| STRIDE | Threat | Mitigation |
+|---|---|---|
+| S | A stolen session of an owner sends the codes of players elsewhere | another server needs the password again or a new login, an account sends nothing before a test, the owner gets a mail |
+| S | A mail in the name of the site or of somebody else | sender only from connected accounts, no names of the network, no address in the name of a sender |
+| S | A code is guessed | 40 bits, five tries for a ticket, limits per player, address and line |
+| T | A line break or HTML in a value | strict forms twice, base64, `html_text` |
+| T | A value leads a button elsewhere | only parameters of the kind link, behind the host, as `%XX`, no `..` |
+| R | An owner denies a change | the mail of the site about it |
+| I | The logins of a copy of the database | locked under a key file that isn't in it |
+| I | Which addresses have a player | the same answer, the same ticket and the same limits for all |
+| I | Server code or logs learn addresses | they get a word and never an address, a done mail forgets its values and its ticket |
+| D | A mail server that says nothing or never stops | time and size limits, a clock that ends the socket, lanes |
+| D | One customer fills the queue | 2 accounts of a game and 6 of a customer at once, 1000 or 10000 waiting mails, a pace of each minute, whoever waited longest is next |
+| D | A mailbox is flooded | ten mails with codes a day to an address nobody proved, ten mails of code a day to a player |
+| D | Strangers use up the day of an account | codes to addresses nobody proved stop at 90 percent, mails of code at 80 |
+| E | A name that leads into the network of the hoster | the address of every socket is checked when it opens |
+
+---
+
+This document was written from the state of the code on 2026-12-22, section 12 on 2026-12-26. Update it when a trust boundary, a route or a limit changes.
 
 ## Reporting
 

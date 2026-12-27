@@ -10,7 +10,7 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-14 birim programı          e2e çalıştırıcı <----------+
+15 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -18,12 +18,14 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  shares_test, cache_test,    |
  members_test, code_test,    |
  crashes_test,               |
+ game_mail_test,             |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
  ansekai_core                +--> wire.py      ikili oda biçimi, QUIC varint'leri
  (sunucu kütüphanesi)        +--> faultproxy.py  FaultProxy (up | down | hang)
-                             +--> 29 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
+                             +--> mailserver.py  kötü alışkanlıkları olan bir müşteri mail sunucusu
+                             +--> 30 takım dosyası  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Web SDK'yı oynayan Node betikleri
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -143,8 +145,8 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
@@ -273,6 +275,26 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_network_fuzz`: Çıktı klasörünü oluşturur, fuzzer'ı çalıştırır, sayıları ve durumları yazdırır, sonra sunucunun cevap vermeyi hiç bırakmadığını ve hiçbir route'un 500 cevaplamadığını kontrol eder.
 
 [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2efuzzpy--rastgele-düşmanca-istekler)
+
+### `e2e/game_mail.py`
+
+- `test_game_mail_accounts`: Bir mail hesabı için ne yazılabileceği, onu kimin görebileceği ve bir planın kaç tane olduğu. Parola veritabanında kilitlidir, başka bir sunucu onu yeniden ister ve bunların hiçbiri için bağlantı kurulmaz.
+- `test_game_mail_sending`: Bir deneme TLS üzerinden ve girişle gider, her ret olduğu gibi söylenir. Bu makineye çıkan bir ad bağlantı açmaz ve hiçbir şey demeyen bir sunucu başkasını bekletmez.
+- `test_game_mail_logins`: Bir müşterinin bir saatte beş reddedilen girişi. Değiştirilmiş bir satır ya da kayıp bir anahtar parola açmaz, silinen bir oyun girişlerini unutur.
+- `test_game_mail_reset`: Unutulan bir parola için kod: her adres için aynı cevap, beş deneme, bir kod bir kez çalışır, her oturum kapanır.
+- `test_game_mail_addresses`: Bir oyuncu adresini kanıtlar ve başka birine geçer, kanıtlanmış bir posta kutusu onay vermelidir.
+- `test_game_mail_templates`: Şablonlar, resimler, önizleme ve bir mailin gitmemesinin her sebebiyle `ansekai.mail.send`.
+- `test_game_mail_choices`: Bir mailin altındaki sayfa: açmak hiçbir şeyi değiştirmez, uydurma linkler hiçbir şey açmaz, bir hayır yeni bir ad ve yeni bir adres için de geçerlidir.
+- `test_game_mail_sdks`: Aynı çağrılar Node'da Web SDK ve C fonksiyonlarıyla native SDK üzerinden.
+- `test_game_mail_takeover`: Başkasının eline geçmiş bir hesap sahibine döner ve kimse bir posta kutusunun günde on mailini aşamaz.
+- `test_game_mail_nodes`: Başka sunucudaki bir oyun kendi maillerini gönderir, sahibi değişiklikleri main üzerinden duyar ve başka yerdeki bir oda home'a sorar.
+- `test_game_mail_unlimited`: Limitsiz bir sunucunun yüz adresi vardır ve Solo hızına bağlı değildir.
+- `test_game_mail_stop`: Main maillerinin ortasında durur ve her biri bir kez ulaşır.
+- `test_game_mail_lanes`: Bir müşterinin sahip olduğu, yaptığı ya da başına gelen şey başkasının maillerini bekletmez.
+- `test_game_mail_removed`: Bir adres, mailleri yoldayken kaldırılır.
+- `test_game_mail_names`: İkisi de duran iki şablon, önceden adları ne olursa olsun iki ayrı şeydir.
+
+[part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2egame_mailpy-oyunların-oyuncularına-mailleri)
 
 ### `e2e/games.py`
 
@@ -539,6 +561,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_status`: Durum sayfasını ve olayları (incident) kanıtlar: `/api/site/status` 90 günü ve `operational` değerini gösterir.
 - `test_pre_registration`: Kayıtlar için bekleme listesini kanıtlar: Varsayılan olarak kapalı; ayar boolean olmalıdır; belirtilmeyen ayar kalır.
 - `test_numbers`: Açılış sayfasındaki sayılar şeridini (`/api/site/numbers`) kanıtlar: main her dakika sayar (testlerde bir saniye); `games` hazır ve silinmemiş oyunların sayısına eşittir, `matches` bir tamsayıdır, `uptime` (0,1] aralığındadır; bağlı bir istemci `online` değerini artırır ve ayrılmak düşürür; `rooms` ...
+- `test_hero`: Landing başlığının arkasındaki sahneleri kanıtlar: yalnız admin yükler ve kaydeder, yalnız gerçek videolar ve resimler girer, her alan kontrol edilir, ziyaretçi yalnız gösterileni alır, `Range` ile bir dosyanın parçaları ve hiçbir sahnenin taşımadığı dosyaların gitmesi.
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ewebsitepy--site-kurulum-yönetici-tarafı-dokümanlar-durum-ön-kayıt-sayılar)
 
@@ -623,6 +646,22 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `code_that_rests_says_why`: `LoopMachine` ve `inspect` böyle bir kodu düz bir metinle reddeder, başka bir oyunun aynı kodu çalışır.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod)
+
+### `game_mail_test.cpp`
+
+- `addresses_are_strict`: Her adres için tek biçim, içindeki hiçbir şey bir başlığı bitirmez ya da ikinci bir adres başlatmaz.
+- `hosts_are_names`: Bir mail sunucusu bir addır, asla bir adresin sayısı değil.
+- `texts_are_clean`: Gizli harfler gider, bayraklar ve birleştiriciler kalır, bayt değil harf sayılır, içinde adres olan bir ad ad değildir.
+- `headers_stay_one`: İçeri ne girerse girsin tek başlık çıkar.
+- `only_public_addresses`: IPv4'ün özel aralıklarının iki ucu ve komşuları.
+- `the_test_server_is_one_name`: `ANSEKAI_MAIL_TEST` tek bir adı bu makinenin tek bir adresine götürür, diğer her ayar fırlatır.
+- `templates_take_only_what_they_know`: Yanlış her alan kendi kelimesini verir ve kaydedilen bir şablon aynı şekilde geri okunur.
+- `nothing_typed_is_html`: Değerlerdeki etiketler ve tırnaklar metin kalır, bir değer adlar için yeniden okunmaz.
+- `links_stay_with_the_developer`: Bir düğmenin nereye gidebileceği ve bir oyuncunun adının tıklanacak bir şey olmadığı.
+- `mails_have_an_end`: Bir mailin ve değerlerinin boyutu ve bir linkin neyi reddettiği.
+- `pictures_are_only_pictures`: Herhangi bir baytı değişmiş ya da kesilmiş bir PNG resim değildir, sonundan sonraki hiçbir şey kalmaz.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir)
 
 ### `http_test.cpp`
 

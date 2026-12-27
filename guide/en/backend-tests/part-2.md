@@ -4,7 +4,7 @@
 
 Ansekai is a game backend: a C++ server that gives game developers accounts, player login, data storage, rooms, plugins and more. Tsunagi is its io_uring network engine. "main" is the first server process; a "node" is another server that joins main, and "home" is the node a game lives on. These files are the **end-to-end (e2e) tests** written in Python. They start the real server binary, talk to it over the real network (HTTP, HTTPS, TCP, UDP, WebSocket) and check the answers. They live in `Ansekai/backend/tests/e2e/`.
 
-This part covers nine files: the shared base (`harness.py`), tests of the player link and limits (`connections.py`), content (`content.py`), games and players (`games.py`), Kumi graphs (`kumi.py`, `kumi.mjs`), failure tests (`faults.py`, `faultproxy.py`) and a random-request attacker (`fuzz.py`). Words used below: a **link** is a direct encrypted TCP or UDP channel between a game client and the server, opened over HTTPS first; a **module** is one feature of a game (auth, data, content...) that has its own settings (mode, delivery, encryption, key exchange, limits); a **plugin** is Luau code that runs on the server; **Kumi** is the visual scripting that draws a graph and compiles it to Luau; a **room** is a live match on the server; a **loop** is a plugin that runs on a timer; **Kura** is the object store (files).
+This part covers eleven files: the shared base (`harness.py`), tests of the player link and limits (`connections.py`), content (`content.py`), games and players (`games.py`), Kumi graphs (`kumi.py`, `kumi.mjs`), failure tests (`faults.py`, `faultproxy.py`), a random-request attacker (`fuzz.py`) and the mails of games (`game_mail.py`, `mailserver.py`). Words used below: a **link** is a direct encrypted TCP or UDP channel between a game client and the server, opened over HTTPS first; a **module** is one feature of a game (auth, data, content...) that has its own settings (mode, delivery, encryption, key exchange, limits); a **plugin** is Luau code that runs on the server; **Kumi** is the visual scripting that draws a graph and compiles it to Luau; a **room** is a live match on the server; a **loop** is a plugin that runs on a timer; **Kura** is the object store (files).
 
 Every test function here returns nothing. On a bad result it calls `check(False, name)` which prints `FAILED in <test>: <name>` and exits the whole run with status 1. So one failing check stops everything.
 
@@ -23,6 +23,7 @@ __main__.py
   Step games.test_sdk_access
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
+  Step game_mail.test_game_mail_*   (beside content, test_game_mail_nodes with the network tests)
   Step kumi.test_kumi
   Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
@@ -344,6 +345,74 @@ Percent-encodes everything but letters, digits and `-_.~`, using `surrogatepass`
 
 #### `test_network_fuzz(admin, path)`
 Creates the output folder, runs the fuzzer, prints counts and statuses, then checks the server never stopped answering and no route answered 500.
+
+### `Ansekai/backend/tests/e2e/mailserver.py`: a mail server with bad habits
+
+A mail server of a customer for the tests, on this machine under the name `mail.test`. It has TLS and a login.
+
+#### `certificates(folder, name)`
+Makes an authority and a certificate for the name, and gives the paths of both files. The server under test trusts this authority for its test host only.
+
+#### `class MailServer`
+Listens on a free port of loopback, one thread for each connection. `mails`, `logins`, `commands` and `connections` are what it saw. `refuse` maps a command to an answer, like `{"RCPT": "550 5.1.1 nobody"}`. `habit` is what it does wrong: say nothing (`silent mail`), answer without an end (`flood ehlo`), one letter at a time (`drip ehlo`), go away (`gone text`), offer no TLS (`no tls`), put answers in front of the TLS (`answers before tls`), take its time, or close after a mail or two. `setting()` is the value of `ANSEKAI_MAIL_TEST`, `wait(count)` waits for mails.
+
+#### `class Talk`
+One connection: `run` reads commands, `login` checks PLAIN and LOGIN, `text` keeps a mail. Each command is kept with `plain` or `tls` in front, so a test sees what was said in the open.
+
+### `Ansekai/backend/tests/e2e/game_mail.py`: mails of games to their players
+
+The mail accounts a developer connects, and what a mail server of somebody else may do to this one. One `MailServer` is there for the whole file, `reset()` makes it a good server again. `raw(query)` reads a column as it is, because `sql` opens locked values on its way.
+
+#### `class Panel`, `class Players`, `class Writer`
+Three helpers, each built on the one before. `Panel` is an owner with a game and its mail page: `save`, `test`, `account`, and every answer is checked for the password. `Players` adds a tested account and players over HTTP: `ask`, `register`, `mail`. `Writer` adds server code that sends mails and a template: `template`, `proven`, `send`, `logs`.
+
+#### `text_of`, `html_of`, `code_in`, `png`, `design`, `open_link`, `links_in`, `until`, `server_took`
+The two versions of a mail, the code in it, a small picture with a text in it, a template, what a browser does with a link of a mail, the two links below a mail, and two ways to wait.
+
+#### `test_game_mail_accounts()`
+Proves what may be typed: addresses, names, hosts and ports each with a wrong form. The password never comes back and lies locked in the database. Another customer, nobody, a deploy key and the key of the game get in nowhere. Another server, port or name asks for the password again. Solo has one address and Studio five, also when twelve requests come at once. A smaller plan keeps the main address and the oldest ones. No connection is made for any of it.
+
+#### `test_game_mail_sending()`
+Proves a test: it arrives from the address, over TLS, with the login, and nothing but the start of TLS is said in the open. Eleven bad answers each give their own word, and the three digits of the server when it said any. Names that lead into this machine open no connection. One test at a time, ten an hour. An answer that belongs to a server the owner changed meanwhile says nothing about the new one.
+
+#### `test_game_mail_logins()`
+Proves that a customer has five refused logins an hour over all accounts and that others go on. A password opens only for its account, server and name. A password that looks like a locked secret goes out as it was typed. A deleted game forgets its logins.
+
+#### `test_game_mail_reset()`
+Proves the way back in: the same answer for an address nobody has, neither the code nor the ticket in the database, five tries also when twelve come at once, a short password costs no try. The new password closes every session, also those of sign ins that are on their way with the old one. Twelve questions give three mails, and each ticket opens with a code that is in the inbox. `mail_off` without a tested account.
+
+#### `test_game_mail_addresses()`
+Proves `verify`, `email` and `confirm`: the ticket of somebody else is none, a session alone moves nothing, and a proven mailbox has to agree. Only the session that moved the account stays. Two players that want one address: one gets it. A mailbox gets ten mails a day at most, from however many accounts. The panel puts a player on another address.
+
+#### `test_game_mail_templates()`
+Proves that a template takes known parts only, a picture is a clean PNG of this game, and the preview is the mail. What is typed stays a text and a name is no link. Then each reason why `ansekai.mail.send` says no, with no address in the logs. A run that fails sends nothing, a key sends once, a player gets ten a day.
+
+#### `test_game_mail_choices()`
+Proves the page below a mail. Opening it changes nothing, changed links open nothing, the button of a mail app works. A no holds for a new name, for the same name again and for an address that was connected again. Codes always come. Who has the old mailbox of a player changes nothing, and with the player everything that knows the address goes.
+
+#### `class Web`, `class Native`, `test_game_mail_sdks()`
+The same way through the SDKs with a real code each time: the Web SDK in a Node process that reads calls from its input, and the native SDK through its C functions with `ctypes`. The native one runs only when its library is built.
+
+#### `test_game_mail_takeover()`
+Proves that a Google account somebody linked opens nothing once the owner or the developer took the account back. A change that never asked the owner goes nowhere when the address is proven meanwhile. Ten mails a day of a mailbox hold over accounts and purposes, and one an hour is left for the owner. The hook `player.verified` runs.
+
+#### `test_game_mail_nodes(admin, path)`
+Starts a node with a game. Changes of its accounts come over the main and the owner hears of each. The ticket of the file browser opens nothing of the mail page. Codes, templates and the page of the choices work with the address of the node. A room on the main asks the home, and the logs of the room say why a mail didn't go out.
+
+#### `test_game_mail_unlimited(admin, path)`
+A server without limits: a hundred addresses, and 24 mails go out within a minute.
+
+#### `test_game_mail_stop()`
+The main restarts while a slow mail server takes its mails: six mails arrive, each once.
+
+#### `test_game_mail_lanes()`
+330 mails nobody may send stand in front and one behind them goes out at once. A slow no makes an account slow. One refused text counts once, three different ones let what code sends rest while codes go on. Wrong passwords at one address stop that one only. A key counts on over an address that was taken out and connected again.
+
+#### `test_game_mail_removed()`
+An address is taken out while its mail is with the server: the mail is `unsure`, its key stays taken, and later it says `sent`. A mail that only waited fails and frees its key. A result the database never takes is left alone. An address with 100,000 mails goes in less than a second.
+
+#### `test_game_mail_names()`
+Templates that swap their names: a no counts for the template and for the name it had then, a yes to one leaves the no to the other.
 
 ### `Ansekai/backend/tests/e2e/games.py` — games, modules, players, SDK access
 

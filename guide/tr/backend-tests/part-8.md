@@ -2,7 +2,7 @@
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on ikisini anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on üçünü anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
@@ -17,6 +17,7 @@ ctest
   |-- cache_test        -> what goes when the cache gets smaller
   |-- code_test         -> code, bodies, steps and values that end in time, a full machine
   |-- crashes_test      -> code the server died with
+  |-- game_mail_test    -> addresses, texts, templates and pictures of mails, where a connection may go
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
@@ -28,7 +29,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `game_mail_test` `game mail tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -127,6 +128,43 @@ Hiç yığın kalmadığında da kod yazılır.
 
 #### `code_that_rests_says_why()`
 Bir `LoopMachine` ve `inspect` dinlenen bir oyunun kodunu düz bir metinle reddeder, başka bir oyunun aynı kodu çalışır.
+
+### `Ansekai/backend/tests/game_mail_test.cpp`: bir maile ne girebilir ve nereye gidebilir
+
+[game_mail](../backend-game-mail/part-1.md)'in veritabanı gerektirmeyen parçalarını sınar: `forms.hpp`, `guard.hpp`, `letter.hpp` ve `template.hpp`.
+
+#### `addresses_are_strict()`, `hosts_are_names()`
+İyi ve kötü adres ve host listeleri. Kötü olanlar: satır sonu, ikinci bir adres, tırnaklar, eski mail sunucularının başka bir host olarak okuduğu işaretler, `127.1` ve `0x7f.1` gibi sayılar, ASCII dışındaki harfler ve çok uzun adlar.
+
+#### `texts_are_clean()`
+Satır sonları, kontrol karakterleri ve gizli harfler bir satırdan çıkar. Aile emojileri, Farsça birleştiriciler ve İngiltere bayrağı kalır. Sınır harfleri sayar. İçinde `@` ya da bir köşeli işaret olan bir gönderen adı, geniş biçimiyle de reddedilir.
+
+#### `headers_stay_one()`
+Satır sonu ya da `=?` taşıyan bir metin base64 kelimelerine girer. İlki dışındaki her satır boşlukla başlar ve hiçbiri 76 işaretten uzun değildir.
+
+#### `only_public_addresses()`
+IPv4'ün özel aralıklarının iki ucu reddedilir, komşuları reddedilmez.
+
+#### `the_test_server_is_one_name()`
+Testlerin ayarı tek bir adı loopback'in tek bir adresine ve portuna götürür. IPv6 reddedilir. On iki yanlış ayar fırlatır.
+
+#### `gift()`, `wrong_with(content)`, `written(values)`
+Özel yardımcılar: JSON olarak iyi bir şablon, bir şablonda neyin yanlış olduğunun kelimesi ve bu değerlerle maili.
+
+#### `templates_take_only_what_they_know()`
+Okunan ve kaydedilen bir şablon aynı şekilde geri okunur. Değiştirilen her alan kendi kelimesini verir, `url(x)` için `invalid_color` gibi.
+
+#### `nothing_typed_is_html()`
+Her değerdeki, oyunun adındaki de, bir script etiketi metin kalır. Süslü parantez içindeki parametre olmayan bir ad olduğu gibi kalır ve bir değer adlar için yeniden okunmaz. İki tercih mailin iki sürümünde de durur.
+
+#### `links_stay_with_the_developer()`
+Adrese ya da telefon numarasına benzeyen bir ad, mailin bitmiş baytlarında da, tıklanacak bir şey değildir. Bir linkin değeri `%XX` olarak yazılır. Bir düğmenin gidemeyeceği adreslerin listesi.
+
+#### `mails_have_an_end()`
+Çok büyük bir şablon reddedilir, değerleriyle büyüyen `TooLarge` fırlatır. Birçok satır sonu tek boş satır olur. Eksik ve çok uzun değerler kelimelerini verir, bir linkin değeri olarak `..` reddedilir.
+
+#### `pictures_are_only_pictures()`
+Tek noktalık bir PNG: herhangi bir yerinden kesilince ya da herhangi bir baytı değişince resim değildir, sonundan sonraki hiçbir şey saklanmaz.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
 

@@ -264,7 +264,7 @@ Burada tutulmayan bir şeye çağrı. Okuma: kopya, yoksa `ask`; cevabı, çağ�
 Bir odanın çağrısını, yolculuk gerekmeden gidebildiği yere kadar çalıştırır. Metin oyuncuyla `data`: tutuluyorsa `run_held`; veri yoldaysa çağrı `coming`'deki diğerlerine katılır; yolda değilse ve home onu şimdilik kendinde tutmuyorsa (`cooldown` ya da `may_hold`'un hayır demesi) oyuncu `coming` ve `next_coming`'e girer. Geri kalan her şey `over_network`'e gider. Çağrı bekliyorsa boş döner, cevabı `done` duyar.
 
 #### `ansekai::rooms::remote_data::call(...)` (public)
-Bir odadan giriş noktası. Id'leri küçük harfle yazar (`with_plain_ids`), oyunu alır, `done`'ı bir promise dolduran bir `Call` kurar ve `run_call`'u kilit altında çalıştırır. Cevap varsa hemen döner. `later` ile oda bir future alır ve devam eder, çağrıyı sonraki düzenli yolculuk alır; hiçbir thread onu beklemez. `later` olmadan, yani kendi başına bekleyemeyen kod için, çağıran thread cevap gelene kadar bekler, en çok `kCallWait` (10 sn). Yolculuk düzenli olandır: `hurry`, `run`'ı onun için hemen uyandırır.
+Bir odadan giriş noktası. Id'leri küçük harfle yazar (`with_plain_ids`), oyunu alır, `done`'ı bir promise dolduran bir `Call` kurar ve `run_call`'u kilit altında çalıştırır. Cevap varsa hemen döner. `later` ile oda bir future alır ve devam eder, çağrıyı sonraki düzenli yolculuk alır; hiçbir thread onu beklemez. `later` olmadan, yani kendi başına bekleyemeyen kod için, çağıran thread cevap gelene kadar bekler, en çok `kCallWait` (10 sn). Yolculuk düzenli olandır: `hurry`, `run`'ı onun için hemen uyandırır. Eski sürümlü bir home `mail`'i tanımaz: hatası, mail hesabı olmayan bir oyundaki gibi `false` ve `mail_off` ile log satırına çevrilir.
 Çağıran: `rooms.cpp` içindeki `call_home`.
 
 #### `hurry()` (private)

@@ -1,0 +1,280 @@
+# backend-game-mail, part 1: forms, the guard, the talk with a mail server, letters and templates
+
+## What this part is
+
+Ansekai is a backend for games. A developer connects own mail accounts to a game, and the game writes to its players through them. This part explains the files that need no database. They answer five questions:
+
+1. **Forms** (`forms.hpp`, `forms.cpp`): is this text allowed in a mail, and in which form?
+2. **Guard** (`guard.hpp`, `guard.cpp`): may this server open a connection to that address?
+3. **SMTP** (`smtp.hpp`, `smtp.cpp`): how does one mail get to one mail server, and how far did it come?
+4. **Letter** (`letter.hpp`, `letter.cpp`): what are the bytes of a whole mail?
+5. **Template** (`template.hpp`, `template.cpp`): how does a list of parts become HTML and text?
+
+Accounts, stored templates, the queue, the page of the choices and the routes are in [part 2](part-2.md).
+
+Words you need:
+- **SMTP**: the protocol of mail servers, commands of one line and answers with a number of three digits. 2xx is yes, 4xx is not now, 5xx is no.
+- **TLS**: the encryption around a connection. **STARTTLS** begins it on a connection that is open already.
+- **Header**: a line like `Subject: Hello` at the top of a mail. A line break inside of a value would start another header.
+- **MIME**: the way a mail holds several versions and pictures.
+- **Loopback**: the addresses 127.x.x.x, they lead to this machine itself.
+
+## How it works from start to finish
+
+```
+a template and its values                     the words of this server
+        |                                              |
+        v                                              v
+ write_template (template.cpp)                 code_letter, test_letter (letter.cpp)
+        |  subject, text, html                         |
+        +------------------> Letter <------------------+
+                               |
+                               v
+                     write_letter (letter.cpp)
+                       every address, line and name checked again (forms.cpp)
+                               |  the bytes of the mail
+                               v
+                     Connection::send (smtp.cpp)
+                       open_socket asks may_connect (guard.cpp)
+                       TLS, login, sender, recipient, text
+                               |
+                               v
+                            Outcome: how far it came and three digits
+```
+
+## Files
+
+### `forms.hpp` and `forms.cpp`: one strict form for every text
+
+Everything a customer or a player typed passes here when it is saved and again when a mail is built. So a row that came into the database another way writes no mail.
+
+#### Constants
+`kMaxAddress` 254, `kMaxLocal` 64 (the part before the `@`), `kMaxHost` 253, `kMaxLabel` 63 (one part of a host). `kLocalSigns` are the signs an address may have beside letters and digits: `._-+'=&~#$*/^{}`. Signs that old mail servers read as a way to another host (`!`, `%`, `|`) are left out, and so is `?`, because `=?` starts a word that a mail app decodes. `kWordBytes` 42 is how much of a text goes into one word of a header.
+
+#### `letter`, `digit` (private)
+Is the sign an ASCII letter or digit.
+
+#### `next_letter(text, at)` (private)
+Reads one letter of UTF-8 as a number and moves `at` behind it. The text has to be valid UTF-8.
+
+#### `hidden(value)` (private)
+Letters nobody sees but that change what is around them: control characters, marks that turn the direction of a text, spaces of no width, other ends of a line, and the tags of Unicode.
+
+#### `end_of_flag(text, at)` (private)
+The flags of England, Scotland and Wales are a black flag with a few hidden letters behind it. This finds the end of such a run, or 0. So the flags stay and any other hidden letter goes.
+
+#### `clean(text, most_letters, lines)` (private)
+The work of `clean_line` and `clean_text`. A text longer than four bytes for each allowed letter, or one that isn't UTF-8, gives nothing. A line break becomes a space, or stays when `lines` is true. Hidden letters are left out. The two joiners stay, families of emoji and Persian words need them. Letters are counted and not bytes.
+
+#### `base64(data)` (private)
+Base64 with OpenSSL.
+
+#### `valid_host(host)`
+A host by its name: small letters, digits and dashes, at least two parts, the last one starts with a letter. `127.1`, `0x7f.1` and `1.2.3.4` are ways to write an address, so they fail. Used for the mail server of an account, the host of an address and the link of a button.
+
+#### `strict_address(address)`
+One `@`, at most 64 signs before it, no dot at the start, at the end or twice in a row, and a `valid_host` behind it. Nothing in it can end a header or start a second address.
+
+#### `clean_line(text, most_letters)`, `clean_text(text, most_letters)`
+The cleaned text, or nothing when it is too long or no UTF-8. The first makes one line of it.
+
+#### `clean_name(text, most_letters)`
+The name a mail shows for its sender. One with `<`, `>`, `"`, `@` or a backslash gives nothing, also in the wide and small forms that look the same. So nobody writes an address where the name stands. A name of spaces and joiners alone becomes an empty one. Spaces at both ends go.
+
+#### `header_words(line)`
+A line for a header. Plain ASCII stays as it is up to 200 signs. Everything else, also a text with `=?` in it, goes into words of base64 with 42 bytes each, cut between letters. Every word but the first starts on a new line with a space, so it is still one header.
+
+### `guard.hpp` and `guard.cpp`: where a connection may go
+
+A customer names the mail server. The name can lead anywhere, also into the network of the hoster or back to this machine, and somewhere else a second later. So the name says nothing. The address of a socket is looked at when it opens.
+
+#### `kSpecial` (private)
+Twenty ranges of IPv4 that aren't the public internet: private networks, loopback, link local with the metadata services of clouds, the ranges for documents and tests, multicast, reserved ones, and 168.63.129.16, which answers every machine inside of Azure.
+
+#### `public_address(address)`
+True when the address is in none of them. The number is in the order of the host.
+
+#### `struct TestServer`
+The mail server of the end to end tests stands on this machine. `host` is its name, `address` one of loopback, `port` its port and `authority` the file with the certificate that signed its own.
+
+#### `read_test_server(setting)`
+Reads `ANSEKAI_MAIL_TEST`, like `mail.test,127.0.0.1:4010,/path/ca.pem`. An empty setting is no test server. The name has to end with `.test`, which nobody can own, and the address has to start with 127. Anything else throws, and the start of the server fails.
+
+#### `may_connect(address, host, test)`
+May a socket open to this address? Only IPv4. For the name of the test server only its own address and port are right, and for every other name only a public address.
+
+### `smtp.hpp` and `smtp.cpp`: the talk with one mail server
+
+libcurl speaks SMTP. Whoever runs the other side may answer nothing, answer without an end, or one letter a minute. All one of them can take is the thread of its own mail, for a limited time.
+
+#### Constants
+`kTalk` 30 s from the name of the server to the last byte of the text, `kAnswer` 120 s for the answer to the text, `kGoodbye` 3 s, `kConnectSeconds` 20, `kMaxHeard` 64 KiB of answers to one mail.
+
+#### `class Watch`
+Holds the sockets of all mails that go out now, at most 256 (`kPlaces`), each with the time it has. curl has places where it waits without a look at its clock, so a thread of the sender looks at this list every second.
+- `add(socket, until)`: false when there is no place or the server stops, then the socket isn't opened.
+- `until(socket, until)`: gives it another time.
+- `close(socket)`: closes it under the lock, because its number may belong to another socket right after.
+- `look(now)`: shuts down the sockets whose time is over. Every read and write on them fails from then on.
+- `end()`: ends all of them and every one that comes later. `ended()` says whether that happened.
+
+#### `struct MailServer`
+`host`, `port`, `username`, `password`, and `hello`, the name of this machine that the server hears first.
+
+#### `enum class Stage`
+How far a mail came: `Connect`, `Secure` (TLS), `Login`, `Sender`, `Recipient`, `Data`, `Text`, `Sent`.
+
+#### `struct Outcome`
+`stage` and `code` (three digits, 0 when the server said nothing). `unsure`: it has the whole text and never answered. `no_login`: it asks for no login that this server speaks. `wrong_name`: its certificate is of another server. `blocked`: the name leads to an address no mail goes to. `day_is_full`: it said with 5.4.5 that the account sent enough for today. `stopped`: this server ended the talk because it stops. `took`: how long it was.
+
+#### `class Connection`
+One connection for a few mails, one after the other. It belongs to one thread. `Talk` is what the callbacks of curl know: plain numbers only, because nothing in them may throw through curl.
+
+#### `Connection::Connection(server, watch, test)`
+Sets up curl. On port 465 TLS starts with the connection, on the others the server has to offer it (`CURLUSESSL_ALL`). TLS 1.2 or newer, the certificate and its name are checked, no proxy, IPv4 only, only `AUTH=PLAIN` and `AUTH=LOGIN`. An option curl doesn't take throws. For the test server the connection goes to its address and its authority is trusted.
+
+#### `Connection::open_socket` (private)
+curl asks here for every socket. It looks at the address with `may_connect`, lets one mail open one socket only, and gives it to the `Watch`. What a connection before it heard is forgotten.
+
+#### `Connection::close_socket` (private)
+Closes a socket through the `Watch`. When it ended before the server said a word about this mail, it was the connection of the mails before.
+
+#### `Connection::start_tls` (private)
+TLS begins. Whatever was said before it counts for nothing any more, somebody in the middle could have said it.
+
+#### `Connection::hear` (private)
+One line of the server. It counts the bytes and looks at the time, then reads the number of the last line of an answer. The state goes on step by step: `334` after TLS means it asked for the login, `235` after that means the login worked, and each yes after it is the next stage. The first number of 400 or more is kept as the refusal.
+
+#### `Connection::give` (private)
+Gives curl the next piece of the mail. Without a login it stops: a server that takes mail from anybody is no mail account of a customer. After the last byte the time for the answer begins, and from here on the mail may have arrived whatever happens.
+
+#### `Connection::~Connection`
+curl says goodbye. It has 3 seconds for it.
+
+#### `Connection::send(from, to, message)`
+Hands one mail over. Many servers close after a mail or two. When a connection that was used before ended and no byte of the text was given away, it is tried once more on a new one. When the text was given but no answer came, the connection is ended, or the next mail would take the late answer for its own.
+
+#### `Connection::send_once(from, to, message)` (private)
+One try. It sets the addresses and the size, runs curl, and turns the result into an `Outcome`. What curl says about TLS comes first. After a login the stage of the talk counts.
+
+### `letter.hpp` and `letter.cpp`: the bytes of a mail
+
+#### `struct Letter`
+`from`, `sender_name`, `to`, `subject`, `text`, `html` (only `template.cpp` writes it), `pictures` (the name after `cid:` and the PNG), `token` (letters and digits, the same in every try) and `headers` (of this server only).
+
+#### Constants
+`kLine` 76 signs of base64 in a line, `kMaxSubject` 200, `kMaxText` 300000, `kMaxName` 60.
+
+#### `body_of(text)`, `date_of(now)` (private)
+Base64 in lines, so nothing in a text can end the mail. And the date like mails write it.
+
+#### `write_letter(letter)`
+The whole mail. It checks both addresses, the subject, the text, the name and the token once more and throws when one isn't in its form. The Message-ID is the token with the domain of the sender: a mail app shows two tries as one mail. Headers are `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` and those of `headers`. A mail with HTML has both versions (`multipart/alternative`), one with pictures holds them beside the HTML (`multipart/related`).
+
+#### `code_letter(type, from, sender_name, to, game, code, tr, accent, logo)`
+The mail with a code. The types are `reset`, `verify`, `change` for the new address and `move` for the one the account leaves. The words are of this server, in English or Turkish, and a game picks only a color and a logo. The name of the game is in the subject and the code isn't: a locked phone shows the subject. The mail says that the code works for 30 minutes. A `move` mail says that somebody may be in the account.
+
+#### `test_letter(from, sender_name, to, game, tr)`
+A mail of text alone that shows an owner that an account works.
+
+### `template.hpp` and `template.cpp`: parts become a mail
+
+A developer puts known parts with plain texts together. The HTML is written in this file and nowhere else. No text anybody typed is ever HTML, a style or the address of a picture.
+
+#### Types
+- `ParameterKind`: `Text` (the code of the game wrote it), `Player` (a player did, like a name), `Link` (the last part of an address, like the id of an invite).
+- `Parameter`: `name`, `kind`, `sample` for the preview and `most` letters.
+- `Part`: a `type` of `Heading`, `Text`, `Button`, `Code`, `Image`, `Line` and `Space`, with `text`, `url` of a button and `image`, the id of a picture.
+- `Template`: `subject`, `accent` and `background` as colors, `tr` for the language of what this server writes below it, `parameters` and `parts`.
+- `Written`: `subject`, `text`, `html`. `Footer`: `game`, `address`, `link`. `Picture`: `data`, `width`, `height`.
+- `TooLarge`: thrown for a mail that grows without an end.
+
+#### Constants
+| Name | Value | Meaning |
+|---|---|---|
+| `kMaxSubject`, `kMaxHeading`, `kMaxAlt` | 150 | Letters of a subject, a heading, the words of a picture |
+| `kMaxText` | 5000 | Letters of one text part |
+| `kMaxLabel`, `kMaxCode`, `kMaxUrl` | 60, 100, 500 | A button, a code part, an address |
+| `kMaxParts`, `kMaxParameters`, `kMaxImages` | 30, 20, 3 | Of one template |
+| `kMaxValue`, `kMaxValues` | 2000 letters, 16000 bytes | One value, all of a mail |
+| `kMaxTexts`, `kMaxFilled` | 64000, 60000 bytes | All texts of a template, one part with its values |
+| `kMaxMail`, `kMaxLines` | 95000 bytes, 400 | The HTML of a mail. Gmail hides what comes after a little more, and the choices of the player stand at the end |
+| `kMaxSubjectLetters` | 200 | A longer subject is cut |
+| `kPhoneDigits` | 6 | From here on digits of a player get marks too |
+| `kMaxPictureSide` | 1200 | Points |
+
+#### `valid_name`, `valid_color` (private)
+A parameter is called with small letters, digits and `_`, 40 at most, and starts with a letter. A color is `#` and six small hex digits.
+
+#### `only_texts(object, names)`, `text_of(object, name)` (private)
+An object with these fields only, and only texts in them. A field that isn't known is refused and not left out: whoever sent it thinks that it does something.
+
+#### `each_piece(text, parameters, plain, named)` (private)
+Walks through a text with names in braces, like `Hi {player}`. A name that is no parameter is a text like any other. A value is never read for names again.
+
+#### `valid_url(url, parameters)` (private)
+Where a button may lead: `https://`, a host by its name without a port or a user, then only signs an address has. A parameter may only stand behind the host, and only one of the kind `Link`.
+
+#### `percent(text)` (private)
+Writes a value for an address, everything but letters, digits and `-._~` as `%XX`.
+
+#### `without_links(text)` (private)
+Puts a sign nobody sees behind `.`, `:`, `/` and `@`, and behind digits when there are six or more. So a name like an address or a phone number is nothing to click in a mail app.
+
+#### `filled`, `filled_url` (private)
+A text or an address with the values in it. Both throw `TooLarge` while they grow and not at the end.
+
+#### `letters_on(color)` (private)
+Dark or white letters, whichever has more contrast on the color.
+
+#### `without_gaps(text)`, `first_letters(text, most)` (private)
+At most one empty line in a row. The first letters of a text, cut between letters.
+
+#### `steps_out(url)` (private)
+Does the address have a step `.` or `..`. A browser would follow it to another page.
+
+#### `frame`, `row`, `code_row` (private)
+The page in tables that mail apps understand, one row of it, and the box of a code. Long words break inside of it.
+
+#### `sum_of`, `number_at` (private)
+The CRC-32 behind every chunk of a PNG, and a number of four bytes.
+
+#### `html_text(text)`
+`&`, `<`, `>`, `"` and `'` as entities, a line break as `<br>`. Every text of anybody comes through here, also on the page of the choices.
+
+#### `read_template(content, wrong)`
+Reads the JSON of a template and checks all of it. `wrong` gets the word for the first thing that is wrong: `invalid_template`, `invalid_subject`, `invalid_color`, `invalid_language`, `too_many_parameters`, `invalid_parameter`, `no_parts`, `too_many_parts`, `invalid_part`, `invalid_text`, `invalid_url`, `invalid_image`, `mail_too_large`, `too_many_images`.
+
+#### `template_json(content)`, `images_of(content)`, `samples(content)`
+The template as it is saved, only with known fields. The ids of its pictures, each once. The samples in place of values.
+
+#### `read_values(content, given, wrong, name)`
+The values of a mail, cleaned. Every parameter has to be there (`missing_param`), in its length, and all together within `kMaxValues` (`bad_param`). Only a `Text` may have line breaks. A value that isn't known is left out. A link that would step out of its folder is `bad_param`.
+
+#### `write_template(content, values, pictures, footer)`
+Writes the mail. Each part gives a row of the HTML and lines of the text. The addresses of the pictures come from the caller, `cid:` inside of a mail and `data:` in the preview. Below the parts, outside of what a developer can change, stands why the mail came, the address of the sender and two links: no more of this kind, no more from this address. Their color fits the background, so they can always be read. Too large or too many lines throws `TooLarge`.
+
+#### `write_code(subject, what, code, notes, game, accent, logo)`
+The mail with a code in the look of a game. The words are given by `code_letter`.
+
+#### `clean_png(data)`
+Takes a PNG apart and keeps `IHDR`, `PLTE`, `tRNS`, `IDAT` and `IEND`. Texts, profiles and everything behind the end fall away. Every sum is checked. A picture that isn't whole or larger than 1200 points on a side gives nothing.
+
+## Things that bite
+
+- **Clean twice.** A text is cleaned when it is saved and again when it is sent. Don't take the second one out because the first one is there.
+- **A text beside HTML isn't cleaned in `write_letter`.** Cleaning would take out the marks of `without_links`. `write_template` made it from clean parts.
+- **Nothing in the callbacks of `Connection` may throw.** They run inside of curl.
+- **`unsure` isn't `failed`.** The mail may have arrived. Only the sender decides whether it goes again.
+- **`ANSEKAI_MAIL_TEST` is for tests.** It opens exactly one address of this machine for one name below `.test`.
+- **The choices stay the last thing of a mail.** The limits of size and lines are there so that a mail app doesn't hide them.
+
+## How to change it
+
+**A new part of a template.** Add it to `Part::Type` and `kTypes`, its length to `read_template`, and a case to `write_template` for the HTML and the text. Every text goes through `html_text`. Add it to `game_mail_test.cpp` and to the designer of the panel.
+
+**A new mail with a code.** Add its words in both languages to `code_letter`, then follow [part 2](part-2.md#how-to-change-it).
+
+**A new sign in an address.** Change `kLocalSigns` and the two lists of the unit test. Think about headers, SMTP commands and old mail servers first.
+
+**Another limit.** The constants are at the top of each file. Raise `kMaxMail` only when mail apps show more than they do today.

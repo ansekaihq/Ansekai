@@ -17,7 +17,7 @@ browser GET /login?next=...&error=...&second=...
 LoginPage (server)
    |- <Suspense> LeaveIfSignedIn  -> getCurrentUser(); if signed in: redirect(safeReturn(next) ?? "/dashboard")
    |- <Logo>
-   '- <Suspense> Form -> getSite() -> <AuthForm words signUpOpen preRegistration>
+   '- <Suspense> Form -> getSite() -> <AuthForm words mascot signUpOpen preRegistration>
                                           |
                           step = "form" (tabs: sign in / sign up, Google link, email+password)
                                | POST /api/auth/login  or  /api/auth/register
@@ -55,7 +55,7 @@ Exported constant of type `Metadata`. Title is the fixed string `"Sign in · Ans
 Takes `searchParams` as a Promise (Next.js style in this version). Calls `getCurrentUser()` from `@/lib/auth`. If a user exists it calls `redirect(...)` to `safeReturn(next) ?? "/dashboard"`. Otherwise returns `null` (renders nothing). Why: a person with a valid session has nothing to do on the login page, and a program (like an OAuth/MCP client) that sent the user to sign in gets them on to its consent page. Called only by `LoginPage`. Side effect: reads the session (cookie/backend call inside `getCurrentUser`). Edge case: `next` that does not match the safe pattern is ignored, so it goes to `/dashboard`.
 
 #### `Form()` (private async component)
-Calls `getSite()` from `@/lib/site` and renders `AuthForm` with: `words = dictionaries[site.language].login`, `signUpOpen = site.signUp`, `preRegistration = Boolean(site.preRegistration)`. Why: the language and whether sign up is open are settings of this server (the setup wizard / admin settings), not decided by the browser. Called only by `LoginPage`.
+Calls `getSite()` from `@/lib/site` and renders `AuthForm` with: `words = dictionaries[site.language].login`, `mascot = pictureAlt[site.language].dragon`, `signUpOpen = site.signUp`, `preRegistration = Boolean(site.preRegistration)`. Why: the language and whether sign up is open are settings of this server (the setup wizard / admin settings), not decided by the browser. Called only by `LoginPage`.
 
 #### `LoginPage({ searchParams })` (default export)
 The page. Typed with `PageProps<"/login">`; it casts `searchParams` to `Promise<{ next?: string }>`. Renders a `div.page` with: a `Suspense` (fallback `null`) around `LeaveIfSignedIn`; a `header` with `<Logo href="/" />`; a `main` with a `Suspense` around `Form`, whose fallback is an empty `div.card` so the card shape does not jump. No side effects of its own.
@@ -80,8 +80,8 @@ Imports worth knowing: `LegalLinks` (turns names in a text into links to the leg
 #### `type Answer`
 Shape of what the auth routes answer: `{ error?: string; code?: { ticket, email }; secondFactor?: { ticket } } | null`. `null` when the body is not JSON.
 
-#### `AuthForm({ words, signUpOpen, preRegistration })` (exported component)
-Props: `words` is the translated login dictionary; `signUpOpen` enables the sign up tab; `preRegistration` changes texts and the sign up flow. Only `page.tsx` (`Form`) uses it.
+#### `AuthForm({ words, mascot, signUpOpen, preRegistration })` (exported component)
+Props: `words` is the translated login dictionary; `mascot` says what the picture shows, for people who don't see it; `signUpOpen` enables the sign up tab; `preRegistration` changes texts and the sign up flow. Only `page.tsx` (`Form`) uses it.
 
 Values computed at the top of the render:
 - `redirectError`: the `error` query value. If it is set and not `pre_registration_pending`, the initial `error` state is `words.errors[redirectError] ?? words.fallback`.
@@ -131,7 +131,7 @@ Returns the password label+input+show/hide button. `fresh` true means a new pass
 A `<p role="alert">` showing `error`. It has `key={error}` so a new message remounts the element and replays its CSS animation (assumed from the key; (unclear: the animation lives in the css)).
 
 #### The returned JSX
-- The mascot `Image` (`/characters/dragon.webp`, 720x900, `priority`, empty alt). Classes: `ducked` when `typingPassword && !showPassword` (mascot hides while a hidden password is typed), `hopping` when `pending`.
+- The mascot `Image` (`/characters/dragon.webp`, 720x900, `priority`, its alt text is the prop `mascot`, which `page.tsx` takes from `pictureAlt` in the language of the site). Classes: `ducked` when `typingPassword && !showPassword` (mascot hides while a hidden password is typed), `hopping` when `pending`.
 - The card, one of five views as listed above. The waiting card shows a check icon, `preDoneTitle`, `preDoneText` with `{email}` replaced, and a button `preBack` that clears `waitingFor` and goes to the sign in tab.
 - Mailed code views: the input `pattern="[0-9 ]{6,7}"`, `maxLength=7`, numeric. Buttons: send, "again" (disabled while pending), and "back" (goes to `forgot` from `reset`, otherwise to `form`).
 - The `second` view: title `words.secondTitle`; a lavender `.from` row with an icon and two lines: a phone icon, `secondOpen` and `secondApps` (small) plus `CodeWindow` (label `secondLeft`) on the right, or in recovery mode a key icon, `secondRecovery` and `secondRecoveryText` and no window. Under it `CodeBoxes` (label `secondDigits`, `disabled` while pending, `onFull` sends at once), or in recovery mode a text field labelled `secondRecovery` (`maxLength=24`, `autoComplete="off"`, placeholder `abcd-ef12-3456-7890`, `autoFocus`). Then the error line, a submit button `words.signIn` (`words.wait` while pending), and a `.links` row with "back" (to `form`) and a toggle `secondUseRecovery` / `secondUseApp` that flips `recovery` and clears the code and the error. No "again" button here. The `forgot` view has an email input (`type="email"`), a send button and a "back" button to `form`. `Site` (the type of `getSite()`) is defined in `lib/site-fetch.ts` and re-exported by `lib/site.ts`.
@@ -188,7 +188,7 @@ One line: the CSS module with the page layout, header/main, mascot and its ducke
 - Words with `{email}` are replaced with `String.replace` on the first occurrence only.
 - The sign up tab text: with pre-registration the label and button change, and the backend answers 202 instead of a session.
 - `useSearchParams` in a client component needs the parent `Suspense`, which `page.tsx` provides.
-- `Image` is `priority` and has an empty `alt` (decorative).
+- `Image` is `priority`, its `alt` comes from the server page with the words.
 - This Next.js version differs from the usual one (see `Ansekai/frontend/AGENTS.md`): `searchParams` is a Promise and `PageProps<"/login">` is used; read `node_modules/next/dist/docs/` before changing page conventions.
 
 ## How to change it

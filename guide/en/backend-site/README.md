@@ -24,6 +24,7 @@ What the module does:
 - Sends **notifications** about one developer account (balance low, top-up...) to that developer, and runs the **Telegram bot** that links a chat to an account (`notify.cpp`).
 - Records that someone **accepted the terms** (`legal.cpp`).
 - Stores the **docs pages** that the admin writes and the public reads (`docs.cpp`).
+- Keeps the **scenes behind the headline** of the landing, and the videos and pictures an admin adds to them (`hero.cpp`).
 - Counts the **numbers strip** of the landing page (`numbers.cpp`) and the **status page** with outages (`status.cpp`).
 - Gives the admin an **observation page** (`observe.cpp`), an **accounts list** with suspend, ban and gift plan (`users.cpp`), a **waiting list** for sign-ups (`pre_registrations.cpp`), a **plan request** form (`plan_requests.cpp`), and an **Operations page** with SDK store versions and the AWS bill (`operations.cpp`).
 
@@ -50,7 +51,7 @@ Who calls it:
 - `billing/billing.cpp` uses `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell`.
 - Many modules call `site::settings()` and `site::load()`. `storage/routes.cpp` calls `site::gate`. `metrics/metrics.cpp` uses `is_local`. `rooms/remote_data.cpp` and `data/leases.cpp` raise alerts.
 
-What it calls: `auth` (users, passwords, `request_user`), `billing` (`give_plan`, `cancel_plan`), `rooms::network` and `network` (gossip, homes, regions, signed calls), `mail`, `db`, `scylla`, `http` (the router, the limiter, request counts), `games`, `loops`, `players`, and the outside world through libcurl.
+What it calls: `auth` (users, passwords, `request_user`), `billing` (`give_plan`, `cancel_plan`), `rooms::network` and `network` (gossip, homes, regions, signed calls), `mail`, `db`, `scylla`, `storage` (the file store holds the files of the scenes), `http` (the router, the limiter, request counts, `parse_range`), `games`, `loops`, `players`, and the outside world through libcurl.
 
 ## Files, contents, links
 
@@ -64,10 +65,11 @@ What it calls: `auth` (users, passwords, `request_user`), `billing` (`give_plan`
 | `src/site/legal.cpp` | bodies of the terms helpers | [part 1](part-1.md#srcsitelegalcpp--bodies-of-the-legal-helpers) |
 | `src/site/observe.cpp` | `GET /api/admin/observe` | [part 1](part-1.md#srcsiteobservecpp--the-admin-observation-page) |
 | `src/site/numbers.cpp` | numbers strip, `count_numbers`, `admin_games` | [part 1](part-1.md#srcsitenumberscpp--the-live-numbers-of-the-landing) |
+| `include/ansekai/site/hero.hpp`, `src/site/hero.cpp` | the scenes behind the headline of the landing: `read`, `load`, `shown`, uploads and downloads of their files | [part 1](part-1.md#includeansekaisiteherohpp-and-srcsiteherocpp-the-scenes-behind-the-headline-of-the-landing) |
 | `src/site/docs.cpp` | docs pages in the database, eight routes | [part 1](part-1.md#srcsitedocscpp--docs-pages-stored-in-the-database) |
 | `src/site/notify.cpp` | developer notifications and the Telegram bot | [part 1](part-1.md#srcsitenotifycpp--notifications-and-the-telegram-bot) |
 | `src/site/alerts.cpp` | server problems to admins, `/api/health` | [part 1](part-1.md#srcsitealertscpp--problems-of-the-servers-to-the-admins) |
-| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | secrets of `site_settings`, `network_members.secret` and admin authenticator secrets locked with AES-256-GCM (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) | [part 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--secrets-locked-in-the-database) |
+| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | secrets of `site_settings`, `network_members.secret` and admin authenticator secrets locked with AES-256-GCM (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`), and keys made from it for one purpose (`derived`) | [part 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--secrets-locked-in-the-database) |
 | `src/site/operations.cpp` | store versions, AWS costs, servers list | [part 2](part-2.md#srcsiteoperationscpp--the-operations-page-store-versions-aws-costs-servers) |
 | `src/site/plan_requests.cpp` | accounts ask the admin for a plan | [part 2](part-2.md#srcsiteplan_requestscpp--accounts-ask-the-admin-for-a-plan) |
 | `src/site/pre_registrations.cpp` | the sign-up waiting list | [part 2](part-2.md#srcsitepre_registrationscpp--the-waiting-list) |
@@ -87,6 +89,7 @@ There are no CSS files in this module.
 - **Local.** A request is "local" only if it comes from loopback and the frontend proved itself with its secret (`is_local`). The setup wizard needs it, and also the setup code of `install.sh` when `ANSEKAI_SETUP_TOKEN` is set.
 - **Alert life cycle.** `raise` (starts), `clear` (ends), `tell` (once). Nodes send them to the main; the main tells the admins at once, again every 30 minutes, and once when over.
 - **Notification channels.** Each developer chooses e-mail and Telegram per event (`balance_low`, `spend_fast`, `topup`, `regions_stopped`, `game_stopped`). `once` plus `clear` keeps an event quiet until the condition ends.
+- **Scene.** A picture and its video behind the headline of the landing. The list is in `site_settings.hero`, the files of added ones are rows of `hero_files` with their bytes in the bucket `site`.
 - **Status minutes.** The main checks each region once a minute and writes `status_days` and `incidents`.
 - **Admin only blocking routes.** Most handlers are `RouteMode::Blocking`: they may use the database and curl.
 
@@ -96,7 +99,7 @@ There are no CSS files in this module.
 2. [`ARCHITECTURE.md`](../../../backend/src/site/ARCHITECTURE.md), to see the parts and the flows.
 3. [Part 2](part-2.md), section `site.cpp`: settings, `admin_of`, `gate`. Everything else leans on these.
 4. [Part 1](part-1.md), `site.hpp` (the `Settings` struct) and `alerts.cpp`.
-5. [Part 1](part-1.md), `notify.cpp`, `docs.cpp`, `numbers.cpp`, `observe.cpp`, `legal.cpp`.
+5. [Part 1](part-1.md), `notify.cpp`, `docs.cpp`, `numbers.cpp`, `hero.cpp`, `observe.cpp`, `legal.cpp`.
 6. [Part 2](part-2.md), `status.cpp`, `users.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`.
 7. [Part 2](part-2.md), `operations.cpp` last; it is the longest and the most separate.
 8. The "things that bite" and "how to change it" sections of both parts before you edit anything.

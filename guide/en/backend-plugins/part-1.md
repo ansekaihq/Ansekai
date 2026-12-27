@@ -254,7 +254,7 @@ Includes the HTTP router and players headers.
 - `players::GameAccess call_access(const GameAccess &general, const nlohmann::json &params)`: the settings a call of an rpc follows. A plugin with its own settings has them under `plugin:<id>`. Every connection asks this before the gate. Called in `players/routes.cpp`.
 - `std::string lane_of(const GameAccess&)`: tells the client that this call has its own road (lane); empty when it follows the module. Called in `players/routes.cpp`.
 - `http::Response client_call(access, method, params, token)`: run a game client's call; "every connection ends here". Called in `players/routes.cpp` in a dispatch next to `data`, `realtime`, `storage`, `cache` and `rooms`.
-- `void fire(game_id, hook, player_id)`: tell the plugins about an event. They run on their own threads so a slow one cannot hold up a sign in. Called in `players/routes.cpp` with `player.registered` and `player.signed_in`.
+- `void fire(game_id, hook, player_id)`: tell the plugins about an event. They run on their own threads so a slow one cannot hold up a sign in. Called in `players/routes.cpp` with `player.registered`, `player.signed_in` and `player.verified`.
 - `void run_due_jobs()`: start jobs whose time came. Called from a step named "jobs" in `main.cpp`.
 
 ### `backend/include/ansekai/plugins/vm.hpp` — the Luau machine

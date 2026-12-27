@@ -1,15 +1,16 @@
-# frontend-lib — bölüm 1: auth, billing, countries, format, i18n, initials, known-apps
+# frontend-lib — bölüm 1: auth, billing, countries, format, hero, i18n, initials, known-apps
 
 ## Bu bölüm nedir
 
 `Ansekai/frontend/src/lib`, web sitesinin küçük alet çantasıdır. Frontend bir Next.js uygulamasıdır (oyun geliştiricilerinin giriş yaptığı, oyun oluşturduğu ve ödeme yaptığı panel ile açılış sayfası). **Ansekai**, oyun backend ürününün tamamıdır. **Main**, siteyi, paneli ve ağı çalıştıran tek sunucudur; **node** ise main'e katılan ve oyunları tutan ek bir sunucudur. Frontend, main'in backend'iyle yalnızca HTTP üzerinden konuşur.
 
-Bu bölüm, alet çantasının yedi dosyasını kapsar:
+Bu bölüm, alet çantasının sekiz dosyasını kapsar:
 
 - `auth.ts` — backend'e "kim giriş yapmış?", "hangi oyunlarım var?" gibi soruları soran sunucu tarafı yardımcıları ve cevapların tipleri.
 - `billing.ts` — abonelik, fiyat ve bakiye tipleri ile bunları `$12` ya da `12 December 2026` gibi metne çeviren küçük fonksiyonlar.
 - `countries.ts` — alıcının ödeme sırasında seçebileceği ülkelerin listesi ve tarayıcı dilinden ülke tahmini.
 - `format.ts` — küçük gösterim yardımcıları: avatar renkleri, "3 hours ago", bayt cinsinden "1.5 MB".
+- `hero.ts`: açılış sayfasının başlığının arkasındaki sahneler ve bunlardan birini seçen betik.
 - `i18n.ts` — açılış sayfası dışındaki sitenin tüm metinleri, İngilizce ve Türkçe.
 - `initials.ts` — resmi olmayan bir hesap için iki harf.
 - `known-apps.ts` — MCP üzerinden Ansekai'ye bağlanan yapay zekâ uygulamalarının (Claude, Cursor...) logoları.
@@ -197,6 +198,46 @@ GB 1e9, MB 1e6, KB 1e3. Bilerek ondalık (decimal) birimler.
 #### `bytes(value)`
 İnsan okuyabilir boyut. Binlik kullanır, böylece bir megabayt plan sayfasıyla uyuşur. Bir birimin yüzde 99,95'inde ya da üstünde olan değer zaten o birim olarak okunur (böylece 999.8 MB "1000 MB" olmaz). Bir ondalık basamak gösterir, sondaki `.0` kaldırılır ve birimin 100 ya da daha fazlasında hiç ondalık gösterilmez. 1 KB'ın altı `"<n> B"` verir. Örnekler: `bytes(1500000)` = `"1.5 MB"`, `bytes(500)` = `"500 B"`.
 
+### `Ansekai/frontend/src/lib/hero.ts`: açılış sayfasının başlığının arkasındaki sahneler
+
+Sahne, bir resim ve tam o resimle başlayan bir videodur; üstündeki sözlerin renkleri de onunla gelir. Üçü siteyle birlikte gelir; yönetici, yönetim tarafının Landing sayfasında başkalarını ekler, bazılarını gizler ve sıralarını belirler. Bu dosya kaydedileni sayfanın çizeceği hale getirir. İçinde React de istek de yoktur: onu `app/page.tsx`, `components/site/hero-scene.tsx` ve `app/[admin]/admin-hero.tsx` kullanır, `site-fetch.ts` ondan bir tip alır.
+
+#### Tipler `SceneFiles`, `Scene`
+Sayfanın ihtiyacı olan şey. `SceneFiles` bir resim (`still`) ve ona ait videolardır (`src` ve isteğe bağlı `type`). `Scene`: `id`, `alt` (ne gösterdiği), `focus` (pencere resimden darken nerenin görünür kalacağı, soldan yüzde olarak), `colors` (`sky` resim gelene kadar arkasında durur, `shade` sözlerin arkasındadır, ayrıca `title` ve `text`), `wide` ve `tall` ya da null.
+
+#### Tipler `SavedScene`, `HeroOrder`, `SavedHero`
+Sunucunun sakladığı şey. Bir `SavedScene`'in `id`'si ve `shown` değeri vardır; yöneticinin eklediği bir sahnede ayrıca `words` (`light` ya da `dark`), `sky`, `focus`, iki dilde `alt` ve dosyalarının id'leri bulunur: `wide`, `wideStill` ve dikey hali varsa `tallStill` ile birlikte `tall`. `HeroOrder`, `turn` (sırayla) ya da `random`'dır. `SavedHero`, `{ order, scenes }` biçimindedir ve ikisi de isteğe bağlıdır: yönetici bir şey değiştirmediyse boştur.
+
+#### `heroTall`
+`(max-width: 44rem) and (orientation: portrait)`: dikey dosyaları alan pencereler.
+
+#### `light`, `dark`, `builtIn` (özel), `builtInScenes`
+`light` ve `dark`, eklenen bir sahnenin üstündeki sözler için iki renk takımıdır. `builtIn`, sitenin kendi sahnelerini iki dildeki metinleri ve her biri için seçilmiş renkleriyle tutar: `fjord` (kuzey ışıkları altında bir liman), `valley` (karda bir kale, bir gemi, bir yarış pisti ve bir roket) ve `cave` (gün doğumunda bir buz mağarası). Dosyaları `public/landing/hero/` içindedir, adları `<id>-wide` ve `<id>-tall`'dır. `builtInScenes` bu id'lerin listesidir.
+
+#### `isId(value)`, `fileOf(id)`, `sceneOf(saved, language)` (özel)
+`sceneOf`, bir `SavedScene`'den bir `Scene` yapar. Sitenin kendi sahnesinde yollar id'den çıkar: resim WebP'dir, yatay video hem AV1 (`.av1.mp4`) hem H.264 olarak, dikey video H.264 olarak gelir. Eklenen bir sahnede her dosya `/api/site/hero?id=<id>` adresidir. Sunucu yalnızca eksiksiz sahneleri saklar, ama bu değerler sayfaya olduğu gibi girdiği için bir kez daha bakılır: UUID olmayan bir id ya da `#` ve altı hex harften oluşmayan bir `sky` null verir. `focus` 0 ile 100 arasında tutulur. Eksik bir metnin yerine öteki dildeki geçer.
+
+#### `savedScenes(hero)`
+Yöneticinin seçebileceği bütün sahneler, kaydedilen sırayla. Bu sürümde artık olmayan bir site sahnesi listeye girmez. Güncellemeyle gelen bir sahne sonda durur; henüz bir şey kaydedilmediyse gösterilir, yönetici kendi seçimini yaptıysa gizlidir.
+
+#### `heroScenes(hero, language)`
+Ziyaretçinin görebileceği sahneler: gösterilenler, `Scene` olarak. Her zaman en az bir tane vardır; geriye hiçbiri kalmazsa sitenin ilk sahnesi. Çağıran: `app/page.tsx`.
+
+#### `sceneToShow(saved, language)`
+Kaydedilmiş tek bir sahne, `Scene` olarak, ya da null. Yönetim tarafı önizlemeleri için kullanır, gizli sahneler için de.
+
+#### `heroStyle(scenes)`
+Metin olarak CSS. Hangi sahnenin gösterildiğini bölümün `data-hero` özniteliği söyler ve her sahne için iki kural vardır: `--hero-sky`, `--hero-shade`, `--hero-title`, `--hero-text` ve `--hero-focus` değişkenleri ile onun `<picture data-scene>`'ini gösteren kural. İlk sahne, bölümde `data-hero` yokken de geçerlidir; bu, betik çalıştırmayanlar içindir.
+
+#### `heroPick(scenes, order)`
+Metin olarak bir betik. İçinde durduğu bölümde, ondan hiçbir şey çizilmeden çalışır:
+
+1. Bu sekmenin son sahnesini `sessionStorage`'dan (`hero`) okur. Cookie konmaz. Depolamayı engelleyen bir tarayıcı her seferinde baştan başlar.
+2. `turn` ile listedeki sonrakini, `random` ile son gösterilen dışında herhangi birini alır.
+3. Id'yi saklar, bölümün `data-hero` özniteliğine yazar ve o sahnenin resmi için yüksek öncelikli bir `<link rel="preload">` ekler; `heroTall` uyuyorsa dikey olanı. Ötekilerin resimleri hiç yüklenmez.
+
+Liste betiğe JSON olarak ve her `<` kaçışlanmış halde girer, böylece hiçbir değer betiği kapatamaz.
+
 ### `Ansekai/frontend/src/lib/i18n.ts` — sitenin İngilizce ve Türkçe metinleri
 
 Büyük bir veri dosyası. İki dil için açılış sayfası dışındaki her metni tutar. Açılış sayfası metinleri başka yerdedir (`landing.ts`).
@@ -211,7 +252,7 @@ Büyük bir veri dosyası. İki dil için açılış sayfası dışındaki her m
 İngilizce sözlük nesnesi. Üst düzey bölümleri:
 - `login` — giriş ve kayıt formu: `errors` (`invalid_credentials`, `email_taken`, `rate_limited`, `wrong_code` gibi backend hata kodlarından mesajlara bir harita), `tabs`, etiketler, `legalNames` (şartlar, gizlilik, iadeler), ön kayıt metinleri (`pre*`), ikinci adım (kimlik doğrulayıcı uygulama kodu, TOTP) metinleri `second*`, e-posta kodu adımı `code*` ve şifremi unuttum metinleri.
 - `setup` — ilk çalıştırma kurulum sihirbazı: dil, yönetici hesabı, e-posta doğrulama, erişim modu (`local` ya da `public`), açılış sayfası anahtarı, unlimited anahtarı, main ya da node rolü, bir kodla ağa katılma (`joinCode`, `invalid_code`, `wrong_join_code`, `main_unreachable`, `name_removed`, `protocol_unsupported` hataları), `members`, `region`, kurulum kodu (`setupToken`, `setupTokenHint`, `wrong_setup_token` hatası).
-- `admin` — yönetici paneli, en büyük bölüm. Şunların metinlerini içerir: yönetici e-posta değişikliği (`adminEmail*`), ödemeler ve Paddle (`payments*`, `prices*`, `trial*`, `planRequestsSwitch`), metrikler (`metrics*`), ikinci faktör (`second*`), uyarılar (`alerts*`), yasal bilgiler (`legal*`), sunucu adı ve bölgesi, katılım kodları (`addServer*`, `code*`, `codeErrors`), yeni ortak anahtarlar (`renew*`), sunucuların veritabanları (`database*`), ScyllaDB girişi (`scylla*`), üyeler arası çağrılar (`transport*`, tcp, quic, http için `[name, description]` çiftlerinden oluşan `transports` haritası), üyeler (`roles`, `statuses`), kullanıcılar ve askıya almalar (`userStatuses`, `holdTitle`, `holdText`), istatistikler, dokümanlar (`docsWords`), sürümlerin kademeli dağıtımı (rollouts, `rollout*`), sunucu kaldırma, açılış sayfası ve erişim anahtarları, ön kayıtlar (`preWords`), plan istekleri (`planRequestWords`), hediye planlar (`gift*`), gelir (`revenueWords`), operasyonlar (`operationWords`), olaylar (`incidentWords`) ve açılış sayfası editörü: `fields` (açılış sayfası editöründeki her alanın etiketi, bir harita) ve `sections` (hero, pricing, faq, footer gibi her açılış bölümünün etiketi; "Tsunagi" ve "Kura" adlarını içerir).
+- `admin` — yönetici paneli, en büyük bölüm. Şunların metinlerini içerir: yönetici e-posta değişikliği (`adminEmail*`), ödemeler ve Paddle (`payments*`, `prices*`, `trial*`, `planRequestsSwitch`), metrikler (`metrics*`), ikinci faktör (`second*`), uyarılar (`alerts*`), yasal bilgiler (`legal*`), sunucu adı ve bölgesi, katılım kodları (`addServer*`, `code*`, `codeErrors`), yeni ortak anahtarlar (`renew*`), sunucuların veritabanları (`database*`), ScyllaDB girişi (`scylla*`), üyeler arası çağrılar (`transport*`, tcp, quic, http için `[name, description]` çiftlerinden oluşan `transports` haritası), üyeler (`roles`, `statuses`), kullanıcılar ve askıya almalar (`userStatuses`, `holdTitle`, `holdText`), istatistikler, dokümanlar (`docsWords`), sürümlerin kademeli dağıtımı (rollouts, `rollout*`), sunucu kaldırma, açılış sayfası ve erişim anahtarları, açılış sayfasının başlığının arkasındaki videolar (`hero`), ön kayıtlar (`preWords`), plan istekleri (`planRequestWords`), hediye planlar (`gift*`), gelir (`revenueWords`), operasyonlar (`operationWords`), olaylar (`incidentWords`) ve açılış sayfası editörü: `fields` (açılış sayfası editöründeki her alanın etiketi, bir harita) ve `sections` (hero, pricing, faq, footer gibi her açılış bölümünün etiketi; "Tsunagi" ve "Kura" adlarını içerir).
 - `lost` — 404 ve hata sayfaları: başlıklar, metinler ve bağlantı kartları (home, panel, docs, retry).
 - `cookies` — çerez bandı (yalnızca giriş çerezleri, izleme yok).
 - `connect` — OAuth onay sayfası: `{app}` içeren başlık, `groups`, metinler ve `scopes`; kapsam adlarından (`games:read`, `games:write`, `code:read`, `code:write`, `code:publish`, `code:delete`, `data:read`, `data:write`, `players:read`, `players:write`, `metrics:read`, `logs:read`) sade sözlerle açıklamalara bir harita.
@@ -228,10 +269,10 @@ Yer tutucular (placeholders): metinler `{name}` tarzı işaretler kullanır (`{a
 Türkçe sözlük, `english` ile aynı şekilde. `Dictionary` olarak tiplenmiş.
 
 #### `dictionaries`
-`Record<Language, Dictionary>` = `{ en: english, tr: turkish }`. Dış kodun metinlere ulaşmasının tek yolu. `app/login/page.tsx` içinde `dictionaries[site.language].login`, `app/not-found.tsx` içinde (`.lost`), `app/dashboard/layout.tsx` ve oyun layout'unda (`.dashboard`), `app/setup/setup-form.tsx`, yönetici panelinde ve `components/site/use-language.ts` içinde bu şekilde kullanılır.
+`Record<Language, Dictionary>` = `{ en: english, tr: turkish }`. Dış kodun metinlere ulaşmasının tek yolu. `app/login/page.tsx` içinde `dictionaries[site.language].login`, `app/dashboard/layout.tsx` ve oyun layout'unda (`.dashboard`), `app/setup/setup-form.tsx`, yönetici panelinde ve `components/site/use-language.ts` içinde bu şekilde kullanılır.
 
 #### `isLanguage(value): value is Language`
-Tip koruyucu (type guard): yalnızca `"en"` ya da `"tr"` için true. `site-fetch.ts` (kötü bir değerde `"en"` değerine dönmek için), `app/page.tsx` ve `use-language.ts` tarafından kullanılır.
+Tip koruyucu (type guard): yalnızca `"en"` ya da `"tr"` için true. `site-fetch.ts` (kötü bir değerde `"en"` değerine dönmek için) ve 404 ile hata sayfalarına yazıları (`.lost`) veren `use-language.ts` tarafından kullanılır.
 
 ### `Ansekai/frontend/src/lib/initials.ts` — avatar için harfler
 
@@ -264,6 +305,8 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 | `timeSteps` | yıl, ay, gün, saat, dakika | `timeAgo`'nun kullanabileceği birimler. |
 | `byteUnits` | GB 1e9, MB 1e6, KB 1e3 | `bytes` için ondalık boyutlar. |
 | `bytes` yuvarlama sınırı | bir birimin 0.9995'i | Bunun altı küçük birimde kalır. |
+| `heroTall` | `(max-width: 44rem) and (orientation: portrait)` | Bir sahnenin dikey dosyalarını alan pencereler. |
+| `builtInScenes` | fjord, valley, cave | Siteyle birlikte gelen sahneler. |
 | `languages` | en, tr | Desteklenen site dilleri. |
 | `getOAuthRequest` id deseni | `/^[0-9a-f-]{36}$/` | Backend'e yalnızca UUID biçimli id'ler gider. |
 | `getGame` yönlendirmesi | 503 -> `/dashboard/games/<id>/down` | Sunucusu kapalı bir oyunun sayfası. |
@@ -283,6 +326,8 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 - Bakiye ya da bölgelerle ilgili bildirim metinleri bilerek yalnızca İngilizcedir (küresel kullanıcılar), ürün notlarına bakın; sormadan çevirmeyin.
 - `timeAgo` ve `dayText` yalnızca İngilizcedir (`Intl` yerel ayarı `"en"` ve `"en-GB"`). `dayText` UTC kullanır, bu yüzden gece yarısına yakın bir tarih, kullanıcının saat diliminde komşu gün gibi okunabilir.
 - `toneOf` ve `initials` saftır. `timeAgo` şu anki zamanı okur, bu yüzden hem sunucuda hem tarayıcıda render edilirse farklı metin verir (bir sınıra yakın metinde olası hydration uyuşmazlığı).
+- `hero.ts`: `heroPick` bölümünü `document.currentScript.parentElement` ile bulur, bu yüzden betik bölümün doğrudan çocuğu olmalıdır. Yalnızca tam sayfa yüklemesinde çalışır; site içinde bir geçiş ilk sahneyi gösterir.
+- `hero.ts`: sitenin kendi sahnesinin adı yalnızca küçük harflerden oluşur; sunucu ve `savedScenes` onu eklenen bir sahnenin UUID'sinden böyle ayırır.
 - `known-apps.ts` sırası önemlidir: daha özel bir adı, içerdiği genel adın önüne koyun. Ayrıca her düzenli ifadeyi `g` bayrağından uzak tutun.
 - İkonlar lisanslı üçüncü taraf markalarıdır; düzenlerken üst yorumu (kaynak ve lisans) koruyun.
 
@@ -292,5 +337,6 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 2. **Yeni bir dil eklemek.** `i18n.ts` içinde `Language`, `languages` ve `isLanguage` değerlerini genişletin, `Dictionary` olarak tiplenmiş yeni bir tam nesne ekleyin ve onu `dictionaries` içine kaydedin. Sonra `site-fetch.ts` ve `components/site/use-language.ts` dosyalarını (`isLanguage` kullanırlar) ve `languages` değerini listeleyen kurulum formunu kontrol edin.
 3. **Yeni bir backend veri çekici eklemek.** `auth.ts` içine `backendUrl` kullanan, başlıklar için `await backendRequest()` çağıran ve `cache: "no-store"` kullanan dışa aktarılmış bir async fonksiyon ekleyin. Hata davranışına (null, varsayılan ya da fırlatma) karar verin ve cevap tipini onun üstüne yazın. Cevabın tipini diğerleriyle birlikte yanına koyun.
 4. **Yeni bir billing yardımcısı ya da alanı eklemek.** Tipi `billing.ts` içine koyun (yalnızca ödemeler açıkken var oluyorsa `Billing`'in `enabled: true` dalına), fonksiyonları saf tutun ve her para metni için `money()` kullanın ki biçimlendirme aynı kalsın.
-5. **Yeni bir bilinen yapay zekâ uygulaması eklemek.** `known-apps.ts` içinde `apps` dizisine `{ name, match, color, svg }` ekleyin. 24'e 24'lük bir ikon yolu kullanın (dış `<svg>` yok), düzenli ifadesi onun adıyla da eşleşebilecek herhangi bir girdinin önüne yerleştirin ve yeniyse ikon kaynağını ve lisansını üst yorumda belirtin.
-6. **Yeni bir alıcı ülkesi eklemek.** ISO kodunu `countries.ts` içindeki `countryCodes` dizisine alfabetik konumuna ekleyin; `guessCountry` ve ödeme listesi onu alır. Ülke görünen adlarının sahibi ödeme formudur (`checkout-form.tsx` dosyasına bakın).
+5. **Siteyle birlikte gelen bir sahne eklemek.** `<id>-wide.webp`, `<id>-wide.av1.mp4`, `<id>-wide.mp4`, `<id>-tall.webp` ve `<id>-tall.mp4` dosyalarını `public/landing/hero/` içine koyun. Yatay resim ve AV1 video 2560x1440, yatay H.264 video 1920x1080, dikey dosyalar 720x1280'dir. Her videonun ilk karesi resminin aynısı olmalıdır. Id'yi (küçük harfler, en çok 20) metinleri ve renkleriyle `hero.ts` içindeki `builtIn`'e, adını da `i18n.ts`'in iki sözlüğündeki `admin.hero.names`'e ekleyin. Sunucuda değişiklik gerekmez. Yöneticisi daha önce bir liste kaydetmiş bir sitede yeni sahne sonda ve gizli durur.
+6. **Yeni bir bilinen yapay zekâ uygulaması eklemek.** `known-apps.ts` içinde `apps` dizisine `{ name, match, color, svg }` ekleyin. 24'e 24'lük bir ikon yolu kullanın (dış `<svg>` yok), düzenli ifadesi onun adıyla da eşleşebilecek herhangi bir girdinin önüne yerleştirin ve yeniyse ikon kaynağını ve lisansını üst yorumda belirtin.
+7. **Yeni bir alıcı ülkesi eklemek.** ISO kodunu `countries.ts` içindeki `countryCodes` dizisine alfabetik konumuna ekleyin; `guessCountry` ve ödeme listesi onu alır. Ülke görünen adlarının sahibi ödeme formudur (`checkout-form.tsx` dosyasına bakın).

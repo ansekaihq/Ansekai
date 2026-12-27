@@ -74,7 +74,7 @@ A copy of the last published health of every member, this server included. Threa
 Declares the structures and functions that decide where games live and how the main talks to members.
 
 #### `struct Placement` — `name` and `region` of the member a new game goes to; the game stays there for life.
-#### `struct Ticket` — `user`, `game` and `person`. What a ticket allows: one user on one game of one member for a short time. A dash `-` in place of user or game means "the main itself" (like asking for usage numbers). `person` is true for someone in the panel and false for a deploy key or the token of a program, which reads less (no emails of players).
+#### `struct Ticket` — `user`, `game` and `person`. What a ticket allows: one user on one game of one member for a short time. A dash `-` in place of user or game means "the main itself" (like asking for usage numbers). `person` is true for someone in the panel. It is false for a deploy key, for the token of a program and for the ticket of the file browser, which stands in addresses of pictures: they read less (no emails of players) and don't open the mail page of a game.
 #### `struct Answer` — `status`, `content_type`, `body` of a member's reply. `status` 0 means no answer.
 #### `call_member(home, method, path, body, content_type, ticket)`
 Call a member from the main. Returns `std::expected<Answer, http::Response>`; the error side is the response to hand to the panel (503 node_down or node_busy). A member that stopped answering is left alone for a while and only a few calls wait on it at once. Callers: `rollouts.cpp`, `network.cpp`, `site/numbers.cpp`, `metrics/metrics.cpp`, and `homes.cpp` itself.
@@ -335,7 +335,7 @@ On a node only, with a `create` member ticket. The body must hold `game` and `ow
 #### `node_drop(request)` (`POST /api/network/games/drop`)
 Node only, ticket `drop`, game must be a UUID. Deletes the game row of that owner: a game the main gave up on that nobody ever saw ready.
 #### `node_stop(request)` (`POST /api/network/games/stop`)
-Node only, ticket `stop`. Marks the game deleted, stops its loops (`loops::stop_game`), clients (`players::stop_clients`) and cache (`cache::drop_game`). What it kept is purged later by `purge_deleted`.
+Node only, ticket `stop`. Marks the game deleted, stops its loops (`loops::stop_game`), clients (`players::stop_clients`) and cache (`cache::drop_game`), and empties the passwords of its mail accounts (`game_mail::forget_logins`). What it kept is purged later by `purge_deleted`.
 #### `purge_deleted(database)`
 For games deleted over 60 days ago and not purged: stop loops and call `games::purge_game`, the ones deleted first come first. A round works for `kPurgeFor` at most, a big game goes over many of them. One that can't go is told on stderr and leaves the ones after it their turn. Runs on every server for its own games.
 #### `node_user(request)` (`POST /api/network/users`)
@@ -343,7 +343,7 @@ Node only, ticket `user` with game `-`. The body is the account JSON; id must ma
 #### `regions(request)` (`GET /api/regions`)
 Needs a signed-in user (401 otherwise). Lists each region (from `network_members`, rows with a region) with server count, healthy count and a `probe` address (a healthy server whose URL the browser times with a ping; empty string means this server; JSON null when no server of the region is healthy). Also gives the `default` region.
 #### `panel_ticket(request)` (`POST /api/game/ticket`)
-For the file browser of the panel, which moves files with the home itself. User must be signed in and own the game (404 game_not_found otherwise). If the game is here, returns empty url and ticket. If the game is pending or its home is down, 503 node_down. Otherwise returns the home URL and a 5-minute ticket.
+For the file browser of the panel, which moves files with the home itself. User must be signed in and own the game (404 game_not_found otherwise). If the game is here, returns empty url and ticket. If the game is pending or its home is down, 503 node_down. Otherwise returns the home URL and a 5-minute ticket. That ticket stands in the addresses of pictures, so `person` is false in it: whoever has one isn't the owner in person.
 #### `home_of(request)` (`GET /api/network/home`, client route)
 Any member answers where a game lives, selected by the API key (header `X-Ansekai-Key` or query `key`). Returns `{home, region}`, where `home` is the URL of the home (`network::url_of`), or empty (stay where you asked) for a game with no home or one whose home is this main. A home that is out of the network gives 503 node_down. Unknown key gives 404 game_not_found. Registered with `players::add_client_route`.
 #### `forget_key(key)` — remove a key from `remote_keys`.
@@ -371,7 +371,7 @@ Empty if `games_differ`; otherwise the first non-empty of query `id`, query `gam
 #### `homes::games_differ(request)`
 True if `id`, `gameId` or the body `gameId` name different games, or the body `gameId` is not a string.
 #### `homes::forward(request)`
-Main only; only paths `/api/game` or under `/api/game/` except `/api/game/ticket` and `/api/game/delete`. Needs a UUID game and a signed-in owner (else empty = handle here). If the game's home is another member: pending -> 503 game_pending; dead -> node_down; otherwise calls the home with the same method, path, query, body and content type and a 60 s ticket, and returns `passed_on` of the answer. Registered with `router.set_forward` in `main.cpp`.
+Main only; only paths `/api/game` or under `/api/game/` except `/api/game/ticket` and `/api/game/delete`. Needs a UUID game and a signed-in owner (else empty = handle here). If the game's home is another member: pending -> 503 game_pending; dead -> node_down; otherwise calls the home with the same method, path, query, body and content type and a 60 s ticket, and returns `passed_on` of the answer. After every call it asks `game_mail::tell_owner`, which writes to the owner when the mail accounts of the game were changed; no answer counts like a yes there. Registered with `router.set_forward` in `main.cpp`.
 #### `homes::misdirected(request)`
 Main only, skipped for `/api/network/*` and `/api/rooms/link`. Reads the API key (header, or `key` query for `/api/` paths) and looks in `remote_keys`. A home that is out of the network gives 503 node_down, nobody is sent there. A GET of `/api/storage/file` gets a redirect to the home; anything else gets 421 `wrong_home` with `home`, with client CORS headers. Called by `site/site.cpp` for game requests.
 #### `homes::load(database)` — `load_members`, then fill `remote_keys` from games whose home is another node.

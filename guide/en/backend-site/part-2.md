@@ -38,9 +38,9 @@ request -> site::gate()
              /api/game with two game names? -> 400 game_mismatch
              flood limit (not game, not network, not local, not /api/site) -> limiter's status + Retry-After
              unreadable protocol on member calls -> 426
-             node: only games, network, panel with ticket, /api/site -> else 404
+             node: only games, network, panel with ticket, /api/site, /api/mail/choices -> else 404
              game on main for a game homed elsewhere -> redirect answer
-             public site -> go on; local or /api/site -> go on; else 404
+             public site -> go on; local or /api/site -> go on; /api/mail/choices -> go on; else 404
         -> router finds the route -> handler
              admin route: admin_of(request) checks header X-Ansekai-Admin
                            (constant-time compare with admin_path) + signed-in user + is_admin
@@ -346,7 +346,7 @@ True for `127.*`, `::1`, `::ffff:127.*`.
 
 #### `settings_json(settings, local)`
 
-The public JSON of the settings: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (parsed JSON), `content` (parsed JSON). Secrets are never in it.
+The public JSON of the settings: `setup`, `local`, `language`, `public`, `landing`, `signIn`, `signUp`, `role`, `unlimited`, `preRegistration`, `planRequests`, `docsUrl`, `legal` (parsed JSON), `content` (parsed JSON), `hero` (`hero::shown()`, the order and the scenes behind the headline that are shown). Secrets are never in it.
 
 #### `regions(request)`
 
@@ -400,7 +400,7 @@ The flood limit. Picks the auth limit for paths in `kAuthPaths`, else the site l
 
 #### `site::load(database)`
 
-Reads the single row of `site_settings` (33 columns) into a new `Settings`, sets the peer transport (`network::peers::set_transport`, default Http if unknown), sets `auth::set_everyone_unlimited(unlimited && role == "main")` (only the main decides; nodes learn plans from the main), and swaps `current` under the mutex. If the table has no row it returns and keeps the old copy. Called at start and after almost every settings change by many modules (network, billing, setup).
+Reads the single row of `site_settings` (35 columns) into a new `Settings`, sets the peer transport (`network::peers::set_transport`, default Http if unknown), sets `auth::set_everyone_unlimited(unlimited && role == "main")` (only the main decides; nodes learn plans from the main), calls `hero::load` for the scenes of the landing (they have a memory copy of their own), and swaps `current` under the mutex. If the table has no row it returns and keeps the old copy. Called at start and after almost every settings change by many modules (network, billing, setup).
 
 The secret columns (`network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`) and `alerts` are opened here with `secrets::open` and `secrets::open_alerts`, so the `Settings` copy in memory holds plain values.
 
@@ -434,16 +434,16 @@ The most important function of the file, set with `router.set_gate`, also called
 3. `/api/game` or `/api/game/...` where `homes::games_differ` says the request names two games gives 400 `game_mismatch`.
 4. If it is not a game path, not a network path (`/api/network/`), not local and not `/api/site`: apply `limited`.
 5. A member call (a network path, or a request with `X-Ansekai-Ticket`) that names a protocol version this build cannot read gets 426 `protocol_unsupported` with the oldest and newest versions. A call that names no version is judged later by its signature.
-6. On a node that is set up: only game paths, network paths, the panel's game routes with a ticket for that same game, and `/api/site` pass; everything else is 404.
+6. On a node that is set up: only game paths, network paths, the panel's game routes with a ticket for that same game, `/api/site` and `/api/mail/choices` pass; everything else is 404.
 7. A game path whose game is homed elsewhere gets the `homes::misdirected` answer (tells the client where to go).
 8. A set-up public site passes.
 9. A local request or `/api/site` passes.
-10. Otherwise: 404 when not set up or not a game/network path; else pass.
+10. Otherwise: 404 when not set up or not a game/network path; else pass. `/api/mail/choices` passes here too: it is the link below a mail of a game, and whoever got the mail opens it on the home of that game, also when the site is private.
 The 404 is the same as for a route that does not exist, so a private server shows nothing.
 
 #### `site::add_routes(router, config)`
 
-Stores the limits and the public origin, then registers `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (it and `GET /api/site` capture `config` by reference, so the config must outlive the router), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content`.
+Stores the limits and the public origin, then registers `GET /api/site`, `GET /api/site/regions`, `POST /api/setup` (it and `GET /api/site` capture `config` by reference, so the config must outlive the router), `GET /api/admin/state`, `POST /api/admin/settings`, `/api/admin/legal`, `/api/admin/content`, and calls `hero::add_routes` (part 1).
 
 ### `src/site/status.cpp` — the status page and the minute check
 

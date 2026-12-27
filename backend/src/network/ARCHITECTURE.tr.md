@@ -84,6 +84,7 @@ tarayıcı -> main  /api/game/...  (giriş yapmış sahip)
    router.set_forward -> homes::forward
         home ölü -> 503 node_down;  pending -> 503 game_pending
         değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> passed_on: status ve baytlar, JSON ya da dosya olarak, asla bir sayfa olarak değil
+             oyunun mail hesaplarında bir değişiklik -> game_mail::tell_owner: sahibe sitenin bir maili
 oyun istemcisi -> main'e uzak oyunun key'i ile -> homes::misdirected -> 421 wrong_home (+ home), home ağın dışındaysa 503 node_down
 ```
 
@@ -194,7 +195,7 @@ Neyi kontrol eder:
 - Gossip: biçim okunabilir mi, MAC (güncel veya eski anahtar), replay belleği, JSON şekli, 60 sn zaman sapması, üye anahtarıyla imza (biçim 2), bilinmeyen üye veya değişen role/region için sertifika, üyenin kendi build bilgisi yalnız kendisinden, "down" iddiası için 30 sn içinde iki suçlayan, başkasının ilettiği "alive" için üyenin kendi damgası. Başka türde bir alan eksik sayılır; okunamayan bir paket kaybolur, başka bir şey olmaz.
 - Katılma: kullanılmamış, bir saatten genç ve bu isim için olan bir kod, yalnızca main üzerinde; alınmış ya da çıkarılmış bir isim, kod ne olursa olsun reddedilir.
 - Anahtar istekleri: member secret ile network, name ve zaman üzerinde HMAC proof (60 sn) ve aynısı üzerinde member key ile imza; yeni member key eski key ile imzalanmalı; çıkarılmış isimler reddedilir. Unutulan bir üyenin anahtarı hiçbir şeyi açmaz.
-- Ticket'lar: imza, süre, üye hash'i, amaç; bir `t2` hiçbir `t3` route'unu açmaz. Yalnız `/api/storage/file` adresinde ticket alabilir. Oyun id'leri `is_uuid`'den geçer. Üye route'ları kendilerini gizlemek için 403 değil 404 döner.
+- Ticket'lar: imza, süre, üye hash'i, amaç; bir `t2` hiçbir `t3` route'unu açmaz. Yalnız `/api/storage/file` adresinde ticket alabilir ve panelin onun için aldığı ticket bir insanın sormadığını söyler: bir oyunun mail sayfasını açmaz ve oyuncuların e-postalarını göstermez. Oyun id'leri `is_uuid`'den geçer. Üye route'ları kendilerini gizlemek için 403 değil 404 döner.
 - Peers TCP: 60 sn zaman penceresiyle imzalı hello, X25519 anahtar değişimi, yön başına anahtarlar, nonce olarak sayaçlar, 32 MiB'a kadar frame, hello yapmamış en çok 256 bağlantı, hello için 5 sn, bir üyenin 16 bağlantısı ve okumadığı 64 MiB cevap; çıkarılan ya da yeni anahtarı olan bir üye eski bağlantılarını kaybeder.
 - Üyelerin cevapları: her transport'ta en çok 32 MiB. Panelin bir node'dan aldığı JSON ya da bir dosyanın baytlarıdır; `nosniff` ve hiçbir şeyin çalışmasına izin vermeyen bir politikayla, node'un başlıkları ve yönlendirmeleri olmadan.
 - Peers QUIC: her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; gossip'in bildiği anahtarla doğrulanır. Ondan önce en çok 64 KiB tutulur, 5 sn; bağlantı başına 32 MiB çağrı, adres başına 256 bağlantı.

@@ -52,7 +52,7 @@ Sabit, 16 KB. Normal rotalarda kabul edilen en büyük istek (başlık + gövde)
 Sabit, 640 KB. `kLargeRequestPaths` içindeki yollara yapılan POST'lar için sınır. Yorum, 64 KB kod ve 512 KB Kumi grafiğinin sığdığını söylüyor (Kumi, Luau'ya derlenen görsel betik sistemidir). Ayrıca `server.cpp` içinde `kMaxPending` hesabında kullanılır.
 
 #### `kLargeRequestPaths`
-Büyük gövde taşıyabilen yol önekleri (prefix) için `std::array<std::string_view, 10>`: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (rotanın kendisi en fazla 256 KB alır), `/mcp`, `/api/network/rooms` ve `/api/network/data` (HTTP üzerinden gittiklerinde sunucular arası çağrılar). Önek eşleşmesi kullanılır, yani `/api/game/plugins/anything` de büyük sınırı alır. Yalnızca POST istekleri sayılır.
+Büyük gövde taşıyabilen yol önekleri (prefix) için `std::array<std::string_view, 11>`: `/api/game/plugins`, `/api/game/loops`, `/api/game/rooms`, `/api/game/mail` (şablonlar ve resimleri), `/api/game/content`, `/api/admin/content`, `/api/admin/docs`, `/api/account/avatar` (rotanın kendisi en fazla 256 KB alır), `/mcp`, `/api/network/rooms` ve `/api/network/data` (HTTP üzerinden gittiklerinde sunucular arası çağrılar). Önek eşleşmesi kullanılır, yani `/api/game/plugins/anything` de büyük sınırı alır. Yalnızca POST istekleri sayılır.
 
 #### `kMaxBodySize`
 2^48 bayt. Hiçbir gövde bu kadar büyük değildir, akış rotalarınınki de. Bunun üstündeki bir `Content-Length`, kimse onunla hesap yapmadan reddedilir; böylece boyutların toplamı hiç taşmaz.
@@ -157,6 +157,10 @@ Bir durumun neden ifadesi (reason phrase). Bilinenler: 200, 201, 302, 400, 401, 
 ### `backend/include/ansekai/http/collect.hpp` ve `backend/src/http/collect.cpp` — başka bir sunucunun cevabı
 
 `Collected`, curl'ün okuduğu bir cevabın gövdesini ve 32 MiB'lık `limit`'ini tutar. `collect`, `CURLOPT_WRITEDATA` olarak bir `Collected` alan `CURLOPT_WRITEFUNCTION` callback'idir: baytları ekler, limiti aşınca hiçbirini almaz ve bu aktarımı bitirir (`curl_easy_perform` başarısız olur). Üyeler arasındaki çağrılar kullanır (`network/homes.cpp`, `network/network.cpp`, `rooms/network.cpp`). `tests/members_test.cpp` içinde test edilir.
+
+### `backend/include/ansekai/http/range.hpp` ve `backend/src/http/range.cpp`: bir gövdenin bir parçası
+
+`struct Range` içinde `offset` ve `length` vardır: bir `Range` başlığının istediği gövde parçası. `parse_range(header, size, invalid)` başlığı `size` baytlık bir gövde için okur. Yalnız tek bir aralık alır: `bytes=0-99`, `bytes=100-` ya da son baytlar için `bytes=-10`. `invalid` false iken boş bir sonuç bütün gövde demektir; bu sunucunun anlamadığı ya da birkaç aralık isteyen bir başlıkta da. Gövdeden hiçbir şey aralığa girmiyorsa `invalid` true olur, çağıran o zaman 416 cevaplar. Çağıranlar: Storage indirmeleri (`storage/routes.cpp`) ve landing'in videoları (`site/hero.cpp`).
 
 ### `backend/include/ansekai/http/router.hpp` — rotalar
 
@@ -526,7 +530,7 @@ Son olarak `loop.run()`.
 ## Nasıl değiştirilir
 
 1. **Normal bir rota ekleme.** Özelliğin sahibi olan modülde (örneğin `src/<module>/routes.cpp`), `server.router().add("POST", "/api/...", handler, RouteMode::Blocking)` çağırın. Veritabanına dokunuyorsa ya da özetleme yapıyorsa `Blocking` kullanın; `Inline` yalnızca sadece bellekte yapılan iş için. Hatalar için `error_response(status, "code")` döndürün. `src/http` içinde değişiklik gerekmez.
-2. **Daha büyük bir gövdeye izin verme.** Yol önekini `request.hpp` içindeki `kLargeRequestPaths` dizisine ekleyin ve dizi boyutunu artırın (`std::array<..., 10>` içindeki `10`). Sınır `kMaxLargeRequestSize` değeridir (`server.cpp` içindeki `kMaxPending` değerinin onunla birlikte büyüdüğünü kontrol edin). İşleyiciniz yine de kendi daha küçük sınırını kontrol etmelidir.
+2. **Daha büyük bir gövdeye izin verme.** Yol önekini `request.hpp` içindeki `kLargeRequestPaths` dizisine ekleyin ve dizi boyutunu artırın (`std::array<..., 11>` içindeki `11`). Sınır `kMaxLargeRequestSize` değeridir (`server.cpp` içindeki `kMaxPending` değerinin onunla birlikte büyüdüğünü kontrol edin). İşleyiciniz yine de kendi daha küçük sınırını kontrol etmelidir.
 3. **Akış rotası ekleme (büyük yükleme ya da indirme).** `Exchange` sınıfından türeyen bir sınıf yazın (gövde alıyorsanız `write`, `finish` ve cevabın bir `length` değeri varsa `read` üzerine yazın), sonra `storage/routes.cpp` gibi `router.add_stream(method, path, open)` ile kaydedin. `open` havuzda çalışır; reddetmek için bir `Response` döndürün. Yavaş işi `blocking` üzerinde yapmak ve `loop.post` ile loop'a dönmek için `StreamContext` kullanın; iş `Returning(context.jobs)` yakalar ve bir oyununsa `game:<id>` grubunda durur.
 4. **Bir durum kodu metni ekleme.** `response.cpp` içindeki `status_text` fonksiyonuna bir `case` ekleyin.
 5. **Bir sınırı ya da zaman aşımını değiştirme.** `server.cpp` başındaki sabitleri (zaman aşımları, akış hızlandırma) ya da `server.hpp` içindeki `ServerOptions` varsayılanlarını düzenleyin. Havuz boyutu ve kuyruk `ServerOptions`'tan gelir ve `main.cpp` tarafından config'ten doldurulur.

@@ -1,16 +1,16 @@
-# frontend-app-small — bölüm 1: connect, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms
+# frontend-app-small — bölüm 1: connect, engines, compare, guides, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms
 
 ## Bu bölüm nedir
 
 Ansekai, çok oyunculu oyunlar için bir backend'dir (hesaplar, kayıtlar, gerçek zamanlı veritabanı, odalar, eklentiler ve bir web paneli). Web paneli ve tanıtım sitesi `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. Next.js'te `src/app` altındaki her klasör bir URL'dir. `page.tsx` dosyası bir HTML sayfası çizer. `route.ts` veya `route.tsx` dosyası bir HTTP isteğine istenen içerikle (metin, XML, resim) cevap verir.
 
-Bu bölüm, uygulamanın küçük route klasörlerini kapsar: `/connect` (kullanıcının dışarıdaki bir programa, örneğin MCP üzerinden Claude Code'a, Ansekai hesabını kullanma izni verdiği sayfa; yani bir OAuth onay sayfası), `/llms.txt` (yapay zeka modelleri için düz metin özet), `/terms`, `/privacy` ve `/refunds` (üç hukuki sayfa), `/share-image` (site bağlantısı Discord, X gibi yerlere yapıştırıldığında görünen 1200x630 resim) ve `/sitemap.xml` ile `/sitemaps/<name>.xml` (arama motorları için site haritası). Her klasör aşağıda ayrı bir bölümdür.
+Bu bölüm, uygulamanın küçük route klasörlerini kapsar: `/connect` (kullanıcının dışarıdaki bir programa, örneğin MCP üzerinden Claude Code'a, Ansekai hesabını kullanma izni verdiği sayfa; yani bir OAuth onay sayfası), `/engines/<slug>`, `/compare/<slug>` ve `/guides/<slug>` (insanların arama ile bulduğu sayfalar), `/llms.txt` (yapay zeka modelleri için düz metin özet), `/terms`, `/privacy` ve `/refunds` (üç hukuki sayfa), `/share-image` (site bağlantısı Discord, X gibi yerlere yapıştırıldığında görünen 1200x630 resim) ve `/sitemap.xml` ile `/sitemaps/<name>.xml` (arama motorları için site haritası). Her klasör aşağıda ayrı bir bölümdür.
 
-Bu dosyaların hiçbirinde büyük bir mantık yoktur. İnceltilmiş (thin) dosyalardır: site ayarlarını okurlar (`getSite`, `fetchSite`, `siteOrigin`), `src/lib` ve `src/components` içindeki yardımcı kütüphaneleri kullanırlar ve sonucu döndürürler. Hukuki sayfaların ve onay sayfasının metni başka yerdedir (`lib/legal`, `lib/i18n`); bu bölüm yalnızca bunları birbirine bağlar.
+Bu dosyaların hiçbirinde büyük bir mantık yoktur. İnceltilmiş (thin) dosyalardır: site ayarlarını okurlar (`getSite`, `fetchSite`, `siteOrigin`), `src/lib` ve `src/components` içindeki yardımcı kütüphaneleri kullanırlar ve sonucu döndürürler. Motor sayfalarının, karşılaştırmaların ve rehberlerin, hukuki sayfaların ve onay sayfasının metni başka yerdedir (`lib/pages`, `lib/legal`, `lib/i18n`); bu bölüm yalnızca bunları birbirine bağlar.
 
 ## Baştan sona nasıl çalışır
 
-Bu route'lardan herhangi biri çalışmadan önce `src/proxy.ts` (Next.js proxy'si, her istekten önce çalışan bir kapı) backend'e site hakkında sorar. İçinde `pages` adlı bir küme vardır; `connect`, `share-image`, `sitemap.xml`, `sitemaps`, `llms.txt`, `terms`, `privacy`, `refunds` bu kümededir. Bunlar gerçek sayfa sayılan ilk yol parçalarıdır. Sunucu kurulmamışsa, bir node ise (yalnızca oyun çalıştıran makine) ya da herkese açık değilse proxy 404 gösterir ve aşağıdaki route'lar hiç çalışmaz.
+Bu route'lardan herhangi biri çalışmadan önce `src/proxy.ts` (Next.js proxy'si, her istekten önce çalışan bir kapı) backend'e site hakkında sorar. İçinde `pages` adlı bir küme vardır; `connect`, `share-image`, `sitemap.xml`, `sitemaps`, `llms.txt`, `terms`, `privacy`, `refunds` bu kümededir. Bunlar gerçek sayfa sayılan ilk yol parçalarıdır. `engines`, `compare` ve `guides` için orada ayrı bir kontrol vardır: listedeki bir yol geçer, başka her yol 404 alır. Sunucu kurulmamışsa, bir node ise (yalnızca oyun çalıştıran makine) ya da herkese açık değilse proxy 404 gösterir ve aşağıdaki route'lar hiç çalışmaz.
 
 ```
 /connect?request=<id>
@@ -23,6 +23,7 @@ Bu route'lardan herhangi biri çalışmadan önce `src/proxy.ts` (Next.js proxy'
             Deny  -> POST /api/oauth/deny    {request}
             answer {redirect} -> browser goes to the program's own address
 
+/engines/* /compare/* /guides/* -> finished HTML from the build, the proxy only asks whether the site and its landing are open
 /terms /privacy /refunds  -> LegalPage(document, ?lang=)
 /llms.txt                 -> text built from site + plans + offers
 /share-image              -> ImageResponse PNG
@@ -99,6 +100,19 @@ Bir başlık, bir metin ve `/dashboard` adresine bir bağlantı (etiketi `home`)
 #### `ConnectPage({ searchParams })` (varsayılan export)
 Sayfa kabuğu: `Logo` içeren bir header, bir `main` ve `Consent` etrafında `Suspense` (fallback boş bir kart). `Consent` istek verisini (cookie'ler, sorgu) asenkron okuduğu için Suspense gerekir.
 
+### `Ansekai/frontend/src/app/{engines,compare,guides}/[slug]/page.tsx`: motor sayfaları, karşılaştırmalar ve rehberler
+
+Yalnızca gruplarının adı farklı olan üç dosya. Birlikte 19 sayfa ederler: 3 motor, 7 karşılaştırma, 9 rehber. Sayfaların ne söylediği ve her birinin hangi yere sahip olduğu `lib/pages` içinde, nasıl göründüğü `components/pages/article.tsx` içindedir.
+
+#### `ensureStatic` (sabit)
+`"navigation"`: Next bütün sayfayı düz HTML olarak derler ve üzerindeki bir şey başlık, cookie ya da backend isterse derlemeyi durdurur. Böylece ziyaretçi hazır bir dosya, arama botu da betik çalıştırmadan bütün metni ve `<head>` içindeki başlığı alır.
+
+#### `instant` (sabit)
+`false`: bir tıklama hazır sayfayı bekler. Next'in sunduğu diğer yol yer tutuculu bir `Suspense`'tir ve metni bir betiğin arkasına koyardı.
+
+#### `generateStaticParams()`, `generateMetadata({ params })`, `Page({ params })`
+Grubu ve slug'ı `articleSlugs`, `articleMetadata` ve `Article`'a verir. Bilinmeyen bir slug `notFound()` ile biter; proxy onu daha önce 404 ile cevaplar. Tek başına `/engines`, `/compare` ya da `/guides` adresinde sayfa yoktur.
+
 ### `Ansekai/frontend/src/app/llms.txt/route.ts` — dil modelleri için metin
 
 llmstxt.org fikrini izler: bir yapay zekanın sitenin ne olduğunu önce okuduğu tek bir düz metin dosyası.
@@ -112,7 +126,8 @@ Site, origin ve herkese açık teklifleri (offers) paralel alır (`getSite`, `si
 - `site.docsUrl` ayarlıysa (sondaki eğik çizgiler kaldırılır): `/llms.txt`, `/llms-full.txt` ve dokümantasyon sitesinin kökünü içeren bir "Documentation" listesi.
 - "Plans": `plans` (`lib/site-data` içinden) her girdisi için bir satır; fiyat `monthlyPrice(plan.id, offers)` ile gelir (tutar 0 ise "free", değilse tutar artı para birimi aylık) ve avantajlar (perks). Ödemeler etkinse fiyatlar Paddle fiyatlarıdır, değilse statik fiyattır.
 - Bir fiyatlandırma bağlantısı ve bir "Site" listesi: tanıtım sayfası, giriş ve her `legalPaths` girdisi için bir satır.
-Cevap: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=300`. Metin her zaman İngilizcedir.
+- "Engines", "Comparisons" ve "Guides": `lib/pages` içindeki her sayfa için açıklamasıyla bir satır, her zaman aslının durduğu ansekai.dev adresiyle.
+Cevap: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=60`. Metin her zaman İngilizcedir.
 
 ### `Ansekai/frontend/src/app/privacy/page.tsx` — gizlilik sayfası
 ### `Ansekai/frontend/src/app/refunds/page.tsx` — iade politikası sayfası
@@ -137,7 +152,7 @@ Sorgu asenkron okunduğu için `Document`'ı `Suspense` içine sarar (fallback n
 `src/app/fonts/fredoka-500.woff` ve `fredoka-700.woff` dosyalarını modül yüklenirken bir kez okuyan bir promise'tir (`process.cwd()` göreli); her istek bunu yeniden kullanır.
 
 #### `GET(request)`
-Siteyi `fetchSite(header x-ansekai-client)` ile yükler; site dili için tanıtım içeriğini, host'u `originOf(request.headers)` ile, SEO açıklamasının ilk cümlesini (noktadan ve ardından boşluktan bölünerek) ve ilk dört `engines.items` öğesini alır. 1200x630 boyutunda bir `ImageResponse` döndürür (`next/og` içinden, JSX'i PNG'ye çevirir): üstte Ansekai logosu ve host, büyük hero başlığı, cümle ve altta dört motor kutusu; motorun `status` değeri `ready` ise ad koyu, değilse gridir ve durum metni ready için yeşildir. Renkler sabit hex değerleridir. Header: `Cache-Control: public, max-age=600`. Yalnızca kelimeler vardır, fotoğraf yoktur. Not: site haritası route'larından farklı olarak `listed(site)` kontrolü yapmaz.
+Siteyi `fetchSite(header x-ansekai-client)` ile yükler; site dili için tanıtım içeriğini, host'u `originOf(request.headers)` ile, SEO açıklamasının ilk cümlesini (noktadan ve ardından boşluktan bölünerek) ve ilk dört `engines.items` öğesini alır. 1200x630 boyutunda bir `ImageResponse` döndürür (`next/og` içinden, JSX'i PNG'ye çevirir): üstte Ansekai logosu ve host, büyük hero başlığı, cümle ve altta dört motor kutusu; motorun `status` değeri `ready` ise ad koyu, değilse gridir ve durum metni ready için yeşildir. Renkler sabit hex değerleridir. Header: `Cache-Control: public, max-age=60`. Yalnızca kelimeler vardır, fotoğraf yoktur. Not: site haritası route'larından farklı olarak `listed(site)` kontrolü yapmaz.
 
 ### `Ansekai/frontend/src/app/sitemap.xml/route.ts` — site haritası indeksi
 
@@ -149,10 +164,10 @@ Site ve origin'i alır. `listed(site)` ise `sitemapParts` (`pages`, `legal`) her
 `[name]` klasörü dinamik bir segmenttir: `/sitemaps/pages.xml` için `name = "pages.xml"` olur.
 
 #### `GET(_request, { params })`
-Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya site `listed` değilse 404 metni döndürür. `pages` parçası: tek bir URL, tanıtım sayfası `/`, `weekly`, öncelik 1.0, `/share-image` adresine işaret eden bir `image:image` ile. `legal` parçası: `legalPaths` içindeki her yol için iki URL; sade adreste site dili, `?lang=<other>` adresinde diğer dil; her biri iki dil için `xhtml:link` alternatifleri artı `x-default` taşır (sade adres); `yearly`, öncelik 0.3. Tüm URL'ler `escape()` üzerinden geçer.
+Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya site `listed` değilse 404 metni döndürür. `pages` parçası: tek bir URL, tanıtım sayfası `/`, `weekly`, öncelik 1.0, `/share-image` adresine işaret eden bir `image:image` ile; ardından `lib/pages` içindeki her sayfa `<lastmod>` ve resimlerinin her biri için bir `image:image` ile (`worldOf`: geniş olan ve yakın olanlar), ama yalnızca origin `siteAddress` (`https://ansekai.dev`) ise: başka bir sunucuda bu sayfalar, canonical'ı oraya giden kopyalardır. `legal` parçası: `legalPaths` içindeki her yol için iki URL; sade adreste site dili, `?lang=<other>` adresinde diğer dil; her biri iki dil için `xhtml:link` alternatifleri artı `x-default` taşır (sade adres); `yearly`, öncelik 0.3. Tüm URL'ler `escape()` üzerinden geçer.
 
 ### Kullanılan yardımcılar (bu parçada değil, bilgi için)
-`src/lib/sitemaps.ts` içinde `xml(body)` (XML başlığını, `application/xml` ve `max-age=3600` ekler), `escape(text)` (`& < > "` karakterlerini varlıklara (entity) çevirir) ve `sitemapParts` bulunur. `src/lib/listing.ts` içinde `listed`, `publicOffers`, `monthlyPrice` bulunur.
+`src/lib/sitemaps.ts` içinde `xml(body)` (XML başlığını, `application/xml` ve `max-age=60` ekler), `escape(text)` (`& < > "` karakterlerini varlıklara (entity) çevirir) ve `sitemapParts` bulunur. `src/lib/listing.ts` içinde `listed`, `publicOffers`, `monthlyPrice` bulunur.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -160,9 +175,9 @@ Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya s
 |---|---|---|
 | `groups` | 5 grup, 12 scope | Onay formunun gösterebildiği scope'lar |
 | `changing` | 5 scope | Bir oyunu değiştirebilen olarak işaretlenen scope'lar |
-| llms.txt önbelleği | `max-age=300` | 5 dakika |
-| share-image önbelleği | `max-age=600` | 10 dakika |
-| site haritası önbelleği (`xml`) | `max-age=3600` | 1 saat |
+| llms.txt önbelleği | `max-age=60` | 1 dakika |
+| share-image önbelleği | `max-age=60` | 1 dakika |
+| site haritası önbelleği (`xml`) | `max-age=60` | 1 dakika |
 | paylaşım resmi boyutu | 1200 x 630 | Discord, X'in beklediği boyut |
 | resimdeki motorlar | ilk 4 | `slice(0, 4)` |
 | `sitemapParts` | `pages`, `legal` | Site haritası parçaları |
@@ -187,4 +202,5 @@ Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya s
 2. Yeni bir hukuki belge eklemek için: `legalPaths` ve `lib/legal.ts` içindeki metin tablolarına ekleyin, `terms/page.tsx` dosyasını kopyalayarak bir `page.tsx` içeren klasör oluşturun, klasör adını `src/proxy.ts` içindeki `pages` kümesine ekleyin. Site haritası ve `llms.txt` bunu `legalPaths` içinden alır (adını `llms.txt/route.ts` içindeki `legalNames` alanına ekleyin).
 3. Yeni bir site haritası parçası eklemek için: adı `lib/sitemaps.ts` içindeki `sitemapParts` listesine ekleyin ve `sitemaps/[name]/route.ts` içindeki `GET` fonksiyonuna bir dal ekleyin.
 4. Paylaşım resmini değiştirmek için: `share-image/route.tsx` içindeki `GET` fonksiyonunun JSX'ini düzenleyin; kelimeler için `lib/landing` içindeki tanıtım içeriğini değiştirin.
-5. Modellerin planlar hakkında okuduğunu değiştirmek için: `llms.txt/route.ts` içindeki `GET` fonksiyonunda metin satırlarını düzenleyin; planlar `lib/site-data` içindeki `plans` alanından gelir.
+5. Bir motor sayfası, karşılaştırma ya da rehber eklemek için: burada bir şey yok, klasörler gruplarının her sayfasını `lib/pages` içindeki listeden üretir. `lib` rehberinin 2. bölümüne bakın.
+6. Modellerin planlar hakkında okuduğunu değiştirmek için: `llms.txt/route.ts` içindeki `GET` fonksiyonunda metin satırlarını düzenleyin; planlar `lib/site-data` içindeki `plans` alanından gelir.

@@ -35,6 +35,7 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/admin-panel.tsx` | Kabuk: yan menü, sekmeler, `Network`, `Users`, `Observe`, `Field` | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-paneltsx--tüm-yönetim-alanının-kabuğu) |
 | `[admin]/admin-alerts.tsx` | Uyarı kanalları (e-posta, Telegram, Discord) kartı | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-alertstsx--sunucu-sorunlarının-nereye-gönderileceği-e-posta-telegram-discord) |
 | `[admin]/admin-email.tsx` | E-postayla gelen kodla admin e-postası değiştirme; `AdminEmailMissing` uyarısı | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-emailtsx--adminin-kendi-e-postası-e-postayla-gelen-kodla-değiştirilir) |
+| `[admin]/admin-hero.tsx` | Açılış sayfasının başlığının arkasındaki videolar: hangileri gösterilir, sıraları, yenileri | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-herotsx-açılış-sayfasının-başlığının-arkasındaki-videolar) |
 | `[admin]/admin-legal.tsx` | Yasal satıcı bilgisi kartı | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-legaltsx--bu-site-üzerinden-kimin-sattığı) |
 | `[admin]/admin-metrics.tsx` | Tek sunucunun grafikleri (`kRanges`, 60 sn yoklama) | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-metricstsx--tek-bir-sunucunun-grafikleri) |
 | `[admin]/admin-payments.tsx` | Paddle aç/kapa, sandbox ya da production, denemeler | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-açkapa-sandbox-ya-da-production-deneme-süreleri) |
@@ -43,6 +44,7 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 | `[admin]/admin-servers.tsx` | Katılım kodları, her sunucunun veritabanları, ScyllaDB girişi | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--katılım-kodları-her-sunucunun-veritabanları-ve-scylladb-girişi) |
 | `[admin]/admin-security.tsx` | Admin girişi için ikinci adım (authenticator uygulaması) | [bölüm](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--admin-girişi-için-ikinci-adım-authenticator-uygulaması) |
 | `[admin]/second-step-gate.tsx` | İkinci adımı olmayan adminin sayfası: `AdminSecurity` artı devam düğmesi | [bölüm](part-1.md) |
+| `[admin]/video-file.ts` | Bir videoyu gönderilmeden önce okur (`readVideo`) ve gönderir (`sendFile`) | [bölüm](part-1.md#ansekaifrontendsrcappadminvideo-filets-gönderilmeden-önce-panelin-bir-video-hakkında-öğrendikleri) |
 | `[admin]/docs-editor.tsx` | Herkese açık docs sayfaları için editör | [bölüm](part-2.md#ansekaifrontendsrcappadmindocs-editortsx--herkese-açık-docs-sitesinin-sayfaları-için-editör) |
 | `[admin]/game-picker.tsx` | Açılış sayfası için oyun seçici, `AdminPathContext` | [bölüm](part-2.md#ansekaifrontendsrcappadmingame-pickertsx--açılış-sayfasında-gösterilen-oyunlar-için-seçici) |
 | `[admin]/incidents.tsx` | Herkese açık durum için kesinti, bakım, duyuru | [bölüm](part-2.md#ansekaifrontendsrcappadminincidentstsx--herkese-açık-durum-status-için-kesintiler-bakımlar-ve-duyurular) |
@@ -58,7 +60,8 @@ Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/%5Badmin%5D/ARCHITECTURE.
 - **Admin path**: gizli URL parçası. Her admin çağrısında `X-Ansekai-Admin` başlığıyla da gönderilir.
 - **Sekme (tab)**: bir admin sayfası (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`). `AdminPanel`, aldığı `tab` değerine göre doğru bileşeni gösterir.
 - **Words**: çeviri sözlüğünün dilimi `dictionaries[language].admin`, `words` prop'u olarak verilir. Diller: en ve tr.
-- **Kart**: setup sekmesindeki küçük bileşen (alerts, email, legal, payments, prices, security).
+- **Kart**: setup sekmesindeki (alerts, email, legal, payments, prices, security) ya da landing sekmesindeki (hero) küçük bileşen.
+- **Sahne**: açılış sayfasının başlığının arkasındaki bir resim ve videosu.
 - **Yazılır ama okunmaz sırlar**: token ve webhook'lar geri gösterilmez; boş bırakmak "değiştirme" demektir.
 - **Yoklama (polling)**: bazı sekmeler zamanlayıcıyla yenilenir (network 3 sn, observe 5 sn, stats 60 sn).
 - **İyimser güncelleme**: ekranı önce değiştir, sunucu hayır derse geri al (`pickTransport`, `openRequests`, `turnTrial`).

@@ -261,6 +261,7 @@ The one difference is `network/page.tsx`: it also calls `adminNetwork(admin, coo
 - `pre-registrations.module.css`: head, rows, method tag, approve/reject buttons, "more" button and note; also borrowed by `plan-requests.tsx`.
 - `revenue.module.css`: the revenue card, panels, table, badge and balance block.
 - `admin.module.css`: shared admin styles (used here by `game-picker.tsx` and the banner in `operations.tsx`); belongs to part 1.
+- `admin-hero.module.css`: the list of scenes, the previews and the form of `admin-hero.tsx`; belongs to part 1.
 
 `incidents.module.css` defines `.kind[data-kind="outage"|"maintenance"|"notice"]` colors, which `operations.tsx` also uses for its "behind" and "up to date" badges. `plan-requests.tsx` also borrows `game.module.css` from the game dashboard page folder. (unclear: the rest of the CSS contents were not read for this part.)
 

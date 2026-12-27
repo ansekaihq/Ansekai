@@ -35,6 +35,7 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/admin-panel.tsx` | The shell: side menu, tabs site/setup/landing/network/users/observe/stats, `Network`, `Users`, `Observe`, `Field` | [part](part-1.md#ansekaifrontendsrcappadminadmin-paneltsx--the-shell-of-the-whole-admin-area) |
 | `[admin]/admin-alerts.tsx` | Alert channels (email, Telegram, Discord) card | [part](part-1.md#ansekaifrontendsrcappadminadmin-alertstsx--where-server-problems-are-sent-email-telegram-discord) |
 | `[admin]/admin-email.tsx` | Admin email change with a mailed code; `AdminEmailMissing` nudge | [part](part-1.md#ansekaifrontendsrcappadminadmin-emailtsx--the-admins-own-email-changed-with-a-mailed-code) |
+| `[admin]/admin-hero.tsx` | The videos behind the headline of the landing: which are shown, their order, new ones | [part](part-1.md#ansekaifrontendsrcappadminadmin-herotsx-the-videos-behind-the-headline-of-the-landing) |
 | `[admin]/admin-legal.tsx` | Legal seller data card | [part](part-1.md#ansekaifrontendsrcappadminadmin-legaltsx--who-sells-through-this-site) |
 | `[admin]/admin-metrics.tsx` | Graphs of one server (`kRanges`, 60 s polling) | [part](part-1.md#ansekaifrontendsrcappadminadmin-metricstsx--graphs-of-one-server) |
 | `[admin]/admin-payments.tsx` | Paddle on/off, sandbox or production, trials | [part](part-1.md#ansekaifrontendsrcappadminadmin-paymentstsx--paddle-onoff-sandbox-or-production-trials) |
@@ -43,6 +44,7 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/admin-servers.tsx` | Join codes, databases of each server, login of ScyllaDB | [part](part-1.md#ansekaifrontendsrcappadminadmin-serverstsx--join-codes-the-databases-of-each-server-and-the-login-of-scylladb) |
 | `[admin]/admin-security.tsx` | Second factor (authenticator app) for admin login | [part](part-1.md#ansekaifrontendsrcappadminadmin-securitytsx--second-step-for-the-admin-login-authenticator-app) |
 | `[admin]/second-step-gate.tsx` | The page of an admin without a second step: `AdminSecurity` plus a continue button | [part](part-1.md#ansekaifrontendsrcappadminsecond-step-gatetsx--the-page-an-admin-without-a-second-step-sees) |
+| `[admin]/video-file.ts` | Reads a video before it is sent (`readVideo`) and sends it (`sendFile`) | [part](part-1.md#ansekaifrontendsrcappadminvideo-filets-what-the-panel-finds-out-about-a-video-before-it-is-sent) |
 | `[admin]/docs-editor.tsx` | Editor for the public docs pages | [part](part-2.md#ansekaifrontendsrcappadmindocs-editortsx--editor-for-the-pages-of-the-public-docs-site) |
 | `[admin]/game-picker.tsx` | Game picker for the landing page, `AdminPathContext` | [part](part-2.md#ansekaifrontendsrcappadmingame-pickertsx--picker-for-the-games-shown-on-the-landing-page) |
 | `[admin]/incidents.tsx` | Outages, maintenance, notices for the public status | [part](part-2.md#ansekaifrontendsrcappadminincidentstsx--outages-maintenance-and-notices-for-the-public-status) |
@@ -58,7 +60,8 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 - **Admin path**: the secret URL segment. Also sent in the header `X-Ansekai-Admin` on every admin call.
 - **Tab**: one admin page (`site`, `setup`, `landing`, `network`, `users`, `observe`, `stats`, `docs`, `incidents`, `operations`, `plan-requests`, `pre-registrations`). `AdminPanel` shows the right component for the `tab` it is given.
 - **Words**: the translation slice `dictionaries[language].admin`, passed as the prop `words`. Languages: en and tr.
-- **Card**: a small component on the setup tab (alerts, email, legal, payments, prices, security).
+- **Card**: a small component on the setup tab (alerts, email, legal, payments, prices, security) or on the landing tab (hero).
+- **Scene**: a picture and its video behind the headline of the landing.
 - **Write-only secrets**: tokens and webhooks are never shown back; empty means keep.
 - **Polling**: some tabs refresh by timer (network 3 s, observe 5 s, stats 60 s).
 - **Optimistic update**: change the screen first, undo if the server says no (`pickTransport`, `openRequests`, `turnTrial`).

@@ -2,7 +2,7 @@
 
 Files: `backend/include/ansekai/mail/mail.hpp`, `backend/src/mail/mail.cpp`, table `mail_outbox` (`backend/migrations/047_mail_outbox.sql`, `166_codes_and_mail_order.sql`). Per-function detail: [guide part-1](../../../guide/en/backend-mail/part-1.md). Index: [README](../../../guide/en/backend-mail/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
-Terms: Ansekai is the game backend platform; "main" is its central server (main database and panel); a "template" is a kind of mail.
+Terms: Ansekai is the game backend platform; "main" is its central server (main database and panel); a "template" is a kind of mail. The mails of games to their players are another module with an own queue, own threads and the mail accounts of developers: [game_mail](../game_mail/ARCHITECTURE.md). It calls this one only to tell an owner that a mail account of a game changed (`security_changed` with `mail_account`).
 
 ## 1. The parts and how they talk
 

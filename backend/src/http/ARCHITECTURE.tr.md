@@ -29,7 +29,7 @@
         +----> worker loop'una geri dön
 ```
 
-- `request`, `response`, `websocket` saftır: bayt girer, değer çıkar; thread yok, durum yok.
+- `request`, `response`, `range`, `websocket` saftır: bayt girer, değer çıkar; thread yok, durum yok. `range`, bir gövdenin parçalarını gönderenler için `Range` başlığını okur.
 - `router` rota listesini, gate fonksiyonunu ve forward fonksiyonunu tutar. Bağlantılardan haberi yoktur.
 - `stream` yalnızca bir arayüzdür (`Exchange`, `StreamContext`, `Returning`, `StreamOpen`). Özellik modülleri onu gerçekler (`storage/routes.cpp`, `network/releases.cpp`, `worlds/routes.cpp`).
 - `server` durumu olan her şeyin sahibidir: soketler, zamanlayıcılar, havuz, TLS ve bağlantı kayıtları.

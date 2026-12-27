@@ -6,7 +6,7 @@ Short words: **Ansekai** is the game backend. **Tsunagi** is its io_uring networ
 
 ## 1. The parts and how they talk
 
-Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
+Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Sources are in this folder.
 
 ```
                           +----------------------------+
@@ -26,6 +26,8 @@ Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `legal.hpp`, `noti
    |         bot             +-----------+ count_numbers (called by run_status)
    |             
    +--- operations.cpp calls alerts::raise/clear (store behind)
+ hero.cpp: the scenes behind the headline of the landing, with a memory copy of its own that site::load fills;
+ their files are in the file store of the storage module.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin or sign-up helpers,
  they call auth, billing and mail; legal.cpp only writes one table.
 ```
@@ -33,11 +35,12 @@ Headers are in `backend/include/ansekai/site/` (`alerts.hpp`, `legal.hpp`, `noti
 Talks to other modules:
 
 - `auth`: `request_user` (inside `admin_of`), `create_admin`, `send_code`, `random_token`, `verify_password`, `google_user`, `set_everyone_unlimited`, `hmac_sha256_hex`, `encrypt_text` and `decrypt_text` (only `secrets.cpp` calls these two).
+- `storage`: `store()` and `has_room` for the files of the scenes, in the bucket `site`.
 - `billing`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`; billing calls back `notify::tell/clear/settings_of`, `legal`, `alerts`.
 - `network` and `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
 - `mail`: `send_to_user` and templates (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: only read in `observe.cpp`.
-- `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`.
+- `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`, `parse_range`, stream routes (`Exchange`).
 - `games`, `loops`, `players`: `enforce_game_limit`, `apply_plan`, `stop_games_of`, `follow_hold`.
 - Outside, with libcurl: Telegram, Discord webhook, heartbeat URL, GitHub, npm, Godot stores, AWS Cost Explorer.
 
@@ -54,10 +57,11 @@ gate() -- /metrics ---------------------------------------> let go
   | -- /api/game with two game names ----------------------> 400 game_mismatch
   | -- not game/network/local//api/site: limited() ---------> 429-style + Retry-After
   | -- member call with unreadable protocol ---------------> 426
-  | -- node: only game, network, ticketed panel, /api/site -> else 404
+  | -- node: only game, network, ticketed panel, /api/site,
+  |      /api/mail/choices --------------------------------> else 404
   | -- game homed elsewhere -------------------------------> misdirected answer
   | -- public set-up site / local / /api/site -------------> let go
-  | -- else 404 (or let go for game/network paths)
+  | -- else 404 (or let go for game/network paths and /api/mail/choices)
   v
 router -> handler -> (admin) admin_of(): header X-Ansekai-Admin == admin_path (constant time)
                                          + signed-in + is_admin   else 404 not_found
@@ -116,6 +120,17 @@ user asks plan -> plan_requests(pending, one per user) + mail to admins
 admin decide approve -> billing::give_plan -> approved
 ```
 
+### 2.7 The scenes behind the headline of the landing
+
+```
+POST /api/admin/hero/upload  -> checks before the first byte -> Upload (memory) -> kind by the first bytes
+                                -> hero_files row (etag empty) -> bytes into bucket "site" -> etag -> id
+POST /api/admin/hero         -> read(): only known fields, each checked -> transaction, one save at a time:
+                                every file is there -> site_settings.hero -> commit -> load() -> forget() what no scene has
+GET /api/site                -> "hero": order + shown scenes, {} while nothing was saved
+GET /api/site/hero?id=       -> only files a saved scene names, whole or a range, kept by a browser for a year
+```
+
 ## 3. State and where it lives
 
 | State | Where | Notes |
@@ -128,13 +143,14 @@ admin decide approve -> billing::give_plan -> approved
 | Notifications of a user | `users.notifications` (jsonb), `notices_told`, `user_telegram`, `telegram_codes` | |
 | Terms acceptance | `terms_acceptances` | version `kTermsVersion` |
 | Docs | table `docs` (rows with slug, section, position, published, body) | |
+| Scenes of the landing | `site_settings.hero` (jsonb), table `hero_files`, bytes in the bucket `site` of the file store; `current` in `hero.cpp` (`shared_ptr<const State>`, mutex) | refresh with `site::load` or `hero::load` |
 | Numbers | `last_numbers` (memory, mutex); reads `rooms`, `games`, `status_days` | |
 | Status | `status_days`, `incidents`, `site_settings.status_checked_at`; `down_for` map in memory | |
 | Operations | `store_listings`, `aws_costs`, `servers`, `site_settings.aws_costs_*` | |
 | Waiting list, plan requests | `pre_registrations`, `plan_requests` | |
 | Accounts | `users`, `sessions`, `account_revision` | |
 
-(unclear: the exact table names of docs and some columns were taken from part files; check the migrations in `src/migrations` before you rely on a name.)
+(unclear: the exact table names of docs and some columns were taken from part files; check the migrations in `backend/migrations` before you rely on a name.)
 
 ## 4. Threads and locks
 
@@ -152,11 +168,14 @@ Locks:
 | Lock | Guards | Rule |
 |---|---|---|
 | `mutex`/`current` in `site.cpp` | the settings pointer | copy the pointer, never hold the lock while you work |
+| `mutex`/`current` in `hero.cpp` | the scenes and what is known of their files | copy the pointer, like the settings |
+| `loading` in `hero.cpp` | `hero::load` | one load after the other, so a look from before a change never replaces the one from after it |
 | `mutex` in `alerts.cpp` | `events`, `raised`, `active`, settings of the module | `send` runs after the lock is released (it blocks up to 10 s per channel) |
 | `numbers_mutex` | `last_numbers` | short |
 | `bot_mutex` | bot name cache | held during the `getMe` call (a blocking network call under a lock) |
 | `checking` in `operations.cpp` | `check_stores` and `check_costs` | stops the loop and the "check now" button from running together |
-| `db::Transaction` | setup, docs move, `check_costs` | no commit means rollback in its destructor |
+| `line_up("hero scenes")` | saving the scenes | a lock in PostgreSQL, held until the transaction ends |
+| `db::Transaction` | setup, docs move, saving the scenes, `check_costs` | no commit means rollback in its destructor |
 
 `alerts::raise/clear/tell` never block on the network; they only queue. `http::take_counts()` resets counters, so only `check()` may call it.
 
@@ -170,6 +189,7 @@ Locks:
 - **Status**: a restart gap longer than 3 minutes is counted as down (`count_gap`) with a `stopped` incident. `down_for` is lost at restart but the open incident row is reused.
 - **Operations**: errors are caught and printed so the loop lives. A failed AWS ask still sets `aws_costs_checked_at` (no retry for one interval; the button can retry after one hour).
 - **Two-step writes** (pre-registration approve, plan request approve, doc create plus renumber) are not in one visible transaction; a crash between them can leave a half result (account made but request `pending`, uneven positions).
+- **A scene of the landing**: an upload that breaks off leaves nothing, or a row without an etag that nobody is served and a later save deletes. The bytes of an old file go before its row, so what couldn't be deleted is tried again. A problem with old files never undoes a save.
 - **Setup code**: with `ANSEKAI_SETUP_TOKEN` set, `POST /api/setup` answers 403 `wrong_setup_token` without it. It is in `/etc/ansekai/ansekai.env`, `install.sh` shows it.
 - **Setup race**: `UPDATE ... WHERE setup_done = false RETURNING` lets only one setup win.
 - **Secret key missing**: the server keeps the secrets (below) as plain text and logs it; with a key it locks them at the next start (`secrets::seal_stored`). **Wrong key** (a database copied to another server without its key file): `secrets::seal_stored` throws and the server does not start until the right key file is back. An empty secret would otherwise make the start replace the ticket or member key for good. The secrets of the nodes (`network_members.secret`) and of the admins (`users.totp_secret`) are tried the same way.
@@ -187,9 +207,11 @@ What it checks:
 - Cross-site: a session cookie with a foreign `Origin` on a changing method gives 403.
 - Flood: per IP limit (`site_limit`, stricter `auth_limit` on `kAuthPaths`).
 - Private site and nodes: 404 for anything not allowed, so nothing shows.
+- Files of the scenes: only an admin sends them, the size is checked before and while they arrive, and the server finds out the kind from the first bytes: MP4, WebM, PNG, JPEG or WebP, nothing a browser would run. They are served with `nosniff`, a `Content-Security-Policy` that allows nothing and for the own site only, and not before a saved scene names them.
+- Fields of the scenes go into a style and a script of the landing: ids are UUIDs or names of small letters, the color is `#` and six hex letters, the focus a number, unknown fields are dropped.
 - Input: JSON content type and object shape, lengths (docs, incident, plan request, hold reason), enum values, `is_uuid` before any uuid cast, regexes for Telegram token, chat and Discord webhook (`good_webhook` stops server-side requests to other hosts), `web_address` for docs and heartbeat URLs, `github_repo`/`version_api` for store URLs (https only, known hosts).
 - Numbers from a member are clamped to `kMaxMemberNumber`.
-- Secrets: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` and the `telegramToken` and `discordWebhook` inside `site_settings.alerts` are locked in the database with AES-256-GCM (`secrets.cpp`, values start with `enc1:`). The same lock covers two columns outside `site_settings`: `network_members.secret` (the secret the main keeps for each node, written by `network.cpp`) and `users.totp_secret` and `users.totp_pending` (the authenticator secret of an admin, written by `auth/second_factor.cpp`). The start checks the six `site_settings` columns, and one secret of a node and one of an admin, for a wrong key. The key is in a file on the server (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), so a copy of the database alone tells nothing. `site::load`, the Telegram reader, the network key route and the second step open them (`secrets::open`, `open_alerts`); every writer locks them first (`seal`, `seal_alerts`). Values from before the lock are read as they are and locked at the next start (`seal_stored`, all the columns above). Responses only show booleans. Settings JSON for the public never has secrets.
+- Secrets: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` and the `telegramToken` and `discordWebhook` inside `site_settings.alerts` are locked in the database with AES-256-GCM (`secrets.cpp`, values start with `enc1:`). The same lock covers two columns outside `site_settings`: `network_members.secret` (the secret the main keeps for each node, written by `network.cpp`) and `users.totp_secret` and `users.totp_pending` (the authenticator secret of an admin, written by `auth/second_factor.cpp`). The start checks the six `site_settings` columns, and one secret of a node and one of an admin, for a wrong key. The key is in a file on the server (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), so a copy of the database alone tells nothing. `site::load`, the Telegram reader, the network key route and the second step open them (`secrets::open`, `open_alerts`); every writer locks them first (`seal`, `seal_alerts`). Values from before the lock are read as they are and locked at the next start (`seal_stored`, all the columns above). Responses only show booleans. Settings JSON for the public never has secrets. `secrets::derived` makes a key for one purpose from the same file (codes of players, mail of games), so what one of them signs says nothing to another.
 - Pre-registration: only someone who knows the password learns the state (`pre_registration_state`).
 - Setup needs a local request and is single use.
 - Behaviour notes: `users::list` search treats `%` and `_` as wildcards; a bad `role` in set up gives `invalid_region`.
@@ -200,6 +222,7 @@ What it checks:
 - `count_numbers` calls alive nodes one by one with blocking calls; one slow node delays the status thread.
 - `check_stores` calls GitHub once per repo and each store, one by one, 20 s timeout each.
 - `admin_settings` with a changed `unlimited` loops over every user (revision, game limit, loops).
+- A file of a scene has 16 MiB (video) or 2 MiB (picture) at most and is held in memory while it arrives, 100 files in all. A visitor gets it in pieces of 256 KiB; the scenes themselves come from memory.
 - Alert queue max 1000; docs max 500 pages of 120 KiB; users per page 50; plan and pre-registration pages 50.
 - Flood limit defaults 3000 per minute per IP (site) and 30 (auth paths).
 
@@ -207,7 +230,7 @@ What it checks:
 
 There is no C++ unit test for this module. It is tested end to end, with Python tests in `backend/tests/e2e/`:
 
-- `website.py`: `test_setup`, `test_site`, `test_docs`, `test_status`, `test_pre_registration` (also covers plan requests), `test_numbers`.
+- `website.py`: `test_setup`, `test_site`, `test_hero` (who may send, what is no video or picture, every field, ranges, a private site, what is deleted), `test_docs`, `test_status`, `test_pre_registration` (also covers plan requests), `test_numbers`.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (a fake Telegram and Discord receiver; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `test_operations` with `FakeOutside` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member side (gossip, numbers, alerts from nodes); `billing.py`, `oauth.py`, `native.py`, `faults.py` touch the gate and settings. Entry point: `__main__.py`.
@@ -225,4 +248,5 @@ There is no C++ unit test for this module. It is tested end to end, with Python 
 7. **A new store kind**: `version_api`, `store_version`, `store_name`, allowed kinds in `save_listing` (and a migration if the column has a CHECK).
 8. **Change terms**: change the legal pages in the frontend and `kTermsVersion`.
 9. **Status speed**: `kDownToOpen`, `kGapToCount`, `ANSEKAI_STATUS_MINUTE`.
-10. After any change to `site_settings`: call `site::load(database)`.
+10. **A new setting of a scene of the landing**: `hero::read` in `hero.cpp`, `lib/hero.ts` and `admin-hero.tsx` in the frontend, `test_hero`. No migration, the column is JSON.
+11. After any change to `site_settings`: call `site::load(database)`.

@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a game backend (accounts, rooms, files, plugins and more). Its public landing page is a Next.js (React) page at `Ansekai/frontend/src/app/page.tsx`. The folder `Ansekai/frontend/src/components/site` holds the building blocks of that page. This part covers nine files from that folder, in alphabetical order: a 3D tavern scene (`physics-3d.tsx`), the pricing cards (`pricing-plans.tsx`), a killcam canvas animation (`rewind-shot.tsx`), a "load screen" of save slots (`save-slots.tsx`), a server list that pings real regions (`server-browser.tsx`), the "start" button (`start-link.tsx`), the numbers strip (`stat-strip.tsx`), the customer quotes (`stories.tsx`) and a language hook (`use-language.ts`).
+Ansekai is a game backend (accounts, rooms, files, plugins and more). Its public landing page is a Next.js (React) page at `Ansekai/frontend/src/app/page.tsx`. The folder `Ansekai/frontend/src/components/site` holds the building blocks of that page. This part covers ten files from that folder, in alphabetical order: a 3D tavern scene (`physics-3d.tsx`), the pricing cards (`pricing-plans.tsx`), a killcam canvas animation (`rewind-shot.tsx`), a "load screen" of save slots (`save-slots.tsx`), a server list that pings real regions (`server-browser.tsx`), the "start" button (`start-link.tsx`), the numbers strip (`stat-strip.tsx`), the customer quotes (`stories.tsx`), a language hook (`use-language.ts`) and a race track shown as players see it and as the shapes a room checks (`world-layers.tsx`).
 
 Words used here. "Region" = a place where Ansekai nodes run (for example Frankfurt). "Main" = the central Ansekai server that owns the database and the admin; a "node" = an extra server in a region. "Room" = a live match session players join. "Rewind" = the room's lag compensation: when a shot arrives, the room looks back in time by the player's ping to check the hit against where the target was. "Paddle" = the payment provider that sells the plans. "Jolt" = the Jolt Physics engine, here built to WebAssembly so it runs in the browser. "Three" = three.js, a 3D library. The "admin" is the owner of the site, who writes the landing words in the admin panel (they arrive as `LandingContent`).
 
@@ -10,7 +10,7 @@ Most files are pure display. Only a few talk to the server: `stat-strip.tsx` cal
 
 ## How it works from start to finish
 
-`app/page.tsx` is the only caller of all components here except `useWords`, which is used by `app/error.tsx`, `app/global-error.tsx` and `components/legal/cookie-notice.tsx`.
+`app/page.tsx` is the only caller of all components here except the hooks: `useWords` is used by `app/error.tsx`, `app/global-error.tsx` and `components/legal/cookie-notice.tsx`, `useSite` by the 404 page (`missing-page.tsx`, part 1).
 
 ```
 page.tsx (server component, static page)
@@ -25,6 +25,7 @@ page.tsx (server component, static page)
  '- PricingPlans               -> admin words + Paddle offers, month/year toggle
 
 error pages / cookie notice -> useWords() -> fetch /api/site -> dictionary of the site language
+404 page                    -> useSite()  -> fetch /api/site -> dictionary and address of the docs
 ```
 
 The two animated scenes share one pattern: a `ResizeObserver` keeps the size right, an `IntersectionObserver` stops drawing when the card is off screen, and `prefers-reduced-motion: reduce` makes them draw one still picture instead of animating. The cleanup function returned from `useEffect` cancels the frame and disconnects the observers.
@@ -225,8 +226,11 @@ Each item is `{ quote, name, role, studio }`. It renders a list; each entry has 
 
 ### `Ansekai/frontend/src/components/site/use-language.ts` — a hook for client pages that need the site's words
 
+#### `useSite()` (exported)
+Returns `{ words, docsUrl }`: a `Dictionary` (from `@/lib/i18n`) and the address of the docs. It starts with English and no docs, then fetches `/api/site` with an `AbortController`; if the answer has a `language` that passes `isLanguage`, it switches to that dictionary. Errors are ignored so English stays. The cleanup aborts the request. Caller: `MissingPage` in `missing-page.tsx`, the 404 page. It asks in the browser because a 404 that reads the settings on the server would keep the pages of `lib/pages` from being plain HTML.
+
 #### `useWords()` (exported)
-Returns a `Dictionary` (from `@/lib/i18n`). It starts as English, then fetches `/api/site` with an `AbortController`; if the answer has a `language` that passes `isLanguage`, it switches to that dictionary. Errors are ignored so English stays. The cleanup aborts the request. Callers: `app/error.tsx` and `app/global-error.tsx` (the `lost` words) and `components/legal/cookie-notice.tsx` (the `cookies` words). Trap: on a slow answer the user first sees English, then the text jumps to the site language.
+The `words` of `useSite()`. Callers: `app/error.tsx` and `app/global-error.tsx` (the `lost` words) and `components/legal/cookie-notice.tsx` (the `cookies` words). Trap: on a slow answer the user first sees English, then the text jumps to the site language.
 
 ### `Ansekai/frontend/src/components/site/world-layers.tsx` — a level twice, as players see it and as the shapes a room checks
 

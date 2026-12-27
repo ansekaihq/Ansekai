@@ -10,7 +10,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-14 unit programs           e2e runner  <--------------+
+15 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -18,12 +18,14 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  shares_test, cache_test,    |
  members_test, code_test,    |
  crashes_test,               |
+ game_mail_test,             |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
  ansekai_core                +--> wire.py      binary room format, QUIC varints
  (the server library)        +--> faultproxy.py  FaultProxy (up | down | hang)
-                             +--> 29 suite files  accounts, billing, connections, rooms, sync, network, ...
+                             +--> mailserver.py  a mail server of a customer with bad habits
+                             +--> 30 suite files  accounts, billing, connections, rooms, sync, network, ...
                              +--> *.mjs        Node scripts that play the Web SDK
                                   (kumi.mjs, load_room.mjs, sdk_cubes, sdk_files, sdk_fps, sdk_room, sdk_sync)
 ```
@@ -143,8 +145,8 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
-- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
 - Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
@@ -273,6 +275,26 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_network_fuzz`: Creates the output folder, runs the fuzzer, prints counts and statuses, then checks the server never stopped answering and no route answered 500.
 
 [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2efuzzpy--random-hostile-requests)
+
+### `e2e/game_mail.py`
+
+- `test_game_mail_accounts`: What may be typed for a mail account, who may see it and how many a plan has. The password is locked in the database, another server asks for it again, and no connection is made for any of this.
+- `test_game_mail_sending`: A test goes out over TLS and with the login, and each refusal is told as what it is. A name that leads into this machine opens no connection, and a server that says nothing holds nobody else back.
+- `test_game_mail_logins`: Five refused logins of a customer in an hour. A changed row or a lost key opens no password, a deleted game forgets its logins.
+- `test_game_mail_reset`: A forgotten password with a code: the same answer for every address, five tries, a code works once, every session closes.
+- `test_game_mail_addresses`: A player proves the address and moves to another one, a proven mailbox has to agree.
+- `test_game_mail_templates`: Templates, pictures, the preview and `ansekai.mail.send` with each reason why a mail doesn't go out.
+- `test_game_mail_choices`: The page below a mail: opening it changes nothing, made up links open nothing, a no holds for a new name and a new address.
+- `test_game_mail_sdks`: The same calls through the Web SDK in Node and the native SDK through its C functions.
+- `test_game_mail_takeover`: An account somebody else had goes back to its owner, and nobody walks around the ten mails a day of a mailbox.
+- `test_game_mail_nodes`: A game on another server sends its own mails, its owner hears of changes over the main, and a room elsewhere asks the home.
+- `test_game_mail_unlimited`: A server without limits has a hundred addresses and no pace of Solo.
+- `test_game_mail_stop`: The main stops in the middle of its mails and each arrives once.
+- `test_game_mail_lanes`: What one customer has, does or suffers keeps nobody else's mails back.
+- `test_game_mail_removed`: An address is taken out while its mails are on their way.
+- `test_game_mail_names`: Two templates that are both there are two things, whatever they were called before.
+
+[part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2egame_mailpy-mails-of-games-to-their-players)
 
 ### `e2e/games.py`
 
@@ -539,6 +561,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_status`: Proves the status page and incidents: `/api/site/status` shows 90 days and `operational`.
 - `test_pre_registration`: Proves the waiting list for sign ups: Off by default; setting must be boolean; a left-out setting stays.
 - `test_numbers`: Proves the landing numbers strip (`/api/site/numbers`): the main counts every minute (a second in tests); `games` equals the count of ready non-deleted games, `matches` is an int, `uptime` is in (0,1]; a connected client raises `online` and leaving lowers it; a room inserted into `rooms` counts as ...
+- `test_hero`: Proves the scenes behind the headline of the landing: only the admin uploads and saves, only real videos and pictures get in, every field is checked, a visitor gets only what is shown, parts of a file with `Range`, and files no scene has go.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ewebsitepy--the-site-setup-admin-side-docs-status-pre-registration-numbers)
 
@@ -623,6 +646,22 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `code_that_rests_says_why`: `LoopMachine` and `inspect` refuse such code with a plain text, the same code of another game runs.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestscrashes_testcpp--code-the-server-died-with)
+
+### `game_mail_test.cpp`
+
+- `addresses_are_strict`: One form for every address, nothing in it ends a header or starts a second address.
+- `hosts_are_names`: A mail server is a name, never a number of an address.
+- `texts_are_clean`: Hidden letters go, flags and joiners stay, letters count and not bytes, a name with an address in it is no name.
+- `headers_stay_one`: Whatever gets in, one header comes out.
+- `only_public_addresses`: Both ends of the special ranges of IPv4 and their neighbours.
+- `the_test_server_is_one_name`: `ANSEKAI_MAIL_TEST` leads one name to one address of this machine, every other setting throws.
+- `templates_take_only_what_they_know`: Each wrong field gives its word, and a saved template reads back the same.
+- `nothing_typed_is_html`: Tags and quotes in values stay text, a value isn't read for names again.
+- `links_stay_with_the_developer`: Where a button may lead, and that a name of a player is nothing to click.
+- `mails_have_an_end`: The size of a mail and of its values, and what a link refuses.
+- `pictures_are_only_pictures`: A PNG with any byte changed or cut is none, nothing behind its end stays.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go)
 
 ### `http_test.cpp`
 

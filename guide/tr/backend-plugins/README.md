@@ -15,7 +15,7 @@ Modülün mimarisi (akışlar, thread'ler, hatalar, tarifler): [backend/src/plug
 
 Bu modül (`backend/src/plugins` ve `backend/include/ansekai/plugins`) **plugin makinesidir**. Dört iş yapar:
 
-1. Luau'yu derler ve sıkı limitlerle (bellek, süre, sunucu çağrısı sayısı) kilitli bir sandbox'ta çalıştırır. Koda `ansekai` API'sini verir (Player Data, realtime, storage, cache, rooms, physics, odanın kendisi).
+1. Luau'yu derler ve sıkı limitlerle (bellek, süre, sunucu çağrısı sayısı) kilitli bir sandbox'ta çalıştırır. Koda `ansekai` API'sini verir (Player Data, realtime, storage, cache, rooms, mail, physics, odanın kendisi).
 2. Panelin (yönetim sitesi) ve oyun istemcilerinin plugin'leri yönetmek ve çağırmak için kullandığı HTTP route'larını sunar. Hook ve job'ları küçük bir thread havuzunda çalıştırır.
 3. Odalara üç ek verir: fizik (3D için Jolt, 2D için Box2D), oyunculara küçük değişiklikler olarak giden ortak durum tablosu (`Replica`) ve gecikme telafisi için vuruş şekillerinin kısa geçmişi (`History`).
 4. Fizik belleğini, onu isteyen makinenin hesabına sayar.
@@ -33,7 +33,7 @@ loops/loops.cpp, rooms/rooms.cpp, rooms/routes.cpp -> LoopMachine (vm.cpp)
 rooms/network.cpp -> compile + run (remote odalar için iki dahili script)
 rooms/rooms.cpp   -> History / Replica / physics::open_room_*  (oda ekleri)
 
-vm.cpp şunları çağırır: data, db, cache, realtime, rooms, storage, usage (CPU sayacı),
+vm.cpp şunları çağırır: data, db, cache, realtime, rooms, storage, game_mail, usage (CPU sayacı),
                         physics (physics.cpp, physics2d.cpp), replica, history
 ```
 

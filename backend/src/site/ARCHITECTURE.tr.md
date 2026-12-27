@@ -6,7 +6,7 @@ Kısa sözlük: **Ansekai** oyun arka ucudur. **Tsunagi** onun io_uring ağ moto
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 
-Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
+Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `hero.hpp`, `legal.hpp`, `notify.hpp`, `operations.hpp`, `secrets.hpp`, `site.hpp`). Kaynaklar bu klasördedir.
 
 ```
                           +----------------------------+
@@ -26,6 +26,8 @@ Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `legal.hp
    |         botu            +-----------+ count_numbers (run_status çağırır)
    |
    +--- operations.cpp alerts::raise/clear çağırır (mağaza geride)
+ hero.cpp: ana sayfanın başlığının arkasındaki sahneler, site::load'un doldurduğu kendi bellek kopyasıyla;
+ dosyaları storage modülünün dosya deposundadır.
  users.cpp, plan_requests.cpp, pre_registrations.cpp, legal.cpp: admin ya da kayıt yardımcıları;
  auth, billing ve mail'i çağırırlar; legal.cpp sadece bir tabloya yazar.
 ```
@@ -33,11 +35,12 @@ Header'lar `backend/include/ansekai/site/` altındadır (`alerts.hpp`, `legal.hp
 Diğer modüllerle konuşma:
 
 - `auth`: `request_user` (`admin_of` içinde), `create_admin`, `send_code`, `random_token`, `verify_password`, `google_user`, `set_everyone_unlimited`, `hmac_sha256_hex`, `encrypt_text` ve `decrypt_text` (bu ikisini yalnız `secrets.cpp` çağırır).
+- `storage`: sahnelerin `site` bucket'ındaki dosyaları için `store()` ve `has_room`.
 - `billing`: `give_plan`, `cancel_plan`, `kMaxGiftMonths`; billing de geri `notify::tell/clear/settings_of`, `legal`, `alerts` çağırır.
 - `network` ve `rooms::network`: `gossip::health()`, `homes::call_member`, `homes::read_ticket`, `homes::call_stats`, `homes::games_differ`, `homes::misdirected`, `homes::push_user`, `regions`, `caller`, `call`, `create`, `setup_node`, `peers::set_transport`, `protocol::*`.
 - `mail`: `send_to_user` ve şablonlar (`kAlert`, `kNotice`, `kPlanRequested`, `kPlanRequestRejected`, `kPreRegistered`, `kPreApproved`, `kPreRejected`, `kAccountHeld`, `kAccountReleased`).
 - `db`: `thread_connection`, `Transaction`. `scylla`/`usage`: sadece `observe.cpp` okur.
-- `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`.
+- `http`: `Router`, `set_gate`, `limits::Limiter`, `take_counts`, `from_frontend`, `parse_range`, akış route'ları (`Exchange`).
 - `games`, `loops`, `players`: `enforce_game_limit`, `apply_plan`, `stop_games_of`, `follow_hold`.
 - Dışarıda, libcurl ile: Telegram, Discord webhook, heartbeat URL'si, GitHub, npm, Godot mağazaları, AWS Cost Explorer.
 
@@ -54,10 +57,11 @@ gate() -- /metrics ---------------------------------------> bırak geçsin
   | -- /api/game, iki oyun adı ----------------------------> 400 game_mismatch
   | -- oyun/network/local//api/site değilse: limited() ----> limit + Retry-After
   | -- üye çağrısı, okunamayan protokol -------------------> 426
-  | -- node: sadece oyun, network, biletli panel, /api/site -> yoksa 404
+  | -- node: sadece oyun, network, biletli panel, /api/site,
+  |      /api/mail/choices --------------------------------> yoksa 404
   | -- başka yerde home olan oyun -------------------------> misdirected cevabı
   | -- kurulmuş herkese açık site / local / /api/site -----> bırak geçsin
-  | -- yoksa 404 (oyun/network yollarında geçer)
+  | -- yoksa 404 (oyun/network yollarında ve /api/mail/choices'ta geçer)
   v
 router -> handler -> (admin) admin_of(): X-Ansekai-Admin başlığı == admin_path (sabit zamanlı)
                                          + giriş yapmış + is_admin   yoksa 404 not_found
@@ -116,6 +120,17 @@ kullanıcı plan ister -> plan_requests(pending, kullanıcı başına bir) + adm
 admin decide approve -> billing::give_plan -> approved
 ```
 
+### 2.7 Ana sayfanın başlığının arkasındaki sahneler
+
+```
+POST /api/admin/hero/upload  -> ilk bayttan önce denetim -> Upload (bellek) -> ilk baytlardan tür
+                                -> hero_files satırı (etag boş) -> baytlar "site" bucket'ına -> etag -> id
+POST /api/admin/hero         -> read(): yalnızca bilinen alanlar, her biri denetlenir -> transaction, aynı anda tek kayıt:
+                                her dosya yerinde -> site_settings.hero -> commit -> load() -> hiçbir sahnede olmayana forget()
+GET /api/site                -> "hero": sıra + gösterilen sahneler, hiçbir şey kaydedilmediyse {}
+GET /api/site/hero?id=       -> yalnızca kaydedilmiş bir sahnenin adını verdiği dosyalar, bütün ya da parça, tarayıcı bir yıl tutar
+```
+
 ## 3. Durum ve nerede durduğu
 
 | Durum | Nerede | Not |
@@ -128,13 +143,14 @@ admin decide approve -> billing::give_plan -> approved
 | Kullanıcının bildirimleri | `users.notifications` (jsonb), `notices_told`, `user_telegram`, `telegram_codes` | |
 | Şart kabulü | `terms_acceptances` | sürüm `kTermsVersion` |
 | Dokümanlar | `docs` tablosu (slug, section, position, published, body) | |
+| Ana sayfanın sahneleri | `site_settings.hero` (jsonb), `hero_files` tablosu, baytlar dosya deposunun `site` bucket'ında; `hero.cpp`'deki `current` (`shared_ptr<const State>`, mutex) | `site::load` ya da `hero::load` ile tazele |
 | Sayılar | `last_numbers` (bellek, mutex); `rooms`, `games`, `status_days` okur | |
 | Durum | `status_days`, `incidents`, `site_settings.status_checked_at`; bellekte `down_for` haritası | |
 | Operations | `store_listings`, `aws_costs`, `servers`, `site_settings.aws_costs_*` | |
 | Bekleme listesi, plan istekleri | `pre_registrations`, `plan_requests` | |
 | Hesaplar | `users`, `sessions`, `account_revision` | |
 
-(unclear: bazı sütun adları bölüm dosyalarından alındı; bir ada güvenmeden önce `src/migrations` altındaki migration'lara bak.)
+(unclear: bazı sütun adları bölüm dosyalarından alındı; bir ada güvenmeden önce `backend/migrations` altındaki migration'lara bak.)
 
 ## 4. Thread'ler ve kilitler
 
@@ -152,11 +168,14 @@ Kilitler:
 | Kilit | Neyi korur | Kural |
 |---|---|---|
 | `site.cpp`'deki `mutex`/`current` | ayar işaretçisi | işaretçiyi kopyala, çalışırken kilidi tutma |
+| `hero.cpp`'deki `mutex`/`current` | sahneler ve dosyaları hakkında bilinenler | ayarlardaki gibi işaretçiyi kopyala |
+| `hero.cpp`'deki `loading` | `hero::load` | yüklemeler birbiri ardına çalışır, bir değişiklikten önceki bakış sonrakinin yerine asla geçmez |
 | `alerts.cpp`'deki `mutex` | `events`, `raised`, `active`, modül ayarları | `send` kilit bırakıldıktan sonra çalışır (kanal başına 10 sn'ye kadar bloklar) |
 | `numbers_mutex` | `last_numbers` | kısa |
 | `bot_mutex` | bot adı önbelleği | `getMe` çağrısı sırasında tutulur (kilit altında bloklayan ağ çağrısı) |
 | `operations.cpp`'deki `checking` | `check_stores` ve `check_costs` | döngü ile "check now" düğmesinin aynı anda çalışmasını engeller |
-| `db::Transaction` | kurulum, docs move, `check_costs` | commit yoksa yıkıcısı geri alır |
+| `line_up("hero scenes")` | sahnelerin kaydı | PostgreSQL'de bir kilit, transaction bitene kadar tutulur |
+| `db::Transaction` | kurulum, docs move, sahnelerin kaydı, `check_costs` | commit yoksa yıkıcısı geri alır |
 
 `alerts::raise/clear/tell` ağda asla beklemez; sadece kuyruğa koyar. `http::take_counts()` sayaçları sıfırlar, bu yüzden sadece `check()` çağırmalı.
 
@@ -170,6 +189,7 @@ Kilitler:
 - **Durum**: 3 dakikadan uzun yeniden başlatma boşluğu aşağı sayılır (`count_gap`) ve `stopped` olayı açılır. `down_for` yeniden başlatmada kaybolur ama açık olay satırı yeniden kullanılır.
 - **Operations**: hatalar yakalanıp yazdırılır, döngü yaşar. Başarısız bir AWS sorusu yine de `aws_costs_checked_at`'ı ayarlar (bir aralık boyunca yeniden denenmez; düğme bir saat sonra deneyebilir).
 - **İki adımlı yazmalar** (pre-registration approve, plan request approve, doc create ve yeniden numaralama) görünür tek bir transaction içinde değildir; aradaki çökme yarım sonuç bırakabilir (hesap yapılmış ama istek `pending`, pozisyonlar düzensiz).
+- **Ana sayfanın bir sahnesi**: yarıda kesilen bir yükleme ya hiçbir şey bırakmaz ya da kimseye verilmeyen ve sonraki bir kaydın sildiği, etag'i olmayan bir satır. Eski bir dosyanın baytları satırından önce gider, böylece silinemeyen yeniden denenir. Eski dosyalarla ilgili bir sorun bir kaydı asla geri almaz.
 - **Kurulum kodu**: `ANSEKAI_SETUP_TOKEN` ayarlıysa `POST /api/setup` onsuz 403 `wrong_setup_token` cevaplar. Kod `/etc/ansekai/ansekai.env` içindedir, `install.sh` gösterir.
 - **Kurulum yarışı**: `UPDATE ... WHERE setup_done = false RETURNING` sayesinde sadece bir kurulum kazanır.
 - **Sır anahtarı yok**: sunucu sırları (aşağıda) düz metin tutar ve bunu loglar; anahtar varsa bir sonraki başlangıçta kilitler (`secrets::seal_stored`). **Yanlış anahtar** (anahtar dosyası olmadan başka sunucuya kopyalanan veritabanı): `secrets::seal_stored` hata fırlatır ve doğru anahtar dosyası dönene kadar sunucu açılmaz. Boş bir sır, başlangıcın ticket veya üye anahtarını kalıcı olarak değiştirmesine yol açardı. Node'ların (`network_members.secret`) ve adminlerin (`users.totp_secret`) sırları da aynı şekilde denenir.
@@ -187,9 +207,11 @@ Neyi kontrol eder:
 - Siteler arası: değiştiren metotta yabancı `Origin` ile oturum çerezi 403 verir.
 - Flood: IP başına limit (`site_limit`, `kAuthPaths` üzerinde daha sıkı `auth_limit`).
 - Özel site ve node'lar: izin verilmeyen her şeye 404, hiçbir şey görünmez.
+- Sahnelerin dosyaları: yalnızca bir admin gönderir, boyut gelmeden önce ve gelirken denetlenir, türünü sunucu ilk baytlardan kendisi bulur: MP4, WebM, PNG, JPEG ya da WebP; tarayıcının çalıştıracağı hiçbir şey değil. `nosniff`, hiçbir şeye izin vermeyen bir `Content-Security-Policy` ile ve yalnızca sitenin kendisi için verilirler, kaydedilmiş bir sahne adlarını vermeden önce ise hiç.
+- Sahnelerin alanları ana sayfanın bir stiline ve bir betiğine girer: id'ler UUID ya da küçük harfli adlardır, renk `#` ve altı hex harftir, odak bir sayıdır, bilinmeyen alanlar atılır.
 - Girdi: JSON içerik türü ve nesne şekli, uzunluklar (docs, olay, plan isteği, askıya alma nedeni), enum değerleri, uuid cast'inden önce `is_uuid`, Telegram token, chat ve Discord webhook için regex'ler (`good_webhook` başka sunuculara sunucu taraflı istekleri engeller), docs ve heartbeat URL'leri için `web_address`, mağaza URL'leri için `github_repo`/`version_api` (sadece https, bilinen sunucular).
 - Bir member'dan gelen sayılar `kMaxMemberNumber`'a kırpılır.
-- Sırlar: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` ile `site_settings.alerts` içindeki `telegramToken` ve `discordWebhook` veritabanında AES-256-GCM ile kilitlidir (`secrets.cpp`, değerler `enc1:` ile başlar). Aynı kilit `site_settings` dışındaki iki yeri de kapsar: `network_members.secret` (main'in her node için tuttuğu sır, `network.cpp` yazar) ile `users.totp_secret` ve `users.totp_pending` (bir adminin doğrulayıcı sırrı, `auth/second_factor.cpp` yazar). Başlangıç yanlış anahtar için altı `site_settings` sütununa, bir node'un ve bir adminin sırrına bakar. Anahtar sunucudaki bir dosyadadır (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), bu yüzden tek başına veritabanı kopyası bir şey söylemez. `site::load`, Telegram okuyucusu, ağ anahtar route'u ve ikinci adım bunları açar (`secrets::open`, `open_alerts`); her yazan önce kilitler (`seal`, `seal_alerts`). Kilitten önceki değerler olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir (`seal_stored`, yukarıdaki bütün sütunlar). Cevaplar sadece boolean gösterir. Herkese açık ayar JSON'unda sır yoktur.
+- Sırlar: `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password` ile `site_settings.alerts` içindeki `telegramToken` ve `discordWebhook` veritabanında AES-256-GCM ile kilitlidir (`secrets.cpp`, değerler `enc1:` ile başlar). Aynı kilit `site_settings` dışındaki iki yeri de kapsar: `network_members.secret` (main'in her node için tuttuğu sır, `network.cpp` yazar) ile `users.totp_secret` ve `users.totp_pending` (bir adminin doğrulayıcı sırrı, `auth/second_factor.cpp` yazar). Başlangıç yanlış anahtar için altı `site_settings` sütununa, bir node'un ve bir adminin sırrına bakar. Anahtar sunucudaki bir dosyadadır (`secret_key_path`, `ANSEKAI_SECRET_KEY_FILE`), bu yüzden tek başına veritabanı kopyası bir şey söylemez. `site::load`, Telegram okuyucusu, ağ anahtar route'u ve ikinci adım bunları açar (`secrets::open`, `open_alerts`); her yazan önce kilitler (`seal`, `seal_alerts`). Kilitten önceki değerler olduğu gibi okunur ve bir sonraki başlangıçta kilitlenir (`seal_stored`, yukarıdaki bütün sütunlar). Cevaplar sadece boolean gösterir. Herkese açık ayar JSON'unda sır yoktur. `secrets::derived` aynı dosyadan tek bir amaç için anahtar yapar (oyuncu kodları, oyunların postası); böylece birinin imzaladığı ötekine bir şey söylemez.
 - Pre-registration: durumu sadece parolayı bilen öğrenir (`pre_registration_state`).
 - Kurulum local istek ister ve tek kullanımlıktır.
 - Davranış notları: `users::list` aramasında `%` ve `_` joker sayılır; kurulumda kötü bir `role` için `invalid_region` çıkar.
@@ -200,6 +222,7 @@ Neyi kontrol eder:
 - `count_numbers` canlı node'ları tek tek, bloklayan çağrılarla çağırır; bir yavaş node durum thread'ini geciktirir.
 - `check_stores` her repo için GitHub'ı ve her mağazayı tek tek çağırır, her biri 20 sn zaman aşımlı.
 - `unlimited` değişen bir `admin_settings` bütün kullanıcıları dolaşır (revision, oyun limiti, loop'lar).
+- Bir sahnenin dosyası en çok 16 MiB (video) ya da 2 MiB'tır (resim) ve gelirken bellekte tutulur, toplam 100 dosya. Ziyaretçi onu 256 KiB'lık parçalarla alır; sahnelerin kendisi bellekten gelir.
 - Uyarı kuyruğu en çok 1000; docs en çok 500 sayfa, her biri 120 KiB; sayfa başına 50 kullanıcı; plan ve pre-registration sayfaları 50.
 - Flood limiti varsayılanı IP başına dakikada 3000 (site) ve 30 (auth yolları).
 
@@ -207,7 +230,7 @@ Neyi kontrol eder:
 
 Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/` altındaki Python testleriyle:
 
-- `website.py`: `test_setup`, `test_site`, `test_docs`, `test_status`, `test_pre_registration`, `test_numbers`.
+- `website.py`: `test_setup`, `test_site`, `test_hero` (kim gönderebilir, neyin video ya da resim olmadığı, her alan, parçalar, özel bir site, neyin silindiği), `test_docs`, `test_status`, `test_pre_registration` (plan isteklerini de kapsar), `test_numbers`.
 - `alerts.py`: `test_alerts`, `test_database_alert`, `test_watchdog`, `test_telegram` (sahte Telegram ve Discord alıcısı; env `ANSEKAI_TELEGRAM_API`, `ANSEKAI_ALERTS_EVERY`).
 - `operations.py`: `FakeOutside` ile `test_operations` (env `ANSEKAI_OPERATIONS_URL`).
 - `network.py`: member tarafı (gossip, sayılar, node'lardan uyarılar); `billing.py`, `oauth.py`, `native.py`, `faults.py` gate ve ayarlara dokunur. Giriş noktası: `__main__.py`.
@@ -225,4 +248,5 @@ Bu modül için C++ birim testi yok. Uçtan uca test edilir, `backend/tests/e2e/
 7. **Yeni mağaza türü**: `version_api`, `store_version`, `store_name`, `save_listing`'deki izinli türler (sütunda CHECK varsa migration).
 8. **Şartları değiştirmek**: frontend'deki yasal sayfaları ve `kTermsVersion`'ı değiştir.
 9. **Durum hızı**: `kDownToOpen`, `kGapToCount`, `ANSEKAI_STATUS_MINUTE`.
-10. `site_settings`'te her değişiklikten sonra: `site::load(database)` çağır.
+10. **Ana sayfanın bir sahnesine yeni ayar**: `hero.cpp` içinde `hero::read`, frontend'de `lib/hero.ts` ve `admin-hero.tsx`, `test_hero`. Migration yok, sütun JSON'dur.
+11. `site_settings`'te her değişiklikten sonra: `site::load(database)` çağır.

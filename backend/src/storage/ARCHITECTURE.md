@@ -17,7 +17,7 @@ The module keeps the files of a game: rows in PostgreSQL, bytes in Kura. Headers
         |                        |
         +-----------+------------+
                     v
-              routes.cpp   (Upload, Download, Hinted, caller_of, readable, parse_range)
+              routes.cpp   (Upload, Download, Hinted, caller_of, readable)
                     |
                     v
               storage.cpp  (validation, SQL, reservations, links, sweep, Kura helpers)
@@ -61,7 +61,7 @@ A body that brings more than the size its head named ends with 413 `file_too_lar
  open_download: find file
      signature present: valid? -> still load game access + check_gate ; invalid -> 403 link_expired
      else: caller_of (key/cookie), file in game, readable
-     If-None-Match == etag -> 304 ; Range -> parse_range (416 if bad)
+     If-None-Match == etag -> 304 ; Range -> http::parse_range (416 if bad)
  Download::finish -> Kura reader -> headers (200 or 206)
  Download::read   -> 256 KiB pieces -> socket, each piece metered (clients only)
 ```
@@ -174,7 +174,7 @@ What is checked:
 ## 8. How it is tested
 
 - [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (settings defaults, upload, replace, access, folders, links, limits) and `test_file_tunnels` (upload and download over the non-HTTP transports, sizes no disk has, many files in one session) and `test_file_check` (bytes no row names go, bytes a row names stay). `faults.py` has `test_refused_upload`: the database goes away between the bytes and the file. The tests run with `ANSEKAI_KEEP_DELETED=0` and `ANSEKAI_FILE_CHECK=5`. This file also has `test_cache`, which is not about storage files.
-- Unit tests for `valid_name`, `clean_folder`, `parse_range` or `shown_inline`: (unclear: none found in `backend/tests/*.cpp`).
+- Unit tests for `valid_name`, `clean_folder` or `shown_inline`: (unclear: none found in `backend/tests/*.cpp`).
 - The e2e run needs the live server, PostgreSQL and `psql` (the test writes SQL directly).
 
 ## 9. How to add or change

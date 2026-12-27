@@ -17,7 +17,7 @@ browser GET /login?next=...&error=...&second=...
 LoginPage (server)
    |- <Suspense> LeaveIfSignedIn  -> getCurrentUser(); if signed in: redirect(safeReturn(next) ?? "/dashboard")
    |- <Logo>
-   '- <Suspense> Form -> getSite() -> <AuthForm words signUpOpen preRegistration>
+   '- <Suspense> Form -> getSite() -> <AuthForm words mascot signUpOpen preRegistration>
                                           |
                           step = "form" (tabs: sign in / sign up, Google link, email+password)
                                | POST /api/auth/login  or  /api/auth/register
@@ -55,7 +55,7 @@ Bir sunucu bileşenidir. Sayfa başlığını ayarlar, giriş yapmış kullanıc
 `searchParams` değerini Promise olarak alır (bu sürümdeki Next.js biçimi). `@/lib/auth` içinden `getCurrentUser()` çağırır. Kullanıcı varsa `redirect(...)` ile `safeReturn(next) ?? "/dashboard"` adresine gider. Yoksa `null` döndürür (hiçbir şey çizmez). Neden: geçerli oturumu olan kişinin giriş sayfasında işi yoktur ve kullanıcıyı girişe yollayan bir program (örneğin OAuth/MCP istemcisi) onu kendi onay sayfasına ulaştırmış olur. Yalnızca `LoginPage` çağırır. Yan etki: oturumu okur (`getCurrentUser` içinde cookie/arka uç çağrısı). Uç durum: güvenli desene uymayan `next` yok sayılır, bu yüzden `/dashboard` sayfasına gidilir.
 
 #### `Form()` (özel async bileşen)
-`@/lib/site` içinden `getSite()` çağırır ve `AuthForm` bileşenini şu değerlerle çizer: `words = dictionaries[site.language].login`, `signUpOpen = site.signUp`, `preRegistration = Boolean(site.preRegistration)`. Neden: dil ve kaydın açık olup olmadığı bu sunucunun ayarlarıdır (kurulum sihirbazı / yönetici ayarları), tarayıcı karar vermez. Yalnızca `LoginPage` çağırır.
+`@/lib/site` içinden `getSite()` çağırır ve `AuthForm` bileşenini şu değerlerle çizer: `words = dictionaries[site.language].login`, `mascot = pictureAlt[site.language].dragon`, `signUpOpen = site.signUp`, `preRegistration = Boolean(site.preRegistration)`. Neden: dil ve kaydın açık olup olmadığı bu sunucunun ayarlarıdır (kurulum sihirbazı / yönetici ayarları), tarayıcı karar vermez. Yalnızca `LoginPage` çağırır.
 
 #### `LoginPage({ searchParams })` (varsayılan dışa aktarım)
 Sayfanın kendisi. `PageProps<"/login">` ile tiplenmiştir; `searchParams` değerini `Promise<{ next?: string }>` olarak dönüştürür (cast). Bir `div.page` çizer; içinde: `LeaveIfSignedIn` çevresinde bir `Suspense` (fallback `null`); `<Logo href="/" />` içeren bir `header`; `Form` çevresinde `Suspense` olan bir `main`, bunun fallback değeri boş bir `div.card` olup kart şekli zıplamasın diye konur. Kendi yan etkisi yoktur.
@@ -80,8 +80,8 @@ Bilinmesi gereken importlar: `LegalLinks` (bir metindeki adları yasal sayfalara
 #### `type Answer`
 Auth rotalarının cevabının şekli: `{ error?: string; code?: { ticket, email }; secondFactor?: { ticket } } | null`. Gövde JSON değilse `null`.
 
-#### `AuthForm({ words, signUpOpen, preRegistration })` (dışa aktarılan bileşen)
-Prop'lar: `words` çevrilmiş giriş sözlüğüdür; `signUpOpen` kayıt sekmesini etkinleştirir; `preRegistration` metinleri ve kayıt akışını değiştirir. Yalnızca `page.tsx` (`Form`) kullanır.
+#### `AuthForm({ words, mascot, signUpOpen, preRegistration })` (dışa aktarılan bileşen)
+Prop'lar: `words` çevrilmiş giriş sözlüğüdür; `mascot`, resmin ne gösterdiğini onu göremeyenlere söyler; `signUpOpen` kayıt sekmesini etkinleştirir; `preRegistration` metinleri ve kayıt akışını değiştirir. Yalnızca `page.tsx` (`Form`) kullanır.
 
 Render başında hesaplanan değerler:
 - `redirectError`: `error` sorgu değeri. Doluysa ve `pre_registration_pending` değilse, başlangıçtaki `error` durumu `words.errors[redirectError] ?? words.fallback` olur.
@@ -131,7 +131,7 @@ Parola etiketi + girişi + göster/gizle düğmesini döndürür. `fresh` true i
 `error` metnini gösteren bir `<p role="alert">`. `key={error}` olduğundan yeni bir mesaj öğeyi yeniden bağlar (remount) ve CSS animasyonunu baştan oynatır (key'den varsayıldı; (belirsiz: animasyon CSS içinde yaşıyor)).
 
 #### Döndürülen JSX
-- Maskot `Image` (`/characters/dragon.webp`, 720x900, `priority`, boş alt). Sınıflar: `typingPassword && !showPassword` iken `ducked` (gizli parola yazılırken maskot saklanır), `pending` iken `hopping`.
+- Maskot `Image` (`/characters/dragon.webp`, 720x900, `priority`, alt metni `mascot` prop'udur; `page.tsx` onu sitenin dilinde `pictureAlt`'tan verir). Sınıflar: `typingPassword && !showPassword` iken `ducked` (gizli parola yazılırken maskot saklanır), `pending` iken `hopping`.
 - Kart, yukarıda sayılan beş görünümden biri. Bekleme kartı bir onay simgesi, `preDoneTitle`, `{email}` değiştirilmiş `preDoneText` ve `waitingFor` değerini temizleyip giriş sekmesine dönen `preBack` düğmesini gösterir.
 - E-posta kodu görünümleri: giriş `pattern="[0-9 ]{6,7}"`, `maxLength=7`, sayısaldır. Düğmeler: gönder, "tekrar" (`pending` iken devre dışı) ve "geri" (`reset` içinden `forgot` adımına, diğer durumlarda `form` adımına gider).
 - `second` görünümü: başlık `words.secondTitle`; simge ve iki satırlı lavanta renkli bir `.from` satırı: telefon simgesi, `secondOpen` ve `secondApps` (küçük) ile sağda `CodeWindow` (etiket `secondLeft`), ya da kurtarma modunda anahtar simgesi, `secondRecovery` ve `secondRecoveryText`, pencere yok. Altında `CodeBoxes` (etiket `secondDigits`, `pending` iken `disabled`, `onFull` hemen gönderir), ya da kurtarma modunda `secondRecovery` etiketli bir metin alanı (`maxLength=24`, `autoComplete="off"`, placeholder `abcd-ef12-3456-7890`, `autoFocus`). Sonra hata satırı, `words.signIn` gönder düğmesi (`pending` iken `words.wait`) ve "geri" (`form` adımına) ile `recovery` değerini çeviren, kodu ve hatayı temizleyen `secondUseRecovery` / `secondUseApp` düğmesini içeren bir `.links` satırı. Burada "tekrar" düğmesi yoktur. `forgot` görünümünde bir e-posta girişi (`type="email"`), bir gönder düğmesi ve `form` adımına dönen bir "geri" düğmesi vardır. `Site` (`getSite()` türü) `lib/site-fetch.ts` içinde tanımlıdır ve `lib/site.ts` tarafından yeniden dışa aktarılır.
@@ -188,7 +188,7 @@ Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping anima
 - `{email}` içeren metinler `String.replace` ile yalnızca ilk geçtiği yerde değiştirilir.
 - Kayıt sekmesi metni: ön kayıtta etiket ve düğme değişir, arka uç oturum yerine 202 cevabı verir.
 - İstemci bileşeninde `useSearchParams`, üst bileşende `Suspense` ister; bunu `page.tsx` sağlar.
-- `Image` `priority` değerindedir ve boş `alt` içerir (süs amaçlı).
+- `Image` `priority` değerindedir, `alt` metni sunucu sayfasından yazılarla birlikte gelir.
 - Bu Next.js sürümü bilinenden farklıdır (bkz. `Ansekai/frontend/AGENTS.md`): `searchParams` bir Promise'tir ve `PageProps<"/login">` kullanılır; sayfa kurallarını değiştirmeden önce `node_modules/next/dist/docs/` klasörünü okuyun.
 
 ## Nasıl değiştirilir

@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir: oyun geliştiricilere hesap, oyuncu girişi, veri saklama, odalar, eklentiler (plugin) ve daha fazlasını veren bir C++ sunucusudur. Tsunagi onun io_uring tabanlı ağ motorudur. "main" ilk sunucu sürecidir; "node" main'e katılan başka bir sunucudur, "home" ise bir oyunun üzerinde yaşadığı node'dur. Buradaki dosyalar Python ile yazılmış **uçtan uca (end-to-end, e2e) testlerdir**. Gerçek sunucu programını başlatır, gerçek ağ üzerinden (HTTP, HTTPS, TCP, UDP, WebSocket) onunla konuşur ve cevapları kontrol ederler. Dosyalar `Ansekai/backend/tests/e2e/` içindedir.
 
-Bu bölüm dokuz dosyayı kapsar: ortak taban (`harness.py`), oyuncu bağlantısı ve limit testleri (`connections.py`), içerik (`content.py`), oyunlar ve oyuncular (`games.py`), Kumi grafikleri (`kumi.py`, `kumi.mjs`), arıza testleri (`faults.py`, `faultproxy.py`) ve rastgele istek gönderen bir saldırgan (`fuzz.py`). Aşağıda kullanılan kelimeler: **link** (bağlantı), bir oyun istemcisi ile sunucu arasındaki doğrudan şifreli TCP veya UDP kanalıdır ve önce HTTPS üzerinden açılır; **modül** bir oyunun kendi ayarları (mode, delivery, encryption, key exchange, limitler) olan tek bir özelliğidir (auth, data, content...); **plugin** sunucuda çalışan Luau kodudur; **Kumi** bir grafik çizip onu Luau'ya derleyen görsel programlamadır; **oda (room)** sunucuda yaşayan canlı bir maçtır; **loop** bir zamanlayıcıyla çalışan plugin'dir; **Kura** nesne deposudur (dosyalar).
+Bu bölüm on bir dosyayı kapsar: ortak taban (`harness.py`), oyuncu bağlantısı ve limit testleri (`connections.py`), içerik (`content.py`), oyunlar ve oyuncular (`games.py`), Kumi grafikleri (`kumi.py`, `kumi.mjs`), arıza testleri (`faults.py`, `faultproxy.py`), rastgele istek gönderen bir saldırgan (`fuzz.py`) ve oyunların mailleri (`game_mail.py`, `mailserver.py`). Aşağıda kullanılan kelimeler: **link** (bağlantı), bir oyun istemcisi ile sunucu arasındaki doğrudan şifreli TCP veya UDP kanalıdır ve önce HTTPS üzerinden açılır; **modül** bir oyunun kendi ayarları (mode, delivery, encryption, key exchange, limitler) olan tek bir özelliğidir (auth, data, content...); **plugin** sunucuda çalışan Luau kodudur; **Kumi** bir grafik çizip onu Luau'ya derleyen görsel programlamadır; **oda (room)** sunucuda yaşayan canlı bir maçtır; **loop** bir zamanlayıcıyla çalışan plugin'dir; **Kura** nesne deposudur (dosyalar).
 
 Buradaki her test fonksiyonu hiçbir şey döndürmez. Kötü bir sonuçta `check(False, name)` çağırır; bu da `FAILED in <test>: <name>` yazdırır ve tüm çalıştırmayı 1 koduyla bitirir. Yani tek bir başarısız kontrol her şeyi durdurur.
 
@@ -23,6 +23,7 @@ __main__.py
   Step games.test_sdk_access
   Step connections.test_exclusive_connections
   Step content.test_content, test_content_module, test_content_storage
+  Step game_mail.test_game_mail_*   (beside content, test_game_mail_nodes with the network tests)
   Step kumi.test_kumi
   Step faults.test_database_outage, test_slow_statement, test_refused_upload, test_scylla_outage, test_silent_player, test_main_restart_keeps_regions,
        test_start_waits_for_database, test_migrations_wait, test_file_limit
@@ -344,6 +345,74 @@ Harfler, rakamlar ve `-_.~` dışındaki her şeyi yüzde kodlar (percent-encode
 
 #### `test_network_fuzz(admin, path)`
 Çıktı klasörünü oluşturur, fuzzer'ı çalıştırır, sayıları ve durumları yazdırır, sonra sunucunun cevap vermeyi hiç bırakmadığını ve hiçbir route'un 500 cevaplamadığını kontrol eder.
+
+### `Ansekai/backend/tests/e2e/mailserver.py`: kötü alışkanlıkları olan bir mail sunucusu
+
+Testler için bir müşterinin mail sunucusu; bu makinede `mail.test` adıyla durur. TLS'i ve girişi vardır.
+
+#### `certificates(folder, name)`
+Bir sertifika makamı ve ad için bir sertifika yapar, iki dosyanın yolunu verir. Test edilen sunucu bu makama yalnız test host'u için güvenir.
+
+#### `class MailServer`
+Loopback'in boş bir portunda dinler, her bağlantı için bir thread. `mails`, `logins`, `commands` ve `connections` gördükleridir. `refuse` bir komutu bir cevaba eşler, `{"RCPT": "550 5.1.1 nobody"}` gibi. `habit` yanlış yaptığı şeydir: hiçbir şey dememek (`silent mail`), sonu olmayan bir cevap (`flood ehlo`), harf harf cevap (`drip ehlo`), gitmek (`gone text`), TLS sunmamak (`no tls`), TLS'in önüne cevap koymak (`answers before tls`), acele etmemek ya da bir iki mailden sonra kapatmak. `setting()` `ANSEKAI_MAIL_TEST` değeridir, `wait(count)` mailleri bekler.
+
+#### `class Talk`
+Tek bir bağlantı: `run` komutları okur, `login` PLAIN ve LOGIN'i kontrol eder, `text` bir maili saklar. Her komut başında `plain` ya da `tls` ile saklanır, böylece bir test açıkta ne söylendiğini görür.
+
+### `Ansekai/backend/tests/e2e/game_mail.py`: oyunların oyuncularına mailleri
+
+Bir geliştiricinin bağladığı mail hesapları ve başkasının mail sunucusunun bu sunucuya ne yapabileceği. Bütün dosya için tek bir `MailServer` vardır, `reset()` onu yeniden iyi bir sunucu yapar. `raw(query)` bir sütunu olduğu gibi okur, çünkü `sql` kilitli değerleri yolda açar.
+
+#### `class Panel`, `class Players`, `class Writer`
+Her biri öncekinin üstüne kurulu üç yardımcı. `Panel`, bir oyunu ve onun mail sayfası olan bir sahiptir: `save`, `test`, `account`; her cevapta parola aranır. `Players` denenmiş bir hesap ve HTTP üzerinden oyuncular ekler: `ask`, `register`, `mail`. `Writer` mail gönderen sunucu kodunu ve bir şablonu ekler: `template`, `proven`, `send`, `logs`.
+
+#### `text_of`, `html_of`, `code_in`, `png`, `design`, `open_link`, `links_in`, `until`, `server_took`
+Bir mailin iki sürümü, içindeki kod, içinde metin olan küçük bir resim, bir şablon, bir tarayıcının bir mail linkiyle yaptığı, bir mailin altındaki iki link ve beklemenin iki yolu.
+
+#### `test_game_mail_accounts()`
+Ne yazılabileceğini kanıtlar: adresler, adlar, host'lar ve portlar, her biri yanlış bir biçimle. Parola asla geri gelmez ve veritabanında kilitli durur. Başka bir müşteri, giriş yapmamış biri, bir deploy anahtarı ve oyunun anahtarı hiçbir yere giremez. Başka bir sunucu, port ya da ad parolayı yeniden ister. Solo'nun bir, Studio'nun beş adresi vardır, on iki istek birlikte gelse de. Daha küçük bir plan ana adresi ve en eskileri tutar. Bunların hiçbiri için bağlantı kurulmaz.
+
+#### `test_game_mail_sending()`
+Bir denemeyi kanıtlar: adresten, TLS üzerinden, girişle ulaşır ve açıkta TLS'in başlangıcından başka bir şey söylenmez. On bir kötü cevabın her biri kendi kelimesini, sunucu bir sayı söylediyse onun üç rakamını da verir. Bu makineye çıkan adlar bağlantı açmaz. Aynı anda tek deneme, saatte on. Sahibin bu arada değiştirdiği bir sunucuya ait cevap yenisi hakkında hiçbir şey söylemez.
+
+#### `test_game_mail_logins()`
+Bir müşterinin bütün hesaplarıyla saatte beş reddedilen girişi olduğunu ve diğerlerinin devam ettiğini kanıtlar. Bir parola yalnız kendi hesabı, sunucusu ve adı için açılır. Kilitli bir sırra benzeyen bir parola yazıldığı gibi gider. Silinen bir oyun girişlerini unutur.
+
+#### `test_game_mail_reset()`
+Geri giriş yolunu kanıtlar: kimsede olmayan bir adres için aynı cevap, veritabanında ne kod ne bilet, on iki tane birlikte gelse de beş deneme, kısa bir parola deneme harcamaz. Yeni parola her oturumu, eskisiyle yolda olan girişlerinkini de kapatır. On iki soru üç mail verir ve her bilet gelen kutusundaki bir kodla açılır. Denenmiş bir hesap yoksa `mail_off`.
+
+#### `test_game_mail_addresses()`
+`verify`, `email` ve `confirm`'i kanıtlar: başkasının bileti bilet değildir, tek başına bir oturum hiçbir şeyi taşımaz ve kanıtlanmış bir posta kutusu onay vermelidir. Yalnız hesabı taşıyan oturum kalır. Aynı adresi isteyen iki oyuncudan biri alır. Bir posta kutusu, kaç hesaptan olursa olsun günde en çok on mail alır. Panel bir oyuncuyu başka bir adrese koyar.
+
+#### `test_game_mail_templates()`
+Bir şablonun yalnız bilinen parçaları aldığını, bir resmin bu oyuna ait temiz bir PNG olduğunu ve önizlemenin mailin kendisi olduğunu kanıtlar. Yazılan şey metin kalır ve bir ad link olmaz. Sonra `ansekai.mail.send`'in hayır demesinin her sebebi, loglarda hiçbir adres olmadan. Hata veren bir çalışma hiçbir şey göndermez, bir key bir kez gönderir, bir oyuncu günde on tane alır.
+
+#### `test_game_mail_choices()`
+Bir mailin altındaki sayfayı kanıtlar. Açmak hiçbir şeyi değiştirmez, değiştirilmiş linkler hiçbir şey açmaz, mail uygulamasının düğmesi çalışır. Bir hayır yeni bir ad, yeniden aynı ad ve yeniden bağlanan bir adres için geçerlidir. Kodlar hep gelir. Bir oyuncunun eski posta kutusunu tutan hiçbir şeyi değiştirmez ve adresi bilen her şey oyuncuyla birlikte gider.
+
+#### `class Web`, `class Native`, `test_game_mail_sdks()`
+Aynı yol SDK'lar üzerinden, her seferinde gerçek bir kodla: çağrıları girdisinden okuyan bir Node sürecinde Web SDK ve `ctypes` ile C fonksiyonları üzerinden native SDK. Native olanı yalnız kütüphanesi derlenmişse çalışır.
+
+#### `test_game_mail_takeover()`
+Birinin bağladığı bir Google hesabının, sahip ya da geliştirici hesabı geri alınca hiçbir şey açmadığını kanıtlar. Sahibine hiç sorulmamış bir değişiklik, adres bu arada kanıtlanırsa hiçbir yere varmaz. Bir posta kutusunun günde on maili hesaplar ve amaçlar boyunca geçerlidir, sahibine saatte bir tane kalır. `player.verified` hook'u çalışır.
+
+#### `test_game_mail_nodes(admin, path)`
+Oyunu olan bir node başlatır. Hesaplarının değişiklikleri main üzerinden gelir ve sahip her birini duyar. Dosya tarayıcısının bileti mail sayfasının hiçbir şeyini açmaz. Kodlar, şablonlar ve tercih sayfası node'un adresiyle çalışır. Main'deki bir oda home'a sorar ve odanın logları bir mailin neden gitmediğini söyler.
+
+#### `test_game_mail_unlimited(admin, path)`
+Limitsiz bir sunucu: yüz adres ve 24 mail bir dakika içinde gider.
+
+#### `test_game_mail_stop()`
+Yavaş bir mail sunucusu maillerini alırken main yeniden başlar: altı mail ulaşır, her biri bir kez.
+
+#### `test_game_mail_lanes()`
+Kimsenin gönderemediği 330 mail önde durur, arkalarındaki tek mail hemen gider. Yavaş gelen bir hayır hesabı yavaş yapar. Reddedilen bir metin bir kez sayılır, üç ayrı metin kodun gönderdiklerini dinlendirir, kodlar devam eder. Bir adresteki yanlış parolalar yalnız onu durdurur. Bir key, kaldırılıp yeniden bağlanan bir adresin ötesinde sayılmaya devam eder.
+
+#### `test_game_mail_removed()`
+Bir adres, maili sunucudayken kaldırılır: mail `unsure` olur, key'i alınmış kalır ve sonra `sent` der. Yalnızca bekleyen bir mail başarısız olur ve key'ini serbest bırakır. Veritabanının hiç almadığı bir sonuç kendi haline bırakılır. 100.000 maili olan bir adres bir saniyeden kısa sürede gider.
+
+#### `test_game_mail_names()`
+Adlarını değiştiren şablonlar: bir hayır şablon ve o zamanki adı için geçerlidir, birine denen evet diğerine denen hayırı bırakır.
 
 ### `Ansekai/backend/tests/e2e/games.py` — oyunlar, modüller, oyuncular, SDK erişimi
 

@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai, çok oyunculu oyunlar için bir backend'dir. Web sitesi `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. `frontend/src/lib` klasörü, sayfaların ve bileşenlerin içe aktardığı (import) düz TypeScript yardımcılarını barındırır. Bu bölüm, klasörün ikinci yarısını alfabetik sırayla kapsar: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` ve `world-file.ts`.
+Ansekai, çok oyunculu oyunlar için bir backend'dir. Web sitesi `Ansekai/frontend` içindeki bir Next.js uygulamasıdır. `frontend/src/lib` klasörü, sayfaların ve bileşenlerin içe aktardığı (import) düz TypeScript yardımcılarını barındırır. Bu bölüm, klasörün ikinci yarısını alfabetik sırayla kapsar: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, `pages/` klasörü, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` ve `world-file.ts`.
 
 Bilinmesi gereken kelimeler. **main**, site ile yönetim panelini barındıran sunucudur. **node**, ağdaki, yalnızca oyun çalıştıran, sitesi olmayan başka bir Ansekai sunucusudur. **room** (oda), sunucuda çalışan kısa ömürlü bir oyun oturumudur. **plugin**, **loop** ve **room template** (oda şablonu), bir oyun sahibinin yazdığı Luau betikleridir (Luau, sunucunun çalıştırdığı betik dilidir). **Kumi**, bu betikleri düğümler (node) olarak çizmenin görsel yoludur. **Tsunagi** io_uring tabanlı ağ motorudur, **Kura** dosya/nesne deposudur. **World** (dünya), odaların kullandığı kayıtlı bir fizik sahnesidir (duvarlar, zeminler, kutular). **Paddle**, planları satan ödeme şirketidir. **Panel**, sitenin giriş yapılmış kontrol panelidir; **yönetici tarafı** (admin side), site sahibinin siteyi düzenlediği gizli bir sayfadır.
 
@@ -20,6 +20,7 @@ browser -> custom server.mjs (adds header x-ansekai-client = visitor address)
               landingContent(language, site.content) [landing.ts]
                     = merge(default text of that language, text the admin changed)
               monthlyPrice(plan, offers) [listing.ts]   -> price on pricing cards
+              heroScenes(site.hero, language) [hero.ts] -> the scenes behind the headline
               page uses crew / panelGames / panelChart / codeSamples [site-data.ts]
 ```
 
@@ -82,7 +83,7 @@ Tüm açılış metninin şekli. Bölümler, tipteki sırayla:
 Varsayılan İngilizce `LandingContent`'in tamamı. Bilmeye değer gerçekler, hepsi dosyadaki değerlerden alınmıştır:
 - `stats.visible` `false`, `stories.visible` `false`, `marquee.games` `[]`, `demos` tek öğe içerir: Inkpop (Android, Godot, 2 ila 8 oyuncu, `ansekai.dev` üzerinde bir APK indirme bağlantısıyla).
 - `engines.items` Web (npm `@ansekai/web`), Godot (AssetLib), Unity (git URL'sinden Package Manager) öğelerini listeler, hepsi `status: "ready"`; ve Unreal, `status: "soon"` ile, install ve link boş.
-- Fiyat planları: Solo `$0`, Studio ayda `$49`, Live ayda `$299`. Avantaj (perks) listeleri limitleri yazar, örneğin Solo: 1 oyun, 1 GB bulut kaydı, 1 MB önbellek, saniyede 5 tick'lik 1 loop, 8 tick'te 5 oda, 1 bölgede oda, ayda 1 milyon plugin çalıştırma, $2 dahil kullanım, 50 MB'a kadar dosyalar. Studio: 5 oyun, 50 GB, 32 MB önbellek, saniyede 20'lik 5 loop, 32 tick'te 100 oda, 3 bölge, 10 milyon çalıştırma, $20, 1 GB'a kadar dosyalar. Live: sınırsız oyun, 500 GB, 256 MB önbellek, saniyede 60'lık 20 loop, 128 tick'te 1000 oda, 10 bölge, 100 milyon çalıştırma, $75, 5 GB'a kadar dosyalar.
+- Fiyat planları: Solo `$0`, Studio ayda `$49`, Live ayda `$299`. Avantaj (perks) listeleri limitleri yazar, örneğin Solo: 1 oyun, 1 GB bulut kaydı, 1 MB önbellek, saniyede 5 tick'lik 1 loop, 8 tick'te 5 oda, 1 bölgede oda, ayda 1 milyon plugin çalıştırma, $2 dahil kullanım, 50 MB'a kadar dosyalar, 1 adresten mail. Studio: 5 oyun, 50 GB, 32 MB önbellek, saniyede 20'lik 5 loop, 32 tick'te 100 oda, 3 bölge, 10 milyon çalıştırma, $20, 1 GB'a kadar dosyalar, oyun başına 5 adresten mail. Live: sınırsız oyun, 500 GB, 256 MB önbellek, saniyede 60'lık 20 loop, 128 tick'te 1000 oda, 10 bölge, 100 milyon çalıştırma, $75, 5 GB'a kadar dosyalar, oyun başına 100 adresten mail.
 - Pazarlama sayıları (motor kadranları saniyede 1,84M HTTP isteği, saniyede 4M UDP paketi, 4,6 µs; dosyalar saniyede 23K yazma, 390 MB/s, 18.524 cevaplanan yazma; testler 150M+ ve 124K) bu dosyada yalnızca metindir. Buradaki hiçbir şey bunları ölçmez. Nereden geldikleri (belirsiz: kodda dipnot metni dışında bir kaynak yok).
 - Fizik metni Jolt Physics 5.3 ve Box2D 3.1'i, bir dünyada 4096 gövdeye (body) kadar desteği söyler. Bunlar yalnızca metindir.
 
@@ -190,6 +191,9 @@ Docs sayfaları yönetici Docs sekmesinde Markdown ile yazılır. Bu dosya, güv
 #### `export function renderMarkdown(text)`
 `markdown.parse(text, { async: false })` sonucunu string olarak döndürür. Eşzamanlıdır (synchronous). Çağıran: `app/[admin]/docs-editor.tsx` (önizleme). Not: bağlantılara `rel` veya `target` eklemez.
 
+#### `export function renderInline(text)`
+Tek satır için aynısı (`parseInline`), çevresinde paragraf olmadan: bir tablo hücresi, bir liste öğesi. Çağıran: `components/pages/article.tsx`.
+
 ### `frontend/src/lib/metrics.ts` — grafikler için tipler ve sayı biçimlendiriciler
 
 #### `export type MetricSeries`
@@ -230,6 +234,7 @@ Bir oyunun menüsü. Her girdi: `id`, `label`, `path`, `group`, `deliveries` (ha
 - `loops` Loops, `/loops`, teslimat yok (boş liste).
 - `rooms` Rooms, `/rooms`, boş.
 - `worlds` Worlds, `/worlds`, boş.
+- `mail` Mail, `/mail`, boş.
 "Her yeni modül buraya bir satır ekler."
 
 #### `export const modes`
@@ -262,6 +267,30 @@ Files erişimi: `private`, `players`, `public`.
 #### `export const authMethods`
 `ready` bayrağı olan oturum açma yöntemleri: `email_password`, `google`, `guest`, şimdilik hepsi `ready: true`. Bir yorum, hazır olmayan yöntemlerin listede göründüğünü ama eklenemediğini söyler. `auth/sign-in-methods.tsx` tarafından kullanılır.
 Bu dosyanın diğer kullanıcıları: `game-menu.tsx`, `module-settings.tsx`, `connection-settings.tsx`, `token-settings.tsx`, `data-settings.tsx`, `realtime-settings.tsx`, `storage-settings.tsx`, `file-browser.tsx` ve auth sayfası.
+
+### `frontend/src/lib/pages/`: motor sayfaları, karşılaştırmalar ve rehberler
+
+`/engines` (3), `/compare` (7) ve `/guides` (9) altındaki 19 sayfa. Yalnızca İngilizcedir, herkes için aynıdır ve yönetici tarafından düzenlenmez. Nasıl göründükleri `components/pages/` içindedir.
+
+#### `index.ts`
+`pages` listedir. Bir `PageInfo`'da `path`, `group`, `label` (bağlantının kısa yazısı), `title` (`<title>`'ın tamamı, en çok 60 harf), `heading`, `description` (120 ile 155 harf arası) ve `updated` bulunur. `pagePaths` yolların kümesi, `pageGroups` sırasıyla üç grup, `groupNames` iki dilde adlarıdır. `siteAddress` ve `docsAddress` aslının adresleridir. Canonical ve `llms.txt` her sunucuda onu gösterir, site haritası bu sayfaları yalnızca `siteAddress`'in kendisinde sayar. Bu dosyayı proxy her istekte kullanır, bu yüzden içine içerik konmaz.
+
+#### `types.ts`
+`PageContent` bir sayfanın ne söylediğidir: `answer`, `Block`'larıyla (metin, liste, adımlar, tablo ya da kod) `sections`, `questions`, `related` (listedeki yollar), `sources` ve başkalarına ait bilgi ve fiyatların okunduğu gün olan `checked`. `CodeLabel`, bir kod penceresinin alabileceği adlardır. Metinler, liste öğeleri, hücreler ve cevaplar tek satırlık Markdown'dır, kod olduğu gibi gösterilir.
+
+#### `content/<slug>.ts` ve `content.ts`
+Her sayfa için bir dosya ve yoldan içeriğe giden harita `pageContent`. Haritayı yalnızca `components/pages/article.tsx` içe alır. Ansekai'nin fiyatları ve limitleri bu metinlerde de geçer: planlarla birlikte değiştirin.
+
+#### `worlds.ts`
+Her sayfanın kendine ait bir yeri vardır. Bir `World`'de geniş resminin adı (`scene`), ne gösterdiği (`alt`) ve ondan alınmış üç renk bulunur: gökyüzündeki başlık için `words`, `accent` (üstünde beyaz yazı durur, beyazın üstünde de yazı rengidir) ve `soft`. Üç alan isteğe bağlıdır:
+
+- `choices`: bir karşılaştırmanın yakın resimleri, `ours` ve `theirs`; ikincisi sayfadaki sırayla.
+- `flags`: resmin iki yanı vardır, solda duran Ansekai, sağda duran ötekidir. Sayfa iki adı da üstüne yazar.
+- `view`: başlığı `before` olan bölümün üstünde duran tek bir yakın resim.
+
+Yakın resim bir `View`'dır (`file` ve `alt`). Hiçbir resim iki sayfada durmaz, yalnızca başka bir sayfaya götüren kartlar o sayfanın yerini gösterir. Dosyalar `public/worlds/` içindedir: `<scene>.webp` 2400 piksel, `<scene>-small.webp` 1280 piksel genişliğindedir, `<scene>-phone.webp` dikeydir. Nereden geldiklerini `public/worlds/CREDITS.md` söyler.
+
+`worldOf(path)` bir sayfanın dünyasını verir, onu `article.tsx` ve site haritası sorar. Dünyası olmayan bir sayfa hata fırlatır; derleme durur ve hangi yol olduğunu söyler.
 
 ### `frontend/src/lib/paddle.ts` — Paddle.js'i yükler ve olaylarını paylaşır
 
@@ -317,8 +346,14 @@ Anahtarı `sessionStorage`'dan okur, `safeReturn` ile doğrular, anahtarı siler
 
 Açılış sayfasının kodda tuttuğu şeyler (yönetici tarafından düzenlenemez). Kelimeler `landing.ts` içindedir.
 
+#### `export const siteDescription`
+İki cümlede Ansekai'nin ne olduğu: açılış sayfasının (`landing.ts`) ve kök yerleşimin varsayılan açıklaması, ilk cümlesi tek başına paylaşım resminde.
+
+#### `export const pictureAlt` ve `export type Picture`
+Her karakterin (`dragon`, `robot`, `mage`, `engineer`, `inkpop`) ne gösterdiği, İngilizce ve Türkçe; ekran okuyucular ve arama motorları için. Yöneticinin sözlerine değil resme aittir. Panel, çevresindeki yazılar gibi İngilizce olanları alır. Başlığın arkasındaki sahnelerin metinleri `hero.ts`'te, sayfa resimlerininki `pages/worlds.ts`'tedir.
+
 #### `export const crew`
-Dört karakter kartı: `/characters/*.webp` içinde resim yolu (dragon, robot, mage, engineer), genişlik 720, yükseklik 900, başlık, metin ve bir `tone` rengi. Başlıklar Action, Adventure, RPG, Survival. `app/page.tsx` (ve CSS'i) tarafından kullanılır.
+Dört karakter kartı: `picture` (alt metninin anahtarı), `/characters/*.webp` içinde resim yolu (dragon, robot, mage, engineer), genişlik 720, yükseklik 900 ve bir `tone` rengi. Kartların başlıkları ve metinleri `landing.ts`'in sözleridir (Action, Adventure, RPG, Survival). `app/page.tsx` (ve CSS'i) tarafından kullanılır.
 
 #### `export const panelGames`
 Panel resmi için oyuncu sayıları olan dört sahte oyun (Ashen Pact, Neon Drift 9, Hollow Keep, Orbit Tactics). Gerçek veri değildir.
@@ -347,7 +382,7 @@ Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in me
 Sayfaların yardımcılarından ayrı tutulmuştur: proxy (`proxy.ts`) bunu herhangi bir sayfadan önce çalıştırır ve onların başlıklarını okuyamaz. `server-only` import'u yoktur, bu yüzden Next'in sunucu tarafında her yerde çalışabilir.
 
 #### `export type Site`
-`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
+`/api/site` döndürdüğü şey: `setup` (ilk çalıştırma sihirbazı gerekir), `local` (istek, sunucunun çalıştığı makineden geldi), isteğe bağlı `setupToken` (kurulum `install.sh`'ın yazdığı kodu sorar), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (saklanan açılış değişiklikleri), isteğe bağlı `hero` (`hero.ts` içindeki `SavedHero`: başlığın arkasındaki sahnelerin sırası ve gösterilenleri), `role` (`"main"` veya `"node"`; bir node'un sitesi yoktur, her sayfa eksiktir) ve isteğe bağlı `unlimited` (tüm limitler kalkmış, satın alınacak plan yok), `preRegistration` (bir kayıt, yöneticinin içeri aldığı bir istek bırakır), `planRequests` (hesaplar yöneticiden bir formla plan isteyebilir), `docsUrl` (boş olursa docs bağlantısını gizler), `legal` (satıcı bilgileri).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` veya `http://127.0.0.1:4000`.
@@ -404,7 +439,7 @@ Tuzak: "yerel" regex'i her düz IPv4 adresini yerel sayar, bu yüzden yalnızca 
 Next yalnızca düz site haritaları üretir, bu yüzden dizin ve parçaları elle yazılır.
 
 #### `export function xml(body)`
-XML başlık satırı artı `body`, `Content-Type: application/xml; charset=utf-8` ve `Cache-Control: public, max-age=3600` ile bir `Response` döndürür.
+XML başlık satırı artı `body`, `Content-Type: application/xml; charset=utf-8` ve `Cache-Control: public, max-age=60` ile bir `Response` döndürür.
 
 #### `export function escape(text)`
 XML için `& < > "` karakterlerini kaçışlar (kesme işaretini değil).
@@ -494,7 +529,7 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 | `scriptUrl` (paddle.ts) | `https://cdn.paddle.com/paddle/v2/paddle.js` | Paddle.js'in yüklendiği tek yer |
 | Dünya dosyası biçimi | magic `AWLD`, sürüm 1, little endian, 4 bayta hizalı veri | Bkz. `readWorld` ve `writeWorld` |
 | `sitemapParts` | `pages`, `legal` | Site haritası dizininin parçaları |
-| Site haritası önbelleği | `public, max-age=3600` | Bir saat |
+| Site haritası önbelleği | `public, max-age=60` | Bir dakika |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Yasal sayfa URL'leri |
 | Plan fiyatları | `$0`, `$49`, `$299` | `plans` içinde ve iki dilin fiyat metninde |
 
@@ -515,6 +550,7 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 - `starter-code.ts` içindeki `pluginStarter`, adı doğrudan Luau metnine koyar.
 - `use-regions.ts` modül değişkenlerinde önbellekler. Ping'ler sayfa yeniden yüklenene kadar yenilenmez. Başarısız bir liste de `[]` olarak önbelleğe alınır.
 - `readWorld` ikili veriyi `slice` ile kopyalar; büyük mesh'lerde bu belleği kısa süreliğine ikiye katlar.
+- `pages/worlds.ts`: bir `view`'ın `before` değeri bir bölümün başlığıyla harfi harfine aynı olmalıdır, yoksa yakın resim mesaj vermeden atlanır.
 - `modules.ts` id'leri, backend'in ve `lib/auth.ts` tiplerinin kabul ettiği id'lere eşit olmalıdır; bir yazım hatası yalnızca tipin kullanıldığı yerde tip hatasıdır.
 
 ## Nasıl değiştirilir
@@ -523,5 +559,6 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 2. Yeni bir açılış bölümü ekleyin: anahtarı `LandingContent`'e, bir `visible` bayrağı, `english` ve `turkish` içindeki varsayılanları, id'yi `sectionOrder`'a ekleyin ve `app/page.tsx` içinde `content.<section>.visible` ile korunmuş şekilde çizin. Resimleri veya sayıları metne değil `site-data.ts` içine koyun.
 3. Oyun menüsüne yeni bir modül ekleyin: `modules.ts` içindeki `gameModules`'e bir satır ekleyin (id, label, path, group, deliveries ve gerekirse `streams` veya `httpOnly`), `app/dashboard/games/[gameId]/<path>` altına eşleşen sayfayı ekleyin ve id'nin `lib/auth.ts` tiplerinde ve backend'de var olduğundan emin olun. Yeni seçenek listeleri varsa (erişim seviyeleri vb.), buraya dışa aktarılan bir dizi ekleyin.
 4. Yasal metni değiştirin: `legal.ts` içinde iki dili de düzenleyin, `legalVersion`'ı bugünün tarihine yükseltin ve backend'deki aynı sürümü değiştirin. Yalnızca beş yer tutucuyu kullanın: `{name}`, `{address}`, `{email}`, `{country}`, `{site}`.
-5. Yeni bir site haritası parçası ekleyin: adını `sitemaps.ts` içindeki `sitemapParts`'a ekleyin, sonra `app/sitemaps/[name]/route.ts` içinde ele alın ve `app/sitemap.xml/route.ts` içinde listeleyin.
-6. Yeni bir betiğin başlangıç hâlini değiştirin: `starter-code.ts` içinde `pluginStarter`, `loopStarter` veya `roomStarter`'ı düzenleyin. Önce Luau API adlarını sunucunun Luau API'siyle karşılaştırın.
+5. Bir motor sayfası, karşılaştırma ya da rehber ekleyin: `pages/content/<slug>.ts` yazın, onu `pages/content.ts` içindeki haritaya ve `pages/index.ts` içindeki listeye ekleyin, `pages/worlds.ts` içinde bir dünya ve `public/worlds/` içinde onun üç dosyasını verin. Dünya eksikse derleme durur. Rota, site haritası, `llms.txt` ve alttaki bağlantılar listeden gelir.
+6. Yeni bir site haritası parçası ekleyin: adını `sitemaps.ts` içindeki `sitemapParts`'a ekleyin, sonra `app/sitemaps/[name]/route.ts` içinde ele alın ve `app/sitemap.xml/route.ts` içinde listeleyin.
+7. Yeni bir betiğin başlangıç hâlini değiştirin: `starter-code.ts` içinde `pluginStarter`, `loopStarter` veya `roomStarter`'ı düzenleyin. Önce Luau API adlarını sunucunun Luau API'siyle karşılaştırın.

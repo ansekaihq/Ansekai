@@ -20,7 +20,8 @@ Words first. **Ansekai** is the game backend. **Tsunagi** is the io_uring networ
    auth handlers (routes.cpp)              other modules: data, realtime,
    register/login/guest/google/            plugins, storage, cache, rooms
    upgrade/me/logout                       (they call check_gate / request_access)
-          |
+   forgot/reset/verify/email/confirm
+          |                   codes.cpp: tickets and codes ----> game_mail (the queue of mails)
           v
    players.cpp (SQL)  <---- tokens.cpp (sign/check)   google.cpp (verify ID token)
           |
@@ -31,6 +32,7 @@ Words first. **Ansekai** is the game backend. **Tsunagi** is the io_uring networ
 - `tokens.cpp`: pure functions on bytes (no state, no database). Knows four token types.
 - `google.cpp`: verifies a Google ID token. Only state is a key cache with two mutexes. One blocking network call (curl).
 - `players.cpp`: every function takes a `Database&` and runs SQL. No state of its own.
+- `codes.cpp`: tickets and codes that show who has a mailbox. It uses `game_mail` to put the mail in line and `players.cpp` to close an account.
 - `stopped.cpp`: a memory map of stopped games and a pointer to the link `SessionTable`.
 - `routes.cpp`: HTTP routes, the gate `refused`, and the message router `link_call`. It is the only file that knows many other modules.
 
@@ -69,7 +71,8 @@ idToken -> verify_google_token
    split 3 parts -> header must be alg RS256 + kid -> google_key(kid) -> RS256 verify
    -> iss, aud in client_ids, exp, email_verified, sub, email
 -> google_tokens_used: first use, or again within 2 minutes (else 401 invalid_google_token)
--> google_player (max 2 rounds): by google_id | claim same-email player (clear password, delete sessions) | INSERT
+-> google_player (max 2 rounds): by google_id | claim same-email player (clear password, close_access) | INSERT
+   a player that proved the address is claimed only when Google is the authority for it
 -> signed_in
 ```
 
@@ -90,17 +93,38 @@ game deleted / locked / account held
 follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume_clients
 ```
 
+### 2.6 A code to a mailbox
+
+```
+forgot | verify | email
+  -> gate, limits per address and per line of IPv6
+  -> codes::ask: game_mail::code_account (none -> 503 mail_off)
+       one transaction, one player at a time (advisory lock)
+         room for a mail? 3 in 10 minutes, 10 a day, then one an hour
+         INSERT player_codes (hash of the ticket, never the code)
+         game_mail::add_code: the mail waits in game_mails
+  <- 200 {ticket}, the same for an address nobody has
+reset | confirm {ticket, code}
+  -> take_try: one of 5 tries, before anything is compared
+  -> right_code: the code of any mail of this player that still counts
+  -> reset: new password, address proven, close_access
+     confirm: address proven, or the account moves and close_access(keep this session)
+  -> plugin event player.verified the first time
+```
+
+Closing an account is one place, `close_access`: `access_epoch` goes up, the sessions go, the tickets end. `create_session` opens a session only while `access_epoch` is still the number that was read with the password. So a sign in that is on its way while the password changes opens nothing.
+
 ## 3. State and where it lives
 
 | State | Where | Notes |
 |---|---|---|
-| players, player_sessions, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | database | session token stored only as SHA-256 hash; keys as hex text |
+| players, player_sessions, player_codes, game_tokens, google_tokens_used, games, users, game_auth_methods, game_modules | database | session token and ticket stored only as SHA-256 hash; a code isn't stored; keys as hex text |
 | stopped games map | memory (`stopped.cpp`) | lost on restart; rebuilt only by `follow_hold` (unclear: whether startup calls it for every owner) |
 | keys that were checked lately, with their game | memory (`players.cpp`) | at most 10000, `find_access` fills it and forgets keys that open nothing; `game_of_key` reads it |
 | pointer to link `SessionTable` | memory, atomic | set once by `add_routes` |
 | Google key cache | memory (`google.cpp`) | per process, replaced on refetch |
-| email rate limiter | memory, function-static `Limiter` in `email_checks` | per game and IP |
-| wrong passwords | memory, function-static `Guesses` and `Limiter` in `login` | per player and per game and IP, lost on restart |
+| email rate limiter | memory, function-static `Limiter` in `email_checks` and `code_checks` | per game and IP, codes also per line of IPv6 |
+| wrong passwords | memory, function-static `Guesses` and `Limiter` in `check_password` | per player and per game and IP, lost on restart |
 | files | none | |
 
 ## 4. Threads and locks
@@ -112,6 +136,9 @@ follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume
 - `google.cpp`: `keys_mutex` guards the cache and URL. `fetch_mutex` lets one thread fetch; others wait on it, then look again. `fetch_keys` (curl, up to 10 s) is never called with `keys_mutex` held. Lock order: `fetch_mutex` then `keys_mutex`.
 - Two first calls of `token_settings` can race: `INSERT ... ON CONFLICT DO NOTHING` then read again.
 - Two first Google sign-ins can race: the unique violation causes one more round in `google_player`.
+- `codes::ask` holds an advisory lock of the game, the purpose and the player until its transaction ends: requests that come together count each other.
+- `create_session` reads the row of the player `FOR SHARE`, `close_access` updates it first. So a session is either there to be deleted or isn't opened.
+- The hash of a new password is made outside of any transaction. Two requests with one ticket can't both set it: the one that ends the ticket goes on.
 
 ## 5. How it fails and recovers
 
@@ -120,6 +147,8 @@ follow_hold(owner): one SQL for all games of the owner -> stop_clients or resume
 - Bad token: never throws; becomes `Invalid`/`Missing`/`Expired`.
 - Restart: stop list is empty (see above); sessions in the database survive; link sessions are in memory in the link module and are gone.
 - Token type change: old tokens stay valid (`check_token` accepts any type); keys are never removed.
+- No mail account that can send: `forgot`, `verify` and `email` answer 503 `mail_off`, for every address the same.
+- An account that changed between the ticket and the code: the ticket has the old `access_epoch` and answers `code_expired`.
 
 ## 6. Security boundaries
 
@@ -129,8 +158,11 @@ Checked:
 - Tokens: exact JWT header text (no `alg: none`), HMAC compared with `CRYPTO_memcmp`, Ed25519 verify, PASETO pre-auth encoding, `iss` = `ansekai`, `aud` = game id, `exp`. A signed token must also have a session row, and the row join includes the game id.
 - Passwords: length 8 to 128; hash via `hash_password(password, game_id)`; same error for wrong email and wrong password; `waste_password_check` keeps timing equal.
 - Wrong passwords, in every game: 10 for one player from one address in 15 minutes, after 50 from everywhere 3 from each address, and 50 for a game from one address. Only wrong ones count.
-- Emails: rate limit of 100 per hour per game and IP on register and upgrade.
-- Google: only RS256 with a `kid`; issuer, audience list, expiry, `email_verified`; token size at most 4096. A token signs in once per game (the same one again only for 2 minutes). A Google sign-in claims a password-registered player with the same email and kills its password and sessions.
+- Emails: rate limit of 100 per hour per game and IP on register, upgrade and the routes that send a code, those also 300 per line of IPv6.
+- Codes: eight letters, 40 bits, made from the hash of the ticket with a key from the key file of the server (`secrets::derived`). The database has neither the code nor the ticket. Five tries for a ticket, each taken before the code is compared, and compared in constant time. An address without a player gets a ticket too, and `forgot` answers the same for it.
+- Mails with codes: 3 of one kind in 10 minutes and 10 a day for a player. To an address nobody proved, all mails of the game count together. Above that one an hour is left for a new password, so nobody closes the way of a player by asking again and again.
+- Another address: the password is asked for with the counts of the login. A proven address has to agree with a code of its own, and hears of the change by that mail. An account without a password proves its address first.
+- Google: only RS256 with a `kid`; issuer, audience list, expiry, `email_verified`; token size at most 4096. A token signs in once per game (the same one again only for 2 minutes). A Google sign-in claims a password-registered player with the same email and kills its password and sessions. A player that proved the address is claimed only when Google runs that mailbox: `gmail.com`, or the domain in the claim `hd`.
 - Gate order: stopped, sdk off, engine SDK off, overage (not `auth`/`data`), wrong connection, rate limit. The expensive hash comes after the gate.
 - Link keys travel only over TLS unless `config.insecure_link`.
 - CORS is open to any origin on purpose (keys are public).
@@ -150,6 +182,7 @@ Checked:
 - `backend/tests/tokens_test.cpp`: `every_type_expires_on_time`, `zero_never_ends`, `other_games_and_changed_tokens_fail`, `a_forged_old_token_is_invalid`, `no_algorithm_tricks` (all four signed types).
 - `backend/tests/auth_test.cpp`: password side (`hash_password`, in the auth module).
 - `backend/tests/e2e/players.py`: `test_tokens`, `test_guests`, `test_google_players` (fake key server through `google_keys_url`), `test_guest_cleanup`, `test_player_list`, `test_player_actions`, `test_player_data`.
+- `backend/tests/e2e/game_mail.py`: `test_game_mail_reset`, `test_game_mail_addresses`, `test_game_mail_takeover`, `test_game_mail_sdks` (codes with real mails).
 - `backend/tests/e2e/security.py`: `test_player_guesses` (wrong passwords per player and per address), and a flood of logins through one game key must not slow other games.
 - Other e2e files use the routes (`games.py`, `clients.py`, `realtime.py`, `rooms.py`, `storage.py`, `connections.py`).
 
@@ -160,4 +193,6 @@ Checked:
 - **New gate rule.** Edit `refused`; cheap checks before the rate limit; add the error code to the SDKs.
 - **New client route in a module.** Use `add_client_route`; in the handler call `request_access`, `check_gate`, `name_protocol`, `request_token`. For the link add a branch in `link_call`.
 - **Stop a game for a new reason.** Call `stop_clients`; for account-wide reasons extend the SQL in `follow_hold`.
+- **Something new that opens or closes an account.** Change it in a transaction and call `close_access` inside of it, with the token of the session that may stay.
+- **A new purpose of a code.** A constant in `codes.hpp`, the CHECK of `player_codes.purpose` in a new migration, a handler with `code_checks` and `codes::ask`, and its words in `game_mail::code_letter`.
 - Migrations are append-only: new column means a new migration number.

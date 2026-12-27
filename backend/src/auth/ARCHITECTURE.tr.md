@@ -128,7 +128,7 @@ change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> ch
 | Hash slotları | Bellek: `crypto.cpp` içinde fonksiyon-yerel static'ler (`panel()` semaphore, `players()` `PlayerSlots`) | Süreç başına. |
 | Yer tutucu özet | Bellek: `waste_password_check` içinde fonksiyon-yerel static | İlk kullanımda yapılır. |
 | "Herkes unlimited" bayrağı | Bellek: `plans.cpp` içinde `std::atomic<bool>` | `site` ayarlardan kurar. |
-| Plan tablosu | Kod: `kPlans`, `kUnlimitedPlan` | Limit değiştirmek yeni derleme ister. |
+| Plan tablosu (bir oyunun kaç mail hesabı bağladığı da) | Kod: `kPlans`, `kUnlimitedPlan` | Limit değiştirmek yeni derleme ister. |
 | Cookie'ler | Tarayıcı: `ansekai_session`, `ansekai_oauth_state`, `ansekai_device` | Hepsi `HttpOnly`, `SameSite`; `secure_cookies` açıksa `Secure`. |
 
 Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi migration'ın yaptığı: (unclear: izlenmedi).

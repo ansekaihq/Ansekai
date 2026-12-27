@@ -4,7 +4,7 @@
 
 `Ansekai/backend/tests`, backend'in test klasörüdür. Backend, `ansekai` adlı sunucu programıdır (oyun backend'i: hesaplar, oyunlar, odalar, dosyalar, faturalama ve fazlası). Bu klasörde üç çeşit test var. Her çeşit başka bir soruya cevap verir.
 
-1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 8 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
+1. **Birim testleri** (C++, `CMakeLists.txt`'in yanındaki 15 program). Birim testi tek bir fonksiyonu ya da sınıfı çağırır ve sonucu kontrol eder. Sunucu, veritabanı, ağ yoktur. Örnek: `auth_test.cpp` içindeki `passwords_verify()` bir parolayı hash'ler, doğru parolanın doğrulandığını, yanlışın doğrulanmadığını kontrol eder.
 2. **Uçtan uca testler, "e2e"** (Python, `e2e/` içinde). Çalıştırıcı `e2e/__main__.py` gerçek `ansekai` programını gerçek bir PostgreSQL veritabanıyla (ağ kullanımı için bir ScyllaDB konteyneriyle) başlatır, sahte dış servisleri (sahte Google, sahte Paddle, sahte mail sunucusu, sahte Discord/Telegram, sahte GitHub/mağaza/AWS) açar, sonra sunucuyla gerçek bir istemci gibi HTTP, WebSocket, TCP, UDP ve QUIC üzerinden konuşur. Küçük Node betikleri (`*.mjs`) Web SDK'yı oynar. Bir kontrol başarısız olursa çalışma `FAILED in <test>: <ad>` yazar ve 1 koduyla çıkar.
 3. **Fuzzer'lar** (libFuzzer ile C++, `fuzz/` içinde). Fuzzer, bir ayrıştırıcıya ya da Luau sandbox'ına rastgele bayt verir; çökme, sızıntı ya da kural ihlali olmadığını kontrol eder. Sadece clang ve `ANSEKAI_FUZZ=ON` ile derlenir.
 
@@ -28,7 +28,7 @@ Bu modülde geçen kelimeler (etrafta aramayasın diye kısaca):
 
 ```
 geliştirici / CI                     (testleri kim çağırır)
-  |  ctest                           -> 8 birim programı + "e2e" testi
+  |  ctest                           -> 15 birim programı + "e2e" testi
   |  python3 tests/e2e <program>     -> e2e çalıştırıcı (CI bunu doğrudan çalıştırır)
   |  .github/scripts/backend-ci.sh   -> modlar e2e, tsan, asan, fuzz
   v
@@ -64,6 +64,8 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/faultproxy.py` | bir hattı bozabilen TCP proxy'si | [part 2](part-2.md#ansekaibackendtestse2efaultproxypy--bir-hattı-bozabilen-tcp-proxysi) |
 | `e2e/faults.py` | sunucu çalışırken veritabanları, disk, descriptor'lar ve süreçler arızalanır | [part 2](part-2.md#ansekaibackendtestse2efaultspy--sunucu-çalışırken-veritabanları-disk-descriptorlar-ve-süreçler-arızalanır) |
 | `e2e/fuzz.py` | rastgele düşmanca istekler | [part 2](part-2.md#ansekaibackendtestse2efuzzpy--rastgele-düşmanca-istekler) |
+| `e2e/game_mail.py` | oyunların mail hesapları, oyuncuların kodları, şablonlar, tercihler ve kuyruk | [part 2](part-2.md#ansekaibackendtestse2egame_mailpy-oyunların-oyuncularına-mailleri) |
+| `e2e/mailserver.py` | bir müşterinin olabilecek her kötü alışkanlığı taşıyan mail sunucusu | [part 2](part-2.md#ansekaibackendtestse2emailserverpy-kötü-alışkanlıkları-olan-bir-mail-sunucusu) |
 | `e2e/games.py` | oyunlar, modüller, oyuncular, SDK erişimi | [part 2](part-2.md#ansekaibackendtestse2egamespy--oyunlar-modüller-oyuncular-sdk-erişimi) |
 | `e2e/kumi.mjs` | panelin Kumi derleyicisine Node köprüsü | [part 2](part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü) |
 | `e2e/kumi.py` | kaydedilen, yayınlanan ve çalıştırılan Kumi grafikleri | [part 2](part-2.md#ansekaibackendtestse2ekumipy--kaydedilen-yayınlanan-ve-çalıştırılan-kumi-grafikleri) |
@@ -91,7 +93,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `e2e/stress.py` | kalıcı bağlantılarda 64 istemci, hiçbir istek asılı kalmamalı | [part 6](part-6.md#ansekaibackendtestse2estresspy--kalıcı-bağlantılarda-64-istemci-hiçbir-istek-asılı-kalmamalı) |
 | `e2e/sync.py` | senkronize nesnelerin testleri (hareketler, hile, sunucu sahipli nesneler, ilgi alanı, SDK) | [part 7](part-7.md#ansekaibackendtestse2esyncpy--senkronize-nesnelerin-testleri-hareketler-hile-sunucu-sahipli-nesneler-ilgi-alanı-sdk) |
 | `e2e/usage.py` | kullanım sayıları ve depolama duvarı | [part 7](part-7.md#ansekaibackendtestse2eusagepy--kullanım-sayıları-ve-depolama-duvarı) |
-| `e2e/website.py` | site: kurulum, yönetici tarafı, dokümanlar, durum, ön kayıt, sayılar | [part 7](part-7.md#ansekaibackendtestse2ewebsitepy--site-kurulum-yönetici-tarafı-dokümanlar-durum-ön-kayıt-sayılar) |
+| `e2e/website.py` | site: kurulum, yönetici tarafı, landing sahneleri, dokümanlar, durum, ön kayıt, sayılar | [part 7](part-7.md#ansekaibackendtestse2ewebsitepy--site-kurulum-yönetici-tarafı-dokümanlar-durum-ön-kayıt-sayılar) |
 | `e2e/wire.py` | odaların ikili biçimi ve QUIC varint'leri, bir istemcinin yazdığı gibi | [part 7](part-7.md#ansekaibackendtestse2ewirepy--odaların-ikili-biçimi-ve-quic-varintleri-bir-istemcinin-yazdığı-gibi) |
 | `e2e/worlds.py` | world dosyaları, yüklemeler, sürümler ve world'lü odalar | [part 7](part-7.md#ansekaibackendtestse2eworldspy--world-dosyaları-yüklemeler-sürümler-ve-worldlü-odalar) |
 | `fuzz/CMakeLists.txt` | fuzzer'lar nasıl derlenir | [part 7](part-7.md#ansekaibackendtestsfuzzcmakeliststxt--fuzzerlar-nasıl-derlenir) |
@@ -107,6 +109,7 @@ Her satır, o dosyanın her fonksiyonunu anlatan part dosyasına bağlanır. Par
 | `cache_test.cpp` | önbellek küçülünce ne gider | [part 8](part-8.md#ansekaibackendtestscache_testcpp--önbellek-küçülünce-ne-gider) |
 | `code_test.cpp` | zamanında biten kod, gövdeler ve adımlar | [part 8](part-8.md#ansekaibackendtestscode_testcpp--zamanında-biten-kod-gövdeler-ve-adımlar) |
 | `crashes_test.cpp` | sunucunun birlikte öldüğü kod | [part 8](part-8.md#ansekaibackendtestscrashes_testcpp--sunucunun-birlikte-öldüğü-kod) |
+| `game_mail_test.cpp` | bir oyunun mailine ne girebileceği ve bir bağlantının nereye gidebileceği | [part 8](part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir) |
 | `http_test.cpp` | HTTP parser, router ve response head | [part 8](part-8.md#ansekaibackendtestshttp_testcpp--http-parser-router-ve-response-head) |
 | `limits_test.cpp` | rate limiter ve IP kuralları | [part 8](part-8.md#ansekaibackendtestslimits_testcpp--rate-limiter-ve-ip-kuralları) |
 | `link_test.cpp` | TCP ve UDP oturumları ve sınırları | [part 8](part-8.md#ansekaibackendtestslink_testcpp--tcp-ve-udp-oturumları-ve-sınırları) |
@@ -132,8 +135,8 @@ Her test fonksiyonunun ne kanıtladığını gösteren tek satırlık liste içi
 ## Yeni gelen için okuma sırası
 
 1. Bu dosya, sonra [ARCHITECTURE.tr.md](../../../backend/tests/ARCHITECTURE.tr.md) (büyük resim).
-2. [Part 8](part-8.md): küçük C++ birim testleri (`cache_test`, `code_test`, `crashes_test`, `http_test`, `limits_test`, `link_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
+2. [Part 8](part-8.md): küçük C++ birim testleri (`cache_test`, `code_test`, `crashes_test`, `game_mail_test`, `http_test`, `limits_test`, `link_test`, `members_test`, `realtime_test`, `rooms_test`, `shares_test`, `thread_pool_test`, `tokens_test`). Kurulum istemezler, okuması en kolay olanlardır.
 3. [Part 1](part-1.md): CMake bağlantısı, `auth_test`, `billing_test`, sonra e2e çalıştırıcı, hesaplar, uyarılar, faturalama ve test istemcileri.
-4. [Part 2](part-2.md): `harness.py` (her e2e dosyasının kullandığı alet çantası), connections, content, hata testleri, games, Kumi.
+4. [Part 2](part-2.md): `harness.py` (her e2e dosyasının kullandığı alet çantası), connections, content, hata testleri, oyunların mailleri, games, Kumi.
 5. [Part 4](part-4.md), [part 5](part-5.md), [part 6](part-6.md), [part 3](part-3.md), [part 7](part-7.md): diğer e2e takımları (network, OAuth/MCP, players, realtime, rooms, security, plugin'ler, storage, soak, stress, native SDK'lar, latency, load, sync, website, worlds). Üzerinde çalıştığınız alana ait olanı okuyun.
 6. [Part 7](part-7.md), son bölüm: fuzzer'lar.

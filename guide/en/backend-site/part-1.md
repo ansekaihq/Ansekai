@@ -1,4 +1,4 @@
-# backend-site — part 1: alerts, notifications, legal, docs, numbers, observe and the site headers
+# backend-site — part 1: alerts, notifications, legal, docs, numbers, hero, observe and the site headers
 
 ## What this part is
 
@@ -21,7 +21,8 @@ What is in this chunk:
 4. `docs` — the pages of the docs site, written in the admin side and read by the public.
 5. `numbers` — the strip under the landing hero: players online, matches, games, uptime.
 6. `observe` — the admin "observation" page: health of members, calls, counts.
-7. Headers (`site.hpp`, `operations.hpp`): the shared `Settings` struct and the declarations of functions whose bodies live in other files of the module (`site.cpp`, `status.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`, `users.cpp`, `operations.cpp`). Those other files belong to part 2; here they are only described from their declarations.
+7. `hero`: the scenes behind the headline of the landing, with the videos and pictures an admin adds.
+8. Headers (`site.hpp`, `operations.hpp`): the shared `Settings` struct and the declarations of functions whose bodies live in other files of the module (`site.cpp`, `status.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`, `users.cpp`, `operations.cpp`). Those other files belong to part 2; here they are only described from their declarations.
 
 Everything is plain C++ functions plus HTTP routes registered on the `Router`. Routes are mostly `RouteMode::Blocking`, which means the handler may block (database, curl) and runs where blocking is allowed.
 
@@ -73,6 +74,20 @@ user opens the link, bot gets "/start CODE" -> run_telegram() -> hear() -> user_
 The docs flow: the admin creates/saves/moves/deletes docs with `POST /api/admin/docs/*`; the docs site reads `GET /api/docs` (menu) and `GET /api/docs/page?slug=...`.
 
 The numbers flow: every minute the main calls `count_numbers`, which asks every alive node `GET /api/network/numbers` with a short ticket, adds up the answers into `last_numbers`; the landing reads `GET /api/site/numbers`.
+
+The flow of a new video behind the headline of the landing:
+
+```
+admin side -> POST /api/admin/hero/upload?kind=picture|video   (bytes)
+     -> open_upload: admin, kind, size, number of files, room on the disk
+     -> Upload collects the bytes -> keep(): kind by the first bytes -> row in hero_files -> bucket "site" of the file store
+     <- 201 { id }                 nobody gets the file yet
+admin side -> POST /api/admin/hero { order, scenes }
+     -> read() checks every field -> every file has to be there -> site_settings.hero -> load()
+     -> files no scene has any more are deleted
+visitor    -> GET /api/site  -> "hero": the order and the shown scenes
+           -> GET /api/site/hero?id=<id>  -> the bytes, or a part of them
+```
 
 ## Files
 
@@ -249,6 +264,60 @@ Main only (called from `status.cpp`, `run_status`). Starts from `own`, then for 
 
 #### `add_numbers_routes(router)`
 Registers the three routes above.
+
+### `include/ansekai/site/hero.hpp` and `src/site/hero.cpp`: the scenes behind the headline of the landing
+
+A scene is a picture and the video that starts on it. Some come with the frontend, an admin adds others with files of their own. This file keeps the list (column `hero` of `site_settings`), the rows of the files (table `hero_files`) and the bytes (bucket `site` of the file store, apart from the files of games, so no plan and no sweep of theirs counts them). Everything is in the namespace `ansekai::site::hero`. The migration is `195_hero_scenes.sql`.
+
+#### Constants
+`kSiteBucket` `"site"`, `kMaxVideo` 16 MiB, `kMaxPicture` 2 MiB, `kMaxScenes` 20, `kMaxAlt` 300 (letters), `kMaxFiles` 100 (with the ones no scene has yet), `kPiece` 256 KiB (how much of a file is read at once), `kFileFields` (`wide`, `wideStill`, `tall`, `tallStill`).
+
+#### `struct Stored`, `struct State`, `state()`
+`Stored` is what is known of a file: type, size and etag. `State` holds `scenes` (everything the admin saved), `shown` (what a visitor gets) and `files` (the files that a saved scene names). It is a `shared_ptr<const State>` under a mutex, like the settings: readers copy the pointer and never wait for the database.
+
+#### `text_field`, `files_of(scenes)`, `is_built_in(id)`, `is_color(text)`
+`files_of` collects the ids of all files that the scenes name. `is_built_in` is true for a name of small letters, 20 at most: that is a scene of the frontend. `is_color` wants `#` and six small hex letters.
+
+#### `video_type(bytes)` and `picture_type(bytes)` (public)
+The kind of a file by its first bytes, what the sender claims counts for nothing. A video is an MP4 (a box named `ftyp` with one of twelve known brands) or WebM, a picture is PNG, JPEG or WebP. Anything else gives nothing: QuickTime, HEIC, plain Matroska, SVG, HTML.
+
+#### `read(body, wrong)` (public)
+Reads what the admin saves and gives back only the fields it knows. Empty means refused, `wrong` then holds the word for it.
+
+- `order` is `turn` or `random`, `scenes` a list of 20 at most (`too_many_scenes`). Every scene has an `id` that no other one has and a boolean `shown`.
+- A scene of the frontend keeps only `id` and `shown`, everything else about it is there.
+- An added one has a UUID as its id, `words` (`light` or `dark`), `sky` (a color), `focus` (a whole number from 0 to 100), `alt` with `en` and `tr` (`alt_too_long` above 300 letters, counted as letters and not as bytes, and `alt_missing` when both are empty: who can't see the video hears what it shows) and its files. `wide` and `wideStill` are needed, `tall` and `tallStill` come together or not at all.
+- At least one scene is shown (`nothing_shown`). Everything else that is wrong is `invalid_request`.
+
+These values go into a style and a script of the page, that is why each of them is checked and the rest is dropped.
+
+#### `load(database)` (public)
+Reads the column and the rows of the files the scenes name into a new `State` and puts it in place. Rows without an etag are left out, their bytes never arrived. One load runs after the other, so a look from before a change never replaces the one from after it. `site::load` calls it, so it runs at start and after every change of the settings, and `admin_save` calls it.
+
+#### `shown()` (public)
+The order and the shown scenes, `{}` while the admin changed nothing. `settings_json` in `site.cpp` puts it into `/api/site` as `hero`.
+
+#### `admin_list(request)`
+`GET /api/admin/hero`, admin only. `{hero, limits: {video, picture, scenes}}`: everything that was saved, also the hidden scenes.
+
+#### `admin_save(request)`
+`POST /api/admin/hero`, admin only. The body goes through `read` (400 with its word). In one transaction, one save at a time (`line_up`): every file has to exist and to be what the scene shows it as, a video or a picture (400 `file_not_found`), then the column is written. After the commit it loads the state and deletes the files that a scene had before and none has now, and those that lie there for more than a day without a scene. What can't be deleted is logged and stays for the next save, the scenes are saved whatever becomes of it. Returns `{hero}`.
+
+#### `forget(database, ids)`
+Deletes files: the bytes first, then the row. A file whose bytes can't be deleted keeps its row, so it is tried again.
+
+#### `open_upload(request, size, context)`, `class Upload`
+`POST /api/admin/hero/upload?kind=video|picture`, a stream route. Before a byte is read: admin (404), a known kind and a size (400 `invalid_request`), not too large (413 `file_too_large`), fewer than 100 files (403 `too_many_files`), room on the disk (507 `disk_full`).
+
+`Upload` collects the bytes in memory, they are few enough for that, and looks at the whole before anything is kept. `keep()` runs on the thread pool: the kind by the first bytes (400 `invalid_video` or `invalid_picture`), an id from the database, the bucket when it isn't there yet, then the row with an empty etag, then the bytes, then the etag. The row comes first because bytes without one would lie there for good, while a row without bytes goes with a later save. A failed write takes the row back and answers 507 `disk_full` or 500 `storage_failed`. Success is 201 `{id, type, size}`.
+
+#### `open_download(request, size, context)`, `class Download`
+`GET /api/site/hero?id=<id>`, a stream route for everybody the gate lets through. Only a file that a saved scene names is known, everything else is 404 `file_not_found`; a file that was only uploaded is nobody's. `If-None-Match` with the same etag gives 304. A `Range` header gets a part with 206, one beyond the end 416 `invalid_range`: Safari plays no video without that. `http::parse_range` reads the header, files of games use it too.
+
+Another file gets another id, so an answer may be kept for a year (`max-age=31536000, immutable`), `public` on a public site and `private` otherwise. The type is the one the server found out, with `X-Content-Type-Options: nosniff`, a `Content-Security-Policy` that allows nothing (`default-src 'none'; sandbox`) and `Cross-Origin-Resource-Policy: same-origin`.
+
+#### `add_routes(router)` (public)
+Registers the four routes. `site::add_routes` calls it.
 
 ### `src/site/docs.cpp` — docs pages stored in the database
 
@@ -472,6 +541,9 @@ An empty value, a value that already starts with `enc1:`, or no key at all: the 
 #### `open(value)`
 A value that does not start with `enc1:` comes back as it is (a plain value from before the lock). Otherwise `auth::decrypt_text`; if that fails (the key file is not the one that locked it, or the value was changed) it logs the problem and returns an empty string.
 
+#### `derived(purpose)`
+A key of its own for one purpose: the HMAC-SHA256 of the purpose under the key of this server, as hex. What one of these keys signs or hides says nothing to another. Empty without a key file, whoever needs it then has to refuse its work. Used for the codes of players (`players/codes.cpp`) and for the mail of games (`game_mail/`).
+
 #### `seal_alerts(alerts)` and `open_alerts(alerts)`
 Take the JSON text of `alerts`, lock or open its string fields `telegramToken` and `discordWebhook` (`kAlertSecrets`) and give the JSON back. A text that is not a JSON object comes back unchanged.
 
@@ -519,6 +591,10 @@ Backup: back the key file up apart from the database backups, a backup that leak
 | docs `kStep` | 10 | Gap between positions |
 | numbers `kMaxMemberNumber` | 10 000 000 | Clamp of a member's answer |
 | numbers ticket life | 60 s | Ticket the main sends to nodes |
+| hero `kMaxVideo` / `kMaxPicture` | 16 MiB / 2 MiB | Largest file of a scene |
+| hero `kMaxScenes` / `kMaxFiles` | 20 / 100 | Scenes in the list, files with the ones that wait |
+| hero `kMaxAlt` | 300 letters | Text of a scene, for each language |
+| hero waiting files | 1 day | After that the next save deletes what no scene has |
 | `admin_games` limit | 500 | Games listed for the landing |
 | `Settings` | see struct | Defaults listed in the file section |
 
@@ -535,6 +611,8 @@ Backup: back the key file up apart from the database backups, a backup that leak
 - `notify::tell` must get one of the five event constants; `settings_of(...)[event]` of an unknown name is null (see the unclear note above).
 - `settings.alerts` JSON holds the Telegram token and the Discord webhook; in the database they are locked (`enc1:`), `site::load` opens them, so `settings()` holds plain text in memory. `admin_view` hides them, never put the full settings in a response. Any new code that writes `network_secret`, `gossip_key`, `ticket_private`, `member_secret`, `member_private`, `scylla_password`, `alerts`, `network_members.secret`, `users.totp_secret` or `users.totp_pending` must lock the value with `secrets::seal` or `seal_alerts` first.
 - The marker file lives in the storage folder; if the storage path changes, a crash is not noticed once, and a clean run on a new path is fine.
+- `hero::read` drops every field it doesn't know without a word. A new setting of a scene needs its line there.
+- The bytes of a scene are in the file store and not in the database: a copy of the database alone has the list, but no files for it.
 - `docs` ids from the client must pass `is_uuid` before reaching PostgreSQL, otherwise a bad cast throws a 500.
 - `docs` slug change breaks public links; the docs site has no redirects here.
 - `count_numbers` calls nodes one by one with blocking calls; one slow alive node delays the others and the status thread of the main. A dead node is skipped by gossip health.
@@ -547,4 +625,5 @@ Backup: back the key file up apart from the database backups, a backup that leak
 2. **Add a new alert channel (for example Slack).** In `alerts.cpp` add a validator next to `good_webhook`, a field in `admin_set`, the sending in `send()` with `post_json`, and the flag in `admin_view()`. The `alerts` JSON in `site_settings` takes new keys without a migration (it is jsonb), but the admin frontend needs a field.
 3. **Add a new developer notification event.** In `notify.hpp` add `inline constexpr const char *kMyEvent = "my_event";`. In `notify.cpp` add its defaults to `kDefaults` (channels and any number; remember `merged` only keeps fields that exist in the defaults and have the same type). If it has a number, add its range check in `save_notifications`. Then call `notify::tell(database, user_id, notify::kMyEvent, title, text, once)` from the billing or usage code, and `notify::clear` when the condition ends. The frontend panel needs the new box.
 4. **Change the terms.** Edit the legal pages in the frontend, then change `kTermsVersion` in `legal.hpp` to the new date. Old rows keep their old version. (Whether sign up forces a new acceptance is not in this part: unclear.)
-5. **Add a new field to the numbers strip or a new admin docs rule.** For numbers: add the value to `Numbers`, to `own()`, to the JSON of `member_numbers` and `site_numbers`, to the validation and sum in `count_numbers` (keep the clamp), all in `numbers.cpp`. Old nodes that do not send the field will be skipped by the current validation (the loop `continue`s), so make the new field optional first. For docs: put limits in the constants at the top of `docs.cpp` and check them in `check_fields` or `admin_save`.
+5. **Add a setting to a scene of the landing.** Check it in `hero::read` in `hero.cpp` and put it into `kept`; for a new file add its field to `kFileFields` (a name that ends in `Still` is a picture). The database needs nothing, the column is JSON. Then `lib/hero.ts` and `admin-hero.tsx` in the frontend, and a line in `test_hero` of `backend/tests/e2e/website.py`.
+6. **Add a new field to the numbers strip or a new admin docs rule.** For numbers: add the value to `Numbers`, to `own()`, to the JSON of `member_numbers` and `site_numbers`, to the validation and sum in `count_numbers` (keep the clamp), all in `numbers.cpp`. Old nodes that do not send the field will be skipped by the current validation (the loop `continue`s), so make the new field optional first. For docs: put limits in the constants at the top of `docs.cpp` and check them in `check_fields` or `admin_save`.

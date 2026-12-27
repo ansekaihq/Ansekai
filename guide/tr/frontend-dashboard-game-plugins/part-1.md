@@ -2,7 +2,7 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir (sunucu tarafı). Bir oyun geliştiricisi, Ansekai panelinde (Next.js ve React ile yazılmış web sitesi paneli) bir "oyun"un sahibidir. "Plugin", oyuncunun cihazında değil Ansekai sunucusunda çalışan bir Luau kod parçasıdır (Luau, küçük ve güvenli bir betik dilidir). Oyun onu çağırır, bu yüzden oyuncular onu değiştiremez ya da etrafından dolaşarak hile yapamaz. Plugin'ler üç tür işleyici (handler) sunabilir: `rpc` (arayüzde "call" olarak görünür: oyunun adıyla çağırdığı bir fonksiyon), `hook` (arayüzde "event" olarak görünür: bir şey olduğunda çalışır) ve `job` (arayüzde "timer" olarak görünür: her N saniyede bir çalışır).
+Ansekai bir oyun backend'idir (sunucu tarafı). Bir oyun geliştiricisi, Ansekai panelinde (Next.js ve React ile yazılmış web sitesi paneli) bir "oyun"un sahibidir. "Plugin", oyuncunun cihazında değil Ansekai sunucusunda çalışan bir Luau kod parçasıdır (Luau, küçük ve güvenli bir betik dilidir). Oyun onu çağırır, bu yüzden oyuncular onu değiştiremez ya da etrafından dolaşarak hile yapamaz. Plugin'ler üç tür işleyici (handler) sunabilir: `rpc` (arayüzde "call" olarak görünür: oyunun adıyla çağırdığı bir fonksiyon), `hook` (arayüzde "event" olarak görünür: `player.registered`, `player.signed_in` ya da `player.verified` gibi bir şey olduğunda çalışır) ve `job` (arayüzde "timer" olarak görünür: her N saniyede bir çalışır).
 
 Bu bölüm, o özelliğin ön yüzüdür; `Ansekai/frontend/src/app/dashboard/games/[gameId]/plugins` klasöründe bulunur. İki ekran vardır. Liste ekranı (`/dashboard/games/<gameId>/plugins`) oyunun tüm plugin'lerini kart olarak, birkaç sayıyı (canlı plugin'ler, çalıştırmalar, hatalar, ortalama çalışma süresi), bir log konsolunu ve bir "New plugin" (Yeni plugin) penceresini gösterir. Editör ekranında (`/dashboard/games/<gameId>/plugins/<pluginId>`) bir kod editörü, bir "Try it" (Dene) test kutusu, plugin'in sunduklarının listesi, plugin'in kendi bağlantı ayarları, bir sürüm geçmişi ve kapat/sil düğmeleri bulunur.
 
@@ -180,6 +180,7 @@ Sınır durum: iyimser (optimistic) state kullanılmaz; anahtar yalnızca sunucu
 
 - Yayımlama, öncesindeki kayıt başarısız olsa bile durmaz; sunucuda ne varsa onu yayımlar. Bildirime bakın.
 - Save, toggle ve delete başarısızlıkta hata metni göstermez (yalnızca `act` içindeki ağ hatası metni vardır). Reddedilen bir istek, hiçbir şey olmamış gibi görünür.
+- Test çalıştırması her şeyi geri alır, bu yüzden `ansekai.mail.send` orada hiçbir e-postayı sıraya koymaz. Yine de cevap verir: e-posta gidemeyecekse false, bir neden ve kayıtlarda bir satır, örneğin `unknown_template` ya da `not_verified`. E-postanın kendisini görmek için [Mail sayfasındaki](../frontend-dashboard-game-mail/README.md) şablonun "Send it to me" düğmesini kullanın.
 - Rollback ve publish, plugin'i `load()` ile yeniden yükler; `load()` bilerek editör metnini değiştirmez. Editördeki taslak canlı sürümden farklı olabilir.
 - `text` ve `drawn` ref'tir: tek başlarına değiştirmek yeniden çizmez. Her zaman `setChanged(true)` çağırın (`onChange` içinde yapılır).
 - `PluginEditor`, `page.tsx` içinde `key={pluginId}` değerini korumalıdır; yoksa önceki plugin'in state'i sonrakine sızar.

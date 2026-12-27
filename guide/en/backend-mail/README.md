@@ -2,7 +2,7 @@
 
 ## What this module is
 
-Ansekai is a game backend platform: developers make games on it and manage them in a website called the panel. This module sends the emails of that platform: sign-in codes, welcome mails, security notices, plan changes, alerts for admins.
+Ansekai is a game backend platform: developers make games on it and manage them in a website called the panel. This module sends the emails of that platform: sign-in codes, welcome mails, security notices, plan changes, alerts for admins. The mails of a game to its players are another module, [backend-game-mail](../backend-game-mail/README.md): they go out through the mail accounts of the developer.
 
 The module is small: two files, `backend/include/ansekai/mail/mail.hpp` (the public header) and `backend/src/mail/mail.cpp` (all the code).
 
@@ -25,7 +25,7 @@ callers: auth, games, billing, usage, site (pre-registrations, alerts, plan requ
    SMTP server (set in core::Config)
 ```
 
-- Who calls it: `src/main.cpp` (`configure`, `run`), `src/auth/codes.cpp` (`enabled`, `send`), `src/auth/routes.cpp` (`send`, `send_to_user`, `client_address`), `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/billing/billing.cpp`, `src/site/pre_registrations.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp` (and `src/site/alerts.cpp`, `src/site/notify.cpp` per the part file; checked by grep).
+- Who calls it: `src/main.cpp` (`configure`, `run`), `src/auth/codes.cpp` (`enabled`, `send`), `src/auth/routes.cpp` (`send`, `send_to_user`, `client_address`), `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/billing/billing.cpp`, `src/site/pre_registrations.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/game_mail/routes.cpp` (tells an owner that a mail account of a game changed) (and `src/site/alerts.cpp`, `src/site/notify.cpp` per the part file; checked by grep).
 - What it calls: `core::Config` (SMTP settings), `db::Database` and `db::thread_connection()`, `site::settings()` (site language and public URL source), `auth::random_token` and `auth::codes::kSignUp`, libcurl.
 
 ## Files

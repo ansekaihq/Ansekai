@@ -407,7 +407,7 @@ Most calls in one trip (a server with more sends the rest in the next trip); and
 `realtime.get`, `realtime.list`, `data.get`, `data.list`, `cache.get`: the only calls a copy may keep as reads (they change nothing).
 
 #### `kModules` (set)
-`data`, `realtime`, `storage`, `cache`, `rooms`: the only modules a remote room's call may use.
+`data`, `realtime`, `storage`, `cache`, `rooms`, `mail`: the only modules a remote room's call may use.
 
 #### `now_seconds()`
 Unix time in seconds. Used for signing and the age check.
@@ -434,7 +434,7 @@ Gets a string field of JSON, or an empty string if missing or not a string. Used
 Compile `kBridge` / `kReads` once (function-local static) into Luau bytecode shared by all calls.
 
 #### `run_saved(database, run, limits, with_it)`, `run_one(database, access, plugin, module, name, arguments, limits, with_it)`, `end_of(...)`
-`run_saved` is one run in a transaction of its own with these limits. It gives the answer, how it ended (`End`) and whether it was slow itself: `Done`, `Never` (wrong, the next time ends the same), `Later` (something in the way: a held row, a slow database, a deadlock) or `Away` (no database). The code keeps its error to itself, so `end_of` asks `Database::failure()`. `with_it` runs last in the transaction, only when the run finished and its answer has no `error`; then it commits and releases the held realtime changes. A `DatabaseError` on commit gives `{"error":"the database refused the changes"}`, a run that did not finish `{"error": ...}`. `run_one` does that for one room call through the bridge. Called by `run_all`.
+`run_saved` is one run in a transaction of its own with these limits. It gives the answer, how it ended (`End`) and whether it was slow itself: `Done`, `Never` (wrong, the next time ends the same), `Later` (something in the way: a held row, a slow database, a deadlock) or `Away` (no database). The code keeps its error to itself, so `end_of` asks `Database::failure()`. `with_it` runs last in the transaction, only when the run finished and its answer has no `error`; then it commits and releases the held realtime changes. A `DatabaseError` on commit gives `{"error":"the database refused the changes"}`, a run that did not finish `{"error": ...}`. What the call wrote to the logs goes along in `logs`, like why a mail didn't go out: it belongs to the room. `run_one` does that for one room call through the bridge. Called by `run_all`.
 
 #### `struct Trips`, `trips_of(member, game)`, `struct TripName`, `name_of(body)`, `number_in(body, name)` (private)
 The trips of a member for one game run one after the other (`turn`, a trip waits 3 seconds for it, then it hears 503 and comes again). A trip carries `from`, the name the member gave its side of the game, and its number; `name_of` reads them as a `TripName`. What the home remembers of them is under `mutex`, so a trip looks at it without waiting for its turn. A member from before the numbers names no trip, its trips still run in turn. The list keeps a game for ten minutes after its last trip.
@@ -485,7 +485,7 @@ What a server running rooms of this home's games says every second. Body: `rooms
 - Answer: `{"close": [{id, reason}, ...]}`.
 Edge cases: `std::stod` / `std::stoll` of database values; a room that disappears between steps is simply skipped.
 
-Inside `home_batch` there are four small lambdas: `template_of(room)` (finds and caches the template name of a room of this member and game, empty if the room is not theirs), `run_all(list, of_writes, ran)` (runs calls in runs of `kWritesInRun`, `ran` hears each one that is done; a write may come again, a call hears its error; calls of the cache have a run each that is never repeated, the cache undoes nothing: when only the end of the transaction failed, its answer still counts), `usable(call)` (the check described in step 6) and `watch(call)` (registers `watch::want` for a read call).
+Inside `home_batch` there are four small lambdas: `template_of(room)` (finds and caches the template name of a room of this member and game, empty if the room is not theirs), `run_all(list, of_writes, ran)` (runs calls in runs of `kWritesInRun`, `ran` hears each one that is done; a write may come again, a call hears its error; calls of the cache have a run each that is never repeated, the cache undoes nothing: when only the end of the transaction failed, its answer still counts; a call of `mail` has a run of its own too, so its `logs` reach the room that asked and no other), `usable(call)` (the check described in step 6) and `watch(call)` (registers `watch::want` for a read call).
 
 #### `home_of_game(database, game)`
 Reads `games.home` for an id; empty string when not found or on a `DatabaseError`.

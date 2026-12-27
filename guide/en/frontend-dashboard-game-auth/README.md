@@ -4,7 +4,7 @@
 
 Ansekai is a game backend. A developer registers a game in the Ansekai dashboard (a Next.js web app in `Ansekai/frontend`). Each game has modules (auth, data, rooms...). This module is the **Auth page of one game**: the screens `/dashboard/games/<gameId>/auth` (Methods) and `/dashboard/games/<gameId>/auth/users` (Users).
 
-Here the developer chooses how players sign in (email and password, Google, guest), which Google OAuth client IDs are accepted, when idle guests are deleted, what token a signed-in player keeps, and looks at players and does admin actions on them (copy id, reset password, reset sessions, delete).
+Here the developer chooses how players sign in (email and password, Google, guest), which Google OAuth client IDs are accepted, when idle guests are deleted, what token a signed-in player keeps, and looks at players and does admin actions on them (copy id, reset password, change email, reset sessions, delete).
 
 Plain words: **main** = the central Ansekai server that serves the dashboard and the admin API. **Module** = one feature area of a game with its own settings. **Guest** = a player without email. **Session** = one signed-in device. **Token** = what the player keeps to prove who they are.
 
@@ -22,7 +22,7 @@ client components (cards, user list) -+
 ```
 
 - Callers: Next.js routing calls `layout.tsx`, `page.tsx`, `users/page.tsx`. The shared `ModuleSettings` (in `../module-settings`) is called by `auth-settings.tsx`.
-- It calls: `getGame` from `@/lib/auth`, helpers from `@/lib/modules`, `@/lib/format`, and nine `/api/game/...` routes of the backend: `auth-method`, `google-clients`, `guest-cleanup`, `idle-guests`, `tokens`, `players`, `player/delete`, `player/reset-sessions`, `player/reset-password`.
+- It calls: `getGame` from `@/lib/auth`, helpers from `@/lib/modules`, `@/lib/format`, and ten `/api/game/...` routes of the backend: `auth-method`, `google-clients`, `guest-cleanup`, `idle-guests`, `tokens`, `players`, `player/delete`, `player/reset-sessions`, `player/reset-password`, `player/email`.
 - It does not talk to the C++ engine directly.
 
 ## Files
@@ -50,6 +50,7 @@ Source folder: [auth/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/au
 - Server component vs client component: files with `"use client"` keep state in the browser; the others read data on the server and pass plain props down.
 - `router.refresh()`: after a save, the card asks Next.js to re-read the server components.
 - Replace-whole-list save: Google clients are sent as a full list each time.
+- Email verified: the player proved the email with a code from a mail of the game. The codes need an address on the [Mail page](../frontend-dashboard-game-mail/README.md).
 - Two-step remove: Remove, then confirm or Keep.
 - Debounce: the guest preview waits 300 ms, the user search 250 ms.
 - Front end limits are only convenience; the backend must enforce them.

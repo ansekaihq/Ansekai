@@ -136,7 +136,7 @@ loop: answers(url)?  yes -> answered = true; send WATCHDOG=1
 - `parse_json` takes a text of 64 levels at most, everything else is discarded before it becomes a value. Bodies, messages of sockets, tokens and answers of other servers go through it.
 - `start_of` cuts a text at a whole letter. Text of other servers and of game code goes through it, not through `substr`: half a letter stops the JSON or the row it ends up in.
 - `is_uuid` knows an id only in small letters, so nothing that is found by its id in memory is there twice.
-- Checks core does: the SMTP mode and Paddle environment values are whitelisted; `DATABASE_URL` must be set; timers are clamped to a minimum.
+- Checks core does: the SMTP mode and Paddle environment values are whitelisted; `DATABASE_URL` must be set; timers are clamped to a minimum. `ANSEKAI_MAIL_TEST` is only read here, `game_mail::configure` takes nothing but a name below `.test` and an address of this machine.
 - `Places` holds how many connections one address and all of them together keep open on a port, so the descriptors stay for files and the database.
 - No check: ports are cast with `static_cast<uint16_t>` from `std::stoi`, so a value above 65535 wraps (unclear: whether other code guards this). Boolean settings are exact text matches (`true`/`false`).
 - The watchdog asks only the server's own address and port, a local HTTP request. The response body is thrown away.

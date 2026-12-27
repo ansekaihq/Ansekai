@@ -39,7 +39,7 @@ Callers (all in `Ansekai/frontend/src/app/dashboard/games/[gameId]`): `kumi-area
 | `compile.test.ts` | Tests of the compiler | [part 1](part-1.md#ansekaifrontendsrclibkumicompiletestts--tests-of-the-compiler) |
 | `import.test.ts` | Tests of the importer (including round trips) | [part 1](part-1.md#ansekaifrontendsrclibkumiimporttestts--tests-of-the-importer) |
 | `layout.test.ts` | Tests of `tidy` | [part 1](part-1.md#ansekaifrontendsrclibkumilayouttestts--tests-of-tidy) |
-| `nodes.ts` | The node catalog: `nodeDefs`, `nodeDef`, `defaultValues`, `hooks`, `luauString`, `argumentList`, types `NodeDef`, `Pin`, `Field`, `Category` | [part 2: nodes.ts](part-2.md#ansekaifrontendsrclibkuminodests--the-catalog-of-all-kumi-nodes) |
+| `nodes.ts` | The node catalog: `nodeDefs`, `nodeDef`, `defaultValues`, `hooks`, `luauString`, `argumentList`, `mailParams`, types `NodeDef`, `Pin`, `Field`, `Category` | [part 2: nodes.ts](part-2.md#ansekaifrontendsrclibkuminodests--the-catalog-of-all-kumi-nodes) |
 
 Limits and constants: [part 1](part-1.md#settings-constants-and-limits), [part 2](part-2.md#settings-constants-and-limits). Pitfalls: [part 1](part-1.md#things-that-bite), [part 2](part-2.md#things-that-bite). Recipes: [part 1](part-1.md#how-to-change-it), [part 2](part-2.md#how-to-change-it). The architecture view is in [ARCHITECTURE.md](../../../frontend/src/lib/kumi/ARCHITECTURE.md).
 
@@ -52,7 +52,7 @@ Limits and constants: [part 1](part-1.md#settings-constants-and-limits), [part 2
 - **Kind**: `plugin`, `loop` or `room`. Each node type says which kinds may use it.
 - **Problem**: a message `{ node, message }` shown on a node when the graph cannot be compiled right.
 - **Line map**: `compiled.lines[i]` is the node that wrote line `i+1`. This is how an error from the server finds its node.
-- **Template**: the importer runs every catalog node once with marker inputs, parses the Luau it writes, and later matches real code against these templates. This is why the importer and compiler stay a round trip.
+- **Template**: the importer runs every catalog node once with marker inputs, parses the Luau it writes, and later matches real code against these templates. This is why the importer and compiler stay a round trip. The template of Send mail is made for each call, because its inputs are the parameters of the mail.
 - **Variable**: a graph level value. It becomes a `local` at the top of the generated file, so loops and rooms keep it between ticks.
 
 ## Reading order for a newcomer

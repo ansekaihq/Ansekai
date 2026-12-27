@@ -10,7 +10,7 @@ Detail per function: [part 1](../../../../guide/en/frontend-app-login/part-1.md)
  browser --GET /login--> page.tsx (server)
                            |- LeaveIfSignedIn --getCurrentUser()--> redirect if signed in
                            |- Logo
-                           '- Form --getSite()--> <AuthForm words signUpOpen preRegistration>
+                           '- Form --getSite()--> <AuthForm words mascot signUpOpen preRegistration>
                                                         |  (client, auth-form.tsx)
                                                         |--step "second"--> CodeWindow, CodeBoxes (second-step.tsx)
                                                         |--fetch POST--> /api/auth/* (backend)

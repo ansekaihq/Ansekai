@@ -221,6 +221,16 @@ Proves the waiting list for sign ups:
 #### `test_numbers(admin, path)`
 Proves the landing numbers strip (`/api/site/numbers`): the main counts every minute (a second in tests); `games` equals the count of ready non-deleted games, `matches` is an int, `uptime` is in (0,1]; a connected client raises `online` and leaving lowers it; a room inserted into `rooms` counts as a match until older than 25 hours; the admin lists games at `/api/admin/games` only on the admin path; `/api/network/numbers` is 404 for outsiders; the test deletes its game at the end.
 
+#### `test_hero(admin, path)`
+Proves the scenes behind the headline of the landing (`/api/admin/hero`, `/api/admin/hero/upload`, `/api/site/hero`):
+- Only the admin gets in: another account, no path and nobody get 404, a page of another site 403.
+- What isn't a video or a picture is refused by its first bytes, whatever it calls itself, and so are files that are too large (413). None of them leaves a row in `hero_files`.
+- Every field of a scene is checked: id, words, sky, focus, texts and files. No scene twice, twenty at most, one is shown, the order is `turn` or `random`.
+- A visitor gets only the scenes that are shown, the admin all of them. A file opens only once a saved scene has it.
+- The whole video, a part of it with `Range` (206 and 416), 304 with its etag, and headers that let a browser open it as nothing else.
+- On a site that isn't open a stranger gets neither the scenes nor their files.
+- A file no scene has any more goes, one that was just brought stays for the next save and goes after a day.
+
 ### `Ansekai/backend/tests/e2e/wire.py` — the binary format of rooms, and QUIC varints, as a client writes them
 
 Not a test. A helper imported with `from wire import *` by tests (here by `sync.py` and `usage.py`, and also by `rooms.py` among others). The long import block at the top is shared boilerplate with other e2e files; only `struct` is really needed.

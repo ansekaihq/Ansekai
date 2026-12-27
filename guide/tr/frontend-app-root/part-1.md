@@ -12,7 +12,7 @@ Burada iki kelime kullanılıyor. "Site", frontend'in backend'den `getSite()` il
 
 ```
 browser asks "/"
-  -> layout.tsx (fonts, SmoothScroll, IrisTransition, CookieNotice)
+  -> layout.tsx (fonts, the script of the picture placeholders, SmoothScroll, IrisTransition, CookieNotice)
      -> page.tsx LandingPage
         -> Suspense -> SiteLanding (async server component)
              getSite()  +  publicOffers(x-ansekai-client header)   (parallel)
@@ -22,7 +22,7 @@ browser asks "/"
   generateMetadata() runs for the <head> (title, Open Graph, Twitter, robots meta)
 
 crawler asks "/robots.txt" -> robots.ts
-unknown URL            -> not-found.tsx -> LostPage
+unknown URL            -> not-found.tsx -> MissingPage -> LostPage
 exception while render -> error.tsx     -> LostPage
 ```
 
@@ -42,7 +42,7 @@ Bir istemci bileşenidir (`"use client"`). Bir rotanın render edilmesi hata fı
 
 ### `Ansekai/frontend/src/app/layout.tsx` — her sayfanın çevresindeki kök yerleşim
 
-Tüm sayfaları sarar. İki yazı tipi yükler, sayfa başlığını ve telefon tarayıcı çubuğunun rengini ayarlar, ve site genelinde üç parça bağlar (mount).
+Tüm sayfaları sarar. İki yazı tipi yükler, sayfa başlığını ve telefon tarayıcı çubuğunun rengini ayarlar, resim yer tutucularının betiğini `<head>` içine koyar ve site genelinde üç parça bağlar (mount).
 
 #### `display` (sabit)
 `next/font/local` ile gelen, Fredoka adlı yerel bir yazı tipi; ağırlıkları 300, 400, 500, 600, 700, dosyaları `./fonts/fredoka-*.woff2`. `--font-display` CSS değişkenini sunar. Yorum satırı, Fredoka'da ş, ğ ve İ (Türkçe harfler) olmadığını söyler; bu yüzden yazı tipi dosyaları bu harfler eklenerek üretilmiştir (`fonts/build.py` betiği).
@@ -51,37 +51,40 @@ Tüm sayfaları sarar. İki yazı tipi yükler, sayfa başlığını ve telefon 
 Google Fonts'tan DM Sans, alt kümeler (subset) `latin` ve `latin-ext`, CSS değişkeni `--font-body`. (Adı `body`'dir, `<body>` etiketiyle karıştırılmamalı.)
 
 #### `metadata` (export edilen sabit)
-Varsayılan başlık `Ansekai`, açıklama "Backend infrastructure and a web panel for multiplayer games", uygulama adı `Ansekai`. Açılış sayfası bunu `generateMetadata` ile geçersiz kılar.
+Varsayılan başlık `Ansekai`, açıklama `siteDescription` (`lib/site-data` içinden, iki cümlede Ansekai'nin ne olduğu), uygulama adı `Ansekai`. Açılış sayfası bunu `generateMetadata` ile geçersiz kılar.
 
 #### `viewport` (export edilen sabit)
 `themeColor: "#5b4bff"`. Bu, telefonlarda tarayıcı çubuğunu ve Discord'da paylaşılan bağlantının kenarını boyar.
 
+#### `pictures` (sabit)
+Metin olarak duran küçük bir betik. Sitenin her resminin, gelene kadar yumuşak bir yer tutucusu vardır; resmin ne zaman geldiğini bu betik söyler. `<html>`'e `data-pictures` koyar ve belgede `load` ile `error` olaylarını yakalama (capture) aşamasında dinler, çünkü bir resmin bu olayları yukarı çıkmaz. Yüklenen bir `<img>` `data-there="yes"`, yüklenemeyen `data-there="no"` alır. Hepsini tek bir dinleyici duyar: React çalışmadan önce yüklenenleri de, sonradan gelenleri de. Betik çalışmıyorsa `data-pictures` olmaz, böylece takılıp kalacak bir yer tutucu da olmaz.
+
+Görünüş `globals.css` içindedir: resimde `data-there` yokken duracağı yerin üstünden bir ışık geçer (`picture-waits`, 1.5 sn) ve alternatif metni saydamdır, ekran okuyucu onu yine söyler. Resim gelince belirir (`picture-comes`, 420 ms). `.svg` ile biten dosyaların ve `data:` ya da `blob:` adreslerinin yer tutucusu yoktur. `prefers-reduced-motion` ayarında hiçbir şey hareket etmez.
+
 #### `RootLayout({ children })` (varsayılan export)
-Her iki yazı tipi değişkenini sınıf adı olarak taşıyan `<html lang="en">` render eder, ardından `<body>` içinde şunları koyar: bir `Suspense` (fallback boş) içinde `SmoothScroll` ve `IrisTransition` (hareket bileşenleri); sonra `children`; sonra `CookieNotice`. Muhtemelen URL'yi okudukları için `Suspense` içindedirler (belirsiz: bileşenler bu parçada yok). Kenar durum: site dili `tr` olsa bile `lang` burada her zaman `"en"` (daha sonra başka bir şeyin bunu düzeltip düzeltmediği belirsiz).
+Her iki yazı tipi değişkenini sınıf adı olarak taşıyan `<html lang="en">` render eder. `<head>` içinde `pictures` betiği durur; `<html>` üzerindeki `suppressHydrationWarning`, bu betik React'ten önce bir öznitelik eklediği içindir. Sonra `<body>` gelir: bir `Suspense` (fallback boş) içinde `SmoothScroll` ve `IrisTransition` (hareket bileşenleri, ikisi de yolu okur), sonra `children`, sonra `CookieNotice`. Kenar durum: site dili `tr` olsa bile `lang` burada her zaman `"en"`.
 
 ### `Ansekai/frontend/src/app/not-found.tsx` — 404 sayfası
 
 #### `metadata` (export edilen sabit)
 Başlık `Page not found · Ansekai`.
 
-#### `Lost({ words, docsUrl })` (özel)
-Çıkış yollarının listesini kurar ve `LostPage` döndürür. Yollar: home (marka, `/`), panel (yeşil, `/dashboard`) ve docs (pembe, `docsUrl`), docs yalnızca `docsUrl` ayarlıysa. 404 metinlerini kullanır: `notFoundCode`, `notFoundTitle`, `notFoundText` ve `go`. `warm` bayrağı yok.
-
-#### `InLanguage()` (özel, async)
-`getSite()` çağırır, sonra `Lost`'u `dictionaries[site.language].lost` ve `site.docsUrl` ile render eder. Yani 404 sayfası yöneticinin seçtiği dilde konuşur.
-
 #### `NotFound()` (varsayılan export)
-`InLanguage`'i `Suspense` içine sarar; fallback, `Lost`'u İngilizce gösterir (`dictionaries.en.lost`, docs bağlantısı yok). Fallback, site ayarları yüklenirken görünür. Bilinmeyen bir URL'de ya da kod `notFound()` çağırdığında Next.js çağırır.
+`components/site/missing-page.tsx` içindeki `MissingPage`'i çizer: ana sayfaya, panele ve dokümanlara giden yolları olan bir istemci bileşeni. İngilizce başlar, dili ve doküman adresini tarayıcıda `/api/site`'tan alır. Bilinmeyen bir URL'de ya da kod `notFound()` çağırdığında Next.js çağırır. Neden sunucuda değil: 404 her rotaya aittir ve `headers()` okuyan bir 404 (`getSite()` bunu yapar), `lib/pages` sayfalarının düz HTML olarak derlenmesini engeller.
 
 ### `Ansekai/frontend/src/app/page.tsx` — açılış sayfası
 
 En büyük dosya. Açılış sayfasının tüm yerleşimini tek bir bileşende tutar; ayrıca bir metadata fonksiyonu, bir yapısal veri (structured data) bileşeni ve giriş bileşeni vardır. Stiller `page.module.css` dosyasından gelir (CSS modülü, `styles` adıyla içe aktarılır).
 
-#### `Landing({ content, docsUrl, language, offers })` (özel)
-Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılır), `docsUrl` docs adresi ya da boş string, `language` bir string, `offers` herkese açık fiyat teklifleri ya da null. Önce `c.stories.items` listesini süzer; alıntısı ya da adı trim sonrası boş olan satırları çıkarır ("adminde boş bırakılmış bir satır hikâye değildir"). Sonra şu sırayla, her blok yalnızca `visible` bayrağı true ise render eder:
+#### `Landing({ content, docsUrl, language, offers, hero })` (özel)
+Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılır), `docsUrl` docs adresi ya da boş string, `language` sitenin `Language` değeri, `offers` herkese açık fiyat teklifleri ya da null, `hero` yöneticinin başlığın arkasındaki sahneler için kaydettiği şeydir (`site.hero`). Önce `lib/hero` içindeki `heroScenes(hero, language)` ile sahnelerin listesini kurar. Sonra `c.stories.items` listesini süzer; alıntısı ya da adı trim sonrası boş olan satırları çıkarır ("adminde boş bırakılmış bir satır hikâye değildir"). Sonra şu sırayla, her blok yalnızca `visible` bayrağı true ise render eder:
 
-1. **Nav** (`c.nav.visible`): `Logo`, `#games`, `#features`, `#rooms`, `#panel`, `#engine`, `#developers` bağlantılarını taşıyan bir `<nav aria-label="Sections">`, bir docs bağlantısı (yalnızca `docsUrl` varsa), `#pricing`, `#faq`; her biri yalnızca kendi bölümü görünürse gösterilir; ve `StartLink` (düğme, etiketler `nav.start` ve `nav.open`).
-2. **Hero** (`c.hero`): `HeroVillage` resmi ve bir `Reveal` (kaydırınca beliren animasyon) içinde `h1` başlık ve metin.
+1. **Nav** (`c.nav.visible`): `Logo`, `#games`, `#worlds`, `#features`, `#rooms`, `#panel`, `#engine`, `#developers` bağlantılarını taşıyan bir `<nav aria-label="Sections">`, bir docs bağlantısı (yalnızca `docsUrl` varsa), `#pricing`, `#faq`; her biri yalnızca kendi bölümü görünürse gösterilir; ve `StartLink` (düğme, etiketler `nav.start` ve `nav.open`).
+2. **Hero** (`c.hero`): `data-scenes` özniteliğini taşıyan bir bölüm ve içinde sırasıyla dört şey:
+   - `heroStyle(scenes)` kurallarını taşıyan bir `<style>`: her sahnenin renkleri ve hangi resmin görüneceği,
+   - `heroPick(scenes, order)` ile bir `<script>`: bölümden hiçbir şey çizilmeden çalışır, bu ziyaretin sahnesini seçer ve id'sini bölümün `data-hero` özniteliğine yazar. Bölümdeki `suppressHydrationWarning` bu öznitelik içindir,
+   - `HeroScene`, resimler ve video,
+   - `h1` başlık ve metinle bir `Reveal` (kaydırınca beliren animasyon). Renkleri `--hero-title` ve `--hero-text`'tir, sahneyle birlikte gelirler.
 3. `<main>` içinde:
    - **Stats** (`c.stats`): etiketler ve dille `StatStrip`.
    - **Highlights** (`c.highlights` ve en az bir engine): `c.engines.items` ile `EngineStrip`.
@@ -89,7 +92,7 @@ Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılı
    - **Marquee** (`c.marquee`, oyun gerekir): `GameMarquee`.
    - **World** (`c.world`): duraklar olarak `c.world.steps` ile `ScrollWorld`.
    - **Worlds** (`#worlds`): `c.worlds` sözleriyle `WorldLayers`, bir bölümü ve bir odanın kontrol ettiği şekilleri gösteren kart.
-   - **Games** (`#games`): kartlar. Her kart resmini `crew[index % crew.length]` (`lib/site-data` içinden) ile alır: "resimler kodda kalır, son resmi geçen bir kart baştan başlar". `TiltCard` ve boş alt metinli (süs) `next/image` kullanır.
+   - **Games** (`#games`): kartlar. Her kart resmini `crew[index % crew.length]` (`lib/site-data` içinden) ile alır: "resimler kodda kalır, son resmi geçen bir kart baştan başlar". `TiltCard` ve `next/image` kullanır; alt metin `lib/site-data` içindeki `pictureAlt[language][member.picture]`'dır.
    - **Features** (`#features`): beş hücreli bir "bento" ızgarası: matchmaking (sabit, sahte bir maç "KAYRA 1,842 VS MOONWORM 1,851", koda gömülü, içerikten gelmez), regions (`ServerBrowser`), saves (can ve mana çubukları, süs), live ops (`tiers` dizisinden bir iz; ilk ikisi `tierDone` bitti stilini alır), economy (üç süslü kartlı `TiltCard`).
    - **Rooms** (`#rooms`): `RewindShot` (saw/now sözleri), 32 tick çubuğu (her biri `--tick` CSS değişkenini index olarak alır) ve bir delta boyut karşılaştırması (JSON çubuğu 52 B, ikili çubuk 14 B; bu sayılar koda gömülü, etiketler içerikten gelir).
    - **Physics** (`#physics`): `[card, style, Scene]` demet (tuple) dizisinden iki kart: `Physics3d` ve `Physics2d`, her biri bir engine etiketiyle; sonra bir "live" satırı ve bir olgu listesi.
@@ -102,12 +105,12 @@ Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılı
    - **Testing** (`#testing`): sayı/etiket çiftlerinden oluşan bir `<dl>` ve bir dipnot.
    - **Developers** (`#developers`): metin, `Arrow` ile isteğe bağlı docs bağlantısı ve `CodeTabs` (`fill`).
    - **Engines** (`#engines`): her oyun motoru öğesi için kartlar. Durum `ready`, `progress` ya da başka herhangi bir şey (soon) üç stilden birini seçer. `<code>` içinde isteğe bağlı kurulum komutu ve isteğe bağlı dış bağlantı (`target="_blank"`, `rel="noopener noreferrer"`).
-   - **Demos** (`#demos`, öğe gerekir): her demo için `/landing/inkpop.svg` resmini taşıyan bir article (hep aynı resim, `unoptimized`), adı 3. karakterden bölerek yapılan bir logo (ilk 3 düz, kalanı `<em>` içinde), etiketler, metin, isteğe bağlı `uses`, isteğe bağlı indirme bağlantısı (`download` özniteliği), isteğe bağlı mağaza metni.
+   - **Demos** (`#demos`, öğe gerekir): her demo için `/landing/inkpop.svg` resmini taşıyan bir article (hep aynı resim, `unoptimized`, alt metni `pictureAlt`'tan), adı 3. karakterden bölerek yapılan bir logo (ilk 3 düz, kalanı `<em>` içinde), etiketler, metin, isteğe bağlı `uses`, isteğe bağlı indirme bağlantısı (`download` özniteliği), isteğe bağlı mağaza metni.
    - **Stories** (`#stories`, en az bir geçerli hikâye gerekir): `Stories`.
    - **Pricing** (`#pricing`): `PricingPlans`. Plan id'leri ve öne çıkarma bayrakları, `lib/site-data` içindeki statik `plans` listesinden index ile gelir (`plans[index]?.id`, `Boolean(plans[index]?.featured)`). `offers` yalnızca `offers?.enabled` ise geçirilir. Ödemeler açıksa ve herhangi bir planın `"year"` aralığı varsa `yearly` true olur.
    - **FAQ** (`#faq`): `Faq`.
    - **Closing** (`c.closing`): bir başlık ve bir `StartLink` daha (etiket `c.closing.button`, açık metni `c.nav.open`).
-4. **Footer** (`c.footer.visible`): "Ansekai", isteğe bağlı not, `legalPaths` anahtarlarından (terms, privacy, refunds) kurulan bir yasal nav, bağlantı metni `dictionaries[language].login.legalNames[document]` (`isLanguage(language)` false ise İngilizceye düşer) ve künye (credit). Yorum satırı, Paddle'ın (ödeme sağlayıcı) site adına satış yapmadan önce bu bağlantıları aradığını söyler.
+4. **Footer** (`c.footer.visible`): `components/pages/page-links.tsx` içindeki `PageLinks`; motor sayfalarının, karşılaştırmaların ve rehberlerin altında duran da odur. Dili, docs adresini ve fiyat bölümünün görünüp görünmediğini alır (`pricing={c.pricing.visible}`, yoksa bağlantısı boşa giderdi). Logoyu, sitenin bağlantılarını, `lib/pages` içindeki her sayfayı üç grupta ve yasal bağlantıları çizer. İçeriğin isteğe bağlı notu ve künyesi (credit) onun çocuklarıdır, en altta küçük yazı olarak durur.
 
 Kenar durumlar: nav'daki bölüm id'leri aşağıdaki bölüm id'leriyle eşleşmelidir. Physics bölümünün `physics` id'si var ama nav bağlantısı yok. `connections`, `network`, `files`, `testing`, `engines`, `demos`, `stories` için de nav bağlantısı yok.
 
@@ -124,7 +127,7 @@ Next.js `<head>` için çağırır. `getSite()` ve `siteOrigin()` alır, sonra a
 Arama motorlarının olguları okuması için bir `<script type="application/ld+json">` (schema.org verisi) üretir. Grafikte şunlar var: `WebSite`, `Organization` (logo `/icon.svg`, ayarlıysa `sameAs` docs), `SoftwareApplication` (kategori `DeveloperApplication`, OS `Linux`, `image` paylaşım resmi, `publisher` organizasyon, ayarlıysa `softwareHelp` docs url'si, `solo`, `studio`, `live` planları için teklifler; her biri `lib/site-data` içindeki `plans` listesinden adlandırılır (yoksa id'ye düşer), fiyat `monthlyPrice(plan, offers)` ile (`lib/listing.ts` içinden aylık dolar fiyatı) 2 ondalıkla biçimlenir, para birimi, URL `/#pricing`, fiyat 0 ise kategori `free` değilse `subscription`) ve yalnızca FAQ görünür ve öğeleri varsa `FAQPage`. JSON'daki her `<`, `<` metniyle değiştirilir; böylece bir yöneticinin sözündeki `<` script etiketini kapatamaz (enjeksiyon koruması). Bu yüzden `dangerouslySetInnerHTML` kullanılır; kaçışı (escape) koruyun.
 
 #### `SiteLanding()` (özel, async)
-`getSite()` ve `publicOffers(header "x-ansekai-client")` çağrılarını `Promise.all` ile aynı anda yükler. Header istemci adresini taşır (proxy ayarlar; tam olarak belirsiz, bkz. `lib/listing.ts`). Açılış içeriğini hesaplar. `StructuredData`'yı yalnızca `listed(site)` ise (herkese açık, açılış sayfası açık, seo görünür) render eder, sonra `Landing`. `docsUrl` yoksa `""` olur.
+`getSite()` ve `publicOffers(header "x-ansekai-client")` çağrılarını `Promise.all` ile aynı anda yükler. Header istemci adresini taşır (proxy ayarlar; tam olarak belirsiz, bkz. `lib/listing.ts`). Açılış içeriğini hesaplar. `StructuredData`'yı yalnızca `listed(site)` ise (herkese açık, açılış sayfası açık, seo görünür) render eder, sonra `hero={site.hero}` ile `Landing`. `docsUrl` yoksa `""` olur.
 
 #### `LandingPage()` (varsayılan export)
 `/` için rota bileşeni. `SiteLanding`'i null fallback'li `Suspense` içine sarar (yüklenene kadar boş).
@@ -143,6 +146,7 @@ Arama motorlarının olguları okuması için bir `<script type="application/ld+
 | `body` yazı tipi alt kümeleri | latin, latin-ext | DM Sans, değişken `--font-body` |
 | `gaugeFills` | 0.72, 0.9, 0.56 | engine kadran seviyeleri |
 | `slotScenes` | meadow, peaks, lake | kayıt slotu resimleri |
+| bir resmin yer tutucusu | ışık 1.5 sn, belirme 420 ms | `globals.css` içindeki `picture-waits` ve `picture-comes` |
 | paylaşım resmi | `/share-image`, 1200x630 | Open Graph ve Twitter resmi |
 | Tick çubukları | 32 | Rooms içindeki süs çubukları |
 | Delta boyutları | 52 B vs 14 B | Rooms içindeki koda gömülü çubuklar |
@@ -155,16 +159,20 @@ Arama motorlarının olguları okuması için bir `<script type="application/ld+
 - Gizli bölümler: nav bağlantıları, bölümlerle aynı `visible` bayraklarını kontrol eder. Bir bölüm eklerseniz ikisini de ekleyin.
 - `index % length` kullanan listeler (crew, gaugeFills, slotScenes) resimleri tekrarlar; daha fazla öğe olsa bile çökmez.
 - Pricing, `c.pricing.plans` (sözler) ile `lib/site-data` içindeki `plans` (id'ler) arasındaki index eşleşmesine dayanır. Admin'in `plans` girişlerinden daha fazla plan kartı varsa id `undefined` olur.
-- `StructuredData` içindeki `<` kaçışı kalmalıdır.
+- `StructuredData` içindeki `<` kaçışı kalmalıdır. `heroPick` de sahne listesi için aynısını yapar.
+- Hero'nun `<style>`, `<script>` ve `HeroScene`'i birbirine aittir ve bu sırayla durur: betik bölümünü `document.currentScript.parentElement` ile bulur, kurallar olmadan da hiçbir sahnenin resmi görünmez.
+- Yeni bir `<img>` ya da `Image` yer tutucuyu kendiliğinden alır. Asla almaması gerekenin `src`'si `.svg`, `data:` ya da `blob:` olmalıdır.
 - "Bu site listelenmiş mi" kararını üç yer verir (`generateMetadata`, `robots`, `listed`). Aynı fikirde olmalıdırlar: herkese açık, açılış sayfası açık, `seo.visible`.
-- `error.tsx` bir istemci bileşenidir; içinde yalnızca sunucuya özgü çağrılar kullanmayın. `not-found.tsx` sunucu bileşenidir ve `getSite()` async olduğu için `Suspense` kullanır.
+- `error.tsx` bir istemci bileşenidir; içinde yalnızca sunucuya özgü çağrılar kullanmayın. `not-found.tsx` sunucuda `headers()`, cookie ya da backend okumamalıdır: `lib/pages` sayfalarının derlemesi o zaman hata verir.
 - Koda gömülü demo sayıları (Panel önizlemesi, matchmaking isimleri) admin içeriğinden gelmez.
 - Demo resmi, demo adı ne olursa olsun her zaman `inkpop.svg`'dir.
 
 ## Nasıl değiştirilir
 
 - **Yeni bir açılış bölümü eklemek:** bloğunu (`visible` ile) `lib/landing.ts` içindeki içerik tipine ve varsayılanlara (ve admin düzenleyicisine) ekleyin, gerekirse sözleri `lib/i18n` içine ekleyin, sonra `page.tsx` içindeki `Landing`'e bir `{c.x.visible && (<section id="x" ...>)}` bloğu, `page.module.css` içine stiller ve isterseniz nav bloğuna bir nav bağlantısı ekleyin.
-- **Hata ya da 404 sayfasına başka bir çıkış yolu eklemek:** `error.tsx` içindeki ya da `not-found.tsx` içindeki `Lost`'taki `ways` dizisine bir öğe, metinleri de `lib/i18n` içindeki `dictionaries[...].lost`'a ekleyin.
+- **Hata ya da 404 sayfasına başka bir çıkış yolu eklemek:** `error.tsx` içindeki ya da `components/site/missing-page.tsx` içindeki `MissingPage`'in `ways` dizisine bir öğe, metinleri de `lib/i18n` içindeki `dictionaries[...].lost`'a ekleyin.
 - **Tarayıcıların neyi okuyabileceğini değiştirmek:** `robots.ts` içindeki `disallow` listesini düzenleyin.
+- **Başlığın arkasındaki sahneleri değiştirmek:** bunu yönetici, yönetim tarafının Landing sayfasında yapar (`[admin]/admin-hero.tsx`). Siteyle gelenler `lib/hero.ts` içindedir.
+- **Resimlerin yer tutucusunu değiştirmek:** görünüşü `globals.css`'te, ne zaman bittiği `layout.tsx` içindeki `pictures` betiğindedir.
 - **Yazı tiplerini ya da telefon çubuğu rengini değiştirmek:** `layout.tsx` içindeki `display`, `body` ya da `viewport`'u düzenleyin.
 - **Arama motoru fiyatlarına bir plan eklemek:** id'sini `StructuredData` içindeki `sellable`'a ekleyin (bir `PlanId` olmalı).

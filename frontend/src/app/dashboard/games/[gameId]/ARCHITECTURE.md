@@ -2,7 +2,7 @@
 
 Folder: `Ansekai/frontend/src/app/dashboard/games/[gameId]` (top level only, not the sub-folders). Details per function: [part-1](../../../../../../guide/en/frontend-dashboard-game-root/part-1.md). Index: [README](../../../../../../guide/en/frontend-dashboard-game-root/README.md). Turkish: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
-Words: **Ansekai** = the game backend product. **main** = the central server that serves the dashboard and the admin API. **module** = a feature area of a game (Player Data, Realtime, Storage, Cache, Plugins, Loops, Rooms...). **plugin / loop / room** = server Luau scripts (on call / many times a second / per match). **Kumi** = visual scripting that writes Luau. **locked game** = a game over the plan's game limit.
+Words: **Ansekai** = the game backend product. **main** = the central server that serves the dashboard and the admin API. **module** = a feature area of a game (Player Data, Realtime, Storage, Cache, Plugins, Loops, Rooms, Mail...). **plugin / loop / room** = server Luau scripts (on call / many times a second / per match). **Kumi** = visual scripting that writes Luau. **locked game** = a game over the plan's game limit.
 
 ## Parts and how they talk
 
@@ -20,9 +20,10 @@ stats/page.tsx (sub-folder) --> ActivityPanel (client)
 data / realtime browsers --> ValueEditor
 plugin / loop / room editors --> ScriptArea --> CodeArea --> completions.ts
                                            \--> KumiArea --> lib/kumi/* (compile, import, layout, nodes)
+                                                        \--> /api/game/mail, /mail/templates (only for Send mail nodes)
 ```
 
-Server components read the game with `getGame` and pass plain props. Client components call `/api/game/...` and `/api/games/keep` of the same site; `rewrites()` in `frontend/next.config.ts` forwards `/api/:path*` to the backend. Routes: `POST /api/game/module`, `/api/game/limits`, `/api/game/delete`, `/api/games/keep` in `backend/src/games/routes.cpp`; `GET /api/game/usage` in `backend/src/usage/usage.cpp`; `GET /api/game/metrics` in `backend/src/metrics/metrics.cpp`.
+Server components read the game with `getGame` and pass plain props. Client components call `/api/game/...` and `/api/games/keep` of the same site; `rewrites()` in `frontend/next.config.ts` forwards `/api/:path*` to the backend. Routes: `POST /api/game/module`, `/api/game/limits`, `/api/game/delete`, `/api/games/keep` in `backend/src/games/routes.cpp`; `GET /api/game/usage` in `backend/src/usage/usage.cpp`; `GET /api/game/metrics` in `backend/src/metrics/metrics.cpp`; `GET /api/game/mail` and `/api/game/mail/templates` in `backend/src/game_mail/routes.cpp`.
 
 ## Main data flows
 
@@ -57,6 +58,13 @@ graph change in KumiArea --> compile(graph, kind) --> onChange(graph, compiled) 
 turn Kumi off: ConfirmDialog --> keep the Luau Kumi wrote, drop the graph
 ```
 
+A mail in a graph (`KumiArea`):
+```
+graph has a mail.send node --> GET /api/game/mail + /api/game/mail/templates --> shared.mail (addresses, templates with their parameters)
+pick a template --> values.template and the hidden values.params --> one input per parameter
+template changed later --> a button on the node takes the new parameters
+```
+
 Polling: `UsagePanel` GET `/api/game/usage?id=` at once and every 2 s with an `AbortController`; `ActivityPanel` GET `/api/game/metrics?id=&range=` at once and every 60 s with `cache: "no-store"`.
 
 Delete / keep open: `DeleteGame` POST `/api/game/delete {gameId, name}` then `router.push("/dashboard")`; `KeepOpen` POST `/api/games/keep {gameId}` then `router.refresh()`.
@@ -64,7 +72,7 @@ Delete / keep open: `DeleteGame` POST `/api/game/delete {gameId, name}` then `ro
 ## State and where it lives
 
 - Real data: the backend database (game, module config, limits, usage, metrics). This folder writes nothing to disk.
-- Browser memory: `useState` and refs. `ModuleSettings` keeps `selected` (shown) and `saved` (last good), plus the `saving` promise chain. `ScriptArea` keeps `latest` (newest code and graph). `CodeArea` keeps the CodeMirror view. `KumiArea` keeps nodes, edges and variables in React Flow state.
+- Browser memory: `useState` and refs. `ModuleSettings` keeps `selected` (shown) and `saved` (last good), plus the `saving` promise chain. `ScriptArea` keeps `latest` (newest code and graph). `CodeArea` keeps the CodeMirror view. `KumiArea` keeps nodes, edges and variables in React Flow state, and the addresses and templates of the game while a node sends mail.
 - Initial-props-only: `AccessRules`, `ModuleLimitsEditor`, `ValueEditor`, `ScriptArea`, `KumiArea`, `CodeArea` read props once. Remount with a `key` to reset.
 - URL: the path picks the page and the menu highlight. No localStorage here (grep found none in the files).
 
@@ -85,6 +93,7 @@ Two browser tabs saving the same module overwrite each other (whole config is se
 - Polling failure: `UsagePanel` shows an error text and retries in 2 s; `ActivityPanel` keeps old data and retries in 60 s.
 - `ValueEditor` 409: the game changed the value; reopen it.
 - Kumi cannot draw existing code: a dialog says so; the person may start an empty graph (the old code is replaced when saved).
+- The templates of the game don't load in Kumi: the Send mail nodes keep the names they have and say nothing about them.
 - Dialog on unmount: `ValueEditor` and others use native `<dialog>`; `onClose` fires from the close event.
 
 ## Security boundaries
@@ -92,7 +101,7 @@ Two browser tabs saving the same module overwrite each other (whole config is se
 - Trusts: the backend to authenticate the developer and check the game owner (unclear: not read here). The page itself is only a convenience layer.
 - Front end checks are convenience only: name `maxLength` 256, rule limits (200 access rules, 10 rate rules), exclusive wait 0 to 30 days, JSON validity, typing the exact game name before delete. The backend must enforce them (it answers 400, 409, 423).
 - `<fieldset disabled>` is not security; the backend lock (423) is.
-- No secrets are stored in the browser. `completions.ts` lists only public sandbox names.
+- No secrets are stored in the browser. `completions.ts` lists only public sandbox names. A Send mail node holds the name of a template and an address of the game, never a password or a text of a mail.
 
 ## Performance limits
 

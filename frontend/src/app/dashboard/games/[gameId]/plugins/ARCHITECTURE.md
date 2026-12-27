@@ -63,7 +63,7 @@ Browser single thread, no locks. Concurrency is only async: a polling interval w
 
 - The browser trusts the server's JSON (type casts only, no validation).
 - Name rules, the 50-plugin cap, code limits and access checks are on the server; the texts here only report them. The list page checks game ownership with `getGame`; the editor page does not and relies on the plugin request failing (unclear: the exact backend check was not read here).
-- Plugin code runs on the server, never in the browser. Test runs say they undo changes; the server does that (unclear: not checked here).
+- Plugin code runs on the server, never in the browser. The server undoes everything a test run changed, a mail its code sends stays unsent with it.
 - Requests are same-origin `/api/...` through the Next.js rewrite.
 
 ## Performance limits

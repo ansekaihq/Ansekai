@@ -24,6 +24,7 @@ Modül ne yapar:
 - Tek bir geliştirici hesabının olaylarını (bakiye düşük, yükleme...) o geliştiriciye **bildirim** olarak yollar; bir sohbeti hesaba bağlayan **Telegram botunu** çalıştırır (`notify.cpp`).
 - Birinin **şartları kabul ettiğini** kaydeder (`legal.cpp`).
 - Admin'in yazdığı, halkın okuduğu **doküman sayfalarını** saklar (`docs.cpp`).
+- Ana sayfanın **başlığının arkasındaki sahneleri** ve bir adminin onlara eklediği video ve resimleri tutar (`hero.cpp`).
 - Ana sayfanın **sayı şeridini** (`numbers.cpp`) ve kesintileri gösteren **durum sayfasını** (`status.cpp`) hesaplar.
 - Admin'e bir **gözlem sayfası** (`observe.cpp`), askıya alma/yasaklama/plan hediyesi olan bir **hesap listesi** (`users.cpp`), kayıtlar için bir **bekleme listesi** (`pre_registrations.cpp`), bir **plan isteği** formu (`plan_requests.cpp`) ve SDK mağaza sürümleri ile AWS faturasının olduğu bir **Operations sayfası** (`operations.cpp`) verir.
 
@@ -50,7 +51,7 @@ Onu kim çağırır:
 - `billing/billing.cpp`: `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell` kullanır.
 - Birçok modül `site::settings()` ve `site::load()` çağırır. `storage/routes.cpp` `site::gate` çağırır. `metrics/metrics.cpp` `is_local` kullanır. `rooms/remote_data.cpp` ve `data/leases.cpp` uyarı yükseltir.
 
-O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing` (`give_plan`, `cancel_plan`), `rooms::network` ve `network` (gossip, homes, regions, imzalı çağrılar), `mail`, `db`, `scylla`, `http` (router, limiter, istek sayaçları), `games`, `loops`, `players` ve libcurl ile dış dünya.
+O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing` (`give_plan`, `cancel_plan`), `rooms::network` ve `network` (gossip, homes, regions, imzalı çağrılar), `mail`, `db`, `scylla`, `storage` (sahnelerin dosyaları dosya deposundadır), `http` (router, limiter, istek sayaçları, `parse_range`), `games`, `loops`, `players` ve libcurl ile dış dünya.
 
 ## Dosyalar, içerik, bağlantılar
 
@@ -64,10 +65,11 @@ O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing
 | `src/site/legal.cpp` | şart yardımcılarının gövdeleri | [bölüm 1](part-1.md#srcsitelegalcpp--yasal-yardımcıların-gövdeleri) |
 | `src/site/observe.cpp` | `GET /api/admin/observe` | [bölüm 1](part-1.md#srcsiteobservecpp--admin-gözlem-sayfası) |
 | `src/site/numbers.cpp` | sayı şeridi, `count_numbers`, `admin_games` | [bölüm 1](part-1.md#srcsitenumberscpp--ana-sayfanın-canlı-sayıları) |
+| `include/ansekai/site/hero.hpp`, `src/site/hero.cpp` | ana sayfanın başlığının arkasındaki sahneler: `read`, `load`, `shown`, dosyalarının yüklenmesi ve verilmesi | [bölüm 1](part-1.md#includeansekaisiteherohpp-ve-srcsiteherocpp-ana-sayfanın-başlığının-arkasındaki-sahneler) |
 | `src/site/docs.cpp` | veritabanındaki doküman sayfaları, sekiz route | [bölüm 1](part-1.md#srcsitedocscpp--veritabanında-saklanan-doküman-sayfaları) |
 | `src/site/notify.cpp` | geliştirici bildirimleri ve Telegram botu | [bölüm 1](part-1.md#srcsitenotifycpp--bildirimler-ve-telegram-botu) |
 | `src/site/alerts.cpp` | sunucu sorunları admin'lere, `/api/health` | [bölüm 1](part-1.md#srcsitealertscpp--sunucuların-sorunları-adminlere) |
-| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının, `network_members.secret` ve admin doğrulayıcı sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-and-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
+| `include/ansekai/site/secrets.hpp`, `src/site/secrets.cpp` | `site_settings` sırlarının, `network_members.secret` ve admin doğrulayıcı sırlarının AES-256-GCM ile kilitlenmesi (`configure`, `seal`, `open`, `seal_alerts`, `open_alerts`, `seal_stored`) ve ondan tek bir amaç için yapılan anahtarlar (`derived`) | [bölüm 1](part-1.md#includeansekaisitesecretshpp-ve-srcsitesecretscpp--sırlar-veritabanında-kilitli) |
 | `src/site/operations.cpp` | mağaza sürümleri, AWS maliyetleri, sunucu listesi | [bölüm 2](part-2.md#srcsiteoperationscpp--operations-sayfası-mağaza-sürümleri-aws-maliyetleri-sunucular) |
 | `src/site/plan_requests.cpp` | hesaplar yöneticiden plan ister | [bölüm 2](part-2.md#srcsiteplan_requestscpp--hesaplar-yöneticiden-plan-ister) |
 | `src/site/pre_registrations.cpp` | kayıt bekleme listesi | [bölüm 2](part-2.md#srcsitepre_registrationscpp--bekleme-listesi) |
@@ -75,7 +77,7 @@ O kimi çağırır: `auth` (kullanıcılar, parolalar, `request_user`), `billing
 | `src/site/status.cpp` | durum sayfası ve dakikalık kontrol | [bölüm 2](part-2.md#srcsitestatuscpp--durum-sayfası-ve-dakikalık-kontrol) |
 | `src/site/users.cpp` | hesap listesi, askıya alma, hediye, plan iptali | [bölüm 2](part-2.md#srcsiteuserscpp--yönetici-tarafında-hesaplar) |
 
-Bölüm 1'de ayrıca: [ayarlar, sabitler ve sınırlar](part-1.md#ayarlar-sabitler-ve-sınırlar), [ısıran şeyler](part-1.md#ısıran-şeyler-dikkat-edilecekler), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir). Bölüm 2'de de aynı üçü var: [sınırlar](part-2.md#ayarlar-sabitler-ve-sınırlar), [ısıran şeyler](part-2.md#ısıran-şeyler), [nasıl değiştirilir](part-2.md#nasıl-değiştirilir).
+Bölüm 1'de ayrıca: [ayarlar, sabitler ve sınırlar](part-1.md#ayarlar-sabitler-ve-sınırlar), [ısıran şeyler](part-1.md#isıran-şeyler-dikkat-edilecekler), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir). Bölüm 2'de de aynı üçü var: [sınırlar](part-2.md#ayarlar-sabitler-ve-sınırlar), [ısıran şeyler](part-2.md#isıran-şeyler), [nasıl değiştirilir](part-2.md#nasıl-değiştirilir).
 
 Bu modülde CSS dosyası yoktur.
 
@@ -87,6 +89,7 @@ Bu modülde CSS dosyası yoktur.
 - **Local.** Bir istek ancak loopback'ten geliyorsa ve frontend kendi gizli anahtarıyla kendini kanıtladıysa "local"dir (`is_local`). Kurulum sihirbazı buna, `ANSEKAI_SETUP_TOKEN` ayarlıysa `install.sh`'ın kurulum koduna da ihtiyaç duyar.
 - **Uyarının yaşam döngüsü.** `raise` (başlar), `clear` (biter), `tell` (bir kez). Node'lar bunları main'e yollar; main admin'lere hemen, sonra 30 dakikada bir, bitince bir kez söyler.
 - **Bildirim kanalları.** Her geliştirici her olay için e-posta ve Telegram seçer (`balance_low`, `spend_fast`, `topup`, `regions_stopped`, `game_stopped`). `once` ile `clear` birlikte, durum bitene kadar olayı susturur.
+- **Sahne.** Ana sayfanın başlığının arkasındaki bir resim ve videosu. Liste `site_settings.hero` içindedir; eklenenlerin dosyaları `hero_files` satırlarıdır, baytları `site` bucket'ındadır.
 - **Durum dakikaları.** Main her bölgeyi dakikada bir kontrol eder ve `status_days` ile `incidents` tablolarına yazar.
 - **Bloklayan route'lar.** Çoğu handler `RouteMode::Blocking`'dir: veritabanı ve curl kullanabilir.
 
@@ -96,7 +99,7 @@ Bu modülde CSS dosyası yoktur.
 2. [`ARCHITECTURE.tr.md`](../../../backend/src/site/ARCHITECTURE.tr.md): parçaları ve akışları görmek için.
 3. [Bölüm 2](part-2.md), `site.cpp` kısmı: ayarlar, `admin_of`, `gate`. Diğer her şey bunlara dayanır.
 4. [Bölüm 1](part-1.md), `site.hpp` (`Settings` struct'ı) ve `alerts.cpp`.
-5. [Bölüm 1](part-1.md), `notify.cpp`, `docs.cpp`, `numbers.cpp`, `observe.cpp`, `legal.cpp`.
+5. [Bölüm 1](part-1.md), `notify.cpp`, `docs.cpp`, `numbers.cpp`, `hero.cpp`, `observe.cpp`, `legal.cpp`.
 6. [Bölüm 2](part-2.md), `status.cpp`, `users.cpp`, `pre_registrations.cpp`, `plan_requests.cpp`.
 7. [Bölüm 2](part-2.md), en son `operations.cpp`; en uzunu ve en ayrık olanı.
 8. Bir şeyi değiştirmeden önce iki bölümün "ısıran şeyler" ve "nasıl değiştirilir" kısımları.

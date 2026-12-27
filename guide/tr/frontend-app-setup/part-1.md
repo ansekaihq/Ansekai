@@ -121,7 +121,7 @@ Node formunun submit işleyicisi. `{ token, role: "node", code: joinCode.trim(),
 `adminPath` ayarlıysa: `window.location.origin + "/" + adminPath` (sunucu tarafı çizimde origin boştur, `typeof window` ile korunur). Aksi halde boş metin. Son ekranda gösterilen gizli yönetici URL'si budur.
 
 #### Çizim, ekran ekran
-Yerleşim: bir sarmalayıcı (`login.wrap` ve `styles.wrap` sınıfları), bir ejderha resmi (`/characters/dragon.webp`, 720x900, `login.guide` sınıfı, süs amaçlı, `alt=""`, `priority`) ve ardından bir kart. İlerleme çubuğu (her soru için bir `li` içeren bir `ol`; `position` değerine kadar olanlar `reached` sınıfını alır, `aria-label` "2 / 5" gibidir; main için 5, node için 3 soru adımı vardır) welcome ve done dışındaki her adımda gösterilir. Adım kapsayıcısı `key={step}` taşır.
+Yerleşim: bir sarmalayıcı (`login.wrap` ve `styles.wrap` sınıfları), bir ejderha resmi (`/characters/dragon.webp`, 720x900, `login.guide` sınıfı, alt metni seçilen dilde `pictureAlt`'tan, `priority`) ve ardından bir kart. İlerleme çubuğu (her soru için bir `li` içeren bir `ol`; `position` değerine kadar olanlar `reached` sınıfını alır, `aria-label` "2 / 5" gibidir; main için 5, node için 3 soru adımı vardır) welcome ve done dışındaki her adımda gösterilir. Adım kapsayıcısı `key={step}` taşır.
 
 - **welcome**: "Welcome" kelimesi, `span` içindeki harfler olarak, indeks çarpı 70 ms'lik `animationDelay` ile; sabit yazılmış `Ansekai · Hoş geldin` satırı (Türkçe "welcome" karşılığı) ve `language` adımına giden yuvarlak bir ok düğmesi.
 - **language**: `languages` listesinden düğmelerden oluşan bir radiogroup (bayrak metni = id'nin büyük harfi, etiket). Tıklamak `language` değerini ayarlar ve tüm sihirbaz o dilde yeniden çizilir. Geri welcome'a, İleri role'e gider.

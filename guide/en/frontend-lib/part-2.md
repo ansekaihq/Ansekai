@@ -2,7 +2,7 @@
 
 ## What this part is
 
-Ansekai is a backend for multiplayer games. Its web site is a Next.js app in `Ansekai/frontend`. The folder `frontend/src/lib` holds plain TypeScript helpers that pages and components import. This part covers the second half of that folder, in alphabetical order: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` and `world-file.ts`.
+Ansekai is a backend for multiplayer games. Its web site is a Next.js app in `Ansekai/frontend`. The folder `frontend/src/lib` holds plain TypeScript helpers that pages and components import. This part covers the second half of that folder, in alphabetical order: `landing.ts`, `legal.ts`, `listing.ts`, `markdown.ts`, `metrics.ts`, `modules.ts`, the folder `pages/`, `paddle.ts`, `ping.ts`, `return-to.ts`, `site-data.ts`, `site-fetch.ts`, `site.ts`, `sitemaps.ts`, `starter-code.ts`, `use-regions.ts` and `world-file.ts`.
 
 Words you need. **main** is the server that has the site and the admin panel. A **node** is another Ansekai server in the network that only runs games; it has no site. A **room** is a short-lived game session that runs on the server. A **plugin**, a **loop** and a **room template** are Luau scripts (Luau is the scripting language the server runs) that a game owner writes. **Kumi** is the visual way to draw those scripts as nodes. **Tsunagi** is the io_uring network engine, **Kura** is the file/object store. A **world** is a saved physics scene (walls, floors, boxes) that rooms use. **Paddle** is the payment company that sells the plans. The **panel** is the logged-in dashboard of the site; the **admin side** is a hidden page where the site owner edits the site.
 
@@ -20,6 +20,7 @@ browser -> custom server.mjs (adds header x-ansekai-client = visitor address)
               landingContent(language, site.content) [landing.ts]
                     = merge(default text of that language, text the admin changed)
               monthlyPrice(plan, offers) [listing.ts]   -> price on pricing cards
+              heroScenes(site.hero, language) [hero.ts] -> the scenes behind the headline
               page uses crew / panelGames / panelChart / codeSamples [site-data.ts]
 ```
 
@@ -82,7 +83,7 @@ The shape of all landing text. Sections, in the order of the type:
 The full default English `LandingContent`. Facts worth knowing, all taken from the values in the file:
 - `stats.visible` is `false`, `stories.visible` is `false`, `marquee.games` is `[]`, `demos` has one item, Inkpop (Android, Godot, 2 to 8 players, with an APK download link on `ansekai.dev`).
 - `engines.items` lists Web (npm `@ansekai/web`), Godot (AssetLib), Unity (Package Manager from git URL), all `status: "ready"`, and Unreal with `status: "soon"` and empty install and link.
-- Pricing plans: Solo `$0`, Studio `$49` per month, Live `$299` per month. Perks list the limits, for example Solo: 1 game, 1 GB cloud saves, 1 MB cache, 1 loop at 5 ticks a second, 5 rooms at 8 ticks, rooms in 1 region, 1 million plugin runs a month, $2 of use included, files up to 50 MB. Studio: 5 games, 50 GB, 32 MB cache, 5 loops at 20/s, 100 rooms at 32 ticks, 3 regions, 10 million runs, $20, files up to 1 GB. Live: unlimited games, 500 GB, 256 MB cache, 20 loops at 60/s, 1000 rooms at 128 ticks, 10 regions, 100 million runs, $75, files up to 5 GB.
+- Pricing plans: Solo `$0`, Studio `$49` per month, Live `$299` per month. Perks list the limits, for example Solo: 1 game, 1 GB cloud saves, 1 MB cache, 1 loop at 5 ticks a second, 5 rooms at 8 ticks, rooms in 1 region, 1 million plugin runs a month, $2 of use included, files up to 50 MB, mails from 1 address. Studio: 5 games, 50 GB, 32 MB cache, 5 loops at 20/s, 100 rooms at 32 ticks, 3 regions, 10 million runs, $20, files up to 1 GB, mails from 5 addresses a game. Live: unlimited games, 500 GB, 256 MB cache, 20 loops at 60/s, 1000 rooms at 128 ticks, 10 regions, 100 million runs, $75, files up to 5 GB, mails from 100 addresses a game.
 - Marketing numbers (engine gauges 1.84M HTTP requests a second, 4M UDP packets a second, 4.6 µs; files 23K writes a second, 390 MB/s, 18,524 answered writes; testing 150M+ and 124K) are just text in this file. Nothing here measures them. Where they came from is (unclear: the code has no source for them besides the footnote text).
 - The physics text says Jolt Physics 5.3 and Box2D 3.1, up to 4096 bodies in a world. These are text only.
 
@@ -190,6 +191,9 @@ The `Marked` instance. Custom renderers:
 #### `export function renderMarkdown(text)`
 `markdown.parse(text, { async: false })` as a string. Synchronous. Caller: `app/[admin]/docs-editor.tsx` (preview). Note: it does not add `rel` or `target` to links.
 
+#### `export function renderInline(text)`
+The same for one line (`parseInline`), without a paragraph around it: a cell of a table, an entry of a list. Caller: `components/pages/article.tsx`.
+
 ### `frontend/src/lib/metrics.ts` — types and number formatters for the charts
 
 #### `export type MetricSeries`
@@ -230,6 +234,7 @@ The menu of a game. Each entry: `id`, `label`, `path`, `group`, `deliveries` (wh
 - `loops` Loops, `/loops`, no deliveries (empty list).
 - `rooms` Rooms, `/rooms`, empty.
 - `worlds` Worlds, `/worlds`, empty.
+- `mail` Mail, `/mail`, empty.
 "Every new module adds a line here."
 
 #### `export const modes`
@@ -262,6 +267,30 @@ Files access: `private`, `players`, `public`.
 #### `export const authMethods`
 Sign-in methods with a `ready` flag: `email_password`, `google`, `guest`, all `ready: true` now. A comment says methods that are not ready show in the list but cannot be added. Used by `auth/sign-in-methods.tsx`.
 Other users of this file: `game-menu.tsx`, `module-settings.tsx`, `connection-settings.tsx`, `token-settings.tsx`, `data-settings.tsx`, `realtime-settings.tsx`, `storage-settings.tsx`, `file-browser.tsx`, and the auth page.
+
+### `frontend/src/lib/pages/`: engine pages, comparisons and guides
+
+The 19 pages under `/engines` (3), `/compare` (7) and `/guides` (9). English only and the same for everybody, not edited by the admin. How they look is in `components/pages/`.
+
+#### `index.ts`
+`pages` is the list. A `PageInfo` has `path`, `group`, `label` (short text of a link), `title` (the whole `<title>`, 60 letters at most), `heading`, `description` (120 to 155 letters) and `updated`. `pagePaths` is the set of the paths, `pageGroups` the three groups in order, `groupNames` their names in both languages. `siteAddress` and `docsAddress` are the addresses of the original. The canonical and `llms.txt` name it on every server, the sitemap lists these pages only on `siteAddress` itself. The proxy imports this file with every request, so no content belongs in it.
+
+#### `types.ts`
+`PageContent` is what a page says: `answer`, `sections` with their `Block`s (text, list, steps, table or code), `questions`, `related` (paths of the list), `sources` and `checked`, the day facts and prices of others were read. `CodeLabel` are the names a code window may have. Texts, entries of lists, cells and answers are Markdown of one line, code is shown as it is.
+
+#### `content/<slug>.ts` and `content.ts`
+One file for each page, and `pageContent`, the map from path to content. Only `components/pages/article.tsx` imports the map. Prices and limits of Ansekai stand in these texts too: change them with the plans.
+
+#### `worlds.ts`
+Every page has a place of its own. A `World` has the name of its wide picture (`scene`), what it shows (`alt`) and three colors taken from it: `words` for the headline in the sky, `accent` (white text stands on it, and it is text on white) and `soft`. Three fields are optional:
+
+- `choices`: the closer pictures of a comparison, `ours` and `theirs`, the second one in the order of the page.
+- `flags`: the picture has two sides, Ansekai is what lies on the left and the other one what lies on the right. The page writes both names on it.
+- `view`: one closer picture that stands above the section with the heading `before`.
+
+A closer picture is a `View` (`file` and `alt`). No picture stands on two pages, only the cards that lead to another page show the place it has. The files are in `public/worlds/`: `<scene>.webp` is 2400 pixels wide, `<scene>-small.webp` 1280, `<scene>-phone.webp` is upright. `public/worlds/CREDITS.md` says where they come from.
+
+`worldOf(path)` gives the world of a page, `article.tsx` and the sitemap ask it. A page without one throws, so the build stops and says which path it is.
 
 ### `frontend/src/lib/paddle.ts` — loads Paddle.js and shares its events
 
@@ -317,8 +346,14 @@ Reads the key from `sessionStorage`, validates with `safeReturn`, removes the ke
 
 Things the landing keeps in code (not editable by the admin). Words are in `landing.ts`.
 
+#### `export const siteDescription`
+What Ansekai is in two sentences: the default description of the landing (`landing.ts`), of the root layout, and the first sentence alone on the share image.
+
+#### `export const pictureAlt` and `export type Picture`
+What each character shows (`dragon`, `robot`, `mage`, `engineer`, `inkpop`) in English and Turkish, for screen readers and search engines. It belongs to the picture and not to the words of the admin. The dashboard takes the English ones, like its texts around them. The scenes behind the headline have their texts in `hero.ts`, the pictures of the pages in `pages/worlds.ts`.
+
 #### `export const crew`
-Four character cards: image path in `/characters/*.webp` (dragon, robot, mage, engineer), width 720, height 900, title, text, and a `tone` colour. Titles are Action, Adventure, RPG, Survival. Used by `app/page.tsx` (and its CSS).
+Four character cards: `picture` (the key of its alt text), image path in `/characters/*.webp` (dragon, robot, mage, engineer), width 720, height 900 and a `tone` colour. The titles and texts of the cards are words of `landing.ts` (Action, Adventure, RPG, Survival). Used by `app/page.tsx` (and its CSS).
 
 #### `export const panelGames`
 Four fake games with player counts (Ashen Pact, Neon Drift 9, Hollow Keep, Orbit Tactics) for the picture of the panel. Not real data.
@@ -347,7 +382,7 @@ Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript 
 Kept apart from the helpers of pages: the proxy (`proxy.ts`) runs it before any page and cannot read their headers. No `server-only` import, so it can run anywhere on the server side of Next.
 
 #### `export type Site`
-What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `docsUrl` (empty hides the docs link), `legal` (seller details).
+What `/api/site` returns: `setup` (first-run wizard needed), `local` (request came from the machine the server runs on), optional `setupToken` (the setup asks for the code `install.sh` printed), `language`, `public`, `landing`, `signIn`, `signUp`, `content` (the stored landing changes), optional `hero` (`SavedHero` of `hero.ts`: the order and the scenes behind the headline that are shown), `role` (`"main"` or `"node"`; a node has no site, every page is missing), and optional `unlimited` (all limits lifted, no plans to buy), `preRegistration` (a sign up leaves a request the admin lets in), `planRequests` (accounts may ask the admin for a plan with a form), `docsUrl` (empty hides the docs link), `legal` (seller details).
 
 #### `export const backendUrl`
 `process.env.ANSEKAI_BACKEND_URL` or `http://127.0.0.1:4000`.
@@ -404,7 +439,7 @@ Trap: the "local" regex treats any plain IPv4 address as local, so an IP-only pu
 Next only makes flat sitemaps, so the index and its parts are written by hand.
 
 #### `export function xml(body)`
-Returns a `Response` with the XML header line plus `body`, `Content-Type: application/xml; charset=utf-8` and `Cache-Control: public, max-age=3600`.
+Returns a `Response` with the XML header line plus `body`, `Content-Type: application/xml; charset=utf-8` and `Cache-Control: public, max-age=60`.
 
 #### `export function escape(text)`
 Escapes `& < > "` for XML (not the apostrophe).
@@ -494,7 +529,7 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 | `scriptUrl` (paddle.ts) | `https://cdn.paddle.com/paddle/v2/paddle.js` | Only place Paddle.js loads from |
 | World file format | magic `AWLD`, version 1, little endian, 4-byte aligned data | See `readWorld` and `writeWorld` |
 | `sitemapParts` | `pages`, `legal` | Parts of the sitemap index |
-| Sitemap cache | `public, max-age=3600` | One hour |
+| Sitemap cache | `public, max-age=60` | One minute |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Legal page URLs |
 | Plan prices | `$0`, `$49`, `$299` | In `plans` and in the pricing text of both languages |
 
@@ -515,6 +550,7 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 - `starter-code.ts` `pluginStarter` puts the name straight into Luau text.
 - `use-regions.ts` caches in module variables. Pings are not refreshed until the page reloads. A failed list is cached as `[]` too.
 - `readWorld` copies binary data with `slice`; for big meshes that doubles memory briefly.
+- `pages/worlds.ts`: `before` of a `view` has to be the heading of a section word for word, else the closer picture is left out without a message.
 - `modules.ts` ids must equal the ids the backend and `lib/auth.ts` types accept; a typo is a type error only where the type is used.
 
 ## How to change it
@@ -523,5 +559,6 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 2. Add a new landing section: add the key to `LandingContent`, a `visible` flag, defaults in `english` and `turkish`, the id to `sectionOrder`, and render it in `app/page.tsx` guarded by `content.<section>.visible`. Put pictures or numbers in `site-data.ts`, not in the text.
 3. Add a new module to the game menu: add a line to `gameModules` in `modules.ts` (id, label, path, group, deliveries, and `streams` or `httpOnly` if needed), add the matching page under `app/dashboard/games/[gameId]/<path>`, and make sure the id exists in the types of `lib/auth.ts` and in the backend. If it has new option lists (access levels, etc.), add an exported array here.
 4. Change the legal text: edit both languages in `legal.ts`, bump `legalVersion` to today's date and change the same version in the backend. Use only the five placeholders `{name}`, `{address}`, `{email}`, `{country}`, `{site}`.
-5. Add a new sitemap part: add its name to `sitemapParts` in `sitemaps.ts`, then handle it in `app/sitemaps/[name]/route.ts` and list it in `app/sitemap.xml/route.ts`.
-6. Change what a new script starts with: edit `pluginStarter`, `loopStarter` or `roomStarter` in `starter-code.ts`. Check the Luau API names against the server's Luau API first.
+5. Add an engine page, a comparison or a guide: write `pages/content/<slug>.ts`, add it to the map in `pages/content.ts` and an entry to the list in `pages/index.ts`, and give it a world in `pages/worlds.ts` with its three files in `public/worlds/`. The build stops when the world is missing. The route, the sitemap, `llms.txt` and the links at the foot follow from the list.
+6. Add a new sitemap part: add its name to `sitemapParts` in `sitemaps.ts`, then handle it in `app/sitemaps/[name]/route.ts` and list it in `app/sitemap.xml/route.ts`.
+7. Change what a new script starts with: edit `pluginStarter`, `loopStarter` or `roomStarter` in `starter-code.ts`. Check the Luau API names against the server's Luau API first.

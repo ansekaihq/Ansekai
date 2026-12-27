@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 187 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters)
+# backend-migrations — part 2: migrations 128 to 196 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 187, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 196, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -289,6 +289,37 @@ Changes a sentence on the pages `luau` and `files`: the code of a game the serve
 ### `187_unity_sdk_1_4_2.sql` — Unity install tag
 Replaces `#upm/v1.4.0` with `#upm/v1.4.2` on `unity-sdk`. Must come after 162.
 
+### `188_game_mail.sql`: the mail accounts of games and their mails
+Table `game_mail_accounts`: one mail address a developer connected to a game, with `host`, `port` (465, 587 or 2525), `username`, `password` (locked with the key of the server), `per_day` (what the provider takes in a day) and `is_main` (one of a game, by an index). `tested_at` is empty until a test came through, players get nothing before. `rest_until`, `rests`, `texts_refused`, `slow_until`, `served_at`, `last_stage` and `last_code` are the memory of the sender about the account.
+
+Table `game_mails`: a mail that waits and what became of the others. `type` is `reset`, `verify`, `change`, `move`, `custom` or `test`, `state` is `waiting`, `sent`, `unsure` or `failed`. `priority` puts codes first, `next_at` and `expires_at` say from when and until when it goes out, `dedupe_key` is the key code gave it (one of a player, but for failed ones). `to_address` is only there for a test: every other mail reads the address when it goes out. `player_id` has no foreign key on purpose, a mail written in the transaction of server code would make others wait for the player.
+
+Code: `backend/src/game_mail/`, see [backend-game-mail](../backend-game-mail/README.md).
+
+### `189_player_codes.sql`: a proven email and the codes for it
+`players.email_verified_at` is when a player proved the email. Players of Google with an address of `gmail.com` count as proven at once. `players.access_epoch` goes up whenever the old ways into an account close, like `users.access_epoch` of 178 does for accounts of the panel. Table `player_codes`: a ticket (its SHA-256) for a code, with its `purpose` (`reset`, `verify`, `change`), the address the code goes to, `from_address` and `both_codes` for a change, the `access_epoch` it was made with, `mailed`, `tries` and `expires_at`. The code itself isn't there, it is made from the ticket with a key on the disk of the server. Written by `players/codes.cpp`.
+
+### `190_mail_templates.sql`: what the mails of a game look like
+Tables `mail_templates` (the name code calls it, the newest `version`), `mail_template_versions` (`content` as JSONB, a save is a new row and none ever changes), `mail_images` (a PNG as bytes) and `mail_looks` (the color and the logo of the mails with codes). `game_mails` gets `template_id`, `template_version` and `params`, the values of the mail, which are emptied when it is done.
+
+### `191_mail_refusals.sql`: what a player doesn't want
+Table `mail_refusals`: a player said no to one template or to everything from one address, by their name and not by their id. Table `mail_links`: what the link below a mail stands for, under a random key of 256 bits. It has the mailbox the mail went to, so an old mailbox of a player changes nothing for the new one. `player_id` has no foreign key, the sender would wait for whoever holds the player.
+
+### `192_mail_template_images.sql`: which pictures a version shows
+`mail_template_versions.images` lists the pictures of a version, so the cleaning finds the ones no version has without reading texts. `mail_refusals.template_id` keeps the id beside the name and is part of the primary key: a no counts for this template whatever it is called later. Indexes for the cleaning and for the mails that wait with a version.
+
+### `193_mail_queue.sql`: the queue of the mails of games
+Done mails stay when their account is removed, so the key of a mail that went out and the ten a day of a player count on. `game_mail_accounts.texts_rest_until`: until when what code sends rests after refused texts, codes go on. Table `mail_template_names`: the names a template had. Indexes for the tests that wait and for old mails.
+
+### `194_mail_accounts_apart.sql`: a mail keeps the id of a removed account
+Drops the foreign key of `game_mails.account_id` and its index. Taking the id out of a month of mails would hold up everybody who waits for one of them.
+
+### `195_hero_scenes.sql`: the scenes of the landing
+`site_settings.hero` (JSONB, `{}`): the scenes behind the headline of the landing as the admin set them, with their order and texts. Empty shows the ones that come with the server. Table `hero_files`: the videos and pictures of new scenes (`kind`, `content_type`, `size`, `etag`), their bytes are in the file store under the same id. Code: `site/hero.cpp`.
+
+### `196_mail_docs.sql`: the docs of Mail
+Inserts the page `mail` (section Modules, position 170) with `ON CONFLICT (slug) DO NOTHING`. Changes `authentication`, `luau`, `plugins`, `kumi`, `web-sdk`, `godot-sdk`, `unity-sdk`, `native-sdk`, `errors`, `introduction` and `plans-and-billing` with `replace`: codes by mail, `ansekai.mail`, the hook `player.verified`, the calls of each SDK, the new error codes and the addresses of each plan. `unity-sdk` and `connections` also get a clearer example of rooms and how a browser joins a room.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -299,6 +330,11 @@ Replaces `#upm/v1.4.0` with `#upm/v1.4.2` on `unity-sdk`. Must come after 162.
 | `worlds.engine` | panel, unity, godot | Where a world came from |
 | `kick_suspicion` | 0 < x < 1 or NULL | Kick threshold |
 | `interest_radius` | 1 to 10000 or NULL | Meters |
+| `game_mail_accounts.port` | 465, 587, 2525 | Ports of a mail server |
+| `game_mail_accounts.per_day` | 1 to 10000000 | Mails the provider takes in a day |
+| `game_mails.state` | waiting, sent, unsure, failed | What became of a mail |
+| `player_codes.purpose` | reset, verify, change | What a code is for |
+| `mail_templates.name` | small letters, digits and `-`, 40 at most | What code calls a template |
 | Content limits (docs) | 5000 texts of 4 KB, 500 configs of 16 KB, 2 MB per language, last 50 versions | From the `content` page text, enforced in code (unclear: not checked here) |
 
 ## Things that bite
@@ -313,7 +349,7 @@ Replaces `#upm/v1.4.0` with `#upm/v1.4.2` on `unity-sdk`. Must come after 162.
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `178_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `197_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

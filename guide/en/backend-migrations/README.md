@@ -65,13 +65,16 @@ All paths are relative to this folder. Every migration has one short entry in a 
 | `185` | The files of a game, counted | [Part-2, Files](part-2.md#files) |
 | `186` | The pages about code that rests and the files of an account | [Part-2, Files](part-2.md#files) |
 | `187` | Which Unity package the docs install | [Part-2, Files](part-2.md#files) |
+| `188` to `194` | Mail accounts, mails, codes, templates, choices and links of games | [Part-2, Files](part-2.md#files) |
+| `195` | The scenes behind the headline of the landing | [Part-2, Files](part-2.md#files) |
+| `196` | The page about Mail, codes and the new calls in the docs | [Part-2, Files](part-2.md#files) |
 | `146`, `150` to `152`, `156`, `157` | Room end flag, worlds, room worlds, kick suspicion, cheat logs, interest radius | [part-2, Files](part-2.md#files) |
 | Constants and limits | Allowed values (tick rates, token days, kick suspicion...) | [part-1](part-1.md#settings-constants-and-limits), [part-2](part-2.md#settings-constants-and-limits) |
 | Traps | What breaks when you edit a written migration | [part-1](part-1.md#things-that-bite), [part-2](part-2.md#things-that-bite) |
 | Recipes | New table, docs change, Scylla table, widen a CHECK | [part-1](part-1.md#how-to-change-it), [part-2](part-2.md#how-to-change-it) |
 | Whole-module design | Flows, locks, failure, tests | [ARCHITECTURE.md](../../../backend/migrations/ARCHITECTURE.md) |
 
-Note: part-1 is titled "001 to 127" and part-2 "128 to 187". The folder `backend/migrations` holds files 001 to 187. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
+Note: part-1 is titled "001 to 127" and part-2 "128 to 196". The folder `backend/migrations` holds files 001 to 196. Part-1 lists the migrations in groups in some places (for example `096`/`098`, `104` to `107`); look for the number inside a group heading.
 
 ## Key concepts
 

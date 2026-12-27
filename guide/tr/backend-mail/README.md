@@ -2,7 +2,7 @@
 
 ## Bu modül nedir
 
-Ansekai bir oyun backend platformudur: geliştiriciler oyunlarını onunla yapar ve "panel" denen bir web sitesinden yönetir. Bu modül platformun e-postalarını gönderir: giriş kodları, hoş geldin mailleri, güvenlik bildirimleri, plan değişiklikleri, yöneticilere giden uyarılar.
+Ansekai bir oyun backend platformudur: geliştiriciler oyunlarını onunla yapar ve "panel" denen bir web sitesinden yönetir. Bu modül platformun e-postalarını gönderir: giriş kodları, hoş geldin mailleri, güvenlik bildirimleri, plan değişiklikleri, yöneticilere giden uyarılar. Bir oyunun oyuncularına giden mailleri başka bir modüldür, [backend-game-mail](../backend-game-mail/README.md): onlar geliştiricinin mail hesaplarından gider.
 
 Modül küçüktür: iki dosya var. `backend/include/ansekai/mail/mail.hpp` (herkese açık header) ve `backend/src/mail/mail.cpp` (bütün kod).
 
@@ -25,7 +25,7 @@ Kelimeler: "main", ana veritabanına ve panele sahip merkezi Ansekai sunucusudur
    SMTP sunucusu (core::Config içinde ayarlanır)
 ```
 
-- Kim çağırır: `src/main.cpp` (`configure`, `run`), `src/auth/codes.cpp` (`enabled`, `send`), `src/auth/routes.cpp` (`send`, `send_to_user`, `client_address`), `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/billing/billing.cpp`, `src/site/pre_registrations.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp` (ve bölüm dosyasına göre `src/site/alerts.cpp`, `src/site/notify.cpp`).
+- Kim çağırır: `src/main.cpp` (`configure`, `run`), `src/auth/codes.cpp` (`enabled`, `send`), `src/auth/routes.cpp` (`send`, `send_to_user`, `client_address`), `src/auth/deploy_keys.cpp`, `src/games/routes.cpp`, `src/usage/spend.cpp`, `src/billing/billing.cpp`, `src/site/pre_registrations.cpp`, `src/site/plan_requests.cpp`, `src/site/users.cpp`, `src/game_mail/routes.cpp` (bir oyunun mail hesabının değiştiğini sahibe söyler) (ve bölüm dosyasına göre `src/site/alerts.cpp`, `src/site/notify.cpp`).
 - Neyi çağırır: `core::Config` (SMTP ayarları), `db::Database` ve `db::thread_connection()`, `site::settings()` (sitenin dili), `auth::random_token` ve `auth::codes::kSignUp`, libcurl.
 
 ## Dosyalar

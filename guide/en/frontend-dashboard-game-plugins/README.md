@@ -42,9 +42,9 @@ Other sections of the part: [how it works](part-1.md#how-it-works-from-start-to-
 ## Key concepts
 
 - **Draft / live / off:** the editor text is a draft. "Publish" makes a numbered version that clients run. `liveVersion === null` = "Draft"; published and disabled = "Off"; published and enabled = "Live vN".
-- **Handler kinds:** `rpc` (shown "call", a function the game calls by name), `hook` (shown "event", runs when something happens), `job` (shown "timer", runs every N seconds).
+- **Handler kinds:** `rpc` (shown "call", a function the game calls by name), `hook` (shown "event", runs when something happens: `player.registered`, `player.signed_in` or `player.verified`), `job` (shown "timer", runs every N seconds).
 - **Own settings:** a plugin follows the Plugins module settings unless you turn on its own copy (module name `plugin:<pluginId>`).
-- **Test run:** "Try it" sends the editor text to the server; the server runs it and the UI says nothing is saved.
+- **Test run:** "Try it" sends the editor text to the server; the server runs it and the UI says nothing is saved. A mail the code sends in a test run doesn't go out either.
 - **Polling:** the list reloads every 10 seconds.
 
 ## Reading order for a newcomer

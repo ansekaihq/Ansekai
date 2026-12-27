@@ -12,7 +12,7 @@ Ansekai is a backend for multiplayer games. Words you need first:
 `frontend/src/lib` is the **toolbox of the website**. The website is a Next.js app in `Ansekai/frontend`. This folder holds plain TypeScript files that pages and components import. There is no server in it and no database. It does four kinds of work:
 
 1. **Ask the backend** over HTTP (`auth.ts`, `site-fetch.ts`, `site.ts`, `listing.ts`) and give back typed answers.
-2. **Hold words and data**: all texts in English and Turkish (`i18n.ts`, `landing.ts`, `legal.ts`), option lists (`modules.ts`, `countries.ts`), demo data (`site-data.ts`), starter scripts (`starter-code.ts`).
+2. **Hold words and data**: all texts in English and Turkish (`i18n.ts`, `landing.ts`, `legal.ts`), the engine pages, comparisons and guides (`pages/`), the scenes behind the headline (`hero.ts`), option lists (`modules.ts`, `countries.ts`), demo data (`site-data.ts`), starter scripts (`starter-code.ts`).
 3. **Format things for display**: money, dates, bytes, avatar letters, chart numbers (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`).
 4. **Small browser tools**: load Paddle.js, measure ping, find regions, read a world file, keep a safe return address after sign in, turn Markdown into safe HTML (`paddle.ts`, `ping.ts`, `use-regions.ts`, `world-file.ts`, `return-to.ts`, `markdown.ts`).
 
@@ -27,7 +27,7 @@ browser
 server.mjs (custom Next server, adds header x-ansekai-client = visitor address)
   |
   v
-proxy.ts --------> lib/site-fetch.ts (fetchSite, adminState)
+proxy.ts --------> lib/site-fetch.ts (fetchSite, adminState), lib/pages (which pages exist), lib/listing.ts (listed)
   |
   v
 app/*  pages and routes  ------------>  lib/*  (this module)
@@ -54,19 +54,21 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | `billing.ts` | Types of subscriptions, offers, balance; money and date text helpers | [part-1](part-1.md#ansekaifrontendsrclibbillingts--money-and-subscription-types-and-text-helpers) |
 | `countries.ts` | `countryCodes` (allowed buyer countries) and `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--buyer-countries) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--small-display-helpers) |
+| `hero.ts` | The scenes behind the headline of the landing, their rules and the script that picks one: `heroScenes`, `savedScenes`, `sceneToShow`, `heroStyle`, `heroPick` | [part-1](part-1.md#ansekaifrontendsrclibherots-the-scenes-behind-the-headline-of-the-landing) |
 | `i18n.ts` | All panel texts in English and Turkish, `Language`, `isLanguage` | [part-1](part-1.md#ansekaifrontendsrclibi18nts--texts-of-the-site-in-english-and-turkish) |
 | `initials.ts` | Two letters for an account without a picture | [part-1](part-1.md#ansekaifrontendsrclibinitialsts--letters-for-an-avatar) |
 | `known-apps.ts` | Logos of AI apps that connect over MCP, `knownApp` | [part-1](part-1.md#ansekaifrontendsrclibknown-appsts--logos-of-ai-apps) |
 | `landing.ts` | Every word of the landing page, both languages, and the merge of admin edits | [part-2](part-2.md#frontendsrcliblandingts--every-word-of-the-landing-page-in-english-and-turkish-plus-the-merge-logic) |
 | `legal.ts` | Terms, privacy and refund text, both languages, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--terms-privacy-policy-and-refund-policy-in-english-and-turkish) |
 | `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--what-paddle-sells-and-whether-search-engines-may-list-the-site) |
-| `markdown.ts` | `renderMarkdown`: Markdown to safe HTML | [part-2](part-2.md#frontendsrclibmarkdownts--turns-docs-markdown-into-safe-html) |
+| `markdown.ts` | `renderMarkdown` and `renderInline`: Markdown to safe HTML | [part-2](part-2.md#frontendsrclibmarkdownts--turns-docs-markdown-into-safe-html) |
 | `metrics.ts` | Chart types and number formatters | [part-2](part-2.md#frontendsrclibmetricsts--types-and-number-formatters-for-the-charts) |
 | `modules.ts` | Game modules menu and option lists of module settings | [part-2](part-2.md#frontendsrclibmodulests--the-option-lists-of-module-settings) |
+| `pages/` | The engine pages, comparisons and guides: the list, their content and types, and the place (pictures and colors) of each | [part-2](part-2.md#frontendsrclibpages-engine-pages-comparisons-and-guides) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, checkout types | [part-2](part-2.md#frontendsrclibpaddlets--loads-paddlejs-and-shares-its-events) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--measure-the-ping-from-this-browser-to-a-server) |
 | `return-to.ts` | `safeReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--where-a-sign-in-goes-on-to) |
-| `site-data.ts` | Demo pictures, chart numbers, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-plan-table-code-samples) |
+| `site-data.ts` | `siteDescription`, `pictureAlt`, demo pictures, chart numbers, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-plan-table-code-samples) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--ask-the-backend-about-the-site-and-the-admin-state) |
 | `site.ts` | Page-side `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--the-page-side-version-of-fetchsite) |
 | `sitemaps.ts` | Hand-written sitemap XML helpers | [part-2](part-2.md#frontendsrclibsitemapsts--hand-written-sitemaps) |

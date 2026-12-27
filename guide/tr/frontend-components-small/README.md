@@ -2,11 +2,12 @@
 
 ## Bu modül nedir
 
-Ansekai, bu deponun oyun backend platformudur. Web sitesi ve paneli (oyun sahibinin oyununu yönettiği kontrol ekranı) `Ansekai/frontend` içindeki bir Next.js ve React uygulamasıdır. Bu modül, `Ansekai/frontend/src/components` altındaki beş küçük bileşen klasörüdür:
+Ansekai, bu deponun oyun backend platformudur. Web sitesi ve paneli (oyun sahibinin oyununu yönettiği kontrol ekranı) `Ansekai/frontend` içindeki bir Next.js ve React uygulamasıdır. Bu modül, `Ansekai/frontend/src/components` altındaki altı küçük bileşen klasörüdür:
 
 - `billing`: harcama limitini gösteren ve değiştiren tek bir kart.
 - `legal`: çerez bildirimi, yasal belge bağlantıları ve ortak yasal sayfa.
 - `motion`: sayfa geçişi, kaydırınca belirme, yumuşak kaydırma, eğilen kart.
+- `pages`: motor sayfalarının, karşılaştırmaların ve rehberlerin şablonu, kullandığı sürgü ve açılır kutuyla birlikte, ve sitenin alt kısmı.
 - `ui`: küçük, yeniden kullanılabilir kontroller (ok, onay kutusu, select, anahtar, diyalog, menü...).
 - `world`: açılış sayfasındaki 3B parçacık küresi.
 
@@ -17,14 +18,16 @@ Bunlar tek bir özellik değildir. Büyük sayfaların kullandığı küçük or
 ```
 app/layout.tsx          CookieNotice, IrisTransition, SmoothScroll bağlar
 app/dashboard/layout    ReturnAfterSignIn bağlar
-app/page.tsx (açılış)   ScrollWorld, Reveal, TiltCard kullanır
+app/page.tsx (açılış)   ScrollWorld, Reveal, TiltCard, PageLinks kullanır
 app/terms|privacy|refunds  LegalPage + legalMetadata çağırır
+app/engines|compare|guides  Article + articleMetadata çağırır
 hesap + oyun ayar sayfaları  SpendLimit kullanır
 panel sayfaları, admin paneli  ui/* kontrollerini kullanır
         |
         v
 bu modül  --çağırır-->  lib/billing, lib/legal, lib/site, lib/return-to,
-                        lib/known-apps, components/site/use-language,
+                        lib/known-apps, lib/pages, lib/markdown, lib/i18n,
+                        components/site/use-language,
                         POST /api/billing/limit ve /api/billing/game-limit
 ```
 
@@ -38,7 +41,7 @@ Tüm ayrıntılar [part-1.md](part-1.md) içindedir.
 |---|---|---|
 | `billing/spend-limit.tsx` | `SpendLimit`, `kAccountSteps`, `kGameSteps`, `problems`, `save`, `retry` | [billing](part-1.md#billing) |
 | `billing/spend-limit.module.css` | kart, rozet, kullanım çubuğu stilleri | [billing](part-1.md#billing) |
-| `legal/cookie-notice.tsx` | `CookieNotice`, `seenKey`, `close` | [legal](part-1.md#legal) |
+| `legal/cookie-notice.tsx` | `CookieNotice`, `Notice`, `seenKey`, `close` | [legal](part-1.md#legal) |
 | `legal/legal-links.tsx` | `LegalLinks` | [legal](part-1.md#legal) |
 | `legal/legal-page.tsx` | `LegalPage`, `legalMetadata`, `names`, `updated` | [legal](part-1.md#legal) |
 | `legal/*.module.css` | bildirim çubuğu ve yasal sayfa stilleri | [legal](part-1.md#legal) |
@@ -49,6 +52,11 @@ Tüm ayrıntılar [part-1.md](part-1.md) içindedir.
 | `motion/smooth-scroll.tsx` | `SmoothScroll` | [motion](part-1.md#motion) |
 | `motion/tilt-card.tsx` | `TiltCard`, `maxDegrees` | [motion](part-1.md#motion) |
 | `motion/*.module.css` | iris, reveal, tilt stilleri | [motion](part-1.md#motion) |
+| `pages/article.tsx` | `Article`, `articleMetadata`, `articleSlugs`, `Choices`, `Part`, `Piece`, `Table`, `StructuredData` | [pages](part-1.md#pages) |
+| `pages/slider.tsx` | `Slider`: aralarında tutamaçlarla iki ya da üç tarafın resimleri | [pages](part-1.md#pages) |
+| `pages/fold.tsx` | `Fold`: hareketle açılan bir `details` | [pages](part-1.md#pages) |
+| `pages/page-links.tsx` | `PageLinks`: açılış sayfasının ve bu sayfaların alt kısmı | [pages](part-1.md#pages) |
+| `pages/*.module.css` | sayfa, sürgü, açılır kutu ve alt kısım | [pages](part-1.md#pages) |
 | `ui/app-mark.tsx` | `AppMark` | [ui](part-1.md#ui) |
 | `ui/arrow.tsx`, `ui/more-icon.tsx` | `Arrow`, `MoreIcon` | [ui](part-1.md#ui) |
 | `ui/check.tsx` | `Check` | [ui](part-1.md#ui) |
@@ -73,6 +81,7 @@ Ayrıca: [sabitler tablosu](part-1.md#ayarlar-sabitler-ve-limitler), [tuzaklar](
 - Iris: sayfa değişirken ekranı kaplayan mürekkep dairesi.
 - Azaltılmış hareket: kullanıcının `prefers-reduced-motion` ayarı; motion parçaları buna uyar.
 - Node ve main: node oyunculara hizmet eder ve sitesi yoktur; bu yüzden `LegalPage` orada bulunamadı döndürür.
+- Sayfanın dünyası: bir motor sayfasının, karşılaştırmanın ya da rehberin resimleri ve renkleri, `lib/pages/worlds.ts` içinden.
 - Shader: ekran kartında çalışan küçük program; küre GPU üzerinde şekil değiştirir.
 
 ## Yeni biri için okuma sırası
@@ -81,7 +90,8 @@ Ayrıca: [sabitler tablosu](part-1.md#ayarlar-sabitler-ve-limitler), [tuzaklar](
 2. `ui`: en kolay parçalar.
 3. `motion`: iris, reveal, kaydırma.
 4. `legal` ve `billing`: sunucuyla ya da site kurulumuyla konuşan parçalar.
-5. `world`: en zoru, en sonda.
-6. Sonra [ARCHITECTURE-small.tr.md](../../../frontend/src/components/ARCHITECTURE-small.tr.md).
+5. `pages`: önce `page-links.tsx`, sonra yanında `lib/pages` ile `article.tsx`.
+6. `world`: en zoru, en sonda.
+7. Sonra [ARCHITECTURE-small.tr.md](../../../frontend/src/components/ARCHITECTURE-small.tr.md).
 
 İngilizce sürüm: [../../en/frontend-components-small/README.md](../../en/frontend-components-small/README.md).

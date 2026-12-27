@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 187 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar)
+# backend-migrations — bölüm 2: 128 ile 196 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 187 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 196 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -289,6 +289,37 @@ Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. 
 ### `187_unity_sdk_1_4_2.sql` — Unity kurulum etiketi
 `unity-sdk` üzerinde `#upm/v1.4.0` değerini `#upm/v1.4.2` ile değiştirir. 162'den sonra gelmelidir.
 
+### `188_game_mail.sql`: oyunların mail hesapları ve mailleri
+`game_mail_accounts` tablosu: bir geliştiricinin oyununa bağladığı bir mail adresi; `host`, `port` (465, 587 ya da 2525), `username`, `password` (sunucunun anahtarıyla kilitli), `per_day` (sağlayıcının günde aldığı) ve `is_main` (bir indeksle oyun başına bir tane). `tested_at` bir deneme ulaşana kadar boştur, ondan önce oyunculara bir şey gitmez. `rest_until`, `rests`, `texts_refused`, `slow_until`, `served_at`, `last_stage` ve `last_code`, göndericinin hesap hakkındaki belleğidir.
+
+`game_mails` tablosu: bekleyen bir mail ve diğerlerinin ne olduğu. `type`, `reset`, `verify`, `change`, `move`, `custom` ya da `test`; `state`, `waiting`, `sent`, `unsure` ya da `failed` olur. `priority` kodları öne alır, `next_at` ve `expires_at` ne zamandan ne zamana kadar gidebileceğini söyler, `dedupe_key` kodun verdiği key'dir (başarısızlar dışında oyuncu başına bir tane). `to_address` yalnız bir denemede vardır: diğer her mail adresi giderken okur. `player_id`'nin bilerek yabancı anahtarı yoktur; sunucu kodunun transaction'ında yazılan bir mail başkalarını oyuncu için bekletirdi.
+
+Kod: `backend/src/game_mail/`, bkz. [backend-game-mail](../backend-game-mail/README.md).
+
+### `189_player_codes.sql`: kanıtlanmış bir e-posta ve onun kodları
+`players.email_verified_at`, bir oyuncunun e-postasını ne zaman kanıtladığıdır. `gmail.com` adresi olan Google oyuncuları hemen kanıtlanmış sayılır. `players.access_epoch`, bir hesaba giren eski yollar her kapandığında artar; 178'in `users.access_epoch`'u panel hesapları için aynısını yapar. `player_codes` tablosu: bir kod için bilet (SHA-256'sı), `purpose`'u (`reset`, `verify`, `change`), kodun gittiği adres, bir değişiklik için `from_address` ve `both_codes`, yapıldığı `access_epoch`, `mailed`, `tries` ve `expires_at`. Kodun kendisi orada yoktur, sunucunun diskindeki bir anahtarla biletten yapılır. `players/codes.cpp` yazar.
+
+### `190_mail_templates.sql`: bir oyunun mailleri nasıl görünür
+`mail_templates` (kodun söylediği ad, en yeni `version`), `mail_template_versions` (JSONB olarak `content`; her kayıt yeni bir satırdır ve hiçbiri değişmez), `mail_images` (bayt olarak bir PNG) ve `mail_looks` (kodlu maillerin rengi ve logosu) tabloları. `game_mails`, `template_id`, `template_version` ve mail bitince boşalan değerleri tutan `params` sütunlarını alır.
+
+### `191_mail_refusals.sql`: bir oyuncunun istemedikleri
+`mail_refusals` tablosu: bir oyuncu tek bir şablona ya da bir adresten gelen her şeye hayır dedi, id'leriyle değil adlarıyla. `mail_links` tablosu: bir mailin altındaki linkin neyi temsil ettiği, 256 bitlik rastgele bir anahtarla. Mailin gittiği posta kutusunu tutar, bu yüzden bir oyuncunun eski posta kutusu yenisi için hiçbir şeyi değiştirmez. `player_id`'nin yabancı anahtarı yoktur, gönderici oyuncuyu tutanı beklerdi.
+
+### `192_mail_template_images.sql`: bir sürüm hangi resimleri gösterir
+`mail_template_versions.images` bir sürümün resimlerini listeler; böylece temizlik, hiçbir sürümün göstermediği resimleri metin okumadan bulur. `mail_refusals.template_id` adın yanında id'yi tutar ve birincil anahtarın parçasıdır: bir hayır, sonra adı ne olursa olsun bu şablon için geçerlidir. Temizlik ve bir sürümle bekleyen mailler için indeksler.
+
+### `193_mail_queue.sql`: oyunların maillerinin kuyruğu
+Biten mailler hesapları kaldırılınca kalır; böylece giden bir mailin key'i ve bir oyuncunun günlük on maili sayılmaya devam eder. `game_mail_accounts.texts_rest_until`: reddedilen metinlerden sonra kodun gönderdiklerinin ne zamana kadar dinlendiği, kodlar devam eder. `mail_template_names` tablosu: bir şablonun taşıdığı adlar. Bekleyen denemeler ve eski mailler için indeksler.
+
+### `194_mail_accounts_apart.sql`: bir mail kaldırılan hesabın id'sini tutar
+`game_mails.account_id`'nin yabancı anahtarını ve indeksini kaldırır. Id'yi bir aylık mailden çıkarmak, onlardan birini bekleyen herkesi bekletirdi.
+
+### `195_hero_scenes.sql`: landing'in sahneleri
+`site_settings.hero` (JSONB, `{}`): landing başlığının arkasındaki sahneler, adminin ayarladığı gibi, sıraları ve metinleriyle. Boşsa sunucuyla gelenler gösterilir. `hero_files` tablosu: yeni sahnelerin videoları ve resimleri (`kind`, `content_type`, `size`, `etag`), baytları aynı id ile dosya deposundadır. Kod: `site/hero.cpp`.
+
+### `196_mail_docs.sql`: Mail'in belgeleri
+`mail` sayfasını (Modules bölümü, konum 170) `ON CONFLICT (slug) DO NOTHING` ile ekler. `authentication`, `luau`, `plugins`, `kumi`, `web-sdk`, `godot-sdk`, `unity-sdk`, `native-sdk`, `errors`, `introduction` ve `plans-and-billing` sayfalarını `replace` ile değiştirir: maille gelen kodlar, `ansekai.mail`, `player.verified` hook'u, her SDK'nın çağrıları, yeni hata kodları ve her planın adresleri. `unity-sdk` ve `connections` ayrıca odalar için daha açık bir örnek ve bir tarayıcının odaya nasıl katıldığını alır.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -299,6 +330,11 @@ Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. 
 | `worlds.engine` | panel, unity, godot | Bir world'ün nereden geldiği |
 | `kick_suspicion` | 0 < x < 1 ya da NULL | Atma eşiği |
 | `interest_radius` | 1 ile 10000 arası ya da NULL | Metre |
+| `game_mail_accounts.port` | 465, 587, 2525 | Bir mail sunucusunun portları |
+| `game_mail_accounts.per_day` | 1 ile 10000000 arası | Sağlayıcının günde aldığı mailler |
+| `game_mails.state` | waiting, sent, unsure, failed | Bir mailin ne olduğu |
+| `player_codes.purpose` | reset, verify, change | Bir kodun ne için olduğu |
+| `mail_templates.name` | küçük harf, rakam ve `-`, en çok 40 | Kodun bir şablona verdiği ad |
 | Content sınırları (docs) | 4 KB'lık 5000 metin, 16 KB'lık 500 yapılandırma, dil başına 2 MB, son 50 sürüm | `content` sayfası metninden, kodda uygulanır (belirsiz: burada kontrol edilmedi) |
 
 ## Isıran şeyler
@@ -313,7 +349,7 @@ Bir oyunun tuttuğu, her satır için değil her ifade için bir kez sayılır. 
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `178_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `197_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

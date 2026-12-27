@@ -221,6 +221,16 @@ Kayıtlar için bekleme listesini kanıtlar:
 #### `test_numbers(admin, path)`
 Açılış sayfasındaki sayılar şeridini (`/api/site/numbers`) kanıtlar: main her dakika sayar (testlerde bir saniye); `games` hazır ve silinmemiş oyunların sayısına eşittir, `matches` bir tamsayıdır, `uptime` (0,1] aralığındadır; bağlı bir istemci `online` değerini artırır ve ayrılmak düşürür; `rooms` içine eklenen bir oda 25 saatten eski olana kadar bir maç sayılır; yönetici oyunları `/api/admin/games` adresinde yalnızca yönetici yolunda listeler; `/api/network/numbers` dışarıdakiler için 404'tür; test sonunda kendi oyununu siler.
 
+#### `test_hero(admin, path)`
+Landing başlığının arkasındaki sahneleri kanıtlar (`/api/admin/hero`, `/api/admin/hero/upload`, `/api/site/hero`):
+- Yalnız admin girer: başka bir hesap, yolsuz bir istek ve giriş yapmamış biri 404, başka bir sitenin sayfası 403 alır.
+- Video ya da resim olmayan şey, kendine ne derse desin ilk baytlarından reddedilir; çok büyük dosyalar da (413). Hiçbiri `hero_files`'ta satır bırakmaz.
+- Bir sahnenin her alanı kontrol edilir: id, sözler, gökyüzü, odak, metinler ve dosyalar. Hiçbir sahne iki kez olmaz, en çok yirmi, biri gösterilir, sıra `turn` ya da `random`'dır.
+- Ziyaretçi yalnız gösterilen sahneleri, admin hepsini alır. Bir dosya ancak kaydedilmiş bir sahnede olunca açılır.
+- Videonun tamamı, `Range` ile bir parçası (206 ve 416), etag'iyle 304 ve tarayıcının onu başka bir şey olarak açmamasını sağlayan başlıklar.
+- Açık olmayan bir sitede bir yabancı ne sahneleri ne dosyalarını alır.
+- Hiçbir sahnenin taşımadığı bir dosya gider; yeni getirilen bir dosya sonraki kayıt için kalır ve bir gün sonra gider.
+
 ### `Ansekai/backend/tests/e2e/wire.py` — odaların ikili biçimi ve QUIC varint'leri, bir istemcinin yazdığı gibi
 
 Bir test değildir. Testlerin `from wire import *` ile içe aktardığı bir yardımcıdır (burada `sync.py` ve `usage.py`, ayrıca başka dosyaların yanı sıra `rooms.py`). Üstteki uzun import bloğu diğer e2e dosyalarıyla ortak şablon koddur; gerçekten yalnızca `struct` gerekir.

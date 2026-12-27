@@ -2,9 +2,9 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir (arka uç): oyun geliştiricileri bir web panelinde (dashboard) bir "oyun" oluşturur, sonra ona özellikler açar. Her özellik bir "modül"dür (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms ve benzerleri). "Plugin", bir istemci çağırdığında sunucuda çalışan bir Luau betiğidir (script). "Loop", saniyede birçok kez çalışan bir Luau betiğidir (bir "tick"). "Room", oyuncuların katıldığı kısa ömürlü bir maçtır. "Kumi" görsel betik aracıdır: düğümler (node) ve teller çizersiniz, Kumi Luau kodunu sizin yerinize yazar. "Luau", tüm sunucu betiklerinde kullanılan Lua lehçesidir. "Main" ana sunucudur, "node" ise bir bölgedeki oyun sunucusudur; panel, frontend'in Next.js sunucusuyla konuşur ve o sunucunun `/api/...` yolları çağrıları iletir.
+Ansekai bir oyun backend'idir (arka uç): oyun geliştiricileri bir web panelinde (dashboard) bir "oyun" oluşturur, sonra ona özellikler açar. Her özellik bir "modül"dür (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms, Mail ve benzerleri). "Plugin", bir istemci çağırdığında sunucuda çalışan bir Luau betiğidir (script). "Loop", saniyede birçok kez çalışan bir Luau betiğidir (bir "tick"). "Room", oyuncuların katıldığı kısa ömürlü bir maçtır. "Kumi" görsel betik aracıdır: düğümler (node) ve teller çizersiniz, Kumi Luau kodunu sizin yerinize yazar. "Luau", tüm sunucu betiklerinde kullanılan Lua lehçesidir. "Main" ana sunucudur, "node" ise bir bölgedeki oyun sunucusudur; panel, frontend'in Next.js sunucusuyla konuşur ve o sunucunun `/api/...` yolları çağrıları iletir.
 
-Bu bölüm `frontend/src/app/dashboard/games/[gameId]` klasörünün en üst seviyesidir. Tek bir modülün sayfasını içermez (onlar `data`, `realtime`, `plugins`, `loops`, `rooms`, `stats`, `settings` gibi alt klasörlerdedir). Hepsinin ortak kullandığı parçaları içerir: sayfa çerçevesi (layout, yan menü, ana sayfa), kullanım ve fatura paneli, etkinlik grafikleri, her modülde bulunan "ayar çarkı" penceresi, veri modüllerinin kullandığı erişim kuralı ve JSON değer düzenleyicileri ve tüm betik düzenleyicisi (Luau tamamlamalı bir metin düzenleyici ile Kumi düğüm düzenleyicisi ve ikisi arasındaki geçiş).
+Bu bölüm `frontend/src/app/dashboard/games/[gameId]` klasörünün en üst seviyesidir. Tek bir modülün sayfasını içermez (onlar `data`, `realtime`, `plugins`, `loops`, `rooms`, `mail`, `stats`, `settings` gibi alt klasörlerdedir). Hepsinin ortak kullandığı parçaları içerir: sayfa çerçevesi (layout, yan menü, ana sayfa), kullanım ve fatura paneli, etkinlik grafikleri, her modülde bulunan "ayar çarkı" penceresi, veri modüllerinin kullandığı erişim kuralı ve JSON değer düzenleyicileri ve tüm betik düzenleyicisi (Luau tamamlamalı bir metin düzenleyici ile Kumi düğüm düzenleyicisi ve ikisi arasındaki geçiş).
 
 Buradaki her şey Next.js (App Router) içinde bir React bileşenidir. `"use client"` ile işaretli dosyalar tarayıcıda çalışır. Bu işaret olmayanlar (`layout.tsx`, `page.tsx`) sunucuda çalışır. Tarayıcı bileşenleri oyun sunucularıyla asla doğrudan konuşmaz. Aynı sitenin `/api/game/...` veya `/api/games/...` yollarını çağırır ve küçük bir durum gösterir. Yol işleyicilerinin (route handler) kendisi bu parçanın dışındadır.
 
@@ -106,10 +106,11 @@ Her biri, noktadan sonra gösterilen bir tamamlama listesidir:
 - `physicsMembers` (`ansekai.physics`): Jolt Physics (3D) için `world`; world ve body yöntemlerini sayan uzun yardım metniyle, `maxBodies` varsayılanı 1024, en fazla 4096.
 - `physics2dMembers` (`ansekai.physics2d`): Box2D (2D) için `world`.
 - `roomsMembers` (`ansekai.rooms`): create, add, close, list.
+- `mailMembers` (`ansekai.mail`): send (bir oyuncu ve seçenekler: template, params, from ve key; true ya da false ve nedeni).
 - `roomMembers` (`ansekai.room`): id, data, players, send, broadcast, kick, close ve bir ad alanı (namespace) olarak `sync`.
 - `syncMembers` (`ansekai.room.sync`): position, objects (senkronize nesneler; "sync" fizik/nesne eşitleme özelliğidir).
 - `pluginMembers`: rpc, on, every (bir zamanlayıcı, en fazla 60 saniye).
-- `sharedMembers`: fail, log ve data, realtime, storage, cache, physics, physics2d, rooms ad alanları.
+- `sharedMembers`: fail, log ve data, realtime, storage, cache, physics, physics2d, rooms, mail ad alanları.
 - `loopMembers`: tick, start, stop.
 - `roomEvents`: `on` (join, leave veya üçüncü bir argümanlı message) ve `room`.
 - `pluginContext`, `loopContext`, `roomContext`: `ctx` argümanının alanları (player, plugin; tick, rate, loop; tick, rate, room).
@@ -125,7 +126,7 @@ Sunulan global fonksiyonlar (assert, error, pairs, pcall, print, tostring, typeo
 `continue` dahil Luau anahtar sözcükleri.
 
 #### `const hooks`
-Plugin'lerde `ansekai.on("...")` için iki hook adı: `player.registered` ve `player.signed_in`.
+Plugin'lerde `ansekai.on("...")` için üç hook adı: `player.registered`, `player.signed_in` ve `player.verified` (oyuncu e-postasını bir kodla kanıtladıktan sonra).
 
 #### `const codeBlocks`, `pluginBlocks`, `loopBlocks`, `roomBlocks`
 Tüm bir bloğu yazmak için snippet şablonları: if, for, function, local function (ortak); rpc, hook, job (plugin'ler); tick, start, stop (loop'lar); join, message, leave artı loop blokları (room'lar).
@@ -202,10 +203,13 @@ Kumi çizilmiş bir grafiği Luau'ya çevirir. Bu dosya, React Flow (`@xyflow/re
 Bir tuval düğümünün verisi: `{ type, values }`; `KumiNode`, `"kumi"` türünde bir React Flow düğümüdür.
 
 #### `type Shared` ve `SharedContext`
-Her düğüm görünümünün ihtiyaç duyduğu şeyler: `variables`, `connected` (bir telin ulaştığı girişler için `node:pin` kümesi), `linked` (teli olan her pin, dolu çizilir), `problems` (düğüm id'si başına mesajlar), `broken` (son sunucu hatasının düğümü), `setValue`. Bir düğümü sürüklemek diğerlerini yeniden kurmasın diye context ile verilir.
+Her düğüm görünümünün ihtiyaç duyduğu şeyler: `variables`, `connected` (bir telin ulaştığı girişler için `node:pin` kümesi), `linked` (teli olan her pin, dolu çizilir), `problems` (düğüm id'si başına mesajlar), `broken` (son sunucu hatasının düğümü), `setValue` ve `mail` (null ya da oyunun Mail sayfasında olanlar). Bir düğümü sürüklemek diğerlerini yeniden kurmasın diye context ile verilir.
+
+#### `type Mail`
+`{ addresses, templates }`: bağlı adresler ve her şablon için adı ile virgülle birleştirilmiş parametre adları. Send mail düğümleri içindir. Cevapların `Account` ve `Listed` türleri `mail` klasöründen yalnızca tür olarak gelir.
 
 #### `export const categoryColors`
-Düğüm kategorisi başına renk (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, This room, Server). Dışa aktarılır, ama başka hiçbir dosya kullanmaz (grep).
+Düğüm kategorisi başına renk (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server). Dışa aktarılır, ama başka hiçbir dosya kullanmaz (grep).
 
 #### `const pinColors`
 Pin türü başına renk: exec, any, number, string, boolean, table, vector, world, body, world2d, body2d.
@@ -227,12 +231,13 @@ Sınıfı (exec için kapsül, veri için halka; bağlıysa dolu) ve `--pin` CSS
 
 #### `function FieldInput({ node, field, value })`
 Bir düğümün başlık alanındaki tek bir alanı çizer: boolean için onay kutusu, select için açılır liste (`variable` adlı alan grafiğin değişkenlerini, `hook` adlı alan hook'ları, aksi halde `field.options` listeler) veya metin/sayı girişi. Boş bir sayı kutusu null olur.
+Send mail'in `template` ve `from` alanları `shared.mail` üzerinde birer açılır listedir: şablon adları ve en başta "The one for codes" (boş değer) olmak üzere bağlı adresler. Düğümde yazan ama oyunda artık olmayan bir ad listede kalır, böylece okunabilir. Bir şablon seçmek gizli `params` alanına onun parametrelerini de yazar ve düğüm onların girişlerini alır.
 
 #### `function InlineValue({ node, pin, value })`
 Teli olmayan bir giriş pini için: boolean için onay kutusu, number, string veya any için bir giriş; diğer türler için (table, vector...) hiçbir şey.
 
 #### `const KumiNodeView`
-Düğüm bileşeni (memoized). Türün tanımı yoksa "Unknown node" gösterir. Bir `symbol`'ü olan düğüm (+ gibi operatörler) kompakt çizilir: girişler, sembol, bir çıkış. Diğer düğümler bir başlık (nokta, başlık; get/set variable düğümleri değişken adını gösterir), alanlar (get/set variable için yalnızca `variable` alanı), solda girişler, sağda çıkışlar ve alt bilgi olarak ilk sorunu gösterir. Sorunu olan veya sunucu hatası olan bir düğüm hatalı stille çizilir. Saf (pure) düğümler ekstra bir sınıf alır.
+Düğüm bileşeni (memoized). Türün tanımı yoksa "Unknown node" gösterir. Bir `symbol`'ü olan düğüm (+ gibi operatörler) kompakt çizilir: girişler, sembol, bir çıkış. Diğer düğümler bir başlık (nokta, başlık; get/set variable düğümleri değişken adını gösterir), alanlar (get/set variable için yalnızca `variable` alanı, `hidden` olan bir alan asla), solda girişler, sağda çıkışlar ve alt bilgi olarak ilk sorunu gösterir. Send mail düğümü, şablonu ya da adresi Mail sayfasında artık yoksa bunu da orada söyler; şablonunun parametreleri değiştiyse onları alan bir düğme gösterir. Sorunu olan veya sunucu hatası olan bir düğüm hatalı stille çizilir. Saf (pure) düğümler ekstra bir sınıf alır.
 
 #### `const nodeTypes`
 React Flow için `{ kumi: KumiNodeView }`.
@@ -252,6 +257,7 @@ Grafiğin değişkenler paneli: isim, tür, başlangıç değeri (boolean için 
 #### `function Canvas(props)`
 Ana düzenleyici. State: nodes, edges, variables, `showCode`, `dropped`. `first`, `start`'tan bir kez hesaplanır. `graph` (state'ten) ve `compiled` (`compile(graph, kind)`) memoize edilir. Bir effect, `onChange(graph, compiled)` işlevini yalnızca grafiğin JSON'u bir öncekinden farklıysa gönderir (böylece açmak değişiklik sayılmaz). `broken`, `nodeOfError` ile bulunur.
 - `setValue`: bir düğümün tek bir değerini günceller.
+- `mail`: grafikte bir `mail.send` düğümü olduğunda bir effect `GET /api/game/mail` ve `GET /api/game/mail/templates` ister (oyun kimliği `useParams`'tan gelir), adresleri ve şablonları tutar. Böyle bir düğümü olmayan grafik hiçbir şey istemez. Cevap gelmezse düğümler ellerindekini korur.
 - `shared`: context'i kurar (düğüm başına sorunlar, connected/linked pin kümeleri).
 - `add(def, at?)`: tuval merkezine veya verilen bir noktaya düğüm ekler; get/set variable düğümleri ilk değişkeni alır; yeni düğüm seçilir.
 - `connect(connection, known?)`: bir tel ekler; bir giriş yalnızca bir tel kabul eder ve bir exec çıkışı tek bir düğüme gider, bu yüzden aynı pindeki eski teller kaldırılır.
@@ -395,7 +401,7 @@ Tuzak: pencerenin state'i bir kez başlatılır, bu yüzden bir üst bileşen ba
 | name box `maxLength` | 256 | Kural ve değer isimleri |
 | delete delay text | 60 gün | DeleteGame'de gösterilir (sunucu değeri belirsiz) |
 | Kumi `minZoom` | 0.2 | En düşük tuval yakınlaştırması |
-| API routes called | /api/game/module, limits, usage, metrics, delete, /api/games/keep | Sunucu tarafı, bu parçanın dışında |
+| API routes called | /api/game/module, limits, usage, metrics, delete, mail, mail/templates, /api/games/keep | Sunucu tarafı, bu parçanın dışında |
 
 ## Dikkat edilecek tuzaklar
 
@@ -404,12 +410,13 @@ Tuzak: pencerenin state'i bir kez başlatılır, bu yüzden bir üst bileşen ba
 - `ModuleSettings.save` istekleri zincirler. Zincirin dışında yeni fetch'leri beklemeyin (await), yoksa "son tıklama kazanır" kuralı bozulur.
 - `ExclusiveSwitch.send` tüm modül yapılandırmasını yeniden gönderir; bir modülün yapılandırmasına yeni bir alan eklerseniz onu hem buraya hem `ModuleSettings.save`'e eklemelisiniz, yoksa diğer çağrı onu sıfırlar.
 - `completions.ts` sandbox'ın elle yazılmış bir kopyasıdır. Luau sandbox'ına eklenip buraya eklenmeyen bir fonksiyon basitçe önerilmez; burada listelenip sandbox'ta olmayan bir fonksiyon önerilir ve çalışma zamanında (run time) başarısız olur.
+- Send mail düğümü, şablon seçildiği andaki parametre adlarını tutar. Sonradan eklenen ya da adı değişen bir parametre düğüme ancak üstündeki düğmeyle girer, o zamana kadar e-posta `missing_param` ile reddedilir.
 - `starters` iki kez vardır (`script-area.tsx` ve `kumi-area.tsx`) ve aynı değerleri taşır; ikisini de uyumlu tutun.
 - Tarayıcı modu geçişleri: WebTransport ve WebSocket'ten en az biri açık kalmalıdır.
 - Kurallardaki ve değerlerdeki isimler yalnızca harf, rakam ve `_ - . :` kullanır; aksi halde sunucu 400 döner.
 - `ValueEditor` okuduğu sürümle yazar; 409, oyunun onu değiştirdiği anlamına gelir ve kullanıcı yeniden açmalıdır.
 - Sayı girişleri `valueAsNumber` kullanır, bu yüzden boş bir kutu NaN verir.
-- `game.module.css` ve `kumi.module.css` dosyaları (aynı klasörde, bu parçada değil) bu bileşenleri biçimlendirir: `game.module.css` kabuğu, menü içeriğini, kartları, modalı, anahtarları, kuralları, ölçeri ve grafikleri kapsar; `kumi.module.css` Kumi tuvalini, paleti, düğümleri, pinleri ve paneli kapsar.
+- `game.module.css` ve `kumi.module.css` dosyaları (aynı klasörde, bu parçada değil) bu bileşenleri biçimlendirir: `game.module.css` kabuğu, menü içeriğini, kartları, modalı, anahtarları, kuralları, ölçeri ve grafikleri kapsar; `kumi.module.css` Kumi tuvalini, paleti, düğümleri, pinleri ve paneli, ayrıca şablonu değişen düğümün üstündeki düğme olan `.refresh`'i kapsar.
 
 ## Nasıl değiştirilir
 

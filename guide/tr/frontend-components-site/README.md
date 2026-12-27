@@ -2,7 +2,7 @@
 
 ## Bu modül nedir
 
-Ansekai bir oyun backend'idir: çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık sitesi, yani karşılama sayfası, `Ansekai/frontend` içindeki bir Next.js (React) uygulamasıdır. Bu modül `Ansekai/frontend/src/components/site` klasörüdür. Karşılama sayfasının ve hata sayfalarının görsel parçalarını (widget) tutar: 3D karlı köy, 3D meyhane, yağmurlu 2D sokak, killcam, grafikler, SSS, fiyat kartları ve birkaç küçük yardımcı.
+Ansekai bir oyun backend'idir: çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık sitesi, yani karşılama sayfası, `Ansekai/frontend` içindeki bir Next.js (React) uygulamasıdır. Bu modül `Ansekai/frontend/src/components/site` klasörüdür. Karşılama sayfasının ve hata sayfalarının görsel parçalarını (widget) tutar: başlığın arkasındaki sahne (bir resim ve videosu), 3D meyhane, yağmurlu 2D sokak, killcam, grafikler, SSS, fiyat kartları ve birkaç küçük yardımcı.
 
 Buradaki hemen her şey sadece gösterir. Sayfa metni ve veriyi prop olarak verir, widget çizer. Birkaç widget backend'den kendi başına küçük şeyler çeker (sayılar, durum, site dili, bölgeler).
 
@@ -12,12 +12,13 @@ Karşılaşacağın kelimeler. Tsunagi, backend'in altındaki io_uring ağ motor
 
 ```
 src/app/page.tsx  ----prop---->  components/site/*  ----fetch---->  backend (C++)
-src/app/not-found.tsx, error.tsx, global-error.tsx -> LostPage, useWords
+src/app/not-found.tsx -> MissingPage -> LostPage, useSite
+src/app/error.tsx, global-error.tsx -> LostPage, useWords
 components/legal/cookie-notice.tsx -> useWords
 ```
 
-- Onu çağıranlar: `src/app/page.tsx` (`useWords` dışındaki tüm widget'lar), `src/app/not-found.tsx`, `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) ve `src/components/legal/cookie-notice.tsx` (`useWords`).
-- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useWords`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/site-data.ts` (kod örnekleri, lansman gecesi), `src/lib/billing` (fiyatlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
+- Onu çağıranlar: `src/app/page.tsx` (`MissingPage`, `LostPage` ve kancalar dışındaki tüm widget'lar), `src/app/not-found.tsx` (`MissingPage`), `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) ve `src/components/legal/cookie-notice.tsx` (`useWords`).
+- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/hero.ts` (başlığın arkasındaki sahneler), `src/lib/site-data.ts` (kod örnekleri, lansman gecesi), `src/lib/billing` (fiyatlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
 
 ## Dosyalar
 
@@ -29,11 +30,12 @@ components/legal/cookie-notice.tsx -> useWords
 | `faq.tsx` | Soru ve cevap akordeonu | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitefaqtsx--soruların-akordeonu) |
 | `game-marquee.tsx` | Sonsuz kayan oyun adları listesi | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitegame-marqueetsx--sonsuz-kayan-oyun-adları-listesi) |
 | `gauge.tsx` | Görünür olunca yükselen yarış kadranı | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitegaugetsx--görünür-olunca-yükselen-yarış-kadranı) |
-| `hero-village.tsx` | Hero arkasında three.js ile karlı köy, kar, birleştirilmiş mesh'ler | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitehero-villagetsx--heronun-arkasındaki-3b-karlı-köy) |
+| `hero-scene.tsx` | Başlığın arkasındaki sahne: bir resim, sonra videosu | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitehero-scenetsx-başlığın-arkasındaki-resim-ve-video) |
 | `kumi-preview.tsx` | Çizilmiş Kumi düğüm grafiği (kartlar, teller, pinler) | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-previewtsx--bir-editör-penceresi-içinde-çizilmiş-kumi-grafiği) |
 | `kumi-tour.tsx` | KumiPreview'u `data-kumi-step` ile yöneten sekmeli tur | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-tourtsx--kumipreviewu-yöneten-sekmeli-tur) |
 | `launch-chart.tsx` | Lansman gecesi çevrimiçi oyuncu çizgi grafiği | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelaunch-charttsx--lansman-gecesinde-çevrimiçi-oyuncuların-çizgi-grafiği) |
 | `lost-page.tsx` | 404, hata ve genel hata için ortak düzen | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelost-pagetsx--404-hata-ve-genel-hata-sayfaları-için-ortak-düzen) |
+| `missing-page.tsx` | 404 sayfası: tarayıcının sorduğu yazılar ve doküman adresiyle `LostPage` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitemissing-pagetsx-sitenin-dilinde-404-sayfası) |
 | `network-status.tsx` | `/api/site/status` ile ping çubukları ve günlük uptime şeridi | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--canlı-ping-çubukları-ve-günlük-çalışma-süresi-uptime-şeridi) |
 | `physics-2d.tsx` | Canvas üzerinde Box2D (wasm) fiziğiyle yağmurlu sokak | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitephysics-2dtsx--box2d-ile-simüle-edilmiş-yağmurlu-gece-sokağı) |
 | `physics-3d.tsx` | Jolt (wasm) fiziğiyle 3D meyhane, sandığa düşen para ve mücevher | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitephysics-3dtsx--madeni-paraların-ve-mücevherlerin-gerçek-jolt-fiziğiyle-bir-sandığın-içine-düştüğü-3d-korsan-meyhanesi) |
@@ -44,10 +46,10 @@ components/legal/cookie-notice.tsx -> useWords
 | `start-link.tsx` | Oturum açıksa panel açan başla düğmesi | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestart-linktsx--oturum-açmış-kişiler-için-kontrol-paneli-aç-olan-başla-düğmesi) |
 | `stat-strip.tsx` | `/api/site/numbers` ile dört canlı sayı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestat-striptsx--açılış-sayfasının-dört-canlı-sayısı-çevrimiçi-maçlar-oyunlar-çalışma-süresi) |
 | `stories.tsx` | Müşteri alıntı kartları | [part-2.md](part-2.md#ansekaifrontendsrccomponentssitestoriestsx--müşteri-alıntı-kartları) |
-| `use-language.ts` | Site dili sözlüğünü çeken `useWords()` kancası | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--sitenin-yazılarına-ihtiyaç-duyan-istemci-sayfaları-için-bir-kanca) |
+| `use-language.ts` | `useSite()` ve `useWords()`, sitenin dilini ve doküman adresini çeken kancalar | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--sitenin-yazılarına-ihtiyaç-duyan-istemci-sayfaları-için-bir-kanca) |
 | `world-layers.tsx` | Bir yarış pisti ve odanın onu kontrol ettiği şekiller, Worlds kartı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteworld-layerstsx--bir-bölüm-iki-kez-oyuncuların-gördüğü-ve-odanın-kontrol-ettiği-haliyle) |
 
-CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-village`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`. Her biri yalnızca kendi widget'ını biçimler. `physics-scenes.module.css` iki fizik sahnesinin ortak dosyasıdır.
+CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`, `world-layers`. Her biri yalnızca kendi widget'ını biçimler. `physics-scenes.module.css` iki fizik sahnesinin ortak dosyasıdır.
 
 ## Temel kavramlar
 
@@ -60,9 +62,9 @@ CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-
 ## Yeni gelen için okuma sırası
 
 1. [part-1.md](part-1.md): "Bu bölüm nedir" ve "Baştan sona nasıl çalışır".
-2. Küçük widget'lar: `faq`, `game-marquee`, `engine-strip`, `gauge`, `stories`.
+2. Küçük widget'lar: `faq`, `game-marquee`, `engine-strip`, `gauge`, `stories`, `hero-scene`.
 3. [part-2.md](part-2.md): `start-link`, `use-language`, `stat-strip`, `pricing-plans`.
-4. Canvas sahneleri: `connection-lanes`, `rewind-shot`, sonra `physics-2d` ve `physics-3d`, sonra `hero-village`.
+4. Canvas sahneleri: `connection-lanes`, `rewind-shot`, sonra `physics-2d` ve `physics-3d`, sonra `world-layers`.
 5. Her bölümün sonundaki "Can yakan noktalar" ve "Nasıl değiştirilir" kısımlarını oku.
 6. Sonra mimari: [ARCHITECTURE.tr.md](../../../frontend/src/components/site/ARCHITECTURE.tr.md).
 

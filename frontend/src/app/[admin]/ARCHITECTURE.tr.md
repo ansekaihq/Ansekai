@@ -19,6 +19,7 @@ proxy.ts (ara katman) ---> [admin]/<tab>/page.tsx (sunucu bileşeni)
  (alerts,email, +AdminServers                                (docs, incidents, operations
   legal,payments +AdminRollout                                +Revenue, plan-requests,
   +prices,security)                                           pre-registrations, GamePicker)
+   landing sekmesi: AdminHero (video-file.ts) + bölüm editörü
       \___________ her biri fetch("/api/admin/...", başlık X-Ansekai-Admin) ____________/
 ```
 
@@ -39,6 +40,14 @@ Bir şeyi değiştirme:
 düğme -> POST /api/admin/<x> (JSON) -> sunucu yeni durumu/listeyi döner
       -> bileşen kendi kopyasını değiştirir  (ya da `version` artırıp yeniden yükler)
 ```
+Başlığın arkasına yeni bir video (`admin-hero.tsx`, `video-file.ts`):
+```
+dosya -> readVideo: bu tarayıcı oynatıyor mu, boyut, süre, ilk kare -> resim (WebP), gökyüzü rengi, açık ya da koyu yazı
+      -> bilgisayar ve telefon önizlemesi, hepsi hâlâ tarayıcıda
+"listeye ekle" -> dosya başına sendFile -> POST /api/admin/hero/upload?kind=picture|video -> id
+               -> sahne listede durur, başka kimse görmez
+"kaydet"       -> POST /api/admin/hero {order, scenes} -> açılış sayfası gösterir, artık hiçbir sahnede olmayan dosyalar silinir
+```
 Yoklama: `Network`/`AdminRollout` 3 sn, `Observe` 5 sn, `useDatabases` (her sunucunun hangi veritabanlarına ulaştığı) 15 sn, `AdminMetrics` 60 sn; hepsinde `active` bayrağı ya da `AbortController` var.
 
 Sırlar: Telegram token'ı, Discord webhook'u, ödeme anahtarları ve ScyllaDB şifresi sadece yukarı gider. Sunucu cevapta onları geri vermez. Bir katılım kodu bir kez, onu yapan cevapta gelir.
@@ -49,7 +58,7 @@ Sırlar: Telegram token'ı, Discord webhook'u, ödeme anahtarları ve ScyllaDB �
 - Veritabanı ve dosyalar: bu modülde yok. Gerçek veri backend'dedir (site ayarları, hesaplar, docs, incidents...).
 - Tarayıcı depolaması: (unclear: bölümlerde görülmedi; her yer taranmadı).
 - `AdminPanel`, `settings.language` (admin arayüz dili) ile `editing` (landing metin dili) değerlerini ayrı tutar.
-- Landing kaydı sadece `defaultContent`'ten farkı saklar (`changedFrom`).
+- Landing kaydı sadece `defaultContent`'ten farkı saklar (`changedFrom`). Başlığın arkasındaki sahneler ondan ayrı, bütün bir liste olarak kaydedilir.
 
 ## 5. Thread'ler ve kilitler
 
@@ -69,7 +78,7 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 - Katman 2: her `page.tsx` tekrar `adminState` çağırır, null ise `notFound()`.
 - İkinci adım: `state.secondStep === false` ise her sekme `page.tsx` dosyası `/<admin>` adresine `redirect` eder, kök `page.tsx` paneli değil `SecondStepGate` (`second-step-gate.tsx`) çizer: `secondRequired` ve `secondRequiredText` metinli bir kart, `AdminSecurity` (`onEnabled` prop'u adımın açıldığını kapıya bildirir) ve sayfayı yenileyen bir düğme (`secondContinue`). O zamana kadar admin tarafının başka hiçbir şeyi açılmaz; sunucu zaten route'ları reddeder.
 - Katman 3: backend her `/api/admin/*` route'unda `X-Ansekai-Admin` başlığını ve giriş yapmış admin oturumunu kontrol eder (`kAdminHeader`, `backend/src/site/site.cpp` içinde `ansekai::site::admin_of`). Frontend'e tek başına asla güvenilmez.  İkinci adımı olmayan admin `admin_of`'tan hiçbir şey alamaz (404); onun için yalnız `/api/admin/state` (`secondStep: false` cevaplar) ve ikinci adım route'ları çalışır.
-- Not: `src/proxy.ts` içindeki `adminPages` kümesinde `plan-requests` yok; yani proxy katmanı `/<admin>/plan-requests` yolunu korumaz, sadece onun `page.tsx` kontrolü ve backend korur (unclear: bilerek mi).
+- `readVideo`'nun denetledikleri yöneticinin rahatlığı içindir. Sunucu her dosyanın boyutuna ve ilk baytlarına, bir sahnenin her alanına kendisi bakar.
 - `page.tsx` dosyaları `robots: { index: false, follow: false }` koyar.
 - Docs markdown önizlemesi için `dangerouslySetInnerHTML` kullanılır; güvenlik bu modülün dışındaki `renderMarkdown`'a bağlıdır.
 - İkinci adım ve uyarı testi route'ları backend'de özel listelenmiştir (`/api/admin/second-factor`, `/api/admin/alerts/test`); (unclear: listenin tam anlamı site.cpp içinde).
@@ -80,10 +89,11 @@ Tarayıcıda JavaScript tek thread'dir; kilit yoktur. Asıl risk, bileşen kapan
 - Veri küçüktür; maliyet yoklamadan (3 sn, 5 sn, 60 sn) ve sayfalı listelerdeki "hepsini yeniden yükle" düzeninden gelir.
 - Kullanıcı araması 200 ms geciktirilir (debounce).
 - Hiçbir şey önbelleğe alınmaz: okumalar `cache: "no-store"` kullanır.
+- Bir video en çok 16 MB'tır, resmi tarayıcıda yapılır ve 1.9 MB'ın altındadır. Dosyalar art arda gönderilir.
 
 ## 9. Nasıl test edilir
 
-Bu klasörün içinde test dosyası yok. `/api/admin/...` çağıran backend uçtan uca testleri `backend/tests/e2e/` içindedir: `website.py`, `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py` ve yardımcı `harness.py`. (unclear: hangi doğrulama hangi sekmeyi kapsıyor.) Frontend kodunu TypeScript ve ESLint (`frontend/eslint.config.mjs`) denetler (unclear: burada çalıştırılmadı).
+Bu klasörün içinde test dosyası yok. `/api/admin/...` çağıran backend uçtan uca testleri `backend/tests/e2e/` içindedir: `website.py` (sahneleri `test_hero` kapsar), `alerts.py`, `operations.py`, `network.py`, `metrics.py`, `billing.py`, `security.py`, `oauth.py`, `faults.py`, `native.py` ve yardımcı `harness.py`. (unclear: hangi doğrulama hangi sekmeyi kapsıyor.) Frontend kodunu TypeScript ve ESLint (`frontend/eslint.config.mjs`) denetler (unclear: burada çalıştırılmadı).
 
 ## 10. Nasıl eklenir ya da değiştirilir
 
@@ -93,4 +103,5 @@ Bu klasörün içinde test dosyası yok. `/api/admin/...` çağıran backend uç
 4. Yeni grafik: sunucunun metrik noktalarında anahtar, `admin-metrics.tsx` içinde `chart(...)` çağrısı, `@/lib/metrics` biçimleyicisi.
 5. Yeni kullanıcı menüsü öğesi: `AccountActions` içinde `onX` prop'u, `role="menuitem"` düğmesi, `Users` içinde `/api/admin/users/<x>`'e POST yapıp `version` artıran async fonksiyon.
 6. Yeni incident ya da store türü: tipi ve listeyi genişlet (`incidents.tsx` ya da `operations.tsx`), words ve CSS `data-kind` ekle, sunucu denetleyicisini güncelle.
-7. Her zaman `X-Ansekai-Admin` gönder, iki dili de ekle, her yoklayıcıya bileşen kapanma korumasını kopyala.
+7. Açılış sayfasının bir sahnesine yeni ayar: `src/lib/hero.ts` içinde `SavedScene` ve `sceneOf`, `admin-hero.tsx` içinde `Settings` ve `insert`, `backend/src/site/hero.cpp` içinde `hero::read`.
+8. Her zaman `X-Ansekai-Admin` gönder, iki dili de ekle, her yoklayıcıya bileşen kapanma korumasını kopyala.

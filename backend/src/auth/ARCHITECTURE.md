@@ -128,7 +128,7 @@ change_email_code : (Google-only accounts: current-address code first) -> check_
 | Hash slots | Memory: function-local statics in `crypto.cpp` (`panel()` semaphore, `players()` `PlayerSlots`) | Per process. |
 | Placeholder hash | Memory: a function-local static in `waste_password_check` | Made on first use. |
 | "Everyone unlimited" flag | Memory: `std::atomic<bool>` in `plans.cpp` | Set by `site` from settings. |
-| Plan table | Code: `kPlans`, `kUnlimitedPlan` | Changing a limit needs a new build. |
+| Plan table (also how many mail accounts a game connects) | Code: `kPlans`, `kUnlimitedPlan` | Changing a limit needs a new build. |
 | Cookies | Browser: `ansekai_session`, `ansekai_oauth_state`, `ansekai_device` | All `HttpOnly`, `SameSite`; `Secure` when `secure_cookies`. |
 
 No files are used by the module itself. Which migration made each table other than `email_codes`: (unclear: not traced).

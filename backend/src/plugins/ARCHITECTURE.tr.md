@@ -20,6 +20,7 @@
                                                                                 |
          vm.cpp her makineye şunları açar:                                      v
            ansekai.data / realtime / storage / cache / rooms  -> diğer modüller
+           ansekai.mail                  -> game_mail/order.cpp (çalışmanın transaction'ı içinde sıraya giren bir mail)
            ansekai.physics / physics2d   -> physics.cpp / physics2d.cpp (Jolt / Box2D)
                                              \__ physics_memory.cpp (sayan ayırıcı)
            ansekai.room.state            -> replica.cpp   (yalnızca odanın Replica'sı varsa)
@@ -159,6 +160,7 @@ Neyi kontrol eder:
 - İstemci route'u: JSON nesne gövdesi, public olmayan rpc için oturum, `call_access`'ten sonra gate (hız, limit, peer kuralları). Gate'i `call_access`'in önüne alma.
 - Sandbox içinde: `luaL_sandbox`, `debug` kaldırılmış, `ansekai` alt tabloları elle salt okunur yapılmış, kodun tepesinin veritabanı erişimi yok, süre/bellek/API çağrısı/log/mesaj limitleri, tablo derinliği 32, sonuç 64 KiB, JSON değerleri bütçeyle okunur.
 - Oyuncu kimlikleri `db::id`'den geçer ve veritabanında kontrol edilir (`player_argument`); anahtarlar, isimler ve fail kodları doğrulanır.
+- `ansekai.mail.send` bir oyuncu alır, asla bir adres değil, ve kod bir adresi hiç duymaz. Hata veren ya da deneme olan bir çalışma hiçbir şey göndermez. Bütün kuralları [game_mail](../game_mail/ARCHITECTURE.tr.md) içindedir.
 - Fizik: seçenek değerleri sonlu ve aralıkta olmalı, metatable çağrı ortasında kod çalıştıramasın diye ham okumalar (`lua_rawgetfield`), tutamaçlar kullanılmadan önce canlı mı diye bakılır, bellek makinenin hesabına yazılır. Her dünyanın ağacı düğümleri bitmeden yeniden kurulur (`Tree`).
 - Bir odanın durumu: bir değer 16 KB'tır, anahtarlar okunurken sayılır, silinen anahtarlardan hatırlananların kendi sınırı vardır ve odanın belleğinde sayılır. History'nin bir adı ya da id'si 128 karakterdir.
 - Panel cevapları tam hata metni taşıyabilir (okuyan sahibi); istemci cevapları asla taşımaz.
@@ -193,6 +195,7 @@ Bilmeye değer maliyetler: her `Paying` nesnesi bir thread-local ayarlar; `playe
 - Uçtan uca, `backend/tests/e2e/server_code.py`: `test_plugins`, `test_loops`, `test_physics`, `test_hostile_arguments`, `test_plugin_settings`, `test_deploy_keys`, `test_cli`.
 - Uçtan uca, `backend/tests/e2e/rooms.py`: `test_rooms`, `test_room_fairness`, `test_fps_example`, `test_cubes_example`, `test_webtransport`. `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
 - Plugin'lere dokunan diğer e2e dosyaları: `security.py`, `soak.py`, `load.py`, `native.py`, `network.py`, `storage.py`, `kumi.py`, `oauth.py`.
+- `backend/tests/e2e/game_mail.py`: plugin'lerden ve başka bir sunucudaki odadan `ansekai.mail.send`, ve `player.verified` hook'u.
 - `backend/tests/code_test.cpp`: kütüphane süreye uyar ve aynısını bulur, gelip giden gövdeler, zamanında biten bir adım, dolu bir makine. `backend/tests/crashes_test.cpp`: sunucunun birlikte öldüğü kod.
 - `routes.cpp`'ye yalnızca e2e testleri üzerinden ulaşılır.
 
@@ -200,7 +203,7 @@ Bilmeye değer maliyetler: her `Paying` nesnesi bir thread-local ayarlar; `playe
 
 1. **Yeni sunucu API fonksiyonu** (örneğin `ansekai.data.exists`): `vm.cpp`'de diğer `data_*` fonksiyonlarının yanına `int data_exists(lua_State *state, Context &context)` yaz, kullanıcı hataları için `ApiError` fırlat, `open_machine` içinde `lua_setreadonly`'den önce `add_api(state, context, "data", "exists", api_call<data_exists>)` ile kaydet. Player Data fonksiyonuysa `wrap_data_calls`'a ekle; home, `call_home` içinde modül ve ismi anlamalıdır.
 2. **Yeni API grubu**: `lua_createtable` ile tabloyu yap, `add_api` ile fonksiyonları ekle, `lua_setreadonly(state, -1, 1)`, sonra `open_machine` içinde `lua_setglobal(state, "ansekai")`'dan önce `lua_setfield(state, -2, "name")`.
-3. **Yeni hook adı**: `vm.cpp`'deki `kHooks`'a ekle ve olayın olduğu yerden `plugins::fire(game_id, "<hook>", player_id)` çağır (`players/routes.cpp`'ye bak).
+3. **Yeni hook adı**: `vm.cpp`'deki `kHooks`'a ekle ve olayın olduğu yerden `plugins::fire(game_id, "<hook>", player_id)` çağır (`players/routes.cpp`'ye bak). Bugünkü hook'lar `player.registered`, `player.signed_in` ve `player.verified`'dır.
 4. **Yeni oda olayı**: `add_hook`'un oda dalını ve `LoopMachine::step` içindeki iki `tick.phase` kontrolünü genişlet; rooms modülü o evreyle bir `Tick` üretmelidir.
 5. **Yeni panel route'u**: `routes.cpp`'nin anonim namespace'inde bir fonksiyon yaz, tek plugin'li route'larda `read_panel_call` ile başla, `add_routes` içinde kaydet.
 6. **Yeni plugin kolonu**: `ANSEKAI_PLUGIN_COLUMNS`'un sonuna ekle, `plugin_json` içinde oku; yeni kolon yeni bir migration ister (eskisini asla düzenleme).

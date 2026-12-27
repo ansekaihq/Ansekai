@@ -17,7 +17,7 @@ Modül bir oyunun dosyalarını tutar: satırlar PostgreSQL'de, baytlar Kura'da.
         |                        |
         +-----------+------------+
                     v
-              routes.cpp   (Upload, Download, Hinted, caller_of, readable, parse_range)
+              routes.cpp   (Upload, Download, Hinted, caller_of, readable)
                     |
                     v
               storage.cpp  (doğrulama, SQL, rezervasyon, bağlantı, sweep, Kura yardımcıları)
@@ -61,7 +61,7 @@ Başlığında yazandan fazla bayt getiren gövde 413 `file_too_large` ile, 12 s
  open_download: dosyayı bul
      imza varsa: geçerli mi? -> yine de oyun erişimi + check_gate ; geçersiz -> 403 link_expired
      yoksa: caller_of (anahtar/cookie), dosya oyunda, readable
-     If-None-Match == etag -> 304 ; Range -> parse_range (bozuksa 416)
+     If-None-Match == etag -> 304 ; Range -> http::parse_range (bozuksa 416)
  Download::finish -> Kura reader -> başlıklar (200 ya da 206)
  Download::read   -> 256 KiB parçalar -> soket, her parça ölçülür (yalnız istemciler)
 ```
@@ -174,7 +174,7 @@ Nelere bakılır:
 ## 8. Nasıl test edilir
 
 - [`backend/tests/e2e/storage.py`](../../tests/e2e/storage.py): `test_storage` (ayar varsayılanları, yükleme, replace, erişim, klasörler, bağlantılar, limitler) ve `test_file_tunnels` (HTTP olmayan taşımalarda yükleme ve indirme, hiçbir diskte olmayan boyutlar, tek oturumda çok dosya) ve `test_file_check` (hiçbir satırın adlandırmadığı baytlar gider, adlandırılanlar kalır). `faults.py` içinde `test_refused_upload` var: veritabanı baytlarla dosya arasında gider. Testler `ANSEKAI_KEEP_DELETED=0` ve `ANSEKAI_FILE_CHECK=5` ile çalışır. Bu dosyada ayrıca `test_cache` var; o storage dosyalarıyla ilgili değil.
-- `valid_name`, `clean_folder`, `parse_range` ya da `shown_inline` için birim testleri: (unclear: `backend/tests/*.cpp` içinde bulunamadı).
+- `valid_name`, `clean_folder` ya da `shown_inline` için birim testleri: (unclear: `backend/tests/*.cpp` içinde bulunamadı).
 - e2e çalıştırması canlı sunucu, PostgreSQL ve `psql` ister (test doğrudan SQL yazar).
 
 ## 9. Nasıl eklenir ya da değiştirilir

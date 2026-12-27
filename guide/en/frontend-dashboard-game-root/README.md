@@ -2,7 +2,7 @@
 
 ## What it is
 
-Ansekai is a game backend. A game developer opens the Ansekai dashboard (a Next.js web app in `Ansekai/frontend`), creates a "game" and switches on features for it. Each feature is a **module** (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms...). A **plugin** is a Luau script the server runs when a client calls it. A **loop** is a Luau script the server runs many times a second. A **room** is a short match players join. **Kumi** is the visual scripting tool: you draw nodes and wires and Kumi writes Luau for you. **Main** is the central server; a **node** is a game server in one region.
+Ansekai is a game backend. A game developer opens the Ansekai dashboard (a Next.js web app in `Ansekai/frontend`), creates a "game" and switches on features for it. Each feature is a **module** (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms, Mail...). A **plugin** is a Luau script the server runs when a client calls it. A **loop** is a Luau script the server runs many times a second. A **room** is a short match players join. **Kumi** is the visual scripting tool: you draw nodes and wires and Kumi writes Luau for you. **Main** is the central server; a **node** is a game server in one region.
 
 This module is the **top level of the folder `frontend/src/app/dashboard/games/[gameId]`**. It is not the page of one module. It is what all module pages share:
 
@@ -18,7 +18,7 @@ Two CSS files sit in the same folder: `game.module.css` (shell, menu content, ca
 
 ```
 Next.js routing --> layout.tsx / page.tsx (server) --> getGame (@/lib/auth)
-sub-folders (data, realtime, plugins, loops, rooms, stats, settings, ...) --> use the shared components here
+sub-folders (data, realtime, plugins, loops, rooms, mail, stats, settings, ...) --> use the shared components here
 client components --fetch--> /api/game/* , /api/games/keep  (Next.js rewrites /api/:path* to the backend)
                                    |
                                    v
@@ -26,7 +26,7 @@ client components --fetch--> /api/game/* , /api/games/keep  (Next.js rewrites /a
 ```
 
 - Callers: Next.js routing for `layout.tsx` and `page.tsx`; the module sub-folders for everything else (for example `data/data-settings.tsx` and `realtime/realtime-settings.tsx` use `AccessRules`; `data/data-browser.tsx` and `realtime/realtime-browser.tsx` use `ValueEditor`; the plugin, loop and room editors use `ScriptArea`; every module settings file uses `ModuleSettings`; `stats/page.tsx` uses `ActivityPanel`; `settings/page.tsx` uses `DeleteGame`).
-- It calls: `getGame` (`@/lib/auth`), `getSite` (`@/lib/site`), `dictionaries` (`@/lib/i18n`), `gameModules` and `moduleGroups` (`@/lib/modules`), `@/lib/kumi/*` (graph types, compile, import, layout), `@/components/*`, and the routes `/api/game/module`, `limits`, `usage`, `metrics`, `delete` and `/api/games/keep`.
+- It calls: `getGame` (`@/lib/auth`), `getSite` (`@/lib/site`), `dictionaries` (`@/lib/i18n`), `gameModules` and `moduleGroups` (`@/lib/modules`), `@/lib/kumi/*` (graph types, compile, import, layout), `@/components/*`, and the routes `/api/game/module`, `limits`, `usage`, `metrics`, `delete`, `/api/games/keep` and, for Send mail nodes, `mail` and `mail/templates`.
 - It never talks to the C++ engine directly.
 
 ## Files
@@ -41,7 +41,7 @@ client components --fetch--> /api/game/* , /api/games/keep  (Next.js rewrites /a
 | `exclusive-switch.tsx` | "Only this connection" lock, now or after 1 to 30 days | [part-1.md#exclusive-switchtsx--only-this-connection-lock-for-a-module](part-1.md#exclusive-switchtsx--only-this-connection-lock-for-a-module) |
 | `game-menu.tsx` | side menu built from `lib/modules` | [part-1.md#game-menutsx--the-side-menu-of-a-game](part-1.md#game-menutsx--the-side-menu-of-a-game) |
 | `keep-open.tsx` | button that picks which locked game stays open | [part-1.md#keep-opentsx--pick-the-game-that-stays-open](part-1.md#keep-opentsx--pick-the-game-that-stays-open) |
-| `kumi-area.tsx` | Kumi node editor on React Flow: palette, canvas, variables, problems, Luau preview | [part-1.md#kumi-areatsx--the-kumi-visual-node-editor](part-1.md#kumi-areatsx--the-kumi-visual-node-editor) |
+| `kumi-area.tsx` | Kumi node editor on React Flow: palette, canvas, variables, problems, Luau preview, the templates and addresses of Send mail | [part-1.md#kumi-areatsx--the-kumi-visual-node-editor](part-1.md#kumi-areatsx--the-kumi-visual-node-editor) |
 | `layout.tsx` | server frame: menu plus content, locked-game notice and disabled fieldset | [part-1.md#layouttsx--frame-of-every-page-under-a-game](part-1.md#layouttsx--frame-of-every-page-under-a-game) |
 | `module-limits.tsx` | rate-limit rules and IP allow/block lists | [part-1.md#module-limitstsx--rate-limit-and-ip-access-lists](part-1.md#module-limitstsx--rate-limit-and-ip-access-lists) |
 | `module-settings.tsx` | gear button and settings dialog every module uses | [part-1.md#module-settingstsx--the-gear-button-and-settings-dialog-of-a-module](part-1.md#module-settingstsx--the-gear-button-and-settings-dialog-of-a-module) |

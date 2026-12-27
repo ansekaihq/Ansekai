@@ -15,7 +15,7 @@ A **loop** is a bigger kind of script that stays alive between steps and has the
 
 This module (`backend/src/plugins` and `backend/include/ansekai/plugins`) is the **plugin machine**. It does four things:
 
-1. It compiles Luau and runs it in a locked sandbox with strict limits (memory, time, number of server calls) and gives it the `ansekai` API (Player Data, realtime, storage, cache, rooms, physics, the room itself).
+1. It compiles Luau and runs it in a locked sandbox with strict limits (memory, time, number of server calls) and gives it the `ansekai` API (Player Data, realtime, storage, cache, rooms, mail, physics, the room itself).
 2. It exposes the HTTP routes that the panel (the admin website) and the game clients use to manage and call plugins, and it runs hooks and jobs on a small thread pool.
 3. It gives rooms three extras: physics (Jolt for 3D, Box2D for 2D), a shared state table that players receive as small changes (`Replica`), and a short history of hit shapes for lag compensation (`History`).
 4. It counts physics memory against the machine that asked for it.
@@ -33,7 +33,7 @@ loops/loops.cpp, rooms/rooms.cpp, rooms/routes.cpp -> LoopMachine (vm.cpp)
 rooms/network.cpp -> compile + run (two built-in scripts for remote rooms)
 rooms/rooms.cpp   -> History / Replica / physics::open_room_*  (room extras)
 
-vm.cpp calls: data, db, cache, realtime, rooms, storage, usage (CPU meter),
+vm.cpp calls: data, db, cache, realtime, rooms, storage, game_mail, usage (CPU meter),
               physics (physics.cpp, physics2d.cpp), replica, history
 ```
 

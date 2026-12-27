@@ -1,15 +1,16 @@
-# frontend-lib — part 1: auth, billing, countries, format, i18n, initials, known-apps
+# frontend-lib — part 1: auth, billing, countries, format, hero, i18n, initials, known-apps
 
 ## What this part is
 
 `Ansekai/frontend/src/lib` is the small toolbox of the website. The frontend is a Next.js app (the panel where game developers log in, make games and pay, plus the landing page). **Ansekai** is the whole game backend product. The **main** is the one server that runs the site, the panel and the network; a **node** is an extra server that joins the main and holds games. The frontend only talks to the main's backend over HTTP.
 
-This part covers seven files of that toolbox:
+This part covers eight files of that toolbox:
 
 - `auth.ts` — server-side helpers that ask the backend "who is logged in?", "what games do I have?", and so on, plus the types of the answers.
 - `billing.ts` — the types of subscriptions, prices and balance, and small functions that turn them into text like `$12` or `12 December 2026`.
 - `countries.ts` — the list of countries a buyer may pick at checkout, and a guess from the browser language.
 - `format.ts` — tiny display helpers: colors for avatars, "3 hours ago", bytes as "1.5 MB".
+- `hero.ts`: the scenes behind the headline of the landing, and the script that picks one of them.
 - `i18n.ts` — all texts of the site outside the landing page, in English and Turkish.
 - `initials.ts` — two letters for an account without a picture.
 - `known-apps.ts` — logos of AI apps (Claude, Cursor...) that connect to Ansekai over MCP.
@@ -197,6 +198,46 @@ GB 1e9, MB 1e6, KB 1e3. Decimal units on purpose.
 #### `bytes(value)`
 Human size. Uses thousands so a megabyte matches the plan page. A value at or above 99.95 percent of a unit already reads as that unit (so 999.8 MB does not become "1000 MB"). Shows one decimal, with a trailing `.0` removed, and none at 100 or more of the unit. Under 1 KB gives `"<n> B"`. Examples: `bytes(1500000)` = `"1.5 MB"`, `bytes(500)` = `"500 B"`.
 
+### `Ansekai/frontend/src/lib/hero.ts`: the scenes behind the headline of the landing
+
+A scene is a picture and a video that starts on that very picture, with the colors of the words over it. Three come with the site, an admin adds others, hides them and sets their order on the Landing page of the admin side. This file turns what was saved into what the page draws. It has no React in it and no request: `app/page.tsx`, `components/site/hero-scene.tsx` and `app/[admin]/admin-hero.tsx` use it, `site-fetch.ts` takes a type from it.
+
+#### Types `SceneFiles`, `Scene`
+What the page needs. `SceneFiles` is a picture (`still`) and the videos that go with it (`src` and an optional `type`). `Scene`: `id`, `alt` (what it shows), `focus` (what stays in sight when the window is narrower than the picture, in percent from the left), `colors` (`sky` behind the picture until it is there, `shade` behind the words, `title`, `text`), `wide`, and `tall` or null.
+
+#### Types `SavedScene`, `HeroOrder`, `SavedHero`
+What the server keeps. A `SavedScene` has an `id` and `shown`; one that an admin added also has `words` (`light` or `dark`), `sky`, `focus`, `alt` in both languages and the ids of its files: `wide`, `wideStill`, and `tall` with `tallStill` when it has an upright version. `HeroOrder` is `turn` (one after the other) or `random`. `SavedHero` is `{ order, scenes }`, both optional: it is empty while the admin changed nothing.
+
+#### `heroTall`
+`(max-width: 44rem) and (orientation: portrait)`: the windows that get the upright files.
+
+#### `light`, `dark`, `builtIn` (private), `builtInScenes`
+`light` and `dark` are the two sets of colors for the words over an added scene. `builtIn` holds the scenes of the site with their texts in both languages and colors made for each: `fjord` (a harbor under northern lights), `valley` (a castle, a ship, a race track and a rocket in the snow) and `cave` (an ice cave at sunrise). Their files are in `public/landing/hero/`, named `<id>-wide` and `<id>-tall`. `builtInScenes` is the list of their ids.
+
+#### `isId(value)`, `fileOf(id)`, `sceneOf(saved, language)` (private)
+`sceneOf` makes a `Scene` of a `SavedScene`. For one of the site the paths follow from the id: the picture is a WebP, the wide video comes as AV1 (`.av1.mp4`) and as H.264, the upright one as H.264. For an added one every file is `/api/site/hero?id=<id>`. The server only keeps scenes that are whole, but these values go into the page as they are, so they are looked at once more: an id that isn't a UUID or a `sky` that isn't `#` and six hex letters gives null. `focus` is kept between 0 and 100. A missing text falls back to the other language.
+
+#### `savedScenes(hero)`
+Every scene the admin can pick from, in the saved order. A scene of the site that this version no longer has is left out. One that came with an update stands at the end, shown while nothing was saved yet and hidden once the admin made a choice of its own.
+
+#### `heroScenes(hero, language)`
+The scenes a visitor may see: the shown ones, as `Scene`. There is always one, the first of the site when nothing else is left. Caller: `app/page.tsx`.
+
+#### `sceneToShow(saved, language)`
+One saved scene as `Scene`, or null. The admin side uses it for its previews, also for a scene that is hidden.
+
+#### `heroStyle(scenes)`
+CSS as text. Which scene is on is the attribute `data-hero` of the section, and for each scene there are two rules: the variables `--hero-sky`, `--hero-shade`, `--hero-title`, `--hero-text` and `--hero-focus`, and the one that shows its `<picture data-scene>`. The first scene also counts while the section has no `data-hero`, that is for who has no scripts.
+
+#### `heroPick(scenes, order)`
+A script as text. It runs in the section it stands in before anything of it is drawn:
+
+1. It reads the last scene of this tab from `sessionStorage` (`hero`). No cookie is set. A browser that blocks the storage starts from the beginning each time.
+2. With `turn` it takes the next one of the list, with `random` any one but the last.
+3. It stores the id, writes it into `data-hero` of the section and adds a `<link rel="preload">` with high priority for the picture of that scene, the upright one when `heroTall` matches. The pictures of the others are never loaded.
+
+The list goes into the script as JSON with every `<` escaped, so no value can close the script.
+
 ### `Ansekai/frontend/src/lib/i18n.ts` — texts of the site in English and Turkish
 
 A large data file. It holds every text outside the landing page for the two languages. The landing page texts live elsewhere (`landing.ts`).
@@ -211,7 +252,7 @@ A large data file. It holds every text outside the landing page for the two lang
 The English dictionary object. Its top-level sections:
 - `login` — the sign-in and sign-up form: `errors` (a map from backend error codes such as `invalid_credentials`, `email_taken`, `rate_limited`, `wrong_code` to messages), `tabs`, labels, `legalNames` (terms, privacy, refunds), pre-registration texts (`pre*`), the second step (authenticator app code, TOTP) texts `second*`, the email code step `code*`, and forgot-password texts.
 - `setup` — the first-run setup wizard: language, admin account, email verification, access mode (`local` or `public`), landing page switch, unlimited switch, main or node role, joining a network with a code (`joinCode`, the errors `invalid_code`, `wrong_join_code`, `main_unreachable`, `name_removed`, `protocol_unsupported`), `members`, `region`, the setup code (`setupToken`, `setupTokenHint`, the error `wrong_setup_token`).
-- `admin` — the admin panel, the largest section. It has texts for: admin email change (`adminEmail*`), payments and Paddle (`payments*`, `prices*`, `trial*`, `planRequestsSwitch`), metrics (`metrics*`), the second factor (`second*`), alerts (`alerts*`), legal details (`legal*`), server name and region, join codes (`addServer*`, `code*`, `codeErrors`), new shared keys (`renew*`), the databases of the servers (`database*`), the login of ScyllaDB (`scylla*`), calls between members (`transport*`, `transports` map of `[name, description]` pairs for tcp, quic, http), members (`roles`, `statuses`), users and holds (`userStatuses`, `holdTitle`, `holdText`), stats, docs (`docsWords`), rollouts of releases (`rollout*`), removing servers, landing and access switches, pre-registrations (`preWords`), plan requests (`planRequestWords`), gift plans (`gift*`), revenue (`revenueWords`), operations (`operationWords`), incidents (`incidentWords`), and the landing editor: `fields` (label for each landing-editor field, a map) and `sections` (label for each landing section, such as hero, pricing, faq, footer; includes the names "Tsunagi" and "Kura").
+- `admin` — the admin panel, the largest section. It has texts for: admin email change (`adminEmail*`), payments and Paddle (`payments*`, `prices*`, `trial*`, `planRequestsSwitch`), metrics (`metrics*`), the second factor (`second*`), alerts (`alerts*`), legal details (`legal*`), server name and region, join codes (`addServer*`, `code*`, `codeErrors`), new shared keys (`renew*`), the databases of the servers (`database*`), the login of ScyllaDB (`scylla*`), calls between members (`transport*`, `transports` map of `[name, description]` pairs for tcp, quic, http), members (`roles`, `statuses`), users and holds (`userStatuses`, `holdTitle`, `holdText`), stats, docs (`docsWords`), rollouts of releases (`rollout*`), removing servers, landing and access switches, the videos behind the headline of the landing (`hero`), pre-registrations (`preWords`), plan requests (`planRequestWords`), gift plans (`gift*`), revenue (`revenueWords`), operations (`operationWords`), incidents (`incidentWords`), and the landing editor: `fields` (label for each landing-editor field, a map) and `sections` (label for each landing section, such as hero, pricing, faq, footer; includes the names "Tsunagi" and "Kura").
 - `lost` — the 404 and error pages: titles, texts, and the link cards (home, panel, docs, retry).
 - `cookies` — the cookie banner (only sign-in cookies, no tracking).
 - `connect` — the OAuth consent page: title with `{app}`, `groups`, texts, and `scopes`, a map from scope names (`games:read`, `games:write`, `code:read`, `code:write`, `code:publish`, `code:delete`, `data:read`, `data:write`, `players:read`, `players:write`, `metrics:read`, `logs:read`) to plain-words descriptions.
@@ -228,10 +269,10 @@ Maps that are indexed by strings at runtime are written `as Record<string, strin
 The Turkish dictionary, same shape as `english`. Typed `Dictionary`.
 
 #### `dictionaries`
-`Record<Language, Dictionary>` = `{ en: english, tr: turkish }`. The only way outside code reaches the texts. Used like `dictionaries[site.language].login` in `app/login/page.tsx`, `app/not-found.tsx` (`.lost`), `app/dashboard/layout.tsx` and the game layout (`.dashboard`), `app/setup/setup-form.tsx`, the admin panel, and `components/site/use-language.ts`.
+`Record<Language, Dictionary>` = `{ en: english, tr: turkish }`. The only way outside code reaches the texts. Used like `dictionaries[site.language].login` in `app/login/page.tsx`, `app/dashboard/layout.tsx` and the game layout (`.dashboard`), `app/setup/setup-form.tsx`, the admin panel, and `components/site/use-language.ts`.
 
 #### `isLanguage(value): value is Language`
-Type guard: true only for `"en"` or `"tr"`. Used by `site-fetch.ts` (fall back to `"en"` for a bad value), `app/page.tsx` and `use-language.ts`.
+Type guard: true only for `"en"` or `"tr"`. Used by `site-fetch.ts` (fall back to `"en"` for a bad value) and `use-language.ts`, which gives the words to the 404 and the error pages (`.lost`).
 
 ### `Ansekai/frontend/src/lib/initials.ts` — letters for an avatar
 
@@ -264,6 +305,8 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 | `timeSteps` | year, month, day, hour, minute | Units `timeAgo` can use. |
 | `byteUnits` | GB 1e9, MB 1e6, KB 1e3 | Decimal sizes for `bytes`. |
 | `bytes` rounding edge | 0.9995 of a unit | Under it stays in the smaller unit. |
+| `heroTall` | `(max-width: 44rem) and (orientation: portrait)` | Windows that get the upright files of a scene. |
+| `builtInScenes` | fjord, valley, cave | Scenes that come with the site. |
 | `languages` | en, tr | Supported site languages. |
 | `getOAuthRequest` id pattern | `/^[0-9a-f-]{36}$/` | Only UUID-shaped ids go to the backend. |
 | `getGame` redirect | 503 -> `/dashboard/games/<id>/down` | Page for a game whose server is down. |
@@ -283,6 +326,8 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 - Notice texts about balance or regions are intentionally English only (global users), see the product notes; do not translate them without asking.
 - `timeAgo` and `dayText` are English only (`Intl` locale `"en"` and `"en-GB"`). `dayText` uses UTC, so a date near midnight can read as the neighbouring day in the user's time zone.
 - `toneOf` and `initials` are pure. `timeAgo` reads the current time, so it gives different text on server and browser if rendered on both (possible hydration mismatch for text near a boundary).
+- `hero.ts`: `heroPick` finds its section with `document.currentScript.parentElement`, so the script must be a direct child of the section. It only runs with a full page load; a move inside the site shows the first scene.
+- `hero.ts`: the name of a scene of the site is only small letters, the server and `savedScenes` tell it apart from the UUID of an added one by that.
 - `known-apps.ts` order matters: put a more specific name before the general one it contains. Also keep each regex free of the `g` flag.
 - The icons are third-party marks with licenses; keep the header comment (source and license) when editing.
 
@@ -292,5 +337,6 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 2. **Add a new language.** In `i18n.ts` extend `Language`, `languages` and `isLanguage`, add a new full object typed `Dictionary`, and register it in `dictionaries`. Then check `site-fetch.ts` and `components/site/use-language.ts` (they use `isLanguage`) and the setup form that lists `languages`.
 3. **Add a new backend fetcher.** In `auth.ts` add an exported async function that uses `backendUrl`, `await backendRequest()` for headers and `cache: "no-store"`. Decide on failure behavior (null, default, or throw) and write the answer type above it. Put the type of the answer next to it with the others.
 4. **Add a new billing helper or field.** Put the type in `billing.ts` (inside the `enabled: true` branch of `Billing` if it only exists when payments are on), keep functions pure, and use `money()` for any currency text so formatting stays the same.
-5. **Add a new known AI app.** In `known-apps.ts` add `{ name, match, color, svg }` to `apps`. Use a 24 by 24 icon path (no outer `<svg>`), place it before any entry whose regex could also match its name, and note the icon source and license in the header comment if it is new.
-6. **Add a buyer country.** Add its ISO code to `countryCodes` in `countries.ts` in alphabetical position; `guessCountry` and the checkout list pick it up. The checkout form owns the country display names (check `checkout-form.tsx`).
+5. **Add a scene that comes with the site.** Put `<id>-wide.webp`, `<id>-wide.av1.mp4`, `<id>-wide.mp4`, `<id>-tall.webp` and `<id>-tall.mp4` into `public/landing/hero/`. The wide picture and the AV1 video are 2560x1440, the wide H.264 video 1920x1080, the upright files 720x1280. The first frame of each video has to be its picture. Add the id (small letters, 20 at most) with its texts and colors to `builtIn` in `hero.ts`, and its name to `admin.hero.names` in both dictionaries of `i18n.ts`. The server needs no change. A site whose admin already saved a list has the new one at the end, hidden.
+6. **Add a new known AI app.** In `known-apps.ts` add `{ name, match, color, svg }` to `apps`. Use a 24 by 24 icon path (no outer `<svg>`), place it before any entry whose regex could also match its name, and note the icon source and license in the header comment if it is new.
+7. **Add a buyer country.** Add its ISO code to `countryCodes` in `countries.ts` in alphabetical position; `guessCountry` and the checkout list pick it up. The checkout form owns the country display names (check `checkout-form.tsx`).

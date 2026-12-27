@@ -28,7 +28,7 @@ SIGTERM/SIGINT bloklanır
   -> link::Server + thread, isteğe bağlı webtransport, peers tcp/quic
   -> işler: usage sharing, homes, rollouts, gossip
   -> loops::resume
-  -> işler: billing, operations, mail, alerts, metrics, status, telegram, rooms net, remote data, watch, dosyalar, önbellek
+  -> işler: billing, operations, mail, oyun mailleri, alerts, metrics, status, telegram, rooms net, remote data, watch, dosyalar, önbellek
   -> ticker thread, signal thread
   -> server.run()  (burada bloklanır)
 ```
@@ -49,11 +49,13 @@ istemci WebSocket / link mesajı
 
 ```
 SIGTERM -> signal thread
-  rooms::stop_all(20 sn) -> rooms::network::send_beats_now
+  oyun mailleri request_stop   (yeni mail yok, yoldakilerin room'lar kadar süresi var)
+  -> rooms::stop_all(20 sn) -> rooms::network::send_beats_now
   -> ticker request_stop + join
   -> write_waiting() (usage, loop logları, room logları), en fazla 4 deneme, 1100 ms arayla,
-     sadece DatabaseError::unavailable() ise tekrar dener
-  -> rooms::remote_data::flush_all (en çok 30 sn) -> site::alerts::stopping
+     sadece DatabaseError::passes() ise tekrar dener
+  -> rooms::remote_data::flush_all (en çok 30 sn) -> rooms::network::send_beats_now
+  -> site::alerts::stopping -> oyun mailleri join
   -> varsa LSan sızıntı kontrolü -> cout.flush -> std::_Exit(0)
 ```
 
@@ -65,7 +67,7 @@ SIGTERM -> signal thread
 
 ## Thread'ler ve kilitler
 
-`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (kendi dört göndericisini başlatır), alerts, metrics, status, telegram, rooms, remote_data, watch, dosyalar (`storage::run`), önbellek (`cache::run`), ticker, signal. Onları `background()` saklar ve hiçbiri join edilmez. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
+`main` thread'i `server.run()` çalıştırır. Thread'ler (std::jthread): watchdog, link, webtransport (oluştuysa), peers_tcp, peers_quic, usage_sharing, network_jobs, rollouts, gossip, billing, operations, mail (kendi dört göndericisini başlatır), oyun mailleri (`game_mail::run`: mail sunucuları için 72 thread'i, kendi saati ve temizlikçisi vardır), alerts, metrics, status, telegram, rooms, remote_data, watch, dosyalar (`storage::run`), önbellek (`cache::run`), ticker, signal. Onları `background()` saklar. Yalnız ticker ve oyun mailleri durma dizisinde join edilir. `std::stop_token` alan thread'ler istenince biter; diğerleri (link, peers, webtransport, gossip) token ile durdurulmaz, `std::_Exit` ile ölür. Sinyal signal thread'i dışında her thread'de bloklanır (`sigwait` kullanır). Ticker, yerel bir `condition_variable_any` üzerinde bekler, bu yüzden durma isteğinde hemen uyanır. Ticker son yazmadan önce join edilir, ikisi asla aynı anda çalışmaz. Modülün başka kilidi yoktur. Her thread `db::thread_connection()` ile kendi veritabanı bağlantısını alır.
 
 ## Hata ve toparlanma
 - İlk port açılmadan önce başlangıç istisnası: `startup failed: ...` yazar, `EXIT_FAILURE` döner. Ondan sonra: `the server ends: ...` yazar ve `std::_Exit(EXIT_FAILURE)` ile çıkar, systemd hemen yeniden başlatır.
@@ -92,7 +94,7 @@ SIGTERM -> signal thread
 
 ## Nasıl test edilir
 
-`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `crashes_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt`, `ansekai_core`'a bağlanan birim testleri tanımlar: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `crashes_test.cpp`; ve `e2e` (Python, derlenmiş `ansekai`'yi çalıştırır, yerel PostgreSQL ister, zaman aşımı 900). `ANSEKAI_FUZZ=ON` ile `tests/fuzz` derlenir (fuzzer'lar: http_request, luau, physics, websocket, wire, world). `main.cpp`'nin kendi birim testi yoktur; başlangıcı e2e kapsar. Ayrıca bkz. `tests/ARCHITECTURE.md`.
 
 ## Nasıl eklenir veya değiştirilir
 

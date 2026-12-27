@@ -39,7 +39,7 @@ sunucu (main / node)  --graf JSON'unu saklar-->  panel editörleri
 | `compile.test.ts` | Derleyici testleri | [bölüm 1](part-1.md#ansekaifrontendsrclibkumicompiletestts--derleyicinin-testleri) |
 | `import.test.ts` | İçe aktarıcı testleri (gidiş-dönüş dahil) | [bölüm 1](part-1.md#ansekaifrontendsrclibkumiimporttestts--içe-aktarıcının-testleri) |
 | `layout.test.ts` | `tidy` testleri | [bölüm 1](part-1.md#ansekaifrontendsrclibkumilayouttestts--tidy-testleri) |
-| `nodes.ts` | Node kataloğu: `nodeDefs`, `nodeDef`, `defaultValues`, `hooks`, `luauString`, `argumentList`, `NodeDef`, `Pin`, `Field`, `Category` tipleri | [bölüm 2: nodes.ts](part-2.md#ansekaifrontendsrclibkuminodests--tüm-kumi-düğümlerinin-kataloğu) |
+| `nodes.ts` | Node kataloğu: `nodeDefs`, `nodeDef`, `defaultValues`, `hooks`, `luauString`, `argumentList`, `mailParams`, `NodeDef`, `Pin`, `Field`, `Category` tipleri | [bölüm 2: nodes.ts](part-2.md#ansekaifrontendsrclibkuminodests--tüm-kumi-düğümlerinin-kataloğu) |
 
 Sınırlar ve sabitler: [bölüm 1](part-1.md#ayarlar-sabitler-ve-sınırlar), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar). Tuzaklar: [bölüm 1](part-1.md#dikkat-edilmesi-gerekenler), [bölüm 2](part-2.md#dikkat-edilmesi-gerekenler). Tarifler: [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir). Mimari bakış: [ARCHITECTURE.tr.md](../../../frontend/src/lib/kumi/ARCHITECTURE.tr.md).
 
@@ -52,7 +52,7 @@ Sınırlar ve sabitler: [bölüm 1](part-1.md#ayarlar-sabitler-ve-sınırlar), [
 - **Kind**: `plugin`, `loop` ya da `room`. Her node tipi hangi kind'larda kullanılabileceğini söyler.
 - **Problem (sorun)**: graf düzgün derlenemezse bir node üzerinde gösterilen `{ node, message }`.
 - **Satır haritası**: `compiled.lines[i]`, `i+1`. satırı yazan node'dur. Sunucudan gelen hata node'unu böyle bulur.
-- **Şablon (template)**: içe aktarıcı her katalog node'unu işaret girdileriyle bir kez çalıştırır, yazdığı Luau'yu ayrıştırır, sonra gerçek kodu bu şablonlara karşı eşleştirir. Bu yüzden içe aktarıcı ve derleyici gidiş-dönüş uyumlu kalır.
+- **Şablon (template)**: içe aktarıcı her katalog node'unu işaret girdileriyle bir kez çalıştırır, yazdığı Luau'yu ayrıştırır, sonra gerçek kodu bu şablonlara karşı eşleştirir. Bu yüzden içe aktarıcı ve derleyici gidiş-dönüş uyumlu kalır. Send mail'in şablonu her çağrı için ayrı kurulur, çünkü girişleri e-postanın parametreleridir.
 - **Variable (değişken)**: graf seviyesinde bir değer. Üretilen dosyanın başında bir `local` olur; böylece loop ve room'lar tick'ler arasında değeri korur.
 
 ## Yeni gelen için okuma sırası

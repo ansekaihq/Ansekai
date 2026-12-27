@@ -22,7 +22,7 @@ tarayıcı / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrite, src/proxy.
 ```
 
 - Onu kim çağırır: tarayıcı, üretimde Caddy. `deploy/systemd/ansekai-panel.service` birimi `node server.mjs` çalıştırır.
-- O kimi çağırır: backend'i HTTP ile, `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState` (bu modülün dışında) ve rewrite kuralları üzerinden.
+- O kimi çağırır: backend'i HTTP ile, `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState` (bu modülün dışında) ve rewrite kuralları üzerinden. Proxy ayrıca motor sayfalarının, karşılaştırmaların ve rehberlerin listesini (`src/lib/pages/index.ts`) ve `listed`'i (`src/lib/listing.ts`) okur.
 
 ## Dosya tablosu
 
@@ -40,6 +40,7 @@ Mimari görünüm: [ARCHITECTURE.tr.md](../../../frontend/ARCHITECTURE.tr.md).
 - **Başlık yazma.** `server.mjs`, `x-ansekai-client` ve `x-ansekai-frontend` başlıklarını her zaman ezer. Backend istemci adresine yalnızca doğru sırla inanır.
 - **Kapalı kalarak hata verme.** Backend'e ulaşılamazsa `fallbackSite` siteyi kapalı tutar.
 - **Gizli admin yolu.** `pages` içinde olmayan her tek ilk yol parçası olası admin yolu sayılır ve `adminState` ile denetlenir. Yanlış tahmin, yazım hatasıyla aynı 404'ü görür (`/_/missing`).
+- **Derlenmiş sayfalar.** Motor sayfaları, karşılaştırmalar ve rehberler hazır HTML'dir. Gösterilip gösterilmeyeceklerine yine her istekte proxy karar verir, öndeki bir önbellek onları bir dakika tutabilir.
 - **Rewrite sırası.** OAuth ve MCP kuralları `beforeFiles` içindedir, admin yakalayıcısı onları almasın diye. `/api` `afterFiles` içindedir.
 - **Standalone derleme.** Sürüm `output: "standalone"` çalıştırır; `server.mjs` derleme ayarını Next'e geri verir.
 

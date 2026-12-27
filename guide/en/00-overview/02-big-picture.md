@@ -41,6 +41,7 @@ Now the real thing.
  |   players, auth, data, realtime, storage, cache, content   <- features   |
  |   plugins, loops, rooms, worlds, kumi   <- running developer code (Luau) |
  |   billing, usage, limits, site, mail, mcp, oauth   <- running the service|
+ |   game_mail   <- mails of games, through the accounts of developers      |
  |   network   <- talking to other Ansekai servers                          |
  +--------+-----------------+----------------------+------------------------+
           | built on        | built on             | stores in
@@ -86,7 +87,7 @@ When you run `./backend/build/ansekai`, one process starts. It has many threads 
            webtransport (QUIC, if it could start)
            peers_tcp, peers_quic  (calls from other servers)
            gossip       (tells other servers "I am alive")
-           billing, mail, alerts, metrics, status, telegram ...
+           billing, mail, game mail, alerts, metrics, status, telegram ...
            rooms, remote_data, watch   (rooms and their data copies)
            files, cache (delete what nothing needs anymore, shrink the Kura stores)
            ticker       (every 5 seconds: save counters)
@@ -94,7 +95,7 @@ When you run `./backend/build/ansekai`, one process starts. It has many threads 
  each of them uses its own database connection when it needs one
 ```
 
-The start order and the stop order are in `backend/ARCHITECTURE.md`. In short: read settings, connect to PostgreSQL and run migrations (scripts that create or change the tables), open Kura stores, start the network parts, then block in `server.run()`. On stop (SIGTERM), rooms get 20 seconds to close, counters are written, and the process exits.
+The start order and the stop order are in `backend/ARCHITECTURE.md`. In short: read settings, connect to PostgreSQL and run migrations (scripts that create or change the tables), open Kura stores, start the network parts, then block in `server.run()`. On stop (SIGTERM), rooms get 20 seconds to close, counters and the mails on their way are written down, and the process exits.
 
 ## Main, node and home: a network of servers
 

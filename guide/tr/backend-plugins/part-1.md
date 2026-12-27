@@ -254,7 +254,7 @@ HTTP router ve players başlıklarını include eder.
 - `players::GameAccess call_access(const GameAccess &general, const nlohmann::json &params)`: bir rpc çağrısının uyduğu ayarlar. Kendi ayarları olan bir plugin onları `plugin:<id>` altında tutar. Her bağlantı bunu kapıdan (gate) önce sorar. `players/routes.cpp` içinde çağrılır.
 - `std::string lane_of(const GameAccess&)`: istemciye bu çağrının kendi yolu (lane) olduğunu söyler; modülü izliyorsa boştur. `players/routes.cpp` içinde çağrılır.
 - `http::Response client_call(access, method, params, token)`: bir oyun istemcisinin çağrısını çalıştırır; "her bağlantı burada biter". `players/routes.cpp` içinde, `data`, `realtime`, `storage`, `cache` ve `rooms` yanındaki bir dağıtımda (dispatch) çağrılır.
-- `void fire(game_id, hook, player_id)`: plugin'lere bir olayı bildirir. Kendi thread'lerinde çalışırlar, böylece yavaş biri bir girişi (sign in) tutamaz. `players/routes.cpp` içinde `player.registered` ve `player.signed_in` ile çağrılır.
+- `void fire(game_id, hook, player_id)`: plugin'lere bir olayı bildirir. Kendi thread'lerinde çalışırlar, böylece yavaş biri bir girişi (sign in) tutamaz. `players/routes.cpp` içinde `player.registered`, `player.signed_in` ve `player.verified` ile çağrılır.
 - `void run_due_jobs()`: zamanı gelen job'ları başlatır. `main.cpp` içinde "jobs" adlı bir adımdan çağrılır.
 
 ### `backend/include/ansekai/plugins/vm.hpp` — Luau makinesi

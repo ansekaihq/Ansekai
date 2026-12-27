@@ -2,7 +2,7 @@
 
 ## Nedir
 
-Ansekai bir oyun backend'idir. Oyun geliştiricisi Ansekai panelini (`Ansekai/frontend` içindeki Next.js web uygulaması) açar, bir "oyun" oluşturur ve ona özellikler açar. Her özellik bir **modüldür** (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms...). **Plugin**, bir istemci çağırınca sunucunun çalıştırdığı Luau betiğidir. **Loop**, sunucunun saniyede birçok kez çalıştırdığı Luau betiğidir. **Room**, oyuncuların katıldığı kısa bir maçtır. **Kumi** görsel betik aracıdır: düğümler ve teller çizersiniz, Kumi Luau'yu sizin yerinize yazar. **Main** merkezi sunucudur; **node** bir bölgedeki oyun sunucusudur.
+Ansekai bir oyun backend'idir. Oyun geliştiricisi Ansekai panelini (`Ansekai/frontend` içindeki Next.js web uygulaması) açar, bir "oyun" oluşturur ve ona özellikler açar. Her özellik bir **modüldür** (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms, Mail...). **Plugin**, bir istemci çağırınca sunucunun çalıştırdığı Luau betiğidir. **Loop**, sunucunun saniyede birçok kez çalıştırdığı Luau betiğidir. **Room**, oyuncuların katıldığı kısa bir maçtır. **Kumi** görsel betik aracıdır: düğümler ve teller çizersiniz, Kumi Luau'yu sizin yerinize yazar. **Main** merkezi sunucudur; **node** bir bölgedeki oyun sunucusudur.
 
 Bu modül, **`frontend/src/app/dashboard/games/[gameId]` klasörünün en üst seviyesidir**. Tek bir modülün sayfası değildir. Tüm modül sayfalarının ortak kullandığı şeylerdir:
 
@@ -18,7 +18,7 @@ Aynı klasörde iki CSS dosyası vardır: `game.module.css` (kabuk, menü içeri
 
 ```
 Next.js yönlendirme --> layout.tsx / page.tsx (sunucu) --> getGame (@/lib/auth)
-alt klasörler (data, realtime, plugins, loops, rooms, stats, settings, ...) --> buradaki ortak bileşenleri kullanır
+alt klasörler (data, realtime, plugins, loops, rooms, mail, stats, settings, ...) --> buradaki ortak bileşenleri kullanır
 istemci bileşenleri --fetch--> /api/game/* , /api/games/keep  (Next.js /api/:path* yolunu backend'e yönlendirir)
                                    |
                                    v
@@ -26,7 +26,7 @@ istemci bileşenleri --fetch--> /api/game/* , /api/games/keep  (Next.js /api/:pa
 ```
 
 - Çağıranlar: `layout.tsx` ve `page.tsx` için Next.js yönlendirmesi; geri kalan her şey için modül alt klasörleri (örneğin `data/data-settings.tsx` ve `realtime/realtime-settings.tsx` `AccessRules` kullanır; `data/data-browser.tsx` ve `realtime/realtime-browser.tsx` `ValueEditor` kullanır; plugin, loop ve room düzenleyicileri `ScriptArea` kullanır; her modülün ayar dosyası `ModuleSettings` kullanır; `stats/page.tsx` `ActivityPanel` kullanır; `settings/page.tsx` `DeleteGame` kullanır).
-- Çağırdıkları: `getGame` (`@/lib/auth`), `getSite` (`@/lib/site`), `dictionaries` (`@/lib/i18n`), `gameModules` ve `moduleGroups` (`@/lib/modules`), `@/lib/kumi/*` (graf tipleri, compile, import, layout), `@/components/*` ve `/api/game/module`, `limits`, `usage`, `metrics`, `delete` ile `/api/games/keep` route'ları.
+- Çağırdıkları: `getGame` (`@/lib/auth`), `getSite` (`@/lib/site`), `dictionaries` (`@/lib/i18n`), `gameModules` ve `moduleGroups` (`@/lib/modules`), `@/lib/kumi/*` (graf tipleri, compile, import, layout), `@/components/*` ve `/api/game/module`, `limits`, `usage`, `metrics`, `delete`, `/api/games/keep` ile Send mail düğümleri için `mail` ve `mail/templates` route'ları.
 - C++ motoruyla doğrudan konuşmaz.
 
 ## Dosyalar

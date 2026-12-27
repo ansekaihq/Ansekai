@@ -121,7 +121,7 @@ Submit handler of the node form. `POST /api/setup` with `{ token, role: "node", 
 If `adminPath` is set: `window.location.origin + "/" + adminPath` (empty origin during server render, guarded by `typeof window`). Otherwise an empty string. This is the hidden admin URL shown on the final screen.
 
 #### Rendering, screen by screen
-Layout: a wrapper (classes `login.wrap` and `styles.wrap`) with a dragon picture (`/characters/dragon.webp`, 720x900, class `login.guide`, decorative, `alt=""`, `priority`), then a card. The progress bar (an `ol` with one `li` per question, those up to `position` get the `reached` class, `aria-label` like "2 / 5"; a main has 5 question steps, a node has 3) is shown on every step except welcome and done. The step container carries `key={step}`.
+Layout: a wrapper (classes `login.wrap` and `styles.wrap`) with a dragon picture (`/characters/dragon.webp`, 720x900, class `login.guide`, alt text from `pictureAlt` in the chosen language, `priority`), then a card. The progress bar (an `ol` with one `li` per question, those up to `position` get the `reached` class, `aria-label` like "2 / 5"; a main has 5 question steps, a node has 3) is shown on every step except welcome and done. The step container carries `key={step}`.
 
 - **welcome**: the word "Welcome" as letters in `span`s with an `animationDelay` of 70 ms times the index, a hardcoded line `Ansekai · Hoş geldin` (Turkish for "welcome"), and a round arrow button that goes to `language`.
 - **language**: a radiogroup of buttons from `languages` (flag text = upper-cased id, label). Click sets `language`, and the whole wizard re-renders in that language. Back goes to welcome, Next to role.

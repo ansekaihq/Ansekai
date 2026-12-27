@@ -17,7 +17,7 @@ nodes.ts builds small helpers (event, statement, api, pure, binary, library, met
 each helper returns a NodeDef (a plain object with functions inside)
    |
    v
-lists: events, flow, variables, values, math, logic, texts, tables, physics, services, room
+lists: events, flow, variables, values, math, logic, texts, tables, physics, services (with Send mail), room
    |
    v
 nodeDefs = all lists joined (room category forced to kind "room")
@@ -50,10 +50,10 @@ Tek dosya, sınıf yok. Bazı türleri, iki yardımcı fonksiyonu, `hooks` liste
 Bir düğümdeki tek bir bağlantı noktası. `id` kenarlarda (edge) kullanılan addır, `label` ekranda gösterilir (boş etiket, metin yok demektir), `type` bir `PinType`'tır (`exec`, `any`, `number`, `string`, `boolean`, `table`, `vector`, `world`, `body`, `world2d`, `body2d`). `optional` şu demektir: hiçbir şey bağlı değilse çağrı `nil` alır ya da argüman atlanır. Derleme, içe aktarma ve editör tarafından kullanılır.
 
 #### `Field` (tür, dışa aktarılır)
-Düğümün kendi üzerinde gösterilen bir ayar (tel değil). `id`, `label`, `type` (`text`, `number`, `boolean` veya `select`), `options` (yalnızca `select` için) ve `default` (bir `Value`: metin, sayı, boolean veya null). Örnek: "On call" olayının varsayılanı `myCall` olan bir `name` metin alanı vardır.
+Düğümün kendi üzerinde gösterilen bir ayar (tel değil). `id`, `label`, `type` (`text`, `number`, `boolean` veya `select`), `options` (yalnızca `select` için), `default` (bir `Value`: metin, sayı, boolean veya null) ve `hidden`: başka bir alanın doldurduğu, kimsenin yazmadığı alan, editör bunu göstermez. Örnek: "On call" olayının varsayılanı `myCall` olan bir `name` metin alanı vardır.
 
 #### `Category` (tür, dışa aktarılır)
-Paletteki grup adı: Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, This room, Server. Dikkat: "Log" "Server" içindedir; "Random" ve "Now" ise "Math" içindedir.
+Paletteki grup adı: Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server. Dikkat: "Log" "Server" içindedir; "Random" ve "Now" ise "Math" içindedir.
 
 #### `Args` (tür, dışa aktarılır)
 Bir düğümün kod fonksiyonunun aldığı şey. `in`, bir giriş pini id'sini ona ulaşan Luau ifadesine eşler (hiçbir şey bağlı değilse `undefined`). `values` düğümün alan değerlerini tutar.
@@ -68,7 +68,7 @@ Bir düğüm türünün tam tanımı: `type` (benzersiz metin id), `title`, `cat
 `["plugin", "loop", "room"]`. Çoğu düğüm için varsayılan `kinds`.
 
 #### `hooks` (sabit, dışa aktarılır)
-`["player.registered", "player.signed_in"]`. Bir plugin'in dinleyebileceği hook adları. "On hook" seçim (select) alanında kullanılır; ayrıca `import.ts` ve `kumi-area.tsx` tarafından da içe aktarılır.
+`["player.registered", "player.signed_in", "player.verified"]`. Bir plugin'in dinleyebileceği hook adları. `player.verified`, oyuncu e-postasını bir kodla kanıtladığında çalışır. "On hook" seçim (select) alanında kullanılır; ayrıca `import.ts` ve `kumi-area.tsx` tarafından da içe aktarılır.
 
 #### `exec(id = "next", label = "")` (fonksiyon, özel)
 Bir exec pini oluşturur. Varsayılan id `next`'tir. Statement'lar giriş için `exec("run")` kullanır.
@@ -203,6 +203,19 @@ Hepsi `all` türlerini kullanır. Bir world bir değişkende yaşar, böylece bi
 #### `player`, `key`, `path`, `file`, `result` (özel yardımcılar)
 Ortak pinler: `player` (string), `key` (string), `path` (string), `file` (string, id `id`, etiket File). `result(type = "any", label = "Result")`, id'si `result` olan tek pinli bir çıkış listesi döndürür. Not: modül düzeyindeki `key` bir pindir; `EventCode`'un `key` fonksiyonu değildir. `player` ve `key` ayrıca `services` ve `room` içinde yeniden kullanılır.
 
+#### `mailParams(values)` (fonksiyon, dışa aktarılır)
+Bir Send mail düğümünün kullandığı şablonun parametreleri. Gizli `params` alanını okur, virgüllerden böler ve yalnızca `^[a-z][a-z0-9_]{0,39}$` ile eşleşen adları tutar. Her biri düğümün bir girişi olur. `import.ts` de bunu kullanır.
+
+#### `reserved` (sabit, özel)
+Luau'nun kendi sözcükleri. Adı `end` gibi bir sözcük olan parametre koda `["end"] = ...` olarak, diğerleri `name = ...` olarak yazılır.
+
+#### `mail` (sabit, özel)
+"Send mail" düğümü: türü `mail.send`, kategorisi Mail, tüm türlerde kullanılır, şekli `statement`. Pinleri şablondan geldiği için elle yazılmıştır:
+- alanlar: `template` (select), `from` (select, boş olan kodları gönderen adrestir) ve parametre adlarını tutan gizli `params`. Editör iki listeyi de oyunun Mail sayfasında olanlarla doldurur.
+- girişler: `run`, `player`, her parametre için any türünde bir `param_<ad>` ve isteğe bağlı `key` "Only once". Çıkışlar: `next` ve `result` "Sent" (boolean).
+- kod: `ansekai.mail.send(player, { from = "...", template = "...", params = { ... }, key = ... })`. `from` boşsa, `params` şablonun parametresi yoksa, `key` ise bir şey bağlı değilse yazılmaz. Bağlı olmayan player ya da parametre `""` olur.
+Düğüm e-postanın metnini tutmaz: bir şablonun adını verir, parametrelerin değerleri de tellerden gelir.
+
 #### `services` (sabit liste, özel)
 API düğümleri (tüm türler):
 - Player Data: `data.get`, `data.list`, `data.set` (isteğe bağlı `version`; version verilirse anahtar değişmişse başarısız olur, version 0 yalnızca oluşturur), `data.delete`, `data.increment` (isteğe bağlı `amount`).
@@ -210,6 +223,7 @@ API düğümleri (tüm türler):
 - Files: `storage.info`, `storage.list` (isteğe bağlı player), `storage.read` (en fazla 1 MB), `storage.url` (bir saatlik ya da verilen saniyelik bağlantı), `storage.delete`.
 - Cache: `cache.get`, `cache.set` (elle yazılmıştır: `ansekai.cache.set(key, value)` artı yalnızca bir ttl bağlıysa `, { ttl = n }`; bağlı olmayan key `""` olur), `cache.delete`, `cache.increment`.
 - Rooms: `rooms.create` (template, isteğe bağlı options, bir room id verir), `rooms.add` (room açık değilse false), `rooms.close`, `rooms.list`.
+- Mail: `mail.send`, yukarıdaki `mail` düğümü.
 Her biri `ansekai.<group>.<name>` çağırır. Tam dönüş anlamı her `info` metnindedir.
 
 #### `room` (sabit liste, özel)
@@ -231,7 +245,8 @@ Bir düğüm için `field id -> default` nesnesi döndürür, böylece yeni bir 
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `all` | plugin, loop, room | varsayılan türler |
-| `hooks` | `player.registered`, `player.signed_in` | bir plugin'in dinleyebileceği hook'lar |
+| `hooks` | `player.registered`, `player.signed_in`, `player.verified` | bir plugin'in dinleyebileceği hook'lar |
+| e-posta parametresinin adı | `^[a-z][a-z0-9_]{0,39}$` | `mailParams` diğer bütün adları atar |
 | sequence çıkışları | 2 ile 8 | `count` alanının sıkıştırması |
 | job saniyesi | en az 1, boşsa 60 | `Math.max(1, Number(seconds) \|\| 60)` |
 | `missing` | `table.freeze({})` | bağlı olmayan world veya body yerine geçen değer |
@@ -248,10 +263,10 @@ Bir düğüm için `field id -> default` nesnesi döndürür, böylece yeni bir 
 - `type` metinleri kaydedilmiş grafiklerde saklanır ve `import.ts` tarafından eşleştirilir. Birini yeniden adlandırmak veya kaldırmak eski grafikleri bozar.
 - Bağlı olmayan bir giriş Luau'daki `nil` sözcüğüne (ya da belirtilen bir varsayılana) dönüşür. Düğüm kod fonksiyonları asla bir girişin var olduğunu varsaymamalıdır.
 - "This room" kategorisindeki düğümler, `nodeDefs`'in son adımında yalnızca room'a zorlanır; bunlar için verdiğiniz `kinds`'a güvenmeyin.
-- `import.ts`, şablonları oluşturmak için her `pure` ve `statement` düğümünü sahte girişler ve varsayılanlarla çalıştırır, sonra Luau metnini eşleştirir. Bu yüzden `expression`/`call` çıktınız ayrıştırılabilir Luau olmalı ve tutarlı biçimde şekillenmelidir, yoksa içe aktarma onu tanımaz.
+- `import.ts`, şablonları oluşturmak için, `mail.send` gibi elle ele aldığı birkaçı dışında, her `pure` ve `statement` düğümünü sahte girişler ve varsayılanlarla çalıştırır, sonra Luau metnini eşleştirir. Bu yüzden `expression`/`call` çıktınız ayrıştırılabilir Luau olmalı ve tutarlı biçimde şekillenmelidir, yoksa içe aktarma onu tanımaz.
 - `shape: "flow"` düğümlerinin burada kod fonksiyonu yoktur; bir tane eklerseniz `compile.ts`'in onu yazmayı öğrenmesi gerekir.
 - `event.key` benzersizliği belirler: aynı anahtara sahip iki olay çakışır. Ayırt edici alanı ekleyin (`rpc:<name>` gibi).
-- `inputs(values)` / `outputs(values)` alan değerlerinin fonksiyonlarıdır; pinler görünüp kaybolabilir (Sequence, Make table). Kaybolan bir pine giden kenarlar geçersiz olur.
+- `inputs(values)` / `outputs(values)` alan değerlerinin fonksiyonlarıdır; pinler görünüp kaybolabilir (Sequence, Make table, başka bir şablon seçilince Send mail). Kaybolan bir pine giden kenarlar geçersiz olur.
 - `luauString`, kontrol karakterlerini her zaman üç haneli onluk kaçışlarla yazar (girişine bakın).
 - Info metinleri kullanıcılara gösterilir ve aranır; dürüst tutun. Job metni "en fazla 60 saniye" der ama kod bunu sınırlamaz.
 - Düğüm listesini gerçek sandbox API'siyle uyumlu tutun. Var olmayan bir fonksiyon için yazılan düğüm derlenir ama çalışma zamanında başarısız olur.

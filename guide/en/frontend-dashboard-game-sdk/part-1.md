@@ -59,7 +59,7 @@ Rendered cards, in order:
 2. `SdkPicker` with `game.id` and `game.sdks`.
 3. **Web SDK**: install by `npm install @ansekai/web`, or from jsDelivr, unpkg or esm.sh. Says every client starts on HTTP and moves to the module's connection by itself.
 4. **Native SDK**: repo `github.com/ansekaihq/Ansekai-Native`, CMake, Windows/macOS/Linux/Android/iOS, all connection kinds, post-quantum TLS.
-5. **Unity**: if `game.sdks` contains `"unity"` or `"unity-webgl"`, shows install text (Package Manager, git URL `github.com/ansekaihq/Ansekai-Unity.git#upm/v1.4.2`, Unity 2021.3+) and, per missing one, a warning ("Unity is off ... refused outside WebGL", "Unity WebGL is off ..."). If both are off, says both are off. The version `v1.4.2` is hard-coded in the text and must be updated by hand on a new Unity release.
+5. **Unity**: if `game.sdks` contains `"unity"` or `"unity-webgl"`, shows install text (Package Manager, git URL `github.com/ansekaihq/Ansekai-Unity.git#upm/v1.5.0`, Unity 2021.3+) and, per missing one, a warning ("Unity is off ... refused outside WebGL", "Unity WebGL is off ..."). If both are off, says both are off. The version `v1.5.0` is hard-coded in the text and must be updated by hand on a new Unity release.
 6. **Godot**: if `game.sdks` contains `"godot"`, shows install text (Godot 4.5+, AssetLib or `addons/ansekai` from `github.com/ansekaihq/Ansekai-Godot`); otherwise says Godot is off.
 7. Last card: title "Any other game" and the `login` curl when `overTls`; title "Open a session" and the `link` curl otherwise. The hint says Unreal comes next; for non-TLS modes it names the port with `mode.toUpperCase()` and, if `quantum`, tells how to open the ciphertext with the private key and join it with HKDF-SHA256.
 
@@ -107,7 +107,7 @@ Callers: `page.tsx` renders `SdkPicker` once.
 | session URL | `https://ansekai.dev:4443/api/link/session` | in the `link` snippet |
 | login URL | `https://ansekai.dev/api/players/login` | in the `login` snippet |
 | header | `X-Ansekai-Key` | carries the game key |
-| Unity package ref | `upm/v1.4.2` | hard-coded in the hint text |
+| Unity package ref | `upm/v1.5.0` | hard-coded in the hint text |
 | `quantum` | `keyExchange !== "tls"` | picks the link body |
 | `overTls` | mode is `http` or `websocket` | picks login vs link snippet |
 | error code | `sdk_off` | what a refused SDK gets |
@@ -116,7 +116,7 @@ Callers: `page.tsx` renders `SdkPicker` once.
 
 - The key is printed in the page HTML. It is only for the logged-in owner; never move this code to a public page.
 - Host names and ports (`ansekai.dev`, `4443`) are hard-coded, not read from settings. A self-hosted install would show wrong URLs.
-- The Unity version `v1.4.2` is typed in text; it will go stale.
+- The Unity version `v1.5.0` is typed in text; it will go stale.
 - SDK ids in `kinds`, in `page.tsx` checks and in the backend must match exactly; a typo silently shows "off".
 - The Web and Native cards do not check `game.sdks`; only Unity and Godot cards do.
 - Snippets are plain strings: editing them means keeping the escaping (`\\` for line breaks in curl, `\\n` and `\\"` in the C code, and `${...}` for live values).
@@ -127,6 +127,6 @@ Callers: `page.tsx` renders `SdkPicker` once.
 
 1. **Add a new SDK switch (e.g. "Unreal" when ready):** in `sdk-picker.tsx` move the entry from `engines` to `kinds` with `id`, `label`, `on`, `off`. Add its id to the backend's allowed list (other module). In `page.tsx` add a snippet constant and a `<section className={styles.card}>`, and gate its hint on `game.sdks.includes("<id>")` like Godot.
 2. **Change a snippet:** edit the matching template string (`web`, `native`, `unity`, `godot`, `login`, `link`) in `Sdk` in `page.tsx`; keep `${game.apiKey}` and the guest/login ternary.
-3. **Bump the Unity package version:** edit the `upm/v1.4.2` text inside the Unity hint in `page.tsx`.
+3. **Bump the Unity package version:** edit the `upm/v1.5.0` text inside the Unity hint in `page.tsx`.
 4. **Change the on/off explanations:** edit the `on`/`off` strings in `kinds` in `sdk-picker.tsx`.
 5. **Add a new connection mode to the last card:** adjust `overTls`/`quantum` and the hint text in `Sdk`; add a snippet and choose it in the final `<pre>`.

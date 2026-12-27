@@ -59,7 +59,7 @@ Kod parçası metinleri (template literal; `${game.apiKey}` gerçek anahtardır,
 2. `game.id` ve `game.sdks` ile `SdkPicker`.
 3. **Web SDK**: `npm install @ansekai/web` ile kurulum ya da jsDelivr, unpkg veya esm.sh üzerinden. Her istemcinin HTTP ile başladığını ve modülün bağlantısına kendiliğinden geçtiğini söyler.
 4. **Native SDK**: repo `github.com/ansekaihq/Ansekai-Native`, CMake, Windows/macOS/Linux/Android/iOS, tüm bağlantı türleri, kuantum sonrası TLS.
-5. **Unity**: `game.sdks` içinde `"unity"` veya `"unity-webgl"` varsa kurulum metnini (Package Manager, git URL'si `github.com/ansekaihq/Ansekai-Unity.git#upm/v1.4.2`, Unity 2021.3+) ve eksik olan her biri için bir uyarıyı ("Unity is off ... refused outside WebGL", "Unity WebGL is off ...") gösterir. İkisi de kapalıysa ikisinin de kapalı olduğunu söyler. `v1.4.2` sürümü metne sabit yazılmıştır ve yeni bir Unity sürümünde elle güncellenmelidir.
+5. **Unity**: `game.sdks` içinde `"unity"` veya `"unity-webgl"` varsa kurulum metnini (Package Manager, git URL'si `github.com/ansekaihq/Ansekai-Unity.git#upm/v1.5.0`, Unity 2021.3+) ve eksik olan her biri için bir uyarıyı ("Unity is off ... refused outside WebGL", "Unity WebGL is off ...") gösterir. İkisi de kapalıysa ikisinin de kapalı olduğunu söyler. `v1.5.0` sürümü metne sabit yazılmıştır ve yeni bir Unity sürümünde elle güncellenmelidir.
 6. **Godot**: `game.sdks` içinde `"godot"` varsa kurulum metnini (Godot 4.5+, AssetLib veya `github.com/ansekaihq/Ansekai-Godot` içinden `addons/ansekai`) gösterir; yoksa Godot'un kapalı olduğunu söyler.
 7. Son kart: `overTls` ise başlık "Any other game" ve `login` curl'ü; değilse başlık "Open a session" ve `link` curl'ü. İpucu metni, sıradaki desteğin Unreal olduğunu söyler; TLS olmayan modlarda portu `mode.toUpperCase()` ile belirtir ve `quantum` ise şifreli metnin (ciphertext) özel anahtarla nasıl açılacağını ve HKDF-SHA256 ile nasıl birleştirileceğini anlatır.
 
@@ -107,7 +107,7 @@ Anahtarın `onClick`'i tarafından (`void` ile) çağrılır. Adımlar: `before 
 | session URL | `https://ansekai.dev:4443/api/link/session` | `link` kod parçasında |
 | login URL | `https://ansekai.dev/api/players/login` | `login` kod parçasında |
 | header | `X-Ansekai-Key` | oyun anahtarını taşır |
-| Unity package ref | `upm/v1.4.2` | ipucu metnine sabit yazılmıştır |
+| Unity package ref | `upm/v1.5.0` | ipucu metnine sabit yazılmıştır |
 | `quantum` | `keyExchange !== "tls"` | link gövdesini seçer |
 | `overTls` | mode `http` veya `websocket` | login ile link kod parçası arasında seçim yapar |
 | error code | `sdk_off` | reddedilen bir SDK'nın aldığı hata |
@@ -116,7 +116,7 @@ Anahtarın `onClick`'i tarafından (`void` ile) çağrılır. Adımlar: `before 
 
 - Anahtar sayfanın HTML'inde basılıdır. Yalnızca giriş yapmış sahip içindir; bu kodu asla herkese açık bir sayfaya taşımayın.
 - Alan adları ve portlar (`ansekai.dev`, `4443`) koda sabit yazılmıştır, ayarlardan okunmaz. Kendi sunucusunda kurulu (self-hosted) bir kurulum yanlış URL'ler gösterir.
-- Unity sürümü `v1.4.2` metne elle yazılmıştır; zamanla eskiyecektir.
+- Unity sürümü `v1.5.0` metne elle yazılmıştır; zamanla eskiyecektir.
 - `kinds` içindeki, `page.tsx` denetimlerindeki ve backend'deki SDK kimlikleri birebir aynı olmalıdır; bir yazım hatası sessizce "kapalı" gösterir.
 - Web ve Native kartları `game.sdks`'i denetlemez; yalnızca Unity ve Godot kartları denetler.
 - Kod parçaları düz metindir: bunları düzenlemek kaçış karakterlerini (escaping) korumak demektir (curl'de satır sonları için `\\`, C kodunda `\\n` ve `\\"`, canlı değerler için `${...}`).
@@ -127,6 +127,6 @@ Anahtarın `onClick`'i tarafından (`void` ile) çağrılır. Adımlar: `before 
 
 1. **Yeni bir SDK anahtarı eklemek (ör. hazır olduğunda "Unreal"):** `sdk-picker.tsx` içinde girişi `engines`'ten `kinds`'a taşıyın; `id`, `label`, `on`, `off` verin. Kimliğini backend'in izin verilenler listesine ekleyin (başka modül). `page.tsx` içinde bir kod parçası sabiti ve bir `<section className={styles.card}>` ekleyin, ipucunu Godot'ta olduğu gibi `game.sdks.includes("<id>")` koşuluna bağlayın.
 2. **Bir kod parçasını değiştirmek:** `page.tsx` içindeki `Sdk`'ta ilgili şablon metnini (`web`, `native`, `unity`, `godot`, `login`, `link`) düzenleyin; `${game.apiKey}` ve guest/login üçlü ifadesini (ternary) koruyun.
-3. **Unity paket sürümünü yükseltmek:** `page.tsx` içindeki Unity ipucunda yer alan `upm/v1.4.2` metnini düzenleyin.
+3. **Unity paket sürümünü yükseltmek:** `page.tsx` içindeki Unity ipucunda yer alan `upm/v1.5.0` metnini düzenleyin.
 4. **Açık/kapalı açıklamalarını değiştirmek:** `sdk-picker.tsx` içindeki `kinds` içinde `on`/`off` metinlerini düzenleyin.
 5. **Son karta yeni bir bağlantı modu eklemek:** `Sdk` içinde `overTls`/`quantum` değerlerini ve ipucu metnini ayarlayın; bir kod parçası ekleyin ve son `<pre>` içinde onu seçin.

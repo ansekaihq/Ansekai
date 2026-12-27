@@ -136,7 +136,7 @@ döngü: answers(url)?  evet -> answered = true; WATCHDOG=1 gönder
 - `parse_json` en çok 64 seviyeli bir metin alır, geri kalan her şey değer olmadan atılır. Gövdeler, soket mesajları, token'lar ve diğer sunucuların cevapları ondan geçer.
 - `start_of` bir metni bütün bir harfte keser. Başka sunucuların ve oyun kodunun metinleri `substr`'dan değil ondan geçer: yarım bir harf, içine girdiği JSON'u ya da satırı durdurur.
 - `is_uuid` bir id'yi yalnız küçük harfle tanır; böylece bellekte id'siyle bulunan hiçbir şey iki kez durmaz.
-- Core'un yaptığı kontroller: SMTP kipi ve Paddle ortamı değerleri beyaz listeyle sınırlı; `DATABASE_URL` dolu olmalı; zamanlayıcılar alt sınıra çekilir.
+- Core'un yaptığı kontroller: SMTP kipi ve Paddle ortamı değerleri beyaz listeyle sınırlı; `DATABASE_URL` dolu olmalı; zamanlayıcılar alt sınıra çekilir. `ANSEKAI_MAIL_TEST` burada yalnız okunur; `game_mail::configure`, `.test` altındaki bir ad ve bu makinenin bir adresi dışında hiçbir şeyi kabul etmez.
 - `Places`, bir adresin ve hepsinin birlikte bir portta kaç bağlantı açık tutabileceğini sınırlar; dosya tanımlayıcıları dosyalara ve veritabanına da kalır.
 - Kontrol olmayanlar: portlar `std::stoi` sonucundan `static_cast<uint16_t>` ile çevrilir, yani 65535'ten büyük değer taşar (unclear: başka kodun bunu denetleyip denetlemediği). Boolean ayarlar tam metin eşleşmesidir (`true`/`false`).
 - Watchdog yalnızca sunucunun kendi adresini ve portunu sorar, yerel bir HTTP isteğidir. Cevabın gövdesi atılır.

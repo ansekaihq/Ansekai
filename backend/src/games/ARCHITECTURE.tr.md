@@ -13,7 +13,7 @@ Terimler: Ansekai = oyun backend'i. Tsunagi = io_uring ağ motoru. Kura = nesne 
     +-- limit.cpp   (enforce_game_limit = apply_game_limit + yerel istemcileri kes)
 ```
 
-- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `cache::drop_game`, `limits::parse_policy`, `mail`.
+- `routes.cpp` girdiyi doğrular ve ayarlayıcıları çağırır. Dışarıyı da çağırır: `homes::place/open_remote/stop_remote/push_user`, `billing::subscribed/refresh_limits`, `loops::apply_plan/stop_game`, `players::stop_clients`, `players::set_email`, `cache::drop_game`, `game_mail::forget_logins`, `limits::parse_policy`, `mail`.
 - `modules.cpp` token ve misafir ayarlarını `players::` fonksiyonlarına iletir.
 - `games.cpp`, `auth::find_plan` ve `usage::account_totals` kullanır.
 - `limit.cpp`, `loops::stop_game` ve `players::follow_hold` kullanır.
@@ -51,11 +51,11 @@ apply_game_limit: kullanıcıyı kilitle, oyunları sırala (preferred_at DESC N
 enforce_game_limit: değiştiyse -> kilitliler için loops::stop_game, players::follow_hold
 ```
 
-Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_limit`; 60 gün sonra `purge_game` (`network/homes.cpp` çağırır).
+Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, mail hesaplarının parolalarını boşaltma (`game_mail::forget_logins`), `enforce_game_limit`; 60 gün sonra `purge_game` (`network/homes.cpp` çağırır).
 
 ## 3. Durum ve nerede yaşar
 
-- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 26 tane).
+- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 37 tane).
 - Burada dosya yazılmaz. Dosya satırları silinir; baytlar Storage çöpüne gider, süpürme (sweep) Kura'dan kaldırır.
 - `account_revision`, diğer node'ların değişikliği fark etme yoludur (`homes::push_user` ve revision kontrolü; tam taşıma yolu (unclear: bu modülün dışında)).
 
@@ -90,7 +90,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, `enforce_game_l
 - `find_game` yaklaşık 9 sorgu çalıştırır; sık çalışan yolda kullanma.
 - Sayfa boyu 25, sayfa en çok 1.000.000, arama en çok 254 karakter.
 - İsim en çok 60, token günü en çok 3650, Google client en çok 10.
-- `purge_game` 26 tabloda adım adım çalışır, bir turda on saniye; çok büyük bir oyun birçok tur sürer ve bu sırada kimseyi bekletmez.
+- `purge_game` 37 tabloda adım adım çalışır, bir turda on saniye; çok büyük bir oyun birçok tur sürer ve bu sırada kimseyi bekletmez.
 - `change_plan` içindeki `account_totals` satır kilidi altında çalışır.
 
 ## 8. Testler

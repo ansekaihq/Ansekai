@@ -64,7 +64,7 @@ Modülün mimarisi: [../../../backend/ARCHITECTURE.tr.md](../../../backend/ARCHI
 - Son çalışmanın bıraktıkları (lease'ler, onunla biten odalar) ilk port açılmadan önce okunur.
 - İlk port açıldıktan sonra bir hata süreci hemen bitirir, arka plan thread'leri asla join edilmez.
 - 5 saniyelik bir ticker sayıları ve logları veritabanına yazar, eski verileri temizler. Dosyaların ve önbelleğin kendi thread'leri vardır.
-- Durma = room'lar durur, ticker join edilir, son yazma (tekrar denemeli), uzak veri boşaltılır, sonra `std::_Exit` (destructor çalışmaz).
+- Durma = oyunların yeni maili alınmaz, room'lar durur, ticker join edilir, son yazma (tekrar denemeli), uzak veri boşaltılır, yoldaki mailler yazılır, sonra `std::_Exit` (destructor çalışmaz).
 - Bağımlılıklar sabitlenmiş SHA256 ile indirilir. Jolt deterministik ve yalnız SSE4.2 ile derlenir.
 
 ## Yeni gelen için okuma sırası

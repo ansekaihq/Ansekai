@@ -4,9 +4,10 @@
 
 Ansekai, çok oyunculu oyunlar için bir backend'dir (hesaplar, kayıtlar, gerçek zamanlı veritabanı, odalar, plugin'ler) ve bir web paneli vardır. Panel ve tanıtım sitesi `Ansekai/frontend` içindeki tek bir Next.js uygulamasıdır. Next.js'te `src/app` altındaki her klasör bir URL olur. `page.tsx` bir HTML sayfası çizer. `route.ts` / `route.tsx` bir HTTP isteğine istenen içerikle (metin, XML, resim) cevap verir.
 
-Bu modül, o uygulamanın sekiz küçük klasörüdür. Hepsi inceliktir: site ayarlarını okur ve sonucu döndürür.
+Bu modül, o uygulamanın on bir küçük klasörüdür. Hepsi incedir: site ayarlarını ya da `lib` içindeki bir listeyi okur ve sonucu döndürür.
 
 - `connect`: OAuth onay sayfası. Dışarıdaki bir program (örneğin uzak MCP sunucusu üzerinden Claude Code) kullanıcısını buraya gönderir ve "bu uygulama Ansekai hesabını kullanabilir mi?" diye sorar.
+- `engines/[slug]`, `compare/[slug]`, `guides/[slug]`: insanların arama ile bulduğu sayfalar, örneğin "Multiplayer backend for Godot" ya da Nakama ile bir karşılaştırma.
 - `llms.txt`: yapay zeka modelleri için sitenin düz metin özeti.
 - `terms`, `privacy`, `refunds`: üç hukuki sayfa.
 - `share-image`: site bağlantısı Discord, X vb. yerlere yapıştırılınca görünen 1200x630 resim.
@@ -34,6 +35,7 @@ Onları kim çağırır: tarayıcılar, tarayıcı botları ve (`/connect` için
 |---|---|---|
 | `connect/consent-form.tsx` | İstemci formu: scope anahtarları, oyun seçimi, İzin ver / Reddet | [part-1](part-1.md#ansekaifrontendsrcappconnectconsent-formtsx--istemci-tarafı-onay-formu) |
 | `connect/page.tsx` | Sunucu sayfası: isteği, girişi, süre dolmasını kontrol eder | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--connect-sunucu-sayfası) |
+| `engines`, `compare`, `guides`: `[slug]/page.tsx` | Motor sayfalarının, karşılaştırmaların ve rehberlerin üç rotası | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
 | `llms.txt/route.ts` | Modeller için metin: planlar, fiyatlar, bağlantılar | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--dil-modelleri-için-metin) |
 | `privacy/page.tsx` | Gizlilik sayfası | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--gizlilik-sayfası) |
 | `refunds/page.tsx` | İade politikası sayfası | [part-1](part-1.md#ansekaifrontendsrcapprefundspagetsx--iade-politikası-sayfası) |
@@ -49,7 +51,8 @@ Modülün mimarisi: [ARCHITECTURE-small.tr.md](../../../frontend/src/app/ARCHITE
 ## Temel kavramlar
 
 - **Route klasörü**: `src/app` altında URL'ye dönüşen klasör.
-- **Proxy** (`src/proxy.ts`): her istekten önce çalışır. `pages` kümesi, buradaki her route'un ilk yol parçasını içermelidir.
+- **Proxy** (`src/proxy.ts`): her istekten önce çalışır. `pages` kümesi, buradaki her route'un ilk yol parçasını içermelidir. Motor sayfaları, karşılaştırmalar ve rehberler onun yerine `lib/pages` listesiyle kontrol edilir.
+- **Derlenmiş sayfa**: motor sayfaları, karşılaştırmalar ve rehberler derlemede bir kez üretilir ve herkes için aynıdır.
 - **`listed(site)`**: site herkese açıksa, tanıtım sayfası varsa ve tanıtım SEO ayarı görünürse true olur. `llms.txt`, `sitemap.xml` ve `sitemaps/*` yalnızca o zaman cevap verir.
 - **Scope**: `games:read` gibi tek bir izin metni. Onay formu scope'ları gruplar halinde gösterir.
 - **Suspense**: sorguyu veya cookie'leri okuyan async sunucu component'lerini sarar.
@@ -59,7 +62,7 @@ Modülün mimarisi: [ARCHITECTURE-small.tr.md](../../../frontend/src/app/ARCHITE
 
 1. [Bu bölüm nedir](part-1.md#bu-bölüm-nedir) ve [akış](part-1.md#baştan-sona-nasıl-çalışır).
 2. Üç hukuki sayfa (en basit dosyalar), sonra `sitemap.xml` ve `sitemaps/[name]`.
-3. `llms.txt` ve `share-image`.
+3. `llms.txt`, `share-image` ve motor sayfaları, karşılaştırmalar ve rehberlerin üç klasörü.
 4. `connect/page.tsx`, sonra `connect/consent-form.tsx` (en büyük dosya).
 5. [Tuzaklar](part-1.md#dikkat-edilecek-tuzaklar) ve [nasıl değiştirilir](part-1.md#nasıl-değiştirilir).
 6. Sonra [ARCHITECTURE-small.tr.md](../../../frontend/src/app/ARCHITECTURE-small.tr.md).

@@ -1,16 +1,16 @@
-# frontend-app-small — part 1: connect, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms
+# frontend-app-small — part 1: connect, engines, compare, guides, llms.txt, privacy, refunds, share-image, sitemap.xml, sitemaps, terms
 
 ## What this part is
 
 Ansekai is a backend for multiplayer games (accounts, saves, realtime database, rooms, plugins, and a web panel). The web panel and landing site are a Next.js app in `Ansekai/frontend`. In Next.js, every folder under `src/app` is a URL. A `page.tsx` file draws an HTML page. A `route.ts` or `route.tsx` file answers an HTTP request with any content (text, XML, a picture).
 
-This part covers the small route folders of that app: `/connect` (the page where a user allows an outside program, for example Claude Code over MCP, to use their Ansekai account, which is an OAuth consent page), `/llms.txt` (a plain text summary for AI models), `/terms`, `/privacy` and `/refunds` (the three legal pages), `/share-image` (the 1200x630 picture shown when the site link is pasted in Discord, X and so on), and `/sitemap.xml` with `/sitemaps/<name>.xml` (the sitemap for search engines). Each folder is one section below.
+This part covers the small route folders of that app: `/connect` (the page where a user allows an outside program, for example Claude Code over MCP, to use their Ansekai account, which is an OAuth consent page), `/engines/<slug>`, `/compare/<slug>` and `/guides/<slug>` (the pages people find with a search), `/llms.txt` (a plain text summary for AI models), `/terms`, `/privacy` and `/refunds` (the three legal pages), `/share-image` (the 1200x630 picture shown when the site link is pasted in Discord, X and so on), and `/sitemap.xml` with `/sitemaps/<name>.xml` (the sitemap for search engines). Each folder is one section below.
 
-None of these files holds big logic. They are thin: they read the site settings (`getSite`, `fetchSite`, `siteOrigin`), use helper libraries in `src/lib` and `src/components`, and return the result. The text of the legal pages and of the consent page lives elsewhere (`lib/legal`, `lib/i18n`); this part only wires it up.
+None of these files holds big logic. They are thin: they read the site settings (`getSite`, `fetchSite`, `siteOrigin`), use helper libraries in `src/lib` and `src/components`, and return the result. The text of the engine pages, comparisons and guides, of the legal pages and of the consent page lives elsewhere (`lib/pages`, `lib/legal`, `lib/i18n`); this part only wires it up.
 
 ## How it works from start to finish
 
-Before any of these routes runs, `src/proxy.ts` (the Next.js proxy, a gate that runs before every request) asks the backend about the site. It has a set called `pages` which includes `connect`, `share-image`, `sitemap.xml`, `sitemaps`, `llms.txt`, `terms`, `privacy`, `refunds`. These are the first path parts that count as real pages. If the server is not set up, or is a node (a machine that only runs games), or is not public, the proxy shows a 404 and the routes below never run.
+Before any of these routes runs, `src/proxy.ts` (the Next.js proxy, a gate that runs before every request) asks the backend about the site. It has a set called `pages` which includes `connect`, `share-image`, `sitemap.xml`, `sitemaps`, `llms.txt`, `terms`, `privacy`, `refunds`. These are the first path parts that count as real pages. `engines`, `compare` and `guides` have a check of their own there: a path of the list passes, any other is a 404. If the server is not set up, or is a node (a machine that only runs games), or is not public, the proxy shows a 404 and the routes below never run.
 
 ```
 /connect?request=<id>
@@ -23,6 +23,7 @@ Before any of these routes runs, `src/proxy.ts` (the Next.js proxy, a gate that 
             Deny  -> POST /api/oauth/deny    {request}
             answer {redirect} -> browser goes to the program's own address
 
+/engines/* /compare/* /guides/* -> finished HTML from the build, the proxy only asks whether the site and its landing are open
 /terms /privacy /refunds  -> LegalPage(document, ?lang=)
 /llms.txt                 -> text built from site + plans + offers
 /share-image              -> ImageResponse PNG
@@ -99,6 +100,19 @@ A card with a title, a text and a link to `/dashboard` (label `home`).
 #### `ConnectPage({ searchParams })` (default export)
 Page shell: header with `Logo`, a `main`, and `Suspense` (fallback an empty card) around `Consent`. Suspense is needed because `Consent` reads request data (cookies, query) asynchronously.
 
+### `Ansekai/frontend/src/app/{engines,compare,guides}/[slug]/page.tsx`: engine pages, comparisons and guides
+
+Three files that differ only in the name of their group. Together they make 19 pages: 3 engines, 7 comparisons, 9 guides. What the pages say and which place each one has is in `lib/pages`, how they look in `components/pages/article.tsx`.
+
+#### `ensureStatic` (constant)
+`"navigation"`: Next builds the whole page into plain HTML and stops the build when anything on it asks for a header, a cookie or the backend. So a visitor gets a finished file, and a crawler the whole text and the title in the `<head>` without scripts.
+
+#### `instant` (constant)
+`false`: a click waits for the finished page. The other way Next offers is a `Suspense` with a placeholder, and that would put the text behind a script.
+
+#### `generateStaticParams()`, `generateMetadata({ params })`, `Page({ params })`
+Hand the group and the slug to `articleSlugs`, `articleMetadata` and `Article`. An unknown slug ends in `notFound()`, the proxy already answers it with a 404 before. There is no page at `/engines`, `/compare` or `/guides` alone.
+
 ### `Ansekai/frontend/src/app/llms.txt/route.ts` — text for language models
 
 Follows the llmstxt.org idea: one plain text file where an AI reads first what the site is.
@@ -112,7 +126,8 @@ Gets site, origin and public offers in parallel (`getSite`, `siteOrigin`, `publi
 - If `site.docsUrl` is set (trailing slashes removed): a "Documentation" list with `/llms.txt`, `/llms-full.txt` and the root of the docs site.
 - "Plans": one line per entry of `plans` (from `lib/site-data`) with the price from `monthlyPrice(plan.id, offers)` ("free" if the amount is 0, else amount plus currency a month) and the perks. Prices are Paddle prices when payments are enabled, else the static price.
 - A pricing link and a "Site" list: landing, sign in, and one line per `legalPaths` entry.
-Response: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=300`. The text is always English.
+- "Engines", "Comparisons" and "Guides": a line with the description for each page of `lib/pages`, always with the address of ansekai.dev, where the original is.
+Response: `text/plain; charset=utf-8`, `Cache-Control: public, max-age=60`. The text is always English.
 
 ### `Ansekai/frontend/src/app/privacy/page.tsx` — the privacy page
 ### `Ansekai/frontend/src/app/refunds/page.tsx` — the refund policy page
@@ -137,7 +152,7 @@ Linked from `app/page.tsx` (OpenGraph image) and from the `pages` sitemap part.
 A promise that reads `src/app/fonts/fredoka-500.woff` and `fredoka-700.woff` once at module load (relative to `process.cwd()`); every request reuses it.
 
 #### `GET(request)`
-Loads the site with `fetchSite(header x-ansekai-client)`, gets the landing content for the site language, the host from `originOf(request.headers)`, the first sentence of the SEO description (split on a period followed by whitespace), and the first four `engines.items`. Returns an `ImageResponse` (from `next/og`, it turns JSX into a PNG) of 1200x630: Ansekai logo and host on top, the hero title large, the sentence, and four engine boxes at the bottom; the name is dark when the engine `status` is `ready`, grey otherwise, and the state text is green for ready. Colors are fixed hex values. Header: `Cache-Control: public, max-age=600`. Only words, no photos. Note: unlike the sitemap routes, it does not check `listed(site)`.
+Loads the site with `fetchSite(header x-ansekai-client)`, gets the landing content for the site language, the host from `originOf(request.headers)`, the first sentence of the SEO description (split on a period followed by whitespace), and the first four `engines.items`. Returns an `ImageResponse` (from `next/og`, it turns JSX into a PNG) of 1200x630: Ansekai logo and host on top, the hero title large, the sentence, and four engine boxes at the bottom; the name is dark when the engine `status` is `ready`, grey otherwise, and the state text is green for ready. Colors are fixed hex values. Header: `Cache-Control: public, max-age=60`. Only words, no photos. Note: unlike the sitemap routes, it does not check `listed(site)`.
 
 ### `Ansekai/frontend/src/app/sitemap.xml/route.ts` — the sitemap index
 
@@ -149,10 +164,10 @@ Gets site and origin. If `listed(site)` it makes one `<sitemap><loc>` per entry 
 The `[name]` folder is a dynamic segment: `/sitemaps/pages.xml` gives `name = "pages.xml"`.
 
 #### `GET(_request, { params })`
-Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `listed`, answers 404 text. Part `pages`: one URL, the landing `/`, `weekly`, priority 1.0, with an `image:image` pointing to `/share-image`. Part `legal`: for each path in `legalPaths` two URLs, the site language at the plain address and the other language at `?lang=<other>`; each carries `xhtml:link` alternates for both languages plus `x-default` (the plain address); `yearly`, priority 0.3. All URLs go through `escape()`.
+Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `listed`, answers 404 text. Part `pages`: one URL, the landing `/`, `weekly`, priority 1.0, with an `image:image` pointing to `/share-image`, and behind it every page of `lib/pages` with `<lastmod>` and an `image:image` for each of its pictures (`worldOf`: the wide one and the closer ones), but only when the origin is `siteAddress` (`https://ansekai.dev`): on another server these pages are copies whose canonical leads there. Part `legal`: for each path in `legalPaths` two URLs, the site language at the plain address and the other language at `?lang=<other>`; each carries `xhtml:link` alternates for both languages plus `x-default` (the plain address); `yearly`, priority 0.3. All URLs go through `escape()`.
 
 ### Helpers used (not in this chunk, for reference)
-`src/lib/sitemaps.ts` holds `xml(body)` (adds the XML header, `application/xml`, `max-age=3600`), `escape(text)` (turns `& < > "` into entities) and `sitemapParts`. `src/lib/listing.ts` holds `listed`, `publicOffers`, `monthlyPrice`.
+`src/lib/sitemaps.ts` holds `xml(body)` (adds the XML header, `application/xml`, `max-age=60`), `escape(text)` (turns `& < > "` into entities) and `sitemapParts`. `src/lib/listing.ts` holds `listed`, `publicOffers`, `monthlyPrice`.
 
 ## Settings, constants and limits
 
@@ -160,9 +175,9 @@ Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `
 |---|---|---|
 | `groups` | 5 groups, 12 scopes | Scopes the consent form can show |
 | `changing` | 5 scopes | Scopes marked as able to change a game |
-| llms.txt cache | `max-age=300` | 5 minutes |
-| share-image cache | `max-age=600` | 10 minutes |
-| sitemap cache (`xml`) | `max-age=3600` | 1 hour |
+| llms.txt cache | `max-age=60` | 1 minute |
+| share-image cache | `max-age=60` | 1 minute |
+| sitemap cache (`xml`) | `max-age=60` | 1 minute |
 | share image size | 1200 x 630 | Size Discord, X expect |
 | engines on the picture | first 4 | `slice(0, 4)` |
 | `sitemapParts` | `pages`, `legal` | Sitemap parts |
@@ -187,4 +202,5 @@ Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `
 2. To add a new legal document: add it to `legalPaths` and the text tables in `lib/legal.ts`, create a folder with a `page.tsx` copying `terms/page.tsx`, add the folder name to `pages` in `src/proxy.ts`. The sitemap and `llms.txt` pick it up from `legalPaths` (add its name in `legalNames` in `llms.txt/route.ts`).
 3. To add a new sitemap part: add the name to `sitemapParts` in `lib/sitemaps.ts` and a branch in `GET` of `sitemaps/[name]/route.ts`.
 4. To change the share picture: edit the JSX in `GET` of `share-image/route.tsx`; for the words, change the landing content in `lib/landing`.
-5. To change what models read about plans: edit the text lines in `GET` of `llms.txt/route.ts`; plans come from `plans` in `lib/site-data`.
+5. To add an engine page, a comparison or a guide: nothing here, the folders make every page of their group from the list in `lib/pages`. See the guide of `lib`, part 2.
+6. To change what models read about plans: edit the text lines in `GET` of `llms.txt/route.ts`; plans come from `plans` in `lib/site-data`.

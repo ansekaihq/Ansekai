@@ -21,15 +21,22 @@ Modülün kendine ait çalışan parçası yok. Sayfaların içe aldığı dosya
                    countries.ts           known-apps.ts       return-to.ts
                    site-data.ts                               markdown.ts
                    starter-code.ts                            sitemaps.ts (sunucu, XML)
+                   hero.ts (açılış sayfasının sahneleri)
+                   pages/ (motor sayfaları, karşılaştırmalar, rehberler)
 ```
 
 Modül içi import'lar:
 
 ```
-site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal)
+site.ts ---> site-fetch.ts ---> i18n.ts (isLanguage), legal.ts (type Legal), hero.ts (type SavedHero)
 auth.ts ---> site-fetch.ts (backendUrl, backendHeaders), billing.ts (type Billing), site-data.ts (type PlanId)
 listing.ts -> site-fetch.ts (backendUrl, backendHeaders), landing.ts (landingContent), site-data.ts (plans), billing.ts (tipler)
-landing.ts -> i18n.ts (type Language)
+landing.ts -> i18n.ts (type Language), site-data.ts (siteDescription)
+hero.ts ---> i18n.ts (type Language)
+site-data.ts -> i18n.ts (type Language)
+pages/index.ts -> i18n.ts (type Language)   proxy.ts okur, bu yüzden küçük kalır
+pages/content.ts -> pages/content/*.ts      yalnızca components/pages/article.tsx okur
+pages/worlds.ts  -> hiçbir şey              her sayfanın resimleri ve renkleri, article.tsx ve site haritası okur
 billing.ts -> site-data.ts (plans fiyat metinleri, type PlanId)
 modules.ts -> auth.ts (modül ayar tipleri)
 ```
@@ -63,6 +70,7 @@ getSite() [site.ts] -> fetchSite(client) [site-fetch.ts] -> GET /api/site
       tamam                        -> {...fallbackSite, ...json}, dili isLanguage kontrol eder
 publicOffers(client) [listing.ts] -> GET /api/billing/offers   (her hatada null)
 landingContent(language, site.content) [landing.ts] = merge(varsayılanlar, kayıtlı düzenlemeler)
+heroScenes(site.hero, language) [hero.ts] -> heroStyle (kurallar) + heroPick (betik) + HeroScene'in sahneleri
 monthlyPrice(plan, offers) -> teklif fiyatı, yoksa site-data.ts'teki plans[]
 listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
@@ -72,6 +80,13 @@ listed(site) -> public && landing && seo.visible  (robots, sitemap, llms.txt)
 ```
 yönetici formu -> changedFrom(varsayılan, düzenlenen) -> sadece farklar gönderilir ve backend'de saklanır
 sayfa çizimi   -> merge(varsayılan, kayıtlı)          -> tam LandingContent
+```
+
+Başlığın arkasındaki sahneler kendi yolundan gider. Yönetim tarafı listeyi bütün olarak kaydeder:
+
+```
+GET /api/admin/hero -> savedScenes(hero): kaydedilenler + sitenin yeni gelen sahneleri -> liste, düzenleme, önizleme (sceneToShow)
+                    -> POST /api/admin/hero { order, scenes } -> /api/site her ziyaretçiye gösterilenleri verir
 ```
 
 ### 4. Ödeme
@@ -100,6 +115,8 @@ useRegions(): GET /api/site/regions  -> liste (önce isimler)
 | `legalVersion` | Kaynak kod, backend de aynısını tutar | Yasal metin değişene kadar |
 | Paddle nesnesi ve dinleyiciler | `paddle.ts` içindeki `loading`, `listeners` modül değişkenleri (tarayıcı belleği) | Bir sayfa yüklemesi |
 | Bölgeler ve ping'ler | `use-regions.ts` içindeki `regions`, `listed` modül değişkenleri (tarayıcı belleği) | Bir sayfa yüklemesi; başarısız liste de `[]` olarak önbelleğe girer |
+| Başlığın arkasındaki sahneler | Backend: sıra ve sahneler. Kaynak kod (`hero.ts`, `public/landing/hero/`): sitenin kendi sahneleri | Yönetici ya da bir deploy değiştirene kadar |
+| Bir ziyaretçinin son sahnesi | `sessionStorage` anahtarı `hero`, `heroPick`'in betiği yazar | Bir sekme |
 | Girişten sonraki dönüş adresi | `sessionStorage` anahtarı `ansekai-return` | Bir sekme; `takeReturn` okuyunca silinir |
 | Ortam | `ANSEKAI_BACKEND_URL` (varsayılan `http://127.0.0.1:4000`), `ANSEKAI_FRONTEND_SECRET` | Süreç başlarken |
 
@@ -122,6 +139,8 @@ Yok. Sunucu dosyaları Next'in istek işlemesi içinde çalışır ve paylaşıl
 | `getRegions`, `getOAuthRequest` | OK değilse boş değer veya `null`; ağ hatasında fırlatır. |
 | `publicOffers` başarısız | `null`; fiyatlar `site-data.ts`'teki `plans`'a düşer. |
 | Paddle script'i başarısız | `loadPaddle` reddeder ve `loading`'i sıfırlar, yeniden deneme çalışır. Script yüklenir ama `window.Paddle` yoksa `loading` sıfırlanmaz. |
+| Sahneler için hiçbir şey kaydedilmemiş ya da yalnızca bu sürümde olmayan adlar var | Sitenin kendi sahneleri, en azından ilki. |
+| Dünyası olmayan bir sayfa | `worldOf` fırlatır, derleme durur. |
 | Ping başarısız | `timePing` ve `measure` `null` verir. |
 | Depolama kapalıyken `takeReturn` | `null`. |
 | Bozuk dosyada `readWorld` | `not the file of a world` veya JSON hatası fırlatır. |
@@ -139,12 +158,14 @@ Neyi denetler:
 - `backendHeaders`, ziyaretçi yoksa hiçbir şey göndermez; `server.mjs`'siz bir istek backend için yabancıdır.
 - `getOAuthRequest` sadece `/^[0-9a-f-]{36}$/`'e uyan id'leri gönderir.
 - `safeReturn` sadece `^/connect\?request=[0-9a-f-]{36}$`'e izin verir.
+- `pages/` yalnızca sabitler tutar. Proxy `pages/index.ts` ve `listing.ts`'i içe alır, ikisi de başlık okuyamaz.
+- `hero.ts`, yöneticinin değerlerini bir `<style>` ve bir `<script>` içine koyar: oraya yalnızca UUID'ler, `#` ve altı hex harften oluşan bir renk ve 0 ile 100 arası bir sayı girer, `heroPick` de `<` karakterini kaçırır. Sunucu kaydetmeden önce aynısını denetler.
 - `markdown.ts` ham HTML'i kaçırır ve `safeSrc` ile `safeHref` izin listeleri kullanır.
 - `fetchSite` dil olarak sadece `"en"` veya `"tr"` kabul eder.
 - Paddle.js sadece `https://cdn.paddle.com/paddle/v2/paddle.js` adresinden yüklenir; kart Ansekai'ye hiç gelmez.
 - `countryCodes` Küba, İran, Kuzey Kore ve Suriye'yi dışarıda bırakır.
 - `server-only` import'ları `auth.ts` ve `site.ts`'in istemci paketine girmesini engeller.
-- Zayıf nokta: `pluginStarter` adı doğrudan Luau metnine koyar (unclear: çağıran taraf doğruluyor olabilir).
+- `pluginStarter`, eklentinin adını sahibinin yazdığı gibi Luau metnine koyar. Bu, sahibinin kendi eklentisinin ilk kodudur ve başka her kod gibi sandbox içinde çalışır.
 
 ## Performans limitleri
 
@@ -169,6 +190,8 @@ Bu modülün dosyalarını doğrudan kapsayan test dosyası yok (unclear: buluna
 7. **Menüye yeni oyun modülü.** `modules.ts`'teki `gameModules`'e bir satır ekle, `app/dashboard/games/[gameId]/` altına sayfayı ekle ve id'nin `auth.ts` tiplerinde ve backend'de olduğundan emin ol.
 8. **Yeni bilinen yapay zekâ uygulaması.** `known-apps.ts`'teki `apps`'e `{ name, match, color, svg }` ekle; regex'i onu da eşleyebilecek bir kaydın önüne koy.
 9. **Yeni alıcı ülkesi.** ISO kodunu `countryCodes`'a alfabetik sırayla ekle.
-10. **Yeni site haritası parçası.** Adı `sitemapParts`'a ekle, `app/sitemaps/[name]/route.ts`'te işle, `app/sitemap.xml/route.ts`'te listele.
-11. **Yeni başlangıç betiği.** `starter-code.ts`'te `pluginStarter`, `loopStarter` veya `roomStarter`'ı düzenle; önce Luau API adlarını kontrol et.
-12. **Plan fiyatı değişikliği.** `landing.ts`'te (iki dil), `site-data.ts`'te (`plans`, `planStats`), adı geçiyorsa `legal.ts`'te ve backend'de değiştir. Hiçbiri diğerini güncellemez.
+10. **Yeni motor sayfası, karşılaştırma ya da rehber.** `pages/content/<slug>.ts` yaz (tip `PageContent`), `pages/content.ts` içindeki haritaya ve `pages/index.ts` içindeki listeye ekle: başlık en çok 60 harf, açıklama 120 ile 155 arası. `pages/worlds.ts` içinde bir dünya ve `public/worlds/` içinde başka hiçbir sayfada olmayan resimler ver; dünya yoksa derleme durur. Rota, site haritası, `llms.txt` ve alttaki bağlantılar listeden gelir. Metinler tek satırlık Markdown'dır. Kurallar: önce cevap, diğerinin daha iyi yaptığı açıkça söylenir, başkası hakkındaki her bilginin bir kaynağı olur, okundukları gün `checked`'e yazılır, kod yalnızca dokümanlardan ve örneklerden gelir. Metin değişince `updated`, fiyatlar yeniden okununca `checked` değişir.
+11. **Siteyle gelen yeni sahne.** `public/landing/hero/` içine beş dosya, `hero.ts` içindeki `builtIn`'e bir kayıt ve `i18n.ts` içindeki `admin.hero.names`'e bir ad. Yönetici, deploy olmadan başkalarını ekler.
+12. **Yeni site haritası parçası.** Adı `sitemapParts`'a ekle, `app/sitemaps/[name]/route.ts`'te işle, `app/sitemap.xml/route.ts`'te listele.
+13. **Yeni başlangıç betiği.** `starter-code.ts`'te `pluginStarter`, `loopStarter` veya `roomStarter`'ı düzenle; önce Luau API adlarını kontrol et.
+14. **Plan fiyatı değişikliği.** `landing.ts`'te (iki dil), `site-data.ts`'te (`plans`, `planStats`), adı geçiyorsa `legal.ts`'te, fiyat ve limit yazan `pages/content/` metinlerinde ve backend'de değiştir. Hiçbiri diğerini güncellemez.

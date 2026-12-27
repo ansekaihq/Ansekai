@@ -24,7 +24,7 @@ browser / crawler / Caddy
    src/app (this module)
         |-- getSite(), siteOrigin()          from src/lib/site.ts  -> backend GET /api/site
         |-- publicOffers()                   from src/lib/listing.ts -> backend GET /api/billing/offers
-        |-- landingContent(), plans, dictionaries   from src/lib
+        |-- landingContent(), heroScenes(), plans   from src/lib
         |-- components: Landing sections, LostPage, SmoothScroll, IrisTransition, CookieNotice
 ```
 
@@ -34,18 +34,19 @@ Who calls it: Next.js only (routes and special files). It calls the lib helpers 
 
 | File | What it holds | Where |
 |---|---|---|
-| `error.tsx` | Client error page for a route, uses `LostPage` with retry, home, panel | [part-1](part-1.md#error--retry-default-export) |
-| `layout.tsx` | Fonts `display` and `body`, `metadata`, `viewport`, `RootLayout` | [part-1](part-1.md#rootlayout-children-default-export) |
-| `not-found.tsx` | 404 page: `Lost`, `InLanguage`, `NotFound` | [part-1](part-1.md#notfound-default-export) |
-| `page.tsx` | Landing: `Landing`, `gaugeFills`, `slotScenes`, `generateMetadata`, `StructuredData`, `SiteLanding`, `LandingPage` | [part-1](part-1.md#landing-content-docsurl-language-offers-private) |
+| `error.tsx` | Client error page for a route, uses `LostPage` with retry, home, panel | [part-1](part-1.md#error-retry--default-export) |
+| `layout.tsx` | Fonts `display` and `body`, `metadata`, `viewport`, `pictures` (the script of the picture placeholders), `RootLayout` | [part-1](part-1.md#rootlayout-children--default-export) |
+| `not-found.tsx` | 404 page: `NotFound`, it shows `MissingPage` of `components/site` | [part-1](part-1.md#notfound-default-export) |
+| `page.tsx` | Landing: `Landing`, `gaugeFills`, `slotScenes`, `generateMetadata`, `StructuredData`, `SiteLanding`, `LandingPage` | [part-1](part-1.md#landing-content-docsurl-language-offers-hero--private) |
 | `robots.ts` | `robots()` for `/robots.txt` | [part-1](part-1.md#robots-default-export-async) |
 
-Files next to these that are not in this module: `global-error.tsx` (error in the root layout, brings its own `<html>`), `manifest.ts` (home-screen app info, starts at `/dashboard`), `globals.css`, `page.module.css` (styles of the landing), `icon.svg`, and the route folders (`dashboard`, `login`, `setup`, `connect`, `[admin]`, legal pages, `sitemap.xml`, `share-image`).
+Files next to these that are not in this module: `global-error.tsx` (error in the root layout, brings its own `<html>`), `manifest.ts` (home-screen app info, starts at `/dashboard`), `globals.css` (theme variables, shared elements, the placeholders of pictures), `page.module.css` (styles of the landing), `icon.svg`, and the route folders (`dashboard`, `login`, `setup`, `connect`, `[admin]`, `engines`, `compare`, `guides`, legal pages, `llms.txt`, `sitemap.xml`, `sitemaps`, `share-image`).
 
 ## Key concepts
 
 - **Site**: the site settings object (language, content, public flag, docs address) from `getSite()`.
 - **Landing content**: what `landingContent(language, site.content)` returns, the admin's words merged with defaults. One block per section, each with a `visible` flag.
+- **Scene**: what lies behind the headline, a picture and its video. `lib/hero.ts` makes the list from what the admin saved, a script in the page picks the one of this visit.
 - **Listed**: a site is listed for search engines only if it is public, has a landing, and `seo.visible` is on. Three places check it (`generateMetadata`, `robots`, `listed`).
 - **Server component**: React code that runs on the server. `SiteLanding` is async and awaits the data.
 - **Suspense**: shows a fallback while an async part loads.

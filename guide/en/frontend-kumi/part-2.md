@@ -17,7 +17,7 @@ nodes.ts builds small helpers (event, statement, api, pure, binary, library, met
 each helper returns a NodeDef (a plain object with functions inside)
    |
    v
-lists: events, flow, variables, values, math, logic, texts, tables, physics, services, room
+lists: events, flow, variables, values, math, logic, texts, tables, physics, services (with Send mail), room
    |
    v
 nodeDefs = all lists joined (room category forced to kind "room")
@@ -50,10 +50,10 @@ One file, no classes. It exports some types, two helper functions, the `hooks` l
 One connection point on a node. `id` is the name used in edges, `label` is shown on screen (an empty label means no text), `type` is a `PinType` (`exec`, `any`, `number`, `string`, `boolean`, `table`, `vector`, `world`, `body`, `world2d`, `body2d`). `optional` means: if nothing is wired, the call gets `nil` or leaves the argument out. Used by compile, import and the editor.
 
 #### `Field` (type, exported)
-A setting shown on the node itself (not a wire). `id`, `label`, `type` (`text`, `number`, `boolean` or `select`), `options` (only for `select`), and `default` (a `Value`: string, number, boolean or null). Example: the "On call" event has a `name` text field with default `myCall`.
+A setting shown on the node itself (not a wire). `id`, `label`, `type` (`text`, `number`, `boolean` or `select`), `options` (only for `select`), `default` (a `Value`: string, number, boolean or null) and `hidden`: a field that another one sets and nobody types, the editor doesn't show it. Example: the "On call" event has a `name` text field with default `myCall`.
 
 #### `Category` (type, exported)
-The group name used in the palette: Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, This room, Server. Note "Log" is in "Server" and "Random", "Now" are in "Math".
+The group name used in the palette: Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server. Note "Log" is in "Server" and "Random", "Now" are in "Math".
 
 #### `Args` (type, exported)
 What a node's code function receives. `in` maps an input pin id to the Luau expression that reaches it (or `undefined` when nothing is wired). `values` holds the field values of the node.
@@ -68,7 +68,7 @@ The full description of a node type: `type` (unique string id), `title`, `catego
 `["plugin", "loop", "room"]`. The default `kinds` for most nodes.
 
 #### `hooks` (constant, exported)
-`["player.registered", "player.signed_in"]`. The hook names a plugin can listen to. Used by the "On hook" select field, and also imported by `import.ts` and `kumi-area.tsx`.
+`["player.registered", "player.signed_in", "player.verified"]`. The hook names a plugin can listen to. `player.verified` runs once a player proved the email with a code. Used by the "On hook" select field, and also imported by `import.ts` and `kumi-area.tsx`.
 
 #### `exec(id = "next", label = "")` (function, private)
 Makes an exec pin. Default id is `next`. Statements use `exec("run")` for the input.
@@ -203,6 +203,19 @@ All use kinds `all`. A world lives in a variable so ticks of a loop or room shar
 #### `player`, `key`, `path`, `file`, `result` (private helpers)
 Shared pins: `player` (string), `key` (string), `path` (string), `file` (string, id `id`, label File). `result(type = "any", label = "Result")` returns a one-pin output list with id `result`. Note: the module-level `key` is a pin; it is not the `key` function of `EventCode`. `player` and `key` are also reused inside `services` and `room`.
 
+#### `mailParams(values)` (function, exported)
+The parameters of the template a Send mail node has. Reads the hidden `params` field, splits it on commas and keeps only names that match `^[a-z][a-z0-9_]{0,39}$`. Each one becomes an input of the node. Also used by `import.ts`.
+
+#### `reserved` (constant, private)
+The words of Luau. A parameter with such a name, like `end`, is written as `["end"] = ...` in the code, every other one as `name = ...`.
+
+#### `mail` (constant, private)
+The "Send mail" node, type `mail.send`, category Mail, all kinds, shape `statement`. It is written by hand because its pins come from the template:
+- fields: `template` (a select), `from` (a select, empty is the address that sends the codes) and the hidden `params` with the names of the parameters. The editor fills both lists with what the Mail page of the game has.
+- inputs: `run`, `player`, one input `param_<name>` of type any per parameter, and the optional `key` "Only once". Outputs: `next` and `result` "Sent" (boolean).
+- code: `ansekai.mail.send(player, { from = "...", template = "...", params = { ... }, key = ... })`. `from` is left out when it is empty, `params` when the template has none and `key` when nothing is wired. An unwired player or parameter becomes `""`.
+The node holds no text of a mail: it names a template, and the values of its parameters come from the wires.
+
 #### `services` (constant list, private)
 API nodes (all kinds):
 - Player Data: `data.get`, `data.list`, `data.set` (optional `version`; with a version it fails if the key changed, version 0 only creates), `data.delete`, `data.increment` (optional `amount`).
@@ -210,6 +223,7 @@ API nodes (all kinds):
 - Files: `storage.info`, `storage.list` (optional player), `storage.read` (1 MB at most), `storage.url` (link for an hour or given seconds), `storage.delete`.
 - Cache: `cache.get`, `cache.set` (written by hand: `ansekai.cache.set(key, value)` plus `, { ttl = n }` only if a ttl is wired; unwired key becomes `""`), `cache.delete`, `cache.increment`.
 - Rooms: `rooms.create` (template, optional options, gives a room id), `rooms.add` (false when the room is not open), `rooms.close`, `rooms.list`.
+- Mail: `mail.send`, the `mail` node from above.
 Each calls `ansekai.<group>.<name>`. Exact return meaning is in each `info` string.
 
 #### `room` (constant list, private)
@@ -231,7 +245,8 @@ Returns an object of `field id -> default` for a node, so a new node works untou
 | Name | Value | Meaning |
 |---|---|---|
 | `all` | plugin, loop, room | default kinds |
-| `hooks` | `player.registered`, `player.signed_in` | hooks a plugin can listen to |
+| `hooks` | `player.registered`, `player.signed_in`, `player.verified` | hooks a plugin can listen to |
+| name of a mail parameter | `^[a-z][a-z0-9_]{0,39}$` | `mailParams` drops every other name |
 | sequence outputs | 2 to 8 | clamp of the `count` field |
 | job seconds | at least 1, 60 if empty | `Math.max(1, Number(seconds) \|\| 60)` |
 | `missing` | `table.freeze({})` | stand-in for an unwired world or body |
@@ -248,10 +263,10 @@ Returns an object of `field id -> default` for a node, so a new node works untou
 - `type` strings are stored in saved graphs and matched by `import.ts`. Renaming or removing one breaks old graphs.
 - An unwired input becomes the Luau word `nil` (or a stated default). Node code functions must never assume an input exists.
 - Nodes inside the "This room" category are forced to room-only in the last step of `nodeDefs`; do not rely on the `kinds` you pass for those.
-- `import.ts` runs every `pure` and `statement` node with fake inputs and defaults to build templates, then matches Luau text. So your `expression`/`call` output must be parseable Luau and shaped consistently, or import will not recognise it.
+- `import.ts` runs every `pure` and `statement` node, except a few it handles by hand like `mail.send`, with fake inputs and defaults to build templates, then matches Luau text. So your `expression`/`call` output must be parseable Luau and shaped consistently, or import will not recognise it.
 - `shape: "flow"` nodes have no code function here; if you add one, `compile.ts` must learn to write it.
 - `event.key` decides uniqueness: two events with the same key conflict. Include the distinguishing field (as `rpc:<name>` does).
-- `inputs(values)` / `outputs(values)` are functions of the field values; pins can appear and disappear (Sequence, Make table). Edges that point to a vanished pin become invalid.
+- `inputs(values)` / `outputs(values)` are functions of the field values; pins can appear and disappear (Sequence, Make table, Send mail when another template is picked). Edges that point to a vanished pin become invalid.
 - `luauString` writes control characters as decimal escapes, always three digits (see its entry).
 - Info texts are shown to users and also searched; keep them honest. The job text says "60 seconds at most" but the code does not cap it.
 - Keep the node list in step with the real sandbox API. A node for a function that does not exist compiles but fails at run time.

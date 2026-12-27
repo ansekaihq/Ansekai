@@ -63,7 +63,7 @@ Tarayıcıda tek thread, kilit yok. Eşzamanlılık yalnızca async: `AbortContr
 
 - Tarayıcı sunucunun JSON'una güvenir (yalnızca tip dönüşümü, doğrulama yok).
 - İsim kuralları, 50 plugin sınırı, kod sınırları ve yetki kontrolleri sunucudadır; buradaki metinler yalnızca bunları bildirir. Liste sayfası oyun sahipliğini `getGame` ile kontrol eder; editör sayfası etmez, plugin isteğinin başarısız olmasına güvenir (unclear: backend'deki tam kontrol burada okunmadı).
-- Plugin kodu sunucuda çalışır, asla tarayıcıda değil. Test çalıştırmaları değişiklikleri geri aldığını söyler; bunu sunucu yapar (unclear: burada kontrol edilmedi).
+- Plugin kodu sunucuda çalışır, asla tarayıcıda değil. Sunucu, test çalıştırmasının değiştirdiği her şeyi geri alır, kodunun gönderdiği e-posta da onunla birlikte gönderilmemiş olur.
 - İstekler Next.js rewrite'ı ile aynı origin'deki `/api/...` adresine gider.
 
 ## Performans sınırları

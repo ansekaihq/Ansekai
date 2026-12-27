@@ -20,6 +20,7 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 9. Faturalama ve Paddle
 10. OAuth ve MCP
 11. Deploy, sürüm imzalama ve kök anahtar
+12. Oyunların mailleri
 
 ---
 
@@ -64,13 +65,14 @@ Sözlük: **main** ağın sahibi olan tek sunucudur (panel, ana veritabanı, bil
 | Bilet özel anahtarı, ağ sırrı, gossip anahtarı, üye sırları | veritabanı `site_settings`, `network_members.secret` (main), AES-256-GCM ile kilitli | üye çağrısı sahteciliği, üye imzalama, sürüm indirme |
 | ScyllaDB şifresi | veritabanı `site_settings.scylla_password`, AES-256-GCM ile kilitli, her sunucuda; ya da env dosyası | ortak kullanım ve logları okuyup yazmak |
 | Admin doğrulayıcı sırları | veritabanı `users.totp_secret`, `users.totp_pending`, AES-256-GCM ile kilitli | admin ikinci adımını geçmek |
-| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
+| Sır anahtarı dosyası | `/etc/ansekai/secret.key` (`secret_key_path`), `install.sh` yapar, `root:ansekai` 640 | veritabanındaki kilitli sırları açar, oyuncuların kodları ve maillerinin altındaki linkler ondan gelen anahtarlarla yapılır; veritabanı yedeklerinden ayrı yedekle, anahtarıyla birlikte sızan bir yedek ikisini de verir |
 | Ağ anahtarı (`ansekai-net:...`) | her üyenin `site_settings` tablosu | sürüm indirmek; kimseyi ağa almaz |
 | Katılım kodu (`ansekai-join:...`) | admine bir kez gösterilir, veritabanında SHA-256'sı vardır (`network_invites`) | tek bir sunucuyu bir kez ve bir saat içinde ağa alır |
 | Ana veritabanı (PostgreSQL) | main | hesaplar, oyunlar, oyuncular, fatura durumu |
 | Oyun API anahtarı | tasarım gereği açık | oyunu seçer; hiçbir şeyi kanıtlamaz |
 | Oyun token sırrı | oyun başına, veritabanı | oyuncu tokenlarını, depolama linklerini, realtime imleçlerini imzalar |
 | Oyuncu parolaları ve oturumları | veritabanı (Argon2id özetleri, token'ın SHA-256'sı) | hesap ele geçirme |
+| Oyunların mail hesaplarının girişleri | oyunun home'undaki veritabanı `game_mail_accounts.password`, ait oldukları sunucuyla birlikte AES-256-GCM ile kilitli | geliştirici adına mail göndermek |
 | Paddle API anahtarı ve webhook sırrı | env dosyası | ödemeler |
 | Telegram token'ı | `site_settings.alerts` (`site/ARCHITECTURE.md`) | uyarı kanalı |
 | Oyuncu dosyaları ve bulut kayıtları | Kura (`config.storage_path`) ve PostgreSQL | oyuncu gizliliği |
@@ -114,7 +116,7 @@ Main en değerli hedeftir: hesap veritabanını tutar, biletleri ve üyeleri imz
 
 ### İmzalı node çağrıları
 
-- Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
+- Panel bileti `t2.<user>.<game>.<memberhash>.<expiry>.<signature>`; bir deploy anahtarı ya da bir programın token'ı istediyse, bir de adreslerde duran dosya biletinde, imzadan önce `.p` taşır, node ona bir insandan daha azını verir; üye bileti `t3.<purpose>.<user>.<game>.<memberhash>.<expiry>.<signature>`. İmza main'in bilet anahtarıyla atılır, node'da `ticket_public` ile doğrulanır. `t2` hiçbir `t3` route'unu açmaz; deploy anahtarı asla panel bileti almaz; `read_member_ticket(request, purpose)` tam amacı ister (`network/homes.cpp`).
 - Adresinde bilet taşıyabilen tek route `/api/storage/file`'dır (`kFileRoute`).
 - Üyeler arası çağrılar (odalar, veri kirası, world parçaları) `rooms::network::caller` üzerinden geçer: üye adı, gossip anahtarı, 60 sn içinde zaman, kendi adımız olmaması, sonra üyenin anahtarı varsa Ed25519 imzası (ortak HMAC'e geri dönüş yok). İmza alıcıyı, bir kez kullanılan bir sayıyı, zamanı, yolu ve gövdeyi kapsar: bir çağrı tek bir üye için ve bir kez geçerlidir, alan onu başkasına gönderemez. Biçim 3'teki bir üye bunları dışarıda bırakamaz; yalnız anahtarı olmayan üyeler HMAC karşılaştırmasını kullanır (`rooms/ARCHITECTURE.md` bölüm 6). Yanlış arayan 404 alır. Bir üye bir oyuncunun verisini yalnız kendisine verilmiş açık bir lease ile yazar; bir home da, bir beat'in cevabında da, yalnız kendisi için çalışan odalara ulaşır (`homed_by`).
 - Üyeler arası taşıma: TCP link (imzalı hello, X25519, yöne göre ChaCha20-Poly1305 anahtarları, sayaçlar nonce olarak, 60 sn hello penceresi, hello 5 sn içinde, hello'suz en fazla 256, bir üyenin en fazla 16 bağlantısı, 32 MiB'a kadar çerçeve), veya ALPN `ansekai-peer/2` ile QUIC (her çağrı üyesinin adıyla ve ağ, ad ve bu TLS bağlantısından dışa verilen gizli bir değer üzerindeki Ed25519 imzasıyla başlar; ondan önce en çok 64 KiB ve 5 sn; çıkarılan bir üye bağlantısını kaybeder), veya `X-Ansekai-Ticket` ile HTTPS (`network/peers.cpp`).
@@ -194,7 +196,7 @@ Parçalar: gizli yol, admin başlığı, TOTP, kurulum sihirbazı, yalnız yerel
 
 Her istemci route'u `request_access` sonra `check_gate` çağırır (`players/routes.cpp` `refused`), şu sırayla: oyun durdurulmuş (403 `game_stopped`), SDK kapalı (403 `sdk_disabled`), motor SDK'sı kapalı (403 `sdk_off`), `auth` ve `data` dışında aşım limiti (403 `overage_limit`), yanlış bağlantı modu (403 `wrong_connection`), sonra `limits`'ten oyun-ve-modül başına IP politikası (`backend/src/limits`).
 
-`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register ve upgrade'i oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`). Oyuncuların yanlış parolaları, sahibinin kuralları olsun olmasın her oyunda sayılır: oyuncu ve adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, oyun ve adres başına 50 (`login`). İş ayrıca havuzlarla sınırlıdır: bir oyunun her adresinin HTTP'de ve link'te 64 kuyruklu işlik bir şeridi vardır; oyunun bütün şeritleri kuyruğun çeyreğini ve thread'lerin yarısını paylaşır (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
+`src/limits` ayrıntıları: izin ve engel listeleri (CIDR, liste başına en fazla 100), en fazla 10 kural, 7 güne kadar pencere, 30 güne kadar engel süresi, 1.000.000'a kadar istek; IP başına veya genel kapsam; IPv6 /64 başına sayılır; izin/engel listeleri kurallara üstündür; 16 parçada (shard) her biri en fazla 200.000 sayaç, eskiler önce atılır, engelli anahtarlar seli atlatır; rastgele tohum anahtarların tek bir parçaya yöneltilmesini önler (`limits/ARCHITECTURE.md`). Sayaçlar bellekte tutulur. Kurallar oyun ve modül başına oyun sahibi tarafından panelde ayarlanır. Ayrı sabit bir sınır, register'ı, upgrade'i ve kod gönderen route'ları oyun ve IP başına saatte 100 e-posta cevabıyla korur (`players/routes.cpp` `kEmailChecks`), kod gönderenleri ayrıca IPv6 hattı başına 300 ile (`kCodesOfLine`). Oyuncuların yanlış parolaları, sahibinin kuralları olsun olmasın her oyunda sayılır: oyuncu ve adres başına 15 dakikada 10, her yerden 50 olduktan sonra adres başına 3, oyun ve adres başına 50 (`check_password`). İş ayrıca havuzlarla sınırlıdır: bir oyunun her adresinin HTTP'de ve link'te 64 kuyruklu işlik bir şeridi vardır; oyunun bütün şeritleri kuyruğun çeyreğini ve thread'lerin yarısını paylaşır (`http/ARCHITECTURE.md`, `link/ARCHITECTURE.md`).
 
 ### Route tablosu
 
@@ -209,6 +211,9 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `POST /api/players/guest` | aynı | Key, Gate | Gate; boşta misafirler sahip ayarıyla temizlenir |
 | `POST /api/players/google` | aynı | Key, Gate; `kid`'li RS256, issuer, audience, süre, `email_verified`, token en fazla 4096, bir token bir kez giriş yapar (2 dk boyunca yeniden) | Gate |
 | `POST /api/players/upgrade` | girişli misafir | Key, Gate, bearer token | Gate; saatte 100 e-posta cevabı |
+| `POST /api/players/forgot` | oyun anahtarı olan herkes | Key, Gate; her adres için aynı bilet | Gate; saatte 100 e-posta cevabı; oyuncu ve adres başına mailler (bölüm 12) |
+| `POST /api/players/reset` | bir biletin ve kodunun sahibi | Key, Gate; bilet başına 5 deneme; parola 8-128 | Gate; Argon2 havuzu yalnız doğru bir koddan sonra |
+| `POST /api/players/verify`, `email`, `confirm` | oyuncu | Key, Gate, Token; `email` parolayı, adres kanıtlanmışsa onun kodunu da ister | Gate; saatte 100 e-posta cevabı; girişteki gibi yanlış parolalar |
 | `POST /api/players/logout`, `GET /api/players/me` | oyuncu | Key, Token | Gate (token çağrıları) |
 | `POST /api/link/session` | anahtarı olan herkes (TLS) | Key, Gate; insecure_link yoksa `tls_required` | 200000 oturum, oyun başına 20000, adres başına 512 |
 | `GET /api/link/webtransport` | herkes | yok (açık bağlantı bilgisi) | site sınırı oyun yollarına uygulanmaz |
@@ -233,6 +238,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
+| `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım ve 120 bakış |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
@@ -242,6 +248,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/game/ticket`, `/api/regions` | sahip / herkes | giriş ve sahiplik | site sınırı |
 | `/metrics` | yerel panel veya scraper | `is_local` veya bearer token | yok |
 | `/api/health`, `/api/site*`, `/api/docs*` | herkes | yok | `/api/site` site sınırından muaf |
+| `GET, POST /api/mail/choices` | bir mailin altındaki linkin sahibi, node'da da | linkin sunucuca kilitlenmiş anahtarı | bir link için dakikada 30 basış |
 
 #### Üye route'ları (diğer herkese 404)
 
@@ -269,6 +276,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | T | Self paketlerinin tekrarı | yön baytlı sayaç nonce'u, etiketten sonra 64 bitlik tekrar penceresi |
 | R | Oyuncu eylemi inkâr eder | plugin ve oda logları (yalnız sahip) |
 | I | Başka oyuncuların verisinin varlığı | özel veri ve dosyalar 404 döner |
+| I | Unutulan parola ile sorulan, hangi e-postaların oyuncusu olduğu | her adres için aynı bilet ve aynı cevaplar (`players/codes.cpp`) |
 | I | Yüklenen dosya tarayıcıda script çalıştırır | `shown_inline` yalnız güvenli tipler; `Content-Security-Policy: sandbox`, `nosniff` |
 | D | Kayıt/giriş seli | adil paylı Argon2 havuzu, Gate, e-posta sınırı, yanlış parolaların özetten önce reddi, guard nft |
 | D | Çok sayıda oturum | 200000'in 20000'i bir oyunun, 512'si bir adresin; hiç paket göndermeyen 30 sn sonra gider (`link/sessions.cpp`) |
@@ -324,6 +332,7 @@ Sahiplerin kodu (plugin, loop, oda şablonları) ana kod çalıştırma riskidir
 | T | Kod başka oyunları bozar | çalıştırma başına tek oyun id'si; hatada Transaction geri alır |
 | T | Metatable hileleri, global değişimi | salt okunur API, ham okumalar, sandbox'lı globaller |
 | I | Oyunu dışına okuma | veritabanı erişimi yalnız API üzerinden |
+| I | Kod bir oyuncunun adresini öğrenir ya da herkese yazar | `ansekai.mail.send` bir oyuncuyu adlandırır, yalnız o oyuncunun kanıtladığı bir adrese, bir hayırdan sonra asla (bölüm 12) |
 | D | Sonsuz döngü veya bellek bombası | kütüphanenin fonksiyonlarının içinde de çalışan interrupt kancası ve ayırıcı limiti; dolu bir makine diğerleri gibi kapanır |
 | D | Sunucunun birlikte öldüğü kod | ölüm anında yazılır (`core/crashes.cpp`): bir gün içinde iki kez birlikte öldüğü oyunun kodu, oyun neyi değiştirirse değiştirsin, o sunucuda bir gün ve her tekrarında daha uzun dinlenir; üç ölümlü bir hesap bütün oyunlarıyla dinlenir. Başka bir oyun bunun bedelini ödemez, loop'ları kendiliğinden geri gelir, adminler her ölümü bir kez duyar ve bir dinlenmeyi kaldırabilir |
 | D | Tek oyunun kuyruk seli | bir oyunun 256 bekleyen hook'u ve 256 bekleyen job'u, kendi şeritlerinde; dolunca veya kullanım limitini aşınca atılır |
@@ -522,7 +531,67 @@ Yedekler: `deploy/scripts/backup.sh` yalnız root'un okuduğu (700) `/var/backup
 
 ---
 
-Bu belge 2026-12-22 tarihindeki kod durumundan yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
+## 12. Oyunların mailleri
+
+Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları ve sunucu kodunun mailleri bunlardan gider (`backend/src/game_mail/ARCHITECTURE.tr.md`). Her şey oyunun home'undadır. Burada güvenilmeyenler: geliştiricinin mail sunucusu ve adı, geliştiricinin yazdığı şeyler, sunucu kodu, oyuncuların adları ve adresleri, bir maili ya da linkini elinde tutan herkes.
+
+### Bir mail hesabının girişi
+
+- Parola, sunucunun anahtar dosyasıyla, hesabın id'si, host, port ve kullanıcı adıyla tek bir metin içinde AES-256-GCM ile kilitlenir (`game_mail/accounts.cpp` içindeki `locked_text`). Yalnız tam olarak bunlar için açılır (`login_of`), yani değiştirilmiş bir satır onu başka yere götürmez. Anahtar dosyası yoksa hesap kaydedilmez.
+- Hiçbir route onu geri vermez. Başka bir host, port ya da kullanıcı adı onu yeniden ister, yani tek başına bir oturum hesabı başka bir sunucuya yöneltemez.
+- Sayfaya yalnız sahibin kendisi ulaşır: deploy anahtarı değil, bir programın token'ı değil, bir node'da da yalnız main'in bunu söyleyen bir bileti (`game_mail/routes.cpp` içindeki `caller_of`).
+- Hesaplardaki her tür değişiklik için sahip, oyun başka bir sunucuda olsa da sitenin bir mailini alır (`tell_owner`).
+- Silinen bir oyun parolaları hemen kaybeder (`forget_logins`).
+
+### Bir mail sunucusuna giden yol
+
+- Her soketin adresine açılırken bakılır (`game_mail/smtp.cpp` içindeki `open_socket`, `game_mail/guard.cpp` içindeki `may_connect`): yalnız herkese açık internetin IPv4'ü, bir mail için yalnız bir adres, proxy yok. Bir adın önce ya da sonra nereye çıktığı sayılmaz.
+- Girişten önce TLS 1.2 ya da yenisi ve o ada ait bir sertifika. TLS'ten önce söylenen unutulur. İçinde yalnız PLAIN ve LOGIN vardır, giriş istemeyen bir sunucu metni almaz.
+- Bir konuşmanın 30, bir metnin cevabının 120 saniyesi, bir maile verilen bütün cevapların 64 KiB'ı vardır; sonra kendine ait bir saat soketi bitirir (`Watch`). Konuşan thread'ler veritabanını hiç tutmaz ve yavaş sunucuların, diğerlerinin 48 thread'inden ayrı 16 thread'i vardır.
+- Bir müşterinin bir saatte beş reddedilen girişi vardır. Bir cevaptan yalnız üç rakam saklanır ve gösterilir.
+- `ANSEKAI_MAIL_TEST`, `.test` altındaki tek bir adı loopback'in tek bir adresine götürür; başka her ayar sunucunun açılışını bitirir.
+
+### Bir maile ne girer
+
+- Her adres, satır ve ad, kaydedilirken ve mail yazılırken yeniden tek bir katı biçimden geçer (`game_mail/forms.cpp`, `write_letter`): tek adres, satır sonu yok, kontrol karakteri yok, metni çeviren işaret yok, gönderen adında adres yok. Her gövde base64'tür.
+- Geliştirici bilinen parçaları bir araya koyar ve asla HTML yazmaz. Onu sunucu yazar (`game_mail/template.cpp`), her metin `html_text`'ten geçer ve bilinmeyen bir alan şablonu reddettirir. Bir düğme `https`'e ve geliştiricinin bir host'una gider, bir parametre yalnız host'un arkasında durabilir. Bir oyuncunun yazdığı bir değere, link'e dönüşmesini önleyen işaretler konur.
+- Resimler, parçalarına ayrılmış ve yalnız görünmesi için gerekeni taşıyan PNG'lerdir. Mailin içinde giderler, hiçbir yerden bir şey yüklenmez.
+- Ağdaki bir sunucunun adının altındaki bir adres gönderen olamaz (`of_the_site`). Kodlu maillerin sözleri sunucunundur, oyun bir renk ve bir logo seçer.
+
+### Oyuncuların kodları
+
+- İstemci bir bilet alır, kod posta kutusuna gelir ve yalnız ikisi birlikte bir şey yapar (`players/codes.cpp`). Veritabanında biletin SHA-256'sı vardır, kod yoktur: sekiz harf (40 bit), mail yazılırken ve kontrol edilirken anahtar dosyasından gelen bir anahtarla ondan yapılır.
+- Bir bilet için beş deneme; her biri karşılaştırmadan önce alınır ve karşılaştırma sabit zamanlıdır. Kimsede olmayan bir adres de bilet alır ve soru onun için de aynı cevabı verir.
+- Bir oyuncu için bir türden on dakikada üç ve günde on mail. Kimsenin kanıtlamadığı bir adrese oyunun bütün mailleri birlikte sayılır. Bunun üstünde yeni bir parola için saatte bir tane kalır ve maili olmayan bir bilet gelen kutusundaki bir mailin koduyla açılır; yani kimse sorarak bir oyuncunun yolunu kapatamaz. Bir adres bir oyunda saatte 100, bir IPv6 hattı 300 kez sorar.
+- Yeni bir parola her oturumu ve bekleyen her kodu kapatır (`close_access`). Bir oturum yalnız hesap hâlâ parolayla birlikte okunan sayıyı taşıyorsa açılır (`access_epoch`), yani yolda olan bir giriş hiçbir şey açmaz.
+- Başka bir adres parolayı, eskisi kanıtlanmışsa eski posta kutusunun kodunu da ister. Bir Google hesabı kanıtlanmış bir adresi yalnız o posta kutusunu Google işletiyorsa alır.
+
+### Sunucu kodunun mailleri ve oyuncuların tercihleri
+
+- `ansekai.mail.send` bir oyuncunun adını söyler, asla bir adresin değil; ne kod ne loglar bir adres duyar. Mail yalnız oyuncunun kanıtladığı bir adrese gider ve hayır diyen bir oyuncuya asla gitmez. Hata veren ya da deneme olan bir çalışma hiçbir şey göndermez.
+- Böyle her mailin altında iki link durur: bu tipte istemiyorum, bu adresten istemiyorum. Bir linkin 256 bitlik rastgele bir anahtarı vardır ve sunucunun bir anahtarıyla kilitlidir (`game_mail/choices.cpp` içindeki `link_with`): uydurma bir link veritabanına sorulmadan biter ve tablonun bir kopyası hiçbir şey açmaz.
+- Bir linki açmak hiçbir şeyi değiştirmez, yalnız düğmesi değiştirir. Sayfada oyuncunun adresi yoktur, script çalıştırmaz ve hiçbir şey yüklemez. Mailin gittiği posta kutusundan söz eder: eski bir posta kutusu yenisi için hiçbir şeyi değiştirmez.
+
+| STRIDE | Tehdit | Önlem |
+|---|---|---|
+| S | Bir sahibin çalınmış oturumu oyuncuların kodlarını başka yere gönderir | başka bir sunucu parolayı yeniden ya da yeni bir giriş ister, bir hesap denemeden önce hiçbir şey göndermez, sahip bir mail alır |
+| S | Sitenin ya da başkasının adına bir mail | gönderen yalnız bağlı hesaplardan, ağın adları yok, gönderen adında adres yok |
+| S | Bir kod tahmin edilir | 40 bit, bilet başına beş deneme, oyuncu, adres ve hat başına sınırlar |
+| T | Bir değerde satır sonu ya da HTML | iki kez katı biçimler, base64, `html_text` |
+| T | Bir değer düğmeyi başka yere götürür | yalnız link türündeki parametreler, host'un arkasında, `%XX` olarak, `..` yok |
+| R | Bir sahip değişikliği inkâr eder | sitenin bu değişiklik hakkındaki maili |
+| I | Veritabanının bir kopyasındaki girişler | içinde olmayan bir anahtar dosyasıyla kilitli |
+| I | Hangi adreslerin oyuncusu olduğu | herkes için aynı cevap, aynı bilet ve aynı sınırlar |
+| I | Sunucu kodu ya da loglar adres öğrenir | bir kelime alırlar, asla bir adres değil; biten bir mail değerlerini ve biletini unutur |
+| D | Hiçbir şey demeyen ya da hiç durmayan bir mail sunucusu | süre ve boyut sınırları, soketi bitiren bir saat, şeritler |
+| D | Bir müşteri kuyruğu doldurur | aynı anda bir oyunun 2, bir müşterinin 6 hesabı, 1000 ya da 10000 bekleyen mail, dakika başına bir hız, en uzun bekleyen sıradadır |
+| D | Bir posta kutusu mail seline uğrar | kimsenin kanıtlamadığı bir adrese günde on kodlu mail, bir oyuncuya günde on kod maili |
+| D | Yabancılar bir hesabın gününü tüketir | kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da, kodun mailleri yüzde 80'de durur |
+| E | Barındıranın ağına çıkan bir ad | her soketin adresi açılırken kontrol edilir |
+
+---
+
+Bu belge 2026-12-22 tarihindeki kod durumundan, bölüm 12 ise 2026-12-26 tarihindekinden yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
 
 ## Bildirim
 

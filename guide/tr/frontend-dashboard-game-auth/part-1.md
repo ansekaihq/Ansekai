@@ -148,7 +148,7 @@ Başlık "Users · Ansekai".
 #### `type UserActionsProps`
 `gameId`, `menu: UserMenu | null`, `onClose`, `onChanged`.
 #### `type Dialog`
-`{ kind: "delete" | "sessions" | "password"; player }`.
+`{ kind: "delete" | "sessions" | "password" | "email"; player }`.
 #### Sabitler
 `edgeGap = 8` px (ekran kenarına en az uzaklık), `passwordBytes = 12`.
 
@@ -156,25 +156,26 @@ Başlık "Users · Ansekai".
 `crypto.getRandomValues` ile 12 rastgele bayt üretir, `btoa` ile base64'e çevirir ve `+` yerine `-`, `/` yerine `_` koyar. Sonuç: 16 karakterlik bir parola. "Readable by a person, strong enough to hand over once." (Bir insan tarafından okunabilir, bir kez teslim edilecek kadar güçlü.) Reset Password diyaloğu açılırken kullanılır.
 
 #### `post(path, body)`
-Özel yardımcı: JSON POST eder, OK olmayan durumda hata fırlatır. `confirm` kullanır.
+Özel yardımcı: JSON POST eder. OK olmayan durumda, mesajı cevabın `error` kodu olan bir hata fırlatır; kod yoksa mesaj `failed` olur. `confirm` kullanır.
 
 #### `UserActions({ gameId, menu, onClose, onChanged })`
-Ref'ler: `list` (menü öğesi), `modal` (`<dialog>`). Durum: `dialog`, `password`, `pending`, `error`, `notice`.
+Ref'ler: `list` (menü öğesi), `modal` (`<dialog>`). Durum: `dialog`, `password`, `email` (yazılan yeni adres), `pending`, `error` (bir metin, hata yoksa boş), `notice`.
 - Layout effect: menü açılınca ölçer ve `left`/`top` değerlerini pencerenin içinde kalacak şekilde sınırlar (içe doğru açılır), sonra ilk düğmeye odaklanır.
 - Effect: menü açıkken, dışarıda pointerdown, scroll (capture), resize ve Escape olduğunda kapatır. Dinleyiciler temizlikte kaldırılır.
 - Effect: `dialog` ayarlandığında `modal.current.showModal()`.
-- `ask(kind)`: `{kind, player}` saklar, kind `password` ise yeni bir parola üretir, hata ve bildirimi temizler, menüyü kapatır.
+- `ask(kind)`: `{kind, player}` saklar, kind `password` ise yeni bir parola üretir, yazılmış e-postayı, hatayı ve bildirimi temizler, menüyü kapatır.
 - `copyId()`: menüyü kapatır, oyuncu kimliğini `navigator.clipboard.writeText` ile kopyalar; başarısız olursa bunun yerine kimliği bildirimde gösterir.
-- `confirm()`: `target = { gameId, playerId }` ile türe göre şunu yapar: `delete` -> POST `/api/game/player/delete`; `sessions` -> POST `/api/game/player/reset-sessions`; `password` -> `password` ile POST `/api/game/player/reset-password`. Başarı: bir bildirim ayarlar, diyaloğu kapatır, `onChanged()` çağırır (liste yeniden yüklenir). Hata: `error`.
-- `copy`: üç diyaloğun başlıkları, metinleri ve düğme adları. Parola diyaloğu, parolanın yalnızca bir kez gösterildiği ve oturumların da kapandığı konusunda uyarır.
-- Çizim: bildirim, `role="menu"` listesi (Copy User ID; Reset Password yalnızca oyuncu misafir değilse, çünkü misafirin e-postası yoktur; Reset Sessions; bir ayırıcı; Delete This User) ve parola türü için düzenlenebilir bir parola girdisi (`minLength` 8, `maxLength` 128) olan `<dialog>`. Diyaloğun `onClose`'u `dialog`'u null'a sıfırlar, böylece Cancel ve Escape çalışır.
+- `confirm()`: `target = { gameId, playerId }` ile türe göre şunu yapar: `delete` -> POST `/api/game/player/delete`; `sessions` -> POST `/api/game/player/reset-sessions`; `password` -> `password` ile POST `/api/game/player/reset-password`; `email` -> `email` ile POST `/api/game/player/email`. Başarı: bir bildirim ayarlar, diyaloğu kapatır, `onChanged()` çağırır (liste yeniden yüklenir). Hata: `error`, `email_taken` (bu oyunda o e-posta başka bir oyuncuda) ve `invalid_email` için nedeni söyler, diğer kodlar "Couldn't do that. Try again." verir.
+- `copy`: dört diyaloğun başlıkları, metinleri ve düğme adları. Parola diyaloğu, parolanın yalnızca bir kez gösterildiği ve oturumların da kapandığı konusunda uyarır. E-posta diyaloğu posta kutusunu kaybetmiş bir oyuncu içindir: isteyenin gerçekten hesabın sahibi olduğundan emin olunmasını ister, çünkü yeni posta kutusu kimdeyse hesaba o girer.
+- Çizim: bildirim, `role="menu"` listesi (Copy User ID; Reset Password ve Change Email yalnızca oyuncu misafir değilse, çünkü misafirin e-postası yoktur; Reset Sessions; bir ayırıcı; Delete This User) ve parola türü için düzenlenebilir bir parola girdisi (`minLength` 8, `maxLength` 128), e-posta türü için bir e-posta girdisi (`maxLength` 254) olan `<dialog>`. Diyaloğun `onClose`'u `dialog`'u null'a sıfırlar, böylece Cancel ve Escape çalışır.
 Uç durumlar: parola girdisi düzenlenebilir ve 8..128 uzunluk sınırları yalnızca HTML öznitelikleridir (kısa parolada düğme devre dışı kalmaz; backend'in reddetmesi gerekir, belirsiz: burada okunmadı). Bildirim hiçbir zaman bir zamanlayıcıyla temizlenmez.
+Değişen bir e-postanın sunucuda yaptığı: oyuncu yeni adresle giriş yapar, oturumlar kapanır ve yeni adres, oyuncu oraya gelen bir kodu yazana kadar kanıtlanmamış sayılır. Bağlı Google hesabı da kaldırılır; bu yüzden yalnızca Google'ı olan bir hesap, yeni adrese gelen kodla bir parola koyar ya da parolayı oyunun sahibinden alır.
 `UserList` çağırır.
 
 ### `Ansekai/frontend/src/app/dashboard/games/[gameId]/auth/users/user-list.tsx` — aranabilir, sayfalı oyuncu listesi
 
 #### `type Player`
-`id`, `email` (bir misafir burada uydurulmuş bir ad alır), `guest`, `google`, `createdAt`, `lastSignInAt` (hiç girmediyse null), `activeSessions`.
+`id`, `email` (bir misafir burada uydurulmuş bir ad alır), `guest`, `google`, `verified` (oyuncu e-postasını kanıtladı; isteğe bağlıdır, eski sürümlü bir sunucu bunu göndermez), `createdAt`, `lastSignInAt` (hiç girmediyse null), `activeSessions`.
 #### `type Page`
 `players`, `total`, `perPage`, `stats: { players, signedIn, newThisWeek }`.
 #### Sabitler
@@ -191,7 +192,7 @@ Durum: `typed` (girdi), `search` (geciktirilmiş, kırpılmış değer), `pageNu
 - Debounce effect: `typed` değişmeyi bıraktıktan 250 ms sonra `search`'ü ayarlar ve `pageNumber`'ı 1'e sıfırlar.
 - Fetch effect: `gameId`, `search`, `pageNumber` ya da `version` değişince, bir `AbortController` ile `/api/game/players?id=&search=&page=` adresine GET atar. Başarıda her oyuncunun `email`'ini `playerName(player)` olarak ayarlar (`@/lib/format`'tan, tüm oyuncuyu alır: null değilse e-posta, değilse `Guest ` artı kimliğin ilk 8 karakteri) ve `failed`'ı temizler. Hatada (abort hariç) `failed` ayarlar. Sonraki sayfa yüklenirken önceki sayfa görünür kalır.
 - `lastPage`, `firstShown`, `lastShown`: `total` ve `perPage`'den sayfalama hesabı.
-- Çizim: üç istatistik sayısı (Users, Signed in, New this week; yüklenirken "–"); bir arama kutusu ("Search by email"); hata metni; ilk yükleme sürerken iskelet (skeleton) satırlar; boş metinler; her satırda bir avatar (ilk harf, rengi `toneOf`'tan), ad, katılma tarihi ve bir "Google" işareti, son giriş (`timeAgo`), oturum durumu (`activeSessions > 0` iken yeşil) ve menü düğmesi. Sayfalayıcıda `Arrow` kullanan Previous/Next düğmeleri vardır. `UserActions` en altta bağlanır ve `onChanged`, yeniden çekmek için `version`'ı artırır.
+- Çizim: üç istatistik sayısı (Users, Signed in, New this week; yüklenirken "–"); bir arama kutusu ("Search by email"); hata metni; ilk yükleme sürerken iskelet (skeleton) satırlar; boş metinler; her satırda bir avatar (ilk harf, rengi `toneOf`'tan), ad, katılma tarihi, bir "Google" işareti ve kanıtlanmış e-posta için "Email verified", son giriş (`timeAgo`), oturum durumu (`activeSessions > 0` iken yeşil) ve menü düğmesi. Sayfalayıcıda `Arrow` kullanan Previous/Next düğmeleri vardır. `UserActions` en altta bağlanır ve `onChanged`, yeniden çekmek için `version`'ı artırır.
 Uç durumlar: bir sayfadaki son kullanıcı silindikten sonra `pageNumber` geri alınmaz, bu yüzden kullanıcı geri dönene kadar sayfa boş olabilir (belirsiz: backend sayfayı sınırlıyor mu). `player.email[0]` ilk harftir, büyük harfle gösterilir.
 `users/page.tsx` çağırır. `Player`, `user-actions.tsx` tarafından da import edilir (yalnızca tip olarak, bu yüzden çalışma zamanında import döngüsü olmaz).
 
@@ -211,8 +212,9 @@ Uç durumlar: bir sayfadaki son kullanıcı silindikten sonra `pageNumber` geri 
 | `edgeGap` | 8 px | menünün pencere kenarına uzaklığı |
 | `passwordBytes` | 12 | üretilen paroladaki rastgele bayt |
 | parola girdisi | 8 ile 128 karakter | HTML öznitelik sınırları |
+| e-posta girdisi | en fazla 254 karakter | HTML öznitelik sınırı |
 
-Kullanılan endpoint'ler (`Ansekai/backend/src/games/routes.cpp` içinde kayıtlı, hepsi `RouteMode::Blocking`): `POST /api/game/auth-method`, `POST /api/game/google-clients`, `POST /api/game/guest-cleanup`, `GET /api/game/idle-guests`, `POST /api/game/tokens`, `GET /api/game/players`, `POST /api/game/player/delete`, `POST /api/game/player/reset-sessions`, `POST /api/game/player/reset-password`.
+Kullanılan endpoint'ler (`Ansekai/backend/src/games/routes.cpp` içinde kayıtlı, hepsi `RouteMode::Blocking`): `POST /api/game/auth-method`, `POST /api/game/google-clients`, `POST /api/game/guest-cleanup`, `GET /api/game/idle-guests`, `POST /api/game/tokens`, `GET /api/game/players`, `POST /api/game/player/delete`, `POST /api/game/player/reset-sessions`, `POST /api/game/player/reset-password`, `POST /api/game/player/email`.
 
 ## Isıran noktalar
 
@@ -220,7 +222,8 @@ Kullanılan endpoint'ler (`Ansekai/backend/src/games/routes.cpp` içinde kayıtl
 - `google-clients` her değişiklikte listenin tamamını gönderir: eşzamanlı düzenlemeler birbirinin üzerine yazar.
 - `SignInMethods` ve `GoogleClients` verinin kendi kopyasını durumda tutar ve prop'lardan bir kez başlatır. Veriyi başka bir yolla değiştirirseniz, tek başına `router.refresh()` o durumu güncellemez.
 - Guest cleanup, kayıtlar (saves) ve dosyalar dahil verileri kalıcı olarak siler. Uyarı yalnızca önizleme sayımı biliniyorsa ve 0'dan büyükse gösterilir.
-- Misafirlerin e-postası yoktur: Reset Password öğesi onlar için gizlidir ve `playerName` bir görünen ad uydurur. Arama "by email" olduğundan, misafirler büyük olasılıkla adıyla bulunmaz (belirsiz: backend arama davranışı).
+- Misafirlerin e-postası yoktur: Reset Password ve Change Email öğeleri onlar için gizlidir ve `playerName` bir görünen ad uydurur. Arama "by email" olduğundan, misafirler büyük olasılıkla adıyla bulunmaz (belirsiz: backend arama davranışı).
+- Change Email kimseden kod istemez, oyunun sahibinin sözüyle olur. Posta kutusu hâlâ elinde olan oyuncu e-postasını oyunun içinde SDK ile değiştirir; orada kimin istediğini parola ve kodlar kanıtlar.
 - Token değişiklikleri yalnızca yeni girişlere uygulanır. Eski token'lar eski türlerini ve bitiş tarihlerini korur. `days = 0` token'ların asla dolmadığı anlamına gelir.
 - `Player` tipi `user-list.tsx` içinde tanımlanır ve `user-actions.tsx` tarafından tip olarak import edilir. Bunu yalnızca tip olarak tutun.
 - `<dialog>`, bir effect içinde `showModal()` ile açılır. `onClose` işleyicisi durumu sıfırlar, bu yüzden kapatmak için yalnızca durumu değil `modal.current.close()` kullanın.
@@ -230,6 +233,6 @@ Kullanılan endpoint'ler (`Ansekai/backend/src/games/routes.cpp` içinde kayıtl
 
 1. **Yeni bir giriş yöntemi eklemek.** `Ansekai/frontend/src/lib/modules.ts` içindeki `authMethods`'a bir girdi ekleyin (id, label, text, `ready`). `SignInMethods`'un boolean'ını `methods`'tan okumasını sağlayın (`active`'i üç boolean'dan elle kurar, bu yüzden yenisini oraya, `SignInMethodsProps`'a ve `getGame`'den gelen `authMethods` verisine ekleyin). Backend `change_auth_method`'un yeni kimliği kabul etmesini sağlayın. Kendi ayarları gerekiyorsa `GoogleClients` gibi bir kart ekleyin ve `page.tsx`'te gösterin.
 2. **Yeni bir token türü eklemek.** `lib/modules.ts` içindeki `tokenTypes`'a ve `@/lib/auth` içindeki `ModuleToken["type"]` tipine ekleyin. Açık anahtar kullanıyorsa `token-settings.tsx` içindeki `usesPublicKey` kontrolüne ekleyin. Backend `change_tokens` bunu kabul etmelidir.
-3. **Yeni bir kullanıcı yönetici işlemi eklemek.** `user-actions.tsx` içinde `Dialog["kind"]`'a bir değer, `copy`'ye bir girdi, `ask("<kind>")` çağıran bir menü düğmesi ve `confirm()` içinde yeni bir `/api/game/player/<name>` rotasına gönderen bir dal ekleyin (rotayı `routes.cpp` içinde diğer `player/...` rotalarının yanına ekleyin).
+3. **Yeni bir kullanıcı yönetici işlemi eklemek.** `user-actions.tsx` içinde `Dialog["kind"]`'a bir değer, `copy`'ye bir girdi, `ask("<kind>")` çağıran bir menü düğmesi, hata kodları için `confirm()` içindeki `words`'e metinler ve `confirm()` içinde yeni bir `/api/game/player/<name>` rotasına gönderen bir dal ekleyin (rotayı `routes.cpp` içinde diğer `player/...` rotalarının yanına ekleyin).
 4. **Guest cleanup aralığını değiştirmek.** `guest-cleanup.tsx` içindeki `minDays`/`maxDays`/`suggestedDays`'i ve eşleşen backend sınırlarını (`change_guest_cleanup`, `idle_guests`) değiştirin.
 5. **Kullanıcı listesine sütun eklemek.** Alanı `user-list.tsx` içindeki `Player`'a ekleyin, backend `player_list`'ten döndürün ve satırdaki `<li>` içinde çizin. Stilini `../../game.module.css` içinde verin (`userRow`, `userMain`, `userSeen`, `status` gibi sınıf adları orada durur).

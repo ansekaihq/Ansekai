@@ -99,7 +99,7 @@ Open `http://localhost:3000` on the machine itself. The setup asks for the langu
 ctest --test-dir backend/build --output-on-failure
 ```
 
-That runs eleven unit programs (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `members_test`) and `e2e` (`backend/tests/CMakeLists.txt`).
+That runs fifteen unit programs (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
 
 The **e2e** test creates and drops a database named `ansekai_test`, starts the real `ansekai`, a fake Google and a fake mail server, and plays real clients. You can run only part of it (`backend/tests/e2e/__main__.py`):
 

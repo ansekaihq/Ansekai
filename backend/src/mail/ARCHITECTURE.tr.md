@@ -2,7 +2,7 @@
 
 Dosyalar: `backend/include/ansekai/mail/mail.hpp`, `backend/src/mail/mail.cpp`, tablo `mail_outbox` (`backend/migrations/047_mail_outbox.sql`, `166_codes_and_mail_order.sql`). Fonksiyon ayrıntıları: [guide part-1](../../../guide/tr/backend-mail/part-1.md). Dizin: [README](../../../guide/tr/backend-mail/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Kelimeler: Ansekai oyun backend platformudur; "main" merkezi sunucusudur (ana veritabanı ve panel); "template" bir mail türüdür.
+Kelimeler: Ansekai oyun backend platformudur; "main" merkezi sunucusudur (ana veritabanı ve panel); "template" bir mail türüdür. Oyunların oyuncularına mailleri, kendi kuyruğu, kendi thread'leri ve geliştiricilerin mail hesapları olan başka bir modüldür: [game_mail](../game_mail/ARCHITECTURE.tr.md). O modül bunu yalnız bir sahibe oyununun bir mail hesabının değiştiğini söylemek için çağırır (`mail_account` ile `security_changed`).
 
 ## 1. Parçalar ve birbirleriyle konuşmaları
 

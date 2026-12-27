@@ -6,7 +6,7 @@ This part is `backend/src/plugins/vm.cpp`, and at the end the small `code_cache.
 
 Some words first. **Ansekai** is the game backend. A **game** is one customer game. A **plugin** is a small Luau script that a game developer writes to run code on the server. **Luau** is the Lua dialect (made by Roblox) that Ansekai uses. **Bytecode** is the compiled form of the source; Luau does not check bytecode, so bytecode must only ever come from `compile` below. A **handler** is a function the script registers: `rpc` (a client calls it by name), `hook` (runs when something happens, like `player.signed_in`) or `job` (runs every N seconds). A **loop** is a script that keeps its variables between steps and has the phases `start`, `tick` and `stop`. A **room** is a live match (a loop with players); room code also hears `join`, `leave`, `message` and `cheat`. A **home** is the server that owns a game's data. A **remote room** is a room running on a different server than its game's home, so its data calls must travel to the home. **Player Data** is the per-player key/value store (`ansekai.data`). A **sandbox** is a locked Luau machine that cannot reach files, network or other runs. **Kumi** is the visual scripting; its graphs are turned into Luau before they get here.
 
-The file does four things. It builds a sandboxed Luau machine (`open_machine`) and gives it a table called `ansekai` with the server API: data, realtime, storage, cache, rooms, physics, the room itself, and registration functions. It enforces limits on memory, time, number of API calls, logs and message volume. It offers three public entry points: `compile` (source to bytecode), `inspect` (run the top of the code to learn which handlers it offers) and `run` (run one handler in a fresh machine). And it holds `LoopMachine`, a machine that stays alive between steps for loops and rooms, including the special logic that lets a remote room's handler wait for its home without stopping the room.
+The file does four things. It builds a sandboxed Luau machine (`open_machine`) and gives it a table called `ansekai` with the server API: data, realtime, storage, cache, rooms, mail, physics, the room itself, and registration functions. It enforces limits on memory, time, number of API calls, logs and message volume. It offers three public entry points: `compile` (source to bytecode), `inspect` (run the top of the code to learn which handlers it offers) and `run` (run one handler in a fresh machine). And it holds `LoopMachine`, a machine that stays alive between steps for loops and rooms, including the special logic that lets a remote room's handler wait for its home without stopping the room.
 
 ## How it works from start to finish
 
@@ -30,7 +30,7 @@ loop / room:
   step(tick) x many                           -> calls "start", "tick", "stop", "join"...
   ~LoopMachine                                -> lua_close
 
-every ansekai.data / realtime / storage / cache / rooms call:
+every ansekai.data / realtime / storage / cache / rooms / mail call:
   Lua -> api_call<Function> -> counts calls, runs before_data once,
          calls Function, turns ApiError into a Lua error,
          adds the waiting time back to the deadline
@@ -42,7 +42,7 @@ Callers (checked by grep): `plugins/routes.cpp` calls `compile`, `inspect` and `
 
 ### `backend/src/plugins/vm.cpp` — the sandboxed Luau machine, its server API, and the loop machine
 
-Includes pull in the Luau compiler (`Luau/Compiler.h`), the Lua C API (`lua.h`, `lualib.h`) and the Ansekai modules the API talks to: data, db, cache, realtime, rooms, storage, physics, replica, history and CPU usage metering.
+Includes pull in the Luau compiler (`Luau/Compiler.h`), the Lua C API (`lua.h`, `lualib.h`) and the Ansekai modules the API talks to: data, db, cache, realtime, rooms, storage, game_mail, physics, replica, history and CPU usage metering.
 
 Aliases at the top: `Clock` is `std::chrono::steady_clock`, `json` is `nlohmann::json`, and a few `using` lines bring names from `ansekai::plugins` and `ansekai::db`.
 
@@ -75,7 +75,7 @@ If the build uses ThreadSanitizer or AddressSanitizer (detected with `__has_feat
 - `kTurnWrapper`: a small Luau source (see `wrap_data_calls`) that wraps each Player Data function: while `busy()` is true it yields the marker, then calls the real function.
 - `kTurnsInStep` 4: how many turn-waiting handlers may go on in one step.
 - `kMaxWaitingHandlers` 1024: how many handlers of one room may wait for the home at once (about eight seconds of ticks at 128 per second); beyond this a call does not yield but waits at the home synchronously.
-- `kHooks`: the hook names a plugin may listen to: `player.registered` and `player.signed_in`.
+- `kHooks`: the hook names a plugin may listen to: `player.registered`, `player.signed_in` and `player.verified`.
 
 #### `struct ApiError` (anonymous namespace)
 A C++ exception (a `std::runtime_error`) for errors meant for the plugin's code. `api_call` catches it and turns it into a Lua error, which the plugin can catch with `pcall`. Thrown all over the helpers below.
@@ -160,6 +160,12 @@ Builds a `cache::Write` from options: `tier` (default "memory", looked up with `
 
 #### `cache_set(state, context)`
 `ansekai.cache.set(name, value, options?)`. Options may include `player`, `tier`, `ttl`, `onlyIfAbsent`. Checks size (`cache::kMaxValueSize`, "value_too_large"), picks the owner with `cache::owner_of` for the tier, and calls `cache::set`. Returns true if written, false if `onlyIfAbsent` was asked and the key existed.
+
+#### `parameter_text(value, name)`
+A value of a parameter of a mail as a text. A whole number has no point and a boolean is `true` or `false`. A table or nil throws "the parameter ... must be a text or a number".
+
+#### `mail_send(state, context)`
+`ansekai.mail.send(player, { from, template, params, key })`. Puts a mail to a player in line with `game_mail::place`, inside of the transaction of the run. Any other option throws "mail.send takes from, template, params and key". Returns true, true and `already_sent`, or false and the word for why not. It breaks nothing when a mail can't go out: the reason also stands in the logs of the game, the same line once in a run. The words are in the [guide of game_mail](../backend-game-mail/part-2.md#orderhpp-and-ordercpp-a-mail-of-server-code).
 
 #### `cache_delete(state, context)`
 `ansekai.cache.delete(name, player?)`. Returns true if removed.
@@ -255,7 +261,7 @@ The wrapper of every server call. Steps: fail if `context.access` is null ("data
 Looks at an error a home answered. When the home didn't answer, was busy or its database was away or took too long, it sets `context.waited_for_data`: a room on another server hears that as an error of its call, but it is no bug of its code. Called by `push_answer` and for each handler that waited.
 
 #### `push_answer(state, answer)`
-Used for answers from the home. The answer is an object with `n` (count) and `values` (map "1", "2"... to values), or contains `error`. An error (or a non-object) throws `ApiError`. Otherwise pushes `n` values (missing or null as nil) and returns `n`.
+Used for answers from the home. The answer is an object with `n` (count) and `values` (map "1", "2"... to values), or contains `error`. An error (or a non-object) throws `ApiError`. Lines in `logs`, like why a mail didn't go out, go into the logs of this run, each once and cut with `readable_start`. Then it pushes `n` values (missing or null as nil) and returns `n`.
 
 #### `home_call(state, context)`
 The replacement of a data function in a remote room. The module and name are the closure's two upvalues. It reads all arguments to JSON (budget `kMaxResultSize`) and calls `room->call_home`. If the code may wait (`context.yieldable == state` and the state is yieldable) the call may return a future: then, if the module is `data` and nobody holds the turn, this coroutine takes `data_turn`; it stores the future in `context.yielded` and `lua_yield`s. Otherwise the answer comes back at once and `push_answer` pushes it.
@@ -291,7 +297,7 @@ The start of a text of the code that the logs, the databases and JSON all take: 
 Pushes a C function and sets it as a field of the table on top of the stack.
 
 #### `add_api(state, context, module, name, function)`
-Registers a data-like function. In a normal machine it just adds `function`. In a remote room it adds a closure of `api_call<home_call>` with `module` and `name` as upvalues, so the call goes to the home. This applies to every group that uses `add_api` (data, realtime, storage, cache, rooms), not only Player Data; only `data` also gets the turn wrapper.
+Registers a data-like function. In a normal machine it just adds `function`. In a remote room it adds a closure of `api_call<home_call>` with `module` and `name` as upvalues, so the call goes to the home. This applies to every group that uses `add_api` (data, realtime, storage, cache, mail, rooms), not only Player Data; only `data` also gets the turn wrapper.
 
 #### `data_busy(state)`
 Returns true when another handler holds the Player Data turn, and this state is the one handler that may wait. Used by the turn wrapper.
@@ -300,7 +306,7 @@ Returns true when another handler holds the Player Data turn, and this state is 
 For a remote room: replaces each of `get`, `list`, `set`, `delete`, `increment` on the table at the top of the stack with a wrapper made from `kTurnWrapper` (compiled once, in a function-local static). The wrapper yields `kTurnMarker` while `busy()` is true, then calls the real function. Reason: when one handler waits for Player Data at the home, other handlers must not read or write in between, or they could miss its write.
 
 #### `open_machine(context)`
-Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. It gives the machine back as a `Machine`, so one that fails half way is closed too. Each subtable is made read-only by hand because the sandbox only locks the first level.
+Builds a machine. Steps in order: `lua_newstate` with `allocate` (throws `bad_alloc` if null); store the context; `luaL_openlibs`; remove `debug`; make `print` the log function; create the table `ansekai` with `rpc`, `on`, `every`, `start`, `tick`, `stop`, `fail`, `log`; subtables `data` (5 functions, wrapped for remote rooms, read-only), `realtime` (4), `storage` (6), `physics` and `physics2d` (opened by the physics module, which also gets pointers to the memory counters), `cache` (4), `mail` (1), `rooms` (4); and, only for room code, `ansekai.room` (`id`, `data`, `players`, `send`, `broadcast`, `kick`, `spectate`, `close`, `time`, `ping`, plus `state` if the room has a replica, `world` if it has a world, always `sync`) and `ansekai.history` if the room has history. Then `lua_setglobal "ansekai"`, `luaL_sandbox` (locks all built-in libraries and the globals), and installs `interrupt`. It gives the machine back as a `Machine`, so one that fails half way is closed too. Each subtable is made read-only by hand because the sandbox only locks the first level.
 
 #### `struct Machine`
 Holds the Luau state and calls `lua_close` in its destructor, so the machine is closed whatever happens (exceptions included). It can be moved, not copied. Used by `open_machine`, `inspect`, `run` and `LoopMachineState`.
@@ -404,7 +410,7 @@ Compiles what the owner of a game sent, in the name of the game (`crashes::Runni
 | `kMaxCodeSize` | 64 | length of names and fail codes |
 | `kTurnsInStep` | 4 | turn-waiting handlers resumed per step |
 | `kMaxWaitingHandlers` | 1024 | handlers of a room waiting for its home |
-| `kHooks` | `player.registered`, `player.signed_in` | hook names |
+| `kHooks` | `player.registered`, `player.signed_in`, `player.verified` | hook names |
 | message size | `data::kMaxValueSize` (error text says 12 KB) | one JSON message |
 
 ## Things that bite

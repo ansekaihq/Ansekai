@@ -20,6 +20,7 @@ Words first. **Ansekai** is the game backend. A **plugin** is a Luau script (Lua
                                                                                 |
          vm.cpp opens into each machine:                                        v
            ansekai.data / realtime / storage / cache / rooms  -> other modules
+           ansekai.mail                  -> game_mail/order.cpp (a mail in line, inside of the transaction of the run)
            ansekai.physics / physics2d   -> physics.cpp / physics2d.cpp (Jolt / Box2D)
                                              \__ physics_memory.cpp (counted allocator)
            ansekai.room.state            -> replica.cpp   (only if the room has a Replica)
@@ -159,6 +160,7 @@ What it checks:
 - Client route: JSON object body, session for non-public rpc, gate (rate, limits, peer rules) after `call_access`. Do not move the gate before `call_access`.
 - Inside the sandbox: `luaL_sandbox`, `debug` removed, `ansekai` subtables set read-only by hand, the top of the code has no database access, time/memory/API-call/log/message limits, table depth 32, result 64 KiB, JSON values read under a budget.
 - Player ids go through `db::id` and are checked against the database (`player_argument`); keys, names and fail codes are validated.
+- `ansekai.mail.send` takes a player and never an address, and the code never hears one. A run that fails or is a test sends nothing. Every rule of it is in [game_mail](../game_mail/ARCHITECTURE.md).
 - Physics: option values must be finite and in range, raw reads (`lua_rawgetfield`) so metatables cannot run code mid-call, handles are checked live before use, memory is charged to the machine. The tree of each world is built again before its nodes run out (`Tree`).
 - The state of a room: a value is 16 KB, the keys are counted while they are read, and what is remembered of removed keys has a limit of its own and counts in the memory of the room. A name or an id of the history is 128 characters.
 - Panel responses may carry full error text (it is the owner); client responses never do.
@@ -193,6 +195,7 @@ Costs worth knowing: every `Paying` object sets a thread-local; `player_argument
 - End-to-end, `backend/tests/e2e/server_code.py`: `test_plugins`, `test_loops`, `test_physics`, `test_hostile_arguments`, `test_plugin_settings`, `test_deploy_keys`, `test_cli`.
 - End-to-end, `backend/tests/e2e/rooms.py`: `test_rooms`, `test_room_fairness`, `test_fps_example`, `test_cubes_example`, `test_webtransport`. `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_calls`, `test_web_sync`.
 - Other e2e files that touch plugins: `security.py`, `soak.py`, `load.py`, `native.py`, `network.py`, `storage.py`, `kumi.py`, `oauth.py`.
+- `backend/tests/e2e/game_mail.py`: `ansekai.mail.send` from plugins and from a room on another server, and the hook `player.verified`.
 - `backend/tests/code_test.cpp`: the library keeps the time and finds the same, bodies that come and go, a step that ends in time, a full machine. `backend/tests/crashes_test.cpp`: code the server died with.
 - `routes.cpp` is reached through the e2e tests only.
 
@@ -200,7 +203,7 @@ Costs worth knowing: every `Paying` object sets a thread-local; `player_argument
 
 1. **New server API function** (for example `ansekai.data.exists`): write `int data_exists(lua_State *state, Context &context)` in `vm.cpp` next to the other `data_*` functions, throw `ApiError` for user errors, register it in `open_machine` with `add_api(state, context, "data", "exists", api_call<data_exists>)` before `lua_setreadonly`. If it is a Player Data function, add it to `wrap_data_calls`; the home must understand module and name in `call_home`.
 2. **New API group**: create the table with `lua_createtable`, add functions with `add_api`, `lua_setreadonly(state, -1, 1)`, `lua_setfield(state, -2, "name")` in `open_machine` before `lua_setglobal(state, "ansekai")`.
-3. **New hook name**: add it to `kHooks` in `vm.cpp` and call `plugins::fire(game_id, "<hook>", player_id)` where the event happens (see `players/routes.cpp`).
+3. **New hook name**: add it to `kHooks` in `vm.cpp` and call `plugins::fire(game_id, "<hook>", player_id)` where the event happens (see `players/routes.cpp`). The hooks today are `player.registered`, `player.signed_in` and `player.verified`.
 4. **New room event**: extend the room branch of `add_hook` and the two `tick.phase` checks in `LoopMachine::step`; the rooms module must produce a `Tick` with that phase.
 5. **New panel route**: write a function in the anonymous namespace of `routes.cpp`, start with `read_panel_call` for one-plugin routes, register it in `add_routes`.
 6. **New plugin column**: add it at the end of `ANSEKAI_PLUGIN_COLUMNS`, read it in `plugin_json`; a new column needs a new migration (never edit an old one).

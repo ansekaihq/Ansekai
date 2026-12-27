@@ -6,7 +6,7 @@ Kapsam: `Ansekai/frontend` içindeki `server.mjs`, `src/proxy.ts`, `next.config.
 
 - `server.mjs`: Next'i barındıran node `http` sunucusu. Başlıkları yazar.
 - Next istek işleyicisi: `next.config.ts` içindeki `headers()` ve `rewrites()` kurallarını uygular.
-- `src/proxy.ts`: sayfalardan önceki kapı. `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState` kullanır.
+- `src/proxy.ts`: sayfalardan önceki kapı. `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState`'i, `src/lib/pages/index.ts` listesini ve `src/lib/listing.ts` içindeki `listed`'i kullanır.
 - C++ backend (port 4000 veya `ANSEKAI_BACKEND_URL`): panelin çağırdığı tek şey.
 
 ## Ana veri akışı
@@ -18,13 +18,15 @@ server.mjs  name(): x-ansekai-client = clientOf(request), x-ansekai-frontend = A
    |
 Next işleyici -- beforeFiles: /oauth/*, /mcp, /.well-known/oauth-* ----> backend
    |
-proxy.ts (matcher şunlar için atlar: api/, oauth/, mcp, _next/, characters/, models/, draco/, logo/icon/favicon)
+proxy.ts (matcher şunlar için atlar: api/, oauth/, mcp, _next/, characters/, models/, landing/, worlds/, draco/ dosyaları, logo/icon)
    |-- fetchSite() ---> GET /api/site
    |     kurulmamış: yerel değilse 404 rewrite; yerelse /setup
    |     role node -> 404
    |     kurulmuşken /setup -> / yönlendirmesi
    |     public değil ve yerel değil -> 404
    |     açılış sayfası yokken "/" -> /login yönlendirmesi
+   |     /engines/*, /compare/*, /guides/*: bilinen sayfa ve açılış sayfası açık -> geçer, ortak önbellekler için Cache-Control'ü next.config.ts koyar
+   |       (listelenmiyorsa + X-Robots-Tag noindex, herkese açık değilse no-store), değilse 404
    |-- admin biçimli yol -> adminState() ---> GET /api/admin/state (+cookie, x-ansekai-admin)
    |     null -> 404
    v
@@ -56,7 +58,7 @@ Tek node süreci, tek olay döngüsü. Kilit yok, worker yok. En üstteki `await
 
 ## Performans sınırları
 
-Gezinme başına bir backend çağrısı (`/api/site`), admin yollarında iki. Modeller ve açılış resimleri bir hafta önbellekte (`max-age=604800`, `stale-while-revalidate=86400`). (unclear: ölçülmüş sayılar; kodda yok.)
+Gezinme başına bir backend çağrısı (`/api/site`), admin yollarında iki. Modeller, açılış sayfasının resim ve videoları, sayfaların resimleri, karakterler ve logo bir hafta önbellekte (`max-age=604800`, `stale-while-revalidate=86400`). `src/lib/pages` sayfaları derlemeden çıkan düz HTML'dir; proxy yine de sitenin açık olup olmadığını sorar, `next.config.ts` öndeki bir önbelleğin onları bir dakika tutmasına izin verir (`public, max-age=0, s-maxage=60`), 404 ise `no-store` kalır. Next yönlendiricisinin isteği (`RSC` başlığı) da `no-store` alır: cevabı aynı adres altında veri ya da yönlendirmedir. Açılış sayfası her istekte, `"use cache"` olmadan çizilir: React saklanan sonucu yine HTML'e çevirmek zorunda kalırdı. (unclear: ölçülmüş sayılar; kodda yok.)
 
 ## Testler
 
@@ -65,7 +67,8 @@ Bu dört dosyayı doğrudan kapsayan test dosyası yok. `npm test` yalnızca `sr
 ## Nasıl eklenir veya değiştirilir
 
 - Yeni üst düzey sayfa: ilk parçasını `src/proxy.ts` içindeki `pages` kümesine ekle.
-- Yeni admin alt sayfası: `src/app/[admin]/<name>/page.tsx` klasörünü aç ve `<name>` değerini `adminPages` kümesine ekle (bugün `plan-requests` kümede yok, sayfası kendisi denetler).
+- Aramalar için yeni sayfa (motor, karşılaştırma, rehber): burada değişiklik yok, `src/lib/ARCHITECTURE.tr.md`'ye bak. Yeni bir grup, `pageGroups` içinde bir ad, bir rota klasörü ve `next.config.ts` içindeki iki önbellek kuralında adını ister.
+- Yeni admin alt sayfası: `src/app/[admin]/<name>/page.tsx` klasörünü aç ve `<name>` değerini `adminPages` kümesine ekle.
 - Yeni iletilecek backend yolu: rewrite ekle (admin yakalayıcısını geçmesi gerekiyorsa `beforeFiles`, yoksa `afterFiles`) ve gerekirse `matcher` istisnasını genişlet.
 - Yeni başlık veya önbellek kuralı: `next.config.ts` içindeki `headers()` dizisine ekle.
 - Backend için yeni başlık: `server.mjs` içindeki `name` ile yaz, `src/lib/site-fetch.ts` içindeki `backendHeaders` ile oku, backend'de denetle.

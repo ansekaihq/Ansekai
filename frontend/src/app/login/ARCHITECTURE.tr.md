@@ -10,7 +10,7 @@ Fonksiyon ayrıntıları: [bölüm 1](../../../../guide/tr/frontend-app-login/pa
  tarayıcı --GET /login--> page.tsx (sunucu)
                            |- LeaveIfSignedIn --getCurrentUser()--> girişliyse yönlendir
                            |- Logo
-                           '- Form --getSite()--> <AuthForm words signUpOpen preRegistration>
+                           '- Form --getSite()--> <AuthForm words mascot signUpOpen preRegistration>
                                                         |  (istemci, auth-form.tsx)
                                                         |--adım "second"--> CodeWindow, CodeBoxes (second-step.tsx)
                                                         |--fetch POST--> /api/auth/* (arka uç)

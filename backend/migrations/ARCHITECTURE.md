@@ -1,6 +1,6 @@
 # Architecture of the migrations module
 
-Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 187) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
+Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 196) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
 
 ## 1. The parts and how they talk
 
@@ -77,12 +77,12 @@ scylla::start -> background std::thread
 
 - The files are trusted code: they run with the database account of the server. Nobody sends text to them at runtime.
 - Names come from `directory_iterator` and go to the query as a parameter (`$1`), not into the SQL text.
-- The schema stores secrets as hashes where it can (`sessions.token_hash`, OAuth hashes, `email_codes`); signing keys (game token keys, `member_private`, `ticket_private`) are stored as plain columns because the server needs them.
+- The schema stores secrets as hashes where it can (`sessions.token_hash`, OAuth hashes, `email_codes`); keys the server has to read again are columns. Those of the network (`member_private`, `ticket_private` and others, see `site/secrets.cpp`) and the passwords of the mail accounts of games (188) are locked with the key file of the server. A code of a player isn't stored at all (189).
 - Only the main has `site_settings.ticket_private` and `network_members.secret`.
 
 ## 7. Performance limits
 
-- Every start reads the list of files and does one `SELECT 1` per file. With 177 files this is small.
+- Every start reads the list of files and does one `SELECT 1` per file. With 196 files this is small.
 - A migration that rewrites a big table (backfills in 014, 020, 143) holds locks while it runs; others wait on `kLock`.
 - Scylla: one partition is one game and one day for logs (`game_logs`), with a 30 day TTL and a 1 day compaction window, so partitions stay small.
 
@@ -95,7 +95,7 @@ scylla::start -> background std::thread
 
 ## 9. How to add or change
 
-1. Next table or column: create `backend/migrations/165_name.sql` (next free three-digit number). Begin with a one-line `--` reason. Use `IF NOT EXISTS` when it is cheap. Update the C++ of the module that uses it.
+1. Next table or column: create `backend/migrations/197_name.sql` (next free three-digit number). Begin with a one-line `--` reason. Use `IF NOT EXISTS` when it is cheap. Update the C++ of the module that uses it.
 2. Never edit a written migration, even to fix a typo; the dev server may have run it. This is why 041 exists.
 3. Docs page change: new `NNN_name_docs.sql`, `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`. Copy the old text exactly. New page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Widen a CHECK: drop and re-add it in a new file (see 006, 013, 051, 055, 079, 121).

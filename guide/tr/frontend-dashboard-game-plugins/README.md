@@ -42,9 +42,9 @@ Bölümün diğer kısımları: [nasıl çalışır](part-1.md#baştan-sona-nas�
 ## Temel kavramlar
 
 - **Taslak / canlı / kapalı:** editördeki metin taslaktır. "Publish" istemcilerin çalıştırdığı numaralı bir sürüm üretir. `liveVersion === null` = "Draft"; yayınlı ama kapalı = "Off"; yayınlı ve açık = "Live vN".
-- **İşleyici türleri:** `rpc` ("call" görünür, oyunun adıyla çağırdığı fonksiyon), `hook` ("event", bir şey olunca çalışır), `job` ("timer", her N saniyede çalışır).
+- **İşleyici türleri:** `rpc` ("call" görünür, oyunun adıyla çağırdığı fonksiyon), `hook` ("event", bir şey olunca çalışır: `player.registered`, `player.signed_in` ya da `player.verified`), `job` ("timer", her N saniyede çalışır).
 - **Own settings:** plugin, kendi kopyasını açmazsan Plugins modülünün ayarlarını izler (modül adı `plugin:<pluginId>`).
-- **Test çalıştırma:** "Try it" editördeki metni sunucuya yollar; sunucu çalıştırır, arayüz hiçbir şeyin kaydedilmediğini söyler.
+- **Test çalıştırma:** "Try it" editördeki metni sunucuya yollar; sunucu çalıştırır, arayüz hiçbir şeyin kaydedilmediğini söyler. Kodun test çalıştırmasında gönderdiği e-posta da yola çıkmaz.
 - **Yenileme:** liste her 10 saniyede bir yeniden yüklenir.
 
 ## Yeni gelen için okuma sırası

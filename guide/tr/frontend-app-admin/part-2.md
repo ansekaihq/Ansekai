@@ -261,6 +261,7 @@ Tek fark `network/page.tsx`'tedir: `adminState` ile paralel olarak (`Promise.all
 - `pre-registrations.module.css`: başlık, satırlar, yöntem etiketi, onayla/reddet düğmeleri, "more" düğmesi ve not; `plan-requests.tsx` tarafından da ödünç alınır.
 - `revenue.module.css`: gelir kartı, paneller, tablo, rozet ve bakiye bloğu.
 - `admin.module.css`: ortak admin stilleri (burada `game-picker.tsx` ve `operations.tsx` içindeki banner tarafından kullanılır); bölüm 1'e aittir.
+- `admin-hero.module.css`: `admin-hero.tsx`'in sahne listesi, önizlemeleri ve formu; bölüm 1'e aittir.
 
 `incidents.module.css`, `.kind[data-kind="outage"|"maintenance"|"notice"]` renklerini tanımlar; `operations.tsx` bunları "behind" ve "up to date" rozetleri için de kullanır. `plan-requests.tsx` ayrıca oyun panosu sayfa klasöründeki `game.module.css`'i ödünç alır. (belirsiz: CSS içeriğinin geri kalanı bu bölüm için okunmadı.)
 

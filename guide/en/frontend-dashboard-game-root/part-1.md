@@ -2,9 +2,9 @@
 
 ## What this part is
 
-Ansekai is a game backend: game developers create a "game" in a web panel (the dashboard) and then switch on features for it. Each feature is a "module" (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms and so on). A "plugin" is a Luau script that runs on the server when a client calls it. A "loop" is a Luau script that runs many times a second (a "tick"). A "room" is a short-lived match that players join. "Kumi" is the visual scripting tool: you draw nodes and wires, and Kumi writes the Luau code for you. "Luau" is the Lua dialect used for all server scripts. "Main" is the main server and a "node" is a game server in a region; the panel talks to the Next.js server of the frontend, whose `/api/...` routes pass the calls on.
+Ansekai is a game backend: game developers create a "game" in a web panel (the dashboard) and then switch on features for it. Each feature is a "module" (Player Data, Realtime Database, Storage, Cache, Plugins, Loops, Rooms, Mail and so on). A "plugin" is a Luau script that runs on the server when a client calls it. A "loop" is a Luau script that runs many times a second (a "tick"). A "room" is a short-lived match that players join. "Kumi" is the visual scripting tool: you draw nodes and wires, and Kumi writes the Luau code for you. "Luau" is the Lua dialect used for all server scripts. "Main" is the main server and a "node" is a game server in a region; the panel talks to the Next.js server of the frontend, whose `/api/...` routes pass the calls on.
 
-This part is the top level of the folder `frontend/src/app/dashboard/games/[gameId]`. It does not hold a single module's page (those live in sub-folders such as `data`, `realtime`, `plugins`, `loops`, `rooms`, `stats`, `settings`). It holds what all of them share: the page frame (layout, side menu, home page), the usage and bill panel, the activity charts, the "settings gear" dialog that every module has, the access-rule and JSON-value editors used by the data modules, and the whole script editor (a text editor with Luau completions and the Kumi node editor, with a switch between them).
+This part is the top level of the folder `frontend/src/app/dashboard/games/[gameId]`. It does not hold a single module's page (those live in sub-folders such as `data`, `realtime`, `plugins`, `loops`, `rooms`, `mail`, `stats`, `settings`). It holds what all of them share: the page frame (layout, side menu, home page), the usage and bill panel, the activity charts, the "settings gear" dialog that every module has, the access-rule and JSON-value editors used by the data modules, and the whole script editor (a text editor with Luau completions and the Kumi node editor, with a switch between them).
 
 Everything here is a React component in Next.js (App Router). Files marked `"use client"` run in the browser. Files without it (`layout.tsx`, `page.tsx`) run on the server. The browser components never talk to the game servers directly. They call routes under `/api/game/...` or `/api/games/...` of the same site and show a small status. The route handlers themselves are outside this chunk.
 
@@ -106,10 +106,11 @@ Each is a list of completions shown after a dot:
 - `physicsMembers` (`ansekai.physics`): `world` for Jolt Physics (3D), with the long help text naming the world and body methods, `maxBodies` default 1024, 4096 at most.
 - `physics2dMembers` (`ansekai.physics2d`): `world` for Box2D (2D).
 - `roomsMembers` (`ansekai.rooms`): create, add, close, list.
+- `mailMembers` (`ansekai.mail`): send (a player and options: template, params, from and key; true, or false and why).
 - `roomMembers` (`ansekai.room`): id, data, players, send, broadcast, kick, close, and `sync` as a namespace.
 - `syncMembers` (`ansekai.room.sync`): position, objects (the synced objects, "sync" being the physics/object synchronisation feature).
 - `pluginMembers`: rpc, on, every (a timer, 60 seconds at most).
-- `sharedMembers`: fail, log, and the namespaces data, realtime, storage, cache, physics, physics2d, rooms.
+- `sharedMembers`: fail, log, and the namespaces data, realtime, storage, cache, physics, physics2d, rooms, mail.
 - `loopMembers`: tick, start, stop.
 - `roomEvents`: `on` (join, leave, or message with a third argument) and `room`.
 - `pluginContext`, `loopContext`, `roomContext`: fields of the `ctx` argument (player, plugin; tick, rate, loop; tick, rate, room).
@@ -125,7 +126,7 @@ The global functions offered (assert, error, pairs, pcall, print, tostring, type
 Luau keywords, including `continue`.
 
 #### `const hooks`
-Two hook names for `ansekai.on("...")` in plugins: `player.registered` and `player.signed_in`.
+Three hook names for `ansekai.on("...")` in plugins: `player.registered`, `player.signed_in` and `player.verified` (after a player proved the email with a code).
 
 #### `const codeBlocks`, `pluginBlocks`, `loopBlocks`, `roomBlocks`
 Snippet templates for typing a whole block: if, for, function, local function (shared); rpc, hook, job (plugins); tick, start, stop (loops); join, message, leave plus the loop blocks (rooms).
@@ -202,10 +203,13 @@ Kumi turns a drawn graph into Luau. This file is the editor UI on top of React F
 The data of a canvas node: `{ type, values }`; `KumiNode` is a React Flow node of type `"kumi"`.
 
 #### `type Shared` and `SharedContext`
-What every node view needs: `variables`, `connected` (set of `node:pin` for inputs that a wire reaches), `linked` (every pin with a wire, drawn filled), `problems` (messages per node id), `broken` (the node of the last server error), `setValue`. Given by context so that dragging one node does not rebuild the others.
+What every node view needs: `variables`, `connected` (set of `node:pin` for inputs that a wire reaches), `linked` (every pin with a wire, drawn filled), `problems` (messages per node id), `broken` (the node of the last server error), `setValue`, and `mail` (null, or what the Mail page of the game has). Given by context so that dragging one node does not rebuild the others.
+
+#### `type Mail`
+`{ addresses, templates }`: the connected addresses and, for each template, its name and the names of its parameters joined with commas. For the Send mail nodes. The types `Account` and `Listed` of the answers come from the `mail` folder as types only.
 
 #### `export const categoryColors`
-Color per node category (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, This room, Server). Exported, but no other file uses it (grep).
+Color per node category (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server). Exported, but no other file uses it (grep).
 
 #### `const pinColors`
 Color per pin type: exec, any, number, string, boolean, table, vector, world, body, world2d, body2d.
@@ -227,12 +231,13 @@ Returns the class (capsule for exec, ring for data; filled when linked) and the 
 
 #### `function FieldInput({ node, field, value })`
 Renders one field in a node's header area: a checkbox for boolean, a dropdown for select (the field named `variable` lists the graph's variables, the field named `hook` lists hooks, otherwise `field.options`), or a text/number input. An empty number box becomes null.
+The fields `template` and `from` of Send mail are dropdowns over `shared.mail`: the names of the templates, and the connected addresses with "The one for codes" (an empty value) first. A name the node has and the game doesn't have any more stays in the list, so it can be read. Picking a template also sets the hidden field `params` to its parameters, and the node gets their inputs.
 
 #### `function InlineValue({ node, pin, value })`
 For an input pin with no wire: a checkbox for boolean, an input for number, string or any; nothing for other types (table, vector...).
 
 #### `const KumiNodeView`
-The node component (memoized). Shows "Unknown node" if the type has no definition. A node with a `symbol` (operators like +) is drawn compact: inputs, the symbol, one output. Other nodes show a header (dot, title; get/set variable nodes show the variable name), fields (for get/set variable only the `variable` field), inputs on the left, outputs on the right, and the first problem as a footer. A node with problems or the server error is drawn with the wrong style. Pure nodes get an extra class.
+The node component (memoized). Shows "Unknown node" if the type has no definition. A node with a `symbol` (operators like +) is drawn compact: inputs, the symbol, one output. Other nodes show a header (dot, title; get/set variable nodes show the variable name), fields (for get/set variable only the `variable` field, never a field that is `hidden`), inputs on the left, outputs on the right, and the first problem as a footer. A Send mail node also says there when its template or its address is gone from the Mail page, and when its template has other parameters now it shows a button that takes them. A node with problems or the server error is drawn with the wrong style. Pure nodes get an extra class.
 
 #### `const nodeTypes`
 `{ kumi: KumiNodeView }` for React Flow.
@@ -252,6 +257,7 @@ The graph's variables panel: name, type, start value (a checkbox for boolean; a 
 #### `function Canvas(props)`
 The main editor. State: nodes, edges, variables, `showCode`, `dropped`. `first` is computed from `start` once. `graph` (from state) and `compiled` (`compile(graph, kind)`) are memoized. An effect sends `onChange(graph, compiled)` only when the JSON of the graph differs from the last one (so opening does not count as a change). `broken` is found with `nodeOfError`.
 - `setValue`: updates one value of one node.
+- `mail`: once the graph has a `mail.send` node an effect asks `GET /api/game/mail` and `GET /api/game/mail/templates` (the game id comes from `useParams`) and keeps addresses and templates. A graph without such a node asks nothing. When an answer fails the nodes keep what they have.
 - `shared`: builds the context (problems by node, connected/linked pin sets).
 - `add(def, at?)`: adds a node at the canvas centre or a given point; get/set variable nodes get the first variable; the new node is selected.
 - `connect(connection, known?)`: adds a wire; an input accepts only one wire and an exec output goes to one node, so older wires on the same pin are removed.
@@ -395,7 +401,7 @@ Trap: the dialog's state is initialised once, so a parent must remount it (or ch
 | name box `maxLength` | 256 | Rule and value names |
 | delete delay text | 60 days | Shown in DeleteGame (server value unclear) |
 | Kumi `minZoom` | 0.2 | Lowest canvas zoom |
-| API routes called | /api/game/module, limits, usage, metrics, delete, /api/games/keep | Server side outside this chunk |
+| API routes called | /api/game/module, limits, usage, metrics, delete, mail, mail/templates, /api/games/keep | Server side outside this chunk |
 
 ## Things that bite
 
@@ -404,12 +410,13 @@ Trap: the dialog's state is initialised once, so a parent must remount it (or ch
 - `ModuleSettings.save` chains requests. Do not await new fetches outside the chain or the "last click wins" rule breaks.
 - `ExclusiveSwitch.send` re-sends the whole module config; if you add a new field to a module's config you must add it there and in `ModuleSettings.save`, or the other call will reset it.
 - `completions.ts` is a hand-written copy of the sandbox. A function added to the Luau sandbox but not here is simply not suggested; a function listed here but not in the sandbox is suggested and fails at run time.
+- A Send mail node keeps the names of the parameters its template had when it was picked. A parameter that was added or renamed later only gets into the node with the button on it, until then the mail is refused with `missing_param`.
 - `starters` exists twice (`script-area.tsx` and `kumi-area.tsx`) with the same values; keep both in step.
 - Browser mode toggles: at least one of WebTransport and WebSocket must stay on.
 - Names in rules and values use letters, digits and `_ - . :` only; the server answers 400 otherwise.
 - `ValueEditor` writes with the version it read; a 409 means the game changed it, and the person must reopen.
 - Number inputs use `valueAsNumber`, so an empty box gives NaN.
-- The files `game.module.css` and `kumi.module.css` (same folder, not in this chunk) style these components: `game.module.css` covers the shell, menu content, cards, modal, toggles, rules, meter and charts; `kumi.module.css` covers the Kumi canvas, palette, nodes, pins and panel.
+- The files `game.module.css` and `kumi.module.css` (same folder, not in this chunk) style these components: `game.module.css` covers the shell, menu content, cards, modal, toggles, rules, meter and charts; `kumi.module.css` covers the Kumi canvas, palette, nodes, pins and panel, and `.refresh`, the button on a node whose template changed.
 
 ## How to change it
 

@@ -74,7 +74,7 @@ Her üyenin, bu sunucu dahil, en son yayımlanan sağlık bilgisinin bir kopyas�
 Oyunların nerede yaşayacağına ve main'in üyelerle nasıl konuşacağına karar veren yapıları ve fonksiyonları bildirir.
 
 #### `struct Placement` — yeni bir oyunun gittiği üyenin `name` ve `region` bilgisi; oyun ömür boyu orada kalır.
-#### `struct Ticket` — `user`, `game` ve `person`. Bir ticket'ın izin verdiği şey: bir kullanıcının, bir üyenin bir oyunu üzerinde, kısa bir süre için işlem yapması. user veya game yerine tire `-` "main'in kendisi" anlamına gelir (kullanım sayılarını sormak gibi). `person`, paneldeki biri için true, daha az şey okuyan (oyuncuların e-postaları yok) bir deploy key ya da bir programın token'ı için false'tur.
+#### `struct Ticket` — `user`, `game` ve `person`. Bir ticket'ın izin verdiği şey: bir kullanıcının, bir üyenin bir oyunu üzerinde, kısa bir süre için işlem yapması. user veya game yerine tire `-` "main'in kendisi" anlamına gelir (kullanım sayılarını sormak gibi). `person` paneldeki biri için true'dur. Bir deploy key, bir programın token'ı ve resim adreslerinde duran dosya tarayıcısı ticket'ı için false'tur: bunlar daha az şey okur (oyuncuların e-postaları yok) ve bir oyunun mail sayfasını açmaz.
 #### `struct Answer` — bir üyenin yanıtının `status`, `content_type`, `body` alanları. `status` 0 yanıt yok demektir.
 #### `call_member(home, method, path, body, content_type, ticket)`
 Main'den bir üyeyi çağırır. `std::expected<Answer, http::Response>` döndürür; hata tarafı panele verilecek yanıttır (503 node_down veya node_busy). Yanıt vermeyi bırakan bir üye bir süre kendi hâline bırakılır ve aynı anda yalnızca birkaç çağrı onu bekler. Çağıranlar: `rollouts.cpp`, `network.cpp`, `site/numbers.cpp`, `metrics/metrics.cpp` ve `homes.cpp`'nin kendisi.
@@ -335,7 +335,7 @@ Yalnızca bir node üzerinde, bir `create` üye ticket'ı ile. Gövde, id'leri t
 #### `node_drop(request)` (`POST /api/network/games/drop`)
 Yalnızca node, `drop` ticket'ı, oyun bir UUID olmalıdır. O sahibin oyun satırını siler: main'in vazgeçtiği ve kimsenin hiç ready görmediği bir oyun.
 #### `node_stop(request)` (`POST /api/network/games/stop`)
-Yalnızca node, `stop` ticket'ı. Oyunu silinmiş işaretler, döngülerini (`loops::stop_game`), istemcilerini (`players::stop_clients`) ve cache'ini (`cache::drop_game`) durdurur. Sakladıkları daha sonra `purge_deleted` tarafından temizlenir.
+Yalnızca node, `stop` ticket'ı. Oyunu silinmiş işaretler, döngülerini (`loops::stop_game`), istemcilerini (`players::stop_clients`) ve cache'ini (`cache::drop_game`) durdurur, mail hesaplarının parolalarını boşaltır (`game_mail::forget_logins`). Sakladıkları daha sonra `purge_deleted` tarafından temizlenir.
 #### `purge_deleted(database)`
 60 günden fazla önce silinmiş ve henüz temizlenmemiş oyunlar için: döngüleri durdur ve `games::purge_game` çağır, önce silinen önce gelir. Bir tur en çok `kPurgeFor` çalışır, büyük bir oyun birçok tur sürer. Gidemeyen biri stderr'e yazılır ve sırayı kendinden sonrakilere bırakır. Her sunucuda kendi oyunları için çalışır.
 #### `node_user(request)` (`POST /api/network/users`)
@@ -343,7 +343,7 @@ Yalnızca node, game `-` ile `user` ticket'ı. Gövde hesap JSON'udur; id ticket
 #### `regions(request)` (`GET /api/regions`)
 Giriş yapmış bir kullanıcı ister (aksi hâlde 401). Her bölgeyi (`network_members` içinden, bölgesi olan satırlar) sunucu sayısı, sağlıklı sayısı ve bir `probe` adresiyle listeler (tarayıcının ping ile zamanladığı URL'si olan sağlıklı bir sunucu; boş string bu sunucu demektir; bölgenin hiçbir sunucusu sağlıklı değilse JSON null). Ayrıca `default` bölgeyi verir.
 #### `panel_ticket(request)` (`POST /api/game/ticket`)
-Dosyaları home'un kendisiyle taşıyan panel dosya tarayıcısı için. Kullanıcı giriş yapmış ve oyunun sahibi olmalıdır (aksi hâlde 404 game_not_found). Oyun buradaysa boş url ve ticket döndürür. Oyun pending ise veya home'u ölüyse 503 node_down. Aksi hâlde home URL'sini ve 5 dakikalık bir ticket döndürür.
+Dosyaları home'un kendisiyle taşıyan panel dosya tarayıcısı için. Kullanıcı giriş yapmış ve oyunun sahibi olmalıdır (aksi hâlde 404 game_not_found). Oyun buradaysa boş url ve ticket döndürür. Oyun pending ise veya home'u ölüyse 503 node_down. Aksi hâlde home URL'sini ve 5 dakikalık bir ticket döndürür. Bu ticket resimlerin adreslerinde durur, bu yüzden içinde `person` false'tur: onu elinde tutan, sahibin kendisi değildir.
 #### `home_of(request)` (`GET /api/network/home`, istemci route'u)
 Herhangi bir üye bir oyunun nerede yaşadığını yanıtlar, API anahtarıyla seçilir (`X-Ansekai-Key` başlığı veya `key` sorgusu). `{home, region}` döndürür; `home` home'un URL'sidir (`network::url_of`) veya boştur (sorduğun yerde kal), home'u olmayan ya da home'u bu main olan oyun için. Bilinmeyen anahtar 404 game_not_found verir. `players::add_client_route` ile kaydedilir. Ağdan çıkarılmış bir home 503 node_down verir.
 #### `forget_key(key)` — bir anahtarı `remote_keys` içinden kaldırır.
@@ -371,7 +371,7 @@ Kontroller: 7 parça, önek `t3`, amaç eşit, genel anahtar biliniyor, user ve 
 #### `homes::games_differ(request)`
 `id`, `gameId` veya gövde `gameId` farklı oyunları adlandırıyorsa ya da gövde `gameId` bir string değilse true.
 #### `homes::forward(request)`
-Yalnızca main; yalnızca `/api/game` yolları veya `/api/game/` altındakiler, `/api/game/ticket` ve `/api/game/delete` hariç. Bir UUID oyun ve giriş yapmış bir sahip ister (aksi hâlde boş = burada işle). Oyunun home'u başka bir üyeyse: pending -> 503 game_pending; dead -> node_down; aksi hâlde home'u aynı method, path, sorgu, gövde ve content type ile ve 60 s'lik bir ticket ile çağırır ve onun status, content type ve gövdesini döndürür. `main.cpp` içinde `router.set_forward` ile kaydedilir. Cevap tarayıcıya `passed_on` üzerinden gider.
+Yalnızca main; yalnızca `/api/game` yolları veya `/api/game/` altındakiler, `/api/game/ticket` ve `/api/game/delete` hariç. Bir UUID oyun ve giriş yapmış bir sahip ister (aksi hâlde boş = burada işle). Oyunun home'u başka bir üyeyse: pending -> 503 game_pending; dead -> node_down; aksi hâlde home'u aynı method, path, sorgu, gövde ve content type ile ve 60 s'lik bir ticket ile çağırır ve onun status, content type ve gövdesini döndürür. `main.cpp` içinde `router.set_forward` ile kaydedilir. Cevap tarayıcıya `passed_on` üzerinden gider. Her çağrıdan sonra `game_mail::tell_owner`'a sorar; o da oyunun mail hesapları değiştiyse sahibe yazar, orada cevap gelmemesi evet gibi sayılır.
 #### `homes::misdirected(request)`
 Yalnızca main, `/api/network/*` ve `/api/rooms/link` için atlanır. API anahtarını okur (başlık veya `/api/` yolları için `key` sorgusu) ve `remote_keys` içinde arar. `/api/storage/file` için bir GET home'a yönlendirme alır; başka her şey `home` ile 421 `wrong_home` alır, istemci CORS başlıklarıyla. Oyun istekleri için `site/site.cpp` tarafından çağrılır. Ağdan çıkarılmış bir home 503 node_down verir, kimse oraya gönderilmez.
 #### `homes::load(database)` — `load_members`, sonra `remote_keys` tablosunu home'u başka bir node olan oyunlardan doldurur.

@@ -2,24 +2,25 @@
 
 ## What this part is
 
-Ansekai is a game backend: a service that runs rooms, storage, plugins and more for online games. Its public website (the "landing page") is a Next.js app in `Ansekai/frontend`. The folder `Ansekai/frontend/src/components/site` holds the visual pieces (widgets) of that landing page. This part covers the first 13 files, in alphabetical order: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-village`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status` and `physics-2d`.
+Ansekai is a game backend: a service that runs rooms, storage, plugins and more for online games. Its public website (the "landing page") is a Next.js app in `Ansekai/frontend`. The folder `Ansekai/frontend/src/components/site` holds the visual pieces (widgets) of that landing page. This part covers the first 14 files, in alphabetical order: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `missing-page`, `network-status` and `physics-2d`.
 
-Almost all of them are "presentational": the page (`src/app/page.tsx`) or the error pages pass in text and data as props, and the widget only draws. A few of them draw by hand on a `<canvas>` (connection-lanes, physics-2d) or in WebGL through three.js (hero-village). Kumi is the visual (node graph) scripting editor of Ansekai; `kumi-preview` and `kumi-tour` only show a picture of it. Each widget has a CSS module next to it (same name plus `.module.css`).
+Almost all of them are "presentational": the page (`src/app/page.tsx`) or the error pages pass in text and data as props, and the widget only draws. Two of them draw by hand on a `<canvas>` (connection-lanes, physics-2d), one shows a picture and a video (hero-scene). Kumi is the visual (node graph) scripting editor of Ansekai; `kumi-preview` and `kumi-tour` only show a picture of it. Each widget has a CSS module next to it (same name plus `.module.css`).
 
-Two words used below: a "client component" is a React component with `"use client"` at the top, so it runs in the browser and may use state and effects. A "server component" has no such line and is rendered on the server. Files with `"use client"` here: code-tabs, connection-lanes, faq, gauge, hero-village, kumi-tour, launch-chart, network-status, physics-2d. Without it: engine-strip, game-marquee, kumi-preview, lost-page.
+Two words used below: a "client component" is a React component with `"use client"` at the top, so it runs in the browser and may use state and effects. A "server component" has no such line and is rendered on the server. Files with `"use client"` here: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, launch-chart, missing-page, network-status, physics-2d. Without it: engine-strip, game-marquee, kumi-preview, lost-page.
 
 ## How it works from start to finish
 
 ```
 src/app/page.tsx (landing)           src/app/not-found.tsx, error.tsx, global-error.tsx
    |                                       |
-   | passes text + data (props)            | LostPage(code,title,text,ways,go)
+   | passes text + data (props)            | LostPage(code,title,text,ways,go), the 404 through missing-page.tsx
    v                                       v
  EngineStrip, Faq, GameMarquee,         lost-page.tsx
  Gauge, KumiTour(+KumiPreview),
  NetworkStatus, ConnectionLanes,
- CodeTabs, LaunchChart, Physics2d, HeroVillage
+ CodeTabs, LaunchChart, Physics2d, HeroScene
    |
+   +-- scenes from src/lib/hero.ts     (HeroScene)
    +-- data from src/lib/site-data.ts  (codeSamples, launchNight)
    +-- data from /api/site/status      (NetworkStatus; route added by add_status_routes in backend/src/site/status.cpp)
    +-- regions from src/lib/use-regions (NetworkStatus ping bars)
@@ -113,33 +114,24 @@ Style: `gauge.module.css`.
 #### `Gauge({ value, label, fill })`
 Client component. State `running` (false at first). An effect creates an `IntersectionObserver`; when the element is first seen, it sets `running` true and disconnects, so it plays once. `track = circumference*0.75`; `offset = track*(1 - (running ? fill : 0))`. Draws two circles rotated 135 degrees (so the gap is at the bottom): the grey track and the coloured fill (stroke-dasharray of `track circumference`, dashoffset `offset`); and a needle group rotated `135 + fill*270` degrees when running. The CSS transitions animate the change. Below the SVG: the big `value` text and the `label`. The SVG is `aria-hidden`; the text carries the meaning. Called in `app/page.tsx` with fills from `gaugeFills`.
 
-### `Ansekai/frontend/src/components/site/hero-village.tsx` — 3D snowy village behind the hero
+### `Ansekai/frontend/src/components/site/hero-scene.tsx`: the picture and the video behind the headline
 
-The biggest file. It draws a low-poly snowy village at dusk with three.js (a WebGL library), warm lit windows, falling snow and a toy train. Models are the Kenney Holiday Kit (CC0), all merged into one file `/models/village/village.glb` (about 280 KB instead of 38 files). Until the 3D is ready, a still poster image shows. Style: `hero-village.module.css`.
+What lies behind the headline of the landing: one of the scenes of `lib/hero.ts`, a picture first and then its video, which starts on that very picture. Style: `hero-scene.module.css`.
 
-#### Constants
-`pack = "/models/village/village.glb"`. `posters = { desktop: "/landing/village-desktop.webp", phone: "/landing/village-phone.webp" }`. `models` maps short names (wall, corner, window, windowB, doorway, roofSlope, chimney, roofGreen, chimneyGreen, porch, logs, locomotive, tender, wagon, presentB, patch, ridge, gable, pine, pineB, pineC, festive, snowman, lantern, reindeer, sled, present, presentRound, rocks, rocksLarge, rocksSmall, fir, pile, bunker, fence, bench, wreath, lights) to the scene names inside the glb (for example `cabin-wall`, `tree-snow-a`). `sky` (top/middle/horizon colors) and `fog` (0xe8cbe3). `frameMs = 1000/30`: it renders at most 30 frames a second ("more would only warm the machine").
+Which scene is on is not decided here. `app/page.tsx` puts the rules of `heroStyle` and the script of `heroPick` into the section before this component. The script writes the id of the scene into `data-hero` of the section before anything of it is drawn, and the rules show the picture that goes with it. Both functions are in the guide of `lib` ([hero.ts](../frontend-lib/part-1.md)).
 
-#### Types `Three`, `Object3D`, `Model`, `Asset`, `Merge`
-Type aliases. Three is imported only as a type at the top; the real library is loaded dynamically, so it stays out of the first JS bundle.
+#### `HeroScene({ scenes })`
+Client component. `scenes` is the list of `heroScenes`, every scene a visitor may get. State: `scene` (whose video plays, `null` for who gets the picture alone) and `ready` (the id of the scene whose video runs, `null` until one does).
 
-#### `HeroVillage({ className })`
-Client component. State `ready`. Calls `preload(pack, {as:"fetch", ...low priority})` from react-dom so the file starts downloading with the page. An effect loads in parallel `three`, `GLTFLoader`, `SkeletonUtils`, `BufferGeometryUtils` and the meshopt decoder (the file is meshopt-compressed); loads the glb; builds `assets` by finding each wanted scene by name (if one is missing it throws `the pack has no <name>` and the catch silently leaves the poster); if not cancelled calls `start(...)` and sets `ready`. Cleanup sets `cancelled` and calls `stop()`. Renders a div with `data-ready={ready}` (CSS cross-fades poster to canvas), `aria-hidden`, and a `<picture>` with a phone poster for tall screens (`max-aspect-ratio: 1/1`) and a plain `<img>` desktop poster (`fetchPriority="high"`, plain img so the optimizer adds no step). Errors are swallowed on purpose.
+- **Pictures.** One `<picture data-scene={id}>` for each scene, with the upright picture for windows that match `heroTall` when the scene has one, and an `<img>` of 2560x1440 with the text that says what it shows. CSS hides every `<picture>` and the rules of `heroStyle` show one. The images are `loading="lazy"`, so the files of the hidden ones are never loaded.
+- **Which video.** An effect reads `data-hero` of the section around it and takes that scene. The script of the page doesn't run for somebody who comes from another page of the site, the first scene is on then.
+- **No video.** With `prefers-reduced-motion: reduce`, or when the browser says that it saves data (`navigator.connection.saveData`), the picture stays and nothing of a video is loaded. A change of the motion setting counts at once.
+- **Rest.** An `IntersectionObserver` plays the video while it is in sight and pauses it when it isn't.
+- **No menu.** An effect stops the `contextmenu` event of the whole section. Some browsers look for a video under everything that lies over it and offer its menu, so the first screen has no menu of a right click at all.
+- **The video.** `muted`, `loop`, `playsInline`, `aria-hidden`, out of the tab order, without picture in picture and without playing on another device. Its sources are the upright files first, each with `media={heroTall}`, then the wide ones; the browser takes the first one it can play. `onPlaying` puts the id of its scene into `ready`, and CSS shows the video only then (`data-ready`). A change of the motion setting empties `ready` again, so a new video waits behind its picture like the first one. At that moment it looks the same as the picture under it.
 
-#### `start(element, three, clone, merge, assets)`
-Sets up and runs the scene; returns a stop function. Creates a WebGLRenderer (antialias, pixel ratio capped at 1.5, VSM shadows, `autoUpdate = false` and one `needsUpdate = true`: shadows are drawn once because the village does not move, ACES tone mapping). Scene: gradient background, linear fog 30..95, hemisphere light, one moon directional light with a 1536 shadow map, bias -0.0008 and normalBias 0.04 (stops striped self-shadowing). Calls `build` and `snowfall`. Camera: perspective, near 8, far 140 (near plane close to the nearest object keeps depth precise so touching faces do not flicker). `resize()`: sets size, aspect, and on narrow screens (aspect below 1) a fov of 44 and look height 8.6, else 36 and 6.5; then renders. `render(time, delta)`: camera fixed at (-4,10,40) looking at (-3, look, -4) (any drift shimmers thin logs), updates movers and snow, renders. `loop(stamp)`: requestAnimationFrame; skips when not visible or when less than `frameMs` passed; uses a three Timer; delta is clamped to 0..0.1. A ResizeObserver and an IntersectionObserver (visible flag). With reduced motion it renders only the one still frame and no loop. Stop function: cancels the frame, disconnects observers, disposes geometry and materials of every Mesh and Points, disposes the background texture and the renderer, removes the canvas.
-
-#### `gradient(three)`
-Makes a 4x256 canvas with a vertical gradient (stops at 0, 0.5, 0.72, 1 using `sky`) and returns a CanvasTexture in sRGB. The dusk sky.
-
-#### `snowfall(three, scene)`
-900 flakes as a `Points` object. Initial positions are random in x (-30..30), y (0..18), z (-30..28); speeds 0.5..1.3. Flake texture is a 32px radial-gradient canvas. Returns `{ update(delta) }`: moves each flake with a sine wind in x and drift, falls by `speed*delta`; below y = 0 it restarts at y = 18 with a new random x; flags `needsUpdate`. Uses Math.random, so snow differs per visit.
-
-#### `bake(three, merge, scene, apart)`
-Performance step. Merges every still mesh into one mesh per material (a few hundred draw calls become a handful). Skips meshes whose ancestor is in `apart` (moving things and the ground). All models share one colormap material, so the first material with a `map` becomes the shared "atlas" key. For each mesh: copy geometry (non-indexed), convert small normalized integer attributes (position/normal/uv) to Float32 (world coordinates do not fit integers), apply the world matrix, fix mirrored pieces (negative determinant) by swapping two corners of each triangle, drop all attributes except position/normal/uv, add empty uv or computed normals if missing. Then removes the original meshes, merges each group, disposes temporaries, and adds the merged meshes with cast and receive shadow. Skips meshes with array materials.
-
-#### `build(three, clone, merge, assets, scene)`
-Builds the village and returns `{ update(time) }` for the movers. Steps: turn on shadows and set roughness 0.85 / metalness 0 on all asset materials; a `warmth` emissive material (the lit rooms); helper `piece(name, parent, x, y, z, turn, scale)` clones an asset and places it; helper `cabin(x, z, long, turn, scale, lodge)` builds a house from wall, window, corner, doorway pieces per floor (lodge: two floors, log corners, porch, green roof), a roof row with ridge and a chimney on cell 1 (alternating cells lifted 0.012 so overlaps do not z-fight), four gables (inset 0.03, the mirrored halves by `scale.x = -1`), a wreath, and an inner emissive box so windows glow. Then: a 200x200 snow ground plane; eight cabins at fixed spots; 17 fixed trees (random rotation); 110 scattered trees and rocks from a seeded generator (`seed = 7`, Park-Miller `*16807 % 2147483647`, so the same every visit), rejecting spots in the open square (`abs(x)<13 && z>-16`), near a house (< 4.5), or in front (`z > 9 - abs(x)*0.1`); the square with a decorated tree, two torus rails, 40 sleepers, a four-car train (`locomotive, tender, wagon, wagon`) moving on a circle of radius 2.7 at speed 0.35 rad/s with gaps `[0, 0.36, 0.7, 1.08]`, five presents; six snow patches; snowman, bench, sled, presents, a reindeer whose heading sways, rocks, pile, bunker, fences, lights, four lanterns. The train, reindeer and ground go into the `apart` set, their shadow casting is turned off (a drawn-once shadow map would leave a stale shadow), then `bake` runs. Note the `houses` list for avoiding trees differs slightly from the cabin list (second house is at (2.6,-1.8) versus cabin (3.4,-2.4); fifth at (-2.6,-10) vs -10.6), so it is approximate.
+#### `hero-scene.module.css`
+`.fill` covers the section with `object-fit: cover` and the position `var(--hero-focus) 72%`: on a wide window the sky gives way first and what stands on the ground stays. It takes no pointer. `.cover` is a `div` that lies over the whole picture and video, so nothing of the page reaches them, and it lays a soft shade (`--hero-shade`) behind the words. The variables come from `heroStyle`.
 
 ### `Ansekai/frontend/src/components/site/kumi-preview.tsx` — a drawn Kumi graph inside an editor window
 
@@ -203,7 +195,7 @@ Client component. State `hovered` (index or null). `move` (pointer move on the p
 
 ### `Ansekai/frontend/src/components/site/lost-page.tsx` — shared layout for 404, error and global error pages
 
-Style: `lost-page.module.css`. Uses `Logo` and `Arrow` components. Imported by `app/not-found.tsx`, `app/error.tsx` and `app/global-error.tsx`.
+Style: `lost-page.module.css`. Uses `Logo` and `Arrow` components. Imported by `missing-page.tsx` (the 404), `app/error.tsx` and `app/global-error.tsx`.
 
 #### `type Icon`, `type Way`
 Icon is one of home, panel, docs, retry, mail. `Way` is exported (the error pages build arrays of it). `Way = { title, text, icon, tone: "brand"|"green"|"pink", href?, onClick? }`: a way out, either a link or a button (for example "try again").
@@ -215,7 +207,12 @@ Record of SVG path drawings for each icon.
 Private. Renders the card content (icon with `data-tone`, title, small text, an arrow with `aria-label={go}`). If `way.onClick` it is a `<button>`; else if `href` starts with "/" it is a Next `Link` (client navigation); else a plain `<a>` (external or mailto). Edge: a Way with neither onClick nor href renders `<a href={undefined}>`.
 
 #### `LostPage({ code, title, text, ways, go, warm = false })`
-Header with the logo (links to "/") and the error `code` in the corner; main with an h1 title, a text, and a nav (`aria-label={title}`) of cards keyed by `way.title` (titles must be unique). `data-warm` is the `warm` flag (CSS picks a warmer look). `app/error.tsx` and `app/global-error.tsx` pass `warm`; `app/not-found.tsx` does not. Imports: `Logo` from `@/components/logo`, `Arrow` from `@/components/ui/arrow`.
+Header with the logo (links to "/") and the error `code` in the corner; main with an h1 title, a text, and a nav (`aria-label={title}`) of cards keyed by `way.title` (titles must be unique). `data-warm` is the `warm` flag (CSS picks a warmer look). `app/error.tsx` and `app/global-error.tsx` pass `warm`; `MissingPage` does not. Imports: `Logo` from `@/components/logo`, `Arrow` from `@/components/ui/arrow`.
+
+### `Ansekai/frontend/src/components/site/missing-page.tsx`: the 404 page in the language of the site
+
+#### `MissingPage()`
+Client component without props. It takes the words and the address of the docs from `useSite()` and draws `LostPage` with the ways home (`/`), to the panel (`/dashboard`) and, when the site has docs, to them. It asks in the browser: the 404 belongs to every route, and one that asked on the server would keep the pages of `lib/pages` from being built into plain HTML. Caller: `app/not-found.tsx`.
 
 ### `Ansekai/frontend/src/components/site/network-status.tsx` — live ping bars and a per-day uptime strip
 
@@ -276,11 +273,7 @@ Exported client component. An `IntersectionObserver` with `rootMargin: "400px"` 
 
 | Name | Value | Meaning |
 |---|---|---|
-| `pack` (hero-village) | `/models/village/village.glb` | One merged model file, about 280 KB |
-| `frameMs` (hero-village) | 1000/30 | Village renders at most 30 fps |
-| pixel ratio cap (hero-village) | 1.5 | Renderer resolution cap |
-| snow `count` | 900 | Flakes |
-| scatter placed | 110 | Trees and rocks, seed 7 |
+| `<img>` size (hero-scene) | 2560x1440 | Keeps the place of the picture, CSS stretches it over the section |
 | `ceiling` (launch-chart) | 500 | Chart top in K players |
 | `badShare` (network-status) | 0.05 | Day with 5 percent or more down minutes is "down" |
 | `/api/site/status` | fetched once, no-store | Source of uptime data |
@@ -296,9 +289,9 @@ Exported client component. An `IntersectionObserver` with `rootMargin: "400px"` 
 
 ## Things that bite
 
-- Every animated widget must clean up in its effect: cancel frames, disconnect observers, and (hero-village, physics-2d) free GPU or wasm objects. Box2D wasm objects need an explicit `.delete()`; forgetting leaks wasm memory.
-- hero-village: the glb scene names must match the `models` map exactly or the 3D silently never appears (the poster stays). Shadows are drawn once, so anything that moves must have `castShadow` false and be in the `apart` set. The camera is fixed on purpose.
-- `bake` must run after all pieces are placed; pieces added later will not be merged.
+- Every animated widget must clean up in its effect: cancel frames, disconnect observers, and (physics-2d) free wasm objects. Box2D wasm objects need an explicit `.delete()`; forgetting leaks wasm memory.
+- hero-scene: it needs the `<style>` of `heroStyle` in the same section. Without it no picture is shown, because `.scene picture` is hidden by default.
+- hero-scene: the video has to start on the very frame of its picture. The change from one to the other has no fade, any difference would be a jump.
 - connection-lanes: `replies` depends on a mode named exactly `"HTTP"`, and "drops" on the `lost` string being exactly `"drops"`.
 - ids that are global in the page: `faq-N` (Faq), `launch-fill` (LaunchChart gradient), `kumi-dots` (KumiPreview pattern), `#kumi` and `#engines` anchors. Duplicating a widget on one page would clash.
 - KumiPreview colors parts only through CSS and the `data-kumi-step` attribute of KumiTour's section; they must stay in sync with the number of points in the page content.
@@ -310,6 +303,6 @@ Exported client component. An `IntersectionObserver` with `rootMargin: "400px"` 
 
 - To add a language to the code tabs: add an entry `{ label, code }` to `codeSamples` in `src/lib/site-data.ts`; `CodeTabs` picks it up with no change.
 - To add a new connection mode: add it to the `modes` list the landing page passes to `ConnectionLanes` (the page content, with `name`, `text`, `browsers`, `lost`); set `lost: "drops"` for datagram-like behavior. If the mode should show replies like HTTP, change the `replies` rule in `ConnectionLanes`.
-- To add a model to the village: add the model to the glb pack, add a short key and the scene name to `models` in `hero-village.tsx`, then place it with `piece(...)` inside `build` before `bake` runs (and add it to `apart` if it moves).
+- To add a scene behind the headline: an admin does it on the Landing page of the admin side. One that comes with the site gets its files in `public/landing/hero/` and an entry in `builtIn` in `src/lib/hero.ts`; `HeroScene` needs no change.
 - To change the Kumi picture: edit `cards` and `wires` in `kumi-preview.tsx`; if you add a node that a tour point should highlight, add its id to `physicsCards` or add a CSS rule in `kumi-preview.module.css` keyed by `data-kumi-step`.
-- To add a new way on an error page: push a `Way` object (title, text, icon, tone, href or onClick) into the `ways` array of the page (`app/not-found.tsx`, `app/error.tsx`, `app/global-error.tsx`); for a new icon add it to the `Icon` type and the `paths` record in `lost-page.tsx`.
+- To add a new way on an error page: push a `Way` object (title, text, icon, tone, href or onClick) into the `ways` array of the page (`missing-page.tsx`, `app/error.tsx`, `app/global-error.tsx`); for a new icon add it to the `Icon` type and the `paths` record in `lost-page.tsx`.

@@ -1,10 +1,10 @@
-# ARCHITECTURE: small components (billing, legal, motion, ui, world)
+# ARCHITECTURE: small components (billing, legal, motion, pages, ui, world)
 
 Details per symbol: [part-1.md](../../../guide/en/frontend-components-small/part-1.md). Index: [README](../../../guide/en/frontend-components-small/README.md). Turkish: [ARCHITECTURE-small.tr.md](ARCHITECTURE-small.tr.md).
 
 ## Parts and how they talk
 
-Five folders under `frontend/src/components`. They do not import each other much. The only links are: `SideMenu` uses `Arrow`; `Select` sets `data-lenis-prevent` so `SmoothScroll` leaves its wheel alone; `IrisTransition` and `irisNavigate` talk by a window event; `ScrollWorld` passes a ref to `ParticleStage`, which calls `buildField`.
+Six folders under `frontend/src/components`. They do not import each other much. The only links are: `SideMenu` uses `Arrow`; `Select` sets `data-lenis-prevent` so `SmoothScroll` leaves its wheel alone; `IrisTransition` and `irisNavigate` talk by a window event; `ScrollWorld` passes a ref to `ParticleStage`, which calls `buildField`; `Article` uses `Slider`, `Fold` and `PageLinks`.
 
 ```
 app/layout.tsx -> CookieNotice, IrisTransition, SmoothScroll
@@ -12,6 +12,9 @@ dashboard/layout -> ReturnAfterSignIn
 landing page -> ScrollWorld -> ParticleStage -> buildField (particle-field.ts)
               -> Reveal, TiltCard
 terms/privacy/refunds -> LegalPage, legalMetadata
+engines|compare|guides/[slug] -> Article, articleMetadata, articleSlugs -> lib/pages (list, content, worlds)
+                                 Article -> Slider, Fold, PageLinks
+landing foot -> PageLinks
 login, checkout, balance -> LegalLinks
 account + game settings -> SpendLimit
 many pages -> ui/*
@@ -46,11 +49,23 @@ input or quick amount -> save(cents) -> POST /api/billing/limit | /game-limit
 Try again (overage.unpaid > overage.takenBack) -> retry() -> POST /api/billing/retry -> body.overage
 ```
 
+Engine page, comparison or guide (`pages/article.tsx`, a server component that runs only in the build):
+
+```
+lib/pages: list + content + world (pictures and colors)
+  -> header | wide picture with the headline | answer
+  -> Choices ("Choose ... when")  -> Slider with the picture of every side + a sheet for each
+  -> Part for every other section -> Piece (text, list, steps, table, code), the closer picture above the one it names
+  -> questions | related pages | Fold with the sources | PageLinks
+  -> JSON-LD with the same questions
+browser: Slider (cuts in percent) and Fold (height), everything else is plain HTML
+```
+
 Legal page: server component, reads `getSite()`, `siteOrigin()`, `legalText(...)` from `lib`.
 
 ## State and where it lives
 
-- Memory only (React state, refs): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` refs (`closed`, `stuck`, `pointer`).
+- Memory only (React state, refs): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` refs (`closed`, `stuck`, `pointer`), `Slider` (`cuts`, refs `held` and `touched`), `Fold` (the running animation, `data-closing` on the element).
 - Browser storage: `localStorage` key `ansekai-cookie-notice` (cookie notice seen). `lib/return-to` keeps the saved return address (key `ansekai-return`); `ReturnAfterSignIn` consumes it.
 - Database: none here. The spending limit is stored by the backend behind the billing routes.
 - Files: none.
@@ -58,7 +73,7 @@ Legal page: server component, reads `getSite()`, `siteOrigin()`, `legalText(...)
 
 ## Threads and locks
 
-Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice), `requestAnimationFrame` loops (SmoothScroll, ParticleStage), observers (`IntersectionObserver`, `ResizeObserver`). Every effect cleans its timer, frame, listener or observer on unmount. The legal page runs on the Node server and awaits `getSite()` and `siteOrigin()` in parallel.
+Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice), `requestAnimationFrame` loops (SmoothScroll, ParticleStage, the first swing of Slider), observers (`IntersectionObserver`, `ResizeObserver`, and a `MutationObserver` in SmoothScroll). Every effect cleans its timer, frame, listener or observer on unmount. The legal page runs on the Node server and awaits `getSite()` and `siteOrigin()` in parallel.
 
 ## Failure and recovery
 
@@ -66,6 +81,8 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 - `CookieNotice`: blocked `localStorage` is caught; the notice just shows again next visit.
 - `IrisTransition`: the `stuckMs` timer prevents a black screen.
 - `ParticleStage`: no WebGL means no globe, the page still works.
+- Pages of `lib/pages`: the whole text is there without scripts. `Slider` then shows equal parts of its pictures, `Fold` is a plain `details`.
+- A page without content or without a world stops the build.
 - `Reveal`, motion pieces: reduced motion shows the final state.
 - `LegalPage`: returns not found on a node.
 - `ConfirmDialog` does not reopen if kept mounted (unclear if any caller does this).
@@ -74,6 +91,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 
 - `SpendLimit` client checks are comfort only; the server decides the real limit.
 - `AppMark` uses `dangerouslySetInnerHTML` only with constant SVG from `lib/known-apps`; a program-supplied `logo` goes in a plain `<img>` with `referrerPolicy="no-referrer"`.
+- `Article` puts its texts in the page with `dangerouslySetInnerHTML` through `renderInline`: they are constants of the repository, raw HTML in them is shown as text. Never give it words of an admin or a visitor.
 - `LegalLinks` opens links with `target="_blank"` and `rel="noopener"`; only known tokens become links.
 - `IrisTransition` ignores links not starting with `/` and `/api` links.
 - `ReturnAfterSignIn` navigates to the address from `takeReturn()` (the validation lives in `lib/return-to`; unclear here).
@@ -84,6 +102,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 - `TiltCard` writes CSS variables, no React re-render per move.
 - `ScrollWorld` uses a ref for progress, state only when the stop changes.
 - `Select` renders its list through a portal into `document.body`.
+- The pages of `lib/pages` cost no work of the server but the question of the proxy. Their wide picture comes in three sizes, the one that fits is asked for with high priority; the closer ones go through the optimizer of Next and load when they come near.
 
 ## Tests
 
@@ -96,5 +115,7 @@ No test file covers these components. The frontend `npm test` runs only `src/lib
 3. New legal document: `LegalDocument`, `legalPaths` and text in `lib/legal`; `names` in `legal/legal-page.tsx`; token in `legal/legal-links.tsx`; new `app/<name>/page.tsx`.
 4. New known app mark: add to `apps` in `lib/known-apps.ts`.
 5. Globe: shapes and colors in `buildField` and shaders; timing in `ParticleStage.draw` (`ramp`) and `cuts` in `scroll-world.tsx`; keep stops = `cuts.length + 1`.
-6. Iris speed: `closeMs`, `openMs` and the CSS durations together.
-7. New motion code: respect `prefers-reduced-motion`. Add a new control: a `.tsx` plus `.module.css` in `ui`, with an `aria` role.
+6. Engine page, comparison or guide: only content and a world, see [lib](../lib/ARCHITECTURE.md). A new kind of block goes into `Block` in `lib/pages/types.ts` and `Piece` in `pages/article.tsx`.
+7. The foot of the site: `PageLinks`. New pages of the list stand there by themselves.
+8. Iris speed: `closeMs`, `openMs` and the CSS durations together.
+9. New motion code: respect `prefers-reduced-motion`. Add a new control: a `.tsx` plus `.module.css` in `ui`, with an `aria` role.

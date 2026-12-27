@@ -59,7 +59,7 @@ Kayıtlı grafı açma: üç editör, sunucunun verdiği şeye `readGraph(value)
 ## Durum ve nerede durduğu
 
 - Graf: düz JSON'dur. Editörlere aittir, sunucu onu plugin, loop ya da room şablonuyla birlikte saklar. Bu klasör kendisi hiçbir şey saklamaz (burada veritabanı ve dosya yok).
-- Bellek: tek bir modül değişkeni, `import.ts` içindeki `templates`. `templatesOf()` onu katalogdan tembelce kurar ve yeniden kullanır. Bu klasörde onu sıfırlayan bir şey yoktur.
+- Bellek: tek bir modül değişkeni, `import.ts` içindeki `templates`. `templatesOf()` onu katalogdan tembelce kurar ve yeniden kullanır. Send mail bunun içinde değildir: girişleri e-postasının parametreleridir, bu yüzden `mailTemplateOf` her çağrı için ayrı bir tane kurar. Bu klasörde onu sıfırlayan bir şey yoktur.
 - `compile`, `tidy` ve `readGraph` saftır: aynı girdi, aynı çıktı; girdiyi değiştirmezler.
 
 ## Thread'ler ve kilitler
@@ -79,6 +79,7 @@ Tarayıcıda (ve testlerde `node --test` ile) çalışan düz TypeScript. Thread
 - Sunucu çizime asla güvenmez: yalnızca Luau metnini, kendi Luau sandbox'ında (plugin'lerin çalıştığı kısıtlı yer) çalıştırır.
 - `readGraph`, sunucudan gelen veride id, ad, `x` ve `y` tiplerini kontrol eder.
 - Metin sabitleri `luauString`'den (kaçış) geçer. Adlar `identifier`'dan ve `keywords` listesinden geçer; böylece bir değişken Luau kelimesini ya da üretilen kodun kullandığı bir adı alamaz. `rpc` ve `job` event adları `^[A-Za-z_][\w.-]*$` ile eşleşmelidir.
+- Send mail node'u bir şablonun adını tutar, e-postanın metnini asla. Parametrelerinin adları koda girmeden önce `^[a-z][a-z0-9_]{0,39}$` ile eşleşmek zorundadır (`mailParams`) ve kişinin seçtiği her şey `luauString` ile yazılır.
 - Katalog yalnızca sandbox'ta gerçekten var olanı sunar. Olmayan bir fonksiyon için node derlenir ama sunucuda hata verir.
 - Kind kontrolleri (plugin, loop, room) kullanıcı rahatı için burada yapılır; gerçek zorlama sunucudadır (unclear: bu modülde okunmadı).
 
@@ -93,17 +94,18 @@ Tarayıcıda (ve testlerde `node --test` ile) çalışan düz TypeScript. Thread
 `node --test src/lib/kumi/*.test.ts` çalıştır (`Ansekai/frontend/package.json` içindeki `test` script'i).
 
 - `compile.test.ts`: üretilen metin, satır haritası, problemler ve katalogdaki her node'u desteklediği her kind'da derleyen bir test.
-- `import.test.ts`: elle yazılmış Luau'dan grafa, hata satırları ve gidiş-dönüşler (derle, içe aktar, derle: aynı şekil).
+- `import.test.ts`: elle yazılmış Luau'dan grafa, hata satırları, gidiş-dönüşler (derle, içe aktar, derle: aynı şekil) ve şablonunu ve parametrelerini koruyan bir e-posta.
 - `layout.test.ts`: çakışma yok, teller soldan sağa, tidy idempotent.
 - `LUAU_COMPILE` ortam değişkenini `luau-compile` programına ayarlarsan, derleyici ve içe aktarıcı çıktıları gerçek Luau derleyicisiyle de kontrol edilir.
 
 ## Nasıl eklenir ya da değiştirilir
 
 - **Yeni API çağrısı node'u**: `nodes.ts` içinde uygun listeye bir `api(...)` satırı ekle. Derleyici ve içe aktarıcı kendiliğinden alır. Testleri çalıştır ve bir CHANGELOG satırı ekle.
+- **Pinleri dışarıdan gelen node, Send mail gibi**: pinlere karar veren şeyi `hidden` bir alanda tut, `inputs(values)` onu okusun ve içe aktarıcıya `mailTemplateOf` gibi kendi yolunu ver.
 - **Yeni problem türü**: `compile` içinde `problem(nodeId, "text")` çağır; `node`, `wire`, `graph` yardımcılarıyla test ekle.
 - **Yeni event**: şekli `event` ve benzersiz `key`'li katalog girdisi; parametrelerini `import.ts` içindeki `eventShapes`'e, çağrı biçimini `eventOf`'a ekle.
 - **Kendi akış kontrolü olan node**: `compile.ts` içinde `chain`'e ve `import.ts` içinde `Importer.statement`'a yeni bir `case`.
 - **Yeni Luau sözdizimi**: `luau.ts` içinde `symbols`, `statement`, `simple` ya da `levels`; sonra `Importer`'da ele al.
-- **Yeni hook**: adı `nodes.ts` içindeki `hooks`'a ekle.
+- **Yeni hook**: adı `nodes.ts` içindeki `hooks`'a ekle; sunucunun ve `completions.ts`'in kendi listeleri vardır.
 - **Yerleşim aralığı**: `layout.ts` başındaki sabitler, sonra `layout.test.ts` çalıştır.
 - Bir node `type`'ını asla yeniden adlandırma: kayıtlı graflar ve içe aktarıcı onu kullanır. `lines`'a asla doğrudan push etme: `emit` kullan.

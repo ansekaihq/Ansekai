@@ -24,7 +24,7 @@ tarayıcı / tarayıcı-bot / Caddy
    src/app (bu modül)
         |-- getSite(), siteOrigin()          src/lib/site.ts -> backend GET /api/site
         |-- publicOffers()                   src/lib/listing.ts -> backend GET /api/billing/offers
-        |-- landingContent(), plans, dictionaries   src/lib içinde
+        |-- landingContent(), heroScenes(), plans   src/lib içinde
         |-- bileşenler: Landing bölümleri, LostPage, SmoothScroll, IrisTransition, CookieNotice
 ```
 
@@ -35,17 +35,18 @@ Kim çağırır: sadece Next.js (rotalar ve özel dosyalar). Bu modül yukarıda
 | Dosya | Ne içerir | Nerede |
 |---|---|---|
 | `error.tsx` | Bir rotanın istemci hata sayfası, `LostPage` ile yeniden dene, ana sayfa, panel | [part-1](part-1.md) |
-| `layout.tsx` | `display` ve `body` yazı tipleri, `metadata`, `viewport`, `RootLayout` | [part-1](part-1.md) |
-| `not-found.tsx` | 404 sayfası: `Lost`, `InLanguage`, `NotFound` | [part-1](part-1.md) |
+| `layout.tsx` | `display` ve `body` yazı tipleri, `metadata`, `viewport`, `pictures` (resim yer tutucularının betiği), `RootLayout` | [part-1](part-1.md) |
+| `not-found.tsx` | 404 sayfası: `NotFound`, `components/site` içindeki `MissingPage`'i gösterir | [part-1](part-1.md) |
 | `page.tsx` | Açılış: `Landing`, `gaugeFills`, `slotScenes`, `generateMetadata`, `StructuredData`, `SiteLanding`, `LandingPage` | [part-1](part-1.md) |
 | `robots.ts` | `/robots.txt` için `robots()` | [part-1](part-1.md) |
 
-Bu modülde olmayan ama yanında duran dosyalar: `global-error.tsx` (kök yerleşimdeki hata, kendi `<html>` etiketini getirir), `manifest.ts` (ana ekrana eklenen uygulama bilgisi, `/dashboard` ile başlar), `globals.css`, `page.module.css` (açılış stilleri), `icon.svg` ve rota klasörleri (`dashboard`, `login`, `setup`, `connect`, `[admin]`, yasal sayfalar, `sitemap.xml`, `share-image`).
+Bu modülde olmayan ama yanında duran dosyalar: `global-error.tsx` (kök yerleşimdeki hata, kendi `<html>` etiketini getirir), `manifest.ts` (ana ekrana eklenen uygulama bilgisi, `/dashboard` ile başlar), `globals.css` (tema değişkenleri, ortak öğeler, resimlerin yer tutucuları), `page.module.css` (açılış stilleri), `icon.svg` ve rota klasörleri (`dashboard`, `login`, `setup`, `connect`, `[admin]`, `engines`, `compare`, `guides`, yasal sayfalar, `llms.txt`, `sitemap.xml`, `sitemaps`, `share-image`).
 
 ## Temel kavramlar
 
 - **Site**: `getSite()` ile gelen site ayarları nesnesi (dil, içerik, public bayrağı, docs adresi).
 - **Landing content**: `landingContent(language, site.content)` sonucu. Adminin yazıları ile varsayılanların birleşimi. Her bölüm bir blok, her blokta bir `visible` bayrağı.
+- **Sahne**: başlığın arkasında duran şey, bir resim ve videosu. `lib/hero.ts` listeyi yöneticinin kaydettiğinden kurar, sayfadaki bir betik bu ziyaretin sahnesini seçer.
 - **Listed (listelenmiş)**: Site arama motorlarına ancak public, landing'i açık ve `seo.visible` açıksa gösterilir. Üç yer bunu kontrol eder (`generateMetadata`, `robots`, `listed`).
 - **Server component**: Sunucuda çalışan React kodu. `SiteLanding` async'tir ve veriyi bekler.
 - **Suspense**: Async bir parça yüklenirken yedek bir görünüm gösterir.

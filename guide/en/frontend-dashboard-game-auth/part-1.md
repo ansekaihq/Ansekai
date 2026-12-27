@@ -148,7 +148,7 @@ Wraps `Users` in `Suspense`.
 #### `type UserActionsProps`
 `gameId`, `menu: UserMenu | null`, `onClose`, `onChanged`.
 #### `type Dialog`
-`{ kind: "delete" | "sessions" | "password"; player }`.
+`{ kind: "delete" | "sessions" | "password" | "email"; player }`.
 #### Constants
 `edgeGap = 8` px (minimum distance from the screen edge), `passwordBytes = 12`.
 
@@ -156,25 +156,26 @@ Wraps `Users` in `Suspense`.
 Makes 12 random bytes with `crypto.getRandomValues`, turns them into base64 with `btoa`, and replaces `+` with `-` and `/` with `_`. Result: a 16 character password. "Readable by a person, strong enough to hand over once." Used when the Reset Password dialog opens.
 
 #### `post(path, body)`
-Private helper: POST JSON, throw on non-OK status. Used by `confirm`.
+Private helper: POST JSON. On a non-OK status it throws an error whose message is the `error` code of the answer, or `failed` when there is none. Used by `confirm`.
 
 #### `UserActions({ gameId, menu, onClose, onChanged })`
-Refs: `list` (menu element), `modal` (the `<dialog>`). State: `dialog`, `password`, `pending`, `error`, `notice`.
+Refs: `list` (menu element), `modal` (the `<dialog>`). State: `dialog`, `password`, `email` (the new address that is typed), `pending`, `error` (a text, empty when there is none), `notice`.
 - Layout effect: when the menu opens, measures it and clamps `left`/`top` so it stays inside the window (opens toward the inside), then focuses the first button.
 - Effect: while the menu is open, closes it on pointerdown outside, scroll (capture), resize and Escape. Listeners are removed on cleanup.
 - Effect: when `dialog` is set, `modal.current.showModal()`.
-- `ask(kind)`: stores `{kind, player}`, creates a new password for kind `password`, clears error and notice, closes the menu.
+- `ask(kind)`: stores `{kind, player}`, creates a new password for kind `password`, clears the typed email, error and notice, closes the menu.
 - `copyId()`: closes the menu, copies the player id with `navigator.clipboard.writeText`; on failure shows the id in the notice instead.
-- `confirm()`: with `target = { gameId, playerId }` does, by kind: `delete` -> POST `/api/game/player/delete`; `sessions` -> POST `/api/game/player/reset-sessions`; `password` -> POST `/api/game/player/reset-password` with `password`. Success: sets a notice, closes the dialog, calls `onChanged()` (the list reloads). Failure: `error`.
-- `copy`: titles, texts and button names for the three dialogs. The password dialog warns it is shown only once and sessions close too.
-- Render: the notice, the `role="menu"` list (Copy User ID; Reset Password only if the player is not a guest, because a guest has no email; Reset Sessions; a separator; Delete This User), and the `<dialog>` with an editable password input (`minLength` 8, `maxLength` 128) for the password kind. The dialog's `onClose` resets `dialog` to null, so Cancel and Escape work.
+- `confirm()`: with `target = { gameId, playerId }` does, by kind: `delete` -> POST `/api/game/player/delete`; `sessions` -> POST `/api/game/player/reset-sessions`; `password` -> POST `/api/game/player/reset-password` with `password`; `email` -> POST `/api/game/player/email` with `email`. Success: sets a notice, closes the dialog, calls `onChanged()` (the list reloads). Failure: `error` says it in words for `email_taken` (another player of this game has that email) and `invalid_email`, any other code gives "Couldn't do that. Try again."
+- `copy`: titles, texts and button names for the four dialogs. The password dialog warns it is shown only once and sessions close too. The email dialog is for a player who lost the mailbox: it asks the owner to make sure that it is the owner of the account who asks, because whoever has the new mailbox gets in.
+- Render: the notice, the `role="menu"` list (Copy User ID; Reset Password and Change Email only if the player is not a guest, because a guest has no email; Reset Sessions; a separator; Delete This User), and the `<dialog>` with an editable password input (`minLength` 8, `maxLength` 128) for the password kind and an email input (`maxLength` 254) for the email kind. The dialog's `onClose` resets `dialog` to null, so Cancel and Escape work.
 Edge cases: the password input is editable, and the 8..128 length limits are only HTML attributes (the button is not disabled on short passwords; the backend must refuse, unclear: not read here). The notice is never cleared by a timer.
+What a changed email does on the server: the player signs in with the new address, the sessions close, and the new address counts as not proven until the player types a code from it. A linked Google account is taken off too, so an account that only had Google sets a password with a code to the new address or gets one from the owner.
 Called by `UserList`.
 
 ### `Ansekai/frontend/src/app/dashboard/games/[gameId]/auth/users/user-list.tsx` — the searchable, paged list of players
 
 #### `type Player`
-`id`, `email` (a guest gets a made up name here), `guest`, `google`, `createdAt`, `lastSignInAt` (null when never), `activeSessions`.
+`id`, `email` (a guest gets a made up name here), `guest`, `google`, `verified` (the player proved the email; optional, a server of an older version doesn't send it), `createdAt`, `lastSignInAt` (null when never), `activeSessions`.
 #### `type Page`
 `players`, `total`, `perPage`, `stats: { players, signedIn, newThisWeek }`.
 #### Constants
@@ -191,7 +192,7 @@ State: `typed` (the input), `search` (the debounced trimmed value), `pageNumber`
 - Debounce effect: 250 ms after `typed` stops changing, sets `search` and resets `pageNumber` to 1.
 - Fetch effect: on change of `gameId`, `search`, `pageNumber` or `version`, GETs `/api/game/players?id=&search=&page=` with an `AbortController`. On success it sets each player's `email` to `playerName(player)` (from `@/lib/format`, takes the whole player: the email if it is not null, else `Guest ` plus the first 8 chars of the id) and clears `failed`. On error (except abort) sets `failed`. The previous page stays visible while the next loads.
 - `lastPage`, `firstShown`, `lastShown`: pager math from `total` and `perPage`.
-- Render: three stat numbers (Users, Signed in, New this week; "–" while loading); a search box ("Search by email"); error text; skeleton rows while the first load runs; empty texts; each row with an avatar (first letter, color from `toneOf`), name, join date and a "Google" mark, last sign in (`timeAgo`), session status (green when `activeSessions > 0`), and the menu button. The pager has Previous/Next buttons using `Arrow`. `UserActions` is mounted at the bottom with `onChanged` bumping `version` to refetch.
+- Render: three stat numbers (Users, Signed in, New this week; "–" while loading); a search box ("Search by email"); error text; skeleton rows while the first load runs; empty texts; each row with an avatar (first letter, color from `toneOf`), name, join date, a "Google" mark and "Email verified" for a proven email, last sign in (`timeAgo`), session status (green when `activeSessions > 0`), and the menu button. The pager has Previous/Next buttons using `Arrow`. `UserActions` is mounted at the bottom with `onChanged` bumping `version` to refetch.
 Edge cases: after deleting the last user on a page, `pageNumber` is not moved back, so the page may be empty until the user pages back (unclear: whether the backend clamps the page). `player.email[0]` is the first letter, shown uppercased.
 Called by `users/page.tsx`. `Player` is also imported by `user-actions.tsx` (type only, so no runtime import cycle).
 
@@ -211,8 +212,9 @@ Called by `users/page.tsx`. `Player` is also imported by `user-actions.tsx` (typ
 | `edgeGap` | 8 px | menu distance from window edge |
 | `passwordBytes` | 12 | random bytes in a generated password |
 | password input | 8 to 128 chars | HTML attribute limits |
+| email input | at most 254 chars | HTML attribute limit |
 
-Endpoints used (registered in `Ansekai/backend/src/games/routes.cpp`, all `RouteMode::Blocking`): `POST /api/game/auth-method`, `POST /api/game/google-clients`, `POST /api/game/guest-cleanup`, `GET /api/game/idle-guests`, `POST /api/game/tokens`, `GET /api/game/players`, `POST /api/game/player/delete`, `POST /api/game/player/reset-sessions`, `POST /api/game/player/reset-password`.
+Endpoints used (registered in `Ansekai/backend/src/games/routes.cpp`, all `RouteMode::Blocking`): `POST /api/game/auth-method`, `POST /api/game/google-clients`, `POST /api/game/guest-cleanup`, `GET /api/game/idle-guests`, `POST /api/game/tokens`, `GET /api/game/players`, `POST /api/game/player/delete`, `POST /api/game/player/reset-sessions`, `POST /api/game/player/reset-password`, `POST /api/game/player/email`.
 
 ## Things that bite
 
@@ -220,7 +222,8 @@ Endpoints used (registered in `Ansekai/backend/src/games/routes.cpp`, all `Route
 - `google-clients` sends the full list on every change: concurrent edits overwrite each other.
 - `SignInMethods` and `GoogleClients` keep their own copy of the data in state, initialized once from props. If you change the data some other way, a `router.refresh()` alone will not update that state.
 - Guest cleanup deletes data for good, including saves and files. The warning is shown only when the preview count is known and above 0.
-- Guests have no email: the Reset Password item is hidden for them, and `playerName` invents a display name. Search is "by email", so guests are likely not found by name (unclear: backend search behavior).
+- Guests have no email: the Reset Password and Change Email items are hidden for them, and `playerName` invents a display name. Search is "by email", so guests are likely not found by name (unclear: backend search behavior).
+- Change Email needs no code from anybody, it is the word of the owner of the game. A player who still has the mailbox changes the email in the game with the SDK, where the password and the codes prove who asks.
 - Token changes apply only to new sign ins. Old tokens keep their old type and end date. `days = 0` means tokens never expire.
 - `Player` type is declared in `user-list.tsx` and imported by `user-actions.tsx` as a type. Keep it type only.
 - The `<dialog>` is opened by an effect with `showModal()`. The `onClose` handler resets state, so use `modal.current.close()` and not just state to close it.
@@ -230,6 +233,6 @@ Endpoints used (registered in `Ansekai/backend/src/games/routes.cpp`, all `Route
 
 1. **Add a new sign in method.** Add an entry to `authMethods` in `Ansekai/frontend/src/lib/modules.ts` (id, label, text, `ready`). Make `SignInMethods` read its boolean from `methods` (it builds `active` by hand from the three booleans, so add the new one there and in `SignInMethodsProps`, and in the `authMethods` data from `getGame`). Make the backend `change_auth_method` accept the new id. If it needs its own settings, add a card like `GoogleClients` and show it in `page.tsx`.
 2. **Add a new token type.** Add it to `tokenTypes` in `lib/modules.ts` and to the `ModuleToken["type"]` type in `@/lib/auth`. If it uses a public key, add it to the `usesPublicKey` check in `token-settings.tsx`. Backend `change_tokens` must accept it.
-3. **Add a user admin action.** In `user-actions.tsx` add a value to `Dialog["kind"]`, an entry in `copy`, a menu button calling `ask("<kind>")`, and a branch in `confirm()` posting to a new `/api/game/player/<name>` route (add it in `routes.cpp` next to the other `player/...` routes).
+3. **Add a user admin action.** In `user-actions.tsx` add a value to `Dialog["kind"]`, an entry in `copy`, a menu button calling `ask("<kind>")`, texts for its error codes in the `words` of `confirm()`, and a branch in `confirm()` posting to a new `/api/game/player/<name>` route (add it in `routes.cpp` next to the other `player/...` routes).
 4. **Change the guest cleanup range.** Change `minDays`/`maxDays`/`suggestedDays` in `guest-cleanup.tsx` and the matching backend limits (`change_guest_cleanup`, `idle_guests`).
 5. **Add a column to the user list.** Add the field to `Player` in `user-list.tsx`, return it from the backend `player_list`, and render it in the row `<li>`. Style it in `../../game.module.css` (class names like `userRow`, `userMain`, `userSeen`, `status` live there).
