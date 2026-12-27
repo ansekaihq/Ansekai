@@ -98,7 +98,7 @@ def test_game_mail_accounts():
     # The accounts of a game: what may be typed, who may see it, how many a plan has. No connection is made for any of this
     reset()
     before = server.connections
-    owner = Panel("mail.owner@example.com")
+    owner = Panel("game.mail.owner@example.com")
     check(owner.page() == {"accounts": [], "most": 1, "testTo": owner.email}, "an empty page, Solo connects one address")
 
     for wrong, changes in (("invalid_address", {"address": "a@studio.example.com\r\nBcc: all@example.com"}), ("invalid_address", {"address": "Studio <a@studio.example.com>"}),
@@ -553,7 +553,8 @@ class Writer(Players):
         return (body["result"]["done"], body["result"].get("why")) if status == 200 else (status, body.get("error"))
 
     def logs(self):
-        return raw(f"SELECT string_agg(l::text, ' ') FROM plugin_logs l WHERE game_id = '{self.panel.game}'")
+        # Like the panel shows them: they lie in ScyllaDB when there is one
+        return " ".join(line["message"] for line in json.loads(call("GET", f"/api/game/plugins?id={self.panel.game}", cookie=self.panel.cookie)[2])["logs"])
 
 
 def open_link(link, press=None, language="en", body=None):
@@ -622,9 +623,9 @@ def test_game_mail_templates():
     pictures = [part for part in mail["message"].walk() if part.get_content_type() == "image/png"]
     check(len(pictures) == 1 and pictures[0].get_content() == kept and f"cid:{image}" in html_of(mail), "the picture is inside of the mail")
     ending = time.time() + 10
-    while raw("SELECT count(*) FROM game_mails WHERE type = 'custom' AND state = 'waiting'") != "0" and time.time() < ending:
+    while raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{owner.game}' AND type = 'custom' AND state = 'waiting'") != "0" and time.time() < ending:
         time.sleep(0.1)
-    check(raw("SELECT count(*) FROM game_mails WHERE type = 'custom' AND params IS NOT NULL") == "0", "the values are gone when the mail is done")
+    check(raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{owner.game}' AND type = 'custom' AND params IS NOT NULL") == "0", "the values are gone when the mail is done")
 
     # A developer can't hide the choices: not behind a mail that never ends, nor behind a color
     for content in (design(parts=[{"type": "text", "text": "\n.".join(["x"] * 1200)} for _ in range(6)]), design(parts=[{"type": "text", "text": "w" * 5000} for _ in range(20)])):
@@ -772,9 +773,9 @@ def test_game_mail_choices():
         server.mails.clear()
     sql(DATABASE, f"UPDATE game_mail_accounts SET rest_until = NULL WHERE game_id = '{game.panel.game}'")
     ending = time.time() + 12
-    while raw("SELECT count(*) FROM game_mails WHERE stage = 'opted_out'") == "0" and time.time() < ending:
+    while raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{game.panel.game}' AND stage = 'opted_out'") == "0" and time.time() < ending:
         time.sleep(0.1)
-    check(raw("SELECT count(*) FROM game_mails WHERE stage = 'opted_out'") == "1" and not server.mails, "it stays here")
+    check(raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{game.panel.game}' AND stage = 'opted_out'") == "1" and not server.mails, "it stays here")
 
     # Who has the old mailbox of a player can't touch the mails of the new one
     sql(DATABASE, f"UPDATE players SET email = 'ida.new@example.com' WHERE id = '{ida_id}'")
@@ -1109,7 +1110,7 @@ def test_game_mail_nodes(admin, path):
         ending = time.time() + 15
         while time.time() < ending and "mail not sent" not in logs:
             time.sleep(0.3)
-            logs = node_sql(f"SELECT COALESCE(string_agg(l::text, ' '), '') FROM room_logs l WHERE game_id = '{game}'") + main_sql(f"SELECT COALESCE(string_agg(l::text, ' '), '') FROM room_logs l WHERE game_id = '{game}'")
+            logs = " ".join(line["message"] for line in json.loads(call("GET", f"/api/game/rooms?id={game}", cookie=cookie)[2]).get("logs", []))
         check("there is no template" in logs, f"the logs of the room say it, got {logs[-300:]}")
         heard = lambda: node_sql(f"SELECT COALESCE(string_agg(n::text, ' '), '') FROM realtime_nodes n WHERE game_id = '{game}'")  # The write of the room comes with a later trip
         check(until(30, lambda: "unknown_template" in heard()) and "false" in heard(), f"and its code hears it, got {heard()}")
@@ -1172,9 +1173,13 @@ def test_game_mail_stop():
     began = time.time()
     restart_main()
     took = time.time() - began
-    check(until(40, lambda: len({mail["to"] for mail in server.mails}) == 6), f"all six arrive, got {[mail['to'] for mail in server.mails]}")
+    mine = lambda: [mail["to"] for mail in server.mails if mail["to"].startswith("stop")]
+    check(until(40, lambda: len(set(mine())) == 6), f"all six arrive, got {mine()}")
     time.sleep(3)
-    check(len(server.mails) == 6 and raw("SELECT count(*) FROM game_mails WHERE type = 'custom' AND state = 'waiting'") == "0", f"each once, got {len(server.mails)} after a stop of {took:.1f} s")
+
+    # Only the mails of this game: one that a test before this one left in line may wait for its next try
+    left = raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{game.panel.game}' AND type = 'custom' AND state = 'waiting'")
+    check(len(mine()) == 6 and left == "0", f"each once, got {mine()} and {left} in line after a stop of {took:.1f} s")
     reset()
 
 
@@ -1236,7 +1241,7 @@ def test_game_mail_lanes():
 
     # An address that is taken out and connected again: a key that went out sends nothing twice, a mail that waited is gone
     check(other.send(token, template="gift", params={"player": "B", "code": "1"}, key="hello") == (True, None) and until(8, lambda: len(server.mails) >= 3), "sent once")
-    until(5, lambda: raw("SELECT count(*) FROM game_mails WHERE dedupe_key = 'hello' AND state = 'sent'") == "1")
+    until(5, lambda: raw(f"SELECT count(*) FROM game_mails WHERE game_id = '{other.panel.game}' AND dedupe_key = 'hello' AND state = 'sent'") == "1")
     check(other.panel.post("delete", {"accountId": account["id"]})[0] == 200, "the address goes")
     check(other.panel.test(other.panel.save(address=account["address"]))[0] == "sent", "and comes back")
     check(other.send(token, template="gift", params={"player": "B", "code": "1"}, key="hello") == (True, "already_sent"), "its key is still known")
@@ -1244,6 +1249,9 @@ def test_game_mail_lanes():
     # A sender that is no address breaks nothing of the code, also when it would be cut in the middle of a letter
     check(other.send(token, template="gift", params={"player": "B", "code": "1"}, **{"from": "a" + "ü" * 200}) == (False, "unknown_sender"), "no address, no harm")
     reset()
+
+    # What was refused above waits for its next try, the tests after this one count their own mails
+    sql(DATABASE, "DELETE FROM game_mails WHERE state = 'waiting'")
 
 
 def test_game_mail_removed():
