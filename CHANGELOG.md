@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.22.0
 
 - Mail: a template has its texts in up to 20 languages with one design for all of them. Code picks one with `language` in `ansekai.mail.send`, in Kumi it is an input of Send mail. The template says what happens with a language it doesn't have: it goes out in its first one, or not at all with `no_language` and a warning in the logs, which can be turned off.
 - Mail: a new editor for templates. Parts are dragged to their place, also beside each other, texts are typed right in the mail, and each part has its components: color, size, box, link and place. With layers, steps back, keys for everything and a color picker of our own.
