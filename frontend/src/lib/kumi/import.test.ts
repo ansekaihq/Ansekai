@@ -229,6 +229,8 @@ test("a mail keeps its template and gets an input for each parameter", () => {
   local sent = ansekai.mail.send(event.player, { from = "gifts@studio.example.com", template = "gift-code", params = { player = "Mia", code = "A" .. event.player }, key = "welcome" })
   ansekai.log(sent)
   ansekai.mail.send(event.player, { template = "news" })
+  ansekai.mail.send(event.player, { template = "news", language = "tr" })
+  ansekai.mail.send(event.player, { template = "news", language = ansekai.data.get(event.player, "language") })
 end)`;
   const imported = importCode(source, "plugin");
 
@@ -236,11 +238,14 @@ end)`;
 
   const mails = imported.graph.nodes.filter((node) => node.type === "mail.send");
 
-  assert.deepEqual(mails.map((node) => [node.values?.template, node.values?.from, node.values?.params]), [["gift-code", "gifts@studio.example.com", "player,code"], ["news", "", ""]]);
+  assert.deepEqual(mails.map((node) => [node.values?.template, node.values?.from, node.values?.params]), [["gift-code", "gifts@studio.example.com", "player,code"], ["news", "", ""], ["news", "", ""], ["news", "", ""]]);
+  assert.deepEqual(mails.map((node) => node.values?.language ?? null), [null, null, "tr", null]);
 
   const written = compile(imported.graph, "plugin").source;
 
   assert.match(written, /template = "gift-code", params = \{ player = "Mia", code = /);
   assert.match(written, /ansekai\.mail\.send\(event\.player, \{ template = "news" \}\)/);
+  assert.match(written, /template = "news", language = "tr" \}/);
+  assert.match(written, /template = "news", language = result/);
   assert.ok("error" in importCode(`ansekai.on("player.verified", function(ctx, event) ansekai.mail.send(event.player, { subject = "Hi", text = "x" }) end)`, "plugin"));
 });

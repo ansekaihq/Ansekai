@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 196 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 198 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 196 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 198 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -320,6 +320,14 @@ Biten mailler hesapları kaldırılınca kalır; böylece giden bir mailin key'i
 ### `196_mail_docs.sql`: Mail'in belgeleri
 `mail` sayfasını (Modules bölümü, konum 170) `ON CONFLICT (slug) DO NOTHING` ile ekler. `authentication`, `luau`, `plugins`, `kumi`, `web-sdk`, `godot-sdk`, `unity-sdk`, `native-sdk`, `errors`, `introduction` ve `plans-and-billing` sayfalarını `replace` ile değiştirir: maille gelen kodlar, `ansekai.mail`, `player.verified` hook'u, her SDK'nın çağrıları, yeni hata kodları ve her planın adresleri. `unity-sdk` ve `connections` ayrıca odalar için daha açık bir örnek ve bir tarayıcının odaya nasıl katıldığını alır.
 
+### `197_mail_languages.sql`: kodlu maillerin tasarımları, şablonların dilleri
+`mail_code_designs` tablosu: bir oyunun kodlu maillerinin nasıl göründüğü, her `kind` (`reset`, `verify`, `change`) için bir satır; JSONB olarak `content` ve temizliğin tuttuğu resimler olan `images` ile. Bu maillerin sözleri sunucunundur ve hiçbir satırda durmaz. Satırı olmayan bir tür, `mail_looks`'taki (190) rengi ve logoyu alır.
+
+Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde durur. Önceki sürümler olduğu gibi kalır, sunucu iki biçimi de okur. Bir mailin gittiği dil, 188'in `game_mails.locale` sütunudur.
+
+### `198_mail_languages_docs.sql`: dillerin, editörün ve görünümlerin belgeleri
+`mail` sayfasını `replace` ile değiştirir: adreslerin nerede bağlandığı (oyunun ayarları, Mail sekmesi), editör ve parçaları, diller ve eksik bir dilde ne olduğu, önizleme ve deneme, kodlu mailler, `ansekai.mail.send` çağrısının `language`'i ve `no_language`'i, bir de Kumi. `authentication` ve `errors` da adresin ayarlarda olduğunu söyler. 196'dan sonra gelmelidir.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -334,6 +342,7 @@ Biten mailler hesapları kaldırılınca kalır; böylece giden bir mailin key'i
 | `game_mail_accounts.per_day` | 1 ile 10000000 arası | Sağlayıcının günde aldığı mailler |
 | `game_mails.state` | waiting, sent, unsure, failed | Bir mailin ne olduğu |
 | `player_codes.purpose` | reset, verify, change | Bir kodun ne için olduğu |
+| `mail_code_designs.kind` | reset, verify, change | Bir tasarımın hangi kodlu mail için olduğu |
 | `mail_templates.name` | küçük harf, rakam ve `-`, en çok 40 | Kodun bir şablona verdiği ad |
 | Content sınırları (docs) | 4 KB'lık 5000 metin, 16 KB'lık 500 yapılandırma, dil başına 2 MB, son 50 sürüm | `content` sayfası metninden, kodda uygulanır (belirsiz: burada kontrol edilmedi) |
 
@@ -346,10 +355,11 @@ Biten mailler hesapları kaldırılınca kalır; böylece giden bir mailin key'i
 - 139'un tetikleyicisi plan geçmişinin yazıldığı tek yerdir; elle insert yapmayın.
 - 134 yalnızca eski varsayılana eşit açıklamalara dokunur.
 - 154 ve 162, docs metninin etiketi içermesine bağlıdır.
+- 198, `mail` sayfasının 196'daki metnine bağlıdır.
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `197_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `199_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

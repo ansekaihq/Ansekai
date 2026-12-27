@@ -1,11 +1,14 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace ansekai::game_mail
 {
+    struct Template;
+
     // Everything one mail is made of. The addresses are strict ones, the texts went through the forms
     struct Letter
     {
@@ -14,7 +17,7 @@ namespace ansekai::game_mail
         std::string to;
         std::string subject;
         std::string text;
-        std::string html;                                           // The same to look at, empty is a mail of text alone. Only template.cpp writes it
+        std::string html;                                           // The same to look at, empty is a mail of text alone. Only page.cpp writes it
         std::vector<std::pair<std::string, std::string>> pictures; // The name after "cid:" and the PNG
         std::string token;                                         // Random letters and digits, the same in every try
         std::vector<std::pair<std::string, std::string>> headers; // Of this server only, never of a customer
@@ -24,9 +27,18 @@ namespace ansekai::game_mail
     std::string write_letter(const Letter &letter);
 
     // The mail with a code of a player: reset, verify, change for the new address and move for the one it leaves. The words are of this server, whoever has
-    // the game: people learn to trust them, and a game can't ask for anything else here. It picks a color and a logo, the bytes of a PNG
+    // the game: people learn to trust them, and a game can't ask for anything else here. It designs how they look, the pictures are the bytes of PNGs by their id
     Letter code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, const std::string &code, bool tr,
-                       const std::string &accent = "", const std::string &logo = "");
+                       const Template &design, const std::map<std::string, std::string> &pictures = {});
+
+    // The words of such a mail by their roles, and its subject. The panel shows them while somebody designs it
+    struct CodeWords
+    {
+        std::string subject;
+        std::map<std::string, std::string> words;
+    };
+
+    CodeWords code_words(const std::string &type, const std::string &game, const std::string &code, bool tr);
 
     // The mail that shows an owner that an account works
     Letter test_letter(const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, bool tr);

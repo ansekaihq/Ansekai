@@ -1,15 +1,16 @@
 #include "ansekai/game_mail/template.hpp"
 
+#include "ansekai/content/content.hpp"
 #include "ansekai/core/ids.hpp"
+#include "ansekai/game_mail/filling.hpp"
 #include "ansekai/game_mail/forms.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstdint>
-#include <format>
+#include <cctype>
+#include <ranges>
 #include <utility>
 
 /**
@@ -18,10 +19,8 @@
 using ansekai::game_mail::Parameter;
 using ansekai::game_mail::ParameterKind;
 using ansekai::game_mail::Part;
-using ansekai::game_mail::Picture;
 using ansekai::game_mail::Template;
-using ansekai::game_mail::Written;
-using ansekai::game_mail::html_text;
+using ansekai::game_mail::Texts;
 using json = nlohmann::json;
 
 /**
@@ -35,39 +34,77 @@ constexpr std::size_t kMaxCode = 100;
 constexpr std::size_t kMaxAlt = 150;
 constexpr std::size_t kMaxUrl = 500;
 constexpr std::size_t kMaxParts = 30;
+constexpr std::size_t kMaxBeside = 3; // Parts in one row
+constexpr std::size_t kMaxLanguages = 20;
 constexpr std::size_t kMaxParameters = 20;
 constexpr std::size_t kMaxImages = 3;
+constexpr std::ptrdiff_t kMaxPictures = 10; // The places they stand in, one may stand in many
 constexpr std::size_t kMaxValue = 2000;
-constexpr std::size_t kMaxValues = 16 * 1000; // All of a mail together, in bytes: thousands of mails can wait
-constexpr std::size_t kMaxTexts = 64 * 1000;  // All texts of a template, in bytes
-constexpr std::size_t kMaxFilled = 60 * 1000; // One part with its values in it
-constexpr std::size_t kMaxMail = 95 * 1000;   // The HTML with everything: Gmail hides what comes after a little more, and the choices of the player are the last thing in it
-constexpr std::ptrdiff_t kMaxLines = 400;     // Of a mail
-constexpr std::size_t kMaxSubjectLetters = 200;
-constexpr std::ptrdiff_t kPhoneDigits = 6;    // From here on a mail app may take digits for a number to call
-constexpr int kMaxPictureSide = 1200;
-constexpr std::string_view kBreak = "\xe2\x80\x8b"; // Nobody sees it, and a mail app that looks for addresses in a text stops there
+constexpr std::size_t kMaxValues = 16 * 1000;  // All of a mail together, in bytes: thousands of mails can wait
+constexpr std::size_t kMaxTexts = 64 * 1000;   // All texts of a template in one language, in bytes
+constexpr std::size_t kMaxAllTexts = 160 * 1000; // And in all of them
+constexpr std::size_t kCardRows = 6;           // A small picture of a mail shows no more
+constexpr double kReadable = 2.5;              // A word of this server is seen, whatever colors a developer picks
 
 namespace
 {
-    constexpr std::array<std::pair<std::string_view, Part::Type>, 7> kTypes = {{{"heading", Part::Type::Heading},
-                                                                               {"text", Part::Type::Text},
-                                                                               {"button", Part::Type::Button},
-                                                                               {"code", Part::Type::Code},
-                                                                               {"image", Part::Type::Image},
-                                                                               {"line", Part::Type::Line},
-                                                                               {"space", Part::Type::Space}}};
     constexpr std::array<std::pair<std::string_view, ParameterKind>, 3> kKinds = {{{"text", ParameterKind::Text}, {"player", ParameterKind::Player}, {"link", ParameterKind::Link}}};
+
+    // A number of a part and the place it is kept in, with what it may be
+    struct Number
+    {
+        std::string_view name;
+        int Part::*place;
+        int least;
+        int most;
+    };
+
+    constexpr Number kAbove{"above", &Part::above, 0, 80};
+    constexpr Number kBelow{"below", &Part::below, 0, 80};
+    constexpr Number kSize{"size", &Part::size, 11, 44};
+    constexpr Number kCorners{"corners", &Part::corners, 0, 40};
+    constexpr Number kWidth{"width", &Part::width, 10, 100};
+
+    // What each kind of part is made of. A field that isn't its own is refused and not left out: whoever sent it thinks that it does something
+    struct Kind
+    {
+        std::string_view name;
+        Part::Type type;
+        std::size_t most;    // Letters of its text, 0 has none
+        bool needs_text;
+        bool has_ink;
+        bool has_fill;
+        bool has_wide;
+        std::vector<Number> numbers;
+        Part fresh;
+    };
+
+    const std::vector<Kind> &kinds()
+    {
+        static const std::vector<Kind> all = {
+            {"heading", Part::Type::Heading, kMaxHeading, true, true, false, false, {kSize, kAbove, kBelow}, {.type = Part::Type::Heading, .ink = "#17151f", .size = 26, .below = 12}},
+            {"text", Part::Type::Text, kMaxText, true, true, false, false, {kSize, kAbove, kBelow}, {.type = Part::Type::Text, .ink = "#3d3a46", .size = 16, .below = 16}},
+            {"button", Part::Type::Button, kMaxLabel, true, true, true, true, {kSize, kCorners, kAbove, kBelow},
+             {.type = Part::Type::Button, .ink = "#ffffff", .fill = "#5b4bff", .size = 16, .corners = 24, .above = 8, .below = 20}},
+            {"code", Part::Type::Code, kMaxCode, true, true, true, true, {kSize, kCorners, kAbove, kBelow},
+             {.type = Part::Type::Code, .ink = "#17151f", .fill = "#f6f3ee", .size = 24, .corners = 14, .above = 8, .below = 16}},
+            {"image", Part::Type::Image, kMaxAlt, false, false, false, false, {kCorners, kWidth, kAbove, kBelow}, {.type = Part::Type::Image, .corners = 14, .below = 18}},
+            {"line", Part::Type::Line, 0, false, false, true, false, {{"height", &Part::height, 1, 12}, kAbove, kBelow}, {.type = Part::Type::Line, .fill = "#e4dfd6", .above = 8, .below = 22, .height = 1}},
+            {"space", Part::Type::Space, 0, false, false, false, false, {{"height", &Part::height, 4, 120}}, {.type = Part::Type::Space, .height = 24}},
+        };
+
+        return all;
+    }
+
+    const Kind &kind_of(Part::Type type)
+    {
+        return *std::ranges::find(kinds(), type, &Kind::type);
+    }
 
     bool valid_name(std::string_view name)
     {
         return !name.empty() && name.size() <= 40 && ((name.front() >= 'a' && name.front() <= 'z')) &&
                std::ranges::all_of(name, [](char sign) { return (sign >= 'a' && sign <= 'z') || (sign >= '0' && sign <= '9') || sign == '_'; });
-    }
-
-    bool valid_color(std::string_view color)
-    {
-        return color.size() == 7 && color[0] == '#' && std::ranges::all_of(color.substr(1), [](char sign) { return (sign >= '0' && sign <= '9') || (sign >= 'a' && sign <= 'f'); });
     }
 
     // Only these fields and only texts in them. A field that isn't known is refused and not left out: whoever sent it thinks that it does something
@@ -81,36 +118,6 @@ namespace
         auto field = object.find(name);
 
         return field != object.end() && field->is_string() ? field->get<std::string>() : "";
-    }
-
-    // Walk through a text with names in braces, "Hi {player}". What isn't the name of a parameter is a text like any other
-    template <typename Text, typename Name> void each_piece(std::string_view text, const std::vector<Parameter> &parameters, Text plain, Name named)
-    {
-        for (std::size_t at = 0; at < text.size();)
-        {
-            std::size_t open = text.find('{', at);
-            std::size_t close = open == std::string_view::npos ? open : text.find('}', open);
-
-            if (close == std::string_view::npos)
-            {
-                plain(text.substr(at));
-                return;
-            }
-
-            std::string_view name = text.substr(open + 1, close - open - 1);
-            auto parameter = std::ranges::find(parameters, name, &Parameter::name);
-
-            if (parameter == parameters.end())
-            {
-                plain(text.substr(at, open + 1 - at));
-                at = open + 1;
-                continue;
-            }
-
-            plain(text.substr(at, open - at));
-            named(*parameter);
-            at = close + 1;
-        }
     }
 
     // An address a button may lead to: https, a host by its name, and no way to look like another one
@@ -142,373 +149,146 @@ namespace
         return ansekai::game_mail::valid_host(host) && signs && known;
     }
 
-    std::string percent(std::string_view text)
+    // The first thing that is wrong, thrown out of the depths of a template
+    struct Refused
     {
-        std::string out;
-
-        for (unsigned char sign : text)
-        {
-            bool plain = (sign >= 'a' && sign <= 'z') || (sign >= 'A' && sign <= 'Z') || (sign >= '0' && sign <= '9') || sign == '-' || sign == '.' || sign == '_' || sign == '~';
-
-            out += plain ? std::string(1, static_cast<char>(sign)) : std::format("%{:02X}", sign);
-        }
-
-        return out;
-    }
-
-    // A name like "kulup.com/gir" of a player would turn into a link in most mail apps, in the mail of a developer people trust
-    std::string without_links(std::string_view text)
-    {
-        auto digit = [](char sign) { return sign >= '0' && sign <= '9'; };
-        bool phone = std::ranges::count_if(text, digit) >= kPhoneDigits;
-        std::string out;
-
-        for (char sign : text)
-        {
-            out += sign;
-
-            if (sign == '.' || sign == ':' || sign == '/' || sign == '@' || (phone && digit(sign)))
-            {
-                out += kBreak;
-            }
-        }
-
-        return out;
-    }
-
-    // A text with the values in it
-    std::string filled(std::string_view text, const std::vector<Parameter> &parameters, const std::map<std::string, std::string> &values)
-    {
-        std::string out;
-
-        each_piece(text, parameters, [&out](std::string_view plain) { out += plain; },
-                   [&out, &values](const Parameter &parameter)
-        {
-            auto value = values.find(parameter.name);
-
-            out += value == values.end() ? "" : parameter.kind == ParameterKind::Player ? without_links(value->second) : value->second;
-
-            // The same name a thousand times in a text, with a long value: it stops here and not when it is written
-            if (out.size() > kMaxFilled)
-            {
-                throw ansekai::game_mail::TooLarge("a mail with its values in it is too large");
-            }
-        });
-
-        return out;
-    }
-
-    std::string filled_url(const std::string &url, const std::vector<Parameter> &parameters, const std::map<std::string, std::string> &values)
-    {
-        std::string out;
-
-        each_piece(url, parameters, [&out](std::string_view plain) { out += plain; },
-                   [&out, &values](const Parameter &parameter)
-        {
-            auto value = values.find(parameter.name);
-
-            out += value == values.end() ? "" : percent(value->second);
-
-            if (out.size() > kMaxUrl * 8)
-            {
-                throw ansekai::game_mail::TooLarge("an address with its values in it is too large");
-            }
-        });
-
-        return out;
-    }
-
-    // The letters that can be read better on a color, by the light it really gives. The worse of the two is hard to read on some, the better one on none
-    std::string letters_on(const std::string &color)
-    {
-        auto light = [](const std::string &of)
-        {
-            auto part = [&of](std::size_t at)
-            {
-                double value = std::stoi(of.substr(at, 2), nullptr, 16) / 255.0;
-
-                return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
-            };
-
-            return part(1) * 0.2126 + part(3) * 0.7152 + part(5) * 0.0722;
-        };
-        auto contrast = [](double one, double other) { return (std::max(one, other) + 0.05) / (std::min(one, other) + 0.05); };
-
-        return contrast(light(color), light("#17151f")) >= contrast(light(color), light("#ffffff")) ? "#17151f" : "#ffffff";
-    }
-
-    // A text with one empty line in a row at most, and the first letters of a text that is too long for its place
-    std::string without_gaps(std::string_view text)
-    {
-        std::string out;
-        int breaks = 0;
-
-        for (char sign : text)
-        {
-            breaks = sign == '\n' ? breaks + 1 : sign == ' ' ? breaks : 0;
-
-            if (sign != '\n' || breaks <= 2)
-            {
-                out += sign;
-            }
-        }
-
-        return out;
-    }
-
-    std::string first_letters(std::string_view text, std::size_t most)
-    {
-        std::size_t at = 0;
-
-        for (std::size_t letters = 0; at < text.size(); at++)
-        {
-            // The first byte of a letter in UTF-8, the ones behind it start with 10
-            if ((static_cast<unsigned char>(text[at]) & 0xc0) != 0x80 && ++letters > most)
-            {
-                break;
-            }
-        }
-
-        return std::string(text.substr(0, at));
-    }
-
-    // Does a filled address have a step that leads out of its folder, a browser follows it to another page
-    bool steps_out(std::string_view url)
-    {
-        url = url.substr(0, url.find_first_of("?#"));
-
-        for (std::size_t at = url.find('/', 8); at != std::string_view::npos;)
-        {
-            std::size_t end = url.find('/', at + 1);
-            std::string_view step = url.substr(at + 1, end == std::string_view::npos ? end : end - at - 1);
-
-            if (step == "." || step == "..")
-            {
-                return true;
-            }
-
-            at = end;
-        }
-
-        return false;
-    }
-
-    constexpr std::string_view kFont = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
-
-    // The page around the parts, in the tables mail apps understand. Nothing in it is loaded from anywhere
-    std::string frame(const std::string &background, const std::string &rows, const std::string &below = "")
-    {
-        return std::format("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"color-scheme\" content=\"light\"><meta name=\"format-detection\" "
-                           "content=\"telephone=no,date=no,address=no,email=no,url=no\"></head>"
-                           "<body style=\"margin:0;padding:0;background:{0}\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed;background:{0}\"><tr>"
-                           "<td align=\"center\" style=\"padding:32px 16px\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
-                           "style=\"table-layout:fixed;max-width:560px;background:#ffffff;border-radius:20px\"><tr><td style=\"padding:32px\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" "
-                           "cellspacing=\"0\" style=\"table-layout:fixed\">{1}</table></td></tr></table>{2}</td></tr></table></body></html>",
-                           background, rows, below);
-    }
-
-    std::string row(std::string_view inside, std::string_view style)
-    {
-        return std::format("<tr><td style=\"overflow-wrap:anywhere;word-break:break-word;{}\">{}</td></tr>", style, inside); // One long word pushes nothing out of the picture
-    }
-
-    std::string code_row(std::string_view code)
-    {
-        return row(std::format("<div style=\"display:inline-block;padding:14px 22px;border-radius:14px;background:#f6f3ee;font-family:Menlo,Consolas,monospace;font-size:24px;"
-                               "font-weight:600;letter-spacing:2px;color:#17151f\">{}</div>",
-                               code),
-                   "padding:8px 0 16px");
-    }
-
-    // The sum PNG has behind every chunk
-    uint32_t sum_of(std::string_view data)
-    {
-        uint32_t sum = 0xffffffffu;
-
-        for (char sign : data)
-        {
-            sum ^= static_cast<unsigned char>(sign);
-
-            for (int bit = 0; bit < 8; bit++)
-            {
-                sum = (sum >> 1) ^ (0xedb88320u & (0u - (sum & 1)));
-            }
-        }
-
-        return ~sum;
-    }
-
-    uint32_t number_at(std::string_view data, std::size_t at)
-    {
-        return static_cast<uint32_t>(static_cast<unsigned char>(data[at])) << 24 | static_cast<uint32_t>(static_cast<unsigned char>(data[at + 1])) << 16 |
-               static_cast<uint32_t>(static_cast<unsigned char>(data[at + 2])) << 8 | static_cast<uint32_t>(static_cast<unsigned char>(data[at + 3]));
-    }
-} // namespace
-
-/**
- * A text inside of HTML
- */
-std::string ansekai::game_mail::html_text(std::string_view text)
-{
-    std::string out;
-
-    for (char sign : text)
-    {
-        switch (sign)
-        {
-        case '&':
-            out += "&amp;";
-            break;
-        case '<':
-            out += "&lt;";
-            break;
-        case '>':
-            out += "&gt;";
-            break;
-        case '"':
-            out += "&quot;";
-            break;
-        case '\'':
-            out += "&#39;";
-            break;
-        case '\n':
-            out += "<br>";
-            break;
-        default:
-            out += sign;
-        }
-    }
-
-    return out;
-}
-
-/**
- * Read a template
- */
-std::optional<Template> ansekai::game_mail::read_template(const json &content, std::string &wrong)
-{
-    auto refuse = [&wrong](const char *word)
-    {
-        wrong = word;
-        return std::nullopt;
+        const char *word;
     };
 
-    if (!content.is_object() || !std::ranges::all_of(content.items(), [](const auto &field)
+    bool blank(const std::string &text)
     {
-        constexpr std::array<std::string_view, 6> kFields{"subject", "accent", "background", "language", "parameters", "parts"};
-        return std::ranges::contains(kFields, std::string_view(field.key()));
-    }))
-    {
-        return refuse("invalid_template");
+        return text.find_first_not_of(" \n") == std::string::npos;
     }
 
-    Template read;
-    auto subject = clean_line(text_of(content, "subject"), kMaxSubject);
-
-    if (!subject || subject->find_first_not_of(' ') == std::string::npos)
+    std::string color_of(const json &object, const char *name, const std::string &fresh)
     {
-        return refuse("invalid_subject");
-    }
+        std::string color = object.contains(name) ? text_of(object, name) : fresh;
 
-    read.subject = *subject;
-    read.accent = text_of(content, "accent");
-    read.background = text_of(content, "background");
-
-    if (!valid_color(read.accent) || !valid_color(read.background))
-    {
-        return refuse("invalid_color");
-    }
-
-    json language = content.contains("language") ? content["language"] : json("en");
-
-    if (language != "en" && language != "tr")
-    {
-        return refuse("invalid_language");
-    }
-
-    read.tr = language == "tr";
-
-    json parameters = content.contains("parameters") ? content["parameters"] : json::array();
-
-    if (!parameters.is_array() || parameters.size() > kMaxParameters)
-    {
-        return refuse("too_many_parameters");
-    }
-
-    for (const json &one : parameters)
-    {
-        Parameter parameter;
-        json texts = one.is_object() ? one : json(nullptr);
-        json most = texts.is_object() && texts.contains("most") ? texts["most"] : json(100);
-
-        if (texts.is_object())
+        if (!ansekai::game_mail::is_color(color))
         {
-            texts.erase("most");
+            throw Refused{"invalid_color"};
         }
 
-        auto kind = only_texts(texts, {"name", "kind", "sample"}) ? std::ranges::find(kKinds, std::string_view(text_of(texts, "kind")), &std::pair<std::string_view, ParameterKind>::first) : kKinds.end();
-
-        parameter.name = text_of(texts, "name");
-
-        if (kind == kKinds.end() || !valid_name(parameter.name) || std::ranges::contains(read.parameters, parameter.name, &Parameter::name) || !most.is_number_integer() || most.get<int64_t>() < 1 ||
-            most.get<int64_t>() > static_cast<int64_t>(kMaxValue))
-        {
-            return refuse("invalid_parameter");
-        }
-
-        parameter.kind = kind->second;
-        parameter.most = most.get<std::size_t>();
-
-        auto sample = clean_text(text_of(texts, "sample"), parameter.most);
-
-        if (!sample)
-        {
-            return refuse("invalid_parameter");
-        }
-
-        parameter.sample = *sample;
-        read.parameters.push_back(std::move(parameter));
+        return color;
     }
 
-    json parts = content.contains("parts") ? content["parts"] : json::array();
-
-    if (!parts.is_array() || parts.empty() || parts.size() > kMaxParts)
+    // A text in its languages, only the ones the template has. What is empty isn't kept, the mail has the text of its first language there
+    Texts texts_of(const json &given, const Template &content, std::size_t most, bool lines, const char *word)
     {
-        return refuse(parts.is_array() && parts.empty() ? "no_parts" : "too_many_parts");
+        Texts texts;
+
+        if (!given.is_object())
+        {
+            throw Refused{word};
+        }
+
+        for (const auto &[language, value] : given.items())
+        {
+            auto text = !value.is_string() ? std::nullopt : lines ? ansekai::game_mail::clean_text(value.get<std::string>(), most) : ansekai::game_mail::clean_line(value.get<std::string>(), most);
+
+            if (!std::ranges::contains(content.languages, language))
+            {
+                throw Refused{"invalid_language"};
+            }
+
+            if (!text)
+            {
+                throw Refused{word};
+            }
+
+            if (!blank(*text))
+            {
+                texts.emplace(language, std::move(*text));
+            }
+        }
+
+        return texts;
     }
 
-    for (const json &one : parts)
+    // One part, with its words or in a mail with a code with the name of the ones it stands for
+    Part part_of(const json &one, const Template &content, bool codes)
     {
-        auto type = only_texts(one, {"type", "text", "url", "image"}) ? std::ranges::find(kTypes, std::string_view(text_of(one, "type")), &std::pair<std::string_view, Part::Type>::first) : kTypes.end();
+        auto kind = one.is_object() ? std::ranges::find(kinds(), std::string_view(text_of(one, "type")), &Kind::name) : kinds().end();
 
-        if (type == kTypes.end())
+        if (kind == kinds().end())
         {
-            return refuse("invalid_part");
+            throw Refused{"invalid_part"};
         }
 
-        Part part{.type = type->second, .text = "", .url = "", .image = ""};
-        std::size_t most = part.type == Part::Type::Heading  ? kMaxHeading
-                           : part.type == Part::Type::Text   ? kMaxText
-                           : part.type == Part::Type::Button ? kMaxLabel
-                           : part.type == Part::Type::Code   ? kMaxCode
-                                                             : kMaxAlt;
-        auto text = part.type == Part::Type::Text ? clean_text(text_of(one, "text"), most) : clean_line(text_of(one, "text"), most);
-        bool needs_text = part.type != Part::Type::Line && part.type != Part::Type::Space && part.type != Part::Type::Image;
+        Part part = kind->fresh;
+        bool ours = codes && kind->needs_text;
 
-        if (!text || (needs_text && text->find_first_not_of(" \n") == std::string::npos))
+        for (const auto &[name, value] : one.items())
         {
-            return refuse("invalid_text");
+            auto number = std::ranges::find(kind->numbers, std::string_view(name), &Number::name);
+
+            if (number != kind->numbers.end())
+            {
+                if (!value.is_number_integer() || value.get<int64_t>() < number->least || value.get<int64_t>() > number->most)
+                {
+                    throw Refused{"invalid_part"};
+                }
+
+                part.*number->place = value.get<int>();
+                continue;
+            }
+
+            bool known = name == "type" || (name == "text" && kind->most > 0 && !codes) || (name == "role" && ours) || (name == "url" && part.type == Part::Type::Button) ||
+                         (name == "image" && part.type == Part::Type::Image) || (name == "ink" && kind->has_ink) || (name == "fill" && kind->has_fill) || (name == "wide" && kind->has_wide) ||
+                         (name == "align" && part.type != Part::Type::Line && part.type != Part::Type::Space);
+
+            if (!known || (name == "wide" ? !value.is_boolean() : name != "text" && !value.is_string()))
+            {
+                throw Refused{"invalid_part"};
+            }
         }
 
-        part.text = part.type == Part::Type::Line || part.type == Part::Type::Space ? "" : *text;
+        part.ink = kind->has_ink ? color_of(one, "ink", part.ink) : "";
+        part.fill = kind->has_fill ? color_of(one, "fill", part.fill) : "";
+        part.wide = one.value("wide", false);
+        part.align = one.contains("align") ? text_of(one, "align") : part.align;
+
+        if (part.align != "left" && part.align != "center" && part.align != "right")
+        {
+            throw Refused{"invalid_part"};
+        }
+
+        if (ours)
+        {
+            part.role = text_of(one, "role");
+
+            // The code stands in its box, the other words in texts
+            if (!std::ranges::contains(ansekai::game_mail::kCodeRoles, part.role) || (part.type == Part::Type::Code) != (part.role == "code") ||
+                (part.type != Part::Type::Code && part.type != Part::Type::Text && part.type != Part::Type::Heading))
+            {
+                throw Refused{"invalid_part"};
+            }
+
+            if (ansekai::game_mail::contrast(part.ink, part.fill.empty() ? content.card : part.fill) < kReadable)
+            {
+                throw Refused{"hard_to_read"};
+            }
+
+            return part;
+        }
+
+        if (kind->most > 0 && !codes)
+        {
+            part.text = texts_of(one.contains("text") ? one["text"] : json::object(), content, kind->most, part.type == Part::Type::Text, "invalid_text");
+
+            if (kind->needs_text && !part.text.contains(content.language))
+            {
+                throw Refused{"invalid_text"};
+            }
+        }
 
         if (part.type == Part::Type::Button)
         {
             part.url = text_of(one, "url");
 
-            if (!valid_url(part.url, read.parameters))
+            if (!valid_url(part.url, content.parameters))
             {
-                return refuse("invalid_url");
+                throw Refused{"invalid_url"};
             }
         }
 
@@ -518,31 +298,355 @@ std::optional<Template> ansekai::game_mail::read_template(const json &content, s
 
             if (!ansekai::core::is_uuid(part.image))
             {
-                return refuse("invalid_image");
+                throw Refused{"invalid_image"};
             }
         }
 
-        read.parts.push_back(std::move(part));
+        return part;
     }
 
-    std::size_t texts = read.subject.size();
-
-    for (const Part &part : read.parts)
+    void read_rows(const json &content, Template &read, bool codes)
     {
-        texts += part.text.size() + part.url.size();
+        json rows = content.contains("rows") ? content["rows"] : json::array();
+        std::size_t parts = 0;
+
+        if (!rows.is_array())
+        {
+            throw Refused{"invalid_template"};
+        }
+
+        for (const json &row : rows)
+        {
+            if (!row.is_array() || row.empty() || row.size() > kMaxBeside)
+            {
+                throw Refused{"invalid_part"};
+            }
+
+            if ((parts += row.size()) > kMaxParts)
+            {
+                throw Refused{"too_many_parts"};
+            }
+
+            auto &beside = read.rows.emplace_back();
+
+            for (const json &one : row)
+            {
+                beside.push_back(part_of(one, read, codes));
+            }
+        }
+
+        if (parts == 0)
+        {
+            throw Refused{"no_parts"};
+        }
+
+        if (ansekai::game_mail::images_of(read).size() > kMaxImages || std::ranges::count(read.rows | std::views::join, Part::Type::Image, &Part::type) > kMaxPictures)
+        {
+            throw Refused{"too_many_images"};
+        }
     }
 
-    if (texts > kMaxTexts)
+    std::vector<Parameter> read_parameters(const json &content)
     {
-        return refuse("mail_too_large");
+        std::vector<Parameter> read;
+        json parameters = content.contains("parameters") ? content["parameters"] : json::array();
+
+        if (!parameters.is_array() || parameters.size() > kMaxParameters)
+        {
+            throw Refused{"too_many_parameters"};
+        }
+
+        for (const json &one : parameters)
+        {
+            Parameter parameter;
+            json texts = one.is_object() ? one : json(nullptr);
+            json most = texts.is_object() && texts.contains("most") ? texts["most"] : json(100);
+
+            if (texts.is_object())
+            {
+                texts.erase("most");
+            }
+
+            auto kind = only_texts(texts, {"name", "kind", "sample"}) ? std::ranges::find(kKinds, std::string_view(text_of(texts, "kind")), &std::pair<std::string_view, ParameterKind>::first) : kKinds.end();
+
+            parameter.name = text_of(texts, "name");
+
+            if (kind == kKinds.end() || !valid_name(parameter.name) || std::ranges::contains(read, parameter.name, &Parameter::name) || !most.is_number_integer() || most.get<int64_t>() < 1 ||
+                most.get<int64_t>() > static_cast<int64_t>(kMaxValue))
+            {
+                throw Refused{"invalid_parameter"};
+            }
+
+            parameter.kind = kind->second;
+            parameter.most = most.get<std::size_t>();
+
+            auto sample = ansekai::game_mail::clean_text(text_of(texts, "sample"), parameter.most);
+
+            if (!sample)
+            {
+                throw Refused{"invalid_parameter"};
+            }
+
+            parameter.sample = *sample;
+            read.push_back(std::move(parameter));
+        }
+
+        return read;
     }
 
-    if (images_of(read).size() > kMaxImages)
+    // What 1.21.0 saved had one language, one color for its buttons and nothing beside each other. Its versions stay as they are, a mail may wait with one
+    json from_first(const json &old)
     {
-        return refuse("too_many_images");
+        std::string language = old.contains("language") ? text_of(old, "language") : "en";
+        std::string accent = text_of(old, "accent");
+        json content = {{"languages", {language}}, {"language", language}, {"subject", {{language, old.contains("subject") ? old["subject"] : json("")}}}, {"background", text_of(old, "background")},
+                        {"rows", json::array()}};
+
+        if (language != "en" && language != "tr")
+        {
+            throw Refused{"invalid_language"};
+        }
+
+        if (!ansekai::game_mail::is_color(accent))
+        {
+            throw Refused{"invalid_color"};
+        }
+
+        if (old.contains("parameters"))
+        {
+            content["parameters"] = old["parameters"];
+        }
+
+        if (!old["parts"].is_array())
+        {
+            throw Refused{"no_parts"};
+        }
+
+        for (const json &one : old["parts"])
+        {
+            if (!only_texts(one, {"type", "text", "url", "image"}))
+            {
+                throw Refused{"invalid_part"};
+            }
+
+            json part = one;
+            std::string type = text_of(one, "type");
+
+            if (type == "line" || type == "space")
+            {
+                part.erase("text");
+            }
+            else if (part.contains("text"))
+            {
+                part["text"] = {{language, part["text"]}};
+            }
+
+            if (type != "button")
+            {
+                part.erase("url");
+            }
+            else
+            {
+                part["fill"] = accent;
+                part["ink"] = ansekai::game_mail::letters_on(accent);
+            }
+
+            if (type != "image")
+            {
+                part.erase("image");
+            }
+
+            content["rows"].push_back({std::move(part)});
+        }
+
+        return content;
     }
 
-    return read;
+    bool has_only(const json &object, std::initializer_list<std::string_view> names)
+    {
+        return object.is_object() && std::ranges::all_of(object.items(), [&names](const auto &field) { return std::ranges::contains(names, std::string_view(field.key())); });
+    }
+
+    void read_content(const json &content, Template &read)
+    {
+        json languages = content.contains("languages") ? content["languages"] : json::array();
+
+        for (const json &one : languages.is_array() ? languages : json::array())
+        {
+            std::string language = one.is_string() ? one.get<std::string>() : "";
+
+            if (!ansekai::content::valid_language(language) || std::ranges::contains(read.languages, language) || read.languages.size() >= kMaxLanguages)
+            {
+                throw Refused{read.languages.size() >= kMaxLanguages ? "too_many_languages" : "invalid_language"};
+            }
+
+            read.languages.push_back(std::move(language));
+        }
+
+        read.language = text_of(content, "language");
+
+        if (!std::ranges::contains(read.languages, read.language))
+        {
+            throw Refused{"invalid_language"};
+        }
+
+        std::string missing = content.contains("missing") ? text_of(content, "missing") : "default";
+
+        if ((missing != "default" && missing != "stop") || (content.contains("warn") && !content["warn"].is_boolean()))
+        {
+            throw Refused{"invalid_template"};
+        }
+
+        read.stops = missing == "stop";
+        read.warns = content.value("warn", true);
+        read.subject = texts_of(content.contains("subject") ? content["subject"] : json(nullptr), read, kMaxSubject, false, "invalid_subject");
+
+        if (!read.subject.contains(read.language))
+        {
+            throw Refused{"invalid_subject"};
+        }
+
+        read.background = color_of(content, "background", "#f6f3ee");
+        read.card = color_of(content, "card", "#ffffff");
+        read.parameters = read_parameters(content);
+        read_rows(content, read, false);
+
+        std::size_t all = 0;
+
+        for (const std::string &language : read.languages)
+        {
+            auto size_in = [&language](const Texts &texts) { auto text = texts.find(language); return text == texts.end() ? 0 : text->second.size(); };
+            std::size_t texts = size_in(read.subject);
+
+            for (const Part &part : read.rows | std::views::join)
+            {
+                texts += size_in(part.text) + part.url.size();
+            }
+
+            if (texts > kMaxTexts || (all += texts) > kMaxAllTexts)
+            {
+                throw Refused{"mail_too_large"};
+            }
+        }
+    }
+
+    std::string lower(std::string_view text)
+    {
+        std::string out(text);
+
+        std::ranges::transform(out, out.begin(), [](unsigned char letter) { return letter == '_' ? '-' : static_cast<char>(std::tolower(letter)); });
+
+        return out;
+    }
+} // namespace
+
+/**
+ * Read a template
+ */
+std::optional<Template> ansekai::game_mail::read_template(const json &content, std::string &wrong)
+{
+    try
+    {
+        bool first = content.is_object() && !content.contains("rows") && !content.contains("languages");
+
+        if (first ? !has_only(content, {"subject", "accent", "background", "language", "parameters", "parts"}) || !content.contains("parts")
+                  : !has_only(content, {"subject", "background", "card", "languages", "language", "missing", "warn", "parameters", "rows"}))
+        {
+            throw Refused{first && has_only(content, {"subject", "accent", "background", "language", "parameters"}) ? "no_parts" : "invalid_template"};
+        }
+
+        Template read;
+        read_content(first ? from_first(content) : content, read);
+
+        return read;
+    }
+    catch (const Refused &refused)
+    {
+        wrong = refused.word;
+        return std::nullopt;
+    }
+}
+
+/**
+ * Read how a mail with a code looks
+ */
+std::optional<Template> ansekai::game_mail::read_code_design(const json &content, std::string &wrong)
+{
+    try
+    {
+        if (!has_only(content, {"background", "card", "rows"}))
+        {
+            throw Refused{"invalid_template"};
+        }
+
+        Template read{.subject = {}, .languages = {"en"}, .language = "en", .background = color_of(content, "background", "#f6f3ee"), .card = color_of(content, "card", "#ffffff"), .parameters = {}, .rows = {}};
+
+        read_rows(content, read, true);
+
+        // All of the words and each of them once, a mail without its code or without the line for who never asked for it isn't one
+        for (std::string_view role : kCodeRoles)
+        {
+            if (std::ranges::count(read.rows | std::views::join, role, &Part::role) != 1)
+            {
+                throw Refused{"words_missing"};
+            }
+        }
+
+        return read;
+    }
+    catch (const Refused &refused)
+    {
+        wrong = refused.word;
+        return std::nullopt;
+    }
+}
+
+/**
+ * How a mail with a code looks at first
+ */
+Template ansekai::game_mail::code_design(const std::string &accent, const std::string &logo, int width)
+{
+    std::string color = is_color(accent) ? accent : "#5b4bff";
+    Template design{.subject = {}, .languages = {"en"}, .language = "en", .background = "#f6f3ee", .card = "#ffffff", .parameters = {}, .rows = {}};
+    auto words = [&design](const char *role, int size, const char *ink, int above, int below)
+    {
+        Part part = kind_of(Part::Type::Text).fresh;
+
+        part.role = role;
+        part.size = size;
+        part.ink = ink;
+        part.above = above;
+        part.below = below;
+        design.rows.push_back({std::move(part)});
+    };
+
+    if (!logo.empty())
+    {
+        Part picture = kind_of(Part::Type::Image).fresh;
+
+        picture.image = logo;
+        picture.width = std::clamp(width, kWidth.least, kWidth.most);
+        picture.corners = 0;
+        picture.below = 22;
+        design.rows.push_back({std::move(picture)});
+    }
+
+    words("what", 17, "#17151f", 0, 10);
+
+    Part code = kind_of(Part::Type::Code).fresh;
+
+    code.role = "code";
+    code.fill = color;
+    code.ink = letters_on(color);
+    code.size = 28;
+    code.corners = 16;
+    code.below = 20;
+    design.rows.push_back({std::move(code)});
+    words("life", 14, "#5d5966", 0, 8);
+    words("not_you", 14, "#5d5966", 0, 8);
+    words("game", 14, "#17151f", 14, 0);
+
+    return design;
 }
 
 /**
@@ -550,8 +654,61 @@ std::optional<Template> ansekai::game_mail::read_template(const json &content, s
  */
 json ansekai::game_mail::template_json(const Template &content)
 {
+    json rows = json::array();
+    bool codes = std::ranges::any_of(content.rows | std::views::join, [](const Part &part) { return !part.role.empty(); });
+
+    for (const auto &beside : content.rows)
+    {
+        json row = json::array();
+
+        for (const Part &part : beside)
+        {
+            const Kind &kind = kind_of(part.type);
+            json one = {{"type", std::string(kind.name)}};
+
+            for (const auto &[name, value] : {std::pair<const char *, const std::string &>{"url", part.url}, {"image", part.image}, {"role", part.role}, {"ink", part.ink}, {"fill", part.fill}})
+            {
+                if (!value.empty())
+                {
+                    one[name] = value;
+                }
+            }
+
+            if (kind.most > 0 && part.role.empty() && !codes)
+            {
+                one["text"] = part.text.empty() ? json::object() : json(part.text);
+            }
+
+            for (const Number &number : kind.numbers)
+            {
+                one[std::string(number.name)] = part.*number.place;
+            }
+
+            if (part.type != Part::Type::Line && part.type != Part::Type::Space)
+            {
+                one["align"] = part.align;
+            }
+
+            if (kind.has_wide)
+            {
+                one["wide"] = part.wide;
+            }
+
+            row.push_back(std::move(one));
+        }
+
+        rows.push_back(std::move(row));
+    }
+
+    json saved = {{"background", content.background}, {"card", content.card}, {"rows", rows}};
+
+    // The words of a mail with a code are of this server, and so is everything that is about them
+    if (codes)
+    {
+        return saved;
+    }
+
     json parameters = json::array();
-    json parts = json::array();
 
     for (const Parameter &parameter : content.parameters)
     {
@@ -559,22 +716,62 @@ json ansekai::game_mail::template_json(const Template &content)
                               {"sample", parameter.sample}, {"most", parameter.most}});
     }
 
-    for (const Part &part : content.parts)
+    saved.update({{"subject", content.subject}, {"languages", content.languages}, {"language", content.language}, {"missing", content.stops ? "stop" : "default"}, {"warn", content.warns},
+                  {"parameters", parameters}});
+
+    return saved;
+}
+
+/**
+ * What a small picture of a template needs
+ */
+json ansekai::game_mail::template_card(const Template &content)
+{
+    Template card = content;
+    auto only = [&content](Texts &texts) { std::erase_if(texts, [&content](const auto &text) { return text.first != content.language; }); };
+
+    card.rows.resize(std::min(card.rows.size(), kCardRows));
+    card.languages = {content.language};
+    only(card.subject);
+
+    for (Part &part : card.rows | std::views::join)
     {
-        json one = {{"type", std::string(std::ranges::find(kTypes, part.type, &std::pair<std::string_view, Part::Type>::second)->first)}};
-
-        for (const auto &[name, value] : {std::pair<const char *, const std::string &>{"text", part.text}, {"url", part.url}, {"image", part.image}})
-        {
-            if (!value.empty())
-            {
-                one[name] = value;
-            }
-        }
-
-        parts.push_back(std::move(one));
+        only(part.text);
     }
 
-    return {{"subject", content.subject}, {"accent", content.accent}, {"background", content.background}, {"language", content.tr ? "tr" : "en"}, {"parameters", parameters}, {"parts", parts}};
+    return template_json(card);
+}
+
+/**
+ * The language of a mail
+ */
+std::optional<std::string> ansekai::game_mail::pick_language(const Template &content, std::string_view asked)
+{
+    if (asked.empty())
+    {
+        return content.language;
+    }
+
+    std::string wanted = lower(asked);
+    std::string base = wanted.substr(0, wanted.find('-'));
+    auto first = [&content](auto fits) { auto found = std::ranges::find_if(content.languages, fits); return found == content.languages.end() ? std::nullopt : std::optional(*found); };
+
+    if (auto same = first([&](const std::string &one) { return lower(one) == wanted; }))
+    {
+        return same;
+    }
+
+    if (auto close = first([&](const std::string &one) { return lower(one) == base; }))
+    {
+        return close;
+    }
+
+    if (auto close = first([&](const std::string &one) { return lower(one).substr(0, one.find('-')) == base; }))
+    {
+        return close;
+    }
+
+    return content.stops ? std::nullopt : std::optional(content.language);
 }
 
 /**
@@ -584,7 +781,7 @@ std::vector<std::string> ansekai::game_mail::images_of(const Template &content)
 {
     std::vector<std::string> images;
 
-    for (const Part &part : content.parts)
+    for (const Part &part : content.rows | std::views::join)
     {
         if (!part.image.empty() && !std::ranges::contains(images, part.image))
         {
@@ -628,18 +825,27 @@ std::optional<std::map<std::string, std::string>> ansekai::game_mail::read_value
         values.emplace(parameter.name, *value);
     }
 
-    // The value of a link stays in its place of the address, ".." would lead to another page
-    for (const Part &part : content.parts)
+    // The value of a link stays in its place of the address, ".." would lead to another page and a very long one to none
+    auto bad = [&](const Part &part)
     {
-        if (part.type == Part::Type::Button && steps_out(filled_url(part.url, content.parameters, values)))
+        try
         {
-            wrong = "bad_param";
-            name = std::ranges::find(content.parameters, ParameterKind::Link, &Parameter::kind) != content.parameters.end()
-                       ? std::ranges::find(content.parameters, ParameterKind::Link, &Parameter::kind)->name
-                       : "";
-
-            return std::nullopt;
+            return part.type == Part::Type::Button && steps_out(filled_url(part.url, content.parameters, values));
         }
+        catch (const TooLarge &)
+        {
+            return true;
+        }
+    };
+
+    if (std::ranges::any_of(content.rows | std::views::join, bad))
+    {
+        auto link = std::ranges::find(content.parameters, ParameterKind::Link, &Parameter::kind);
+
+        wrong = "bad_param";
+        name = link != content.parameters.end() ? link->name : "";
+
+        return std::nullopt;
     }
 
     name.clear();
@@ -660,202 +866,4 @@ std::map<std::string, std::string> ansekai::game_mail::samples(const Template &c
     }
 
     return values;
-}
-
-/**
- * Write a mail from a template
- */
-Written ansekai::game_mail::write_template(const Template &content, const std::map<std::string, std::string> &values, const std::map<std::string, std::string> &pictures, const Footer &footer)
-{
-    Written mail;
-    std::string rows;
-
-    // A long name in it is cut and stops no mail
-    mail.subject = first_letters(clean_line(filled(content.subject, content.parameters, values), 100000).value_or(""), kMaxSubjectLetters);
-
-    std::ptrdiff_t lines = 0;
-
-    for (const Part &part : content.parts)
-    {
-        if (rows.size() > kMaxMail || mail.text.size() > kMaxMail)
-        {
-            throw TooLarge("a mail with its values in it is too large");
-        }
-
-        std::string text = without_gaps(filled(part.text, content.parameters, values));
-
-        lines += std::ranges::count(text, '\n');
-
-        if (lines > kMaxLines)
-        {
-            throw TooLarge("a mail has too many lines");
-        }
-
-        switch (part.type)
-        {
-        case Part::Type::Heading:
-            rows += row(html_text(text), std::string(kFont) + "padding:0 0 12px;font-size:26px;line-height:1.25;font-weight:700;color:#17151f");
-            mail.text += text + "\n\n";
-            break;
-        case Part::Type::Text:
-            rows += row(html_text(text), std::string(kFont) + "padding:0 0 16px;font-size:16px;line-height:1.55;color:#3d3a46");
-            mail.text += text + "\n\n";
-            break;
-        case Part::Type::Button:
-        {
-            std::string url = filled_url(part.url, content.parameters, values);
-
-            rows += row(std::format("<a href=\"{}\" style=\"{}display:inline-block;padding:13px 24px;border-radius:999px;background:{};color:{};font-size:16px;font-weight:600;text-decoration:none\">{}</a>",
-                                    html_text(url), kFont, content.accent, letters_on(content.accent), html_text(text)),
-                        "padding:8px 0 20px");
-            mail.text += text + ": " + url + "\n\n";
-            break;
-        }
-        case Part::Type::Code:
-            rows += code_row(html_text(text));
-            mail.text += text + "\n\n";
-            break;
-        case Part::Type::Image:
-        {
-            auto picture = pictures.find(part.image);
-
-            if (picture != pictures.end())
-            {
-                rows += row(std::format("<img src=\"{}\" alt=\"{}\" width=\"496\" style=\"display:block;width:100%;max-width:496px;height:auto;border-radius:14px\">", html_text(picture->second), html_text(text)),
-                            "padding:0 0 18px");
-            }
-
-            mail.text += text.empty() ? "" : "[" + text + "]\n\n";
-            break;
-        }
-        case Part::Type::Line:
-            rows += row("<div style=\"height:1px;background:#e4dfd6;font-size:0;line-height:0\">&nbsp;</div>", "padding:8px 0 22px");
-            mail.text += "---\n\n";
-            break;
-        case Part::Type::Space:
-            rows += row("&nbsp;", "height:24px;font-size:0;line-height:24px");
-            break;
-        }
-    }
-
-    // Always the last thing and in letters that can be read on the color a developer picked. The first link asks about the kind, the second about the address
-    std::string game = clean_line(footer.game, 200).value_or("");
-    std::string why = content.tr ? "Bu mail " + game + " oyununda hesabın olduğu için geldi." : "You get this mail because you have an account in " + game + ".";
-    std::string kind = content.tr ? "Bu tipte mail istemiyorum" : "No more mails of this kind";
-    std::string address = content.tr ? "Bu adresten mail istemiyorum" : "No more mails from this address";
-    std::string color = letters_on(content.background);
-    auto link = [&color](const std::string &to, const std::string &words)
-    {
-        return std::format("<a href=\"{}\" style=\"color:{};text-decoration:underline\">{}</a>", html_text(to), color, html_text(words));
-    };
-
-    mail.html = frame(content.background, rows,
-                      std::format("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed;max-width:560px\"><tr><td align=\"center\" "
-                                  "style=\"overflow-wrap:anywhere;{}padding:20px 12px 0;font-size:13px;line-height:1.7;color:{}\">{}<br>{}<br>{} &nbsp; {}</td></tr></table>",
-                                  kFont, color, html_text(why), html_text(footer.address), link(footer.link, kind), link(footer.link + "&c=address", address)));
-
-    if (mail.html.size() > kMaxMail)
-    {
-        throw TooLarge("a mail is too large");
-    }
-
-    mail.text += "--\n" + why + "\n" + kind + ": " + footer.link + "\n" + address + ": " + footer.link + "&c=address\n";
-
-    return mail;
-}
-
-/**
- * Write a mail with a code
- */
-Written ansekai::game_mail::write_code(const std::string &subject, const std::string &what, const std::string &code, const std::vector<std::string> &notes, const std::string &game,
-                                       const std::string &accent, const std::string &logo)
-{
-    Written mail{.subject = subject, .text = what + "\n\n" + code + "\n\n", .html = ""};
-    std::string color = valid_color(accent) ? accent : "#5b4bff";
-    std::string rows = logo.empty() ? "" : row(std::format("<img src=\"{}\" alt=\"{}\" height=\"56\" style=\"display:block;height:56px;width:auto\">", html_text(logo), html_text(game)), "padding:0 0 22px");
-
-    rows += row(html_text(what), std::string(kFont) + "padding:0 0 10px;font-size:17px;line-height:1.5;color:#17151f");
-    rows += row(std::format("<div style=\"display:inline-block;padding:16px 26px;border-radius:16px;background:{};color:{};font-family:Menlo,Consolas,monospace;font-size:28px;font-weight:700;"
-                            "letter-spacing:3px\">{}</div>",
-                            color, letters_on(color), html_text(code)),
-                "padding:8px 0 20px");
-
-    for (const std::string &note : notes)
-    {
-        rows += row(html_text(note), std::string(kFont) + "padding:0 0 8px;font-size:14px;line-height:1.5;color:#5d5966");
-        mail.text += note + "\n\n";
-    }
-
-    rows += row(html_text(game), std::string(kFont) + "padding:14px 0 0;font-size:14px;font-weight:600;color:#17151f");
-    mail.text += game + "\n";
-    mail.html = frame("#f6f3ee", rows);
-
-    return mail;
-}
-
-/**
- * Keep what a PNG needs
- */
-std::optional<Picture> ansekai::game_mail::clean_png(std::string_view data)
-{
-    constexpr std::string_view kSignature("\x89PNG\r\n\x1a\n", 8);
-    constexpr std::array<std::string_view, 5> kKept{"IHDR", "PLTE", "tRNS", "IDAT", "IEND"};
-
-    if (!data.starts_with(kSignature))
-    {
-        return std::nullopt;
-    }
-
-    Picture picture{.data = std::string(kSignature), .width = 0, .height = 0};
-    bool pixels = false;
-
-    for (std::size_t at = kSignature.size(); data.size() - at >= 12;)
-    {
-        std::size_t size = number_at(data, at);
-
-        if (size > data.size() - at - 12)
-        {
-            return std::nullopt;
-        }
-
-        std::string_view type = data.substr(at + 4, 4);
-        std::string_view chunk = data.substr(at, size + 12);
-
-        // The sum over the name and the bytes of a chunk, one that was changed on the way is no picture
-        if (sum_of(chunk.substr(4, size + 4)) != number_at(chunk, size + 8))
-        {
-            return std::nullopt;
-        }
-
-        if ((at == kSignature.size()) != (type == "IHDR"))
-        {
-            return std::nullopt;
-        }
-
-        if (type == "IHDR")
-        {
-            uint32_t width = size == 13 ? number_at(chunk, 8) : 0;
-            uint32_t height = size == 13 ? number_at(chunk, 12) : 0;
-
-            // A few bytes can be a picture of a billion points, which every mail app would unpack
-            if (width == 0 || height == 0 || width > static_cast<uint32_t>(kMaxPictureSide) || height > static_cast<uint32_t>(kMaxPictureSide))
-            {
-                return std::nullopt;
-            }
-
-            picture.width = static_cast<int>(width);
-            picture.height = static_cast<int>(height);
-        }
-
-        pixels = pixels || type == "IDAT";
-        picture.data += std::ranges::contains(kKept, type) ? chunk : std::string_view();
-        at += size + 12;
-
-        if (type == "IEND")
-        {
-            return pixels ? std::optional(std::move(picture)) : std::nullopt;
-        }
-    }
-
-    return std::nullopt;
 }

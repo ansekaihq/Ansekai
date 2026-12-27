@@ -50,7 +50,7 @@ Source folder: [auth/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/au
 - Server component vs client component: files with `"use client"` keep state in the browser; the others read data on the server and pass plain props down.
 - `router.refresh()`: after a save, the card asks Next.js to re-read the server components.
 - Replace-whole-list save: Google clients are sent as a full list each time.
-- Email verified: the player proved the email with a code from a mail of the game. The codes need an address on the [Mail page](../frontend-dashboard-game-mail/README.md).
+- Email verified: the player proved the email with a code from a mail of the game. The codes need an address on the [Mail tab of the settings](../frontend-dashboard-game-settings/part-2.md). How these mails look is designed on the [Mail page](../frontend-dashboard-game-mail/README.md).
 - Two-step remove: Remove, then confirm or Keep.
 - Debounce: the guest preview waits 300 ms, the user search 250 ms.
 - Front end limits are only convenience; the backend must enforce them.

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -8,18 +9,30 @@ import { getBilling, getGame } from "@/lib/auth";
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
 import { DeployKeys } from "./deploy-keys";
+import { MailAccounts } from "./mail-accounts";
 import { RoomRegions } from "./room-regions";
+import own from "./settings.module.css";
 
 export const metadata: Metadata = {
   title: "Settings · Ansekai",
 };
 
+const tabs = [
+  { id: "general", label: "General" },
+  { id: "regions", label: "Room regions" },
+  { id: "mail", label: "Mail" },
+  { id: "keys", label: "Deploy keys" },
+];
+
+type Asked = Promise<{ tab?: string | string[] }>;
+
 function createdOn(date: string) {
   return new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 }
 
-async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
-  const { gameId } = await params;
+async function Settings({ params, searchParams }: { params: Promise<{ gameId: string }>; searchParams: Asked }) {
+  const [{ gameId }, { tab: asked }] = await Promise.all([params, searchParams]);
+  const tab = tabs.find((one) => one.id === asked)?.id ?? "general";
   const [game, billing] = await Promise.all([getGame(gameId), getBilling()]);
 
   if (!game) {
@@ -31,39 +44,52 @@ async function Settings({ params }: { params: Promise<{ gameId: string }> }) {
       <h1 className={styles.title}>Settings</h1>
       <p className={styles.subtitle}>What holds for the whole game.</p>
 
-      <section className={styles.card}>
-        <h2>Game</h2>
+      <nav className={own.tabs} aria-label="Settings">
+        {tabs.map((one) => (
+          <Link key={one.id} href={one.id === "general" ? `/dashboard/games/${game.id}/settings` : `/dashboard/games/${game.id}/settings?tab=${one.id}`} aria-current={one.id === tab ? "page" : undefined} scroll={false}>
+            {one.label}
+          </Link>
+        ))}
+      </nav>
 
-        <dl className={styles.facts}>
-          <div>
-            <dt>Name</dt>
-            <dd>{game.name}</dd>
-          </div>
-          <div>
-            <dt>Region</dt>
-            <dd>{game.region || "This server"}</dd>
-          </div>
-          <div>
-            <dt>Created</dt>
-            <dd>{createdOn(game.createdAt)}</dd>
-          </div>
-        </dl>
+      {tab === "general" && (
+        <>
+          <section className={styles.card}>
+            <h2>Game</h2>
 
-        <p className={styles.hint}>The game and its saves stay in its region for good. Rooms can run in more regions, pick them below.</p>
-      </section>
+            <dl className={styles.facts}>
+              <div>
+                <dt>Name</dt>
+                <dd>{game.name}</dd>
+              </div>
+              <div>
+                <dt>Region</dt>
+                <dd>{game.region || "This server"}</dd>
+              </div>
+              <div>
+                <dt>Created</dt>
+                <dd>{createdOn(game.createdAt)}</dd>
+              </div>
+            </dl>
 
-      {billing.enabled && <SpendLimit gameId={game.id} initial={billing.overage} />}
-      <RoomRegions gameId={game.id} />
-      <DeployKeys gameId={game.id} />
-      <DeleteGame gameId={game.id} name={game.name} />
+            <p className={styles.hint}>The game and its saves stay in its region for good. Rooms can run in more regions, pick them on the next tab.</p>
+          </section>
+
+          {billing.enabled && <SpendLimit gameId={game.id} initial={billing.overage} />}
+          <DeleteGame gameId={game.id} name={game.name} />
+        </>
+      )}
+      {tab === "regions" && <RoomRegions gameId={game.id} />}
+      {tab === "mail" && <MailAccounts gameId={game.id} />}
+      {tab === "keys" && <DeployKeys gameId={game.id} />}
     </>
   );
 }
 
-export default function SettingsPage({ params }: PageProps<"/dashboard/games/[gameId]/settings">) {
+export default function SettingsPage({ params, searchParams }: PageProps<"/dashboard/games/[gameId]/settings">) {
   return (
     <Suspense fallback={null}>
-      <Settings params={params} />
+      <Settings params={params} searchParams={searchParams as Asked} />
     </Suspense>
   );
 }

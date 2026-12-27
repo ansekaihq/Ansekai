@@ -94,7 +94,7 @@ Tarayıcıda (ve testlerde `node --test` ile) çalışan düz TypeScript. Thread
 `node --test src/lib/kumi/*.test.ts` çalıştır (`Ansekai/frontend/package.json` içindeki `test` script'i).
 
 - `compile.test.ts`: üretilen metin, satır haritası, problemler ve katalogdaki her node'u desteklediği her kind'da derleyen bir test.
-- `import.test.ts`: elle yazılmış Luau'dan grafa, hata satırları, gidiş-dönüşler (derle, içe aktar, derle: aynı şekil) ve şablonunu ve parametrelerini koruyan bir e-posta.
+- `import.test.ts`: elle yazılmış Luau'dan grafa, hata satırları, gidiş-dönüşler (derle, içe aktar, derle: aynı şekil) ve şablonunu, dilini ve parametrelerini koruyan bir e-posta.
 - `layout.test.ts`: çakışma yok, teller soldan sağa, tidy idempotent.
 - `LUAU_COMPILE` ortam değişkenini `luau-compile` programına ayarlarsan, derleyici ve içe aktarıcı çıktıları gerçek Luau derleyicisiyle de kontrol edilir.
 

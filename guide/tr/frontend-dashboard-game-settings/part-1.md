@@ -1,63 +1,70 @@
-# frontend-dashboard-game-settings — bölüm 1: oyunun Settings sayfası (sayfa, deploy key'ler, oda bölgeleri)
+# frontend-dashboard-game-settings — bölüm 1: oyunun Settings sayfası (sayfa, oda bölgeleri, deploy key'ler)
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir: geliştiriciler bir web panelinde (dashboard) bir "oyun" oluşturur, Ansekai da o oyun için sunucuları, kayıtları (save), odaları ve script'leri çalıştırır. Bu bölüm, o panelde **tek bir oyunun Settings sayfasıdır**; URL'si `/dashboard/games/<gameId>/settings`. Bir Next.js (React) sayfasıdır. Tek bir klasörde üç dosyası vardır:
+Ansekai bir oyun backend'idir: geliştiriciler bir web panelinde (dashboard) bir "oyun" oluşturur, Ansekai da o oyun için sunucuları, kayıtları (save), odaları ve script'leri çalıştırır. Bu bölüm, o panelde **tek bir oyunun Settings sayfasıdır**; URL'si `/dashboard/games/<gameId>/settings`. Dört sekmeli bir Next.js (React) sayfasıdır. Klasörün üç dosyası burada anlatılır, Mail sekmesi [bölüm 2'dedir](part-2.md):
 
-- `page.tsx` sayfanın kendisidir. Sunucuda çalışır, oyunu yükler ve kartları alt alta dizer.
+- `page.tsx` sayfanın kendisidir. Sunucuda çalışır, oyunu yükler ve açık sekmenin kartlarını gösterir.
 - `room-regions.tsx` oyunun **odalarının** hangi **bölgelerde** (region) açılabileceğini seçtiğiniz karttır. (Bölge, tek bir yerdeki sunucu grubudur, örneğin Frankfurt. Oda, oyuncuların katıldığı canlı bir maç ya da oturumdur. Oyunun kayıtları kalıcı olarak "home" (ana) bölgesinde kalır.)
 - `deploy-keys.tsx` **deploy key** oluşturduğunuz karttır. Deploy key, bir aracın (Ansekai CLI ya da bir CI işi gibi) kod göndermek için kullandığı gizli bir metindir: plugin'ler (sunucuda çalışan Luau script'leri), oda şablonları ve loop'lar (zamanlayıcıyla çalışan kod). Anahtar yalnızca bu oyunun koduna erişir, hesabın geri kalanına asla erişmez.
 
-İki client kartı da backend ile `fetch` kullanarak `/api/...` URL'leri üzerinden konuşur. Bu API route'larının dosyaları bu klasörde yoktur ve frontend kaynağında bu adlarla bir `app/api` klasörü de yoktur. `next.config.ts` içinde her `/api/:path*` isteğini backend'e (Ansekai ana sunucusu) `${backendUrl}/api/:path*` adresine ileten bir rewrite vardır; yani bu route'lar backend'de yaşar.
+Client kartları backend ile `fetch` kullanarak `/api/...` URL'leri üzerinden konuşur. Bu API route'larının dosyaları bu klasörde yoktur ve frontend kaynağında bu adlarla bir `app/api` klasörü de yoktur. `next.config.ts` içinde her `/api/:path*` isteğini backend'e (Ansekai ana sunucusu) `${backendUrl}/api/:path*` adresine ileten bir rewrite vardır; yani bu route'lar backend'de yaşar.
 
 ## Baştan sona nasıl çalışır
 
 ```
-browser opens /dashboard/games/<id>/settings
+browser opens /dashboard/games/<id>/settings?tab=<tab>
         |
-  page.tsx (server): await params -> getGame(id) + getBilling()   (in parallel)
+  page.tsx (server): await params + searchParams -> getGame(id) + getBilling()   (in parallel)
         |  no game? redirect("/dashboard")
         v
-  renders: title, "Game" facts card,
+  renders: title, the row of tabs, and one of them:
+  general  "Game" facts card,
            SpendLimit (only if billing.enabled),
-           <RoomRegions gameId>   (client)  -> GET /api/game/rooms/regions?id=
+           <DeleteGame>
+  regions  <RoomRegions gameId>   (client)  -> GET /api/game/rooms/regions?id=
                                             -> GET /api/billing
                                             -> timePing() to each region probe
                                             -> POST /api/game/rooms/regions  (on click)
                                             -> POST /api/billing/extra-regions (Solo switch)
-           <DeployKeys gameId>    (client)  -> GET  /api/deploy-keys?gameId=
+  mail     <MailAccounts gameId>  (client)  -> /api/game/mail...   (part 2)
+  keys     <DeployKeys gameId>    (client)  -> GET  /api/deploy-keys?gameId=
                                             -> POST /api/deploy-keys/create | scopes | delete
-           <DeleteGame>
 ```
 
-1. Sunucu sayfası route parametrelerini bekler, sonra oyunu ve billing (faturalama) bilgisini aynı anda yükler.
+1. Sunucu sayfası route parametrelerini ve adresteki sekmeyi bekler, sonra oyunu ve billing (faturalama) bilgisini aynı anda yükler.
 2. Oyun yoksa (ya da kullanıcının görmesine izin yoksa) sayfa `/dashboard` adresine yönlendirir.
-3. İki client kartı da ilk çizimden sonra kendi verisini yükler; böylece sayfa hızlı açılır ve kartlar sonradan dolar.
-4. Kartlardaki her değişiklik hemen kaydedilir, "Save" düğmesi yoktur (istisna: anahtar oluşturmak, bir dialog içindeki formdur).
+3. Yalnızca açık sekmenin kartları çizilir. Bir client kartı ilk çizimden sonra kendi verisini yükler; böylece sayfa hızlı açılır ve kart sonradan dolar.
+4. Bölge ve anahtar değişiklikleri hemen kaydedilir, "Save" düğmesi yoktur (istisna: anahtar oluşturmak, bir dialog içindeki formdur).
 
 ## Dosyalar
 
-### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/page.tsx` — kartları dizen sunucu sayfası
+### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/page.tsx` — sekmeleri taşıyan sunucu sayfası
 
-Bir React Server Component'tir. Oyunu sunucuda okuyan tek dosyadır. Ortak stiller için `../game.module.css`, `@/components/billing/spend-limit` içinden `SpendLimit` kartını ve `../delete-game` içinden `DeleteGame`'i import eder (ikisi de bu parçanın dışındadır).
+Bir React Server Component'tir. Oyunu sunucuda okuyan tek dosyadır. Ortak stiller için `../game.module.css`'i, kendi `settings.module.css`'ini, `@/components/billing/spend-limit` içinden `SpendLimit` kartını ve `../delete-game` içinden `DeleteGame`'i import eder (ikisi de bu parçanın dışındadır).
 
 #### `metadata`
 Next.js sayfa metadata'sı. Tarayıcı sekmesi başlığını "Settings · Ansekai" yapar. Yalnızca Next.js tarafından okunur.
 
+#### `tabs` (sabit)
+Kimlikleri ve etiketleriyle dört sekme: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys". Kimlik adreste `?tab=` olarak durur, General'da yoktur.
+
 #### `createdOn(date: string)`
 Özel (private) yardımcı fonksiyon. ISO tarih metnini "December 21, 2026" gibi uzun bir İngilizce tarihe çevirir; sunucu ve tarayıcı aynı sonucu görsün diye her zaman UTC kullanır. Yalnızca bir kez, "Created" bilgisi için kullanılır.
 
-#### `Settings({ params })` (async, export edilmez)
-Asıl işi yapar. `params` bir Promise'tir (Next.js 15+ tarzı), bu yüzden `gameId`'yi almak için await edilir. Sonra `@/lib/auth` içinden `Promise.all([getGame(gameId), getBilling()])` ile ikisi birden yüklenir. `game` boşsa `redirect("/dashboard")` çağrılır. Aksi halde şunları çizer:
-- bir `h1` "Settings" ve bir alt başlık;
-- bir tanım listesi içeren "Game" kartı: Name, Region (`game.region`, boşsa "This server" metni), Created;
-- oyunun ve kayıtlarının kalıcı olarak kendi bölgesinde kaldığını, odaların ise daha fazla bölgede çalışabileceğini söyleyen bir ipucu;
-- yalnızca `billing.enabled` iken `SpendLimit`; `game.id` ve `billing.overage` değeri `initial` olarak verilir (spend limit, plan üstündeki kullanım için para üst sınırıdır);
-- oyun id'siyle (silme için ayrıca ad ile) `RoomRegions`, `DeployKeys`, `DeleteGame`.
+#### `Settings({ params, searchParams })` (async, export edilmez)
+Asıl işi yapar. `params` ve `searchParams` birer Promise'tir (Next.js 15+ tarzı), bu yüzden `gameId`'yi ve sekmeyi almak için await edilirler. `tabs` içinde olmayan bir sekme General'ı açar. Sonra `@/lib/auth` içinden `Promise.all([getGame(gameId), getBilling()])` ile ikisi birden yüklenir. `game` boşsa `redirect("/dashboard")` çağrılır. Aksi halde bir `h1` "Settings", bir alt başlık ve her sekme için bir bağlantı taşıyan bir `nav` çizer (açık olanda `aria-current="page"`, sayfa zıplamasın diye `scroll={false}`). Altında açık sekme durur:
+- General: bir tanım listesi içeren "Game" kartı: Name, Region (`game.region`, boşsa "This server" metni), Created; ve oyunun ve kayıtlarının kalıcı olarak kendi bölgesinde kaldığını, odaların ise daha fazla bölgede çalışabileceğini söyleyen bir ipucu. Sonra yalnızca `billing.enabled` iken `SpendLimit`; `game.id` ve `billing.overage` değeri `initial` olarak verilir (spend limit, plan üstündeki kullanım için para üst sınırıdır); ve id ile ad verilen `DeleteGame`;
+- Room regions: oyun id'siyle `RoomRegions`;
+- Mail: oyun id'siyle `MailAccounts`, [bölüm 2'ye](part-2.md) bakın;
+- Deploy keys: oyun id'siyle `DeployKeys`.
 Uç durum: billing kapalıyken (ücretsiz beta) spend limit kartı hiç görünmez.
 
-#### `SettingsPage({ params })` (default export)
+#### `SettingsPage({ params, searchParams })` (default export)
 Next.js'in bağladığı sayfa. Üretilmiş `PageProps<"/dashboard/games/[gameId]/settings">` tipiyle yazılmıştır. Async işin akışla gelebilmesi için `Settings`'i `<Suspense fallback={null}>` içine sarar; yüklenirken hiçbir şey gösterilmez. Yalnızca Next.js çağırır.
+
+### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/settings.module.css`
+`.tabs` sınıfını biçimlendirir: kum rengi bir çubukta bir sıra hap, açık olan beyazdır. Küçük ekranda sıra yana kayar.
 
 ### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/room-regions.tsx` — odaların nerede açılabileceğini seç
 
@@ -142,6 +149,8 @@ State: `keys` (yüklenene kadar null), `problem`, `name`, `picked` (yeni anahtar
 - Bir deploy key'in secret'ı, oluşturulduktan sonra yalnızca React state'inde bulunur. Dialog'u kapatmak onu kalıcı olarak kaybettirir; tekrar okumanın yolu yoktur.
 - Bir anahtarın son scope'u kaldırılamaz (hem düğme hem `toggle` reddeder). Sunucu da doğrular (`invalid_scopes`).
 - Bölgeler için `toggle` iyimserdir (optimistic): işaret, sunucu cevap vermeden önce hareket eder.
+- `tabs` içindeki kimlikler birer adrestir. Mail sayfası ve e-posta düzenleyicisi `?tab=mail`'e bağlanır; adı değişen bir kimlik orada hata vermeden General'ı açar.
+- Bir sekmede yazılanlar başka bir sekme açılınca kaybolur, kartı artık çizilmez.
 - `page.tsx` olmayan bir oyun için `/dashboard` adresine yönlendirir; burada bir "not found" sayfası yoktur.
 - Tarihler UTC'dir; yerel saatle gece yarısından hemen sonra kullanılan bir anahtar ertesi günü gösterebilir.
 - Client kartları, route dosyaları bu klasörde olmayan `/api/...` URL'lerini çağırır (bunlar `next.config.ts` içindeki `/api/:path*` rewrite'ı ile backend'e iletilir).
@@ -150,7 +159,7 @@ State: `keys` (yüklenene kadar null), `problem`, `name`, `picked` (yeni anahtar
 ## Nasıl değiştirilir
 
 1. **Deploy key'lere yeni bir scope eklemek**: id'sini `Scope` tipine ve bir girdiyi `deploy-keys.tsx` içindeki `scopes`'a ekleyin; listeler ve çipler kendiliğinden uyar. Sunucu da aynı adı kabul etmelidir (backend, bu parçanın dışında). Gerekirse `problems` metnini güncelleyin.
-2. **Settings'e yeni bir kart eklemek**: bu klasörde bir component dosyası oluşturun (veri çekiyorsa client component), `page.tsx` içinde import edin ve `Settings` içinde mevcut kartların arasına yerleştirin. `../game.module.css` içinden `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error` sınıflarını yeniden kullanın.
+2. **Settings'e yeni bir kart eklemek**: bu klasörde bir component dosyası oluşturun (veri çekiyorsa client component), `page.tsx` içinde import edin ve `Settings` içinde ait olduğu sekmeye yerleştirin. Kendi sekmesi olacaksa `tabs` içine bir girdi, `nav`'ın altına bir satır gerekir. `../game.module.css` içinden `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error` sınıflarını yeniden kullanın.
 3. **Bölgeler için yeni bir hata metni eklemek**: backend hata kodunu `room-regions.tsx` içindeki `problems`'a ekleyin.
 4. **Ping renklerini değiştirmek**: `src/lib/ping.ts` içindeki `speedOf`'u (panelle ortaktır) ve `dashboard.module.css` içindeki `data-speed` CSS'ini düzenleyin.
 5. **Anahtar sınırı metnini değiştirmek**: `problems.too_many_keys`'i ve sunucudaki gerçek sınırı düzenleyin.

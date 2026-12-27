@@ -55,7 +55,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, empty the passwords of
 
 ## 3. State and where it lives
 
-- No in-memory state in this module. Everything is in PostgreSQL: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`), plus tables owned by other modules that `purge_game` deletes (37 tables in `kTables`).
+- No in-memory state in this module. Everything is in PostgreSQL: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`), plus tables owned by other modules that `purge_game` deletes (38 tables in `kTables`).
 - No files written here. File rows are deleted; bytes go to the Storage trash and the sweep removes them from Kura.
 - `account_revision` is how other nodes notice a change (they learn via `homes::push_user` and revision checks; exact transport is (unclear: outside this module)).
 
@@ -90,7 +90,7 @@ Delete: soft delete (`deleted_at`), stop local or remote, empty the passwords of
 - `find_game` runs about 9 queries; avoid it in hot paths.
 - Page size 25, page at most 1,000,000, search at most 254 chars.
 - Name at most 60, token days at most 3650, Google clients at most 10.
-- `purge_game` works on 37 tables in steps, ten seconds in one round; a huge game goes over many rounds and holds up nobody meanwhile.
+- `purge_game` works on 38 tables in steps, ten seconds in one round; a huge game goes over many rounds and holds up nobody meanwhile.
 - `account_totals` in `change_plan` runs under the row lock.
 
 ## 8. Tests

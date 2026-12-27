@@ -8,7 +8,7 @@ Ansekai, bu deponun oyun backend platformudur. Web sitesi ve paneli (oyun sahibi
 - `legal`: çerez bildirimi, yasal belge bağlantıları ve ortak yasal sayfa.
 - `motion`: sayfa geçişi, kaydırınca belirme, yumuşak kaydırma, eğilen kart.
 - `pages`: motor sayfalarının, karşılaştırmaların ve rehberlerin şablonu, kullandığı sürgü ve açılır kutuyla birlikte, ve sitenin alt kısmı.
-- `ui`: küçük, yeniden kullanılabilir kontroller (ok, onay kutusu, select, anahtar, diyalog, menü...).
+- `ui`: küçük, yeniden kullanılabilir kontroller (ok, onay kutusu, renk seçici, select, anahtar, diyalog, menü...).
 - `world`: açılış sayfasındaki 3B parçacık küresi.
 
 Bunlar tek bir özellik değildir. Büyük sayfaların kullandığı küçük ortak parçalardır. Her klasör, bölüm dosyasında ayrı bir bölümdür.
@@ -27,7 +27,7 @@ panel sayfaları, admin paneli  ui/* kontrollerini kullanır
         v
 bu modül  --çağırır-->  lib/billing, lib/legal, lib/site, lib/return-to,
                         lib/known-apps, lib/pages, lib/markdown, lib/i18n,
-                        components/site/use-language,
+                        lib/color, components/site/use-language,
                         POST /api/billing/limit ve /api/billing/game-limit
 ```
 
@@ -60,6 +60,7 @@ Tüm ayrıntılar [part-1.md](part-1.md) içindedir.
 | `ui/app-mark.tsx` | `AppMark` | [ui](part-1.md#ui) |
 | `ui/arrow.tsx`, `ui/more-icon.tsx` | `Arrow`, `MoreIcon` | [ui](part-1.md#ui) |
 | `ui/check.tsx` | `Check` | [ui](part-1.md#ui) |
+| `ui/color-picker.tsx` | `ColorPicker`: bir renk alanı, ton, kod ve zaten kullanılan renkler | [ui](part-1.md#ui) |
 | `ui/confirm-dialog.tsx` | `ConfirmDialog` | [ui](part-1.md#ui) |
 | `ui/segmented.tsx` | `Segmented` | [ui](part-1.md#ui) |
 | `ui/select.tsx` | `Select`, `listHeight` | [ui](part-1.md#ui) |

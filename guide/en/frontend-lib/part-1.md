@@ -1,13 +1,14 @@
-# frontend-lib — part 1: auth, billing, countries, format, hero, i18n, initials, known-apps
+# frontend-lib — part 1: auth, billing, color, countries, format, hero, i18n, initials, known-apps
 
 ## What this part is
 
 `Ansekai/frontend/src/lib` is the small toolbox of the website. The frontend is a Next.js app (the panel where game developers log in, make games and pay, plus the landing page). **Ansekai** is the whole game backend product. The **main** is the one server that runs the site, the panel and the network; a **node** is an extra server that joins the main and holds games. The frontend only talks to the main's backend over HTTP.
 
-This part covers eight files of that toolbox:
+This part covers nine files of that toolbox:
 
 - `auth.ts` — server-side helpers that ask the backend "who is logged in?", "what games do I have?", and so on, plus the types of the answers.
 - `billing.ts` — the types of subscriptions, prices and balance, and small functions that turn them into text like `$12` or `12 December 2026`.
+- `color.ts`: turns a color like `#5b4bff` into hue, strength and light and back, and tells how well one color can be read on another.
 - `countries.ts` — the list of countries a buyer may pick at checkout, and a guess from the browser language.
 - `format.ts` — tiny display helpers: colors for avatars, "3 hours ago", bytes as "1.5 MB".
 - `hero.ts`: the scenes behind the headline of the landing, and the script that picks one of them.
@@ -161,6 +162,28 @@ Formats an ISO date as `12 December 2026` using `en-GB` and time zone UTC. Retur
 #### `planName(plan)`
 The display name of a plan from `plans`, or `""` if null, undefined or unknown.
 
+### `Ansekai/frontend/src/lib/color.ts`: colors, and how well they can be read
+
+Pure functions without imports. Outside a color is always a text like `#rrggbb` in small letters. Used by `components/ui/color-picker.tsx` and by the editor of the mails of a game (`app/dashboard/games/[gameId]/mail/[templateId]`).
+
+#### `type Hsv`
+`{ h, s, v }`: the hue from 0 to 360, the strength (saturation) and the light (value) from 0 to 1. This is how a hand picks a color in a field and on a line.
+
+#### `isHex(text)`
+True for `#` and six signs of `0-9` and `a-f`. Capital letters and the short form `#fff` are refused, make them small before.
+
+#### `channels(hex)`, `light(hex)` (private)
+Red, green and blue from 0 to 1, and the light a color really gives (the relative luminance of the web rules).
+
+#### `fromHsv(hsv)` and `toHsv(hex)`
+One way and the other. Grey has no hue and black no strength, both become 0. A text that is no color becomes black.
+
+#### `contrast(one, other)`
+How well one color can be read on the other, from 1 (not at all) to 21 (black on white). The server counts it the same way in `backend/src/game_mail/filling.cpp`, where it refuses words of a mail with a code that nobody can read.
+
+#### `lettersOn(color)`
+The color for letters on a color: the dark `#17151f` or white, whichever can be read better.
+
 ### `Ansekai/frontend/src/lib/countries.ts` — buyer countries
 
 #### `countryCodes`
@@ -299,6 +322,7 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 | `monthsInYear` (billing.ts) | 10 | A year is priced as ten months. |
 | `centsOf` upper limit | 100000 dollars | Bigger typed amounts give null. |
 | `pausedNote` | "Online purchases are paused..." | Default checkout text when payments are off. |
+| `contrast` (color.ts) | 1 to 21 | Not to read at all, up to black on white. |
 | `countryCodes` | 246 codes | Allowed buyer countries; Cuba, Iran, North Korea, Syria are left out. |
 | `guessCountry` fallback | `"US"` | Used when no region can be read from the browser. |
 | `tones` (format.ts) | 7 colors | Avatar background colors. |
@@ -321,6 +345,8 @@ Returns the first app whose `match` tests true on the name, or null. Used by `co
 - `Billing` is a union: check `billing.enabled` first. `offers` can be null even when enabled (Paddle unreachable); the helpers (`priceText`, `twelveMonthsText`) then use the site price from `plans`.
 - Prices shown by the site must match the checkout. Prefer `priceText` with the live `offers` instead of `dollarsOf`.
 - `dollarsOf` reads the price from a display string in `site-data.ts`. If someone changes the price text format (for example to "12 USD"), strip rules still read digits and dots only, but a string like "$1.2k" would break it.
+- `color.ts` expects a checked color. `contrast` and `lettersOn` give nonsense for a text like `red`, ask `isHex` first when a person typed it.
+- `contrast` and `lettersOn` are also on the server (`contrast` and `letters_on` in `filling.cpp`). Change both sides.
 - `i18n.ts`: `turkish` is typed `Dictionary`, so adding a key to `english` without adding it to `turkish` (or the reverse) is a compile error. That is on purpose.
 - `{placeholders}` in texts are not filled in by i18n. Forgetting `replaceAll` shows the raw `{count}`.
 - Notice texts about balance or regions are intentionally English only (global users), see the product notes; do not translate them without asking.

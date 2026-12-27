@@ -180,7 +180,7 @@ Sınır durum: iyimser (optimistic) state kullanılmaz; anahtar yalnızca sunucu
 
 - Yayımlama, öncesindeki kayıt başarısız olsa bile durmaz; sunucuda ne varsa onu yayımlar. Bildirime bakın.
 - Save, toggle ve delete başarısızlıkta hata metni göstermez (yalnızca `act` içindeki ağ hatası metni vardır). Reddedilen bir istek, hiçbir şey olmamış gibi görünür.
-- Test çalıştırması her şeyi geri alır, bu yüzden `ansekai.mail.send` orada hiçbir e-postayı sıraya koymaz. Yine de cevap verir: e-posta gidemeyecekse false, bir neden ve kayıtlarda bir satır, örneğin `unknown_template` ya da `not_verified`. E-postanın kendisini görmek için [Mail sayfasındaki](../frontend-dashboard-game-mail/README.md) şablonun "Send it to me" düğmesini kullanın.
+- Test çalıştırması her şeyi geri alır, bu yüzden `ansekai.mail.send` orada hiçbir e-postayı sıraya koymaz. Yine de cevap verir: e-posta gidemeyecekse false, bir neden ve kayıtlarda bir satır, örneğin `unknown_template` ya da `not_verified`. Olmayan bir dilde hiç gönderilmeyen bir şablon `no_language` cevabını verir, bunun kayıtlara yazılıp yazılmayacağını şablonun ayarları söyler. E-postanın kendisini görmek için [Mail sayfasında](../frontend-dashboard-game-mail/README.md) şablonun düzenleyicisindeki "Send it to me" düğmesini kullanın.
 - Rollback ve publish, plugin'i `load()` ile yeniden yükler; `load()` bilerek editör metnini değiştirmez. Editördeki taslak canlı sürümden farklı olabilir.
 - `text` ve `drawn` ref'tir: tek başlarına değiştirmek yeniden çizmez. Her zaman `setChanged(true)` çağırın (`onChange` içinde yapılır).
 - `PluginEditor`, `page.tsx` içinde `key={pluginId}` değerini korumalıdır; yoksa önceki plugin'in state'i sonrakine sızar.

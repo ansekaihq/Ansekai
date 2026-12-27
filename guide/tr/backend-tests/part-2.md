@@ -105,7 +105,7 @@ Bir istek cevap almadığında: çalıştırma başına bir kez, `gdb` varsa ve 
 Doğrulama (assertion). Yanlışsa: `FAILED in <running test>: <name>` yazdırır ve `sys.exit(1)` yapar.
 
 #### `wait_for_server(port=PORT)`
-100 kez (0,05 sn arayla) TCP bağlantısı açmayı dener; hiçbiri çalışmazsa çalıştırmayı "server starts" ile başarısız kılar.
+Herhangi bir cevap gelene kadar en çok 1200 kez (0,05 sn arayla) `/api/hello` sorar; hiç cevap gelmezse çalıştırmayı "server starts" ile başarısız kılar. Tek başına bağlantı yetmez: az önce biten bir sunucunun kapısı birkaç milisaniye daha bağlantı alır.
 
 #### `code_mails(address, kind)`
 Bir adres ve tür için saklanan tüm postaları döndürür.
@@ -366,8 +366,14 @@ Bir geliştiricinin bağladığı mail hesapları ve başkasının mail sunucusu
 #### `class Panel`, `class Players`, `class Writer`
 Her biri öncekinin üstüne kurulu üç yardımcı. `Panel`, bir oyunu ve onun mail sayfası olan bir sahiptir: `save`, `test`, `account`; her cevapta parola aranır. `Players` denenmiş bir hesap ve HTTP üzerinden oyuncular ekler: `ask`, `register`, `mail`. `Writer` mail gönderen sunucu kodunu ve bir şablonu ekler: `template`, `proven`, `send`, `logs`.
 
-#### `text_of`, `html_of`, `code_in`, `png`, `design`, `open_link`, `links_in`, `until`, `server_took`
-Bir mailin iki sürümü, içindeki kod, içinde metin olan küçük bir resim, bir şablon, bir tarayıcının bir mail linkiyle yaptığı, bir mailin altındaki iki link ve beklemenin iki yolu.
+#### `text_of`, `html_of`, `code_in`, `open_link`, `links_in`, `until`, `server_took`
+Bir mailin iki sürümü, içindeki kod, bir tarayıcının bir mail linkiyle yaptığı, bir mailin altındaki iki link ve beklemenin iki yolu.
+
+#### `png`, `noisy_png`, `line_png`
+Üç resim: içinde metin olan küçük bir resim, hiçbir şeyin küçültemediği rastgele noktalardan bir resim (nokta başına yaklaşık üç bayt) ve tek nokta genişliğinde bir resim.
+
+#### `design(**changes)`, `news(**changes)`
+İki şablon. `design`, 1.21.0'ın kaydettiği gibidir, tek dil ve bir parça listesiyle: böyle sürümler veritabanlarında durur ve sunucu onları alır. `news`'te İngilizce ve Türkçe, görünümler ve yan yana iki parça vardır.
 
 #### `test_game_mail_accounts()`
 Ne yazılabileceğini kanıtlar: adresler, adlar, host'lar ve portlar, her biri yanlış bir biçimle. Parola asla geri gelmez ve veritabanında kilitli durur. Başka bir müşteri, giriş yapmamış biri, bir deploy anahtarı ve oyunun anahtarı hiçbir yere giremez. Başka bir sunucu, port ya da ad parolayı yeniden ister. Solo'nun bir, Studio'nun beş adresi vardır, on iki istek birlikte gelse de. Daha küçük bir plan ana adresi ve en eskileri tutar. Bunların hiçbiri için bağlantı kurulmaz.
@@ -387,6 +393,12 @@ Geri giriş yolunu kanıtlar: kimsede olmayan bir adres için aynı cevap, verit
 #### `test_game_mail_templates()`
 Bir şablonun yalnız bilinen parçaları aldığını, bir resmin bu oyuna ait temiz bir PNG olduğunu ve önizlemenin mailin kendisi olduğunu kanıtlar. Yazılan şey metin kalır ve bir ad link olmaz. Sonra `ansekai.mail.send`'in hayır demesinin her sebebi, loglarda hiçbir adres olmadan. Hata veren bir çalışma hiçbir şey göndermez, bir key bir kez gönderir, bir oyuncu günde on tane alır.
 
+#### `test_game_mail_languages()`
+Tek bir tasarımın birçok dil konuştuğunu kanıtlar. Bir dilde eksik olan metin orada ilk dilde durur. `ansekai.mail.send` içindeki `language`, `tr`'yi seçer, `tr-TR` için de. Şablonda olmayan bir dil ilk dili verir ya da `no_language` ile loglarda bir uyarı; geliştirici uyarıyı kapattıysa hiç satır yoktur. Bekleyen bir mail kendi dilinde gider. Önizleme büyük bir resmi mailin uzunluğuna saymadan gösterir ve bir resmin adını söyleyen bir metin, metin kalır. Çok yüksek olacak bir resim ve resimler için on birinci bir yer reddedilir.
+
+#### `test_game_mail_code_looks()`
+Kodlu maillerin şablonlar gibi tasarlandığını ve sözlerini koruduğunu kanıtlar. 1.21.0'ın tuttuğu renk ve logo, bir tasarım olana kadar geçerlidir. Sözlerinden biri eksik, bir sözü okunmayan, geliştiricinin metnini taşıyan, sözleri birbirinden uzak ya da başka bir oyunun resmini gösteren bir tasarım reddedilir. Bir kod kaydedilen görünümle gelir, tek bir tür ya da üçü için. Oyunun bir resmini yalnız sahibi görür; sahip, kimsede olmayan bir kodla bir deneme de alır.
+
 #### `test_game_mail_choices()`
 Bir mailin altındaki sayfayı kanıtlar. Açmak hiçbir şeyi değiştirmez, değiştirilmiş linkler hiçbir şey açmaz, mail uygulamasının düğmesi çalışır. Bir hayır yeni bir ad, yeniden aynı ad ve yeniden bağlanan bir adres için geçerlidir. Kodlar hep gelir. Bir oyuncunun eski posta kutusunu tutan hiçbir şeyi değiştirmez ve adresi bilen her şey oyuncuyla birlikte gider.
 
@@ -397,7 +409,7 @@ Aynı yol SDK'lar üzerinden, her seferinde gerçek bir kodla: çağrıları gir
 Birinin bağladığı bir Google hesabının, sahip ya da geliştirici hesabı geri alınca hiçbir şey açmadığını kanıtlar. Sahibine hiç sorulmamış bir değişiklik, adres bu arada kanıtlanırsa hiçbir yere varmaz. Bir posta kutusunun günde on maili hesaplar ve amaçlar boyunca geçerlidir, sahibine saatte bir tane kalır. `player.verified` hook'u çalışır.
 
 #### `test_game_mail_nodes(admin, path)`
-Oyunu olan bir node başlatır. Hesaplarının değişiklikleri main üzerinden gelir ve sahip her birini duyar. Dosya tarayıcısının bileti mail sayfasının hiçbir şeyini açmaz. Kodlar, şablonlar ve tercih sayfası node'un adresiyle çalışır. Main'deki bir oda home'a sorar ve odanın logları bir mailin neden gitmediğini söyler.
+Oyunu olan bir node başlatır. Hesaplarının değişiklikleri main üzerinden gelir ve sahip her birini duyar. Dosya tarayıcısının bileti mail sayfasının hiçbir şeyini açmaz. Kodlar, şablonlar ve tercih sayfası node'un adresiyle çalışır. Bir mailin resmi main üzerinden `image/png` olarak gelir, bir tarayıcının çalıştıracağı bir şey olarak değil. Main'deki bir oda home'a sorar ve odanın logları bir mailin neden gitmediğini söyler.
 
 #### `test_game_mail_unlimited(admin, path)`
 Limitsiz bir sunucu: yüz adres ve 24 mail bir dakika içinde gider.

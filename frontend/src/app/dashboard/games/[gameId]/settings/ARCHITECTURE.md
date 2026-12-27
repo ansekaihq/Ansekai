@@ -1,6 +1,6 @@
 # Architecture: game Settings page
 
-Folder: `frontend/src/app/dashboard/games/[gameId]/settings`. Detailed entries: `guide/en/frontend-dashboard-game-settings/part-1.md`. Index: `guide/en/frontend-dashboard-game-settings/README.md`.
+Folder: `frontend/src/app/dashboard/games/[gameId]/settings`. Detailed entries: `guide/en/frontend-dashboard-game-settings/part-1.md` (page, room regions, deploy keys) and `part-2.md` (mail addresses). Index: `guide/en/frontend-dashboard-game-settings/README.md`.
 
 ## Parts and how they talk
 
@@ -9,20 +9,21 @@ Next.js router
    |
  page.tsx  (server component, Suspense, no client JS of its own)
    |-- getGame / getBilling  (@/lib/auth, server side, in parallel)
-   |-- SpendLimit   (outside; only when billing.enabled)
-   |-- RoomRegions  ("use client")  --fetch--> /api/...  --rewrite--> backend
-   |-- DeployKeys   ("use client")  --fetch--> /api/...  --rewrite--> backend
-   `-- DeleteGame   (outside)
+   |-- the row of tabs, links with ?tab=
+   |-- general: facts, SpendLimit (outside; only when billing.enabled), DeleteGame (outside)
+   |-- regions: RoomRegions   ("use client")  --fetch--> /api/...  --rewrite--> backend
+   |-- mail:    MailAccounts  ("use client")  --fetch--> /api/...  --rewrite--> backend
+   `-- keys:    DeployKeys    ("use client")  --fetch--> /api/...  --rewrite--> backend
 ```
 
-The cards do not talk to each other. Both get only `gameId` from `page.tsx`. The `/api/:path*` rewrite in `next.config.ts` sends their requests to the Ansekai main server, where `backend/src/rooms/routes.cpp`, `backend/src/billing/billing.cpp` and `backend/src/auth/deploy_keys.cpp` hold the routes.
+Only the open tab is rendered. The cards do not talk to each other, each gets only `gameId` from `page.tsx`. `MailAccounts` takes the words for what the server says from `../mail/words.ts`, and the Mail page takes the type `Account` from here. The `/api/:path*` rewrite in `next.config.ts` sends their requests to the Ansekai main server, where `backend/src/rooms/routes.cpp`, `backend/src/billing/billing.cpp`, `backend/src/auth/deploy_keys.cpp` and `backend/src/game_mail/routes.cpp` hold the routes. A game whose home is another server of the network is answered by that server for its mail, the main passes the call on.
 
 ## Main data flows
 
 Page load:
 ```
-GET page -> await params -> [getGame, getBilling] -> no game? redirect /dashboard
-         -> HTML with cards -> browser hydrates -> each card loads its data
+GET page?tab= -> await params, searchParams -> [getGame, getBilling] -> no game? redirect /dashboard
+         -> HTML with the open tab -> browser hydrates -> its card loads its data
 ```
 
 Region click:
@@ -40,10 +41,22 @@ form submit -> create() -> POST /api/deploy-keys/create {gameId,name,scopes}
 Done/close -> secret is gone for good (only the server hash remains)
 ```
 
+Connect and test a mail address:
+```
+dialog -> POST /api/game/mail/save {accountId or "", address, senderName, host, port, username, password, perDay}
+   ok      -> the whole page comes back -> setPage
+   refused -> saveErrors[code]
+"Send a test" -> POST /api/game/mail/test {accountId, language} -> {test: number}
+   every 700 ms GET /api/game/mail/test?test=number -> waiting | sent | unsure | failed + stage + three digits
+   done -> show it on the row, GET the page again
+```
+
 ## State and where it lives
 
-- React state in the browser only: `regions`, `picked`, `pings`, `paid`, `keys`, `secret`, dialogs. Refs `saving` (promise chain) and `saved` (rollback point).
-- The truth is in the backend database (regions, keys as hashes, billing). Nothing is written to files or browser storage here.
+- React state in the browser only: `regions`, `picked`, `pings`, `paid`, `keys`, `secret`, the last answer about the addresses (`page`), the open form, the state of tests, dialogs. Refs `saving` (promise chain) and `saved` (rollback point).
+- The password of a mail account is only in the form, from typing it until the dialog closes. No answer of the server has one.
+- The open tab is in the address. Opening another one drops the state of the card before.
+- The truth is in the backend database (regions, keys as hashes, mail accounts with locked passwords, billing). Nothing is written to files or browser storage here.
 
 ## Threads and locks
 
@@ -55,26 +68,30 @@ Browser is single threaded. The only ordering rule is the `saving` promise chain
 - Load failure: a message ("Couldn't load ...") and, for regions, nothing else rendered. The user reloads.
 - Failed region save: rollback to `saved.current`.
 - Failed Solo switch: error text (`balance_low` shows the dollar limit).
+- Refused save of a mail address: words for the code, the form stays as it was typed.
+- A mail test that fails says at which stage and what to do. The mail server's own text never comes to the panel, only its three digits. A test nobody hears of ends after 290 questions with "It took too long".
 - Clipboard blocked on copy: promise rejects, nothing shown (unclear: no catch in `copy`).
 - Lost secret: cannot be recovered; delete the key and make a new one.
 
 ## Security boundaries
 
-The browser trusts nothing it must enforce: the server validates names, scopes, key count (20), region count (plan max), unknown regions and access to the game. The UI only guides (disabled buttons, error texts). A deploy key reaches only its game, with its scopes. The secret never leaves React state except through the clipboard. Whether the backend checks ownership on each route is in backend code (unclear: not read for this document).
+The browser trusts nothing it must enforce: the server validates names, scopes, key count (20), region count (plan max), unknown regions and access to the game. The UI only guides (disabled buttons, error texts). A deploy key reaches only its game, with its scopes. The secret never leaves React state except through the clipboard. A mail password goes to the server once and is kept locked there for one server, port and user name, a change of any of these asks for it again. The routes of the mail accounts take only the signed in owner, no deploy key gets there. Whether the backend checks ownership on each other route is in backend code (unclear: not read for this document).
 
 ## Performance limits
 
-Page is one parallel pair of server calls. Each card makes 1-2 requests; pings are 1 warm-up plus 3 timed rounds per region with a probe. The number of regions and keys is small (keys max 20 per game).
+Page is one parallel pair of server calls. Each card makes 1-2 requests, only the card of the open tab; a mail test is asked for every 700 ms while it runs; pings are 1 warm-up plus 3 timed rounds per region with a probe. The number of regions and keys is small (keys max 20 per game).
 
 ## Tests
 
-(unclear: this folder has no test files and no frontend `tests` or `e2e` folder was found.)
+(unclear: this folder has no test files and no frontend `tests` or `e2e` folder was found.) The routes of the mail accounts are covered by `backend/tests/e2e/game_mail.py`.
 
 ## How to add / change
 
 - New scope: edit `Scope` and `scopes` in `deploy-keys.tsx`; the backend must accept it.
-- New card: new file here, import in `page.tsx`, reuse `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error`.
+- New tab: an entry in `tabs` and a line below the `nav` in `page.tsx`. Keep the ids, other pages link to `?tab=mail`.
+- New card: new file here, import in `page.tsx` in its tab, reuse `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error`.
 - New region error text: add to `problems` in `room-regions.tsx`.
+- New field of a mail address: `Account`, `Form`, `empty`, an input in the dialog, `save` in `backend/src/game_mail/routes.cpp`; also `moved` when the password must be typed again for it.
 - Price multiplier: `multiplierOf` is a copy of the server rule; change both.
 - Ping colors: `speedOf` in `src/lib/ping.ts` and the `data-speed` CSS in `dashboard.module.css`.
 - Never replace the `saving` chain with parallel fetches.

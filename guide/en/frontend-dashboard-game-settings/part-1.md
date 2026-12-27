@@ -1,63 +1,70 @@
-# frontend-dashboard-game-settings — part 1: the game Settings page (page, deploy keys, room regions)
+# frontend-dashboard-game-settings — part 1: the game Settings page (page, room regions, deploy keys)
 
 ## What this part is
 
-Ansekai is a game backend: developers make a "game" in a web panel (the dashboard), and Ansekai runs the servers, saves, rooms and scripts for it. This part is the **Settings page of one game** in that panel, at the URL `/dashboard/games/<gameId>/settings`. It is a Next.js (React) page. It has three files in one folder:
+Ansekai is a game backend: developers make a "game" in a web panel (the dashboard), and Ansekai runs the servers, saves, rooms and scripts for it. This part is the **Settings page of one game** in that panel, at the URL `/dashboard/games/<gameId>/settings`. It is a Next.js (React) page with four tabs. Three files of the folder are here, the Mail tab is in [part 2](part-2.md):
 
-- `page.tsx` is the page itself. It runs on the server, loads the game, and stacks the cards.
+- `page.tsx` is the page itself. It runs on the server, loads the game, and shows the cards of the open tab.
 - `room-regions.tsx` is the card where you pick in which **regions** the game's **rooms** may open. (A region is a group of servers in one place, for example Frankfurt. A room is one live match or session of the game that players join. The game's saves stay in its "home" region for good.)
 - `deploy-keys.tsx` is the card where you make **deploy keys**. A deploy key is a secret string a tool (like the Ansekai CLI or a CI job) uses to push code: plugins (Luau scripts that run on the server), room templates and loops (code that runs on a timer). The key reaches the code of this one game only, never the rest of the account.
 
-Both client cards talk to the backend through `/api/...` URLs with `fetch`. The files for those API routes are not in this folder, and no `app/api` folder with those names exists in the frontend source `next.config.ts` has a rewrite that forwards every `/api/:path*` request to the backend (Ansekai main server) at `${backendUrl}/api/:path*`, so those routes live in the backend.
+The client cards talk to the backend through `/api/...` URLs with `fetch`. The files for those API routes are not in this folder, and no `app/api` folder with those names exists in the frontend source. `next.config.ts` has a rewrite that forwards every `/api/:path*` request to the backend (Ansekai main server) at `${backendUrl}/api/:path*`, so those routes live in the backend.
 
 ## How it works from start to finish
 
 ```
-browser opens /dashboard/games/<id>/settings
+browser opens /dashboard/games/<id>/settings?tab=<tab>
         |
-  page.tsx (server): await params -> getGame(id) + getBilling()   (in parallel)
+  page.tsx (server): await params + searchParams -> getGame(id) + getBilling()   (in parallel)
         |  no game? redirect("/dashboard")
         v
-  renders: title, "Game" facts card,
+  renders: title, the row of tabs, and one of them:
+  general  "Game" facts card,
            SpendLimit (only if billing.enabled),
-           <RoomRegions gameId>   (client)  -> GET /api/game/rooms/regions?id=
+           <DeleteGame>
+  regions  <RoomRegions gameId>   (client)  -> GET /api/game/rooms/regions?id=
                                             -> GET /api/billing
                                             -> timePing() to each region probe
                                             -> POST /api/game/rooms/regions  (on click)
                                             -> POST /api/billing/extra-regions (Solo switch)
-           <DeployKeys gameId>    (client)  -> GET  /api/deploy-keys?gameId=
+  mail     <MailAccounts gameId>  (client)  -> /api/game/mail...   (part 2)
+  keys     <DeployKeys gameId>    (client)  -> GET  /api/deploy-keys?gameId=
                                             -> POST /api/deploy-keys/create | scopes | delete
-           <DeleteGame>
 ```
 
-1. The server page waits for the route params, then loads the game and the billing info at the same time.
+1. The server page waits for the route params and the tab in the address, then loads the game and the billing info at the same time.
 2. If the game does not exist (or the user may not see it), the page redirects to `/dashboard`.
-3. The two client cards each load their own data after the first paint, so the page shows fast and the cards fill in.
-4. Every change in the cards is saved at once, with no "Save" button (except creating a key, which is a form in a dialog).
+3. Only the cards of the open tab are rendered. A client card loads its own data after the first paint, so the page shows fast and the card fills in.
+4. Changes of regions and keys are saved at once, with no "Save" button (except creating a key, which is a form in a dialog).
 
 ## Files
 
-### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/page.tsx` — the server page that stacks the cards
+### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/page.tsx` — the server page with the tabs
 
-A React Server Component. It is the only file that reads the game on the server. It imports the shared styles `../game.module.css`, the `SpendLimit` card from `@/components/billing/spend-limit`, and `DeleteGame` from `../delete-game` (both outside this chunk).
+A React Server Component. It is the only file that reads the game on the server. It imports the shared styles `../game.module.css`, its own `settings.module.css`, the `SpendLimit` card from `@/components/billing/spend-limit`, and `DeleteGame` from `../delete-game` (both outside this chunk).
 
 #### `metadata`
 Next.js page metadata. Sets the browser tab title to "Settings · Ansekai". Read by Next.js only.
 
+#### `tabs` (constant)
+The four tabs with their id and label: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys". The id stands in the address as `?tab=`, General has none.
+
 #### `createdOn(date: string)`
 Private helper. Turns an ISO date string into a long English date like "December 21, 2026", always in UTC so server and browser agree. Used once, for the "Created" fact.
 
-#### `Settings({ params })` (async, not exported)
-Does the real work. `params` is a Promise (Next.js 15+ style), so it is awaited to get `gameId`. Then `Promise.all([getGame(gameId), getBilling()])` from `@/lib/auth` loads both at once. If `game` is empty it calls `redirect("/dashboard")`. Otherwise it renders:
-- an `h1` "Settings" and a subtitle;
-- a "Game" card with a definition list: Name, Region (`game.region`, or the text "This server" when empty), Created;
-- a hint that the game and its saves stay in their region for good, while rooms may run in more regions;
-- `SpendLimit` only when `billing.enabled`, passing `game.id` and `billing.overage` as `initial` (the spend limit is the money cap for usage above the plan);
-- `RoomRegions`, `DeployKeys`, `DeleteGame` with the game id (and name for delete).
+#### `Settings({ params, searchParams })` (async, not exported)
+Does the real work. `params` and `searchParams` are Promises (Next.js 15+ style), so they are awaited to get `gameId` and the tab. A tab that isn't in `tabs` opens General. Then `Promise.all([getGame(gameId), getBilling()])` from `@/lib/auth` loads both at once. If `game` is empty it calls `redirect("/dashboard")`. Otherwise it renders an `h1` "Settings", a subtitle and a `nav` with a link for each tab (`aria-current="page"` on the open one, `scroll={false}` so the page doesn't jump). Below stands the open tab:
+- General: a "Game" card with a definition list: Name, Region (`game.region`, or the text "This server" when empty), Created, and a hint that the game and its saves stay in their region for good, while rooms may run in more regions. Then `SpendLimit`, only when `billing.enabled`, with `game.id` and `billing.overage` as `initial` (the spend limit is the money cap for usage above the plan), and `DeleteGame` with the id and the name;
+- Room regions: `RoomRegions` with the game id;
+- Mail: `MailAccounts` with the game id, see [part 2](part-2.md);
+- Deploy keys: `DeployKeys` with the game id.
 Edge case: when billing is turned off (free beta) the spend limit card is simply missing.
 
-#### `SettingsPage({ params })` (default export)
+#### `SettingsPage({ params, searchParams })` (default export)
 The page Next.js mounts. Typed with the generated `PageProps<"/dashboard/games/[gameId]/settings">`. It wraps `Settings` in `<Suspense fallback={null}>` so the async work can stream; while loading, nothing is shown. Called by Next.js only.
+
+### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/settings.module.css`
+Styles `.tabs`: a row of pills on a sand colored bar, the open one is a white pill. On a small screen the row scrolls sideways.
 
 ### `Ansekai/frontend/src/app/dashboard/games/[gameId]/settings/room-regions.tsx` — choose where rooms may open
 
@@ -142,6 +149,8 @@ Caller: `page.tsx`.
 - The secret of a deploy key exists only in React state after create. Closing the dialog loses it for good; there is no way to read it again.
 - The last scope of a key cannot be removed (both the button and `toggle` refuse). The server also validates (`invalid_scopes`).
 - `toggle` for regions is optimistic: the tick moves before the server answers.
+- The ids in `tabs` are addresses. The Mail page and the editor of a mail link to `?tab=mail`, a renamed id would open General there without an error.
+- What is typed on a tab is gone when another one is opened, its card isn't rendered any more.
 - `page.tsx` redirects to `/dashboard` for a missing game; there is no "not found" page here.
 - Dates are UTC, so a key used just after midnight local time can show the next day.
 - The client cards call `/api/...` URLs whose route files are not in this folder (they are forwarded to the backend by the `/api/:path*` rewrite in `next.config.ts`).
@@ -150,7 +159,7 @@ Caller: `page.tsx`.
 ## How to change it
 
 1. **Add a new scope to deploy keys**: add its id to the `Scope` type and an entry to `scopes` in `deploy-keys.tsx`; the lists and chips follow by themselves. The server must accept the same name (backend, outside this chunk). Update the `problems` text if needed.
-2. **Add a new card to Settings**: make a component file in this folder (a client component if it fetches), import it in `page.tsx`, and place it in `Settings` between the existing cards. Reuse `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error` from `../game.module.css`.
+2. **Add a new card to Settings**: make a component file in this folder (a client component if it fetches), import it in `page.tsx`, and place it in `Settings` in the tab it belongs to. A tab of its own is one entry in `tabs` and one line below the `nav`. Reuse `styles.card`, `styles.cardHead`, `styles.hint`, `styles.error` from `../game.module.css`.
 3. **Add a new error text for regions**: add the backend error code to `problems` in `room-regions.tsx`.
 4. **Change the ping colors**: edit `speedOf` in `src/lib/ping.ts` (it is shared with the panel), and the `data-speed` CSS in `dashboard.module.css`.
 5. **Change a key limit text**: edit `problems.too_many_keys`, and the real limit on the server.

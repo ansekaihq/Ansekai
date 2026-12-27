@@ -1,0 +1,1249 @@
+/* The editor lies over the whole window: nothing but the mail, everything else floats around it */
+.editor {
+  --tint: #eeecff;
+  --deep: #3c2ee0;
+  --float: 0 8px 30px rgba(23, 21, 31, 0.1);
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+
+.editor h1,
+.editor h2,
+.editor h3 {
+  letter-spacing: normal;
+}
+
+.top {
+  position: absolute;
+  top: 0.9rem;
+  left: 0.9rem;
+  right: 0.9rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 3.7rem;
+  padding: 0 0.8rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  box-shadow: var(--float);
+}
+
+.top h1 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.2rem;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top h1 button {
+  max-width: 14rem;
+  overflow: hidden;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: none;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.top h1 button:hover {
+  background: var(--page);
+}
+
+.spring {
+  flex: 1;
+}
+
+.iconButton,
+.look {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: none;
+  color: var(--ink-soft);
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.iconButton:hover,
+.look:hover {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.iconButton:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.look[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.quiet,
+.save,
+.file {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 2.4rem;
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.quiet:hover,
+.file:hover {
+  background: #ece7de;
+}
+
+.save {
+  background: var(--brand);
+  color: #fff;
+}
+
+.save:hover {
+  background: #4939f0;
+}
+
+.quiet:disabled,
+.save:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.segments {
+  display: inline-flex;
+  flex: none;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: var(--page);
+}
+
+.segments button {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 2rem;
+  min-width: 2.2rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.segments button[aria-selected="true"],
+.segments button[aria-checked="true"] {
+  background: var(--card);
+  box-shadow: 0 1px 5px rgba(23, 21, 31, 0.12);
+  color: var(--ink);
+}
+
+.languageBar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+/* The select of the site with nothing but a plus to press */
+.editor .addLanguage {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.3rem;
+  min-width: 0;
+  height: 2.3rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--page);
+}
+
+.addLanguage > * {
+  display: none;
+}
+
+.addLanguage::before {
+  color: var(--ink-soft);
+  font-size: 1.35rem;
+  line-height: 1;
+  content: "+";
+}
+
+.addLanguage:hover::before {
+  color: var(--ink);
+}
+
+.dot {
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #e98b1e;
+}
+
+/* The parts and the drawers on the left */
+.side {
+  position: absolute;
+  top: 5.4rem;
+  left: 0.9rem;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  max-height: calc(100% - 6.3rem);
+}
+
+.dock,
+.dock > div {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.dock {
+  padding: 0.5rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  box-shadow: var(--float);
+}
+
+.dock button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.8rem;
+  height: 2.8rem;
+  border: 0;
+  border-radius: 0.95rem;
+  background: none;
+  color: var(--ink-soft);
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.dock button:hover,
+.dock button[aria-expanded="true"] {
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.dock button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dock button::after {
+  position: absolute;
+  left: calc(100% + 0.6rem);
+  z-index: 1;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.65rem;
+  background: var(--ink);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  content: attr(data-tip);
+}
+
+.dock button:hover::after,
+.dock button:focus-visible::after {
+  opacity: 1;
+}
+
+.dock hr {
+  height: 1px;
+  margin: 0.25rem 0.5rem;
+  border: 0;
+  background: var(--line);
+}
+
+.dock [data-carry],
+.bar [data-carry] {
+  cursor: grab;
+  touch-action: none;
+}
+
+.drawer {
+  width: 19rem;
+  max-height: calc(100vh - 6.4rem);
+  max-height: calc(100dvh - 6.4rem);
+  overflow: auto;
+  padding: 0.5rem 1rem 1.2rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  box-shadow: var(--float);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.drawer > header {
+  position: sticky;
+  top: -0.5rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -0.5rem -1rem 0.3rem;
+  padding: 0.7rem 0.6rem 0.5rem 1rem;
+  background: var(--card);
+}
+
+.drawer h2 {
+  font-size: 1.2rem;
+}
+
+.drawer h3 {
+  margin: 1.2rem 0 0.4rem;
+  font-size: 1rem;
+}
+
+.drawer .quiet {
+  width: 100%;
+  margin-top: 0.7rem;
+}
+
+.hint {
+  margin-bottom: 0.7rem;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.hint code {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.layers p,
+.layers button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.4rem;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.layers p {
+  color: var(--ink-soft);
+}
+
+.layers svg {
+  flex: none;
+}
+
+.layers button:hover {
+  background: var(--page);
+}
+
+.layers button[data-beside="true"] {
+  padding-left: 1.9rem;
+}
+
+.layers button[aria-current="true"] {
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.layers span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parameters {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.parameters li {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 1.1rem;
+  background: var(--page);
+}
+
+.parameters li > div,
+.parameters label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.parameters label span {
+  color: var(--ink-soft);
+}
+
+.parameters .input,
+.parameters li > button {
+  background: var(--card);
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 2.4rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: var(--page);
+  font: inherit;
+}
+
+.languages {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+
+.languages li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.6rem;
+  padding: 0 0.3rem 0 0.8rem;
+  border-radius: 0.9rem;
+  background: var(--page);
+}
+
+.languages span {
+  flex: 1;
+  font-weight: 600;
+}
+
+.languages em {
+  padding-right: 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-style: normal;
+}
+
+.languages li > button:not(.iconButton) {
+  border: 0;
+  background: none;
+  color: var(--deep);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.languages + button {
+  width: 100%;
+}
+
+.languages ~ .hint {
+  margin-top: 0.6rem;
+}
+
+.options {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.options button {
+  display: grid;
+  grid-template-columns: 1.3rem 1fr;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--page);
+  font: inherit;
+  text-align: left;
+}
+
+.options i {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.1rem;
+  border: 2px solid #c9c2b5;
+  border-radius: 50%;
+}
+
+.options button[aria-checked="true"] {
+  background: var(--tint);
+}
+
+.options button[aria-checked="true"] i {
+  border: 0.38rem solid var(--brand);
+}
+
+.options b {
+  font-weight: 600;
+}
+
+.options small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  min-height: 2.9rem;
+  padding: 0 0.3rem;
+}
+
+/* The mail */
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 6.6rem 1.9rem 5.6rem;
+  overscroll-behavior: contain;
+  transition: background 200ms ease;
+}
+
+.subject {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto 0.9rem;
+}
+
+.subject > span {
+  flex: none;
+  opacity: 0.7;
+}
+
+.subject b,
+.subject .words {
+  flex: 1;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  border-radius: 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.subject .words:hover,
+.subject .words:focus {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.sheet {
+  position: relative;
+  margin: 0 auto;
+  min-height: 7.5rem;
+}
+
+.sheet[data-phone="true"],
+.subject[data-phone="true"] {
+  max-width: 375px;
+}
+
+.empty {
+  padding: 2.4rem 0;
+  opacity: 0.55;
+  text-align: center;
+}
+
+.row {
+  position: relative;
+}
+
+.part {
+  position: relative;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.part:focus-visible {
+  outline: none;
+}
+
+.part::after {
+  position: absolute;
+  inset: -3px -7px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  pointer-events: none;
+  transition: border-color 120ms ease;
+  content: "";
+}
+
+.part:hover::after {
+  border-color: rgba(91, 75, 255, 0.34);
+}
+
+.part[data-picked="true"]::after {
+  border-color: var(--brand);
+}
+
+.part[data-carried="true"] {
+  opacity: 0.28;
+}
+
+.words {
+  min-height: 1em;
+  outline: 0;
+  cursor: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.words[data-empty="true"]::before {
+  opacity: 0.5;
+  pointer-events: none;
+  content: attr(data-placeholder);
+}
+
+.token {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 0.42em;
+  border-radius: 0.42em;
+  background: rgba(91, 75, 255, 0.13);
+  color: #3c2ee0;
+  font-size: 0.9em;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: normal;
+  user-select: all;
+  cursor: default;
+}
+
+/* On a dark or a strong color the violet would be lost, the letters there can be read */
+[data-plain="true"] .token {
+  background: color-mix(in srgb, currentcolor 22%, transparent);
+  color: inherit;
+}
+
+.bar {
+  position: absolute;
+  top: -3px;
+  left: calc(100% + 41px);
+  z-index: 3;
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.25rem;
+  border-radius: 0.95rem;
+  background: var(--card);
+  color: var(--ink-soft);
+  box-shadow: 0 6px 22px rgba(23, 21, 31, 0.14);
+}
+
+.bar button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: none;
+  color: inherit;
+}
+
+.bar button:hover {
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.bar button:disabled {
+  opacity: 0.35;
+}
+
+/* The way to the components for who has no hand on a mouse, seen once a key is on it */
+.bar .onlyKeys {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.bar .onlyKeys:focus-visible {
+  position: static;
+  width: auto;
+  height: 2rem;
+  padding: 0 0.6rem;
+  font-weight: 600;
+  opacity: 1;
+}
+
+.inspector:focus {
+  outline: none;
+}
+
+.line {
+  position: absolute;
+  z-index: 4;
+  border-radius: 9px;
+  background: var(--brand);
+  box-shadow: 0 0 0 4px rgba(91, 75, 255, 0.17);
+  pointer-events: none;
+}
+
+.foot {
+  max-width: 560px;
+  margin: 1.2rem auto 0;
+  opacity: 0.72;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.foot u {
+  margin: 0 0.3rem;
+}
+
+.real {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+  border: 0;
+}
+
+.real[data-phone="true"] {
+  max-width: 407px;
+}
+
+/* The components of the picked part, beside it */
+.inspector {
+  position: absolute;
+  z-index: 4;
+  width: 18.6rem;
+  max-height: calc(100% - 6.6rem);
+  overflow: auto;
+  border-radius: 1.5rem;
+  background: var(--card);
+  box-shadow: 0 18px 50px rgba(23, 21, 31, 0.16);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 1rem 1rem 0.6rem;
+}
+
+.head > span {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.85rem;
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.head h2 {
+  font-size: 1.15rem;
+  line-height: 1.15;
+}
+
+.head small {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.head small[data-missing="true"] {
+  color: #97440a;
+  font-weight: 600;
+}
+
+.ours {
+  margin: 0 1rem 0.7rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.component {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.2rem 1rem 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.component:first-of-type {
+  border-top: 0;
+}
+
+.component h3 button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 2.6rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.98rem;
+}
+
+.component h3 svg:last-child {
+  margin-left: auto;
+  color: var(--ink-soft);
+  transition: transform 200ms ease;
+}
+
+.component h3 button[aria-expanded="false"] svg:last-child {
+  transform: rotate(-90deg);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 5.6rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.6rem;
+}
+
+.field > span:first-child,
+.wideField > span {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.field .segments {
+  display: flex;
+}
+
+.wideField {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.3rem 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.chips button {
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--deep);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.chips button:hover {
+  background: #dfdbff;
+}
+
+.file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.file:focus-within {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.slider output {
+  width: 2.6rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.slider input {
+  flex: 1;
+  min-width: 0;
+  height: 1.5rem;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+}
+
+.slider input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--brand) var(--part), #e6e0d5 var(--part));
+}
+
+.slider input::-webkit-slider-thumb {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-top: calc((6px - 1.1rem) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgba(23, 21, 31, 0.34);
+  appearance: none;
+}
+
+.slider input::-moz-range-track {
+  height: 6px;
+  border-radius: 9px;
+  background: #e6e0d5;
+}
+
+.slider input::-moz-range-progress {
+  height: 6px;
+  border-radius: 9px;
+  background: var(--brand);
+}
+
+.slider input::-moz-range-thumb {
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 1px 5px rgba(23, 21, 31, 0.34);
+}
+
+.toggle {
+  position: relative;
+  justify-self: end;
+  flex: none;
+  width: 2.7rem;
+  height: 1.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: #d9d3c9;
+  transition: background 180ms ease;
+}
+
+.toggle i {
+  position: absolute;
+  top: 0.2rem;
+  left: 0.2rem;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 220ms var(--ease-out);
+}
+
+.toggle[aria-checked="true"] {
+  background: var(--brand);
+}
+
+.toggle[aria-checked="true"] i {
+  transform: translateX(1.1rem);
+}
+
+/* Over everything: the list of parameters, the part in the hand and what is said */
+.menu {
+  position: fixed;
+  z-index: 1000;
+  display: grid;
+  min-width: 14rem;
+  padding: 0.35rem;
+  border-radius: 1rem;
+  background: var(--card);
+  box-shadow: 0 16px 44px rgba(23, 21, 31, 0.2);
+  font-size: 0.92rem;
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: 2.4rem;
+  padding: 0 0.7rem;
+  border: 0;
+  border-radius: 0.7rem;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+}
+
+.menu small {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.menu button:hover,
+.menu button[aria-selected="true"] {
+  background: #eeecff;
+  color: #3c2ee0;
+}
+
+.ghost {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.6rem;
+  padding: 0 1rem;
+  border-radius: 0.9rem;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 14px 34px rgba(23, 21, 31, 0.28);
+  transform: translate(-50%, -50%) rotate(-2deg);
+  pointer-events: none;
+}
+
+.note {
+  position: absolute;
+  bottom: 1.2rem;
+  left: 50%;
+  z-index: 6;
+  max-width: min(34rem, calc(100% - 2rem));
+  padding: 0.75rem 1.2rem;
+  border-radius: 1.2rem;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 12px 32px rgba(23, 21, 31, 0.3);
+  opacity: 0;
+  transform: translate(-50%, 0.8rem);
+  transition: opacity 200ms ease, transform 260ms var(--ease-out);
+  pointer-events: none;
+}
+
+.note[data-shown="true"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.note[data-bad="true"] {
+  background: #a3340f;
+}
+
+/* Before the editor: the start of a new template, or why there is none */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1.4rem;
+  overflow: auto;
+  padding: 4rem 1.5rem;
+  background: var(--page);
+  text-align: center;
+}
+
+.gate h1 {
+  font-size: 2rem;
+}
+
+.gateBack {
+  position: absolute;
+  top: 1.2rem;
+  left: 1.2rem;
+}
+
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.starters button {
+  display: block;
+  width: 16rem;
+  padding: 0.6rem 0.6rem 1rem;
+  border: 0;
+  border-radius: 1.6rem;
+  background: var(--card);
+  font: inherit;
+  transition: transform 260ms var(--ease-out), box-shadow 260ms ease;
+}
+
+.starters button:hover {
+  box-shadow: 0 14px 34px rgba(23, 21, 31, 0.12);
+  transform: translateY(-3px);
+}
+
+.starters b {
+  display: block;
+  margin-top: 0.8rem;
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Room for what floats: the mail moves aside before something would lie on it */
+@media (max-width: 1400px) and (min-width: 1060px) {
+  .stage[data-drawer="true"] {
+    padding-left: 25.5rem;
+  }
+
+  .stage[data-components="true"] {
+    padding-right: 24rem;
+  }
+}
+
+/* No room beside the mail: the parts stand below it and what belongs to one comes up from there */
+@media (max-width: 1059px) {
+  .top {
+    gap: 0.4rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top > *,
+  .top h1 button {
+    flex: none;
+    max-width: 9rem;
+  }
+
+  .top > .languageBar,
+  .top > .segments {
+    max-width: none;
+  }
+
+  .top > .spring {
+    flex: 1 0 0.2rem;
+  }
+
+  .side {
+    top: auto;
+    right: 0.9rem;
+    bottom: 0.9rem;
+    flex-direction: column-reverse;
+    align-items: center;
+    max-height: none;
+    pointer-events: none;
+  }
+
+  .side > * {
+    pointer-events: auto;
+  }
+
+  .dock,
+  .dock > div {
+    display: flex;
+    max-width: 100%;
+  }
+
+  /* Sideways a finger moves the row, up it takes a part along */
+  .dock .offered {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .dock [data-carry] {
+    touch-action: pan-x;
+  }
+
+  /* One of them at a time, there is no room for both */
+  .editor[data-drawer="true"] .inspector {
+    display: none;
+  }
+
+  .dock button {
+    flex: none;
+  }
+
+  .dock button::after {
+    content: none;
+  }
+
+  .dock hr {
+    flex: none;
+    width: 1px;
+    height: auto;
+    margin: 0.5rem 0.25rem;
+  }
+
+  .drawer {
+    width: min(26rem, 100%);
+    max-height: 55dvh;
+  }
+
+  .inspector {
+    right: 0.9rem;
+    bottom: 5.6rem;
+    left: 0.9rem;
+    width: auto;
+    max-width: 26rem;
+    max-height: 42dvh;
+    margin: 0 auto;
+  }
+
+  .stage {
+    padding: 5.8rem 1rem 9rem;
+  }
+
+  .stage[data-components="true"],
+  .stage[data-drawer="true"] {
+    padding-bottom: 60dvh;
+  }
+
+  .bar {
+    top: -2.9rem;
+    right: 0;
+    left: auto;
+    grid-auto-flow: column;
+  }
+
+  .note {
+    bottom: 5.4rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note,
+  .starters button,
+  .toggle i {
+    transition: none;
+  }
+}

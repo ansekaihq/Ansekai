@@ -7,8 +7,8 @@ Ansekai bir oyun backend platformudur. Bir oyun oyuncularına yazmak ister: unut
 Dört iş yapar:
 
 - **Hesaplar.** Plana göre bir oyun için bir, beş ya da yüz adres. Parola kilitlidir ve bir daha gösterilmez.
-- **Kodlar.** Parolasını unutan, adresini kanıtlayan ya da başka bir adrese geçen oyuncu bir kod alır. Bu maillerin sözleri sunucunundur, oyun bir renk ve bir logo seçer.
-- **Sunucu kodunun mailleri.** `ansekai.mail.send`, geliştiricinin panelde parçalardan kurduğu bir şablonu gönderir.
+- **Kodlar.** Parolasını unutan, adresini kanıtlayan ya da başka bir adrese geçen oyuncu bir kod alır. Bu maillerin sözleri sunucunundur, nasıl göründüklerini oyun tasarlar.
+- **Sunucu kodunun mailleri.** `ansekai.mail.send`, geliştiricinin panelde parçalardan kurduğu bir şablonu, kodun seçtiği dilde gönderir.
 - **Tercihler.** Böyle her mailin altında oyuncu bu tip maili ya da bu adresten gelen her şeyi kapatabilir.
 
 Akılda kalması gereken tek fikir: **veritabanı tek bir thread'dedir, mail sunucularıyla başka thread'ler konuşur.** Bir mail `game_mails` tablosunda bir satırdır. Gönderici birkaç satır alır, mailleri yazar ve bir mail sunucusundan başka bir şey bilmeyen bir thread'e verir. Böylece bir dakika susan bir mail sunucusu yalnız kendi maillerini bekletir.
@@ -18,14 +18,14 @@ Akılda kalması gereken tek fikir: **veritabanı tek bir thread'dedir, mail sun
 ## Sistemde nerede durur
 
 ```
-panel (sahip)     -> routes.cpp  -> hesaplar, şablonlar
+panel (sahip)     -> routes.cpp  -> hesaplar, şablonlar, kodların görünümü
 oyun istemcisi    -> players/codes.cpp -> add_code   -+
 Luau, Kumi        -> plugins/vm.cpp -> order.cpp     -+-> game_mails -> sender.cpp -> geliştiricinin mail sunucusu
 maildeki oyuncu   -> choices.cpp -> mail_refusals
 ```
 
 - **Kim çağırır.** `src/main.cpp` (`configure`, `run`, route'lar), `src/players/codes.cpp` (`code_account`, `add_code`, `wake`), `src/players/routes.cpp` (`strict_address`), `src/plugins/vm.cpp` (`place`, `log_line`), `src/rooms/remote_data.cpp` (`log_line`), `src/network/homes.cpp` (`tell_owner`, `forget_logins`), `src/games/routes.cpp` (`forget_logins`).
-- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim) ve libcurl.
+- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `content::valid_language`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim) ve libcurl.
 - **Hangi sunucuda.** Her şey oyunun home'undadır. Bir node'daki oyun için main panelin isteklerini iletir ve sahibe bildirimi gönderir. Başka bir sunucudaki oda home'a sorar.
 
 ## Dosyalar
@@ -36,15 +36,18 @@ maildeki oyuncu   -> choices.cpp -> mail_refusals
 | `guard.hpp`, `guard.cpp` | Bir soketin nereye açılabileceği, test sunucusu | [bölüm 1](part-1.md#guardhpp-ve-guardcpp-bir-bağlantı-nereye-gidebilir) |
 | `smtp.hpp`, `smtp.cpp` | `Watch`, `Connection`, `Outcome` | [bölüm 1](part-1.md#smtphpp-ve-smtpcpp-tek-bir-mail-sunucusuyla-konuşma) |
 | `letter.hpp`, `letter.cpp` | Bir mailin baytları, kodların ve denemelerin sözleri | [bölüm 1](part-1.md#letterhpp-ve-lettercpp-bir-mailin-baytları) |
-| `template.hpp`, `template.cpp` | Şablonu okur, HTML ve metin yazar, PNG temizler | [bölüm 1](part-1.md#templatehpp-ve-templatecpp-parçalar-mail-olur) |
+| `template.hpp`, `template.cpp` | Şablonu okur ve kontrol eder, bir mailin dilini seçer | [bölüm 1](part-1.md#templatehpp-ve-templatecpp-parçalar-mail-olur) |
+| `page.cpp` | Bir mailin HTML'ini ve metnini yazar | [bölüm 1](part-1.md#pagecpp-bir-mailin-htmli-ve-metni) |
+| `filling.hpp`, `filling.cpp` | Metinlerdeki ve adreslerdeki değerler, renkler | [bölüm 1](part-1.md#fillinghpp-ve-fillingcpp-bir-metindeki-değerler-ve-renkler) |
+| `picture.cpp` | PNG temizler | [bölüm 1](part-1.md#picturecpp-temiz-bir-png) |
 | `accounts.hpp`, `accounts.cpp` | Bir oyunun mail hesapları | [bölüm 2](part-2.md#accountshpp-ve-accountscpp-bir-oyunun-mail-hesapları) |
-| `templates.hpp`, `templates.cpp` | Saklanan şablonlar, sürümler, resimler, görünüm | [bölüm 2](part-2.md#templateshpp-ve-templatescpp-veritabanında-şablonlar-ve-resimler) |
+| `templates.hpp`, `templates.cpp` | Saklanan şablonlar, sürümler, resimler, kodların görünümü | [bölüm 2](part-2.md#templateshpp-ve-templatescpp-veritabanında-şablonlar-ve-resimler) |
 | `order.hpp`, `order.cpp` | `ansekai.mail.send` | [bölüm 2](part-2.md#orderhpp-ve-ordercpp-sunucu-kodunun-bir-maili) |
 | `choices.hpp`, `choices.cpp` | Oyuncunun mailleri kapattığı sayfa | [bölüm 2](part-2.md#choiceshpp-ve-choicescpp-bir-oyuncunun-kapattıkları) |
 | `sender.hpp`, `sender.cpp` | Kuyruk ve gönderen thread | [bölüm 2](part-2.md#senderhpp-ve-sendercpp-gönderen-thread) |
-| `routes.hpp`, `routes.cpp` | Panelin mail sayfası | [bölüm 2](part-2.md#routeshpp-ve-routescpp-paneldeki-mail-sayfası) |
+| `routes.hpp`, `routes.cpp` | Panelin Mail sayfası ve bir oyunun ayarlarındaki Mail | [bölüm 2](part-2.md#routeshpp-ve-routescpp-paneldeki-mail-sayfası) |
 
-Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası. Testler: `backend/tests/game_mail_test.cpp` ve `mailserver.py` ile `backend/tests/e2e/game_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
+Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası ve `197_mail_languages.sql`. Testler: `backend/tests/game_mail_test.cpp` ve `mailserver.py` ile `backend/tests/e2e/game_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
 
 Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md). İngilizce: [../../en/backend-game-mail/README.md](../../en/backend-game-mail/README.md).
 
@@ -57,6 +60,9 @@ Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mai
 - **Dinlenme.** Gönderemeyen bir hesap 5 dakika, sonra her seferinde daha uzun bekler. Mailleri deneme hakkı kaybetmez.
 - **Emin değil (`unsure`).** Mail sunucusu metnin tamamını aldı ve hiç cevap vermedi. Yalnız bir kod yeniden gider.
 - **Key.** Kod bir maile bir key verir; aynı key aynı oyuncuya bir ay boyunca ikinci kez bir şey göndermez.
+- **Diller.** Bir şablonun tek tasarımı ve en çok 20 dilde metinleri vardır. Kod bir dil ister, o dil yoksa ne olacağını şablon söyler: mail ilk dilde gider ya da `no_language` ile hiç gitmez.
+- **Satırlar.** Bir mailin parçaları satırlarda durur, en çok üçü yan yana. Her parçanın kendi görünümü vardır: renk, boyut, köşeler, boşluk, genişlik.
+- **Roller.** Kodlu bir mailin tasarımı, sunucunun her sözünün nerede durduğunu ve nasıl göründüğünü söyler, ne dediğini asla.
 - **Katı biçimler.** Her metin kaydedilirken ve gönderilirken kontrol edilir.
 - **Üç rakam.** Bir mail sunucusunun cevabından yalnız sayısı saklanır ve gösterilir.
 
@@ -66,6 +72,6 @@ Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mai
 2. `order.cpp`: bir mailin bütün kurallarını görmenin en kısa yolu.
 3. `sender.cpp`: `run`, `look_for_mails`, `take`, `send_all`, `settle`.
 4. `smtp.cpp`: `send_once`, `hear`, `give`.
-5. `forms.cpp`, `template.cpp` ve `letter.cpp`: bir mail nasıl yazılır.
+5. `forms.cpp`, `template.cpp`, `page.cpp` ve `letter.cpp`: bir mail nasıl yazılır.
 6. `choices.cpp` ve `routes.cpp`.
 7. Hatalar, güvenlik ve sınırlar için [ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md), sonra `backend/tests/e2e/game_mail.py`.

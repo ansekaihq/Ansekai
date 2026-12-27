@@ -103,7 +103,7 @@ const mailMembers: Completion[] = [
     "send",
     'send(${player}, { template = "${gift-code}", params = { ${} } })',
     "(player, options)",
-    "Sends a template to a player with a proven email. Options: template, params, from (a connected address, the one for codes without it) and key (the same key sends once). Gives true, or false and why.",
+    "Sends a template to a player with a proven email. Options: template, params, language (one the template has, its first one without it), from (a connected address, the one for codes without it) and key (the same key sends once). Gives true, or false and why.",
   ),
 ];
 

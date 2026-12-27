@@ -4,7 +4,7 @@ Details per symbol: [part-1.md](../../../guide/en/frontend-components-small/part
 
 ## Parts and how they talk
 
-Six folders under `frontend/src/components`. They do not import each other much. The only links are: `SideMenu` uses `Arrow`; `Select` sets `data-lenis-prevent` so `SmoothScroll` leaves its wheel alone; `IrisTransition` and `irisNavigate` talk by a window event; `ScrollWorld` passes a ref to `ParticleStage`, which calls `buildField`; `Article` uses `Slider`, `Fold` and `PageLinks`.
+Six folders under `frontend/src/components`. They do not import each other much. The only links are: `SideMenu` uses `Arrow`; `Select` sets `data-lenis-prevent` so `SmoothScroll` leaves its wheel alone; `ColorPicker` counts with `lib/color` and opens beside the nearest `data-panel` around its button; `IrisTransition` and `irisNavigate` talk by a window event; `ScrollWorld` passes a ref to `ParticleStage`, which calls `buildField`; `Article` uses `Slider`, `Fold` and `PageLinks`.
 
 ```
 app/layout.tsx -> CookieNotice, IrisTransition, SmoothScroll
@@ -65,7 +65,7 @@ Legal page: server component, reads `getSite()`, `siteOrigin()`, `legalText(...)
 
 ## State and where it lives
 
-- Memory only (React state, refs): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` refs (`closed`, `stuck`, `pointer`), `Slider` (`cuts`, refs `held` and `touched`), `Fold` (the running animation, `data-closing` on the element).
+- Memory only (React state, refs): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `ColorPicker` (`open`, `place`, `hsv`, `typed`; the color itself is with the caller), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` refs (`closed`, `stuck`, `pointer`), `Slider` (`cuts`, refs `held` and `touched`), `Fold` (the running animation, `data-closing` on the element).
 - Browser storage: `localStorage` key `ansekai-cookie-notice` (cookie notice seen). `lib/return-to` keeps the saved return address (key `ansekai-return`); `ReturnAfterSignIn` consumes it.
 - Database: none here. The spending limit is stored by the backend behind the billing routes.
 - Files: none.
@@ -81,6 +81,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 - `CookieNotice`: blocked `localStorage` is caught; the notice just shows again next visit.
 - `IrisTransition`: the `stuckMs` timer prevents a black screen.
 - `ParticleStage`: no WebGL means no globe, the page still works.
+- `ColorPicker`: a browser without an eye dropper gets no button for it. A code that is no color yet changes nothing.
 - Pages of `lib/pages`: the whole text is there without scripts. `Slider` then shows equal parts of its pictures, `Fold` is a plain `details`.
 - A page without content or without a world stops the build.
 - `Reveal`, motion pieces: reduced motion shows the final state.
@@ -101,7 +102,7 @@ Single browser thread, no locks. Timers (`setTimeout` in iris and cookie notice)
 - The globe has 110000 points, built only when the section is one screen away (`rootMargin: "100% 0px"`); pixel ratio capped at 1.75; the frame loop pauses off screen.
 - `TiltCard` writes CSS variables, no React re-render per move.
 - `ScrollWorld` uses a ref for progress, state only when the stop changes.
-- `Select` renders its list through a portal into `document.body`.
+- `Select` and `ColorPicker` render their list and their panel through a portal into `document.body`.
 - The pages of `lib/pages` cost no work of the server but the question of the proxy. Their wide picture comes in three sizes, the one that fits is asked for with high priority; the closer ones go through the optimizer of Next and load when they come near.
 
 ## Tests

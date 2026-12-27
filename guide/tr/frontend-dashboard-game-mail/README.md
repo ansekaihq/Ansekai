@@ -4,14 +4,18 @@
 
 Ansekai bir oyun backend'idir. Geliştirici, Ansekai panelinde (`Ansekai/frontend` içindeki Next.js uygulaması) bir oyun kaydeder. Bu modül **bir oyunun Mail sayfasıdır**: `/dashboard/games/<gameId>/mail` ve `/dashboard/games/<gameId>/mail/<templateId>` ekranları.
 
-Oyun, oyuncularına kendi adresinden yazar. Geliştirici ilk ekranda e-posta hesaplarını bağlar (bir sağlayıcının SMTP sunucusu, kullanıcı adı ve parola), deneme e-postası gönderir, bugün kaç e-posta gittiğini görür, şablon listesini tutar ve kod taşıyan e-postaların rengini ve logosunu seçer. İkinci ekranda bir **şablon** parçalardan kurulur, yanında da önizlemesi durur.
+Oyun, oyuncularına kendi adresinden yazar. Geliştirici ilk ekranda oyunun e-postalarını küçük resimler olarak görür: kodun gönderdiği şablonlar ve kendiliğinden giden, kod taşıyan e-postalar. İkinci ekran **düzenleyicidir**: e-posta orada kurulur, metinler durdukları yere yazılır, oyunun ihtiyaç duyduğu kadar dilde.
+
+E-postaların çıktığı adresler ayarların Mail sekmesinde bağlanır, [frontend-dashboard-game-settings](../frontend-dashboard-game-settings/part-2.md) sayfasına bakın.
 
 Basit sözlük:
 
-- **SMTP**: e-posta sağlayıcısının e-postaları teslim aldığı protokol. Sağlayıcı bir sunucu adı, bir port, bir kullanıcı adı ve bir parola verir.
-- **Adres** ya da **hesap**: oyunun bağladığı tek bir e-posta hesabı, örneğin `no-reply@yourgame.com`.
-- **Ana adres**: oyuncuların kodlarını gönderen adres (unutulan parola, e-postayı kanıtlama ve değiştirme). Hiç adres vermeyen kod da ondan gönderir.
 - **Şablon**: parçalardan (başlık, metin, düğme, kod kutusu, resim, çizgi, boşluk) oluşan bir e-posta. `{player}` gibi **parametreleri** vardır, bunları oyunun kodu doldurur.
+- **Satır**: e-postanın parçaları satırlar halinde durur, bir satırda yan yana en fazla üç parça olur.
+- **Bileşenler (components)**: tek bir parçaya ait ayarlar: metni, kutusu, bağlantısı, yeri. Söz, oyun motorlarından gelir.
+- **İlk dil**: şablonun bütün metinleri yazılmış olan dili. Diğer dillerde eksik metin olabilir.
+- **Kod taşıyan e-posta**: unutulan parola, e-postayı kanıtlama ve yeni e-posta için giden e-posta. Metinleri sunucunun, görünümü oyunundur.
+- **Adres** ya da **hesap**: oyunun bağladığı tek bir e-posta hesabı, örneğin `no-reply@yourgame.com`. Kodları **ana** adres gönderir.
 - **Kanıtlanmış e-posta**: oyuncu bir e-postadaki kodu yazmıştır, yani posta kutusu gerçekten onundur. Şablonlarla yazılan e-postalar yalnızca bu oyunculara gider.
 
 ## Sistemde nerede durur
@@ -23,47 +27,55 @@ tarayıcı (oyunun sahibi)
 page.tsx, [templateId]/page.tsx  --getGame-->  main backend
    |                                              ^
    v  gameId, templateId                          |  /api/game/mail...  (next.config.ts, /api/:path* isteklerini backend'e yönlendirir)
-MailAccounts, MailTemplates > MailLook, Designer -+  backend/src/game_mail/routes.cpp
+MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/routes.cpp
 ```
 
 - Onu çağıranlar: Next.js yönlendirmesi. Oyun menüsü buraya `@/lib/modules` içindeki `gameModules`'ün `mail` girdisiyle bağlanır, simgesi yan menünün `mail` simgesidir.
-- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/format` içinden `timeAgo`, ortak arayüz parçaları `ConfirmDialog`, `Segmented` ve `Select`, ve `/api/game/mail` altındaki route'lar: `GET /api/game/mail`, `POST save`, `delete`, `main`, `test`, `GET test`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `look`, `image`, `preview`.
-- Onu kullanan: `kumi-area.tsx`, Send mail düğümleri için buradan `Account` ve `Listed` türlerini alır, yalnızca tür olarak.
+- Onun çağırdıkları: `@/lib/auth` içinden `getGame`, `@/lib/color` içinden `contrast` ve `lettersOn`, ortak arayüz parçaları `ConfirmDialog`, `Select` ve `ColorPicker`, ve `/api/game/mail` altındaki route'lar: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`.
+- Onu kullananlar: `../settings/mail-accounts.tsx`, sunucunun söylediklerinin metinlerini `words.ts`'ten alır. `../kumi-area.tsx`, Send mail düğümleri için `templates.ts`'ten `Listed` türünü ve `languageName`'i alır. Ters yönde bu klasör de `../settings/mail-accounts`'tan `Account` türünü alır.
 - Sunucu tarafı [backend-game-mail](../backend-game-mail/README.md) içindedir. Kodun e-posta göndermek için yazdığı `ansekai.mail.send` ve Kumi'nin düğümü [frontend-dashboard-game-root](../frontend-dashboard-game-root/README.md) ile [frontend-kumi](../frontend-kumi/README.md) içinde anlatılır.
 
 ## Dosyalar
 
 | dosya | ne içerir | ayrıntı |
 |---|---|---|
-| `page.tsx` | ilk ekranın sunucu sayfası: başlık, alt başlık, iki bileşen | [part-1.md](part-1.md#pagetsx-mailin-sunucu-sayfası) |
-| `mail-accounts.tsx` | bağlı adresler: liste, bağlama ve düzenleme penceresi, deneme, ana adres | [part-1.md](part-1.md#mail-accountstsx-bağlı-adresler) |
+| `page.tsx` | ilk ekranın sunucu sayfası: başlık, alt başlık, liste | [part-1.md](part-1.md#pagetsx-mailin-sunucu-sayfası) |
+| `mail-templates.tsx` | kartlar halinde şablonlar ve kod taşıyan e-postalar, ve neden hiçbir e-postanın gitmediğini söyleyen not | [part-1.md](part-1.md#mail-templatestsx-şablonlar-ve-kod-taşıyan-e-postalar) |
+| `mail-view.tsx` | panelde bir e-posta çizer, listede küçük, düzenleyicide bütün | [part-1.md](part-1.md#mail-viewtsx-panelde-çizilen-e-posta) |
+| `templates.ts` | bir e-postanın türleri, parçanın ilk görünümü, diller, hata metinleri, üç başlangıç, önizlemenin kilidi | [part-1.md](part-1.md#templatests-bir-e-posta-nelerden-oluşur) |
 | `words.ts` | reddedilen kayıtların ve gitmeyen e-postaların metinleri, günlük sayı için ilk tahmin | [part-1.md](part-1.md#wordsts-sunucunun-kodları-ne-demek) |
-| `mail-templates.tsx` | şablon listesi ve kaç oyuncuya ulaşabilecekleri | [part-1.md](part-1.md#mail-templatestsx-şablon-listesi) |
-| `mail-look.tsx` | kod taşıyan e-postaların rengi ve logosu, önizlemesiyle | [part-1.md](part-1.md#mail-looktsx-kod-taşıyan-e-postaların-görünümü) |
-| `templates.ts` | şablonun türleri, parçaların ve parametrelerin adları, hata metinleri, üç başlangıç, önizlemenin kilidi | [part-1.md](part-1.md#templatests-şablon-nelerden-oluşur) |
 | `picture.ts` | herhangi bir resmi base64 olarak küçük bir PNG'ye çevirir | [part-1.md](part-1.md#picturets-her-resimden-küçük-bir-png) |
-| `mail.module.css` | ilk ekranın stilleri, `own` adıyla içe aktarılır | [part-1.md](part-1.md#mailmodulecss-ilk-ekranın-stilleri) |
-| `[templateId]/page.tsx` | tasarım ekranının sunucu sayfası ve geri dönüş bağlantısı | [part-2.md](part-2.md#pagetsx-tasarım-ekranının-sunucu-sayfası) |
-| `[templateId]/designer.tsx` | tasarım ekranı: ad, konu, parçalar, parametreler, görünüm, önizleme, kayıt, deneme | [part-2.md](part-2.md#designertsx-tasarım-ekranı) |
-| `[templateId]/designer.module.css` | tasarım ekranının stilleri | [part-2.md](part-2.md#designermodulecss-tasarım-ekranının-stilleri) |
+| `mail.module.css`, `mail-view.module.css` | ilk ekranın ve çizilen e-postanın stilleri | [part-1.md](part-1.md#mailmodulecss-ve-mail-viewmodulecss-stiller) |
+| `[templateId]/page.tsx` | düzenleyicinin sunucu sayfası | [part-2.md](part-2.md#pagetsx-düzenleyicinin-sunucu-sayfası) |
+| `[templateId]/open-editor.tsx` | düzenleyicinin ihtiyaç duyduklarını getirir, yeni şablona başlangıç seçtirir | [part-2.md](part-2.md#open-editortsx-düzenleyiciden-önce-gelen) |
+| `[templateId]/draft.ts` | taslak, onu değiştiren her şey ve geri adımları | [part-2.md](part-2.md#draftts-taslak-ve-onu-değiştirenler) |
+| `[templateId]/editor.tsx` | düzenleyici: üst çubuk, e-posta, tuşlar, kayıt, deneme, çıkış | [part-2.md](part-2.md#editortsx-düzenleyici) |
+| `[templateId]/mail-text.tsx` | e-postanın içinde yazılan metin, parametreleri tek parça olarak | [part-2.md](part-2.md#mail-texttsx-e-postanın-içinde-yazılan-metin) |
+| `[templateId]/use-carry.ts` | bir parçayı yerine sürüklemek | [part-2.md](part-2.md#use-carryts-parça-sürüklemek) |
+| `[templateId]/inspector.tsx` | seçili parçanın bileşenleri | [part-2.md](part-2.md#inspectortsx-parçanın-bileşenleri) |
+| `[templateId]/drawers.tsx` | katmanlar, parametreler ve şablonun ayarları | [part-2.md](part-2.md#drawerstsx-katmanlar-parametreler-ve-ayarlar) |
+| `[templateId]/icons.tsx` | düzenleyicinin simgeleri | [part-2.md](part-2.md#iconstsx-simgeler) |
+| `[templateId]/editor.module.css` | düzenleyicinin stilleri | [part-2.md](part-2.md#editormodulecss-düzenleyicinin-stilleri) |
 
-İki ekran da ortak `../game.module.css` dosyasını (`styles` adıyla) kullanır. Klasörde test dosyası yoktur.
+İlk ekran ortak `../game.module.css` dosyasını da (`styles` adıyla) kullanır. Klasörde test dosyası yoktur.
 
 Kaynak klasör: [mail/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/mail/). Mimari: [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/games/%5BgameId%5D/mail/ARCHITECTURE.tr.md). İngilizce: [README.md](../../en/frontend-dashboard-game-mail/README.md).
 
 ## Temel kavramlar
 
-- **Parola tek yöne gider.** Forma yazılır ve sunucuya gönderilir, hiçbir cevapta geri gelmez. Parolası boş bırakılan bir düzenleme kayıtlı olanı korur, yeter ki sunucu, port ve kullanıcı adı aynı kalsın.
-- **HTML'i sunucu yazar.** Panel parçaları ve parametreleri gönderir, dönen sonucu da hiçbir şey çalıştırmayan bir çerçevede gösterir. Önizlemeyi, e-postayı yazan kodun aynısı yapar.
+- **Tek tasarım, çok dil.** Şablondaki her metin, dilden sözlere giden bir eşlemedir. Renkler, yerler ve resimler bütün dillerde aynıdır.
+- **Eksik dile şablon karar verir.** Kod bir dil ister; o dili olmayan şablon ya ilk diliyle gider ya da hiç gitmez.
+- **HTML'i sunucu yazar.** Panel parçaları ve parametreleri gönderir. Oyuncunun aldığını da düzenleyicideki gözün gösterdiğini de sunucuda aynı kod yazar. İçine yazılan e-postayı ise panel aynı sayılarla çizer.
+- **Kod taşıyan e-postanın sözleri sabittir.** Düzenleyici onları taşır ve renklendirir, aralarına resim, çizgi ve boşluk ekler. Onları değiştiremez, çoğaltamaz ve silemez.
+- **Taslağın adımları vardır.** Her değişiklik bir taslaktan sonrakine giden bir fonksiyondur, bu yüzden geri alma ve yineleme her şeyde çalışır, yazıda da.
 - **Deneme iki istektir.** Birincisi e-postayı sıraya koyar ve bir numara verir, sayfa sonra e-posta gidene ya da reddedilene kadar bu numarayı sorar.
-- **Sunucunun kodları söze çevrilir.** `saveErrors`, `templateErrors` ve `words.ts` içindeki aşamalar neyin ters gittiğini ve ne yapılacağını söyler.
-- **Cevap sayfanın kendisidir.** Kayıttan, silmeden ya da ana adres değişikliğinden sonra sunucu bütün listeyi döndürür ve sayfa onu gösterir.
+- **Sunucunun kodları söze çevrilir.** `templateErrors` ve `words.ts` içindeki aşamalar neyin ters gittiğini ve ne yapılacağını söyler.
 - **Buradaki sınırlar yalnızca kolaylık içindir.** Sunucu her alanı yeniden kontrol eder.
 
 ## Okuma sırası
 
 1. Bu README, sonra [part-1.md](part-1.md#baştan-sona-nasıl-çalışır) içindeki "Baştan sona nasıl çalışır".
-2. `page.tsx`, `mail-accounts.tsx`, `words.ts`.
-3. `templates.ts`, `mail-templates.tsx`, `mail-look.tsx`, `picture.ts`.
-4. [part-2.md](part-2.md): tasarım ekranı.
+2. `templates.ts`: türler, geri kalan her şey onlar üzerinedir.
+3. `mail-templates.tsx`, `mail-view.tsx`, `words.ts`, `picture.ts`.
+4. [part-2.md](part-2.md): önce `draft.ts`, sonra `editor.tsx` ve parçaları.
 5. Akışlar, hatalar ve "nasıl değiştirilir" tarifleri için ARCHITECTURE.tr.md.

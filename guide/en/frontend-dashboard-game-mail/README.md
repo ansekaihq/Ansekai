@@ -4,14 +4,18 @@
 
 Ansekai is a game backend. A developer registers a game in the Ansekai dashboard (a Next.js web app in `Ansekai/frontend`). This module is the **Mail page of one game**: the screens `/dashboard/games/<gameId>/mail` and `/dashboard/games/<gameId>/mail/<templateId>`.
 
-A game writes to its players from its own address. On the first screen the developer connects mail accounts (the SMTP server of a provider, a user name and a password), sends a test, sees how many mails went out today, keeps the list of templates and picks the color and the logo of the mails with codes. On the second screen a **template** is put together from parts, with a preview beside it.
+A game writes to its players from its own address. On the first screen the developer sees the mails of the game as small pictures: the templates that code sends, and the mails with codes that go out by themselves. The second screen is the **editor**: a mail is put together there, typed right where it stands, in as many languages as the game needs.
+
+The addresses the mails go out from are connected on the Mail tab of the settings, see [frontend-dashboard-game-settings](../frontend-dashboard-game-settings/part-2.md).
 
 Plain words:
 
-- **SMTP**: the protocol a mail provider takes mails with. The provider gives a server name, a port, a user name and a password.
-- **Address** or **account**: one connected mail account of a game, like `no-reply@yourgame.com`.
-- **Main address**: the one that sends the codes of the players (forgotten password, proving and changing the email). Code that names no address sends from it too.
 - **Template**: a mail made of parts (heading, text, button, code box, picture, line, space) with **parameters** like `{player}` that the code of the game fills in.
+- **Row**: the parts of a mail stand in rows, up to three beside each other.
+- **Components**: what belongs to one part: its text, its box, its link, its place. The word is the one of game engines.
+- **First language**: the language of a template that has all of its texts. Others may miss some.
+- **Mail with a code**: the mail for a forgotten password, for proving an email and for a new email. Its words are the ones of the server, its look belongs to the game.
+- **Address** or **account**: one connected mail account of a game, like `no-reply@yourgame.com`. The **main** one sends the codes.
 - **Proven email**: a player typed a code from a mail, so the mailbox is really theirs. Only these players get the mails of templates.
 
 ## Where it sits
@@ -23,47 +27,55 @@ browser (the owner of the game)
 page.tsx, [templateId]/page.tsx  --getGame-->  main backend
    |                                              ^
    v  gameId, templateId                          |  /api/game/mail...  (next.config.ts rewrites /api/:path* to the backend)
-MailAccounts, MailTemplates > MailLook, Designer -+  backend/src/game_mail/routes.cpp
+MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/routes.cpp
 ```
 
 - Callers: Next.js routing. The game menu links here through the `mail` entry of `gameModules` in `@/lib/modules`, with the icon `mail` of the side menu.
-- It calls: `getGame` from `@/lib/auth`, `timeAgo` from `@/lib/format`, the shared UI `ConfirmDialog`, `Segmented` and `Select`, and the routes below `/api/game/mail`: `GET /api/game/mail`, `POST save`, `delete`, `main`, `test`, `GET test`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `look`, `image`, `preview`.
-- Who uses it: `kumi-area.tsx` takes the types `Account` and `Listed` from here for its Send mail nodes, as types only.
+- It calls: `getGame` from `@/lib/auth`, `contrast` and `lettersOn` from `@/lib/color`, the shared UI `ConfirmDialog`, `Select` and `ColorPicker`, and the routes below `/api/game/mail`: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`.
+- Who uses it: `../settings/mail-accounts.tsx` takes the words of the server from `words.ts`. `../kumi-area.tsx` takes the type `Listed` and `languageName` from `templates.ts` for its Send mail nodes. The other way round, this folder takes the type `Account` from `../settings/mail-accounts`.
 - The server side is in [backend-game-mail](../backend-game-mail/README.md). What code writes to send a mail (`ansekai.mail.send`) and the node of Kumi are in [frontend-dashboard-game-root](../frontend-dashboard-game-root/README.md) and [frontend-kumi](../frontend-kumi/README.md).
 
 ## Files
 
 | file | what it holds | details |
 |---|---|---|
-| `page.tsx` | server page of the first screen: title, subtitle, the two components | [part-1.md](part-1.md#pagetsx-the-server-page-of-mail) |
-| `mail-accounts.tsx` | the connected addresses: list, dialog to connect and edit, test, main address | [part-1.md](part-1.md#mail-accountstsx-the-connected-addresses) |
+| `page.tsx` | server page of the first screen: title, subtitle, the list | [part-1.md](part-1.md#pagetsx-the-server-page-of-mail) |
+| `mail-templates.tsx` | the templates and the mails with codes as cards, and the note why no mail goes out | [part-1.md](part-1.md#mail-templatestsx-the-templates-and-the-mails-with-codes) |
+| `mail-view.tsx` | draws a mail in the panel, small in the list and whole in the editor | [part-1.md](part-1.md#mail-viewtsx-a-mail-drawn-in-the-panel) |
+| `templates.ts` | types of a mail, how a part looks at first, languages, error texts, the three starters, the guard of a preview | [part-1.md](part-1.md#templatests-what-a-mail-is-made-of) |
 | `words.ts` | the texts for refused saves and failed mails, a first guess for the mails of a day | [part-1.md](part-1.md#wordsts-what-the-codes-of-the-server-mean) |
-| `mail-templates.tsx` | the list of templates and how many players can get them | [part-1.md](part-1.md#mail-templatestsx-the-list-of-templates) |
-| `mail-look.tsx` | color and logo of the mails with codes, with a preview | [part-1.md](part-1.md#mail-looktsx-the-look-of-the-mails-with-codes) |
-| `templates.ts` | types of a template, names of parts and parameters, error texts, the three starters, the guard of a preview | [part-1.md](part-1.md#templatests-what-a-template-is-made-of) |
 | `picture.ts` | turns any picture into a small PNG in base64 | [part-1.md](part-1.md#picturets-a-small-png-from-any-picture) |
-| `mail.module.css` | styles of the first screen, imported as `own` | [part-1.md](part-1.md#mailmodulecss-the-styles-of-the-first-screen) |
-| `[templateId]/page.tsx` | server page of the designer with the way back | [part-2.md](part-2.md#pagetsx-the-server-page-of-the-designer) |
-| `[templateId]/designer.tsx` | the designer: name, subject, parts, parameters, look, preview, save, test | [part-2.md](part-2.md#designertsx-the-designer) |
-| `[templateId]/designer.module.css` | styles of the designer | [part-2.md](part-2.md#designermodulecss-the-styles-of-the-designer) |
+| `mail.module.css`, `mail-view.module.css` | styles of the first screen and of a drawn mail | [part-1.md](part-1.md#mailmodulecss-and-mail-viewmodulecss-the-styles) |
+| `[templateId]/page.tsx` | server page of the editor | [part-2.md](part-2.md#pagetsx-the-server-page-of-the-editor) |
+| `[templateId]/open-editor.tsx` | fetches what the editor needs, the choice of a start for a new template | [part-2.md](part-2.md#open-editortsx-what-comes-before-the-editor) |
+| `[templateId]/draft.ts` | the draft, everything that changes it, and its steps back | [part-2.md](part-2.md#draftts-the-draft-and-what-changes-it) |
+| `[templateId]/editor.tsx` | the editor: the bar, the mail, keys, save, test, the way out | [part-2.md](part-2.md#editortsx-the-editor) |
+| `[templateId]/mail-text.tsx` | a text that is typed right in the mail, with its parameters as pieces | [part-2.md](part-2.md#mail-texttsx-a-text-typed-in-the-mail) |
+| `[templateId]/use-carry.ts` | dragging a part to its place | [part-2.md](part-2.md#use-carryts-dragging-a-part) |
+| `[templateId]/inspector.tsx` | the components of the picked part | [part-2.md](part-2.md#inspectortsx-the-components-of-a-part) |
+| `[templateId]/drawers.tsx` | layers, parameters and the settings of a template | [part-2.md](part-2.md#drawerstsx-layers-parameters-and-settings) |
+| `[templateId]/icons.tsx` | the icons of the editor | [part-2.md](part-2.md#iconstsx-the-icons) |
+| `[templateId]/editor.module.css` | styles of the editor | [part-2.md](part-2.md#editormodulecss-the-styles-of-the-editor) |
 
-Both screens also use the shared `../game.module.css` (imported as `styles`). The folder has no test files.
+The first screen also uses the shared `../game.module.css` (imported as `styles`). The folder has no test files.
 
 Source folder: [mail/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/mail/). Architecture: [ARCHITECTURE.md](../../../frontend/src/app/dashboard/games/%5BgameId%5D/mail/ARCHITECTURE.md). Turkish: [README.md](../../tr/frontend-dashboard-game-mail/README.md).
 
 ## Key concepts
 
-- **The password goes one way.** It is typed into the form and sent to the server, no answer has it. An edit with an empty password keeps the saved one, as long as server, port and user name stay the same.
-- **The server writes the HTML.** The panel sends parts and parameters and shows what comes back in a frame that runs nothing. The preview is made by the same code as the mail.
+- **One design, many languages.** Every text of a template is a map from a language to its words. Colors, places and pictures are the same in all of them.
+- **The template decides about a missing language.** Code asks for a language, and a template that lacks it goes out in its first one or not at all.
+- **The server writes the HTML.** The panel sends parts and parameters. What a player gets, and what the eye of the editor shows, is written by the same code on the server. The mail one types into is drawn by the panel with the same numbers.
+- **The words of a mail with a code are fixed.** The editor moves and colors them, and it adds pictures, lines and spaces. It can't change, copy or remove them.
+- **A draft has steps.** Every change is a function from one draft to the next, so undo and redo work for everything, also for typing.
 - **A test is two requests.** The first puts a mail in line and gives a number, the page then asks for that number until the mail is sent or refused.
-- **Codes of the server become words.** `saveErrors`, `templateErrors` and the stages in `words.ts` say what went wrong and what to do.
-- **The answer is the page.** After a save, a delete or a change of the main address the server answers with the whole list, and the page shows that.
+- **Codes of the server become words.** `templateErrors` and the stages in `words.ts` say what went wrong and what to do.
 - **Limits here are only for comfort.** The server checks every field again.
 
 ## Reading order
 
 1. This README, then "How it works" in [part-1.md](part-1.md#how-it-works-from-start-to-finish).
-2. `page.tsx`, `mail-accounts.tsx`, `words.ts`.
-3. `templates.ts`, `mail-templates.tsx`, `mail-look.tsx`, `picture.ts`.
-4. [part-2.md](part-2.md): the designer.
+2. `templates.ts`: the types, everything else is about them.
+3. `mail-templates.tsx`, `mail-view.tsx`, `words.ts`, `picture.ts`.
+4. [part-2.md](part-2.md): `draft.ts` first, then `editor.tsx` and its pieces.
 5. ARCHITECTURE.md for flows, failures and "how to change" recipes.

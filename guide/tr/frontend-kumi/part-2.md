@@ -211,9 +211,9 @@ Luau'nun kendi sözcükleri. Adı `end` gibi bir sözcük olan parametre koda `[
 
 #### `mail` (sabit, özel)
 "Send mail" düğümü: türü `mail.send`, kategorisi Mail, tüm türlerde kullanılır, şekli `statement`. Pinleri şablondan geldiği için elle yazılmıştır:
-- alanlar: `template` (select), `from` (select, boş olan kodları gönderen adrestir) ve parametre adlarını tutan gizli `params`. Editör iki listeyi de oyunun Mail sayfasında olanlarla doldurur.
-- girişler: `run`, `player`, her parametre için any türünde bir `param_<ad>` ve isteğe bağlı `key` "Only once". Çıkışlar: `next` ve `result` "Sent" (boolean).
-- kod: `ansekai.mail.send(player, { from = "...", template = "...", params = { ... }, key = ... })`. `from` boşsa, `params` şablonun parametresi yoksa, `key` ise bir şey bağlı değilse yazılmaz. Bağlı olmayan player ya da parametre `""` olur.
+- alanlar: `template` (select), `from` (select, boş olan kodları gönderen adrestir) ve parametre adlarını tutan gizli `params`. Editör iki listeyi de oyunun şablonları ve bağlı adresleriyle doldurur.
+- girişler: `run`, `player`, her parametre için any türünde bir `param_<ad>`, isteğe bağlı `language` "Language" (şablonun dillerinden biri, seçilmezse ilk dili) ve isteğe bağlı `key` "Only once". Çıkışlar: `next` ve `result` "Sent" (boolean).
+- kod: `ansekai.mail.send(player, { from = "...", template = "...", language = ..., params = { ... }, key = ... })`. `from` ve `language` boşsa, `params` şablonun parametresi yoksa, `key` ise değeri yoksa yazılmaz. Bağlı olmayan player ya da parametre `""` olur.
 Düğüm e-postanın metnini tutmaz: bir şablonun adını verir, parametrelerin değerleri de tellerden gelir.
 
 #### `services` (sabit liste, özel)

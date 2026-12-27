@@ -53,7 +53,7 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` Luau'yu, `cmake/box2d-pairs.cmake` ve `cmake/box2d-hits.cmake` Box2D'yi, `cmake/jolt-trees.cmake` Jolt'u indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 196 dosya, sonuncusu `196_mail_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 198 dosya, sonuncusu `198_mail_languages_docs.sql`). [rehber](../backend-migrations/README.md) |
 | `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |

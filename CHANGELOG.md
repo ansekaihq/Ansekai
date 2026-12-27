@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Mail: a template has its texts in up to 20 languages with one design for all of them. Code picks one with `language` in `ansekai.mail.send`, in Kumi it is an input of Send mail. The template says what happens with a language it doesn't have: it goes out in its first one, or not at all with `no_language` and a warning in the logs, which can be turned off.
+- Mail: a new editor for templates. Parts are dragged to their place, also beside each other, texts are typed right in the mail, and each part has its components: color, size, box, link and place. With layers, steps back, keys for everything and a color picker of our own.
+- Mail: the mails with codes are designed in the same editor and stand among the templates. Their words stay, and none of them can be left out or be too pale to read.
+- Mail: addresses are connected in the settings of a game, which have tabs now. The Mail page says so when none is connected, and when one stopped.
+- Fixed: the preview of a mail with a picture over about 65 KB said that the mail is too long. The mails themselves went out.
+
 ## 1.21.0
 
 - Mail: a game connects its own mail account on the new Mail page of the panel and writes to its players from its own address. A game has one address on Solo, five on Studio and up to 100 on Live. A test shows at once whether the account works, and which step of the way refused when it doesn't.

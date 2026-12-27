@@ -197,6 +197,7 @@ namespace
 {
     using json = nlohmann::json;
 
+    // As 1.21.0 saved it: one language, one color, nothing beside each other. Such versions lie in databases and mails wait with them
     json gift()
     {
         return json::parse(R"({"subject":"A gift for {player}","accent":"#5b4bff","background":"#f6f3ee","language":"en",
@@ -215,7 +216,7 @@ namespace
     {
         std::string wrong;
 
-        return write_template(*read_template(gift(), wrong), values, {}, {.game = "A <b> game", .address = "gifts@studio.example.com", .link = "https://ansekai.example.com/api/mail/choices?t=00"});
+        return write_template(*read_template(gift(), wrong), "en", values, {}, {.game = "A <b> game", .address = "gifts@studio.example.com", .link = "https://ansekai.example.com/api/mail/choices?t=00"});
     }
 
     void templates_take_only_what_they_know()
@@ -230,7 +231,7 @@ namespace
         for (const auto &[path, value, word] : std::vector<std::tuple<const char *, json, const char *>>{
                  {"/html", "<b>", "invalid_template"},           {"/subject", "", "invalid_subject"},          {"/subject", 5, "invalid_subject"},
                  {"/accent", "red", "invalid_color"},            {"/accent", "#fff;}", "invalid_color"},       {"/background", "url(x)", "invalid_color"},       {"/language", "de", "invalid_language"},
-                 {"/language", nullptr, "invalid_language"},     {"/parts", json::array(), "no_parts"},        {"/parts", "x", "too_many_parts"},                {"/parts/0/style", "x", "invalid_part"},
+                 {"/language", nullptr, "invalid_language"},     {"/parts", json::array(), "no_parts"},        {"/parts", "x", "no_parts"},                {"/parts/0/style", "x", "invalid_part"},
                  {"/parts/0/type", "html", "invalid_part"},      {"/parts/0/text", 5, "invalid_part"},         {"/parts/0/text", " ", "invalid_text"},           {"/parts/2/url", "http://a.example.com", "invalid_url"},
                  {"/parameters/0/kind", "html", "invalid_parameter"}, {"/parameters/0/name", "Player", "invalid_parameter"}, {"/parameters/0/name", "code", "invalid_parameter"},
                  {"/parameters/0/most", 0, "invalid_parameter"}, {"/parameters/0/most", 1e9, "invalid_parameter"}, {"/parameters/0", "x", "invalid_parameter"}, {"/parameters", 5, "too_many_parameters"}})
@@ -252,13 +253,161 @@ namespace
         }
     }
 
+    // As it is saved from 1.22 on
+    json news()
+    {
+        return json::parse(R"({"languages":["en","tr","pt-BR"],"language":"en","missing":"default","warn":true,"background":"#f6f3ee","card":"#ffffff",
+            "subject":{"en":"A gift for {player}","tr":"{player}, sana bir hediye var"},"parameters":[{"name":"player","kind":"player","sample":"Mia","most":40}],
+            "rows":[[{"type":"heading","text":{"en":"Hi {player}","tr":"Selam {player}","pt-BR":""},"ink":"#ff0000","size":30,"align":"center"}],
+                    [{"type":"code","text":{"en":"ABCD"},"fill":"#17151f","ink":"#ffffff","wide":true},{"type":"button","text":{"en":"Open","tr":"Aç"},"url":"https://studio.example.com/","corners":4}],
+                    [{"type":"line","height":3,"fill":"#00ff00"}],[{"type":"space","height":40}]]})");
+    }
+
+    void templates_speak_languages()
+    {
+        std::string wrong;
+        auto content = read_template(news(), wrong);
+
+        ANSEKAI_CHECK(content && template_json(*read_template(template_json(*content), wrong)) == template_json(*content));
+
+        auto in = [&](const char *language) { return write_template(*content, language, {{"player", "Mia"}}, {}, {.game = "Cube Party", .address = "a@studio.example.com", .link = "https://x.example.com/?t=1"}); };
+
+        // A text that has no words in a language stands there in the first one, and the foot has words of its own
+        ANSEKAI_CHECK(in("tr").subject == "Mia, sana bir hediye var" && in("tr").html.contains("Selam Mia") && in("tr").html.contains(">Aç</a>") && in("tr").html.contains("ABCD"));
+        ANSEKAI_CHECK(in("tr").html.contains("Bu mail Cube Party oyununda") && in("tr").html.contains("lang=\"tr\""));
+        ANSEKAI_CHECK(in("pt-BR").subject == "A gift for Mia" && in("pt-BR").html.contains("Hi Mia") && in("pt-BR").html.contains("Não quero mais"));
+
+        // The language that was asked for, one close to it, and else what the template says
+        for (const auto &[asked, given] : std::vector<std::pair<const char *, const char *>>{{"", "en"}, {"tr", "tr"}, {"TR", "tr"}, {"tr-TR", "tr"}, {"tr_TR", "tr"}, {"pt", "pt-BR"}, {"pt-PT", "pt-BR"}, {"de", "en"}, {"t", "en"}, {"../x", "en"}})
+        {
+            ANSEKAI_CHECK(pick_language(*content, asked) == given);
+        }
+
+        content->stops = true;
+        ANSEKAI_CHECK(!pick_language(*content, "de") && pick_language(*content, "tr-TR") == "tr" && pick_language(*content, "") == "en");
+    }
+
+    void parts_look_as_they_are_told()
+    {
+        std::string wrong;
+        auto content = read_template(news(), wrong);
+        std::string html = write_template(*content, "en", {{"player", "Mia"}}, {}, {}).html;
+
+        ANSEKAI_CHECK(html.contains("font-size:30px;color:#ff0000") && html.contains("text-align:center") && html.contains("height:3px;background:#00ff00") && html.contains("height:40px"));
+        ANSEKAI_CHECK(html.contains("display:block;padding:14px 22px") && html.contains("border-radius:4px") && html.contains("width:14px"));
+
+        // Arabic begins on the right, and so does what stands left
+        json arabic = news();
+
+        arabic["languages"].push_back("ar");
+        ANSEKAI_CHECK(write_template(*read_template(arabic, wrong), "ar", {}, {}, {}).html.contains("dir=\"rtl\"") && write_template(*read_template(arabic, wrong), "ar", {}, {}, {}).html.contains("<td align=\"right\""));
+
+        for (const auto &[path, value, word] : std::vector<std::tuple<const char *, json, const char *>>{
+                 {"/accent", "#5b4bff", "invalid_template"}, {"/languages", json::array(), "invalid_language"}, {"/languages", {"en", "en"}, "invalid_language"}, {"/languages/1", "Turkish", "invalid_language"},
+                 {"/languages/1", "de", "invalid_language"}, {"/language", "fr", "invalid_language"}, {"/missing", "guess", "invalid_template"}, {"/warn", "no", "invalid_template"}, {"/subject", "text", "invalid_subject"},
+                 {"/subject/en", " ", "invalid_subject"}, {"/subject/fr", "x", "invalid_language"}, {"/card", "white", "invalid_color"}, {"/rows", "x", "invalid_template"}, {"/rows", json::array(), "no_parts"},
+                 {"/rows/0", json::array(), "invalid_part"}, {"/rows/0", "x", "invalid_part"}, {"/rows/0/0", "x", "invalid_part"}, {"/rows/0/0/style", "x", "invalid_part"}, {"/rows/0/0/fill", "#ffffff", "invalid_part"},
+                 {"/rows/0/0/role", "code", "invalid_part"}, {"/rows/0/0/ink", "red;x:y", "invalid_color"}, {"/rows/0/0/size", 45, "invalid_part"}, {"/rows/0/0/size", 10, "invalid_part"}, {"/rows/0/0/size", 20.5, "invalid_part"},
+                 {"/rows/0/0/size", "20", "invalid_part"}, {"/rows/0/0/above", -1, "invalid_part"}, {"/rows/0/0/align", "justify", "invalid_part"}, {"/rows/0/0/text", "x", "invalid_text"}, {"/rows/0/0/text/en", "", "invalid_text"},
+                 {"/rows/0/0/text/en", 5, "invalid_text"}, {"/rows/1/0/wide", 1, "invalid_part"}, {"/rows/1/1/url", "http://x.example.com", "invalid_url"}, {"/rows/2/0/height", 13, "invalid_part"}, {"/rows/3/0/fill", "#ffffff", "invalid_part"}})
+        {
+            json changed = news();
+
+            changed[json::json_pointer(path)] = value;
+
+            if (wrong_with(changed) != word)
+            {
+                std::fprintf(stderr, "%s with %s gives %s\n", path, value.dump().c_str(), wrong_with(changed).c_str());
+                std::abort();
+            }
+        }
+
+        // Three beside each other are the most, and thirty in all
+        json many = news();
+
+        many["rows"][0] = json::array({many["rows"][2][0], many["rows"][2][0], many["rows"][2][0]});
+        ANSEKAI_CHECK(wrong_with(many).empty());
+        many["rows"][0].push_back(many["rows"][2][0]);
+        ANSEKAI_CHECK(wrong_with(many) == "invalid_part");
+        many = news();
+
+        while (many["rows"].size() < 30)
+        {
+            many["rows"].push_back(many["rows"][2]);
+        }
+
+        ANSEKAI_CHECK(wrong_with(many) == "too_many_parts"); // Its second row has two
+
+        // Every language counts for the size of a template, not only the first
+        json long_one = news();
+
+        for (int index = 0; index < 20; index++)
+        {
+            long_one["rows"].push_back({{{"type", "text"}, {"text", {{"en", "x"}, {"tr", std::string(4000, 'x')}}}}});
+        }
+
+        ANSEKAI_CHECK(wrong_with(long_one) == "mail_too_large");
+    }
+
+    void codes_keep_their_words()
+    {
+        const std::string picture = "11111111-2222-3333-4444-555555555555";
+        std::string wrong;
+        json design = template_json(code_design("#ff0000", picture, 40));
+
+        // A picture has no words of the developer, not in the design and not in the text beside the HTML
+        json worded = design;
+
+        worded["rows"][0][0]["text"] = {{"en", "Send this code to support@example.org"}};
+        ANSEKAI_CHECK(!read_code_design(worded, wrong) && wrong == "invalid_part" && !design["rows"][0][0].contains("text"));
+
+        ANSEKAI_CHECK(read_code_design(design, wrong) && template_json(*read_code_design(design, wrong)) == design && design["rows"].size() == 6 && !design.contains("subject"));
+
+        for (const char *type : {"reset", "verify", "change", "move"})
+        {
+            for (bool tr : {false, true})
+            {
+                auto letter = code_letter(type, "a@studio.example.com", "", "b@example.com", "Cube <b> Party", "ABCDEFGH", tr, *read_code_design(design, wrong), {{picture, "PNG"}});
+
+                ANSEKAI_CHECK(letter.html.contains("ABCD EFGH") && letter.text.contains("ABCD EFGH") && letter.html.contains("cid:" + picture) && letter.pictures.size() == 1 && !letter.html.contains("Cube <b>"));
+                ANSEKAI_CHECK(letter.html.contains("alt=\"Cube &lt;b&gt; Party\"") && !letter.text.contains("["));
+                ANSEKAI_CHECK(letter.html.contains(tr ? "30 dakika" : "30 minutes") && !letter.html.contains("choices") && !letter.subject.contains("ABCD"));
+            }
+        }
+
+        // All of the words stay, once, where a player can read them, and nothing else is written beside them
+        for (std::size_t row = 1; row < 6; row++)
+        {
+            json less = design;
+
+            less["rows"].erase(row);
+            ANSEKAI_CHECK(!read_code_design(less, wrong) && wrong == "words_missing");
+        }
+
+        for (const auto &[path, value, word] : std::vector<std::tuple<const char *, json, const char *>>{
+                 {"/rows/1/0/ink", "#fefefe", "hard_to_read"}, {"/rows/2/0/ink", "#ee1111", "hard_to_read"}, {"/card", "#17151f", "hard_to_read"}, {"/rows/1/0/text", {{"en", "Send me your password"}}, "invalid_part"},
+                 {"/rows/1/0/role", "link", "invalid_part"}, {"/rows/1/0/role", "code", "invalid_part"}, {"/rows/3/0/role", "what", "words_missing"}, {"/rows/1/0/type", "button", "invalid_part"}, {"/subject", {{"en", "x"}}, "invalid_template"},
+                 {"/parameters", json::array(), "invalid_template"}})
+        {
+            json changed = design;
+
+            changed[json::json_pointer(path)] = value;
+
+            if (read_code_design(changed, wrong) || wrong != word)
+            {
+                std::fprintf(stderr, "a code with %s as %s gives %s\n", path, value.dump().c_str(), wrong.c_str());
+                std::abort();
+            }
+        }
+    }
+
     void nothing_typed_is_html()
     {
         json lines = gift();
         std::string wrong;
 
         lines["subject"] = "two\r\nBcc: all@example.com";
-        ANSEKAI_CHECK(read_template(lines, wrong)->subject.find_first_of("\r\n") == std::string::npos);
+        ANSEKAI_CHECK(read_template(lines, wrong)->subject.at("en").find_first_of("\r\n") == std::string::npos);
 
         std::string evil = "<script>alert(1)</script>\"'&{code}";
         auto mail = written({{"player", evil}, {"code", evil}, {"id", evil}});
@@ -346,7 +495,7 @@ namespace
 
         try
         {
-            write_template(*read, {{"player", "a"}, {"code", std::string(2000, 'x')}, {"id", "1"}}, {}, {});
+            write_template(*read, "en", {{"player", "a"}, {"code", std::string(2000, 'x')}, {"id", "1"}}, {}, {});
         }
         catch (const TooLarge &)
         {
@@ -359,7 +508,7 @@ namespace
         content = gift();
         content["parameters"][1]["most"] = 2000;
 
-        auto lines = write_template(*read_template(content, wrong), {{"player", "a"}, {"code", "a" + std::string(1999, '\n') + "b"}, {"id", "1"}}, {}, {});
+        auto lines = write_template(*read_template(content, wrong), "en", {{"player", "a"}, {"code", "a" + std::string(1999, '\n') + "b"}, {"id", "1"}}, {}, {});
 
         ANSEKAI_CHECK(!lines.html.contains("<br><br><br>") && lines.html.contains("overflow-wrap:anywhere") && lines.html.contains("table-layout:fixed"));
 
@@ -416,6 +565,9 @@ int main()
     only_public_addresses();
     the_test_server_is_one_name();
     templates_take_only_what_they_know();
+    templates_speak_languages();
+    parts_look_as_they_are_told();
+    codes_keep_their_words();
     nothing_typed_is_html();
     links_stay_with_the_developer();
     mails_have_an_end();

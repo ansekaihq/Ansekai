@@ -1,13 +1,14 @@
-# frontend-lib — bölüm 1: auth, billing, countries, format, hero, i18n, initials, known-apps
+# frontend-lib — bölüm 1: auth, billing, color, countries, format, hero, i18n, initials, known-apps
 
 ## Bu bölüm nedir
 
 `Ansekai/frontend/src/lib`, web sitesinin küçük alet çantasıdır. Frontend bir Next.js uygulamasıdır (oyun geliştiricilerinin giriş yaptığı, oyun oluşturduğu ve ödeme yaptığı panel ile açılış sayfası). **Ansekai**, oyun backend ürününün tamamıdır. **Main**, siteyi, paneli ve ağı çalıştıran tek sunucudur; **node** ise main'e katılan ve oyunları tutan ek bir sunucudur. Frontend, main'in backend'iyle yalnızca HTTP üzerinden konuşur.
 
-Bu bölüm, alet çantasının sekiz dosyasını kapsar:
+Bu bölüm, alet çantasının dokuz dosyasını kapsar:
 
 - `auth.ts` — backend'e "kim giriş yapmış?", "hangi oyunlarım var?" gibi soruları soran sunucu tarafı yardımcıları ve cevapların tipleri.
 - `billing.ts` — abonelik, fiyat ve bakiye tipleri ile bunları `$12` ya da `12 December 2026` gibi metne çeviren küçük fonksiyonlar.
+- `color.ts`: `#5b4bff` gibi bir rengi tona, güce ve ışığa çevirir, geri de çevirir; bir rengin başka bir renk üzerinde ne kadar okunabildiğini söyler.
 - `countries.ts` — alıcının ödeme sırasında seçebileceği ülkelerin listesi ve tarayıcı dilinden ülke tahmini.
 - `format.ts` — küçük gösterim yardımcıları: avatar renkleri, "3 hours ago", bayt cinsinden "1.5 MB".
 - `hero.ts`: açılış sayfasının başlığının arkasındaki sahneler ve bunlardan birini seçen betik.
@@ -161,6 +162,28 @@ Bir ISO tarihini `en-GB` ve UTC saat dilimiyle `12 December 2026` olarak biçiml
 #### `planName(plan)`
 `plans` içinden bir planın görünen adı; null, undefined ya da bilinmiyorsa `""`.
 
+### `Ansekai/frontend/src/lib/color.ts`: renkler ve ne kadar okunabildikleri
+
+Hiçbir şey içe aktarmayan saf fonksiyonlar. Dışarıda bir renk her zaman küçük harflerle `#rrggbb` gibi bir metindir. `components/ui/color-picker.tsx` ve bir oyunun e-posta düzenleyicisi (`app/dashboard/games/[gameId]/mail/[templateId]`) kullanır.
+
+#### `type Hsv`
+`{ h, s, v }`: 0 ile 360 arasında ton, 0 ile 1 arasında güç (doygunluk) ve ışık (parlaklık). Bir el, alanda ve çizgide rengi böyle seçer.
+
+#### `isHex(text)`
+`#` ve `0-9` ile `a-f` arasından altı işaret için doğrudur. Büyük harfler ve `#fff` kısa biçimi reddedilir, önce küçük harfe çevirin.
+
+#### `channels(hex)`, `light(hex)` (özel)
+0 ile 1 arasında kırmızı, yeşil ve mavi; ve bir rengin gerçekte verdiği ışık (web kurallarındaki göreli parlaklık).
+
+#### `fromHsv(hsv)` ve `toHsv(hex)`
+Bir yönde ve öbür yönde çeviri. Grinin tonu, siyahın gücü yoktur, ikisi de 0 olur. Renk olmayan bir metin siyah olur.
+
+#### `contrast(one, other)`
+Bir rengin diğerinin üzerinde ne kadar okunabildiği, 1'den (hiç) 21'e (beyaz üzerinde siyah) kadar. Sunucu aynı hesabı `backend/src/game_mail/filling.cpp` içinde yapar ve kod taşıyan bir e-postada kimsenin okuyamayacağı sözleri bununla reddeder.
+
+#### `lettersOn(color)`
+Bir rengin üzerindeki harflerin rengi: koyu `#17151f` ya da beyaz, hangisi daha iyi okunuyorsa.
+
 ### `Ansekai/frontend/src/lib/countries.ts` — alıcı ülkeleri
 
 #### `countryCodes`
@@ -299,6 +322,7 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 | `monthsInYear` (billing.ts) | 10 | Bir yıl on ay olarak fiyatlanır. |
 | `centsOf` üst limit | 100000 dolar | Daha büyük yazılan tutarlar null verir. |
 | `pausedNote` | "Online purchases are paused..." | Ödemeler kapalıyken varsayılan ödeme (checkout) metni. |
+| `contrast` (color.ts) | 1 ile 21 | Hiç okunmazdan beyaz üzerinde siyaha kadar. |
 | `countryCodes` | 246 kod | İzin verilen alıcı ülkeleri; Küba, İran, Kuzey Kore, Suriye hariç. |
 | `guessCountry` yedeği | `"US"` | Tarayıcıdan bölge okunamadığında kullanılır. |
 | `tones` (format.ts) | 7 renk | Avatar arka plan renkleri. |
@@ -321,6 +345,8 @@ Onay sayfasında ve "Connected apps" bölümünde hangi uygulamanın bağlandı�
 - `Billing` bir birleşimdir (union): önce `billing.enabled` kontrol edin. `offers`, enabled olsa bile null olabilir (Paddle'a ulaşılamıyor); bu durumda yardımcılar (`priceText`, `twelveMonthsText`) `plans` içindeki site fiyatını kullanır.
 - Sitenin gösterdiği fiyatlar ödeme ekranıyla uyuşmalıdır. `dollarsOf` yerine canlı `offers` ile `priceText` tercih edin.
 - `dollarsOf`, fiyatı `site-data.ts` içindeki bir gösterim string'inden okur. Biri fiyat metninin biçimini değiştirirse (örneğin "12 USD"), temizleme kuralları yine yalnızca rakamları ve noktaları okur, ama "$1.2k" gibi bir string bunu bozar.
+- `color.ts` kontrol edilmiş bir renk bekler. `red` gibi bir metinde `contrast` ve `lettersOn` anlamsız sonuç verir; rengi bir kişi yazdıysa önce `isHex` sorun.
+- `contrast` ve `lettersOn` sunucuda da vardır (`filling.cpp` içinde `contrast` ve `letters_on`). İki tarafı birlikte değiştirin.
 - `i18n.ts`: `turkish`, `Dictionary` olarak tiplendiği için `english`e eklenen bir anahtarı `turkish`e eklememek (ya da tersi) derleme hatasıdır. Bu bilerek böyledir.
 - Metinlerdeki `{placeholders}` i18n tarafından doldurulmaz. `replaceAll` unutulursa ham `{count}` görünür.
 - Bakiye ya da bölgelerle ilgili bildirim metinleri bilerek yalnızca İngilizcedir (küresel kullanıcılar), ürün notlarına bakın; sormadan çevirmeyin.

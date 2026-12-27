@@ -497,10 +497,10 @@ const mail: NodeDef = {
   type: "mail.send",
   title: "Send mail",
   category: "Mail",
-  info: "Sends a template of the Mail page to a player with a proven email. false when it can't go out, the logs say why. With the same Only once text a player gets it once.",
+  info: "Sends a template of the Mail page to a player with a proven email. false when it can't go out, the logs say why. The language is one of the template, its first one when none is picked. With the same Only once text a player gets it once.",
   kinds: all,
   shape: "statement",
-  inputs: (values) => [exec("run"), player, ...mailParams(values).map((name) => pin(`param_${name}`, name, "any")), pin("key", "Only once", "string", true)],
+  inputs: (values) => [exec("run"), player, ...mailParams(values).map((name) => pin(`param_${name}`, name, "any")), pin("language", "Language", "string", true), pin("key", "Only once", "string", true)],
   outputs: fixed([exec(), ...result("boolean", "Sent")]),
   fields: [
     { id: "template", label: "Template", type: "select", default: "" },
@@ -512,6 +512,7 @@ const mail: NodeDef = {
     const options = [
       ...(text(values, "from") ? [`from = ${luauString(text(values, "from"))}`] : []),
       `template = ${luauString(text(values, "template"))}`,
+      ...(args.language && args.language !== '""' ? [`language = ${args.language}`] : []),
       ...(params.length > 0 ? [`params = { ${params.join(", ")} }`] : []),
       ...(args.key ? [`key = ${args.key}`] : []),
     ];

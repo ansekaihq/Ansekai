@@ -144,7 +144,7 @@ SWIM benzeri UDP: her mesajda MAC (güncel veya eski gossip anahtarı), tekrar b
 | I | Node main sırlarını öğrenir | node yalnız `store_join`'in verdiğini tutar: sertifika, bilet açık anahtarı, üye sırrı, gossip anahtarı, sürümler için ağ anahtarı, ScyllaDB girişi, üye listesi |
 | D | Ölü veya yalancı üye | üye başına devre kesici, en fazla 16 uçuşta çağrı, cevapsızlıktan sonra 10 sn "dinlenme" (`homes.cpp`); `down` 2 suçlayan ister |
 | D | Takılan, hiç okumayan ya da göndermeyi hiç bırakmayan üye | bir çağrının bağlanması, yazması ve cevabı için tek bir süre, ilerlemeyen yazma 5 sn sonra biter; her taşımada en çok 32 MiB cevap (`network/sockets.cpp`, `http/collect.cpp`) |
-| E | Node panele bir sayfa ya da betikle cevap verir | yalnız JSON ve bir dosyanın baytları geçer, `nosniff`, `sandbox`, node'un başlıkları ve yönlendirmeleri olmadan (`network/homes.cpp` içindeki `passed_on`) |
+| E | Node panele bir sayfa ya da betikle cevap verir | yalnız JSON, bir dosyanın baytları ve bir PNG geçer, `nosniff`, `sandbox`, node'un başlıkları ve yönlendirmeleri olmadan (`network/homes.cpp` içindeki `passed_on`) |
 | I | Adminin çıkardığı bir sunucu | o andan sonra ona hiçbir çağrı, bilet ya da istemci gitmez, bağlantıları kapanır (`network/homes.cpp`, `network/peers.cpp`) |
 | D | Yavaş veya takılı katılım | bekleyen oyun oluşturmalar 10 sn'de bir denenir, 2 dakika sonra bırakılır (`sweep_pending`) |
 | E | Çalınmış üye sırrı | sır tek başına anahtar almaz, soru üye anahtarıyla da imzalanır; `admin_remove` ve `admin_renew` ortak anahtarları yeniler |
@@ -238,7 +238,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
-| `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım ve 120 bakış |
+| `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
@@ -554,9 +554,10 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 ### Bir maile ne girer
 
 - Her adres, satır ve ad, kaydedilirken ve mail yazılırken yeniden tek bir katı biçimden geçer (`game_mail/forms.cpp`, `write_letter`): tek adres, satır sonu yok, kontrol karakteri yok, metni çeviren işaret yok, gönderen adında adres yok. Her gövde base64'tür.
-- Geliştirici bilinen parçaları bir araya koyar ve asla HTML yazmaz. Onu sunucu yazar (`game_mail/template.cpp`), her metin `html_text`'ten geçer ve bilinmeyen bir alan şablonu reddettirir. Bir düğme `https`'e ve geliştiricinin bir host'una gider, bir parametre yalnız host'un arkasında durabilir. Bir oyuncunun yazdığı bir değere, link'e dönüşmesini önleyen işaretler konur.
-- Resimler, parçalarına ayrılmış ve yalnız görünmesi için gerekeni taşıyan PNG'lerdir. Mailin içinde giderler, hiçbir yerden bir şey yüklenmez.
-- Ağdaki bir sunucunun adının altındaki bir adres gönderen olamaz (`of_the_site`). Kodlu maillerin sözleri sunucunundur, oyun bir renk ve bir logo seçer.
+- Geliştirici bilinen parçaları bir araya koyar ve asla HTML yazmaz. Her alanı sunucu kontrol eder (`game_mail/template.cpp`) ve HTML'i sunucu yazar (`game_mail/page.cpp`). Her metin, her dilinde `html_text`'ten geçer ve bilinmeyen bir alan şablonu reddettirir. Bir parçanın görünümü altı rakamlı bir renk, sınırları olan bir sayı ya da birkaç sabit kelimeden biridir, bir stile başka hiçbir şey ulaşmaz. Bir düğme `https`'e ve geliştiricinin bir host'una gider, bir parametre yalnız host'un arkasında durabilir. Bir oyuncunun yazdığı bir değere, link'e dönüşmesini önleyen işaretler konur.
+- Resimler, parçalarına ayrılmış ve yalnız görünmesi için gerekeni taşıyan PNG'lerdir. Mailin içinde giderler, hiçbir yerden bir şey yüklenmez. Panel onları yalnız sahibe gösterir: `image/png` olarak, `nosniff` ve hiçbir şeyi çalıştırmayan bir politikayla.
+- Ağdaki bir sunucunun adının altındaki bir adres gönderen olamaz (`of_the_site`).
+- Kodlu maillerin sözleri sunucunundur, İngilizce ya da Türkçe; nasıl göründüklerini oyun tasarlar. Bir tasarım, geliştiricinin yazdığı bir metni ya da bir parametreyi almaz. Her söz içinde tam bir kez ve arkasındaki renkle yeterli karşıtlıkla durur; resimler ve boşluklar sözleri birbirinden uzağa itemez (`game_mail/template.cpp` içindeki `read_code_design`, `game_mail/templates.cpp` içindeki `pictures_of`).
 
 ### Oyuncuların kodları
 
@@ -576,6 +577,7 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 |---|---|---|
 | S | Bir sahibin çalınmış oturumu oyuncuların kodlarını başka yere gönderir | başka bir sunucu parolayı yeniden ya da yeni bir giriş ister, bir hesap denemeden önce hiçbir şey göndermez, sahip bir mail alır |
 | S | Sitenin ya da başkasının adına bir mail | gönderen yalnız bağlı hesaplardan, ağın adları yok, gönderen adında adres yok |
+| S | Bir oyunun tasarımı kodlu bir maile başka bir şey söyletir | sözler sunucunundur, hepsi orada durur ve okunur, geliştiricinin metni yoktur |
 | S | Bir kod tahmin edilir | 40 bit, bilet başına beş deneme, oyuncu, adres ve hat başına sınırlar |
 | T | Bir değerde satır sonu ya da HTML | iki kez katı biçimler, base64, `html_text` |
 | T | Bir değer düğmeyi başka yere götürür | yalnız link türündeki parametreler, host'un arkasında, `%XX` olarak, `..` yok |

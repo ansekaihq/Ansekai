@@ -194,5 +194,5 @@ Kontrol edilenler:
 - **Bir modülde yeni istemci route'u.** `add_client_route` kullan; handler'da `request_access`, `check_gate`, `name_protocol`, `request_token` çağır. Link için `link_call`'a dal ekle.
 - **Oyunu yeni bir nedenle durdurmak.** `stop_clients` çağır; hesap geneli nedenlerde `follow_hold` içindeki SQL'i genişlet.
 - **Bir hesabı açan ya da kapatan yeni bir şey.** Onu bir transaction içinde değiştir ve içinde `close_access` çağır, kalabilecek oturumun token'ıyla.
-- **Bir kod için yeni bir amaç.** `codes.hpp`'de bir sabit, yeni bir migration'da `player_codes.purpose` CHECK'i, `code_checks` ve `codes::ask` ile bir handler ve `game_mail::code_letter` içinde sözleri.
+- **Bir kod için yeni bir amaç.** `codes.hpp`'de bir sabit, yeni bir migration'da `player_codes.purpose` CHECK'i, `code_checks` ve `codes::ask` ile bir handler ve `game_mail::code_words` içinde sözleri.
 - Migration'lar yalnızca eklenir: yeni sütun, yeni migration numarası demektir.

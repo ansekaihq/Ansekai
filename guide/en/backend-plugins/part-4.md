@@ -165,7 +165,7 @@ Builds a `cache::Write` from options: `tier` (default "memory", looked up with `
 A value of a parameter of a mail as a text. A whole number has no point and a boolean is `true` or `false`. A table or nil throws "the parameter ... must be a text or a number".
 
 #### `mail_send(state, context)`
-`ansekai.mail.send(player, { from, template, params, key })`. Puts a mail to a player in line with `game_mail::place`, inside of the transaction of the run. Any other option throws "mail.send takes from, template, params and key". Returns true, true and `already_sent`, or false and the word for why not. It breaks nothing when a mail can't go out: the reason also stands in the logs of the game, the same line once in a run. The words are in the [guide of game_mail](../backend-game-mail/part-2.md#orderhpp-and-ordercpp-a-mail-of-server-code).
+`ansekai.mail.send(player, { from, template, language, params, key })`. Puts a mail to a player in line with `game_mail::place`, inside of the transaction of the run. `language` is a text like `tr`, the first language of the template without it. Any other option throws "mail.send takes from, template, language, params and key". Returns true, true and `already_sent`, or false and the word for why not. It breaks nothing when a mail can't go out: the reason also stands in the logs of the game, the same line once in a run. For `no_language` it is a warning, and the template can turn it off. The words are in the [guide of game_mail](../backend-game-mail/part-2.md#orderhpp-and-ordercpp-a-mail-of-server-code).
 
 #### `cache_delete(state, context)`
 `ansekai.cache.delete(name, player?)`. Returns true if removed.

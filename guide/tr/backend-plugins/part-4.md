@@ -165,7 +165,7 @@ Seçeneklerden bir `cache::Write` kurar: `tier` (varsayılan "memory", `cache::t
 Bir mail parametresinin değeri, metin olarak. Tam sayının noktası olmaz, boolean `true` ya da `false` olur. Bir tablo ya da nil "the parameter ... must be a text or a number" fırlatır.
 
 #### `mail_send(state, context)`
-`ansekai.mail.send(player, { from, template, params, key })`. Bir oyuncuya giden maili `game_mail::place` ile, çalışmanın transaction'ı içinde sıraya koyar. Başka bir seçenek "mail.send takes from, template, params and key" fırlatır. True, true ve `already_sent`, ya da false ve neden olmadığının kelimesini döndürür. Bir mail gidemediğinde hiçbir şeyi bozmaz: sebep oyunun loglarında da durur, aynı satır bir çalışmada bir kez. Kelimeler [game_mail rehberindedir](../backend-game-mail/part-2.md#orderhpp-ve-ordercpp-sunucu-kodunun-bir-maili).
+`ansekai.mail.send(player, { from, template, language, params, key })`. Bir oyuncuya giden maili `game_mail::place` ile, çalışmanın transaction'ı içinde sıraya koyar. `language`, `tr` gibi bir metindir; verilmezse şablonun ilk dili olur. Başka bir seçenek "mail.send takes from, template, language, params and key" fırlatır. True, true ve `already_sent`, ya da false ve neden olmadığının kelimesini döndürür. Bir mail gidemediğinde hiçbir şeyi bozmaz: sebep oyunun loglarında da durur, aynı satır bir çalışmada bir kez. `no_language` için bu bir uyarıdır ve şablon onu kapatabilir. Kelimeler [game_mail rehberindedir](../backend-game-mail/part-2.md#orderhpp-ve-ordercpp-sunucu-kodunun-bir-maili).
 
 #### `cache_delete(state, context)`
 `ansekai.cache.delete(name, player?)`. Silindiyse true döndürür.

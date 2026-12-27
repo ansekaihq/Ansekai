@@ -55,7 +55,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, mail hesapları
 
 ## 3. Durum ve nerede yaşar
 
-- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 37 tane).
+- Bu modülde bellekte durum yoktur. Her şey PostgreSQL'dedir: `games` (`deleted_at`, `locked_at`, `preferred_at`, `purged_at`, `home`, `region`, `state`, `sdks`), `game_modules`, `game_auth_methods`, `users` (`plan`, `account_revision`) ve `purge_game`'in sildiği, başka modüllere ait tablolar (`kTables` içinde 38 tane).
 - Burada dosya yazılmaz. Dosya satırları silinir; baytlar Storage çöpüne gider, süpürme (sweep) Kura'dan kaldırır.
 - `account_revision`, diğer node'ların değişikliği fark etme yoludur (`homes::push_user` ve revision kontrolü; tam taşıma yolu (unclear: bu modülün dışında)).
 
@@ -90,7 +90,7 @@ Silme: yumuşak silme (`deleted_at`), yerel ya da uzak durdurma, mail hesapları
 - `find_game` yaklaşık 9 sorgu çalıştırır; sık çalışan yolda kullanma.
 - Sayfa boyu 25, sayfa en çok 1.000.000, arama en çok 254 karakter.
 - İsim en çok 60, token günü en çok 3650, Google client en çok 10.
-- `purge_game` 37 tabloda adım adım çalışır, bir turda on saniye; çok büyük bir oyun birçok tur sürer ve bu sırada kimseyi bekletmez.
+- `purge_game` 38 tabloda adım adım çalışır, bir turda on saniye; çok büyük bir oyun birçok tur sürer ve bu sırada kimseyi bekletmez.
 - `change_plan` içindeki `account_totals` satır kilidi altında çalışır.
 
 ## 8. Testler

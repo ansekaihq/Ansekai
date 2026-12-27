@@ -5,11 +5,11 @@
 [Bölüm 1](part-1.md) bir mailin nasıl yazıldığını ve bir mail sunucusuna nasıl verildiğini anlattı. Bu bölüm onun çevresindeki, veritabanında duran her şeyi anlatır:
 
 1. **Hesaplar** (`accounts.hpp`, `accounts.cpp`): bir geliştiricinin bağladığı mail adresleri, kilitli bir parolayla.
-2. **Şablonlar** (`templates.hpp`, `templates.cpp`): geliştiricinin kurduğu mailler, sürümleri ve resimleri.
+2. **Şablonlar** (`templates.hpp`, `templates.cpp`): geliştiricinin kurduğu mailler, sürümleri ve resimleri, bir de kodlu maillerin görünümü.
 3. **Sipariş** (`order.hpp`, `order.cpp`): sunucu kodu `ansekai.mail.send` çağırdığında ne olduğu.
 4. **Tercihler** (`choices.hpp`, `choices.cpp`): her mailin altındaki, oyuncunun mailleri kapattığı sayfa.
 5. **Gönderici** (`sender.hpp`, `sender.cpp`): bekleyeni gönderen thread.
-6. **Route'lar** (`routes.hpp`, `routes.cpp`): oyunun paneldeki mail sayfası.
+6. **Route'lar** (`routes.hpp`, `routes.cpp`): oyunun paneldeki Mail sayfası ve ayarlarındaki, adreslerin bağlandığı **Mail** sekmesi.
 
 Bilinmesi gereken kelimeler:
 - **Kuyruk**: `game_mails` tablosu. Bir mail bir satırdır ve satır nereye kadar geldiğini söyler.
@@ -87,10 +87,10 @@ Parolayı açar. Değer kilitli değilse, başka bir hesap, sunucu ya da ad içi
 ### `templates.hpp` ve `templates.cpp`: veritabanında şablonlar ve resimler
 
 #### Tipler
-`Stored` (`id`, `name`, `version`, `content`), `Listed` (panel listesinin gösterdiği, içerik olmadan, `opted_out` ile: kaç oyuncu hiç istemiyor) ve `Look` (`accent`, `logo`).
+`Stored` (`id`, `name`, `version`, `content`) ve `Listed` (panel listesinin gösterdiği, `updated_at` ve `opted_out` ile: kaç oyuncu hiç istemiyor). Bu sunucu orada duranı okuyamıyorsa `Listed`'ın `content`'i boştur, onu daha yeni bir sürüm kaydetmiş olabilir.
 
 #### Sabitler
-`kMostTemplates` 50, `kMostImages` 100, `kKeptNames` 20, `kKeptVersions` 5, `kMaxImageBytes` 200000, birlikte `kMaxImagesOfMail` 300000 bayt.
+`kMostTemplates` 50, `kMostImages` 100, `kKeptNames` 20, `kKeptVersions` 5, `kMaxImageBytes` 200000, birlikte `kMaxImagesOfMail` 300000 bayt, çizildiği haliyle `kHighestPicture` 1000 nokta, kodlu bir maildeki resimler ve boşluklar için `kFarthestApart` 700 nokta. `kCodeKinds`, geliştiricinin tasarlayabildiği kodlu maillerdir: `reset`, `verify` ve `change`.
 
 #### `hex_of`, `bytes_of`, `valid_name` (özel)
 `BYTEA` için baytları hex'e ve geri çevirir. Bir şablon küçük harf, rakam ve `-` ile adlandırılır, en çok 40, `-` ile başlamaz.
@@ -101,6 +101,9 @@ Saklanan bir şablonu `read_template` ile okur, yani çıkarken yeniden kontrol 
 #### `remember_name(database, game_id, id, name)` (özel)
 Bir şablonun son 20 adını tutar. Eski bir adla yeniden yapılan bir şablon, ona hayır diyen için aynı şeydir. Hâlâ duran başka bir şablonun bu adı vardıysa ad ondan alınır: o andan sonra ikisi ayrı şeylerdir.
 
+#### `pictures_of(database, game_id, content, codes, wrong)` (özel)
+Hepsi uygunsa bir mailin resimleri, SQL için bir dizi olarak. Bu oyunundurlar (`image_not_found`), hiçbiri 1000 noktadan yüksek çizilmez (`image_too_tall`) ve birlikte yeterince küçüktürler (`images_too_large`). Kodlu bir mailde resimler ve boşluklar en çok 700 nokta tutar (`words_too_far`): kodu hiç istememiş bir oyuncu, bunu söyleyen satırı görmelidir.
+
 #### `templates(database, game_id)`
 Liste. Hayır diyen oyuncuların sayısı hepsi için bir kez okunur: id'ye, ada ve bir şablonun sahip olduğu adlara göre.
 
@@ -108,7 +111,7 @@ Liste. Hayır diyen oyuncuların sayısı hepsi için bir kez okunur: id'ye, ada
 Panel için bir şablon, kodun adını söylediği şablon ve bir mailin yazıldığı sürüm.
 
 #### `save_template(database, game_id, id, name, content)`
-Boş bir id yeni bir tane yapar. Ad doğru olmalıdır (`invalid_name`). Şablon bir kez örnekleriyle yazılır; onlarla bile çok büyük olan hiç gönderilemez (`mail_too_large`). Sonra oyunun sırasında: resimleri bu oyunundur (`image_not_found`) ve birlikte yeterince küçüktür (`images_too_large`), ad boştadır (`name_taken`), en çok 50 tane vardır (`too_many_templates`), verilen bir id bu oyunundur (`template_not_found`). Aynı içerik yeni sürüm yapmaz. Yeni bir sürüm yeni bir satırdır ve hiçbir sürüm değişmez; bekleyen bir mail, kod onu istediği anda şablon ne diyorsa onu der. Son beşinden eski sürümler gider, bir mailin beklediği hariç.
+Boş bir id yeni bir tane yapar. Ad doğru olmalıdır (`invalid_name`). Şablon her dilinde bir kez örnekleriyle yazılır; onlarla bile çok büyük olan hiç gönderilemez (`mail_too_large`). Sonra oyunun sırasında: resimleri uygundur (`pictures_of`), ad boştadır (`name_taken`), en çok 50 tane vardır (`too_many_templates`), verilen bir id bu oyunundur (`template_not_found`). Aynı içerik yeni sürüm yapmaz. Yeni bir sürüm yeni bir satırdır ve hiçbir sürüm değişmez; bekleyen bir mail, kod onu istediği anda şablon ne diyorsa onu der. Son beşinden eski sürümler gider, bir mailin beklediği hariç.
 
 #### `delete_template(database, game_id, id)`
 Onu bekleyen mailler söyleyecek bir şey bulamaz ve gönderilmez. Adlar kalır, oyuncuların hayır dediği şey de kalır.
@@ -116,16 +119,16 @@ Onu bekleyen mailler söyleyecek bir şey bulamaz ve gönderilmez. Adlar kalır,
 #### `add_image(database, game_id, data, wrong)`, `images(database, game_id, ids)`
 Bir resmi `clean_png`'den sonra saklar ve id'sini verir. Kelimeler `image_too_large`, `invalid_image` ve `too_many_images`. `images` baytları verir, yalnız bu oyununkileri.
 
-#### `look(database, game_id)`, `save_look(database, game_id, look)`
-Kodlu maillerin rengi ve logosu. Hiçbir şey kaydedilmemişken `#5b4bff` ve logo yok.
+#### `code_look(database, game_id, kind)`, `save_code_look(database, game_id, kinds, design)`
+Bir türün kodlu maillerinin görünümü. Bir hesabın ayrıldığı adrese giden mail (`move`), `change`'in tasarımını taşır. Bir tasarım çıkarken yeniden kontrol edilir. Tasarım yoksa `code_design`'ınki geçerlidir; rengi ve logosu 1.21.0'ın onları tuttuğu `mail_looks`'tan gelir, orada da yoksa `#5b4bff` ve logo yok. `save_code_look`, `pictures_of`'tan sonra bir tasarımı bir tür ya da aynı anda birkaç tür için kaydeder.
 
 #### `clean_templates(database)`
-Kimsenin okumadığı sürümler bir saat sonra gider. Bir resim, onu gösteren şablon ve görünüm kalmayınca gider, ama ilk gününde değil: şablonu henüz kaydedilmemiş olabilir. Her seferinde her birinden 200 tane.
+Kimsenin okumadığı sürümler bir saat sonra gider. Bir resim, onu gösteren bir şablon ve kodlu bir mailin tasarımı kalmayınca gider, ama ilk gününde değil: şablonu henüz kaydedilmemiş olabilir. Her seferinde her birinden 200 tane.
 
 ### `order.hpp` ve `order.cpp`: sunucu kodunun bir maili
 
 #### `struct Order`, `struct Placed`
-Kodun istediği: `player`, `from` (boşsa ana hesap), `template_name`, `params`, `key`. Ne olduğu: `done`, `word` ve `detail`. Hiçbiri oyuncunun adresini söylemez.
+Kodun istediği: `player`, `from` (boşsa ana hesap), `template_name`, `language` (boşsa şablonun ilk dili), `params`, `key`. Ne olduğu: `done`, `word`, `detail` ve `quiet` (geliştirici loglarda bunun için satır istemiyor). Hiçbiri oyuncunun adresini söylemez.
 
 #### Sabitler
 `kPlayerADay` 10, bir müşterinin bütün oyunlarıyla `kWaitingSolo` 1000 ve `kWaiting` 10000, `kMaxKey` 100 harf, `kLife` 3 gün.
@@ -142,6 +145,7 @@ Kodun transaction'ı içinde bir maili sıraya koyar. Yani hata veren ya da yaln
 | Gönderen bir adres ve oyuna bağlı | `unknown_sender` |
 | Bir hesap var, denenmiş, parolası var ve planın içinde | `mail_off` |
 | Şablon var | `unknown_template` |
+| Şablonda dil ya da ona yakın biri var, ya da mail ilk dilinde gider | `no_language` |
 | Her parametre var ve sığıyor | `missing_param`, `bad_param` |
 | Bu değerlerle mailin bir sonu var | `mail_too_large` |
 | Oyuncu bu oyunun oyuncusu | `player_not_found` |
@@ -152,10 +156,10 @@ Kodun transaction'ı içinde bir maili sıraya koyar. Yani hata veren ya da yaln
 | Kodun günde ondan az maili | `too_many` |
 | Müşterinin 1000 ya da 10000'den az maili bekliyor | `queue_full` |
 
-Sonra hesabın satırını transaction'ın sonuna kadar tutar ve şablonun sürümü ile değerleri içeren satırı yazar. Oyuncunun satırı yalnız okunur; aynı oyuncuya yazan iki çalışma birbirini beklemez.
+Sonra hesabın satırını transaction'ın sonuna kadar tutar ve şablonun sürümünü, dili ve değerleri içeren satırı yazar. Oyuncunun satırı yalnız okunur; aynı oyuncuya yazan iki çalışma birbirini beklemez.
 
 #### `log_line(placed)`
-Oyunun logları için satır, `mail not sent: there is no template "gifts" (unknown_template)` gibi. Sıradaki bir mail ve `opted_out` için boştur: mail istemeyen bir oyuncu kodun hatası değildir.
+Oyunun logları için satır, `mail not sent: there is no template "gifts" (unknown_template)` gibi. Sıradaki bir mail ve `opted_out` için boştur: mail istemeyen bir oyuncu kodun hatası değildir. `no_language` satırı `warning: ` ile başlar; şablon bunun için bir şey yazılmasın diyorsa boştur.
 
 ### `choices.hpp` ve `choices.cpp`: bir oyuncunun kapattıkları
 
@@ -249,7 +253,10 @@ Bir işin nasıl gittiğini tek transaction içinde yazar. Önce hesabın satır
 Sonunda gönderilmeyen bir mail: `template` gitmiş, `no_address`, `opted_out`, ya da kullanılmış bir bilet için `late`.
 
 #### `template_letter(...)` (özel)
-Şablonun mailini yazar. Oyuncuyla ilgili her şey şimdi okunur: adres, kanıtlanmış olup olmadığı ve mail beklerken oyuncunun neye hayır dediği. Bir işin resimleri bir kez okunur. Link https ise `List-Unsubscribe` ve `List-Unsubscribe-Post` başlıkları girer.
+Şablonun mailini yazar. Oyuncuyla ilgili her şey şimdi okunur: adres, kanıtlanmış olup olmadığı ve mail beklerken oyuncunun neye hayır dediği. Bir işin resimleri bir kez okunur. Dil satırda yazandır, şablonda yoksa şablonun ilk dilidir. Link https ise `List-Unsubscribe` ve `List-Unsubscribe-Post` başlıkları girer.
+
+#### `code_mail(...)`, `kind_of(params)` (özel)
+`code_mail` kodlu bir maili oyunun tasarımında yazar. Bir işin tasarımları ve resimleri bir kez okunur. `kind_of`, bir denemenin bu maillerden hangisini gösterdiğini söyler: satırının `params`'ında `{"codes": "reset"}`.
 
 #### `drop_mail(database, id, stage)` (özel)
 Gönderilmeyen bir maili aşamasıyla bitirir.
@@ -277,8 +284,8 @@ Bir gün sonra biletler, artık kimsenin istemediği mailler (`late`), biten mai
 #### `configure(config)`
 Test sunucusunu ve sitenin adresini okur. Bir test sunucusu ayarlıysa log'a yazar.
 
-#### `add_test(database, game_id, account_id, to, tr, template_id)`
-Sahibe gidecek bir denemeyi sıraya koyar. Şablon verilirse onu örnekleriyle gösterir. Bu hesabın bir denemesi bekliyorsa hiçbir şey olmaz. Bir deneme 2 dakika yaşar, alınan bir deneme en az 4 dakika daha.
+#### `add_test(database, game_id, account_id, to, language, template_id, codes)`
+Sahibe gidecek bir denemeyi sıraya koyar. Şablon verilirse onu istenen dilde örnekleriyle gösterir, o dil yoksa ilk dilinde. `codes` verilirse, `reset` gibi bir tür, o maili kimsede olmayan `ABCD EFGH` koduyla gösterir. Bu hesabın bir denemesi bekliyorsa hiçbir şey olmaz. Bir deneme 2 dakika yaşar, alınan bir deneme en az 4 dakika daha.
 
 #### `code_account(database, game_id)`
 Kodlar için hesap: ana hesap, denenmiş, parolası var, planın içinde ve 10 dakikadan uzun dinlenmiyor. Yoksa hiçbir şey; `players/codes.cpp` o zaman `mail_off` cevaplar.
@@ -298,19 +305,25 @@ Bekleyen sayfa için bir denemenin ne olduğu.
 Kim soruyor ve hangi oyun için. Yalnız giriş yapmış sahip: `Authorization` başlığı varsa bir deploy anahtarı ya da programdır ve 401 alır. Bir node'da main'in bileti bunun bir insan olduğunu söylemelidir. Başkasının oyunu 404'tür.
 
 #### `too_often(rule, what, caller, refusal)` (özel)
-Bir sahibin sınırı: `kSaves` saatte 60, `kTests` saatte 10, `kDesigns` dakikada 240, `kLooks` dakikada 120, `kTemplates` 10 dakikada 120. `retryAfter` ile 429.
+Bir sahibin sınırı: `kSaves` saatte 60, `kTests` saatte 10, `kDesigns` dakikada 240, `kLooks` dakikada 120, `kPictures` dakikada 600, `kTemplates` 10 dakikada 120. `retryAfter` ile 429.
 
-#### `text_field`, `number_field`, `accounts_json`, `templates_json`, `template_answer`, `base64_of` (özel)
-Hiç fırlatmayan alanlar ve cevaplar. `most` planın kaç hesabı olduğu, `testTo` denemenin nereye gittiği, `reach` kaç oyuncunun kanıtlanmış adresi olduğudur.
+#### `text_field`, `number_field`, `accounts_json`, `templates_json`, `code_words_json`, `template_answer`, `base64_of` (özel)
+Hiç fırlatmayan alanlar ve cevaplar. `most` planın kaç hesabı olduğu, `testTo` denemenin nereye gittiğidir. `templates_json`, Mail sayfasının gösterdiğidir: dilleri, parametreleri ve küçük bir resim için `card` ile `templates`, her kodlu mailin tasarımı ve sözleriyle `codes`, kendi sözü olan her dilde mailin altındaki satırlarla `feet` ve kaç oyuncunun kanıtlanmış adresi olduğunu söyleyen `reach`.
 
 #### `show`, `change`, `save`, `delete_one`, `main_one` (özel)
 Hesaplar. `change` üç değişikliğin de yoludur: gövdeyi oku, çağıranı tanı, değiştir, sahibe söyle, şimdi nasıl olduğunu göster.
 
 #### `test`, `test_result` (özel)
-Bir deneme sıraya konur ve istek hemen 201 cevaplar. Bir yabancının mail sunucusunu bekleyen bir istek bu sunucunun bir thread'ini tutardı. Sayfa durumu sorar.
+Bir deneme sıraya konur ve istek hemen 201 cevaplar. Bir yabancının mail sunucusunu bekleyen bir istek bu sunucunun bir thread'ini tutardı. Sayfa durumu sorar. Bir deneme bir şablon ve bir dil, ya da `codes` içinde kodlu maillerin bir türünü söyleyebilir.
 
-#### `show_templates`, `show_template`, `designer_of`, `keep_template`, `drop_template`, `keep_look`, `keep_image`, `preview` (özel)
-Tasarımcı. `preview` maili, onu gönderen aynı kodla yazar, resimler `data:` olarak.
+#### `show_templates`, `show_template`, `designer_of`, `keep_template`, `drop_template`, `keep_codes` (özel)
+Şablonlar ve editör. `keep_codes`, kodlu maillerin tasarımını gövdenin söylediği `kinds` için kaydeder.
+
+#### `keep_image`, `show_image` (özel)
+Bir resim JSON içinde base64 olarak gelir ve bir id alır. `show_image` onu editöre `image/png` olarak, `nosniff` ve hiçbir şeyin çalışmasına izin vermeyen bir politikayla verir. Id'si onu kalıcı olarak adlandırır, bu yüzden tarayıcı onu bir gün saklar.
+
+#### `names_of(pictures)`, `shown(written, pictures)`, `preview` (özel)
+`preview` maili, onu gönderen aynı kodla, gövdenin istediği dilde yazar; `codes` varsa kodlu bir maili. Bir önizlemede HTML'in yanında parça yoktur, bu yüzden `shown` resimleri mail yazıldıktan sonra `data:` olarak içine koyar: mailin ne kadar uzun olabileceğine sayılmazlar. Resmi yalnız `Writer`'ın bir `<img>` yaptığı yere koyar; bir resmin adını söyleyen bir metin, metin kalır.
 
 #### `tell_owner(request, user_id, game_id, status)`
 Oyun hangi sunucuda olursa olsun, hesaplardaki bir değişiklikten sonra sahibe sitenin bir maili. Main çağırır: kendi oyunları için `change`'ten, diğerleri için `homes::forward`'dan. Bir node'un cevap vermemesi evet gibi sayılır. Her tür değişiklik için on dakikada üç. İçinde yalnız bir kayıt adres söyler ve yalnız `strict_address`'ten geçen bir adres.
@@ -321,9 +334,11 @@ Oyun hangi sunucuda olursa olsun, hesaplardaki bir değişiklikten sonra sahibe 
 | `GET /api/game/mail` | Hesaplar, planın sınırı, denemenin nereye gittiği |
 | `POST /api/game/mail/save`, `/delete`, `/main` | Bir hesabı değiştirir |
 | `POST /api/game/mail/test`, `GET` | Deneme gönderir, ne olduğunu sorar |
-| `GET /api/game/mail/templates`, `/template` | Liste, içeriğiyle bir şablon |
+| `GET /api/game/mail/templates`, `/template` | Kodlu maillerle birlikte liste, içeriğiyle bir şablon |
 | `POST /api/game/mail/template/save`, `/template/delete` | Bir şablonu değiştirir |
-| `POST /api/game/mail/look`, `/image`, `/preview` | Kodların görünümü, bir resim, bir önizleme |
+| `POST /api/game/mail/codes/save` | Kodlu maillerin tasarımı, bir tür ya da birkaçı için |
+| `POST /api/game/mail/image`, `GET` | Bir resmi saklar, birini gösterir |
+| `POST /api/game/mail/preview` | Oyuncunun aldığı haliyle bir mail |
 
 Hepsi `Blocking`'dir. `/api/game/mail` altındaki bir POST 640 KB olabilir (`http/request.hpp` içinde `kLargeRequestPaths`).
 
@@ -334,7 +349,9 @@ Hepsi `Blocking`'dir. `/api/game/mail` altındaki bir POST 640 KB olabilir (`htt
 | `game_mail_accounts` | Bir hesap |
 | `game_mails` | Bekleyen bir mail ya da birinin ne olduğu |
 | `mail_templates`, `mail_template_versions`, `mail_template_names` | Bir şablon, onun bir sürümü, taşıdığı bir ad |
-| `mail_images`, `mail_looks` | Bir resim, bir oyunun kodlarının görünümü |
+| `mail_images` | Bir resim |
+| `mail_code_designs` | Bir oyunun kodlu maillerinden bir türün tasarımı |
+| `mail_looks` | 1.21.0'ın bir oyunun kodları için tuttuğu renk ve logo, bir türün tasarımı olana kadar geçerlidir |
 | `mail_refusals`, `mail_links` | Bir oyuncunun hayırı, bir mailin altındaki link |
 
 Bunlar [backend-migrations, bölüm 2](../backend-migrations/part-2.md) içinde anlatılır.
@@ -346,7 +363,7 @@ Bunlar [backend-migrations, bölüm 2](../backend-migrations/part-2.md) içinde 
 - **`updated_at` bir korumadır.** `rest` ve bir mailin evet'i hesabı yalnız o zamandan beri kaydedilmediyse değiştirir. Her kayıt onu ayarlar, başka yerde dokunmayın.
 - **Oyuncuyu kilitlemeyin.** `place` sunucu kodunun transaction'ında çalışır ve o kod oyuncuların satırlarını kendisi tutuyor olabilir.
 - **Kilitlerin sırası önce hesap, sonra maillerdir.** `settle` ve `delete_account` ikisi de buna uyar.
-- **Bir oda için `mail_off`**, mail tanımayan eski sürümlü bir home'dan da gelir (`rooms/remote_data.cpp`).
+- **Bir oda için `mail_off`**, mail tanımayan eski sürümlü bir home'dan da gelir (`rooms/remote_data.cpp`). 1.21.0 olan bir home mail tanır ama dil tanımaz: `language` taşıyan bir çağrı oradan `no_language` duyar.
 - **Migration'lar yalnızca eklenir.** Bu tabloların bir değişikliği sonraki numarayı alır.
 
 ## Nasıl değiştirilir
@@ -354,7 +371,8 @@ Bunlar [backend-migrations, bölüm 2](../backend-migrations/part-2.md) içinde 
 **Kodlu yeni bir mail.**
 1. Amacı `players/codes.hpp`'ye ve nasıl istendiğini `players/routes.cpp`'ye ekleyin.
 2. Türü yeni bir migration ile `game_mails.type` CHECK'ine ekleyin.
-3. Sözlerini `code_letter`'a, gittiği adresi `take`'e ekleyin.
+3. Sözlerini `code_words`'e, gittiği adresi `take`'e ekleyin.
+4. Kendi tasarımı olacaksa onu `kCodeKinds`'a ve `mail_code_designs.kind` CHECK'ine ekleyin. Yoksa hangi türe benzediğini `code_look` içinde söyleyin, `move` için `change` gibi.
 
 **Kodun bir mailini reddetmek için yeni bir sebep.** `place` içine INSERT'ten önce, cümlesini de `log_line`'a ekleyin. Kelimeyi oyunların kodu görür, bu yüzden belgelere de ekleyin.
 

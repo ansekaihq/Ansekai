@@ -685,15 +685,15 @@ namespace
         return value.dump();
     }
 
-    // ansekai.mail.send(player, {from, template, params, key}): true, or false and why. It breaks nothing when a mail can't go out, the logs of the game say it
+    // ansekai.mail.send(player, {from, template, language, params, key}): true, or false and why. It breaks nothing when a mail can't go out, the logs of the game say it
     int mail_send(lua_State *state, Context &context)
     {
-        ansekai::game_mail::Order order{.player = text_argument(state, 1), .from = "", .template_name = "", .params = {}, .key = ""};
+        ansekai::game_mail::Order order{.player = text_argument(state, 1), .from = "", .template_name = "", .language = "", .params = {}, .key = ""};
         json options = options_argument(state, 2);
 
         for (const auto &[name, value] : options.items())
         {
-            std::string *field = name == "from" ? &order.from : name == "template" ? &order.template_name : name == "key" ? &order.key : nullptr;
+            std::string *field = name == "from" ? &order.from : name == "template" ? &order.template_name : name == "language" ? &order.language : name == "key" ? &order.key : nullptr;
 
             if (name == "params" && (value.is_object() || (value.is_array() && value.empty())))
             {
@@ -708,7 +708,7 @@ namespace
             }
             else
             {
-                throw ApiError("mail.send takes from, template, params and key");
+                throw ApiError("mail.send takes from, template, language, params and key");
             }
         }
 

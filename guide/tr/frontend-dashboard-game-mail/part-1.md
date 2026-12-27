@@ -1,45 +1,38 @@
-# frontend-dashboard-game-mail, bölüm 1: adresler, şablonlar ve kodların görünümü
+# frontend-dashboard-game-mail, bölüm 1: e-posta listesi ve bir e-postanın yapısı
 
 ## Bu bölüm nedir
 
-Ansekai, web paneli olan bir oyun backend'idir. Bu bölüm bir oyunun Mail sayfasının ilk ekranıdır, adresi `/dashboard/games/<gameId>/mail`. Dosyalar `Ansekai/frontend/src/app/dashboard/games/[gameId]/mail` içindedir.
+Ansekai, web paneli olan bir oyun backend'idir. Bu bölüm bir oyunun Mail sayfasının ilk ekranını (`/dashboard/games/<gameId>/mail`) ve iki ekranın ortak dosyalarını anlatır. Dosyalar `Ansekai/frontend/src/app/dashboard/games/[gameId]/mail` içindedir.
 
-Ekranda üç kart vardır:
+Ekranda en fazla üç grup vardır:
 
-1. **Addresses**: oyunun e-posta gönderdiği hesaplar. Oyunun sahibi bir sağlayıcıdaki hesabını bağlar, deneme gönderir ve günün nasıl geçtiğini görür.
-2. **Templates**: oyunun kodunun gönderebileceği e-postalar, her birinin bir adı vardır. Arkalarındaki tasarım ekranı [bölüm 2'dedir](part-2.md).
-3. **Mails with codes**: unutulan parola, e-postayı kanıtlama ve değiştirme için gönderilen e-postaların rengi ve logosu. Metinleri sunucunundur.
+1. **Bir not**, yalnızca hiçbir e-posta gidemiyorsa: bağlı adres yoktur, bir adres durmuştur ya da ana adres denenmemiştir. Not, oyunun ayarlarına götürür.
+2. **Your templates**: oyunun kodunun gönderebileceği e-postalar, küçük resimler halinde, her birinin bir adı vardır. Arkalarındaki düzenleyici [bölüm 2'dedir](part-2.md).
+3. **Mails with codes**: unutulan parola, e-postayı kanıtlama ve yeni e-posta için giden e-postalar. Oyuncu kod istediğinde kendiliğinden giderler. Metinleri sunucunundur, görünümleri aynı düzenleyicide tasarlanır.
 
-E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini kendi e-posta sunucusundan göndermez.
+E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini kendi e-posta sunucusundan göndermez. Hesaplar ayarların Mail sekmesindedir, [ayarların 2. bölümüne](../frontend-dashboard-game-settings/part-2.md) bakın.
 
 ## Baştan sona nasıl çalışır
 
 ```
 /dashboard/games/G/mail                    (page.tsx, sunucu bileşeni)
    getGame(G)  -> bulunamadı mı? redirect /dashboard
-   |-- MailAccounts   (istemci)
-   |     GET  /api/game/mail?id=G            -> { accounts, most, testTo }
-   |     Save    -> POST /api/game/mail/save    -> yine aynı cevap
-   |     Remove  -> POST /api/game/mail/delete  -> yine aynı cevap
-   |     Main    -> POST /api/game/mail/main    -> yine aynı cevap
-   |     Test    -> POST /api/game/mail/test    -> { test }
-   |                GET  /api/game/mail/test?id=G&test=N   "waiting" bitene kadar her 700 ms
-   |                GET  /api/game/mail?id=G
    '-- MailTemplates  (istemci)
-         GET  /api/game/mail/templates?id=G  -> { templates, look, reach }
-         Delete  -> POST /api/game/mail/template/delete -> yine aynı cevap
-         '-- MailLook (istemci), start = look
-               POST /api/game/mail/preview  { gameId, look }   değişiklikten 300 ms sonra
-               POST /api/game/mail/image    { gameId, data }   -> { image }
-               POST /api/game/mail/look     { gameId, accent, logo }
+         GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet }
+         GET  /api/game/mail?id=G            -> { accounts, most, testTo }, not için
+         MailNote       -> /dashboard/games/G/settings?tab=mail bağlantısı
+         bir kart       -> SmallMail, bağlantısı /mail/<şablonun id'si> ya da /mail/<kodun türü>
+         resimleri      -> GET /api/game/mail/image?id=G&image=I
+         New template   -> /mail/new bağlantısı
+         Delete         -> POST /api/game/mail/template/delete -> listenin son hali
 ```
 
-Boş bir sayfadan çalışan bir e-postaya:
+Boş bir sayfadan yerine ulaşan bir e-postaya:
 
-1. Oyunun sahibi "Connect an address" düğmesine basar; adresi, e-posta sunucusunu, kullanıcı adını, parolayı ve sağlayıcının günde kaç e-posta aldığını yazar.
-2. Oyunun ilk adresi kendiliğinden ana adres olur. Etiketi "Not tested yet"tir ve hiçbir şey göndermez.
-3. "Send a test", sahibin Ansekai hesabının e-postasına bir deneme gönderir. E-posta sunucusu onu aldıysa adres "Works" olur ve oyun ondan gönderebilir. Almadıysa satır hangi adımda durduğunu söyler.
-4. Bundan sonra oyuncular kod isteyebilir, kod ve Kumi de şablonları gönderebilir.
+1. Not, bağlı adres olmadığını söyler ve ayarlara götürür. Oyunun sahibi orada bir adres bağlar ve bir deneme gönderir.
+2. "New template", üç başlangıç arasından seçim yaptırarak düzenleyiciyi açar. Şablon, daha hiçbir adres bağlanmadan da yapılabilir.
+3. Kod onu adıyla gönderir: `ansekai.mail.send(player, { template = "gift-code", language = "tr", params = { player = "Mia", code = "ABCD-1234" } })`. Kumi'de bu, Send mail düğümüdür.
+4. Kod taşıyan e-postalar için hiç kod yazmak gerekmez, onları oyuncular ister.
 
 ## Dosyalar
 
@@ -49,58 +42,127 @@ Boş bir sayfadan çalışan bir e-postaya:
 Başlık "Mail · Ansekai".
 
 #### `Mail({ params })` (özel async sunucu bileşeni)
-`gameId` için `params`'ı bekler ve `getGame` çağırır. Oyun yoksa `/dashboard`'a yönlendirir. Sonra başlığı, "Connect your own mail account and <oyunun adı> writes to its players from your address." alt başlığını, `MailAccounts` ve `MailTemplates` bileşenlerini çizer. Mail'in ayar çarkı yoktur, çünkü hiçbir oyun istemcisi onu modül olarak çağırmaz.
+`gameId` için `params`'ı bekler ve `getGame` çağırır. Oyun yoksa `/dashboard`'a yönlendirir. Sonra başlığı, `Mails <oyunun adı> sends to its players.` alt başlığını ve `MailTemplates`'i çizer. Mail'in ayar çarkı yoktur, çünkü hiçbir oyun istemcisi onu modül olarak çağırmaz.
 
 #### `MailPage({ params })` (varsayılan export)
 `Mail`'i `<Suspense fallback={null}>` içine sarar.
 
-### `mail-accounts.tsx`: bağlı adresler
+### `mail-templates.tsx`: şablonlar ve kod taşıyan e-postalar
 
-Bir istemci bileşenidir. Addresses kartını, adres bağlama ve düzenleme penceresini ve silmeden önceki soruyu içerir.
+Bir istemci bileşenidir. Notu, kartları ve bir şablon silinmeden önceki soruyu içerir.
 
-#### `type Account`
-Sunucunun gönderdiği haliyle tek bir adres. İçinde parola yoktur.
+#### `type Page` (özel)
+Oyunun `accounts` alanı eklenmiş bir `TemplatesPage`.
 
-| Alan | Anlamı |
-|---|---|
-| `id`, `address`, `senderName` | gönderen kim |
-| `host`, `port`, `username` | e-posta sunucusu nerede ve orada kim oturum açıyor |
-| `perDay` | sağlayıcının günde kaç e-posta aldığı, sahibi yazmıştır |
-| `main` | kodları ve kodun adres vermeden gönderdiklerini gönderir |
-| `tested` | bu ayarlarla bir deneme gitmiştir |
-| `overPlan` | plandaki adres sayısı oyundakinden azdır, bu adres bekler |
-| `restUntil` | e-posta sunucusunun bir hatasından sonra adres dinlenirken dolu olur |
-| `lastStage`, `lastCode`, `lastErrorAt` | son e-postanın durduğu yer ve e-posta sunucusunun söylediği üç rakam |
-| `lastSentAt`, `sentToday`, `waiting` | gönderimin durumu, `sentToday` son 24 saati sayar |
+#### `MailTemplates({ gameId })`
+Durum: `page` (yüklenene kadar null), `missing` (yüklenmedi), `removing` (sorudaki şablon), `pending`, `error`.
 
-#### `type Page`, `type Form`, `type TestState` (özel)
-`Page` sunucunun cevabıdır: `accounts`, `most` (planın bir oyun için verdiği adres sayısı) ve `testTo` (denemenin gittiği e-posta). `Form` pencerenin tuttuğu şeydir, her alanı metindir. `TestState`, `{ state, stage, code }` biçimindedir; `state` `waiting`, `sent`, `unsure` ya da `failed` olur.
+- Yükleme effect'i: şablonları ve hesapları aynı anda ister. Biri reddedilirse ya da cevap daha eski bir sunucudan gelmişse (`isOfToday`) `missing` ayarlanır ve bir metin bunu söyler. Sayfa gittikten sonra gelen cevap kullanılmaz (`here`).
+- `remove(template)`: `/api/game/mail/template/delete`'e POST eder, cevap listenin son halidir. Hatalar `templateErrors`'tan geçer.
 
-#### `empty`, `ports`, `askEvery`, `looks` (sabitler)
-`empty`, portu 465 olan yeni adres formudur. `ports`, sunucunun kabul ettiği üç porttur: 465, 587 ve 2525. `askEvery`, bir deneme hakkındaki iki soru arasındaki 700 ms'dir; `looks` en fazla kaç kez sorulacağıdır, 290 kez, yani yaklaşık üç buçuk dakika.
+Çizdiği:
 
-#### `MailAccounts({ gameId })`
-Durum: `page` (yüklenene kadar null), `missing` (yüklenmedi), `form` (pencere kapalıyken null), `removing` (sorudaki adres), `pending`, `error`, `tests` (adres başına denemenin durumu). `dialog`, `<dialog>`'un ref'idir.
+- Yüklenirken boş bir kutu, sonra en üstte `MailNote`.
+- "Your templates": e-postasını henüz kanıtlamamış oyuncu varsa, kaç oyuncunun bu e-postaları alabildiğini söyleyen bir satır (`reach.players` içinden `reach.verified`). Sonra her şablon için bir kart: ilk dilinde küçük bir resim, adı, örnek değerleriyle konusu, dillerinin en fazla üçü ve kalanların sayısı, ve kaç oyuncunun onu kapattığı. Köşedeki düğme önce sorar, sonra siler. Son kart "New template"tir.
+- "Mails with codes": üç türün her biri için, İngilizce metinleri ve iki diliyle bir kart.
 
-- Yükleme effect'i: `GET /api/game/mail?id=`. Hata `missing`'i ayarlar ve kartın yerine bunu söyleyen bir metin gelir. Sayfa gittikten sonra gelen cevap kullanılmaz (`here`).
-- Pencere effect'i: `form` dolunca `showModal()`.
-- `change(route, body)`: `/api/game/mail/<route>` adresine (`save`, `delete` ya da `main`) `{ gameId, ...body }` gönderir (POST). Cevap sayfanın tamamıdır ve `page`'in yerine geçer. Reddedilen istek `saveErrors` ile söze çevrilir. İşin olup olmadığını döndürür.
-- `test(account)`: hesap ve `language: "en"` ile `/api/game/mail/test`'e POST eder. Cevapta bir numara vardır ve sayfa 700 ms'de bir ona ne olduğunu sorar. Durum artık `waiting` değilse satırda gösterilir ve liste yeniden yüklenir, böylece adresin etiketi doğru olur. 290 sorudan sonra ya da ağ yokken `late` gösterir. Deneme başlamadan önceki iki kodun kendi metni vardır: `too_many_requests` (saatte on deneme) ve `test_waits` (sonuncusu hâlâ yolda).
-- `submit(event)`: formu `port` ve `perDay` sayı olacak şekilde kaydeder. Olduysa bu adresin eski deneme durumu silinir ve pencere kapanır.
-- `set(change)`: formun bir parçasını değiştirir.
-- `editing`, `moved`, `full` (her çizimde hesaplanır): düzenlenen adres; sunucu, port ya da kullanıcı adı kayıtlı olandan farklı mı, öyleyse parola yeniden yazılmalıdır; planda bir adreslik daha yer yok mu, yoksa düğme kapalıdır.
+Bu sunucunun okuyamadığı bir şablonda resmin yerinde bir metin durur. Bu, onu daha yeni bir sunucu kaydettiyse olur.
 
-Çizdiği: boş liste, dolu plan ya da yeri olan liste için ayrı ipucu metniyle kart; adres başına bir `Row`; oyuncuların göreceği adres, gönderen adı, e-posta sunucusu, port (`Segmented`), kullanıcı adı, parola ve günlük e-posta sayısı alanlarıyla pencere; silmeden önce, adresle birlikte kaç bekleyen e-postanın gideceğini söyleyen `ConfirmDialog`. Sunucu alanından çıkınca günlük sayı hâlâ boşsa oraya bir tahmin yazılır (`guessPerDay`).
+#### `MailNote({ accounts, settings })` (özel)
+Şu anda neden hiçbir e-postanın gitmediği. Aşağıdakilerin ilk doğru olanını gösterir, hiçbiri doğru değilse hiçbir şey göstermez:
 
-#### `Row({ account, test, testTo, pending, onTest, onMain, onEdit, onRemove })` (özel)
-Tek bir adres. Etiket sırasıyla şunlardan birini söyler: "Your plan has no room for it" (`overPlan`), "Waits" (dinleniyor), "Works" (denendi) ya da "Not tested yet". Kodları gönderen adresin ikinci bir etiketi vardır. Bir çubuk `perDay` içinden `sentToday`'i gösterir. Altında denemenin sonucu, o yoksa adresin son sorunu (`stageText`) durur. Düğmeler: "Send a test" (hiç denenmediyse koyu olan budur), "Edit", "Send the codes from here" (ana adreste yoktur) ve "Remove".
+| Doğru olan | Söylediği | Bağlantısı |
+|---|---|---|
+| bağlı hesap yok | "No address is connected yet" | "Connect an address" |
+| denenmiş bir hesap bir hatadan sonra dinleniyor | `<adres> stopped`, nerede durduğu (`stageText`) ve kaç e-postanın beklediği | "Open the settings" |
+| ana hesap denenmemiş | `<adres> isn't tested yet` | "Send a test" |
+
+Üç bağlantı da ayarların Mail sekmesine gider.
+
+### `mail-view.tsx`: panelde çizilen e-posta
+
+Düzenleyicinin tıklanabilen ve içine yazılabilen bir e-postaya, listenin de küçük resimlere ihtiyacı vardır. Bu yüzden bu dosya parçaları React ile, `backend/src/game_mail/page.cpp` ile aynı sayıları kullanarak çizer. Oyuncunun aldığı her zaman sunucunun e-postasıdır, düzenleyici onu da gösterebilir.
+
+#### `pictureUrl(gameId, image)`
+Oyunun bir resminin adresi: `/api/game/mail/image?id=...&image=...`. Onu yalnızca oturum açmış sahip alır.
+
+#### `logical(align)` (özel), `placeOf(part)`, `boxOf(part)`
+Bir parçanın stilleri. `placeOf`, çevresindeki boşluk ve kendi yerinde nerede durduğudur. `boxOf` parçanın kendisidir: harflerinin boyu ve rengi, dolgusu, köşeleri. Düğme ve kod kutusu sözleri kadar geniştir, `wide` ile de yerleri kadar. `logical`, sol ve sağı satırın başına ve sonuna çevirir; böylece Arapça ya da İbranice bir e-posta aynadaki gibi durur.
+
+#### `PartView({ part, gameId, children })`
+Tek bir parça, sözlerinin yerinde `children` ile: listede düz metin, düzenleyicide içine yazılabilen bir metin. Resmi olmayan bir resim parçası boş bir kutuda bir simge gösterir.
+
+#### `withSamples(text, parameters)`
+Parametrelerin örnek değerlerini metne koyar. Parametre olmayan bir `{name}` olduğu gibi kalır.
+
+#### `SmallMail({ gameId, design, language, parameters, words })`
+Boyunun yüzde 36'sında, altı kesik bir e-posta. İçinde hiçbir şeye tıklanamaz ve ekran okuyucular onu atlar. `words` kod taşıyan e-postanın sözleridir, bir parçanın `role`'ü olduğu yerde dururlar. Yeni bir şablonun başlangıçları için de kullanılır.
+
+### `templates.ts`: bir e-posta nelerden oluşur
+
+İki ekranın ve Kumi'nin kullandığı, React'sız düz bir modül.
+
+#### `type Part` ve küçük türleri
+`PartType`; `heading`, `text`, `button`, `code`, `image`, `line` ya da `space` olur. `Texts` her dil için bir metindir, örneğin `{ en: "Hi", tr: "Selam" }`. Bir parçanın yalnızca kendi türünün alanları vardır, sunucu başka her alanı reddeder:
+
+| Alan | Hangi türler | Anlamı | Değerler |
+|---|---|---|---|
+| `text` | heading, text, button, code, image | sözleri, resimde resmin ne gösterdiği | `Texts` |
+| `role` | kod taşıyan e-postanın heading, text ve code parçaları | burada sunucunun hangi sözü durur | `what`, `code`, `life`, `not_you`, `game` |
+| `url` | button | nereye götürdüğü | bir `https` adresi |
+| `image` | image | bir resmin id'si | |
+| `align` | line ve space dışında hepsi | kendi yerinde nerede durduğu | `left`, `center`, `right` |
+| `ink` | heading, text, button, code | harflerin rengi | `#rrggbb` |
+| `fill` | button, code, line | kutunun ya da çizginin rengi | `#rrggbb` |
+| `size` | heading, text, button, code | harflerin boyu | 11 ile 44 |
+| `corners` | button, code, image | ne kadar yuvarlak olduğu | 0 ile 40 |
+| `above`, `below` | space dışında hepsi | çevresindeki boşluk | 0 ile 80 |
+| `height` | line, space | kalınlığı ya da yüksekliği | 1 ile 12, 4 ile 120 |
+| `width` | image | yerinin yüzdesi | 10 ile 100 |
+| `wide` | button, code | bütün yerini kaplar | true ya da false |
+
+#### `Parameter`, `Design`, `Content`, `Template`, `Listed`
+- `ParameterKind`: `text` (kod yazdı), `player` (bir oyuncu yazdı), `link` (bir adresin sonu). `Parameter`, `{ name, kind, sample, most }` biçimindedir: `sample` önizlemede durur, `most` değerin en fazla kaç harf olabileceğidir.
+- `Design` bir e-postanın görünümüdür: `background`, `card` (parçaların arkasındaki renk) ve her birinde en fazla üç parça olan `rows`.
+- `Content` şablonun tamamıdır: `subject` (`Texts`), `languages`, `language` (ilk dil), `missing` (kod olmayan bir dil isterse `default` ilk dille gönderir, `stop` hiç göndermez), `warn` (o zaman kayıtlara yazar) ve `parameters` alanları olan bir `Design`.
+- `Template`, `{ id, name, version, content }`.
+- `Listed` listenin bir satırıdır. `parameters` ve `languages` ad listeleridir. `card`, ilk altı satırı ilk dilde taşıyan bir `Content`'tir, sunucu şablonu okuyamıyorsa null.
+
+#### `CodeKind`, `CodeWords`, `CodeMail`, `Foot`, `TemplatesPage`
+- `CodeKind`; `reset`, `verify` ya da `change` olur. `CodeWords` bir dilin sözlerini rollerine göre ve konuyu tutar. `CodeMail`, `{ kind, content, words }` biçimindedir: oyunun verdiği `Design` ve İngilizce ile Türkçe sözler.
+- `Foot`, sunucunun bir şablon e-postasının altına yazdığıdır: neden geldiği (`why`) ve e-postaları kapatan iki bağlantı (`kind`, `address`).
+- `TemplatesPage`, `GET /api/game/mail/templates` cevabıdır: `templates`, `codes`, `feet` (dile göre bir `Foot`) ve `reach`.
+
+#### `isOfToday(page)`
+Cevapta `codes` ve `feet` olup olmadığını söyler. Bir ağın sunucuları birbiri ardına güncellenir, bu yüzden birkaç dakika boyunca biri daha eski bir sürüm gibi cevap verebilir. İki ekran da o zaman sunucunun güncellendiğini söyler.
+
+#### `codeNames`, `isCodeKind(id)`
+Kod taşıyan üç e-postanın sayfadaki adları ("Password reset", "Email check", "New email") ve adresin son parçasının bunlardan biri olup olmadığı.
+
+#### `guard` (özel) ve `framed(html)`
+`framed`, HTML çerçeveye girmeden önce başına bir Content Security Policy koyar: betik yok, istek yok, yalnızca HTML'in içindeki resimler ve kendi stilleri. Çerçeve `sandbox=""` olduğu için bağlantılar hiçbir yere açılmaz. Sunucu HTML'i zaten kontrol edilmiş parçalardan yazmıştır, çerçeve ikinci kilittir.
+
+#### `partNames`, `kindNames`, `hasWords(type)`, `mostLetters`
+Parçaların ve parametre türlerinin sayfadaki adları, örneğin `code` "Code box", `player` ise "Typed by a player" olarak görünür. `hasWords`; başlık, metin, düğme ve kod kutusu için doğrudur. `mostLetters`, her türün metninin ne kadar uzun olabileceğidir.
+
+#### `fresh` (özel) ve `newPart(type, more)`
+Bir parçanın ilk eklendiğindeki görünümü. Bunlar, sunucunun eksik bir alan için aldığı sayıların aynısıdır. `newPart` böyle bir parça yapar, `more` onun üstüne yazılır.
+
+#### `languageCodes`, `languageName(code)`, `isRightToLeft(language)`
+Düzenleyicinin sunduğu 31 dil. Sunucu aynı biçimdeki başka her kodu da kabul eder. `languageName` bir dilin kendi dilindeki adıdır, `de` için "Deutsch" gibi. `isRightToLeft`; Arapça, İbranice, Farsça ve Urduca için doğrudur.
+
+#### `templateErrors`
+Şablon route'larının kodları için metinler, `invalid_name` ve `name_taken`'dan `hard_to_read`, `words_too_far` ve `mail_too_large`'a kadar. Düzenleyici ve liste aynı metinleri kullanır.
+
+#### `player`, `base`, `say` (özel) ve `starters`
+Başlanacak üç şablon: `gift` (adı `gift-code`, parametreleri `player` ve `code`), `ban` (adı `account-notice`, parametreleri `player`, `reason` ve `until`) ve `empty`. Dilleri İngilizcedir. Özel yardımcılar ortak parametreyi, ortak renkleri ve dilleri, bir de tek parçalı bir satırı kısaca yazmanın yolunu tutar.
 
 ### `words.ts`: sunucunun kodları ne demek
 
-E-posta sunucusunun kendi metni panele hiç gelmez. Sunucu, adımın adını ve cevaptaki üç rakamı gönderir; bu dosya onları sahibin bir şey yapabileceği bir söze çevirir.
+E-posta sunucusunun kendi metni panele hiç gelmez. Sunucu, adımın adını ve cevaptaki üç rakamı gönderir; bu dosya onları sahibin bir şey yapabileceği bir söze çevirir. Ayarlar onu adresler için, bu sayfa notu için, düzenleyici de deneme için kullanır.
 
 #### `saveErrors`
-Reddedilen kaydın metinleri: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `password_needed`, `address_taken`, `address_of_site`, `too_many_accounts`, `account_not_found`, `no_key_file`, `too_many_requests`, `region_updating`.
+Bir adresin reddedilen kaydının metinleri: `invalid_address`, `invalid_sender_name`, `invalid_host`, `invalid_port`, `invalid_login`, `invalid_per_day`, `password_needed`, `address_taken`, `address_of_site`, `too_many_accounts`, `account_not_found`, `no_key_file`, `too_many_requests`, `region_updating`.
 
 #### `stages` (özel) ve `stageText(stage, code)`
 `stages`, bir e-postanın durabileceği her adım için bir cümle tutar:
@@ -125,52 +187,6 @@ Reddedilen kaydın metinleri: `invalid_address`, `invalid_sender_name`, `invalid
 #### `guessPerDay(host)`
 Birkaç sağlayıcının sade hesaplarının günde ne kadar aldığı: `smtp.gmail.com` için 500, `brevo.com` ya da `sendinblue.com` ile biten adlar için 300, `resend.com` için 100, diğerleri için null. Yalnızca boş alanı doldurur, sahibi başka bir sayı yazabilir.
 
-### `mail-templates.tsx`: şablon listesi
-
-#### `MailTemplates({ gameId })`
-Durum: `page` (yüklenene kadar null), `removing`, `pending`, `error`. Yükleme effect'i `GET /api/game/mail/templates?id=` ister. Cevap gelene kadar bileşen hiçbir şey çizmez; sayfa yüklenmiyorsa üstteki kart bunu zaten söyler.
-
-- `remove(template)`: `/api/game/mail/template/delete`'e POST eder, cevap listenin son halidir. Hatalar `templateErrors`'tan geçer.
-
-Çizdiği: `/mail/new` bağlantısıyla Templates kartı; oyunun e-postası olan oyuncularından kaçının bu e-postaları alabileceğini söyleyen bir satır (`reach.players` içinden `reach.verified`); her şablon için rengi, adı, konusu, ne zaman değiştiği ve kaç oyuncunun kapattığıyla, tasarım ekranına giden bir satır ve önce soran bir Delete düğmesi. Kartın altında, cevaptaki görünümle `MailLook` durur.
-
-### `mail-look.tsx`: kod taşıyan e-postaların görünümü
-
-#### `previewAfter`
-300 ms: önizleme son değişiklikten bu kadar sonra istenir.
-
-#### `MailLook({ gameId, start })`
-Durum: `saved` ve `look` (ikisi de `{ accent, logo }`), `html`, `pending`, `error`. `changed` ikisini karşılaştırır, değişiklik yoksa Save düğmesi kapalıdır.
-
-- Önizleme effect'i: `look` değiştikten 300 ms sonra `{ gameId, look }` ile `/api/game/mail/preview`'e POST eder ve HTML'i `framed`'den geçirir. Yeni bir değişiklik önceki isteği bitirir. Önizlemedeki e-posta örnek bir kod taşır.
-- `send(route, body)`: `look` ya da `image`'e POST eder, reddi söze çevirir, cevabı ya da null döndürür.
-- `pick(file)`: resimden en fazla 480 piksel genişliğinde bir PNG yapar, `image`'e gönderir ve aldığı id'yi `look`'a koyar. Tarayıcının resim olarak okuyamadığı bir dosya bir metin gösterir.
-- `save()`: rengi ve logoyu `look`'a gönderir.
-
-Çizdiği: bir renk alanı, logo seçme düğmesi, logosuz devam etme düğmesi ve `<iframe>` içinde önizleme.
-
-### `templates.ts`: şablon nelerden oluşur
-
-İki ekranın da kullandığı, React'sız düz bir modül.
-
-#### Türler
-- `PartType`: `heading`, `text`, `button`, `code`, `image`, `line`, `space`. `Part`, `{ type, text?, url?, image? }` biçimindedir: `text` düğmenin yazısı, resimde ise resmin ne gösterdiğidir; `image` bir resmin id'sidir.
-- `ParameterKind`: `text` (kod yazdı), `player` (bir oyuncu yazdı), `link` (bir adresin sonu). `Parameter`, `{ name, kind, sample, most }` biçimindedir: `sample` önizlemede durur, `most` değerin en fazla kaç harf olabileceğidir.
-- `Content` şablonun tamamıdır: `subject`, `accent`, `background`, `language` (`en` ya da `tr`, sunucunun yazdığı son satırlar için), `parameters`, `parts`. `Template` buna `id`, `name` ve `version` ekler.
-- `Listed` listenin bir satırıdır, `parameters` alanı virgülle birleştirilmiş adlardır. `Look`, `{ accent, logo }`. `TemplatesPage`, `GET /api/game/mail/templates` cevabıdır.
-
-#### `guard` (özel) ve `framed(html)`
-`framed`, HTML çerçeveye girmeden önce başına bir Content Security Policy koyar: betik yok, istek yok, yalnızca HTML'in içindeki resimler ve kendi stilleri. Çerçeve `sandbox=""` olduğu için bağlantılar hiçbir yere açılmaz. Sunucu HTML'i zaten kontrol edilmiş parçalardan yazmıştır, çerçeve ikinci kilittir.
-
-#### `partNames`, `kindNames`
-Parçaların ve parametre türlerinin sayfadaki adları, örneğin `code` "Code box", `player` ise "Typed by a player" olarak görünür.
-
-#### `templateErrors`
-Şablon route'larının kodları için metinler, `invalid_name` ve `name_taken`'dan `mail_too_large` ve `too_many_templates`'e kadar. Tasarım ekranı ve liste aynı metinleri kullanır.
-
-#### `starters`
-Başlanacak üç şablon: `gift` (adı `gift-code`, parametreleri `player` ve `code`), `ban` (adı `account-notice`, parametreleri `player`, `reason` ve `until`) ve `empty`. Özel sabitler `look` ve `player`, ortak renkleri ve ilk parametreyi tutar.
-
 ### `picture.ts`: her resimden küçük bir PNG
 
 #### `mostBytes`, `widest`
@@ -179,43 +195,41 @@ Başlanacak üç şablon: `gift` (adı `gift-code`, parametreleri `player` ve `c
 #### `pictureOf(file, most = widest)`
 Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç çok büyükse ya da yüksekliği 1200 pikseli geçiyorsa genişliğin yüzde 80'iyle yeniden dener, en fazla 12 kez ve 16 pikselin altına inmeden. Baytları base64 olarak döndürür. Dosya resim değilse ya da yeterince küçülmüyorsa hata fırlatır. Her e-posta resimlerini kendi içinde taşır, bu yüzden küçük olmaları gerekir.
 
-### `mail.module.css`: ilk ekranın stilleri
+### `mail.module.css` ve `mail-view.module.css`: stiller
 
-`own` adıyla içe aktarılır. Gruplar: yuvarlak düğmeler (`add`, `save`, `actions`, `rowActions`, `remove`, `drop`, `file`), etiketleri ve günün çubuğuyla adres satırları (`list`, `account`, `head`, `who`, `tags`, `day`, `bar`), mesajlar (`ok`, `note`, `problem`), pencere (`dialog`, `fields`, `ports`), şablon listesi (`templates`, `when`, `reach`) ve kodların görünümü (`codeLook`, `codeFields`). `40rem`'de iki sütun tek sütun olur. Az hareket isteyen biri için çubuk kaymaz.
+`mail.module.css` ilk ekrandır, `own` adıyla içe aktarılır: yüklenirken duran boş kutu (`loading`), not (`note`, `data-stopped` onu turuncu yapar), gruplar (`group`) ve kartlar (`cards`, `card`, `fresh`, `unread`, `tags`, `off`, `drop`). Bir kartın silme düğmesi, işaretçi üzerindeyken, klavyeyle ona gelince ve dokunmatik ekranda her zaman görünür. `40rem`'de notun bağlantısı metnin altına iner.
+
+`mail-view.module.css` çizilen e-postadır, iki ekran da kullanır: `mail`, bir e-posta uygulamasının harfleriyle 560 noktalık karttır; `row` ve `part`, aralarında 14 nokta boşlukla en fazla üç parçayı yan yana koyar; `picture` ve `noPicture` resimler içindir; `small`, listedeki küçük resimdir.
 
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `ports` | 465, 587, 2525 | e-posta sunucusunun portları |
-| `askEvery` / `looks` | 700 ms / 290 | denemenin nasıl izlendiği |
-| adres alanı | en fazla 254 harf | HTML özniteliği |
-| gönderen adı alanı | en fazla 60 harf | HTML özniteliği |
-| sunucu alanı | en fazla 253 harf | HTML özniteliği |
-| kullanıcı adı ve parola alanları | en fazla 256 harf | HTML özniteliği |
-| günlük e-posta | 1 ile 10.000.000 | HTML özniteliği |
-| `previewAfter` (mail-look) | 300 ms | değişiklikten sonraki bekleme |
-| logo | 480 piksel genişlik | `pick` |
+| bir e-posta | 560 nokta genişlik, iki yanda içeriden 32, iki parça arasında 14 | `page.cpp` içindeki sayılarla aynı |
+| bir şablonun `card`'ı | ilk 6 satır | sunucuda `kCardRows` |
+| `languageCodes` | 31 | düzenleyicinin sunduğu diller |
+| bir şablonun dilleri | en fazla 20 | `too_many_languages`, sunucu kontrol eder |
+| bir oyunun şablonları | en fazla 50 | sunucu kontrol eder, bu yüzden liste sayfalı değildir |
+| `mostLetters` | başlık 150, metin 5000, düğme 60, kod kutusu 100, resim 150 | her dilde bir metnin harfleri |
 | `mostBytes` / `widest` | 195.000 bayt / 1000 piksel | `pictureOf` |
-| bir oyunun adresleri | Solo 1, Studio 5, Live'da plan sınırı yok | sunucudan `most` olarak gelir, en fazla 100 |
-| denemeler | saatte 10 | sunucu, sahibin hesabı başına sayar |
+| bir oyunun resimleri | en fazla 100 | sunucu kontrol eder |
 
 ## Dikkat edilecek yerler
 
-- Bir adres, deneme gitmeden hiçbir şey göndermez. Adres, sunucu, port, kullanıcı adı ya da parola değişince yeniden "Not tested yet" olur.
-- Sunucu, port ya da kullanıcı adı değişince parola yeniden yazılmalıdır. Parola yalnızca kaydedildiği sunucuya gider.
-- `sentToday` takvim günü değil, son 24 saattir.
-- Günlük e-postaların son beşte biri oyuncuların kodlarına kalır. Kodun gönderdikleri bundan önce durur ve bekler.
-- `change` bütün sayfanın yerine cevabı koyar. Tek bir adresin kopyasını başka bir durumda tutmayın; `form` bilerek kopyadır, çünkü üzerine yazılmaktadır.
-- Satır, adres yeniden kaydedilene kadar son denemenin durumunu gösterir, liste daha yeni bir şey söylese bile.
+- `mail-view.tsx` ve `page.cpp` aynı sayıları tutar; `fresh` ile `template.cpp` içindeki tür listesi de öyle. İki tarafı birlikte değiştirin, yoksa düzenleyici oyuncunun aldığından başka bir e-posta gösterir.
+- Liste iki cevabı da ister. Şablonları verip hesapları vermeyen bir sunucuda `missing` metni görünür.
+- `MailNote` her seferinde tek bir şey söyler. İki sorunu olan bir oyun ikincisini, birincisi çözülünce görür.
+- Dinlenen bir hesap, diğerleri çalışsa bile "stopped" der. E-postaları bekler, kaybolmaz.
+- `card` en fazla altı satır ve tek dil taşır. Onu asla şablon olarak kaydetmeyin, tamamını `GET template` ile isteyin.
+- Adresin hangi ekranı açacağına `isCodeKind` karar verir, bu yüzden bir şablonun id'si bu üç sözden biri olamaz. Adı olabilir.
+- Silmeden sonra şablonu gönderen kod `unknown_template` alır, onunla bekleyen e-postalar da gitmez.
 - Çerçeveye giren her HTML'i `framed`'den geçirin ve çerçevede `sandbox=""` kalsın.
-- `MailLook`, `start`'ı bir kez okur. Liste geldiğinde bağlandığı için kayıtlı görünümle başlar.
 
 ## Nasıl değiştirilir
 
-1. **Sunucunun yeni bir koduna metin eklemek.** Reddedilen kayıt `words.ts` içindeki `saveErrors`'a, bir e-postanın durabileceği adım aynı dosyadaki `stages`'e, şablon route'unun kodu `templates.ts` içindeki `templateErrors`'a girer. Metni olmayan kod genel bir metin alır.
-2. **Adrese alan eklemek.** `Account`, `Form` ve `empty`'ye ekleyin, pencereye bir girdi koyun ve `backend/src/game_mail/routes.cpp` içindeki `save`'de okuyun. Parolanın nereye gittiğini değiştiriyorsa `moved`'a da ekleyin.
-3. **Bir sağlayıcı için tahmin eklemek.** `guessPerDay` içine bir satır.
-4. **Port eklemek.** Buradaki `ports` ve `backend/src/game_mail/accounts.cpp` içindeki `kPorts`.
-5. **Başlangıç şablonu eklemek.** `starters` içine, sunucunun kabul ettiği bir adla (küçük harf, rakam ve tire) bir girdi. Metinlerindeki her parametre `parameters` içinde de olmalıdır.
+1. **Sunucunun yeni bir koduna metin eklemek.** Bir adresin reddedilen kaydı `words.ts` içindeki `saveErrors`'a, bir e-postanın durabileceği adım aynı dosyadaki `stages`'e, şablon route'unun kodu `templates.ts` içindeki `templateErrors`'a girer. Metni olmayan kod genel bir metin alır.
+2. **Başlangıç şablonu eklemek.** `starters` içine, sunucunun kabul ettiği bir adla (küçük harf, rakam ve tire) bir girdi. Metinlerindeki her parametre `parameters` içinde de olmalıdır.
+3. **Başka bir dil sunmak.** `languageCodes` içine bir kod. Adı tarayıcıdan gelir. Sunucunun son satırları için dili `backend/src/game_mail/page.cpp` içindeki `kFoot`'a ekleyin, eklemezseniz İngilizce olurlar. Sağdan sola yazılıyorsa `isRightToLeft`'e ve `page.cpp` içindeki aynı listeye de ekleyin.
+4. **Bir parçanın çizimini değiştirmek.** Buradaki `boxOf` ve `placeOf`, `page.cpp` içinde de `cell` ve `cell_html`.
+5. **Bir sağlayıcı için tahmin eklemek.** `guessPerDay` içine bir satır.
 6. Her değişiklikten sonra `CHANGELOG.md` içinde Unreleased altına bir satır ekleyin.

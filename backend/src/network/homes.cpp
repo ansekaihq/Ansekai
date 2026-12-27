@@ -265,13 +265,14 @@ namespace
     {
         std::string_view type = std::string_view(answer.content_type).substr(0, answer.content_type.find(';'));
         bool file = type == "application/octet-stream";
+        bool picture = type == "image/png"; // A browser that is told so and sniffs nothing shows it or shows nothing
 
-        if (answer.status < 200 || answer.status > 599 || (answer.status >= 300 && answer.status < 400) || (!file && type != "application/json"))
+        if (answer.status < 200 || answer.status > 599 || (answer.status >= 300 && answer.status < 400) || (!file && !picture && type != "application/json"))
         {
             return error_response(502, "node_failed");
         }
 
-        Response response{.status = static_cast<int>(answer.status), .content_type = file ? "application/octet-stream" : "application/json", .body = std::move(answer.body)};
+        Response response{.status = static_cast<int>(answer.status), .content_type = file ? "application/octet-stream" : picture ? "image/png" : "application/json", .body = std::move(answer.body)};
 
         response.headers.emplace_back("X-Content-Type-Options", "nosniff");
         response.headers.emplace_back("Content-Security-Policy", "default-src 'none'; sandbox");
@@ -279,6 +280,12 @@ namespace
         if (file)
         {
             response.headers.emplace_back("Content-Disposition", "attachment");
+        }
+
+        // Its address names it for good, another picture has another one
+        if (picture && answer.status == 200)
+        {
+            response.headers.emplace_back("Cache-Control", "private, max-age=86400, immutable");
         }
 
         return response;

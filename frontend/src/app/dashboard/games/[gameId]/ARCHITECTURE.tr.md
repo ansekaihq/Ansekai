@@ -60,7 +60,7 @@ Kumi kapama: ConfirmDialog --> Kumi'nin yazdığı Luau kalır, graf atılır
 
 Grafta bir e-posta (`KumiArea`):
 ```
-grafta bir mail.send düğümü var --> GET /api/game/mail + /api/game/mail/templates --> shared.mail (adresler, parametreleriyle şablonlar)
+grafta bir mail.send düğümü var --> GET /api/game/mail + /api/game/mail/templates --> shared.mail (adresler, dilleri ve parametreleriyle şablonlar)
 şablon seçme --> values.template ve gizli values.params --> her parametre için bir giriş
 şablon sonradan değişti --> düğümdeki bir düğme yeni parametreleri alır
 ```
@@ -101,7 +101,7 @@ Aynı modülü iki tarayıcı sekmesinde kaydederseniz biri ötekinin üstüne y
 - Güvenir: backend'in geliştiriciyi doğrulamasına ve oyun sahibini kontrol etmesine (unclear: burada okunmadı). Sayfanın kendisi sadece kolaylık katmanıdır.
 - Ön yüz kontrolleri yalnızca kolaylıktır: isim `maxLength` 256, kural sınırları (200 erişim kuralı, 10 hız kuralı), özel bekleme 0-30 gün, JSON geçerliliği, silmeden önce oyun adını tam yazma. Backend zorlamalıdır (400, 409, 423 döner).
 - `<fieldset disabled>` güvenlik değildir; güvenlik backend kilididir (423).
-- Tarayıcıda sır saklanmaz. `completions.ts` yalnızca herkese açık sandbox adlarını listeler. Send mail düğümü bir şablonun adını ve oyunun bir adresini tutar, parolayı ya da e-postanın metnini asla.
+- Tarayıcıda sır saklanmaz. `completions.ts` yalnızca herkese açık sandbox adlarını listeler. Send mail düğümü bir şablonun adını, bir dili ve oyunun bir adresini tutar, parolayı ya da e-postanın metnini asla.
 
 ## Başarım sınırları
 

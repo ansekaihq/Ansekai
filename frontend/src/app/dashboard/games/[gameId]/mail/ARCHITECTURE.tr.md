@@ -1,85 +1,101 @@
 # Mimari: panel oyun Mail sayfası
 
-Klasör: `Ansekai/frontend/src/app/dashboard/games/[gameId]/mail`. Fonksiyon ayrıntıları: [part-1](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-1.md) (adresler, şablon listesi, kodların görünümü) ve [part-2](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-2.md) (tasarım ekranı). Dizin: [README](../../../../../../../guide/tr/frontend-dashboard-game-mail/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
+Klasör: `Ansekai/frontend/src/app/dashboard/games/[gameId]/mail`. Fonksiyon ayrıntıları: [part-1](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-1.md) (e-posta listesi, bir e-postanın yapısı) ve [part-2](../../../../../../../guide/tr/frontend-dashboard-game-mail/part-2.md) (düzenleyici). Dizin: [README](../../../../../../../guide/tr/frontend-dashboard-game-mail/README.md). İngilizce: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Sözlük: **adres** = sahibin bağladığı e-posta hesabı, oyun ondan gönderir. **ana adres** = oyuncuların kodlarını gönderen adres. **şablon** = parçalardan ve parametrelerden oluşan e-posta, kod onu adıyla gönderir. **aşama** = bir e-postanın durduğu adım.
+Sözlük: **şablon** = parçalardan ve parametrelerden oluşan e-posta, kod onu adıyla gönderir. **satır** = yan yana en fazla üç parça. **bileşenler** = tek bir parçanın ayarları, düzenleyicide onun yanında durur. **ilk dil** = bütün metinleri yazılmış olan ve diğerlerinin yerine duran dil. **kod taşıyan e-posta** = unutulan parola, e-postayı kanıtlama, yeni e-posta: sözler sunucunun, görünüm oyunun. **taslak** = düzenleyicinin tuttuğu şey. **adres** = sahibin ayarlarda bağladığı e-posta hesabı. **aşama** = bir e-postanın durduğu adım.
 
 ## Nedir
 
-Ansekai panelinde bir oyunun Mail sayfası. Oyunun sahibi e-posta hesaplarını bağlar, dener, şablonlar tasarlar ve kod taşıyan e-postalara bir renk ve bir logo verir. `Ansekai/backend/src/game_mail/routes.cpp` içindeki route'ların üstünde ince bir istemcidir: her şeyi sunucu kontrol eder, saklar, HTML'i yazar ve e-postaları gönderir.
+Ansekai panelinde bir oyunun Mail sayfası. Oyunun sahibi oyunun bütün e-postalarını görür, çok dilli şablonlar tasarlar ve kod taşıyan e-postalara görünümlerini verir. `Ansekai/backend/src/game_mail/routes.cpp` içindeki route'ların üstünde ince bir istemcidir: her şeyi sunucu kontrol eder, saklar, HTML'i yazar ve e-postaları gönderir. E-postaların çıktığı hesaplar oyunun [ayarlarındadır](../settings/ARCHITECTURE.tr.md).
 
 ## Parçalar ve nasıl konuşurlar
 
 ```
 page.tsx (sunucu) --> getGame, oyun yoksa redirect
-   |-- MailAccounts (istemci) --> Row, <dialog>, ConfirmDialog
-   |        '-- words.ts: saveErrors, stageText, guessPerDay
-   '-- MailTemplates (istemci) --> liste, ConfirmDialog
-            '-- MailLook (istemci) --> picture.ts, templates.ts (framed)
+   '-- MailTemplates (istemci) --> MailNote --> ../settings?tab=mail bağlantısı
+            |-- kartlar --> mail-view.tsx (SmallMail), templates.ts (türler, metinler)
+            '-- ConfirmDialog
 [templateId]/page.tsx (sunucu) --> getGame, oyun yoksa redirect
-   '-- Designer (istemci) --> templates.ts (türler, başlangıçlar, metinler, framed), picture.ts, words.ts
-../kumi-area.tsx --> Account ve Listed türleri (yalnızca tür)
+   '-- OpenEditor (istemci) --> templates.ts başlangıçları, SmallMail
+            '-- Editor --> draft.ts (useDraft ve bütün değişiklikler)
+                  |-- MailText (yazma)    |-- use-carry.ts (sürükleme)
+                  |-- Inspector (parçanın bileşenleri) --> ColorPicker, picture.ts
+                  |-- Layers, Parameters, Settings (drawers.tsx)
+                  '-- mail-view.tsx (PartView), templates.ts (framed), words.ts (stageText)
+../settings/mail-accounts.tsx --> words.ts ; Account türü burada kullanılır
+../kumi-area.tsx --> languageName ve Listed türü
 ```
 
-Sunucu bileşenleri yalnızca kimlikleri geçirir. İstemci bileşenleri `/api/game/mail...` çağırır, `frontend/next.config.ts` içindeki `rewrites()` bunu backend'e yönlendirir. Home'u ağın başka bir sunucusu olan oyuna o sunucu cevap verir, çağrıyı main iletir.
+Sunucu bileşenleri yalnızca kimlikleri geçirir. İstemci bileşenleri `/api/game/mail...` çağırır, `frontend/next.config.ts` içindeki `rewrites()` bunu backend'e yönlendirir. Home'u ağın başka bir sunucusu olan oyuna o sunucu cevap verir, çağrıyı, resimleri de, main iletir.
+
+E-posta iki kez çizilir: tıklanacak ve içine yazılacak bir şey olarak `mail-view.tsx`, oyuncu için `backend/src/game_mail/page.cpp` tarafından. İkisi aynı sayıları kullanır. Düzenleyicinin gözü ikincisini gösterir.
 
 ## Ana veri akışları
 
-Adres bağlama ve deneme:
+Sayfayı açma:
 
 ```
-pencere -> POST save {accountId ya da "", address, senderName, host, port, username, password, perDay}
-   oldu       -> sayfanın tamamı geri gelir -> setPage
-   reddedildi -> saveErrors[kod]
-"Send a test" -> POST test {accountId, language} -> {test: numara}
-   her 700 ms GET test?test=numara -> waiting | sent | unsure | failed + aşama + üç rakam
-   bitti -> satırda gösterilir, sayfa yeniden istenir
+aynı anda GET templates + GET mail -> { reach, templates, codes, feet } + { accounts }
+   accounts -> MailNote: bağlı adres yok | biri durmuş | ana adres denenmemiş | hiçbir şey
+   templates, codes -> kartlar (altı satır, ilk dil), resimler GET image'dan
 ```
 
-Şablon tasarlama:
+E-posta tasarlama:
 
 ```
-yazma -> draft -> 350 ms -> POST preview {content} -> {subject, html} -> framed(html) -> <iframe sandbox="">
+yazma, sürükleme, sürgüler, çekmeceler -> change(draft => draft) -> past'a bir adım -> e-posta yeniden çizilir
+göz   -> 150 ms -> POST preview {language, content} ya da {language, codes, content} -> {html} -> framed(html) -> <iframe sandbox="">
 Save  -> POST template/save {templateId ya da "", name, content} -> kaydedilen şablon, yeni şablonda tarayıcıdaki adres değişir
-Send it to me -> kaydeder -> POST test {accountId, templateId, language} -> yukarıdaki gibi sorulur
+      -> kod taşıyan e-posta için POST codes/save {kinds, content}, tek tür ya da üçü birden
+Send it to me -> değişen varsa kaydeder -> POST test {accountId, language, templateId ya da codes} -> {test: numara}
+      her 700 ms GET test?test=numara -> waiting | sent | unsure | failed + aşama + üç rakam
 resim -> pictureOf(dosya): base64 olarak küçük PNG -> POST image -> id -> part.image
 ```
 
-Kod taşıyan e-postaların görünümü: bir renk ve bir resmin id'si. Önizleme değişiklikten 300 ms sonra aynı route'tan, `content` yerine `look` ile gelir; `POST look` ile kaydedilir.
+Eksik bir dil; kod gönderirken sunucu karar verir:
+
+```
+ansekai.mail.send(player, { template, language, ... })
+   dil verilmedi        -> şablonun ilk dili
+   aynısı ya da yakını var -> o dil
+   missing = "default"  -> ilk dil
+   missing = "stop"     -> false, "no_language" ve warn açıksa kayıtlarda bir uyarı
+```
 
 ## Durum nerede yaşar
 
-- Gerçek veri: backend veritabanı (hesaplar, sürümleriyle şablonlar, resimler, görünüm, sıradaki e-postalar). Tarayıcıda hiçbir şey saklanmaz.
-- Tarayıcı belleği: `MailAccounts` ve `MailTemplates` içindeki `page` sunucunun son cevabıdır. `form` açık penceredir. `Designer` içindeki `draft` yazılmakta olan, `saved` ise sunucudaki haldir.
-- Parola yalnızca `form` içindedir, yazılmasından pencere kapanana kadar. Sunucunun hiçbir cevabında parola yoktur.
-- URL: `/mail/new` kaydedilmemiş bir şablondur, ilk kayıttan sonra yolda id'si durur.
+- Gerçek veri: backend veritabanı (sürümleriyle şablonlar, kod taşıyan e-postaların görünümleri, resimler, sıradaki e-postalar). Tarayıcıda hiçbir şey saklanmaz.
+- Tarayıcı belleği: `MailTemplates` içindeki `page` sunucunun son cevabıdır. Düzenleyicide `useDraft` taslağı en fazla 100 geri adımla tutar, `saved` sunucudaki haldir, `dirty` ikisini karşılaştırır. Çıkarılan bir dilin metinleri yalnızca taslakta kalır.
+- Yazılmakta olan metin sayfanın kendisindedir (`contenteditable`), `MailText` onu her harfte taslağa yazar.
+- URL: `/mail/new` kaydedilmemiş bir şablondur, ilk kayıttan sonra yolda id'si durur. `/mail/reset`, `/mail/verify` ve `/mail/change` kod taşıyan e-postalardır.
 
 ## Thread'ler ve kilitler
 
-Tarayıcı kodu tek thread'lidir. Yeni bir önizleme başlayınca öncekini bir `AbortController` bitirir, böylece eski bir cevap yenisinin üstüne gelmez. Yükleme effect'leri sayfa gittikten sonra gelen cevapları kullanmaz. `pending`, kayıt ya da deneme sürerken düğmeleri kapatır. Aynı şablonu kaydeden iki sekmede sonraki kayıt en yeni sürüm olur.
+Tarayıcı kodu tek thread'lidir. Yeni bir önizleme başlayınca öncekini bir `AbortController` bitirir, böylece eski bir cevap yenisinin üstüne gelmez. Yükleme effect'leri sayfa gittikten sonra gelen cevapları kullanmaz. `pending`; kayıt, deneme ya da resim sürerken düğmeleri kapatır. Aynı şablonu kaydeden iki sekmede sonraki kayıt en yeni sürüm olur.
 
 ## Nasıl bozulur, nasıl toparlanır
 
 - Oyun yoksa: iki sayfa da `/dashboard`'a yönlendirir.
-- Liste yüklenmezse (örneğin oyunun sunucusu güncellenirken): bir metin bunu söyler, sayfayı yeniden yüklemek yeterlidir.
-- Reddedilen kayıt: kodun metni görünür, form ya da taslak yazıldığı gibi kalır.
+- Liste ya da düzenleyici yüklenmezse (örneğin oyunun sunucusu güncellenirken, daha eski bir sunucuyu `isOfToday` fark eder): bir metin bunu söyler, sayfayı yeniden yüklemek yeterlidir.
+- Daha yeni bir sunucunun kaydettiği şablon: kartı, bu sunucunun onu gösteremediğini söyler.
+- Reddedilen kayıt: kodun metni düzenleyicinin altında görünür, taslak olduğu gibi kalır. Reddedilen bir ad ayarları açar.
+- Göz açıkken sunucunun reddettiği taslak: metni görünür, son iyi önizleme kalır.
+- Kaydedilmemiş değişikliklerle çıkmak; bağlantıyla, Geri ile ya da sekmeyi kapatarak: önce sorulur.
 - Başarısız deneme hangi aşamada durduğunu ve ne yapılacağını söyler. E-posta sunucusunun kendi metni panele gelmez, yalnızca üç rakamı gelir.
-- Haber alınamayan deneme: satır 290 sorudan sonra çok uzun sürdüğünü, tasarım ekranı 180 sorudan sonra hâlâ yolda olduğunu söyler.
-- Sunucunun reddettiği taslak: metni çerçevenin üstünde durur, son iyi önizleme kalır.
-- Silinmiş şablon: tasarım ekranının yerinde bir metin görünür.
+- Haber alınamayan deneme: düzenleyici 180 sorudan sonra hâlâ yolda olduğunu söyler.
 
 ## Güvenlik sınırları
 
 - Güvendiği: backend. Her route yalnızca oturum açmış oyun sahibini kabul eder, deploy anahtarı ya da bir program oraya giremez.
-- Parola sunucuya bir kez gider ve orada tek bir sunucu, port ve kullanıcı adı için kilitli tutulur. Bunlardan biri değişince yeniden sorulur.
 - Panel e-postanın HTML'ini yazmaz ve kendi sayfasına koymaz. Sunucunun yazdığı, `sandbox=""` olan ve betiğe de isteğe de izin vermeyen bir Content Security Policy taşıyan çerçeveye girer.
-- Resimler tarayıcıdan yeniden çizilmiş bir PNG olarak çıkar, sunucu da yalnızca onu görmek için gerekeni saklar.
-- Buradaki kontroller (`maxLength`, parça ve parametre sayıları, üç port) kolaylık içindir. Sunucu her alanı yeniden kontrol eder.
-- Adreslerdeki ve şablonlardaki metinleri React gösterir ve kaçırır (escape).
+- Birinin e-postaya yazdığı ya da yapıştırdığı her şey metin düğümü olur, asla HTML değil. Yalnızca bilinen parametre parçaları birer öğedir.
+- Kod taşıyan e-postaların sözleri sunucunundur. Bunlardan biri eksik olan ya da sözleri kendi renginde okunamayan bir tasarım orada reddedilir.
+- Resimler tarayıcıdan yeniden çizilmiş bir PNG olarak çıkar, sunucu da yalnızca onu görmek için gerekeni saklar. `image/png` olarak ve yalnızca sahibine geri gelirler.
+- Buradaki kontroller (harf sayısı, adetler, kontrast, sürgülerin aralıkları) kolaylık içindir. Sunucu her alanı yeniden kontrol eder.
 
 ## Performans sınırları
 
-Deneme 700 ms'de bir sorulur. Önizlemeler değişiklik olmadan 300 ms (görünüm) ve 350 ms (tasarım ekranı) bekler. Bir resim yola çıkmadan önce en fazla 1000 piksel genişliğinde ve 195.000 bayttır, logo 480 piksel genişliğindedir. Bir oyunun en fazla 50 şablonu vardır, bu yüzden liste sayfalı değildir.
+Deneme 700 ms'de bir sorulur. Önizleme yalnızca göz açıkken, değişiklikten 150 ms sonra istenir. Bir resim yola çıkmadan önce en fazla 1000 piksel genişliğinde ve 195.000 bayttır. Bir oyunun en fazla 50 şablonu vardır, bu yüzden liste sayfalı değildir; bir kart tek dilde altı satır taşır. Bileşenler seçili parçayı yeniden çizimle değil, iki stil ayarlayarak izler.
 
 ## Testler
 
@@ -88,9 +104,12 @@ Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tes
 ## Nasıl eklenir / değiştirilir
 
 1. Sunucunun yeni bir kodu: metni `saveErrors` ya da `stages`'e (`words.ts`) veya `templateErrors`'a (`templates.ts`) ekle.
-2. Adrese yeni alan: `Account`, `Form`, `empty`, pencerede bir girdi, `routes.cpp` içindeki `save`; onun için parola yeniden yazılmalıysa `moved` de.
-3. Yeni parça türü: `PartType`, `partNames`, `designer.tsx` içindeki alanları ve sunucu (`template.hpp`, `template.cpp`).
+2. Yeni parça türü: `PartType`, `partNames`, `fresh` (`templates.ts`), `boxOf` (`mail-view.tsx`), bileşeni (`inspector.tsx`), bir simge ve sunucu (`template.hpp`, `template.cpp` içindeki `kinds`, `page.cpp` içindeki `cell`).
+3. Bir parçaya yeni görünüm: `Part` ve `fresh` içindeki alan, `inspector.tsx` içindeki girdisi, `boxOf` ya da `placeOf` ve sunucuda aynı yerler.
 4. Yeni parametre türü: `ParameterKind`, `kindNames` ve değerinin nerede durabileceğine dair bir kuralla sunucu.
-5. Yeni başlangıç şablonu: `starters` içine bir girdi.
-6. Bir e-postanın HTML'ini gösteren her şey `framed`'den geçip `sandbox=""` olan bir çerçeveye girer.
+5. Sunulacak yeni dil: `languageCodes`, son satırlar için de `page.cpp` içindeki `kFoot`.
+6. Yeni başlangıç şablonu: `starters` içine bir girdi.
+7. E-postanın çizimindeki bir sayı: `mail-view.tsx` ve `page.cpp` birlikte.
+8. Taslakta yeni bir değişiklik: `draft.ts` içinde yeni taslak döndüren bir fonksiyon, `change` ile çağrılır, küçük küçük geliyorsa bir `group` ile.
+9. Bir e-postanın HTML'ini gösteren her şey `framed`'den geçip `sandbox=""` olan bir çerçeveye girer.
 Async sunucu bileşenlerinin etrafında `Suspense` tut. Her değişiklik için CHANGELOG.md'de Unreleased altına bir satır ekle.

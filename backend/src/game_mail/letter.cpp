@@ -81,7 +81,7 @@ std::string ansekai::game_mail::write_letter(const Letter &letter)
         mail += field + ": " + value + "\r\n";
     }
 
-    // The text beside an HTML was put together from clean parts by template.cpp. It stays as it is: another cleaning would take out the marks that keep a name
+    // The text beside an HTML was put together from clean parts by page.cpp. It stays as it is: another cleaning would take out the marks that keep a name
     // of a player from turning into a link
     const std::string &shown = letter.html.empty() ? *text : letter.text;
     constexpr std::string_view kText = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
@@ -116,18 +116,14 @@ std::string ansekai::game_mail::write_letter(const Letter &letter)
 }
 
 /**
- * The mail with a code
+ * The words of a mail with a code
  */
-Letter ansekai::game_mail::code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game,
-                                       const std::string &code, bool tr, const std::string &accent, const std::string &logo)
+ansekai::game_mail::CodeWords ansekai::game_mail::code_words(const std::string &type, const std::string &game, const std::string &code, bool tr)
 {
     if (code.size() != 8)
     {
         throw std::runtime_error("a mail without its code");
     }
-
-    Letter letter{.from = from, .sender_name = sender_name, .to = to, .subject = "", .text = "", .html = "", .pictures = {}, .token = "", .headers = {}};
-    std::string shown = code.substr(0, 4) + " " + code.substr(4);
 
     // The name of the game says which one it is about, whoever plays several has several such mails. The code isn't in the subject: a locked phone shows that
     std::string subject = type == "reset"    ? (tr ? "Yeni şifren için kod" : "Your code for a new password")
@@ -142,19 +138,28 @@ Letter ansekai::game_mail::code_letter(const std::string &type, const std::strin
                                                : "If you didn't ask for this, give the code to nobody and change your password: somebody may be in your account.")
                                          : (tr ? "Bunu sen istemediysen bir şey yapman gerekmez. Kodu kimseye verme." : "If you didn't ask for this, there is nothing to do. Give the code to nobody.");
 
-    letter.subject = game + ": " + subject;
+    return {.subject = game + ": " + subject,
+            .words = {{"what", what}, {"code", code.substr(0, 4) + " " + code.substr(4)}, {"life", tr ? "Kod 30 dakika geçerli." : "The code works for 30 minutes."}, {"not_you", not_you}, {"game", game}}};
+}
 
-    Written written = write_code(letter.subject, what, shown, {tr ? "Kod 30 dakika geçerli." : "The code works for 30 minutes.", not_you}, game, accent, logo.empty() ? "" : "cid:logo");
+/**
+ * The mail with a code
+ */
+Letter ansekai::game_mail::code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, const std::string &code, bool tr,
+                                       const Template &design, const std::map<std::string, std::string> &pictures)
+{
+    CodeWords words = code_words(type, game, code, tr);
+    std::map<std::string, std::string> names;
 
-    letter.text = std::move(written.text);
-    letter.html = std::move(written.html);
-
-    if (!logo.empty())
+    for (const auto &[id, data] : pictures)
     {
-        letter.pictures.emplace_back("logo", logo);
+        names.emplace(id, "cid:" + id);
     }
 
-    return letter;
+    Written written = write_code(design, words.words, words.subject, tr ? "tr" : "en", names);
+
+    return {.from = from, .sender_name = sender_name, .to = to, .subject = std::move(words.subject), .text = std::move(written.text), .html = std::move(written.html),
+            .pictures = {pictures.begin(), pictures.end()}, .token = "", .headers = {}};
 }
 
 /**

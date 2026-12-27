@@ -19,7 +19,7 @@ The module has no running parts of its own. It is a set of files that pages impo
  site.ts          legal.ts               initials.ts       use-regions.ts
  listing.ts       modules.ts             metrics.ts        world-file.ts
                   countries.ts           known-apps.ts     return-to.ts
-                  site-data.ts                             markdown.ts
+                  site-data.ts           color.ts          markdown.ts
                   starter-code.ts                          sitemaps.ts (server, XML)
                   hero.ts (scenes of the landing)
                   pages/ (engine pages, comparisons, guides)
@@ -39,6 +39,7 @@ pages/content.ts -> pages/content/*.ts      read by components/pages/article.tsx
 pages/worlds.ts  -> nothing                 pictures and colors of each page, read by article.tsx and the sitemap
 billing.ts -> site-data.ts (plans price strings, type PlanId)
 modules.ts -> auth.ts (module setting types)
+color.ts ---> nothing                       read by the color picker and the mail editor
 ```
 
 `site-fetch.ts` is kept apart from `site.ts` on purpose: `proxy.ts` runs before any page and cannot read page headers, and `site.ts` imports `server-only`.
@@ -169,6 +170,7 @@ What it checks:
 
 ## Performance limits
 
+- `color.ts` only counts: the color picker calls it at every move of the hand.
 - Every fetcher is a fresh HTTP call (`no-store`); a page that calls several of them makes several calls in a row or parallel, as the page decides.
 - `useRegions` makes up to 5 requests per region, in parallel across regions, once per page load.
 - `readWorld` copies binary parts with `slice`, which briefly doubles memory for big meshes.

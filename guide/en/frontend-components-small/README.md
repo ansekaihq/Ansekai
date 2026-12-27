@@ -8,7 +8,7 @@ Ansekai is the game backend platform of this repository. Its web site and its pa
 - `legal`: the cookie notice, links to legal documents, and the shared legal page.
 - `motion`: page transition, reveal on scroll, smooth scroll, tilt card.
 - `pages`: the template of the engine pages, comparisons and guides, with the slider and the fold it uses, and the foot of the site.
-- `ui`: small reusable controls (arrow, checkbox, select, switch, dialog, menu...).
+- `ui`: small reusable controls (arrow, checkbox, color picker, select, switch, dialog, menu...).
 - `world`: the 3D particle globe on the landing page.
 
 They are not one feature. They are small shared pieces that bigger pages use. Each folder is its own section in the part file.
@@ -27,7 +27,7 @@ dashboard pages, admin panel   use ui/* controls
         v
 this module  --calls-->  lib/billing, lib/legal, lib/site, lib/return-to,
                          lib/known-apps, lib/pages, lib/markdown, lib/i18n,
-                         components/site/use-language,
+                         lib/color, components/site/use-language,
                          POST /api/billing/limit and /api/billing/game-limit
 ```
 
@@ -60,6 +60,7 @@ All details are in [part-1.md](part-1.md).
 | `ui/app-mark.tsx` | `AppMark` | [ui](part-1.md#ui) |
 | `ui/arrow.tsx`, `ui/more-icon.tsx` | `Arrow`, `MoreIcon` | [ui](part-1.md#ui) |
 | `ui/check.tsx` | `Check` | [ui](part-1.md#ui) |
+| `ui/color-picker.tsx` | `ColorPicker`: a color field, the hue, the code and the colors that are used already | [ui](part-1.md#ui) |
 | `ui/confirm-dialog.tsx` | `ConfirmDialog` | [ui](part-1.md#ui) |
 | `ui/segmented.tsx` | `Segmented` | [ui](part-1.md#ui) |
 | `ui/select.tsx` | `Select`, `listHeight` | [ui](part-1.md#ui) |

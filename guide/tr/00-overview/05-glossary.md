@@ -101,9 +101,9 @@ Bir **modül**, bir oyunun açılıp kapatılabilen tek özelliğidir ve ona nas
 | **Storage / Dosyalar** | Oyuncuların ve oyunların dosyaları, ömür boyu id ile tutulur. Satırlar PostgreSQL'de, baytlar Kura'da |
 | **Cache** | Hızlı geçici değerler. İki katman: bellek ve Kura ile disk. Yeniden başlatmada gider. Anahtarlar en çok 30 günlük bir `ttl` alabilir |
 | **Content** | Yerelleştirme (dil başına metinler) ve uzaktan ayar. **Draft** (taslak) düzenlenebilir, **version** dondurulmuş ve numaralı, **live version** oyuncuların aldığı, **bundle** bir sürümün tek dili |
-| **Mail hesabı** | Geliştiricinin kendi mail sağlayıcısındaki bir adres, oyunun Mail sayfasında bağlanır. **Ana** olanı kodları gönderir. Modül `backend/src/game_mail` |
-| **Mail şablonu** | Panelde parçalardan kurulan bir mail. Sunucu kodu onu `ansekai.mail.send` ile adıyla gönderir |
-| **Kod (bir oyuncunun)** | Maille gelen ve bir posta kutusunu kanıtlayan sekiz harf: unutulan bir şifre, kanıtlanan bir e-posta ya da yenisi için. Yalnız oyun istemcisinin aldığı **biletle** birlikte çalışır |
+| **Mail hesabı** | Geliştiricinin kendi mail sağlayıcısındaki bir adres, oyunun ayarlarındaki Mail sekmesinde bağlanır. **Ana** olanı kodları gönderir. Modül `backend/src/game_mail` |
+| **Mail şablonu** | Panelde parçalardan kurulan bir mail; tek tasarımı ve en çok 20 dilde metinleri vardır. Sunucu kodu onu `ansekai.mail.send` ile adıyla ve bir dilde gönderir |
+| **Kod (bir oyuncunun)** | Maille gelen ve bir posta kutusunu kanıtlayan sekiz harf: unutulan bir şifre, kanıtlanan bir e-posta ya da yenisi için. Yalnız oyun istemcisinin aldığı **biletle** birlikte çalışır. Mailinin görünümünü oyun tasarlar, sözleri sunucunundur |
 | **Plan** | Bir hesabın aboneliği (Solo, Studio, Live); bellek, bulut kaydı, tick, döngü gibi limitleri belirler |
 | **Kullanım (usage)** | Bir oyunun kullandığı (CPU süresi, tick, trafik, depolama). Sayılır ve fiyatlanır; Scylla onu sunucular arasında paylaştırır |
 | **Paddle** | `backend/.env.example` içinde adı geçen ödeme sağlayıcı ("Payments through Paddle"); anahtarı boşken kapalı kalır |

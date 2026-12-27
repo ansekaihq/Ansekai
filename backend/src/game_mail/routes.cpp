@@ -1,6 +1,7 @@
 #include "ansekai/game_mail/routes.hpp"
 
 #include "ansekai/auth/routes.hpp"
+#include "ansekai/content/content.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
 #include "ansekai/db/database.hpp"
@@ -44,6 +45,7 @@ constexpr ansekai::limits::Rule kTests{ansekai::limits::Scope::AnyIp, 3600, 10, 
 constexpr ansekai::limits::Rule kSaves{ansekai::limits::Scope::AnyIp, 3600, 60, 0};
 constexpr ansekai::limits::Rule kDesigns{ansekai::limits::Scope::AnyIp, 60, 240, 0}; // The preview follows the typing
 constexpr ansekai::limits::Rule kLooks{ansekai::limits::Scope::AnyIp, 60, 120, 0};
+constexpr ansekai::limits::Rule kPictures{ansekai::limits::Scope::AnyIp, 60, 600, 0}; // A browser keeps each of them
 constexpr ansekai::limits::Rule kTemplates{ansekai::limits::Scope::AnyIp, 600, 120, 0}; // Each is a new version
 constexpr ansekai::limits::Rule kTells{ansekai::limits::Scope::AnyIp, 600, 3, 0}; // The first mail says enough, whoever saves ten times gets no ten mails
 
@@ -247,27 +249,70 @@ namespace
             return error_response(404, "template_not_found");
         }
 
-        auto id = ansekai::game_mail::add_test(database, caller->game, account, caller->email, text_field(body, "language") == "tr", shown);
+        std::string codes = text_field(body, "codes");
+        std::string language = text_field(body, "language");
+
+        if (!codes.empty() && !std::ranges::contains(ansekai::game_mail::kCodeKinds, codes))
+        {
+            return error_response(400, "invalid_request");
+        }
+
+        auto id = ansekai::game_mail::add_test(database, caller->game, account, caller->email, ansekai::content::valid_language(language) ? language : "en", shown, shown.empty() ? codes : "");
 
         return id ? Response{.status = 201, .body = json{{"test", std::to_string(*id)}}.dump()} : error_response(409, "test_waits");
+    }
+
+    // The words of a mail with a code in both of its languages, for the panel. The code is one nobody has
+    json code_words_json(const std::string &kind, const std::string &game)
+    {
+        json words = json::object();
+
+        for (const char *language : {"en", "tr"})
+        {
+            auto written = ansekai::game_mail::code_words(kind, game, "ABCDEFGH", std::string_view(language) == "tr");
+
+            words[language] = written.words;
+            words[language]["subject"] = written.subject;
+        }
+
+        return words;
     }
 
     json templates_json(const Caller &caller)
     {
         auto &database = ansekai::db::thread_connection();
         json list = json::array();
+        json codes = json::array();
 
         for (const auto &one : ansekai::game_mail::templates(database, caller.game))
         {
-            list.push_back({{"id", one.id}, {"name", one.name}, {"version", one.version}, {"updatedAt", one.updated_at}, {"optedOut", one.opted_out}, {"subject", one.subject}, {"accent", one.accent},
-                            {"parameters", one.parameters}});
+            json parameters = json::array();
+
+            for (const auto &parameter : one.content ? one.content->parameters : std::vector<ansekai::game_mail::Parameter>())
+            {
+                parameters.push_back(parameter.name);
+            }
+
+            list.push_back({{"id", one.id}, {"name", one.name}, {"version", one.version}, {"updatedAt", one.updated_at}, {"optedOut", one.opted_out}, {"parameters", parameters},
+                            {"languages", one.content ? json(one.content->languages) : json::array()}, {"card", one.content ? ansekai::game_mail::template_card(*one.content) : json(nullptr)}});
         }
 
-        auto look = ansekai::game_mail::look(database, caller.game);
+        for (std::string_view kind : ansekai::game_mail::kCodeKinds)
+        {
+            codes.push_back({{"kind", kind}, {"content", ansekai::game_mail::template_json(ansekai::game_mail::code_look(database, caller.game, std::string(kind)))},
+                             {"words", code_words_json(std::string(kind), caller.game_name)}});
+        }
+
+        json feet = json::object();
+
+        for (const auto &[language, foot] : ansekai::game_mail::foot_texts(caller.game_name))
+        {
+            feet[language] = {{"why", foot.why}, {"kind", foot.kind}, {"address", foot.address}};
+        }
+
         auto reach = database.query("SELECT count(*) FILTER (WHERE email_verified_at IS NOT NULL), count(*) FROM players WHERE game_id = $1 AND email IS NOT NULL", {caller.game});
 
-        return {{"reach", {{"verified", std::stoll(*reach.front()[0])}, {"players", std::stoll(*reach.front()[1])}}},
-                {"templates", list}, {"look", {{"accent", look.accent}, {"logo", look.logo.empty() ? json(nullptr) : json(look.logo)}}}};
+        return {{"reach", {{"verified", std::stoll(*reach.front()[0])}, {"players", std::stoll(*reach.front()[1])}}}, {"templates", list}, {"codes", codes}, {"feet", feet}};
     }
 
     Response show_templates(const Request &request)
@@ -354,18 +399,39 @@ namespace
                                                                                                                        : error_response(404, "template_not_found");
     }
 
-    Response keep_look(const Request &request)
+    // How the mails with codes look: one kind, or all of them the same
+    Response keep_codes(const Request &request)
     {
         json body;
         Response refusal;
         auto caller = designer_of(request, body, refusal);
 
-        if (!caller)
+        if (!caller || too_often(kTemplates, "templates", *caller, refusal))
         {
             return refusal;
         }
 
-        std::string wrong = ansekai::game_mail::save_look(ansekai::db::thread_connection(), caller->game, {.accent = text_field(body, "accent"), .logo = text_field(body, "logo")});
+        std::vector<std::string> kinds;
+
+        for (const json &one : body.contains("kinds") && body["kinds"].is_array() ? body["kinds"] : json::array())
+        {
+            std::string kind = one.is_string() ? one.get<std::string>() : "";
+
+            if (!std::ranges::contains(ansekai::game_mail::kCodeKinds, kind) || std::ranges::contains(kinds, kind))
+            {
+                return error_response(400, "invalid_request");
+            }
+
+            kinds.push_back(std::move(kind));
+        }
+
+        std::string wrong = kinds.empty() ? "invalid_request" : "";
+        auto design = ansekai::game_mail::read_code_design(body.contains("content") ? body["content"] : json(nullptr), wrong);
+
+        if (design && wrong.empty())
+        {
+            wrong = ansekai::game_mail::save_code_look(ansekai::db::thread_connection(), caller->game, kinds, *design);
+        }
 
         return wrong.empty() ? Response{.body = templates_json(*caller).dump()} : error_response(400, wrong);
     }
@@ -408,6 +474,61 @@ namespace
         return id.empty() ? error_response(wrong == "too_many_images" ? 403 : 400, wrong) : Response{.status = 201, .body = json{{"image", id}}.dump()};
     }
 
+    // A picture for the editor. It is a PNG this server took apart and put together again, and a browser takes it for nothing else
+    Response show_image(const Request &request)
+    {
+        Response refusal;
+        auto caller = caller_of(request, request.query_value("id"), refusal);
+
+        if (!caller || too_often(kPictures, "pictures", *caller, refusal))
+        {
+            return refusal;
+        }
+
+        auto found = ansekai::game_mail::images(ansekai::db::thread_connection(), caller->game, {request.query_value("image")});
+
+        if (found.empty())
+        {
+            return error_response(404, "image_not_found");
+        }
+
+        return {.content_type = "image/png", .body = std::move(found.begin()->second),
+                .headers = {{"Cache-Control", "private, max-age=86400, immutable"}, {"X-Content-Type-Options", "nosniff"}, {"Content-Security-Policy", "default-src 'none'; sandbox"}}};
+    }
+
+    using Pictures = std::map<std::string, std::string>; // The bytes by their ids
+
+    // The names the pictures have inside of a mail
+    Pictures names_of(const Pictures &pictures)
+    {
+        Pictures names;
+
+        for (const auto &[id, data] : pictures)
+        {
+            names.emplace(id, "cid:" + id);
+        }
+
+        return names;
+    }
+
+    // A preview has no parts beside its HTML, the pictures go into it. Only after it is written: in a mail they don't count for how long it may be. And only
+    // where the writer put one: a text can say "cid:" too and would grow by a picture each time, but it has no quote of its own
+    json shown(ansekai::game_mail::Written written, const Pictures &pictures)
+    {
+        for (const auto &[id, data] : pictures)
+        {
+            std::string name = "<img src=\"cid:" + id + "\"";
+            std::string picture = "<img src=\"data:image/png;base64," + base64_of(data) + "\"";
+
+            for (std::size_t at = written.html.find(name); at != std::string::npos; at = written.html.find(name, at + picture.size()))
+            {
+                written.html.replace(at, name.size(), picture);
+            }
+        }
+
+        return {{"subject", written.subject}, {"html", written.html}, {"text", written.text}};
+    }
+
     // The mail as a player gets it, made by the same code. The panel shows it in a frame that runs nothing
     Response preview(const Request &request)
     {
@@ -420,46 +541,45 @@ namespace
             return refusal;
         }
 
-        // How the mails with codes look, before it is saved. The words are of this server
-        if (body.contains("look") && body["look"].is_object())
-        {
-            std::string logo = text_field(body["look"], "logo");
-            auto letter = ansekai::game_mail::code_letter("reset", "no-reply@example.com", "", caller->email, caller->game_name, "ABCDEFGH", text_field(body, "language") == "tr", text_field(body["look"], "accent"));
-            auto found = ansekai::game_mail::images(ansekai::db::thread_connection(), caller->game, logo.empty() ? std::vector<std::string>{} : std::vector{logo});
+        auto &database = ansekai::db::thread_connection();
+        std::string wrong;
+        std::string kind = text_field(body, "codes");
+        std::string language = text_field(body, "language");
+        json given = body.contains("content") ? body["content"] : json(nullptr);
 
-            if (!found.empty())
+        // A mail with a code, before its look is saved. The words are of this server
+        if (!kind.empty())
+        {
+            auto design = ansekai::game_mail::read_code_design(given, wrong);
+
+            if (!design || !std::ranges::contains(ansekai::game_mail::kCodeKinds, kind))
             {
-                letter = ansekai::game_mail::code_letter("reset", "no-reply@example.com", "", caller->email, caller->game_name, "ABCDEFGH", text_field(body, "language") == "tr",
-                                                         text_field(body["look"], "accent"), "logo");
-                letter.html.replace(letter.html.find("cid:logo"), 8, "data:image/png;base64," + base64_of(found.begin()->second));
+                return error_response(400, design ? "invalid_request" : wrong);
             }
 
-            return {.body = json{{"subject", letter.subject}, {"html", letter.html}, {"text", letter.text}}.dump()};
+            auto words = ansekai::game_mail::code_words(kind, caller->game_name, "ABCDEFGH", language == "tr");
+            auto pictures = ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*design));
+
+            return {.body = shown(ansekai::game_mail::write_code(*design, words.words, words.subject, language == "tr" ? "tr" : "en", names_of(pictures)), pictures).dump()};
         }
 
-        std::string wrong;
-        auto content = ansekai::game_mail::read_template(body.contains("content") ? body["content"] : json(nullptr), wrong);
+        auto content = ansekai::game_mail::read_template(given, wrong);
 
         if (!content)
         {
             return error_response(400, wrong);
         }
 
-        auto &database = ansekai::db::thread_connection();
+        auto pictures = ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*content));
         auto main = database.query("SELECT address FROM game_mail_accounts WHERE game_id = $1 AND is_main", {caller->game});
-        std::map<std::string, std::string> pictures;
-
-        for (const auto &[id, data] : ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*content)))
-        {
-            pictures.emplace(id, "data:image/png;base64," + base64_of(data));
-        }
 
         try
         {
-            auto written = ansekai::game_mail::write_template(*content, ansekai::game_mail::samples(*content), pictures,
+            auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, ansekai::game_mail::samples(*content),
+                                                              names_of(pictures),
                                                               {.game = caller->game_name, .address = main.empty() ? "no-reply@example.com" : *main.front()[0], .link = "#"});
 
-            return {.body = json{{"subject", written.subject}, {"html", written.html}, {"text", written.text}}.dump()};
+            return {.body = shown(std::move(written), pictures).dump()};
         }
         catch (const ansekai::game_mail::TooLarge &)
         {
@@ -533,7 +653,8 @@ void ansekai::game_mail::add_routes(Router &router)
     router.add("GET", "/api/game/mail/template", [](const Request &request) { return show_template(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/template/save", [](const Request &request) { return keep_template(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/template/delete", [](const Request &request) { return drop_template(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/game/mail/look", [](const Request &request) { return keep_look(request); }, RouteMode::Blocking);
+    router.add("POST", "/api/game/mail/codes/save", [](const Request &request) { return keep_codes(request); }, RouteMode::Blocking);
+    router.add("GET", "/api/game/mail/image", [](const Request &request) { return show_image(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/image", [](const Request &request) { return keep_image(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/mail/preview", [](const Request &request) { return preview(request); }, RouteMode::Blocking);
     router.add("GET", "/api/game/mail/test", [](const Request &request) { return test_result(request); }, RouteMode::Blocking);

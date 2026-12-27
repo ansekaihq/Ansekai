@@ -180,7 +180,7 @@ Edge case: the optimistic state is not used; the switch moves only after the ser
 
 - Publish does not stop when the save before it fails; it publishes whatever the server has. Check the notice.
 - Save, toggle and delete show no error text on failure (only the network-failure text from `act`). A refused request looks like nothing happened.
-- A test run undoes everything, so `ansekai.mail.send` puts no mail in line there. It still answers: false, a reason and a line in the logs when the mail couldn't go out, for example `unknown_template` or `not_verified`. To see the mail itself use "Send it to me" of the template on the [Mail page](../frontend-dashboard-game-mail/README.md).
+- A test run undoes everything, so `ansekai.mail.send` puts no mail in line there. It still answers: false, a reason and a line in the logs when the mail couldn't go out, for example `unknown_template` or `not_verified`. A template that sends nothing in a language it lacks answers `no_language`, and its settings say whether that gets a line in the logs. To see the mail itself use "Send it to me" in the editor of the template on the [Mail page](../frontend-dashboard-game-mail/README.md).
 - Rollback and publish reload the plugin with `load()`, which deliberately does not replace the editor text. The draft in the editor can differ from the live version.
 - `text` and `drawn` are refs: changing them alone does not redraw. Always call `setChanged(true)` (done in `onChange`).
 - `PluginEditor` must keep `key={pluginId}` in `page.tsx`, or state from the previous plugin leaks into the next one.

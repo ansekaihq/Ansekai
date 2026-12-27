@@ -284,6 +284,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_game_mail_reset`: A forgotten password with a code: the same answer for every address, five tries, a code works once, every session closes.
 - `test_game_mail_addresses`: A player proves the address and moves to another one, a proven mailbox has to agree.
 - `test_game_mail_templates`: Templates, pictures, the preview and `ansekai.mail.send` with each reason why a mail doesn't go out.
+- `test_game_mail_languages`: One design in many languages, the language code asks for, and what happens when a template lacks it.
+- `test_game_mail_code_looks`: The mails with codes in a design of the game: the words stay and can be read, and the picture of another game is none.
 - `test_game_mail_choices`: The page below a mail: opening it changes nothing, made up links open nothing, a no holds for a new name and a new address.
 - `test_game_mail_sdks`: The same calls through the Web SDK in Node and the native SDK through its C functions.
 - `test_game_mail_takeover`: An account somebody else had goes back to its owner, and nobody walks around the ten mails a day of a mailbox.
@@ -657,6 +659,9 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `only_public_addresses`: Both ends of the special ranges of IPv4 and their neighbours.
 - `the_test_server_is_one_name`: `ANSEKAI_MAIL_TEST` leads one name to one address of this machine, every other setting throws.
 - `templates_take_only_what_they_know`: Each wrong field gives its word, and a saved template reads back the same.
+- `templates_speak_languages`: A text that is missing stands there in the first language, and which language a mail gets for the one that was asked for.
+- `parts_look_as_they_are_told`: Each look comes into the HTML, Arabic begins on the right, and each look out of its limits gives its word.
+- `codes_keep_their_words`: A design has every word of a mail with a code once, readable, and no other text.
 - `nothing_typed_is_html`: Tags and quotes in values stay text, a value isn't read for names again.
 - `links_stay_with_the_developer`: Where a button may lead, and that a name of a player is nothing to click.
 - `mails_have_an_end`: The size of a mail and of its values, and what a link refuses.

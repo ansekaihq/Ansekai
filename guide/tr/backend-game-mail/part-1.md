@@ -8,7 +8,7 @@ Ansekai, oyunlar için bir backend'dir. Bir geliştirici oyununa kendi mail hesa
 2. **Koruma** (`guard.hpp`, `guard.cpp`): bu sunucu şu adrese bağlantı açabilir mi?
 3. **SMTP** (`smtp.hpp`, `smtp.cpp`): bir mail bir mail sunucusuna nasıl ulaşır ve nereye kadar geldi?
 4. **Mektup** (`letter.hpp`, `letter.cpp`): bütün bir mailin baytları nelerdir?
-5. **Şablon** (`template.hpp`, `template.cpp`): bir parça listesi nasıl HTML ve metin olur?
+5. **Şablon** (`template.hpp`, `template.cpp`, `page.cpp`, `filling.hpp`, `filling.cpp`, `picture.cpp`): parça satırları, oyuncunun dilinde, nasıl HTML ve metin olur?
 
 Hesaplar, saklanan şablonlar, kuyruk, tercih sayfası ve route'lar [bölüm 2](part-2.md) içindedir.
 
@@ -22,11 +22,11 @@ Bilinmesi gereken kelimeler:
 ## Baştan sona nasıl çalışır
 
 ```
-bir şablon ve değerleri                      bu sunucunun sözleri
+bir şablon, bir dil ve değerleri             bu sunucunun sözleri ve bir tasarım
         |                                              |
         v                                              v
- write_template (template.cpp)                 code_letter, test_letter (letter.cpp)
-        |  konu, metin, html                           |
+ write_template (page.cpp)                     code_letter, test_letter (letter.cpp)
+        |  konu, metin, html                           |  write_code (page.cpp)
         +------------------> Letter <------------------+
                                |
                                v
@@ -160,7 +160,7 @@ Tek deneme. Adresleri ve boyutu ayarlar, curl'ü çalıştırır ve sonucu bir `
 ### `letter.hpp` ve `letter.cpp`: bir mailin baytları
 
 #### `struct Letter`
-`from`, `sender_name`, `to`, `subject`, `text`, `html` (yalnız `template.cpp` yazar), `pictures` (`cid:` sonrasındaki ad ve PNG), `token` (harf ve rakamlar, her denemede aynı) ve `headers` (yalnız bu sunucunun).
+`from`, `sender_name`, `to`, `subject`, `text`, `html` (yalnız `page.cpp` yazar), `pictures` (`cid:` sonrasındaki ad ve PNG), `token` (harf ve rakamlar, her denemede aynı) ve `headers` (yalnız bu sunucunun).
 
 #### Sabitler
 `kLine` satır başına 76 base64 işareti, `kMaxSubject` 200, `kMaxText` 300000, `kMaxName` 60.
@@ -171,23 +171,52 @@ Satırlar halinde base64, böylece metindeki hiçbir şey maili bitiremez. Ve ma
 #### `write_letter(letter)`
 Bütün mail. İki adresi, konuyu, metni, adı ve token'ı bir kez daha kontrol eder ve biri biçiminde değilse fırlatır. Message-ID, gönderenin alan adıyla token'dır: mail uygulaması iki denemeyi tek mail olarak gösterir. Başlıklar `Date`, `From`, `To`, `Subject`, `Message-ID`, `Auto-Submitted: auto-generated` ve `headers` içindekilerdir. HTML'i olan bir mailde iki sürüm vardır (`multipart/alternative`), resimli olan onları HTML'in yanında taşır (`multipart/related`).
 
-#### `code_letter(type, from, sender_name, to, game, code, tr, accent, logo)`
-Kodlu mail. Türler `reset`, `verify`, yeni adres için `change` ve hesabın ayrıldığı adres için `move`. Sözler bu sunucunundur, İngilizce ya da Türkçe; oyun yalnız bir renk ve bir logo seçer. Oyunun adı konudadır, kod değildir: kilitli bir telefon konuyu gösterir. Mail kodun 30 dakika geçerli olduğunu söyler. Bir `move` maili, birinin hesaba girmiş olabileceğini söyler.
+#### `struct CodeWords`, `code_words(type, game, code, tr)`
+Kodlu bir mailin konusu ve sözleri. Türler `reset`, `verify`, yeni adres için `change` ve hesabın ayrıldığı adres için `move`. Oyun kimin olursa olsun sözler bu sunucunundur, İngilizce ya da Türkçe: oyuncular onlara güvenmeyi öğrenir. Beş rolleri vardır:
+
+| Rol | Ne söyler |
+|---|---|
+| `what` | Kodun ne için olduğunu |
+| `code` | Kodu, dörder harflik iki grupta |
+| `life` | Kodun 30 dakika geçerli olduğunu |
+| `not_you` | Oyuncu bunu istemediyse ne yapacağını. Bir `move` maili, birinin hesaba girmiş olabileceğini söyler |
+| `game` | Oyunun adını |
+
+Oyunun adı konudadır, kod değildir: kilitli bir telefon konuyu gösterir. Sekiz harf olmayan bir kod fırlatır. Panel, biri maili tasarlarken aynı sözleri gösterir.
+
+#### `code_letter(type, from, sender_name, to, game, code, tr, design, pictures)`
+Kodlu mail. `code_words`'ün sözlerini `write_code` ile oyunun tasarımına koyar. `pictures`, id'lerine göre PNG'lerin baytlarıdır; mailin içinde her birinin adı `cid:` ve id'sidir.
 
 #### `test_letter(from, sender_name, to, game, tr)`
 Sahibe bir hesabın çalıştığını gösteren, yalnız metinden oluşan bir mail.
 
 ### `template.hpp` ve `template.cpp`: parçalar mail olur
 
-Geliştirici bilinen parçaları düz metinlerle bir araya koyar. HTML yalnız bu dosyada yazılır. Kimsenin yazdığı bir metin asla HTML, stil ya da bir resmin adresi olmaz.
+Geliştirici bilinen parçaları düz metinlerle bir araya koyar. Parçalar satırlarda durur, en çok üçü yan yana, ve her birinin kendi görünümü vardır. Tasarım tektir, her metnin ise her dil için bir hali vardır. `template.cpp` bir şablonu okur ve tamamını kontrol eder. HTML yalnız `page.cpp` içinde yazılır. Kimsenin yazdığı bir metin asla HTML, stil ya da bir resmin adresi olmaz.
 
 #### Tipler
 - `ParameterKind`: `Text` (oyunun kodu yazdı), `Player` (bir oyuncu yazdı, ad gibi), `Link` (bir adresin son parçası, bir davetin id'si gibi).
 - `Parameter`: `name`, `kind`, önizleme için `sample` ve en çok kaç harf olduğu, `most`.
-- `Part`: `Heading`, `Text`, `Button`, `Code`, `Image`, `Line` ve `Space` türlerinden bir `type`; `text`, düğmenin `url`'i ve bir resmin id'si olan `image` ile.
-- `Template`: `subject`, renk olarak `accent` ve `background`, sunucunun altına yazdıklarının dili için `tr`, `parameters` ve `parts`.
-- `Written`: `subject`, `text`, `html`. `Footer`: `game`, `address`, `link`. `Picture`: `data`, `width`, `height`.
+- `Texts`: bir metnin, onu taşıyan her dildeki hali; `tr` ya da `pt-BR` gibi dil adıyla.
+- `Part`: `Heading`, `Text`, `Button`, `Code`, `Image`, `Line` ve `Space` türlerinden bir `type`; `text`, düğmenin `url`'i ve bir resmin id'si olan `image` ile. `role` yalnız kodlu bir mailde vardır: bu sunucunun sözlerinden hangisinin burada durduğu. Diğer alanlar görünümüdür, aşağıya bakın.
+- `Template`: `subject`, `languages`, `language` (onlardan biri; kimse başka bir dil istemezse mail onunla gider, bu sayfalar ona ilk dil der), `stops` ve `warns` (olmayan bir dilde ne olacağı), `background`, `card` (parçaların arkasındaki renk), `parameters` ve `rows`.
+- `Written`: `subject`, `text`, `html`. `Footer`: `game`, `address`, `link`. `FootText`: mailin altındaki üç satır, tek dilde. `Picture`: `data`, `width`, `height`.
 - `TooLarge`: sonsuz büyüyen bir mail için fırlatılır.
+
+#### Bir parçada ne var
+Yazılmayan bir alan bu tablodaki değeri alır. Panel de bir parçaya aynı değerlerle başlar.
+
+| Tür | Sözler | Görünüm |
+|---|---|---|
+| `heading` | 150 harf | `ink` `#17151f`, `size` 26, `above` 0, `below` 12 |
+| `text` | 5000 harf, satır sonları da olur | `ink` `#3d3a46`, `size` 16, `above` 0, `below` 16 |
+| `button` | 60 harf ve bir `url` | `ink` `#ffffff`, `fill` `#5b4bff`, `size` 16, `corners` 24, `above` 8, `below` 20, `wide` false |
+| `code` | 100 harf | `ink` `#17151f`, `fill` `#f6f3ee`, `size` 24, `corners` 14, `above` 8, `below` 16, `wide` false |
+| `image` | Ne gösterdiği, 150 harf ya da hiç, ve `image` | `corners` 14, `width` 100, `above` 0, `below` 18 |
+| `line` | Yok | `fill` `#e4dfd6`, `height` 1, `above` 8, `below` 22 |
+| `space` | Yok | `height` 24 |
+
+`ink` harflerin rengi, `fill` kutunun ya da çizginin rengidir. Sayılar noktadır: `size` 11 ile 44, `corners` 0 ile 40, `above` ve `below` 0 ile 80 arası; `height` bir çizgide 1 ile 12, bir boşlukta 4 ile 120 arası. `width`, resmin yerinin yüzde 10'u ile 100'ü arasıdır. `wide`, bir düğmeye ya da kod kutusuna yerinin tamamını verir. Çizgi ve boşluk dışında hepsinin `align`'ı da vardır: `left`, `center` ya da `right`.
 
 #### Sabitler
 | Ad | Değer | Anlamı |
@@ -195,25 +224,108 @@ Geliştirici bilinen parçaları düz metinlerle bir araya koyar. HTML yalnız b
 | `kMaxSubject`, `kMaxHeading`, `kMaxAlt` | 150 | Konunun, başlığın, resim açıklamasının harfleri |
 | `kMaxText` | 5000 | Bir metin parçasının harfleri |
 | `kMaxLabel`, `kMaxCode`, `kMaxUrl` | 60, 100, 500 | Bir düğme, bir kod parçası, bir adres |
-| `kMaxParts`, `kMaxParameters`, `kMaxImages` | 30, 20, 3 | Bir şablonda |
+| `kMaxParts`, `kMaxBeside` | 30, 3 | Bir şablonun parçaları, bir satırın parçaları |
+| `kMaxLanguages`, `kMaxParameters` | 20, 20 | Bir şablonda |
+| `kMaxImages`, `kMaxPictures` | 3, 10 | Bir şablonun resimleri ve durdukları yerler |
 | `kMaxValue`, `kMaxValues` | 2000 harf, 16000 bayt | Bir değer, bir mailin hepsi |
-| `kMaxTexts`, `kMaxFilled` | 64000, 60000 bayt | Bir şablonun bütün metinleri, değerleriyle bir parça |
-| `kMaxMail`, `kMaxLines` | 95000 bayt, 400 | Bir mailin HTML'i. Gmail biraz sonrasını gizler, oyuncunun tercihleri ise en sondadır |
-| `kMaxSubjectLetters` | 200 | Daha uzun bir konu kesilir |
-| `kPhoneDigits` | 6 | Buradan sonra bir oyuncunun rakamlarına da işaret konur |
-| `kMaxPictureSide` | 1200 | Nokta |
+| `kMaxTexts`, `kMaxAllTexts` | 64000, 160000 bayt | Bir şablonun tek dildeki ve bütün dillerdeki metinleri |
+| `kCardRows` | 6 | Panel listesindeki küçük resmin satırları |
+| `kReadable` | 2.5 | Kodlu bir mailde bir sözün en az karşıtlığı |
 
-#### `valid_name`, `valid_color` (özel)
-Bir parametre küçük harf, rakam ve `_` ile adlandırılır, en çok 40, harfle başlar. Renk, `#` ve altı küçük onaltılık rakamdır.
+#### `struct Number`, `struct Kind`, `kinds()`, `kind_of(type)` (özel)
+Yukarıdaki tablonun kod hali: her tür için kaç harf olabileceği, metnin gerekli olup olmadığı, hangi görünümleri aldığı, onların sınırları ve yeni bir parçanın değerleri.
 
-#### `only_texts(object, names)`, `text_of(object, name)` (özel)
-Yalnız bu alanları ve içlerinde yalnız metin olan bir nesne. Bilinmeyen bir alan dışarıda bırakılmaz, reddedilir: onu gönderen bir işe yaradığını sanır.
+#### `valid_name` (özel)
+Bir parametre küçük harf, rakam ve `_` ile adlandırılır, en çok 40, harfle başlar.
 
-#### `each_piece(text, parameters, plain, named)` (özel)
-`Selam {player}` gibi, süslü parantez içinde adlar olan bir metinde gezer. Parametre olmayan bir ad herhangi bir metin gibidir. Bir değer asla adlar için yeniden okunmaz.
+#### `only_texts(object, names)`, `has_only(object, names)`, `text_of(object, name)` (özel)
+Yalnız bu alanları olan bir nesne; ilki içlerinde yalnız metin alır. Bilinmeyen bir alan dışarıda bırakılmaz, reddedilir: onu gönderen bir işe yaradığını sanır.
 
 #### `valid_url(url, parameters)` (özel)
 Bir düğmenin gidebileceği yer: `https://`, adıyla bir host, port ve kullanıcı yok, sonra yalnız adreslerde olan işaretler. Parametre yalnız host'un arkasında durabilir ve yalnız `Link` türündeyse.
+
+#### `struct Refused`, `blank`, `color_of`, `texts_of` (özel)
+`Refused` yanlış olanın kelimesini tutar; şablonun derinliklerinden fırlatılır ve `read_template` içinde yakalanır. `texts_of` bir metni her dilde temizler ve yalnız şablondaki dilleri alır. Boş bir metin saklanmaz: mailde orada ilk dilin metni durur.
+
+#### `part_of`, `read_rows`, `read_parameters`, `read_content` (özel)
+Bir parça, bütün satırlar, parametreler ve tamamı. Konu ve bir parçanın metni ilk dilde olmak zorundadır, diğer dillerde eksik olabilir.
+
+#### `from_first(old)` (özel)
+1.21.0'ın kaydettiği bir şablon: tek dil, düğmeler için tek renk ve bir parça listesi. Tek dilli ve her satırında bir parça olan bir şablona dönüşür. Böyle sürümler veritabanında olduğu gibi kalır, bir mail onlardan biriyle bekliyor olabilir.
+
+#### `read_template(content, wrong)`
+Bir şablonun JSON'unu iki biçimde de okur ve tamamını kontrol eder. `wrong`, ilk yanlış şeyin kelimesini alır: `invalid_template`, `invalid_subject`, `invalid_color`, `invalid_language`, `too_many_languages`, `too_many_parameters`, `invalid_parameter`, `no_parts`, `too_many_parts`, `invalid_part`, `invalid_text`, `invalid_url`, `invalid_image`, `mail_too_large`, `too_many_images`.
+
+#### `read_code_design(content, wrong)`
+Kodlu bir mailin tasarımını okur. Yalnız `background`, `card` ve `rows` vardır: konu, dil ve parametre yoktur. Bu sunucunun her sözü tam bir kez durur (`words_missing`) ve `role` ile anılır: kod bir kod kutusunda, diğerleri bir metinde ya da başlıkta. Bir parça geliştiricinin sözünü getiremez, bir resim de getiremez. Arkasındaki renkle karşıtlığı 2.5'in altında olan bir söz reddedilir (`hard_to_read`). Sözlerin arasında resimler, çizgiler ve boşluklar durabilir.
+
+#### `code_design(accent, logo, width)`
+Kimse değiştirmeden önce kodlu bir mailin görünümü: varsa logo, sonra `what`, renkli kutusunda kod, `life`, `not_you` ve `game`. Başka bir renk yoksa `#5b4bff`.
+
+#### `template_json(content)`, `template_card(content)`, `images_of(content)`, `samples(content)`
+Kaydedildiği haliyle, yalnız bilinen alanlarla şablon; kodlu bir mailin tasarımı sözlerle ilgili hiçbir şey olmadan. Panelin küçük resimleri için, yalnız ilk dilde ilk altı satır. Resimlerinin id'leri, her biri bir kez. Değerlerin yerine örnekler.
+
+#### `pick_language(content, asked)`
+Bir mailin gittiği dil. Büyük ve küçük harfler aynıdır, `_` ile `-` de.
+1. Bir şey istenmediyse: şablonun ilk dili.
+2. Dilin kendisi.
+3. Ait olduğu dil: `tr-TR` için `tr`.
+4. Aynı dile ait bir başkası: `pt` ya da `pt-PT` için `pt-BR`.
+5. İlk dil, ya da şablonda `stops` varsa hiçbir şey.
+
+#### `read_values(content, given, wrong, name)`
+Bir mailin temizlenmiş değerleri. Her parametre orada olmalı (`missing_param`), uzunluğuna ve hep birlikte `kMaxValues`'a sığmalıdır (`bad_param`). Yalnız bir `Text` satır sonu taşıyabilir. Bilinmeyen bir değer dışarıda bırakılır. Klasöründen dışarı çıkacak ya da çok uzayan bir link `bad_param` olur.
+
+### `page.cpp`: bir mailin HTML'i ve metni
+
+`template.hpp` içindeki, yazma işini yapan fonksiyonlar. Sayfa, mail uygulamalarının anladığı tablolardan yapılır, en çok 560 nokta geniştir ve içindeki hiçbir şey bir yerden yüklenmez.
+
+#### Sabitler
+| Ad | Değer | Anlamı |
+|---|---|---|
+| `kMaxMail`, `kMaxLines` | 95000 bayt, 400 | Bir mailin HTML'i. Gmail biraz sonrasını gizler, oyuncunun tercihleri ise en sondadır |
+| `kMaxSubjectLetters` | 200 | Daha uzun bir konu kesilir |
+| `kInside`, `kBetween` | 496, 14 nokta | Mailin iki kenarı arası, yan yana iki parçanın arası (`template.hpp`) |
+
+#### `place_of(beside)`
+Bir parçanın kaç noktası olduğu: tek başına 496, iki parça yan yanaysa 241, üç parça yan yanaysa 156. Panel aynı sayılarla çizer.
+
+#### `struct FootWords`, `kFoot`, `base_of`, `foot_words`, `why_of` (özel)
+Mailin altındaki üç satır, on beş dilde: İngilizce, Türkçe, Almanca, İspanyolca, Fransızca, İtalyanca, Portekizce, Felemenkçe, Lehçe, Rusça, Ukraynaca, Japonca, Korece, Çince ve Arapça. `pt-BR`, `pt`'nin sözlerini alır. Burada sözü olmayan bir dil İngilizceleri alır.
+
+#### `right_to_left(language)` (özel)
+Arapça, İbranice, Farsça ve Urduca sağdan başlar. `left` bir satırın başladığı yerdir, yani bu dillerde sağ taraftır.
+
+#### `without_gaps(text)`, `first_letters(text, most)` (özel)
+Art arda en çok bir boş satır. Bir metnin ilk harfleri, harflerin arasından kesilmiş.
+
+#### `frame(content, language, rows, below)`, `words_of(texts, language, first)` (özel)
+Satırların etrafındaki sayfa, renkleri ve diliyle. Ve bir metnin istenen dildeki hali, yoksa ilk dildeki hali.
+
+#### `struct Writer` (özel)
+Satırları bir araya getirir, bir kez HTML, bir kez metin olarak. `cell` tek parçadır: her tür için bir `case`, hücresinde duranı, hücrenin görünümünü ve metnin satırlarını verir. `cell_html` etrafındaki boşluğu ve tarafını koyar, uzun bir kelime içinde kırılır. `write` satırlarda gezer, yan yana duran parçalar kendi tablolarını alır. Sonda değil, mail büyürken `TooLarge` ile durur.
+
+#### `html_text(text)`
+`&`, `<`, `>`, `"` ve `'` için varlıklar, satır sonu için `<br>`. Herkesin her metni buradan geçer, tercih sayfasında da.
+
+#### `foot_texts(game)`
+Mailin altındaki satırlar, kendi sözü olan her dilde, oyunun adıyla. Panel onları editörde mailin altında gösterir.
+
+#### `write_template(content, language, values, pictures, footer)`
+Maili dillerinden birinde yazar. O dilde sözü olmayan bir metin ilk dilde durur, yani bir mailde asla boşluk kalmaz. Resimlerin adresleri çağırandan gelir: `cid:` ve id. Parçaların altında, geliştiricinin değiştiremediği yerde, mailin neden geldiği, gönderenin adresi ve iki link durur: bu tipte mail istemiyorum, bu adresten mail istemiyorum. Renkleri arka plana uyar, hep okunurlar. Çok büyük ya da çok satırlı olan `TooLarge` fırlatır.
+
+#### `write_code(design, words, subject, language, pictures)`
+`code_words`'ün sözlerini bir tasarıma koyar ve yazar. Bir resim, onu göremeyene oyunun adını söyler. Böyle bir mailin altında hiçbir şey durmaz, kimse onu kapatmaz: her birini bir oyuncu istemiştir.
+
+### `filling.hpp` ve `filling.cpp`: bir metindeki değerler ve renkler
+
+Bir şablonu okumanın ve bir maili yazmanın ikisine de gereken şeyler.
+
+#### Sabitler
+Değerleriyle bir parça için `kMaxFilled` 60000 bayt, bir adres için `kMaxFilledUrl` 4000. `kPhoneDigits` 6: buradan sonra bir oyuncunun rakamlarına da işaret konur.
+
+#### `each_piece(text, parameters, plain, named)`
+`Selam {player}` gibi, süslü parantez içinde adlar olan bir metinde gezer. Parametre olmayan bir ad herhangi bir metin gibidir. Bir değer asla adlar için yeniden okunmaz.
 
 #### `percent(text)` (özel)
 Bir değeri adres için yazar; harf, rakam ve `-._~` dışındaki her şey `%XX` olur.
@@ -221,44 +333,25 @@ Bir değeri adres için yazar; harf, rakam ve `-._~` dışındaki her şey `%XX`
 #### `without_links(text)` (özel)
 `.`, `:`, `/` ve `@` arkasına, altı ya da daha çok rakam varsa rakamların da arkasına kimsenin görmediği bir işaret koyar. Böylece adrese ya da telefon numarasına benzeyen bir ad, mail uygulamasında tıklanacak bir şey olmaz.
 
-#### `filled`, `filled_url` (özel)
+#### `filled(text, parameters, values)`, `filled_url(url, parameters, values)`
 Değerleri içine yazılmış bir metin ya da adres. İkisi de sonda değil, büyürken `TooLarge` fırlatır.
 
-#### `letters_on(color)` (özel)
-Rengin üzerinde hangisinin karşıtlığı fazlaysa, koyu ya da beyaz harfler.
-
-#### `without_gaps(text)`, `first_letters(text, most)` (özel)
-Art arda en çok bir boş satır. Bir metnin ilk harfleri, harflerin arasından kesilmiş.
-
-#### `steps_out(url)` (özel)
+#### `steps_out(url)`
 Adreste `.` ya da `..` adımı var mı. Tarayıcı onu izleyip başka bir sayfaya giderdi.
 
-#### `frame`, `row`, `code_row` (özel)
-Mail uygulamalarının anladığı tablolarla sayfa, onun bir satırı ve kodun kutusu. Uzun kelimeler içinde kırılır.
+#### `is_color(color)`
+`#` ve altı küçük onaltılık rakam; bir stilin alabileceği başka hiçbir şey değil.
+
+#### `light_of(color)` (özel), `contrast(one, other)`, `letters_on(color)`
+Bir rengin ne kadar ışık verdiği. Bir rengin başka birinin üzerinde ne kadar iyi okunduğu; 1 hiç, 21 beyaz üzerinde siyahtır. Rengin üzerinde hangisinin karşıtlığı fazlaysa, koyu ya da beyaz harfler.
+
+### `picture.cpp`: temiz bir PNG
 
 #### `sum_of`, `number_at` (özel)
 Bir PNG'nin her parçasının arkasındaki CRC-32 ve dört baytlık bir sayı.
 
-#### `html_text(text)`
-`&`, `<`, `>`, `"` ve `'` için varlıklar, satır sonu için `<br>`. Herkesin her metni buradan geçer, tercih sayfasında da.
-
-#### `read_template(content, wrong)`
-Bir şablonun JSON'unu okur ve tamamını kontrol eder. `wrong`, ilk yanlış şeyin kelimesini alır: `invalid_template`, `invalid_subject`, `invalid_color`, `invalid_language`, `too_many_parameters`, `invalid_parameter`, `no_parts`, `too_many_parts`, `invalid_part`, `invalid_text`, `invalid_url`, `invalid_image`, `mail_too_large`, `too_many_images`.
-
-#### `template_json(content)`, `images_of(content)`, `samples(content)`
-Kaydedildiği haliyle, yalnız bilinen alanlarla şablon. Resimlerinin id'leri, her biri bir kez. Değerlerin yerine örnekler.
-
-#### `read_values(content, given, wrong, name)`
-Bir mailin temizlenmiş değerleri. Her parametre orada olmalı (`missing_param`), uzunluğuna ve hep birlikte `kMaxValues`'a sığmalıdır (`bad_param`). Yalnız bir `Text` satır sonu taşıyabilir. Bilinmeyen bir değer dışarıda bırakılır. Klasöründen dışarı çıkacak bir link `bad_param` olur.
-
-#### `write_template(content, values, pictures, footer)`
-Maili yazar. Her parça HTML'in bir satırını ve metnin satırlarını verir. Resimlerin adresleri çağırandan gelir: mailin içinde `cid:`, önizlemede `data:`. Parçaların altında, geliştiricinin değiştiremediği yerde, mailin neden geldiği, gönderenin adresi ve iki link durur: bu tipte mail istemiyorum, bu adresten mail istemiyorum. Renkleri arka plana uyar, hep okunurlar. Çok büyük ya da çok satırlı olan `TooLarge` fırlatır.
-
-#### `write_code(subject, what, code, notes, game, accent, logo)`
-Oyunun görünümünde kodlu mail. Sözleri `code_letter` verir.
-
 #### `clean_png(data)`
-Bir PNG'yi parçalarına ayırır ve `IHDR`, `PLTE`, `tRNS`, `IDAT` ve `IEND`'i tutar. Metinler, profiller ve sondan sonraki her şey gider. Her toplam kontrol edilir. Tam olmayan ya da bir kenarı 1200 noktadan büyük bir resim hiçbir şey vermez.
+Bir PNG'yi parçalarına ayırır ve `IHDR`, `PLTE`, `tRNS`, `IDAT` ve `IEND`'i tutar. Metinler, profiller ve sondan sonraki her şey gider. Her toplam kontrol edilir. Tam olmayan ya da bir kenarı 1200 noktadan (`kMaxPictureSide`) büyük bir resim hiçbir şey vermez.
 
 ## Dikkat edilecekler
 
@@ -268,12 +361,19 @@ Bir PNG'yi parçalarına ayırır ve `IHDR`, `PLTE`, `tRNS`, `IDAT` ve `IEND`'i 
 - **`unsure`, `failed` değildir.** Mail ulaşmış olabilir. Yeniden gidip gitmeyeceğine yalnız gönderici karar verir.
 - **`ANSEKAI_MAIL_TEST` testler içindir.** `.test` altındaki tek bir ad için bu makinenin tam olarak bir adresini açar.
 - **Tercihler mailin son şeyi olarak kalır.** Boyut ve satır sınırları, mail uygulaması onları gizlemesin diye vardır.
+- **Şablonlar veritabanında iki biçimde durur.** `read_template` ikisini de alır, `template_json` yalnız satırlı ve dilli olanı yazar. Böyle sürümler durdukça `from_first`'ü kaldırmayın.
+- **Kodlu bir mailin sözleri hiçbir tasarımda yoktur.** Bir tasarım onları rolleriyle anar, `code_letter` mail giderken yerlerine koyar.
+- **Maili panel de çizer.** `mail-view.tsx`, `page.cpp` ile aynı sayıları taşır. Burayı değiştiren orayı da değiştirir.
 
 ## Nasıl değiştirilir
 
-**Şablona yeni bir parça.** `Part::Type` ve `kTypes`'a, uzunluğunu `read_template`'e, HTML ve metin için bir case'i `write_template`'e ekleyin. Her metin `html_text`'ten geçer. `game_mail_test.cpp`'ye ve panelin tasarımcısına da ekleyin.
+**Şablona yeni bir parça.** Onu `Part::Type`'a, harfleri, görünümleri ve ilk değerleriyle `kinds()`'a bir satır olarak, HTML ve metin için `page.cpp` içindeki `Writer::cell`'e bir `case` olarak ekleyin. Her metin `html_text`'ten geçer. `game_mail_test.cpp`'ye ve panelin editörüne de ekleyin (`mail/templates.ts`, `mail/mail-view.tsx`).
 
-**Kodlu yeni bir mail.** Sözlerini iki dilde `code_letter`'a ekleyin, sonra [bölüm 2](part-2.md#nasıl-değiştirilir) ile devam edin.
+**Bir parçaya yeni bir görünüm.** Alanı `Part`'a, sınırlarını `kinds()`'a ekleyin, `template_json` içinde yazın ve `Writer::cell` içinde kullanın. Bir renk `color_of`'tan geçer, bir sayı sınırlarıyla bir `Number`'dır.
+
+**Mailin altındaki satırlar için yeni bir dil.** `kFoot`'a bir satır, sağdan başlıyorsa adını `right_to_left`'e ekleyin.
+
+**Kodlu yeni bir mail.** Sözlerini iki dilde `code_words`'e ekleyin, sonra [bölüm 2](part-2.md#nasıl-değiştirilir) ile devam edin.
 
 **Bir adreste yeni bir işaret.** `kLocalSigns`'ı ve unit testin iki listesini değiştirin. Önce başlıkları, SMTP komutlarını ve eski mail sunucularını düşünün.
 

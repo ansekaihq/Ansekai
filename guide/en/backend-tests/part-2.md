@@ -105,7 +105,7 @@ When a request got no answer: once per run, if `gdb` exists and main's pid is kn
 The assertion. If false: prints `FAILED in <running test>: <name>` and `sys.exit(1)`.
 
 #### `wait_for_server(port=PORT)`
-Tries 100 times (0.05 s apart) to open a TCP connection; fails the run with "server starts" if none works.
+Asks `/api/hello` up to 1200 times (0.05 s apart) until any answer comes; fails the run with "server starts" if none does. A connection alone doesn't count: the port of a server that just ended takes one for a few milliseconds more.
 
 #### `code_mails(address, kind)`
 Returns all kept mails for an address and kind.
@@ -366,8 +366,14 @@ The mail accounts a developer connects, and what a mail server of somebody else 
 #### `class Panel`, `class Players`, `class Writer`
 Three helpers, each built on the one before. `Panel` is an owner with a game and its mail page: `save`, `test`, `account`, and every answer is checked for the password. `Players` adds a tested account and players over HTTP: `ask`, `register`, `mail`. `Writer` adds server code that sends mails and a template: `template`, `proven`, `send`, `logs`.
 
-#### `text_of`, `html_of`, `code_in`, `png`, `design`, `open_link`, `links_in`, `until`, `server_took`
-The two versions of a mail, the code in it, a small picture with a text in it, a template, what a browser does with a link of a mail, the two links below a mail, and two ways to wait.
+#### `text_of`, `html_of`, `code_in`, `open_link`, `links_in`, `until`, `server_took`
+The two versions of a mail, the code in it, what a browser does with a link of a mail, the two links below a mail, and two ways to wait.
+
+#### `png`, `noisy_png`, `line_png`
+Three pictures: a small one with a text in it, one of random points that nothing makes smaller (about three bytes for each point), and one that is a single point wide.
+
+#### `design(**changes)`, `news(**changes)`
+Two templates. `design` is one as 1.21.0 saved it, with one language and a list of parts: such versions lie in databases, and the server takes them. `news` has English and Turkish, looks, and two parts beside each other.
 
 #### `test_game_mail_accounts()`
 Proves what may be typed: addresses, names, hosts and ports each with a wrong form. The password never comes back and lies locked in the database. Another customer, nobody, a deploy key and the key of the game get in nowhere. Another server, port or name asks for the password again. Solo has one address and Studio five, also when twelve requests come at once. A smaller plan keeps the main address and the oldest ones. No connection is made for any of it.
@@ -387,6 +393,12 @@ Proves `verify`, `email` and `confirm`: the ticket of somebody else is none, a s
 #### `test_game_mail_templates()`
 Proves that a template takes known parts only, a picture is a clean PNG of this game, and the preview is the mail. What is typed stays a text and a name is no link. Then each reason why `ansekai.mail.send` says no, with no address in the logs. A run that fails sends nothing, a key sends once, a player gets ten a day.
 
+#### `test_game_mail_languages()`
+Proves that one design speaks many languages. A text that is missing in one stands there in the first language. `language` in `ansekai.mail.send` picks `tr`, also for `tr-TR`. A language the template doesn't have gives the first one, or `no_language` with one warning in the logs, or with none when the developer turned it off. A mail that waits goes out in its language. The preview shows a large picture without counting it for the length of the mail, and a text that names a picture stays a text. A picture that would be too high and an eleventh place for a picture are refused.
+
+#### `test_game_mail_code_looks()`
+Proves that the mails with codes are designed like templates and keep their words. The color and the logo 1.21.0 kept count until there is a design. A design without one of the words, with one nobody can read, with a text of the developer, with words far apart or with a picture of another game is refused. A code comes in the saved look, for one kind or for all three. The owner alone sees a picture of the game, and gets a test with a code nobody has.
+
 #### `test_game_mail_choices()`
 Proves the page below a mail. Opening it changes nothing, changed links open nothing, the button of a mail app works. A no holds for a new name, for the same name again and for an address that was connected again. Codes always come. Who has the old mailbox of a player changes nothing, and with the player everything that knows the address goes.
 
@@ -397,7 +409,7 @@ The same way through the SDKs with a real code each time: the Web SDK in a Node 
 Proves that a Google account somebody linked opens nothing once the owner or the developer took the account back. A change that never asked the owner goes nowhere when the address is proven meanwhile. Ten mails a day of a mailbox hold over accounts and purposes, and one an hour is left for the owner. The hook `player.verified` runs.
 
 #### `test_game_mail_nodes(admin, path)`
-Starts a node with a game. Changes of its accounts come over the main and the owner hears of each. The ticket of the file browser opens nothing of the mail page. Codes, templates and the page of the choices work with the address of the node. A room on the main asks the home, and the logs of the room say why a mail didn't go out.
+Starts a node with a game. Changes of its accounts come over the main and the owner hears of each. The ticket of the file browser opens nothing of the mail page. Codes, templates and the page of the choices work with the address of the node. A picture of a mail comes over the main as `image/png` and as nothing a browser would run. A room on the main asks the home, and the logs of the room say why a mail didn't go out.
 
 #### `test_game_mail_unlimited(admin, path)`
 A server without limits: a hundred addresses, and 24 mails go out within a minute.

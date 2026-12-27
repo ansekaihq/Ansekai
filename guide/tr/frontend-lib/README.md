@@ -13,7 +13,7 @@ Ansekai, çok oyunculu oyunlar için bir backend'dir. Önce bilmen gereken kelim
 
 1. HTTP ile **backend'e sormak** (`auth.ts`, `site-fetch.ts`, `site.ts`, `listing.ts`) ve tipli cevap vermek.
 2. **Metin ve veri tutmak**: İngilizce ve Türkçe tüm metinler (`i18n.ts`, `landing.ts`, `legal.ts`), motor sayfaları, karşılaştırmalar ve rehberler (`pages/`), başlığın arkasındaki sahneler (`hero.ts`), seçenek listeleri (`modules.ts`, `countries.ts`), demo veri (`site-data.ts`), başlangıç betikleri (`starter-code.ts`).
-3. **Gösterim için biçimlendirmek**: para, tarih, bayt, avatar harfleri, grafik sayıları (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`).
+3. **Gösterim için biçimlendirmek**: para, tarih, bayt, avatar harfleri, grafik sayıları, renkler (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`, `color.ts`).
 4. **Küçük tarayıcı aletleri**: Paddle.js yüklemek, ping ölçmek, bölgeleri bulmak, bir dünya dosyasını okumak, girişten sonra güvenli dönüş adresi tutmak, Markdown'ı güvenli HTML'e çevirmek (`paddle.ts`, `ping.ts`, `use-regions.ts`, `world-file.ts`, `return-to.ts`, `markdown.ts`).
 
 `kumi/` alt klasörü (Kumi grafik derleyicisi) ayrı bir modüldür, bkz. [frontend-kumi](../frontend-kumi/README.md). Burada anlatılmaz.
@@ -52,6 +52,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 |---|---|---|
 | `auth.ts` | Backend cevap tipleri (`User`, `Game`, `GameDetail`, modül ayar tipleri) ve sadece sunucuda çalışan veri çekiciler (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--backend-cevap-tipleri-ve-sunucu-tarafı-veri-çekiciler-fetchers) |
 | `billing.ts` | Abonelik, teklif, bakiye tipleri; para ve tarih metin yardımcıları | [part-1](part-1.md#ansekaifrontendsrclibbillingts--para-ve-abonelik-tipleri-ile-metin-yardımcıları) |
+| `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: renk seçicinin ve e-posta düzenleyicisinin kullandığı haliyle renkler | [part-1](part-1.md#ansekaifrontendsrclibcolorts-renkler-ve-ne-kadar-okunabildikleri) |
 | `countries.ts` | `countryCodes` (izin verilen alıcı ülkeleri) ve `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--alıcı-ülkeleri) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--küçük-gösterim-yardımcıları) |
 | `hero.ts` | Açılış sayfasının başlığının arkasındaki sahneler, kuralları ve birini seçen betik: `heroScenes`, `savedScenes`, `sceneToShow`, `heroStyle`, `heroPick` | [part-1](part-1.md#ansekaifrontendsrclibherots-açılış-sayfasının-başlığının-arkasındaki-sahneler) |

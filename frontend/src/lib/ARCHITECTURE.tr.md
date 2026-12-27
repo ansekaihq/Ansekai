@@ -19,7 +19,7 @@ Modülün kendine ait çalışan parçası yok. Sayfaların içe aldığı dosya
  site.ts           legal.ts               initials.ts         use-regions.ts
  listing.ts        modules.ts             metrics.ts          world-file.ts
                    countries.ts           known-apps.ts       return-to.ts
-                   site-data.ts                               markdown.ts
+                   site-data.ts           color.ts            markdown.ts
                    starter-code.ts                            sitemaps.ts (sunucu, XML)
                    hero.ts (açılış sayfasının sahneleri)
                    pages/ (motor sayfaları, karşılaştırmalar, rehberler)
@@ -39,6 +39,7 @@ pages/content.ts -> pages/content/*.ts      yalnızca components/pages/article.t
 pages/worlds.ts  -> hiçbir şey              her sayfanın resimleri ve renkleri, article.tsx ve site haritası okur
 billing.ts -> site-data.ts (plans fiyat metinleri, type PlanId)
 modules.ts -> auth.ts (modül ayar tipleri)
+color.ts ---> hiçbir şey                    renk seçici ve e-posta düzenleyicisi okur
 ```
 
 `site-fetch.ts` bilerek `site.ts`'ten ayrı tutulur: `proxy.ts` her sayfadan önce çalışır ve sayfa başlıklarını okuyamaz; `site.ts` ise `server-only` içe alır.
@@ -169,6 +170,7 @@ Neyi denetler:
 
 ## Performans limitleri
 
+- `color.ts` yalnızca hesap yapar: renk seçici onu elin her hareketinde çağırır.
 - Her çekici yeni bir HTTP çağrısıdır (`no-store`); birkaç tanesini çağıran sayfa, sayfanın kararına göre art arda veya paralel birkaç çağrı yapar.
 - `useRegions` bölge başına en fazla 5 istek yapar, bölgeler arası paralel, sayfa yüklemesi başına bir kez.
 - `readWorld` ikili parçaları `slice` ile kopyalar; büyük mesh'lerde belleği kısa süre iki katına çıkarır.

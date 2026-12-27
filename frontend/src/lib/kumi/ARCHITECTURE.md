@@ -94,7 +94,7 @@ Plain TypeScript in the browser (and in `node --test` for tests). No threads, no
 Run `node --test src/lib/kumi/*.test.ts` (the `test` script in `Ansekai/frontend/package.json`).
 
 - `compile.test.ts`: generated text, line map, problems, and one test that compiles every catalog node in every kind it supports.
-- `import.test.ts`: hand written Luau to graph, error lines, round trips (compile, import, compile gives the same shape), and a mail that keeps its template and its parameters.
+- `import.test.ts`: hand written Luau to graph, error lines, round trips (compile, import, compile gives the same shape), and a mail that keeps its template, its language and its parameters.
 - `layout.test.ts`: no overlap, wires go left to right, tidy is idempotent.
 - Set the environment variable `LUAU_COMPILE` to the `luau-compile` program and compiler and importer outputs are also checked by the real Luau compiler.
 

@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 196 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 198 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 196, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 198, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -320,6 +320,14 @@ Drops the foreign key of `game_mails.account_id` and its index. Taking the id ou
 ### `196_mail_docs.sql`: the docs of Mail
 Inserts the page `mail` (section Modules, position 170) with `ON CONFLICT (slug) DO NOTHING`. Changes `authentication`, `luau`, `plugins`, `kumi`, `web-sdk`, `godot-sdk`, `unity-sdk`, `native-sdk`, `errors`, `introduction` and `plans-and-billing` with `replace`: codes by mail, `ansekai.mail`, the hook `player.verified`, the calls of each SDK, the new error codes and the addresses of each plan. `unity-sdk` and `connections` also get a clearer example of rooms and how a browser joins a room.
 
+### `197_mail_languages.sql`: designs of the mails with codes, languages of templates
+Table `mail_code_designs`: how the mails with codes of a game look, one row for each `kind` (`reset`, `verify`, `change`), with `content` as JSONB and `images`, the pictures the cleaning keeps. The words of these mails are of the server and stand in no row. A kind without a row has the color and the logo of `mail_looks` (190).
+
+The languages of a template need no column: its texts stand in the `content` of a version. Versions from before stay as they are, the server reads both forms. The language a mail goes out in is `game_mails.locale` of 188.
+
+### `198_mail_languages_docs.sql`: the docs of languages, the editor and the looks
+Changes `mail` with `replace`: where addresses are connected (the settings of a game, tab Mail), the editor and its parts, languages and what happens with one that is missing, preview and test, the mails with codes, `language` and `no_language` of `ansekai.mail.send`, and Kumi. `authentication` and `errors` say too that the address is in the settings. Must come after 196.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -334,6 +342,7 @@ Inserts the page `mail` (section Modules, position 170) with `ON CONFLICT (slug)
 | `game_mail_accounts.per_day` | 1 to 10000000 | Mails the provider takes in a day |
 | `game_mails.state` | waiting, sent, unsure, failed | What became of a mail |
 | `player_codes.purpose` | reset, verify, change | What a code is for |
+| `mail_code_designs.kind` | reset, verify, change | Which mail with a code a design is for |
 | `mail_templates.name` | small letters, digits and `-`, 40 at most | What code calls a template |
 | Content limits (docs) | 5000 texts of 4 KB, 500 configs of 16 KB, 2 MB per language, last 50 versions | From the `content` page text, enforced in code (unclear: not checked here) |
 
@@ -346,10 +355,11 @@ Inserts the page `mail` (section Modules, position 170) with `ON CONFLICT (slug)
 - 139's trigger is the only place plan history is written; do not insert by hand.
 - 134 only touches descriptions equal to the old default.
 - 154 and 162 depend on the docs text containing the tag.
+- 198 depends on the text of the page `mail` from 196.
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `197_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `199_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

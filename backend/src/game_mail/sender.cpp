@@ -45,6 +45,7 @@ using ansekai::game_mail::Stage;
 using ansekai::game_mail::TestServer;
 using ansekai::game_mail::Watch;
 using Clock = std::chrono::steady_clock;
+using json = nlohmann::json;
 
 /**
  * Constants
@@ -421,7 +422,7 @@ namespace
 
     // The mail of a template, for a player or for the owner who has a look at it
     Letter template_letter(Database &database, const Job &job, Item &item, const std::string &sender_name, const std::string &game_name, const std::string &player, const std::string &template_id,
-                           int version, const std::string &params, std::map<std::string, std::string> &pictures)
+                           int version, const std::string &params, const std::string &language, std::map<std::string, std::string> &pictures)
     {
         auto content = ansekai::game_mail::template_version(database, template_id, version);
         std::string link;
@@ -477,7 +478,8 @@ namespace
             values.emplace(name, value.is_string() ? value.get<std::string>() : "");
         }
 
-        auto written = ansekai::game_mail::write_template(*content, item.type == "test" ? ansekai::game_mail::samples(*content) : values, names, {.game = game_name, .address = job.from, .link = link});
+        // A mail that waited since a version that knew no languages has none that is there
+        auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, item.type == "test" ? ansekai::game_mail::samples(*content) : values, names, {.game = game_name, .address = job.from, .link = link});
         Letter letter{.from = job.from, .sender_name = sender_name, .to = item.to, .subject = std::move(written.subject), .text = std::move(written.text), .html = std::move(written.html),
                       .pictures = {}, .token = "", .headers = {}};
 
@@ -494,6 +496,43 @@ namespace
         }
 
         return letter;
+    }
+
+    // A mail with a code in the design of the game. The designs and the pictures of a job are read once
+    Letter code_mail(Database &database, const Job &job, const std::string &type, const std::string &to, const std::string &sender_name, const std::string &game_name, const std::string &code, bool tr,
+                     std::map<std::string, ansekai::game_mail::Template> &looks, std::map<std::string, std::string> &pictures)
+    {
+        auto look = looks.find(type);
+
+        if (look == looks.end())
+        {
+            look = looks.emplace(type, ansekai::game_mail::code_look(database, job.game, type)).first;
+        }
+
+        std::map<std::string, std::string> inside;
+
+        for (const std::string &id : ansekai::game_mail::images_of(look->second))
+        {
+            if (!pictures.contains(id))
+            {
+                pictures.merge(ansekai::game_mail::images(database, job.game, {id}));
+            }
+
+            if (pictures.contains(id))
+            {
+                inside.emplace(id, pictures.at(id));
+            }
+        }
+
+        return ansekai::game_mail::code_letter(type, job.from, sender_name, to, game_name, code, tr, look->second, inside);
+    }
+
+    // Which of the mails with codes a test shows, empty is another test
+    std::string kind_of(const std::string &params)
+    {
+        auto kind = ansekai::core::parse_json(params);
+
+        return kind.is_object() && kind.contains("codes") && kind["codes"].is_string() && std::ranges::contains(ansekai::game_mail::kCodeKinds, kind["codes"].get<std::string>()) ? kind["codes"].get<std::string>() : "";
     }
 
     void drop_mail(Database &database, const std::string &id, const char *stage)
@@ -564,8 +603,7 @@ namespace
             std::ranges::sort(taken, [](const auto &one, const auto &other) { return std::pair(std::stoi(*one[6]), std::stoll(*one[0])) < std::pair(std::stoi(*other[6]), std::stoll(*other[0])); });
 
             std::map<std::string, std::string> pictures; // Of the templates of this job, by their ids
-            std::optional<ansekai::game_mail::Look> look; // Of the codes
-            std::string logo;
+            std::map<std::string, ansekai::game_mail::Template> looks; // Of the mails with codes, by their kinds
 
             for (const auto &mail : taken)
             {
@@ -577,7 +615,11 @@ namespace
 
                     if (mail[9])
                     {
-                        letter = template_letter(database, *job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], pictures);
+                        letter = template_letter(database, *job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], *mail[5], pictures);
+                    }
+                    else if (std::string kind = item.type == "test" ? kind_of(*mail[11]) : ""; !kind.empty())
+                    {
+                        letter = code_mail(database, *job, kind, item.to, sender_name, game_name, "ABCDEFGH", *mail[5] == "tr", looks, pictures);
                     }
                     else if (item.type == "test")
                     {
@@ -593,19 +635,8 @@ namespace
                             throw NotSent{"late"};
                         }
 
-                        if (!look)
-                        {
-                            look = ansekai::game_mail::look(database, job->game);
-
-                            for (auto &[id, data] : ansekai::game_mail::images(database, job->game, look->logo.empty() ? std::vector<std::string>{} : std::vector{look->logo}))
-                            {
-                                logo = std::move(data);
-                            }
-                        }
-
                         item.to = item.type == "move" ? *ticket.front()[2] : *ticket.front()[1];
-                        letter = ansekai::game_mail::code_letter(item.type, job->from, sender_name, item.to, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), *mail[5] == "tr",
-                                                                    look->accent, logo);
+                        letter = code_mail(database, *job, item.type, item.to, sender_name, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), *mail[5] == "tr", looks, pictures);
                     }
 
                     letter.token = *mail[3];
@@ -942,18 +973,18 @@ void ansekai::game_mail::configure(const core::Config &config)
 /**
  * Put a test in line
  */
-std::optional<int64_t> ansekai::game_mail::add_test(Database &database, const std::string &game_id, const std::string &account_id, const std::string &to, bool tr,
-                                                   const std::string &template_id)
+std::optional<int64_t> ansekai::game_mail::add_test(Database &database, const std::string &game_id, const std::string &account_id, const std::string &to, const std::string &language,
+                                                   const std::string &template_id, const std::string &codes)
 {
     db::Transaction transaction(database);
     db::line_up(database, "game mail " + game_id);
 
     // One at a time, whoever presses twice waits for the first
-    auto rows = database.query("INSERT INTO game_mails (game_id, account_id, type, priority, proven, to_address, locale, token, template_id, template_version, expires_at) "
-                               "SELECT a.game_id, a.id, 'test', 0, true, $3, $4, $5, t.id, t.version, now() + interval '2 minutes' FROM game_mail_accounts a "
+    auto rows = database.query("INSERT INTO game_mails (game_id, account_id, type, priority, proven, to_address, locale, token, template_id, template_version, params, expires_at) "
+                               "SELECT a.game_id, a.id, 'test', 0, true, $3, $4, $5, t.id, t.version, NULLIF($7, '')::jsonb, now() + interval '2 minutes' FROM game_mail_accounts a "
                                "LEFT JOIN mail_templates t ON t.game_id = a.game_id AND t.id = NULLIF($6, '')::uuid WHERE a.id = $2 AND a.game_id = $1 "
                                "AND NOT EXISTS (SELECT 1 FROM game_mails m WHERE m.account_id = a.id AND m.type = 'test' AND m.state = 'waiting' AND m.expires_at > now()) RETURNING id",
-                               {game_id, account_id, to, tr ? "tr" : "en", ansekai::auth::random_token(16), template_id});
+                               {game_id, account_id, to, language.empty() ? "en" : language, ansekai::auth::random_token(16), template_id, codes.empty() ? "" : json{{"codes", codes}}.dump()});
 
     if (rows.empty())
     {

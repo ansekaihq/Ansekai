@@ -111,7 +111,7 @@ function mailTemplateOf(expr: Expr): { template: Template; values: Record<string
     return null;
   }
 
-  const inputs = def.inputs(values).filter((input) => input.type !== "exec" && (input.id !== "key" || part("key")));
+  const inputs = def.inputs(values).filter((input) => input.type !== "exec" && ((input.id !== "key" && input.id !== "language") || part(input.id)));
   const tree = parse(def.call!({ in: Object.fromEntries(inputs.map((input) => [input.id, `__in_${input.id}`])), values }))[0];
 
   return tree?.k === "call" ? { template: { def, expr: tree.e, size: 0, optional: new Set(), flags: new Set() }, values } : null;

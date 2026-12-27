@@ -50,7 +50,7 @@ Kaynak klasör: [auth/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/a
 - Sunucu bileşeni ve istemci bileşeni: `"use client"` olan dosyalar durumu tarayıcıda tutar; diğerleri veriyi sunucuda okur ve düz prop geçirir.
 - `router.refresh()`: kayıttan sonra kart, Next.js'ten sunucu bileşenlerini yeniden okumasını ister.
 - Listeyi bütünüyle değiştirme: Google istemcileri her seferinde tam liste olarak gönderilir.
-- Email verified: oyuncu, oyunun gönderdiği e-postadaki kodla adresini kanıtlamıştır. Kodlar için [Mail sayfasında](../frontend-dashboard-game-mail/README.md) bir adres gerekir.
+- Email verified: oyuncu, oyunun gönderdiği e-postadaki kodla adresini kanıtlamıştır. Kodlar için [ayarların Mail sekmesinde](../frontend-dashboard-game-settings/part-2.md) bir adres gerekir. Bu e-postaların görünümü [Mail sayfasında](../frontend-dashboard-game-mail/README.md) tasarlanır.
 - İki adımlı silme: Remove, sonra onayla ya da Keep.
 - Debounce: misafir önizlemesi 300 ms, kullanıcı araması 250 ms bekler.
 - Ön yüz sınırları yalnızca kolaylıktır; backend zorlamalıdır.

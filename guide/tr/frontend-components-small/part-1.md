@@ -318,6 +318,34 @@ Bir SVG oku. `to`, `"left"` (varsayılan) ya da `"right"`. Çevresindeki metnin 
 ### `Ansekai/frontend/src/components/ui/check.module.css`
 `.check` ve `.box` sınıflarını biçimlendirir (sıçramalı dolgu, tik çizimi).
 
+### `Ansekai/frontend/src/components/ui/color-picker.tsx`
+
+#### `ColorPickerProps`
+`label`, `value` (`#5b4bff` gibi bir renk), isteğe bağlı `swatches` (zaten kullanılan renkler), `warning` (kodun altında bir metin, örneğin harflerin zor okunduğu), `onChange(color)`.
+
+#### `EyeDropperWindow`, `width`, `height`
+Bazı tarayıcılarda bulunan damlalığın türü ve panelin boyu: 268 nokta genişlik, yaklaşık 340 nokta yükseklik; hangi yana açılacağı buna göre bulunur.
+
+#### `ColorPicker(props)`
+Sitenin görünümünde bir renk seçici. Tarayıcınınki her makinede başka görünür. Düğme rengi ve kodunu gösterir. Basınca, `createPortal` ile `document.body` içine çizilen bir panel açılır:
+
+- bir alan: soldan sağa renk güçlenir, aşağıdan yukarıya açılır;
+- tonu taşıyan bir çizgi;
+- okunacak, kopyalanacak ya da yazılacak kod. Tam bir renk olduğu anda geçerli olur, `#` ile ya da onsuz. Damlalığı olan bir tarayıcıda yanındaki düğme ekrandan bir renk alır;
+- varsa `warning` ve `swatches`.
+
+State: `open`, `place`, `hsv` ve `typed` (yazılırken kod). `onChange` her harekette çağrılır, rengi çağıran tutar. Grinin tonu, siyahın gücü yoktur; bu yüzden seçici, elin son seçtiği tonu (`hsv`), gösterilen rengi verdiği sürece korur.
+
+- `open` üzerindeki layout effect: paneli, düğmenin çevresindeki en yakın `data-panel` öğesinin yanına koyar, böylece o panelin hiçbir yerini örtmez. Yanlarda yer yoksa düğmenin altına iner.
+- `open` üzerindeki effect: düğmenin ve panelin dışına basmak onu kapatır. Escape de kapatır, orada durur ve odağı düğmeye geri verir.
+- `drag(event, take)`: alan ve çizgi işaretçiyi tutar (`setPointerCapture`), böylece el sürüklerken dışarı çıkabilir. Renk o zaman kenarda kalır.
+- `step(event, moves)`: ok tuşları gücü ve ışığı yüzde 2, tonu 3 derece oynatır. İkisi de `role="slider"` taşır.
+
+E-posta düzenleyicisinin bileşenlerinde ve ayarlarında kullanılır (`app/dashboard/games/[gameId]/mail/[templateId]` içinde `inspector.tsx`, `drawers.tsx`). Renk hesapları `lib/color` içindedir.
+
+### `Ansekai/frontend/src/components/ui/color-picker.module.css`
+`.trigger`, `.panel`, `.field`, `.hue`, `.code`, `.warning` ve `.swatches` (bir sırada yedi tane) sınıflarını biçimlendirir. Az hareket isteyen biri için panel birden açılır.
+
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.tsx`
 
 #### `ConfirmDialogProps`
@@ -493,6 +521,7 @@ Bir effect, `measure()` fonksiyonunu tanımlar ve başlangıçta, `scroll` (pass
 | `maxDegrees` | 7 | `TiltCard` eğimi |
 | `listHeight` | 260 px | Select, bu kadar yer yoksa yukarı açılır |
 | Select en küçük genişlik | 140 px | Listenin en küçük genişliği |
+| `width` / `height` (renk seçici) | 268 / 340 px | Panelin boyu, yükseklik yeri için bir tahmindir |
 | `least` (slider) | yüzde 10 | Bir karşılaştırmada her tarafa kalan yer |
 | ok tuşlarının adımı (slider) | yüzde 4 | Bir tutamacın ne kadar oynadığı |
 | `slow` (fold) | 420 ms | Açılma ve kapanma |
@@ -512,6 +541,8 @@ Bir effect, `measure()` fonksiyonunu tanımlar ve başlangıçta, `scroll` (pass
 - `IrisTransition` yalnızca bağlıyken (`app/layout.tsx` içinde) dinler. `irisNavigate` onsuz hiçbir şey yapmaz.
 - `ReturnAfterSignIn`, kaydedilmiş adresi tüketen `takeReturn()` çalıştırır. Yalnızca bir kez bağlayın; ikinci kopya hiçbir şey görmez.
 - `Select`, kendi dışındaki her wheel olayında ve yeniden boyutlandırmada kapanır. `Escape`, altındaki bir pencere açık kalsın diye `stopPropagation` çağırır.
+- `ColorPicker`, elin her hareketinde `onChange` çağırır. Geri alınacak adımları olan bir çağıran onları birleştirmelidir; e-posta düzenleyicisi bunu bir grupla yapar.
+- `ColorPicker` yalnızca `#5b4bff` gibi renkler verir. `value` da bu biçimde olmalıdır, başka her metin alanda siyah sayılır.
 - `ConfirmDialog` var olarak gösterilir. Üst bileşen onu kapandıktan sonra bağlı tutarsa yeniden açılmaz (`showModal` yalnızca bağlanırken çalışır). Koşullu olarak çizin.
 - `ParticleStage` ve shader: her öznitelik adı `buildField` ile `vertexShader` arasında eşleşmelidir. Buffer'lar dispose edilmelidir (`stop` içinde yapılır).
 - `ScrollWorld`: `stops` sayısı `cuts.length + 1` olmalıdır.

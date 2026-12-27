@@ -101,9 +101,9 @@ A **module** is one feature of a game that can be switched on or off, with a **m
 | **Storage / Files** | Files of players and games, kept by id for life. Rows in PostgreSQL, bytes in Kura |
 | **Cache** | Fast temporary values. Two tiers: memory, and disk through Kura. Gone after a restart. Keys can have a `ttl` of 30 days at most |
 | **Content** | Localization (texts per language) and remote config. A **draft** is editable, a **version** is frozen and numbered, the **live version** is what players get, a **bundle** is one language of one version |
-| **Mail account** | An address of the developer's own mail provider, connected to a game on its Mail page. The **main** one sends the codes. Module `backend/src/game_mail` |
-| **Mail template** | A mail put together from parts in the panel. Server code sends it by its name with `ansekai.mail.send` |
-| **Code (of a player)** | Eight letters that come by mail and prove a mailbox: for a forgotten password, a proven email or another one. It works only together with the **ticket** the game client got |
+| **Mail account** | An address of the developer's own mail provider, connected to a game in its settings, tab Mail. The **main** one sends the codes. Module `backend/src/game_mail` |
+| **Mail template** | A mail put together from parts in the panel, with one design and its texts in up to 20 languages. Server code sends it by its name and in a language with `ansekai.mail.send` |
+| **Code (of a player)** | Eight letters that come by mail and prove a mailbox: for a forgotten password, a proven email or another one. It works only together with the **ticket** the game client got. A game designs how its mail looks, the words are of the server |
 | **Plan** | The subscription of an account (Solo, Studio, Live) that sets limits, such as memory, cloud saves, ticks, loops |
 | **Usage** | What a game uses (CPU time, ticks, traffic, storage). Counted and priced; Scylla shares it between servers |
 | **Paddle** | The payment provider named in `backend/.env.example` ("Payments through Paddle"); stays off while its key is empty |

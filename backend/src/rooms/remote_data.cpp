@@ -1753,6 +1753,13 @@ Answer ansekai::rooms::remote_data::call(const std::string &home, const std::str
             value = {{"n", 2}, {"values", {{"1", false}, {"2", "mail_off"}}}, {"logs", {ansekai::game_mail::log_line({.done = false, .word = "mail_off", .detail = ""})}}};
         }
 
+        // Nor does 1.21.0 know their languages. The mail stays where it is until that server has its update, and the code hears no error
+        if (mail && value.is_object() && value.contains("error") && value["error"].is_string() &&
+            value["error"].get_ref<const std::string &>().contains("mail.send takes from, template, params and key"))
+        {
+            value = {{"n", 2}, {"values", {{"1", false}, {"2", "no_language"}}}, {"logs", {"warning: mail not sent: the server of this game is being updated and knows no languages of mails yet (no_language)"}}};
+        }
+
         promise->set_value(std::move(value));
     };
     call.until = start + kCallWait;

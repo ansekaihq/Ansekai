@@ -32,8 +32,8 @@ import { tidy } from "@/lib/kumi/layout";
 import { defaultValues, hooks, nodeDef, nodeDefs, type Category, type Field, type NodeDef, type Pin } from "@/lib/kumi/nodes";
 
 import styles from "./kumi.module.css";
-import type { Account } from "./mail/mail-accounts";
-import type { Listed } from "./mail/templates";
+import { languageName, type Listed } from "./mail/templates";
+import type { Account } from "./settings/mail-accounts";
 
 type KumiAreaProps = {
   start: Graph; // Only the first graph, the editor owns it after that
@@ -57,7 +57,7 @@ type Shared = {
   mail: Mail | null; // What the Mail page has, for the nodes that send
 };
 
-type Mail = { addresses: string[]; templates: { name: string; params: string }[] };
+type Mail = { addresses: string[]; templates: { name: string; params: string; languages: string[] }[] };
 
 const SharedContext = createContext<Shared | null>(null);
 
@@ -148,6 +148,16 @@ function pinLook(type: PinType, linked: boolean): { className: string; style: CS
     className: `${type === "exec" ? styles.execHandle : styles.dataHandle} ${linked ? styles.linked : ""}`,
     style: { "--pin": pinColors[type] } as CSSProperties,
   };
+}
+
+// The languages of the picked template, for a mail that has none on a wire
+function LanguageInput({ node, template, value }: { node: string; template: string; value: Value }) {
+  const shared = useContext(SharedContext)!;
+  const chosen = String(value ?? "");
+  const known = shared.mail?.templates.find((one) => one.name === template)?.languages ?? [];
+  const options = [{ value: "", label: "The first one" }, ...[...known, ...(chosen && !known.includes(chosen) ? [chosen] : [])].map((language) => ({ value: language, label: languageName(language) }))];
+
+  return <Select label="Language" value={chosen} options={options} small onChange={(language) => shared.setValue(node, "language", language || null)} />;
 }
 
 function FieldInput({ node, field, value }: { node: string; field: Field; value: Value }) {
@@ -311,7 +321,13 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
             <div key={pin.id} className={styles.pin}>
               <Handle type="target" position={Position.Left} id={pin.id} {...pinLook(pin.type, shared.linked.has(`${id}:${pin.id}`))} />
               <span>{pin.label}</span>
-              {pin.type !== "exec" && !shared.connected.has(`${id}:${pin.id}`) && <InlineValue node={id} pin={pin} value={values[pin.id] ?? null} />}
+              {pin.type !== "exec" &&
+                !shared.connected.has(`${id}:${pin.id}`) &&
+                (def.type === "mail.send" && pin.id === "language" ? (
+                  <LanguageInput node={id} template={String(values.template ?? "")} value={values.language ?? null} />
+                ) : (
+                  <InlineValue node={id} pin={pin} value={values[pin.id] ?? null} />
+                ))}
             </div>
           ))}
         </div>
@@ -586,7 +602,7 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
 
         const next: Mail = {
           addresses: ((await accounts.json()).accounts as Account[]).map((account) => account.address),
-          templates: ((await templates.json()).templates as Listed[]).map((template) => ({ name: template.name, params: template.parameters })),
+          templates: ((await templates.json()).templates as Listed[]).map((template) => ({ name: template.name, params: String(template.parameters), languages: template.languages ?? [] })),
         };
 
         if (here) {

@@ -106,7 +106,7 @@ Each is a list of completions shown after a dot:
 - `physicsMembers` (`ansekai.physics`): `world` for Jolt Physics (3D), with the long help text naming the world and body methods, `maxBodies` default 1024, 4096 at most.
 - `physics2dMembers` (`ansekai.physics2d`): `world` for Box2D (2D).
 - `roomsMembers` (`ansekai.rooms`): create, add, close, list.
-- `mailMembers` (`ansekai.mail`): send (a player and options: template, params, from and key; true, or false and why).
+- `mailMembers` (`ansekai.mail`): send (a player and options: template, params, language, from and key; true, or false and why).
 - `roomMembers` (`ansekai.room`): id, data, players, send, broadcast, kick, close, and `sync` as a namespace.
 - `syncMembers` (`ansekai.room.sync`): position, objects (the synced objects, "sync" being the physics/object synchronisation feature).
 - `pluginMembers`: rpc, on, every (a timer, 60 seconds at most).
@@ -203,10 +203,10 @@ Kumi turns a drawn graph into Luau. This file is the editor UI on top of React F
 The data of a canvas node: `{ type, values }`; `KumiNode` is a React Flow node of type `"kumi"`.
 
 #### `type Shared` and `SharedContext`
-What every node view needs: `variables`, `connected` (set of `node:pin` for inputs that a wire reaches), `linked` (every pin with a wire, drawn filled), `problems` (messages per node id), `broken` (the node of the last server error), `setValue`, and `mail` (null, or what the Mail page of the game has). Given by context so that dragging one node does not rebuild the others.
+What every node view needs: `variables`, `connected` (set of `node:pin` for inputs that a wire reaches), `linked` (every pin with a wire, drawn filled), `problems` (messages per node id), `broken` (the node of the last server error), `setValue`, and `mail` (null, or the templates and the connected addresses of the game). Given by context so that dragging one node does not rebuild the others.
 
 #### `type Mail`
-`{ addresses, templates }`: the connected addresses and, for each template, its name and the names of its parameters joined with commas. For the Send mail nodes. The types `Account` and `Listed` of the answers come from the `mail` folder as types only.
+`{ addresses, templates }`: the connected addresses and, for each template, its name, the names of its parameters joined with commas and its languages. For the Send mail nodes. The type `Listed` and `languageName` come from `mail/templates`, the type `Account` from `settings/mail-accounts`.
 
 #### `export const categoryColors`
 Color per node category (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server). Exported, but no other file uses it (grep).
@@ -229,6 +229,9 @@ Gives an edge its look: color of the carried type, thicker (2.6) and a little mo
 #### `function pinLook(type, linked)`
 Returns the class (capsule for exec, ring for data; filled when linked) and the `--pin` CSS variable.
 
+#### `function LanguageInput({ node, template, value })`
+The input Language of a Send mail node while no wire reaches it: a dropdown with the languages of the picked template, and "The first one" (no value) on top. A language the node has and the template doesn't have any more stays in the list.
+
 #### `function FieldInput({ node, field, value })`
 Renders one field in a node's header area: a checkbox for boolean, a dropdown for select (the field named `variable` lists the graph's variables, the field named `hook` lists hooks, otherwise `field.options`), or a text/number input. An empty number box becomes null.
 The fields `template` and `from` of Send mail are dropdowns over `shared.mail`: the names of the templates, and the connected addresses with "The one for codes" (an empty value) first. A name the node has and the game doesn't have any more stays in the list, so it can be read. Picking a template also sets the hidden field `params` to its parameters, and the node gets their inputs.
@@ -237,7 +240,7 @@ The fields `template` and `from` of Send mail are dropdowns over `shared.mail`: 
 For an input pin with no wire: a checkbox for boolean, an input for number, string or any; nothing for other types (table, vector...).
 
 #### `const KumiNodeView`
-The node component (memoized). Shows "Unknown node" if the type has no definition. A node with a `symbol` (operators like +) is drawn compact: inputs, the symbol, one output. Other nodes show a header (dot, title; get/set variable nodes show the variable name), fields (for get/set variable only the `variable` field, never a field that is `hidden`), inputs on the left, outputs on the right, and the first problem as a footer. A Send mail node also says there when its template or its address is gone from the Mail page, and when its template has other parameters now it shows a button that takes them. A node with problems or the server error is drawn with the wrong style. Pure nodes get an extra class.
+The node component (memoized). Shows "Unknown node" if the type has no definition. A node with a `symbol` (operators like +) is drawn compact: inputs, the symbol, one output. Other nodes show a header (dot, title; get/set variable nodes show the variable name), fields (for get/set variable only the `variable` field, never a field that is `hidden`), inputs on the left, outputs on the right, and the first problem as a footer. A Send mail node shows `LanguageInput` at its input Language. It also says in the footer when its template is gone from the Mail page or its address isn't connected any more, and when its template has other parameters now it shows a button that takes them. A node with problems or the server error is drawn with the wrong style. Pure nodes get an extra class.
 
 #### `const nodeTypes`
 `{ kumi: KumiNodeView }` for React Flow.
@@ -257,7 +260,7 @@ The graph's variables panel: name, type, start value (a checkbox for boolean; a 
 #### `function Canvas(props)`
 The main editor. State: nodes, edges, variables, `showCode`, `dropped`. `first` is computed from `start` once. `graph` (from state) and `compiled` (`compile(graph, kind)`) are memoized. An effect sends `onChange(graph, compiled)` only when the JSON of the graph differs from the last one (so opening does not count as a change). `broken` is found with `nodeOfError`.
 - `setValue`: updates one value of one node.
-- `mail`: once the graph has a `mail.send` node an effect asks `GET /api/game/mail` and `GET /api/game/mail/templates` (the game id comes from `useParams`) and keeps addresses and templates. A graph without such a node asks nothing. When an answer fails the nodes keep what they have.
+- `mail`: once the graph has a `mail.send` node an effect asks `GET /api/game/mail` and `GET /api/game/mail/templates` (the game id comes from `useParams`) and keeps the addresses and the templates with their parameters and languages. A graph without such a node asks nothing. When an answer fails the nodes keep what they have.
 - `shared`: builds the context (problems by node, connected/linked pin sets).
 - `add(def, at?)`: adds a node at the canvas centre or a given point; get/set variable nodes get the first variable; the new node is selected.
 - `connect(connection, known?)`: adds a wire; an input accepts only one wire and an exec output goes to one node, so older wires on the same pin are removed.
@@ -411,6 +414,7 @@ Trap: the dialog's state is initialised once, so a parent must remount it (or ch
 - `ExclusiveSwitch.send` re-sends the whole module config; if you add a new field to a module's config you must add it there and in `ModuleSettings.save`, or the other call will reset it.
 - `completions.ts` is a hand-written copy of the sandbox. A function added to the Luau sandbox but not here is simply not suggested; a function listed here but not in the sandbox is suggested and fails at run time.
 - A Send mail node keeps the names of the parameters its template had when it was picked. A parameter that was added or renamed later only gets into the node with the button on it, until then the mail is refused with `missing_param`.
+- A Send mail node also keeps its language when the template loses it. The mail goes out in the first language then, or not at all with `no_language`, as the template says.
 - `starters` exists twice (`script-area.tsx` and `kumi-area.tsx`) with the same values; keep both in step.
 - Browser mode toggles: at least one of WebTransport and WebSocket must stay on.
 - Names in rules and values use letters, digits and `_ - . :` only; the server answers 400 otherwise.

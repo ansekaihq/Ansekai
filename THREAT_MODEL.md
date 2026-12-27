@@ -144,7 +144,7 @@ SWIM-like UDP: each message has a MAC (current or old gossip key), a replay memo
 | I | Node learns main secrets | a node only holds what `store_join` gives it: certificate, ticket public key, member secret, gossip key, network key for releases, login of ScyllaDB, member list |
 | D | Dead or lying member | circuit breaker per member, max 16 calls in flight, "rest" 10 s after no answer (`homes.cpp`); `down` needs 2 accusers |
 | D | A member that hangs, reads nothing or never stops sending | one time for connecting, writing and the answer of a call, a write ends after 5 s without progress; answers of 32 MiB at most on every transport (`network/sockets.cpp`, `http/collect.cpp`) |
-| E | A node answers the panel with a page or a script | only JSON and the bytes of a file go on, `nosniff`, `sandbox`, no headers and no redirects of the node (`passed_on` in `network/homes.cpp`) |
+| E | A node answers the panel with a page or a script | only JSON, the bytes of a file and a PNG go on, `nosniff`, `sandbox`, no headers and no redirects of the node (`passed_on` in `network/homes.cpp`) |
 | I | A server the admin took out | from then on no call, no ticket and no client goes to it, and its connections close (`network/homes.cpp`, `network/peers.cpp`) |
 | D | Slow or stuck join | pending game creations are retried every 10 s and dropped after 2 minutes (`sweep_pending`) |
 | E | Stolen member secret | the secret alone gets no keys, the question is signed with the member key too; `admin_remove` and `admin_renew` make the shared keys new |
@@ -238,7 +238,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/auth/*`, `/api/account/*` | anyone (sign-up, login, reset) / signed-in user | code and password checks, `is_json`; Google state cookie | `auth_limit` 30/min per IP; mails per e-mail, wrong passwords per account, sign ups per address |
 | `/api/games`, `/api/game`, `/api/game/*` (modules, limits, sdks, tokens, players, plugins, loops, rooms, worlds, data, cache, storage, content, usage, metrics) | game owner | `request_user` + ownership; `refuse_held`; locked game 423; non-owner 404 | `site_limit` 3000/min per IP |
 | `/api/deploy-keys*` | owner (cookie session only) | a key can never manage keys | site limit |
-| `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs and 120 looks a minute |
+| `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
 | `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | per account and hour: 10 top-ups, 20 checkouts, 20 customer pages, 3 tries again of a refused charge |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
@@ -552,9 +552,10 @@ A developer connects own mail accounts to a game, and codes for players and mail
 ### What goes into a mail
 
 - Every address, line and name passes one strict form when it is saved and again when the mail is written (`game_mail/forms.cpp`, `write_letter`): one address, no line break, no control characters, no marks that turn a text around, no address in the name of a sender. Every body is base64.
-- A developer puts known parts together and never writes HTML. The server writes it (`game_mail/template.cpp`), every text goes through `html_text`, and a field that isn't known refuses the template. A button leads to `https` and a host of the developer, a parameter can only stand behind the host. A value a player typed gets marks that keep it from turning into a link.
-- Pictures are PNG that were taken apart and hold only what is needed to see them. They travel in the mail, nothing is loaded from anywhere.
-- An address below the name of a server of the network is no sender (`of_the_site`). Mails with codes have the words of the server, a game picks a color and a logo.
+- A developer puts known parts together and never writes HTML. The server checks every field (`game_mail/template.cpp`) and writes the HTML (`game_mail/page.cpp`). Every text goes through `html_text` in each of its languages, and a field that isn't known refuses the template. What a part looks like is a color of six digits, a number with limits or one of a few fixed words, nothing else reaches a style. A button leads to `https` and a host of the developer, a parameter can only stand behind the host. A value a player typed gets marks that keep it from turning into a link.
+- Pictures are PNG that were taken apart and hold only what is needed to see them. They travel in the mail, nothing is loaded from anywhere. The panel shows them to the owner alone, as `image/png` with `nosniff` and a policy that runs nothing.
+- An address below the name of a server of the network is no sender (`of_the_site`).
+- Mails with codes have the words of the server, in English or Turkish, a game designs how they look. A design takes no text of the developer and no parameter. Each word stands in it exactly once and has enough contrast to the color behind it, and pictures and spaces can't push the words far apart (`read_code_design` in `game_mail/template.cpp`, `pictures_of` in `game_mail/templates.cpp`).
 
 ### Codes of players
 
@@ -574,6 +575,7 @@ A developer connects own mail accounts to a game, and codes for players and mail
 |---|---|---|
 | S | A stolen session of an owner sends the codes of players elsewhere | another server needs the password again or a new login, an account sends nothing before a test, the owner gets a mail |
 | S | A mail in the name of the site or of somebody else | sender only from connected accounts, no names of the network, no address in the name of a sender |
+| S | The design of a game makes a mail with a code say something else | the words are of the server, all of them stand there and can be read, no text of the developer |
 | S | A code is guessed | 40 bits, five tries for a ticket, limits per player, address and line |
 | T | A line break or HTML in a value | strict forms twice, base64, `html_text` |
 | T | A value leads a button elsewhere | only parameters of the kind link, behind the host, as `%XX`, no `..` |

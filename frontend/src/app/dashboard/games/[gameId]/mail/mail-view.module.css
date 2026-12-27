@@ -1,0 +1,62 @@
+/* The card of a mail with the letters of a mail app, the numbers are the ones of src/game_mail/page.cpp */
+.mail {
+  width: 100%;
+  max-width: 560px;
+  padding: 32px;
+  border-radius: 20px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.row {
+  display: flex;
+  gap: 14px;
+}
+
+.part {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.picture {
+  height: auto;
+}
+
+.noPicture {
+  display: inline-grid !important;
+  place-items: center;
+  aspect-ratio: 5 / 2;
+  background: var(--page);
+  color: var(--ink-soft);
+}
+
+.noPicture svg {
+  width: 34px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.small {
+  position: relative;
+  height: 12rem;
+  overflow: hidden;
+  border-radius: 1.1rem;
+  pointer-events: none;
+  user-select: none;
+}
+
+.small .mail {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  width: 560px;
+  margin-left: -280px;
+  transform: scale(0.36);
+  transform-origin: 50% 0;
+}

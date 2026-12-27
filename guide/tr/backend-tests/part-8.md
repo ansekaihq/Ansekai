@@ -148,8 +148,8 @@ IPv4'ün özel aralıklarının iki ucu reddedilir, komşuları reddedilmez.
 #### `the_test_server_is_one_name()`
 Testlerin ayarı tek bir adı loopback'in tek bir adresine ve portuna götürür. IPv6 reddedilir. On iki yanlış ayar fırlatır.
 
-#### `gift()`, `wrong_with(content)`, `written(values)`
-Özel yardımcılar: JSON olarak iyi bir şablon, bir şablonda neyin yanlış olduğunun kelimesi ve bu değerlerle maili.
+#### `gift()`, `news()`, `wrong_with(content)`, `written(values)`
+Özel yardımcılar: `gift()` 1.21.0'ın kaydettiği biçimde iyi bir şablondur, `news()` ise satırları ve iki dili olan bir şablon. Diğerleri bir şablonda neyin yanlış olduğunun kelimesini ve bu değerlerle mailini verir.
 
 #### `templates_take_only_what_they_know()`
 Okunan ve kaydedilen bir şablon aynı şekilde geri okunur. Değiştirilen her alan kendi kelimesini verir, `url(x)` için `invalid_color` gibi.
@@ -162,6 +162,15 @@ Adrese ya da telefon numarasına benzeyen bir ad, mailin bitmiş baytlarında da
 
 #### `mails_have_an_end()`
 Çok büyük bir şablon reddedilir, değerleriyle büyüyen `TooLarge` fırlatır. Birçok satır sonu tek boş satır olur. Eksik ve çok uzun değerler kelimelerini verir, bir linkin değeri olarak `..` reddedilir.
+
+#### `templates_speak_languages()`
+Tek bir tasarımın metinleri her dilde vardır. Dil adıyla bulunur, olmayan bir dilde şablonun dediği yapılır. 1.21.0'ın biçimi tek dilli bir şablon olarak okunur.
+
+#### `parts_look_as_they_are_told()`
+Bir parçanın renkleri, boyutları, köşeleri, boşlukları ve genişliği HTML'de durur, sınırlarının dışındaki bir değer kendi kelimesini verir.
+
+#### `codes_keep_their_words()`
+Kodlu bir mailin tasarımı görünüşünü değiştirir, söylediğini asla. İçindeki bir resim metin almaz, alt metni oyunun adıdır.
 
 #### `pictures_are_only_pictures()`
 Tek noktalık bir PNG: herhangi bir yerinden kesilince ya da herhangi bir baytı değişince resim değildir, sonundan sonraki hiçbir şey saklanmaz.

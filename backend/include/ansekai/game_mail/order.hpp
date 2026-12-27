@@ -13,6 +13,7 @@ namespace ansekai::game_mail
         std::string player;
         std::string from; // One of the connected addresses, empty is the main one
         std::string template_name;
+        std::string language; // One of its languages, empty is the first one of the template
         std::map<std::string, std::string> params;
         std::string key; // The same key for the same player sends nothing twice
     };
@@ -22,7 +23,8 @@ namespace ansekai::game_mail
     {
         bool done = false;
         std::string word;   // already_sent when done, else why not
-        std::string detail; // The name of a parameter, a template or the sender that was asked for
+        std::string detail; // The name of a parameter, a template, a language or the sender that was asked for
+        bool quiet = false; // The developer wants no line about it in the logs
     };
 
     // Put a mail in line, inside of the transaction of the code: a run that fails or that only is a test sends nothing. It reads the row of the player and

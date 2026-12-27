@@ -1,6 +1,6 @@
 # Architecture of the migrations module
 
-Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 196) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
+Plain words first. Ansekai (the game backend) keeps data in PostgreSQL and ScyllaDB. This module is the set of numbered SQL files (`backend/migrations/*.sql`, 001 to 198) and CQL files (`backend/cql/*.cql`, 001 to 004) that make and change the tables, plus the two small runners that apply them at start. Detailed per-migration notes: [part 1](../../guide/en/backend-migrations/part-1.md) and [part 2](../../guide/en/backend-migrations/part-2.md). Index: [README](../../guide/en/backend-migrations/README.md).
 
 ## 1. The parts and how they talk
 
@@ -82,7 +82,7 @@ scylla::start -> background std::thread
 
 ## 7. Performance limits
 
-- Every start reads the list of files and does one `SELECT 1` per file. With 196 files this is small.
+- Every start reads the list of files and does one `SELECT 1` per file. With 198 files this is small.
 - A migration that rewrites a big table (backfills in 014, 020, 143) holds locks while it runs; others wait on `kLock`.
 - Scylla: one partition is one game and one day for logs (`game_logs`), with a 30 day TTL and a 1 day compaction window, so partitions stay small.
 

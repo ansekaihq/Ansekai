@@ -284,6 +284,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_game_mail_reset`: Unutulan bir parola için kod: her adres için aynı cevap, beş deneme, bir kod bir kez çalışır, her oturum kapanır.
 - `test_game_mail_addresses`: Bir oyuncu adresini kanıtlar ve başka birine geçer, kanıtlanmış bir posta kutusu onay vermelidir.
 - `test_game_mail_templates`: Şablonlar, resimler, önizleme ve bir mailin gitmemesinin her sebebiyle `ansekai.mail.send`.
+- `test_game_mail_languages`: Birçok dilde tek tasarım, kodun istediği dil ve şablonda o dil yoksa ne olduğu.
+- `test_game_mail_code_looks`: Oyunun tasarımındaki kodlu mailler: sözler durur ve okunur, başka bir oyunun resmi resim değildir.
 - `test_game_mail_choices`: Bir mailin altındaki sayfa: açmak hiçbir şeyi değiştirmez, uydurma linkler hiçbir şey açmaz, bir hayır yeni bir ad ve yeni bir adres için de geçerlidir.
 - `test_game_mail_sdks`: Aynı çağrılar Node'da Web SDK ve C fonksiyonlarıyla native SDK üzerinden.
 - `test_game_mail_takeover`: Başkasının eline geçmiş bir hesap sahibine döner ve kimse bir posta kutusunun günde on mailini aşamaz.
@@ -657,6 +659,9 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `only_public_addresses`: IPv4'ün özel aralıklarının iki ucu ve komşuları.
 - `the_test_server_is_one_name`: `ANSEKAI_MAIL_TEST` tek bir adı bu makinenin tek bir adresine götürür, diğer her ayar fırlatır.
 - `templates_take_only_what_they_know`: Yanlış her alan kendi kelimesini verir ve kaydedilen bir şablon aynı şekilde geri okunur.
+- `templates_speak_languages`: Eksik bir metin orada ilk dilde durur; istenen dil için bir mailin hangi dili aldığı.
+- `parts_look_as_they_are_told`: Her görünüm HTML'e girer, Arapça sağdan başlar ve sınırının dışındaki her görünüm kendi kelimesini verir.
+- `codes_keep_their_words`: Bir tasarımda kodlu bir mailin her sözü bir kez ve okunur durur, başka metin yoktur.
 - `nothing_typed_is_html`: Değerlerdeki etiketler ve tırnaklar metin kalır, bir değer adlar için yeniden okunmaz.
 - `links_stay_with_the_developer`: Bir düğmenin nereye gidebileceği ve bir oyuncunun adının tıklanacak bir şey olmadığı.
 - `mails_have_an_end`: Bir mailin ve değerlerinin boyutu ve bir linkin neyi reddettiği.

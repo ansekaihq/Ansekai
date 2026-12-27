@@ -1,0 +1,33 @@
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 1.2rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: #ebe6dc;
+  scrollbar-width: none;
+}
+
+.tabs a {
+  flex: none;
+  padding: 0.55rem 1.2rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.tabs a:hover {
+  color: var(--ink);
+}
+
+.tabs a[aria-current="page"] {
+  background: var(--card);
+  box-shadow: 0 2px 8px rgba(23, 21, 31, 0.1);
+  color: var(--ink);
+}

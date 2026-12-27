@@ -148,8 +148,8 @@ Both ends of the special ranges of IPv4 are refused and their neighbours are not
 #### `the_test_server_is_one_name()`
 The setting of the tests leads one name to one address and port of loopback. IPv6 is refused. Twelve wrong settings throw.
 
-#### `gift()`, `wrong_with(content)`, `written(values)`
-Private helpers: a good template as JSON, the word for what is wrong with one, and the mail of it with these values.
+#### `gift()`, `news()`, `wrong_with(content)`, `written(values)`
+Private helpers: `gift()` is a good template in the form that 1.21.0 saved, `news()` is one with rows and two languages. The others give the word for what is wrong with a template, and the mail of it with these values.
 
 #### `templates_take_only_what_they_know()`
 A template that is read and saved reads back the same. Each changed field gives its word, like `invalid_color` for `url(x)`.
@@ -162,6 +162,15 @@ A name like an address or a phone number is nothing to click, also in the finish
 
 #### `mails_have_an_end()`
 A template that is too large is refused, one that grows with its values throws `TooLarge`. Many line breaks become one empty line. Missing and too long values give their word, and `..` as the value of a link is refused.
+
+#### `templates_speak_languages()`
+One design has its texts in every language. A language is found by its name, and a missing one follows what the template says. The form of 1.21.0 reads as a template with one language.
+
+#### `parts_look_as_they_are_told()`
+Colors, sizes, corners, spaces and widths of a part stand in the HTML, and a value outside of its limits gives its word.
+
+#### `codes_keep_their_words()`
+The design of a mail with a code changes how it looks and never what it says. A picture in it takes no text, its alt is the name of the game.
 
 #### `pictures_are_only_pictures()`
 A PNG of one point: cut at every place or with any byte changed it is none, and nothing behind its end is kept.

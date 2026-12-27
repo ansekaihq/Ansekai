@@ -13,7 +13,7 @@ Ansekai is a backend for multiplayer games. Words you need first:
 
 1. **Ask the backend** over HTTP (`auth.ts`, `site-fetch.ts`, `site.ts`, `listing.ts`) and give back typed answers.
 2. **Hold words and data**: all texts in English and Turkish (`i18n.ts`, `landing.ts`, `legal.ts`), the engine pages, comparisons and guides (`pages/`), the scenes behind the headline (`hero.ts`), option lists (`modules.ts`, `countries.ts`), demo data (`site-data.ts`), starter scripts (`starter-code.ts`).
-3. **Format things for display**: money, dates, bytes, avatar letters, chart numbers (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`).
+3. **Format things for display**: money, dates, bytes, avatar letters, chart numbers, colors (`billing.ts`, `format.ts`, `initials.ts`, `metrics.ts`, `color.ts`).
 4. **Small browser tools**: load Paddle.js, measure ping, find regions, read a world file, keep a safe return address after sign in, turn Markdown into safe HTML (`paddle.ts`, `ping.ts`, `use-regions.ts`, `world-file.ts`, `return-to.ts`, `markdown.ts`).
 
 The subfolder `kumi/` (the Kumi graph compiler) is a separate module, see [frontend-kumi](../frontend-kumi/README.md). It is not covered here.
@@ -52,6 +52,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 |---|---|---|
 | `auth.ts` | Types of backend answers (`User`, `Game`, `GameDetail`, module setting types) and server-only fetchers (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--types-of-backend-answers-and-the-server-side-fetchers) |
 | `billing.ts` | Types of subscriptions, offers, balance; money and date text helpers | [part-1](part-1.md#ansekaifrontendsrclibbillingts--money-and-subscription-types-and-text-helpers) |
+| `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: colors as the color picker and the mail editor handle them | [part-1](part-1.md#ansekaifrontendsrclibcolorts-colors-and-how-well-they-can-be-read) |
 | `countries.ts` | `countryCodes` (allowed buyer countries) and `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--buyer-countries) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--small-display-helpers) |
 | `hero.ts` | The scenes behind the headline of the landing, their rules and the script that picks one: `heroScenes`, `savedScenes`, `sceneToShow`, `heroStyle`, `heroPick` | [part-1](part-1.md#ansekaifrontendsrclibherots-the-scenes-behind-the-headline-of-the-landing) |

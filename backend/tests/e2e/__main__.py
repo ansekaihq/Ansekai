@@ -145,6 +145,8 @@ PLAN = [
     Step(game_mail, game_mail.test_game_mail_reset),
     Step(game_mail, game_mail.test_game_mail_addresses),
     Step(game_mail, game_mail.test_game_mail_templates),
+    Step(game_mail, game_mail.test_game_mail_languages),
+    Step(game_mail, game_mail.test_game_mail_code_looks),
     Step(game_mail, game_mail.test_game_mail_choices),
     Step(game_mail, game_mail.test_game_mail_sdks),
     Step(game_mail, game_mail.test_game_mail_takeover),

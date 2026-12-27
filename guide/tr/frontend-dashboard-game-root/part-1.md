@@ -106,7 +106,7 @@ Her biri, noktadan sonra gösterilen bir tamamlama listesidir:
 - `physicsMembers` (`ansekai.physics`): Jolt Physics (3D) için `world`; world ve body yöntemlerini sayan uzun yardım metniyle, `maxBodies` varsayılanı 1024, en fazla 4096.
 - `physics2dMembers` (`ansekai.physics2d`): Box2D (2D) için `world`.
 - `roomsMembers` (`ansekai.rooms`): create, add, close, list.
-- `mailMembers` (`ansekai.mail`): send (bir oyuncu ve seçenekler: template, params, from ve key; true ya da false ve nedeni).
+- `mailMembers` (`ansekai.mail`): send (bir oyuncu ve seçenekler: template, params, language, from ve key; true ya da false ve nedeni).
 - `roomMembers` (`ansekai.room`): id, data, players, send, broadcast, kick, close ve bir ad alanı (namespace) olarak `sync`.
 - `syncMembers` (`ansekai.room.sync`): position, objects (senkronize nesneler; "sync" fizik/nesne eşitleme özelliğidir).
 - `pluginMembers`: rpc, on, every (bir zamanlayıcı, en fazla 60 saniye).
@@ -203,10 +203,10 @@ Kumi çizilmiş bir grafiği Luau'ya çevirir. Bu dosya, React Flow (`@xyflow/re
 Bir tuval düğümünün verisi: `{ type, values }`; `KumiNode`, `"kumi"` türünde bir React Flow düğümüdür.
 
 #### `type Shared` ve `SharedContext`
-Her düğüm görünümünün ihtiyaç duyduğu şeyler: `variables`, `connected` (bir telin ulaştığı girişler için `node:pin` kümesi), `linked` (teli olan her pin, dolu çizilir), `problems` (düğüm id'si başına mesajlar), `broken` (son sunucu hatasının düğümü), `setValue` ve `mail` (null ya da oyunun Mail sayfasında olanlar). Bir düğümü sürüklemek diğerlerini yeniden kurmasın diye context ile verilir.
+Her düğüm görünümünün ihtiyaç duyduğu şeyler: `variables`, `connected` (bir telin ulaştığı girişler için `node:pin` kümesi), `linked` (teli olan her pin, dolu çizilir), `problems` (düğüm id'si başına mesajlar), `broken` (son sunucu hatasının düğümü), `setValue` ve `mail` (null ya da oyunun şablonları ve bağlı adresleri). Bir düğümü sürüklemek diğerlerini yeniden kurmasın diye context ile verilir.
 
 #### `type Mail`
-`{ addresses, templates }`: bağlı adresler ve her şablon için adı ile virgülle birleştirilmiş parametre adları. Send mail düğümleri içindir. Cevapların `Account` ve `Listed` türleri `mail` klasöründen yalnızca tür olarak gelir.
+`{ addresses, templates }`: bağlı adresler ve her şablon için adı, virgülle birleştirilmiş parametre adları ve dilleri. Send mail düğümleri içindir. `Listed` türü ve `languageName` `mail/templates`'ten, `Account` türü `settings/mail-accounts`'tan gelir.
 
 #### `export const categoryColors`
 Düğüm kategorisi başına renk (Events, Flow, Variables, Values, Math, Logic, Text, Tables, Physics, Physics 2D, Player Data, Realtime, Files, Cache, Rooms, Mail, This room, Server). Dışa aktarılır, ama başka hiçbir dosya kullanmaz (grep).
@@ -229,6 +229,9 @@ Bir kenara görünümünü verir: taşıdığı türün rengi; exec telleri içi
 #### `function pinLook(type, linked)`
 Sınıfı (exec için kapsül, veri için halka; bağlıysa dolu) ve `--pin` CSS değişkenini döndürür.
 
+#### `function LanguageInput({ node, template, value })`
+Bir Send mail düğümünün Language girişi, ona bir tel ulaşmadığı sürece: seçili şablonun dillerini ve en başta "The first one"ı (değer yok) taşıyan bir açılır liste. Düğümde yazan ama şablonda artık olmayan bir dil listede kalır.
+
 #### `function FieldInput({ node, field, value })`
 Bir düğümün başlık alanındaki tek bir alanı çizer: boolean için onay kutusu, select için açılır liste (`variable` adlı alan grafiğin değişkenlerini, `hook` adlı alan hook'ları, aksi halde `field.options` listeler) veya metin/sayı girişi. Boş bir sayı kutusu null olur.
 Send mail'in `template` ve `from` alanları `shared.mail` üzerinde birer açılır listedir: şablon adları ve en başta "The one for codes" (boş değer) olmak üzere bağlı adresler. Düğümde yazan ama oyunda artık olmayan bir ad listede kalır, böylece okunabilir. Bir şablon seçmek gizli `params` alanına onun parametrelerini de yazar ve düğüm onların girişlerini alır.
@@ -237,7 +240,7 @@ Send mail'in `template` ve `from` alanları `shared.mail` üzerinde birer açıl
 Teli olmayan bir giriş pini için: boolean için onay kutusu, number, string veya any için bir giriş; diğer türler için (table, vector...) hiçbir şey.
 
 #### `const KumiNodeView`
-Düğüm bileşeni (memoized). Türün tanımı yoksa "Unknown node" gösterir. Bir `symbol`'ü olan düğüm (+ gibi operatörler) kompakt çizilir: girişler, sembol, bir çıkış. Diğer düğümler bir başlık (nokta, başlık; get/set variable düğümleri değişken adını gösterir), alanlar (get/set variable için yalnızca `variable` alanı, `hidden` olan bir alan asla), solda girişler, sağda çıkışlar ve alt bilgi olarak ilk sorunu gösterir. Send mail düğümü, şablonu ya da adresi Mail sayfasında artık yoksa bunu da orada söyler; şablonunun parametreleri değiştiyse onları alan bir düğme gösterir. Sorunu olan veya sunucu hatası olan bir düğüm hatalı stille çizilir. Saf (pure) düğümler ekstra bir sınıf alır.
+Düğüm bileşeni (memoized). Türün tanımı yoksa "Unknown node" gösterir. Bir `symbol`'ü olan düğüm (+ gibi operatörler) kompakt çizilir: girişler, sembol, bir çıkış. Diğer düğümler bir başlık (nokta, başlık; get/set variable düğümleri değişken adını gösterir), alanlar (get/set variable için yalnızca `variable` alanı, `hidden` olan bir alan asla), solda girişler, sağda çıkışlar ve alt bilgi olarak ilk sorunu gösterir. Send mail düğümü, Language girişinde `LanguageInput`'u gösterir. Şablonu Mail sayfasında artık yoksa ya da adresi artık bağlı değilse bunu da alt bilgide söyler; şablonunun parametreleri değiştiyse onları alan bir düğme gösterir. Sorunu olan veya sunucu hatası olan bir düğüm hatalı stille çizilir. Saf (pure) düğümler ekstra bir sınıf alır.
 
 #### `const nodeTypes`
 React Flow için `{ kumi: KumiNodeView }`.
@@ -257,7 +260,7 @@ Grafiğin değişkenler paneli: isim, tür, başlangıç değeri (boolean için 
 #### `function Canvas(props)`
 Ana düzenleyici. State: nodes, edges, variables, `showCode`, `dropped`. `first`, `start`'tan bir kez hesaplanır. `graph` (state'ten) ve `compiled` (`compile(graph, kind)`) memoize edilir. Bir effect, `onChange(graph, compiled)` işlevini yalnızca grafiğin JSON'u bir öncekinden farklıysa gönderir (böylece açmak değişiklik sayılmaz). `broken`, `nodeOfError` ile bulunur.
 - `setValue`: bir düğümün tek bir değerini günceller.
-- `mail`: grafikte bir `mail.send` düğümü olduğunda bir effect `GET /api/game/mail` ve `GET /api/game/mail/templates` ister (oyun kimliği `useParams`'tan gelir), adresleri ve şablonları tutar. Böyle bir düğümü olmayan grafik hiçbir şey istemez. Cevap gelmezse düğümler ellerindekini korur.
+- `mail`: grafikte bir `mail.send` düğümü olduğunda bir effect `GET /api/game/mail` ve `GET /api/game/mail/templates` ister (oyun kimliği `useParams`'tan gelir), adresleri, şablonları ve onların parametreleriyle dillerini tutar. Böyle bir düğümü olmayan grafik hiçbir şey istemez. Cevap gelmezse düğümler ellerindekini korur.
 - `shared`: context'i kurar (düğüm başına sorunlar, connected/linked pin kümeleri).
 - `add(def, at?)`: tuval merkezine veya verilen bir noktaya düğüm ekler; get/set variable düğümleri ilk değişkeni alır; yeni düğüm seçilir.
 - `connect(connection, known?)`: bir tel ekler; bir giriş yalnızca bir tel kabul eder ve bir exec çıkışı tek bir düğüme gider, bu yüzden aynı pindeki eski teller kaldırılır.
@@ -411,6 +414,7 @@ Tuzak: pencerenin state'i bir kez başlatılır, bu yüzden bir üst bileşen ba
 - `ExclusiveSwitch.send` tüm modül yapılandırmasını yeniden gönderir; bir modülün yapılandırmasına yeni bir alan eklerseniz onu hem buraya hem `ModuleSettings.save`'e eklemelisiniz, yoksa diğer çağrı onu sıfırlar.
 - `completions.ts` sandbox'ın elle yazılmış bir kopyasıdır. Luau sandbox'ına eklenip buraya eklenmeyen bir fonksiyon basitçe önerilmez; burada listelenip sandbox'ta olmayan bir fonksiyon önerilir ve çalışma zamanında (run time) başarısız olur.
 - Send mail düğümü, şablon seçildiği andaki parametre adlarını tutar. Sonradan eklenen ya da adı değişen bir parametre düğüme ancak üstündeki düğmeyle girer, o zamana kadar e-posta `missing_param` ile reddedilir.
+- Send mail düğümü, şablonu bir dili kaybetse de o dili tutar. E-posta o zaman, şablon ne diyorsa, ya ilk dilde gider ya da `no_language` ile hiç gitmez.
 - `starters` iki kez vardır (`script-area.tsx` ve `kumi-area.tsx`) ve aynı değerleri taşır; ikisini de uyumlu tutun.
 - Tarayıcı modu geçişleri: WebTransport ve WebSocket'ten en az biri açık kalmalıdır.
 - Kurallardaki ve değerlerdeki isimler yalnızca harf, rakam ve `_ - . :` kullanır; aksi halde sunucu 400 döner.

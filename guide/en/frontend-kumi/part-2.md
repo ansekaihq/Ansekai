@@ -211,9 +211,9 @@ The words of Luau. A parameter with such a name, like `end`, is written as `["en
 
 #### `mail` (constant, private)
 The "Send mail" node, type `mail.send`, category Mail, all kinds, shape `statement`. It is written by hand because its pins come from the template:
-- fields: `template` (a select), `from` (a select, empty is the address that sends the codes) and the hidden `params` with the names of the parameters. The editor fills both lists with what the Mail page of the game has.
-- inputs: `run`, `player`, one input `param_<name>` of type any per parameter, and the optional `key` "Only once". Outputs: `next` and `result` "Sent" (boolean).
-- code: `ansekai.mail.send(player, { from = "...", template = "...", params = { ... }, key = ... })`. `from` is left out when it is empty, `params` when the template has none and `key` when nothing is wired. An unwired player or parameter becomes `""`.
+- fields: `template` (a select), `from` (a select, empty is the address that sends the codes) and the hidden `params` with the names of the parameters. The editor fills both lists with the templates and the connected addresses of the game.
+- inputs: `run`, `player`, one input `param_<name>` of type any per parameter, the optional `language` "Language" (one of the template, its first one when none is picked) and the optional `key` "Only once". Outputs: `next` and `result` "Sent" (boolean).
+- code: `ansekai.mail.send(player, { from = "...", template = "...", language = ..., params = { ... }, key = ... })`. `from` and `language` are left out when they are empty, `params` when the template has none and `key` when it has no value. An unwired player or parameter becomes `""`.
 The node holds no text of a mail: it names a template, and the values of its parameters come from the wires.
 
 #### `services` (constant list, private)

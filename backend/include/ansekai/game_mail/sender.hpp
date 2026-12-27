@@ -15,8 +15,10 @@ namespace ansekai::game_mail
     // Read the test server of the settings, one that leads out of this machine throws
     void configure(const core::Config &config);
 
-    // Put a test in line, it goes to the owner of the game and shows a template with its samples when one is named. Empty when one of this account waits already
-    std::optional<int64_t> add_test(db::Database &database, const std::string &game_id, const std::string &account_id, const std::string &to, bool tr, const std::string &template_id = "");
+    // Put a test in line, it goes to the owner of the game. It shows a template with its samples when one is named, or a mail with a code of a kind like reset.
+    // Empty when one of this account waits already
+    std::optional<int64_t> add_test(db::Database &database, const std::string &game_id, const std::string &account_id, const std::string &to, const std::string &language,
+                                    const std::string &template_id = "", const std::string &codes = "");
 
     // What became of a test: its state, the stage and the three digits. Empty when there is none
     struct TestState

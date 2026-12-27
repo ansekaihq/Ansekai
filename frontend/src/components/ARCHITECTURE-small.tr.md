@@ -4,7 +4,7 @@ Sembol ayrıntıları: [part-1.md](../../../guide/tr/frontend-components-small/p
 
 ## Parçalar ve nasıl konuşurlar
 
-`frontend/src/components` altında altı klasör. Birbirlerini pek içe aktarmazlar. Tek bağlar şunlar: `SideMenu`, `Arrow` kullanır; `Select`, `SmoothScroll` tekerleğine karışmasın diye `data-lenis-prevent` koyar; `IrisTransition` ile `irisNavigate` bir window olayıyla konuşur; `ScrollWorld`, `ParticleStage`'e bir ref verir, o da `buildField` çağırır; `Article`, `Slider`, `Fold` ve `PageLinks` kullanır.
+`frontend/src/components` altında altı klasör. Birbirlerini pek içe aktarmazlar. Tek bağlar şunlar: `SideMenu`, `Arrow` kullanır; `Select`, `SmoothScroll` tekerleğine karışmasın diye `data-lenis-prevent` koyar; `ColorPicker`, `lib/color` ile hesaplar ve düğmesinin çevresindeki en yakın `data-panel`'in yanına açılır; `IrisTransition` ile `irisNavigate` bir window olayıyla konuşur; `ScrollWorld`, `ParticleStage`'e bir ref verir, o da `buildField` çağırır; `Article`, `Slider`, `Fold` ve `PageLinks` kullanır.
 
 ```
 app/layout.tsx -> CookieNotice, IrisTransition, SmoothScroll
@@ -65,7 +65,7 @@ Yasal sayfa: server component; `lib` içinden `getSite()`, `siteOrigin()`, `lega
 
 ## Durum ve nerede durduğu
 
-- Yalnızca bellek (React state, ref): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` ref'leri (`closed`, `stuck`, `pointer`), `Slider` (`cuts`, `held` ve `touched` ref'leri), `Fold` (süren animasyon, öğedeki `data-closing`).
+- Yalnızca bellek (React state, ref): `SpendLimit` (`overage`, `text`, `pending`, `message`), `Select` (`open`, `active`, `place`), `ColorPicker` (`open`, `place`, `hsv`, `typed`; rengin kendisi çağırandadır), `Reveal` (`visible`), `ScrollWorld` (`stop`, progress ref), `IrisTransition` ref'leri (`closed`, `stuck`, `pointer`), `Slider` (`cuts`, `held` ve `touched` ref'leri), `Fold` (süren animasyon, öğedeki `data-closing`).
 - Tarayıcı depolaması: `localStorage` anahtarı `ansekai-cookie-notice` (çerez bildirimi görüldü). `lib/return-to` kaydedilen dönüş adresini tutar (anahtar `ansekai-return`); `ReturnAfterSignIn` onu tüketir.
 - Veritabanı: burada yok. Harcama limitini billing rotalarının arkasındaki backend saklar.
 - Dosyalar: yok.
@@ -81,6 +81,7 @@ Tek tarayıcı iş parçacığı, kilit yok. Zamanlayıcılar (iris ve çerez bi
 - `CookieNotice`: engellenmiş `localStorage` yakalanır; bildirim sonraki ziyarette yine görünür.
 - `IrisTransition`: `stuckMs` zamanlayıcısı siyah ekranı önler.
 - `ParticleStage`: WebGL yoksa küre yok, sayfa çalışır.
+- `ColorPicker`: damlalığı olmayan bir tarayıcıda onun düğmesi görünmez. Henüz renk olmayan bir kod hiçbir şeyi değiştirmez.
 - `lib/pages` sayfaları: betik olmadan da bütün metin oradadır. O zaman `Slider` resimlerini eşit parçalarla gösterir, `Fold` düz bir `details` olur.
 - İçeriği ya da dünyası olmayan bir sayfa derlemeyi durdurur.
 - `Reveal` ve motion parçaları: azaltılmış harekette son hal gösterilir.
@@ -101,7 +102,7 @@ Tek tarayıcı iş parçacığı, kilit yok. Zamanlayıcılar (iris ve çerez bi
 - Küre 110000 noktadır; yalnızca bölüm bir ekran uzaktayken kurulur (`rootMargin: "100% 0px"`); piksel oranı 1.75 ile sınırlı; ekran dışındayken kare döngüsü durur.
 - `TiltCard` CSS değişkenleri yazar, her harekette React yeniden çizimi yok.
 - `ScrollWorld` ilerleme için ref kullanır, state yalnızca durak değişince değişir.
-- `Select`, listesini portal ile `document.body` içine çizer.
+- `Select` listesini, `ColorPicker` panelini portal ile `document.body` içine çizer.
 - `lib/pages` sayfaları sunucuya proxy'nin sorusundan başka bir işe mal olmaz. Geniş resimleri üç boyda gelir, uyanı yüksek öncelikle istenir; yakın resimler Next'in optimizer'ından geçer ve yaklaşınca yüklenir.
 
 ## Testler

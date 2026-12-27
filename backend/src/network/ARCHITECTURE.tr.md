@@ -83,7 +83,7 @@ panel -> games/routes.cpp (main)
 tarayıcı -> main  /api/game/...  (giriş yapmış sahip)
    router.set_forward -> homes::forward
         home ölü -> 503 node_down;  pending -> 503 game_pending
-        değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> passed_on: status ve baytlar, JSON ya da dosya olarak, asla bir sayfa olarak değil
+        değilse call_member(home, aynı method/path/gövde, 60 sn ticket) -> passed_on: status ve baytlar, JSON, PNG ya da dosya olarak, asla bir sayfa olarak değil
              oyunun mail hesaplarında bir değişiklik -> game_mail::tell_owner: sahibe sitenin bir maili
 oyun istemcisi -> main'e uzak oyunun key'i ile -> homes::misdirected -> 421 wrong_home (+ home), home ağın dışındaysa 503 node_down
 ```

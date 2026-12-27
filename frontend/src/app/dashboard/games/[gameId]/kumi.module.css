@@ -411,7 +411,8 @@
 }
 
 .pin > span {
-  min-width: 1rem;
+  min-width: min-content;
+  overflow-wrap: break-word; /* A name goes over two lines between its words and never inside of one */
   font-weight: 600;
 }
 

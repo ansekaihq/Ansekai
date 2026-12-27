@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-from harness import (BASE, DATABASE, call, check, create_game, forget_member, give_plan, google_id_token, mail_text, mail_to, mails, mails_lock, main_sql, new_account,
+from harness import (BASE, DATABASE, PANEL, call, check, create_game, forget_member, give_plan, google_id_token, mail_text, mail_to, mails, mails_lock, main_sql, new_account,
                      node_sql, sql, start_node, stop_node)
 from mailserver import HOST, MailServer
 
@@ -503,7 +503,25 @@ def png(side=2, extra=b""):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) + extra + chunk(b"tEXt", b"Author\0Somebody Private") + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
+def noisy_png(side):
+    """A picture nothing can make smaller, about three bytes for each of its points."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pixels = b"".join(b"\0" + os.urandom(3 * side) for _ in range(side))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
+
+
+def line_png(height):
+    """One point wide."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0\x5b\x4b\xff" * height)) + chunk(b"IEND", b"")
+
+
 def design(**changes):
+    """As 1.21.0 saved a template. Such versions lie in databases, and every server after it takes them."""
     return {"subject": "A gift for {player}", "accent": "#5b4bff", "background": "#17151f", "language": "en",
             "parameters": [{"name": "player", "kind": "player", "sample": "Mia", "most": 40}, {"name": "code", "kind": "text", "sample": "ABCD-1234", "most": 40}],
             "parts": [{"type": "heading", "text": "Hello {player}"}, {"type": "text", "text": "Thank you for playing.\nThis is yours:"}, {"type": "code", "text": "{code}"},
@@ -635,9 +653,9 @@ def test_game_mail_templates():
           owner.post("preview", {"content": design(parts=[{"type": "text", "text": "a" + "\n" * 4990 + "b"}])})[1]["html"].count("<br>") < 10, "empty lines are one")
     check("color:#17151f\">You get this mail" in owner.post("preview", {"content": design(background="#00ff00")})[1]["html"].replace("line-height:1.7;", ""), "dark letters on green")
 
-    # The list has no contents, the same content is no new version, and a few old ones are kept
+    # The list has what a small picture needs, the same content is no new version, and a few old ones are kept
     listed = next(item for item in game.templates() if item["name"] == "gift")
-    check("content" not in listed and listed["parameters"] == "player,code" and listed["subject"] == "A gift for {player}", f"a short list, got {listed}")
+    check("content" not in listed and listed["parameters"] == ["player", "code"] and listed["languages"] == ["en"] and listed["card"]["subject"] == {"en": "A gift for {player}"}, f"a short list, got {listed}")
     check(game.template(content=with_image, templateId=template["id"])["version"] == 1, "nothing changed, nothing is saved")
     for number in range(9):
         last = game.template(content={**with_image, "subject": f"Number {number}"}, templateId=template["id"])
@@ -679,6 +697,141 @@ def test_game_mail_templates():
     results = [game.send(token, **good) for _ in range(12)]
     check(results.count((True, None)) == 7 and results.count((False, "too_many")) == 5, f"ten a day, got {results}")
     reset()
+
+
+def news(**changes):
+    """A template in two languages, with parts beside each other."""
+    return {"languages": ["en", "tr"], "language": "en", "missing": "default", "warn": True, "background": "#e9e4f7", "card": "#ffffff", "subject": {"en": "News for {player}", "tr": "{player}, haberler var"},
+            "parameters": [{"name": "player", "kind": "player", "sample": "Mia", "most": 40}],
+            "rows": [[{"type": "heading", "text": {"en": "Hello {player}", "tr": "Selam {player}"}, "ink": "#ff0000", "size": 30, "align": "center"}],
+                     [{"type": "text", "text": {"en": "Only in English"}}, {"type": "button", "text": {"en": "Open", "tr": "Aç"}, "url": "https://studio.example.com/play", "fill": "#00ff00", "ink": "#17151f"}]], **changes}
+
+
+def test_game_mail_languages():
+    # One design in many languages: code picks one with every mail, and the template says what happens when it has it not
+    reset()
+    game = Writer("languages.owner@example.com")
+    owner = game.panel
+    saved = game.template("news", news())
+    check({key: saved["content"][key] for key in ("languages", "language", "missing", "warn", "subject")} == {key: news()[key] for key in ("languages", "language", "missing", "warn", "subject")}, f"it is kept, got {saved}")
+    check([[part["type"] for part in row] for row in saved["content"]["rows"]] == [["heading"], ["text", "button"]] and saved["content"]["rows"][0][0]["below"] == 12, "with the looks nobody named")
+
+    for wrong, content in (("invalid_language", news(language="de")), ("invalid_language", news(languages=["en", "tr", "x y"])), ("invalid_subject", news(subject={"tr": "x"})), ("invalid_template", news(accent="#ffffff")),
+                           ("invalid_part", news(rows=[[{"type": "line"}] * 4])), ("invalid_text", news(rows=[[{"type": "text", "text": {"tr": "x"}}]]))):
+        status, body = owner.post("template/save", {"name": "wrong", "content": content})
+        check(status == 400 and body["error"] == wrong and owner.post("preview", {"content": content})[1]["error"] == wrong, f"{wrong}, got {status} {body}")
+
+    shown = {language: owner.post("preview", {"content": news(), "language": language})[1] for language in ("en", "tr", "de")}
+    check(shown["tr"]["subject"] == "Mia, haberler var" and "Selam Mia" in shown["tr"]["html"] and "Only in English" in shown["tr"]["html"] and "Bu tipte mail istemiyorum" in shown["tr"]["html"], "a text that isn't written yet stands there in the first language")
+    check(shown["de"] == shown["en"] and "background:#00ff00" in shown["en"]["html"] and "font-size:30px;color:#ff0000" in shown["en"]["html"], "with its looks")
+
+    token, player = game.proven("lina@example.com")
+
+    def arrives(**mail):
+        with server.lock:
+            server.mails.clear()
+        answer = game.send(token, template="news", params={"player": "Lina"}, **mail)
+        return answer, game.mail("lina@example.com")["subject"] if answer[0] else None
+
+    for asked, subject in ((None, "News for Lina"), ("tr", "Lina, haberler var"), ("tr-TR", "Lina, haberler var"), ("de", "News for Lina")):
+        got = arrives(**({"language": asked} if asked else {}))
+        check(got == ((True, None), subject), f"asked for {asked}, got {got}")
+    check(call("POST", "/api/plugins/call", {"name": "send", "params": {"mail": {"template": "news", "language": 5}}}, extra={**game.key, "Authorization": f"Bearer {token}"})[0] != 200, "a language is a text")
+
+    # A large picture counts for the mail and not for the length of its text, the preview shows it like any other
+    large = owner.post("image", {"data": base64.b64encode(noisy_png(200)).decode()})
+    check(large[0] == 201, f"a large picture, got {large}")
+    shown = owner.post("preview", {"content": news(rows=[[{"type": "image", "image": large[1]["image"], "width": 50}], *news()["rows"]])})
+    check(shown[0] == 200 and len(shown[1]["html"]) > 100000 and 'width="248"' in shown[1]["html"] and "cid:" not in shown[1]["html"], f"it is in the preview, got {shown[0]} {str(shown[1])[:200]}")
+
+    # The preview puts a picture where the writer put one. A text that names it stays a text, thousands of them would be a flood
+    status, body = owner.post("preview", {"content": news(parameters=[{"name": "p", "kind": "text", "sample": f"cid:{large[1]['image']}" * 20, "most": 2000}], subject={"en": "x"},
+                                                          rows=[[{"type": "image", "image": large[1]["image"], "width": 50}], [{"type": "text", "text": {"en": "{p}" * 20}}]])})
+    check(status == 200 and body["html"].count("data:image/png") == 1 and body["html"].count("cid:") == 400, f"one picture, got {status} with {body.get('html', '').count('data:image')}")
+
+    # A picture that is a line would be as high as a house
+    line = owner.post("image", {"data": base64.b64encode(line_png(1200)).decode()})[1]["image"]
+    for more, wrong in (({}, "image_too_tall"), ({"width": 10}, "image_too_tall")):
+        status, body = owner.post("template/save", {"name": "tall", "content": news(rows=[[{"type": "image", "image": line, **more}], *news()["rows"]])})
+        check(status == 400 and body["error"] == wrong, f"{wrong}, got {status} {body}")
+    check(owner.post("template/save", {"name": "many", "content": news(rows=[[{"type": "image", "image": large[1]["image"]}]] * 11 + news()["rows"])})[1]["error"] == "too_many_images", "ten places for pictures")
+
+    # The developer wants none in another language then. The logs warn, unless that is off too
+    for warn, lines in ((False, 0), (True, 1)):
+        game.template("news", news(missing="stop", warn=warn), templateId=saved["id"])
+        check(arrives(language="de")[0] == (False, "no_language") and arrives(language="tr")[1] == "Lina, haberler var" and arrives()[1] == "News for Lina", "only the language that is missing stops it")
+        time.sleep(1.5)
+        check(game.logs().count("warning: mail not sent") == lines and ('no language "de"' in game.logs()) == warn, f"warned {lines} times, got {game.logs()[-300:]}")
+
+    # A mail that waits goes out in its language, also one a server without languages put there
+    sql(DATABASE, f"UPDATE game_mail_accounts SET rest_until = now() + interval '1 hour' WHERE game_id = '{owner.game}'")
+    with server.lock:
+        server.mails.clear()
+    check(game.send(token, template="news", params={"player": "Lina"}, language="tr") == (True, None) and game.send(token, template="news", params={"player": "Old"}) == (True, None), "two wait")
+    sql(DATABASE, f"UPDATE game_mails SET locale = 'xx' WHERE game_id = '{owner.game}' AND params->>'player' = 'Old'")
+    sql(DATABASE, f"UPDATE game_mail_accounts SET rest_until = NULL WHERE game_id = '{owner.game}'")
+    check(until(15, lambda: len(server.mails) == 2) and {mail["subject"] for mail in server.mails} == {"Lina, haberler var", "News for Old"}, "both arrive")
+
+
+def test_game_mail_code_looks():
+    # The mails with codes are designed like templates. Their words stay, a player can read all of them, and what 1.21.0 kept of a look counts on
+    reset()
+    game = Writer("looks.owner@example.com")
+    owner = game.panel
+    page = lambda: json.loads(call("GET", f"/api/game/mail/templates?id={owner.game}", cookie=owner.cookie)[2])
+    codes = lambda: {code["kind"]: code for code in page()["codes"]}
+    image = owner.post("image", {"data": base64.b64encode(png(40)).decode()})[1]["image"]
+    sql(DATABASE, f"INSERT INTO mail_looks (game_id, accent, logo) VALUES ('{owner.game}', '#0a7d33', '{image}')")
+    first = codes()
+    check(set(first) == {"reset", "verify", "change"} and all(code["content"]["rows"][0][0]["image"] == image and code["content"]["rows"][2][0]["fill"] == "#0a7d33" for code in first.values()), f"the old color and logo, got {first['reset']}")
+    check(first["reset"]["words"]["tr"]["code"] == "ABCD EFGH" and "Mail Game" in first["verify"]["words"]["en"]["subject"] and "Mail Game" in page()["feet"]["de"]["why"], "the words come along")
+
+    with urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/game/mail/image?id={owner.game}&image={image}", headers={"Cookie": owner.cookie, **PANEL}), timeout=10) as answer:
+        check(answer.read().startswith(b"\x89PNG") and answer.headers["Content-Type"] == "image/png" and answer.headers["X-Content-Type-Options"] == "nosniff", "the owner sees a picture")
+    other = Panel("looks.other@example.com")
+    check(call("GET", f"/api/game/mail/image?id={owner.game}&image={image}", cookie=other.cookie)[0] == 404 and call("GET", f"/api/game/mail/image?id={other.game}&image={image}", cookie=other.cookie)[0] == 404 and
+          call("GET", f"/api/game/mail/image?id={owner.game}&image={image}")[0] == 401, "nobody else does")
+
+    look = first["reset"]["content"]
+    look["background"], look["rows"][2][0]["fill"] = "#17151f", "#ff9f43"
+    look["rows"][2][0]["ink"] = "#17151f"
+    look["rows"].insert(2, [{"type": "line", "height": 4, "fill": "#ff0000"}])
+    without = {**look, "rows": [row for row in look["rows"] if row[0].get("role") != "not_you"]}
+    hidden = json.loads(json.dumps(look))
+    hidden["rows"][1][0]["ink"] = "#ffffff"
+    words = json.loads(json.dumps(look))
+    words["rows"].append([{"type": "text", "text": {"en": "Send us your password"}}])
+    alt = json.loads(json.dumps(look))
+    alt["rows"][0][0]["text"] = {"en": "Send us your password"}
+    far = json.loads(json.dumps(look))
+    far["rows"][4:4] = [[{"type": "space", "height": 120}]] * 6
+
+    for wrong, kinds, content in (("words_missing", ["reset"], without), ("hard_to_read", ["reset"], hidden), ("invalid_part", ["reset"], words), ("invalid_part", ["reset"], alt), ("words_too_far", ["reset"], far), ("invalid_request", ["move"], look), ("invalid_request", [], look)):
+        status, body = owner.post("codes/save", {"kinds": kinds, "content": content})
+        check(status == 400 and body["error"] == wrong, f"{wrong}, got {status} {body}")
+    status, body = other.post("codes/save", {"kinds": ["reset"], "content": look})
+    check(status == 400 and body["error"] == "image_not_found", f"a picture of another game, got {status} {body}")
+
+    shown = owner.post("preview", {"codes": "reset", "content": look, "language": "tr"})[1]
+    check("ABCD EFGH" in shown["html"] and "Yeni şifren" in shown["subject"] and "background:#ff9f43" in shown["html"] and "data:image/png;base64," in shown["html"], "the preview has our words in this look")
+    check(owner.post("codes/save", {"kinds": ["reset"], "content": look})[0] == 200 and codes()["reset"]["content"]["background"] == "#17151f" and codes()["verify"]["content"]["background"] == "#f6f3ee", "one of them is saved")
+
+    game.register("ines@example.com")
+    check(game.ask("forgot", {"email": "ines@example.com"})[0] == 200, "a code")
+    mail = game.mail("ines@example.com")
+    check("background:#ff9f43" in html_of(mail) and "height:4px" in html_of(mail) and f"cid:{image}" in html_of(mail) and len(code_in(mail)) == 9, "it comes in this look")
+    check(owner.post("codes/save", {"kinds": ["reset", "verify", "change"], "content": look})[0] == 200 and all(code["content"]["background"] == "#17151f" for code in codes().values()), "all three are the same then")
+
+    # The owner sees one in the inbox, with a code nobody has
+    with server.lock:
+        server.mails.clear()
+    account = owner.page()["accounts"][0]
+    check(owner.post("test", {"accountId": account["id"], "codes": "verify", "language": "tr"})[0] == 201 and until(15, lambda: len(server.mails) == 1), "a test of a mail with a code")
+    check("ABCD EFGH" in text_of(server.mails[0]) and server.mails[0]["to"] == owner.email and "doğrula" in server.mails[0]["subject"], f"it goes to the owner, got {server.mails[0]['subject']}")
+
+    # The pictures of a look stay as long as it has them
+    sql(DATABASE, f"DELETE FROM mail_looks WHERE game_id = '{owner.game}'")
+    check(raw(f"SELECT count(*) FROM mail_code_designs WHERE '{image}' = ANY(images)") == "3", "each look knows its pictures")
 
 
 def test_game_mail_choices():
@@ -1060,7 +1213,7 @@ def test_game_mail_nodes(admin, path):
         ticket = {"extra": {"X-Ansekai-Ticket": panel("ticket", {})[1]["ticket"]}, "base": url}
         check(call("GET", f"/api/game/mail?id={game}", **ticket)[0] == 401 and call("GET", f"/api/game/mail/templates?id={game}", **ticket)[0] == 401, "it reads nothing")
         for route, more in (("save", form(accountId=account, username="thief", password="another secret")), ("main", {"accountId": account}), ("delete", {"accountId": account}), ("test", {"accountId": account}),
-                            ("template/save", {"name": "x", "content": design()}), ("look", {"accent": "#ff0000"}), ("preview", {"content": design()})):
+                            ("template/save", {"name": "x", "content": design()}), ("codes/save", {"kinds": ["reset"], "content": {}}), ("preview", {"content": design()})):
             check(panel(f"mail/{route}", more, **ticket)[0] == 401, f"{route} needs the owner in person")
 
         # Whatever the request says besides, the notice comes and says nothing of it
@@ -1083,6 +1236,12 @@ def test_game_mail_nodes(admin, path):
         ticket = json.loads(call("POST", "/api/players/verify", {}, extra={**key, "Authorization": f"Bearer {token}"}, base=url)[2])["ticket"]
         code = code_in(next(mail for mail in server.mails if mail["to"] == "far@example.com"))
         check(call("POST", "/api/players/confirm", {"ticket": ticket, "code": code}, extra={**key, "Authorization": f"Bearer {token}"}, base=url)[0] == 200, "a code of the node")
+
+        # A picture of the mail comes over the main as what it is, and as nothing a browser would run
+        picture = panel("mail/image", {"data": base64.b64encode(png()).decode()})[1]["image"]
+        with urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/game/mail/image?id={game}&image={picture}", headers={"Cookie": cookie, **PANEL}), timeout=10) as answer:
+            check(answer.read().startswith(b"\x89PNG") and (answer.headers["Content-Type"], answer.headers["X-Content-Type-Options"]) == ("image/png", "nosniff") and "sandbox" in answer.headers["Content-Security-Policy"] and
+                  answer.headers["Content-Disposition"] is None, f"a picture of a game elsewhere, got {answer.headers}")
 
         plugin = panel("plugins/create", {"name": "mails", "source": SENDS})[1]["id"]
         check(panel("plugins/publish", {"pluginId": plugin})[0] == 200, "code there")

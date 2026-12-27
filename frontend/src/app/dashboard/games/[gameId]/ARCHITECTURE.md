@@ -60,7 +60,7 @@ turn Kumi off: ConfirmDialog --> keep the Luau Kumi wrote, drop the graph
 
 A mail in a graph (`KumiArea`):
 ```
-graph has a mail.send node --> GET /api/game/mail + /api/game/mail/templates --> shared.mail (addresses, templates with their parameters)
+graph has a mail.send node --> GET /api/game/mail + /api/game/mail/templates --> shared.mail (addresses, templates with their languages and parameters)
 pick a template --> values.template and the hidden values.params --> one input per parameter
 template changed later --> a button on the node takes the new parameters
 ```
@@ -101,7 +101,7 @@ Two browser tabs saving the same module overwrite each other (whole config is se
 - Trusts: the backend to authenticate the developer and check the game owner (unclear: not read here). The page itself is only a convenience layer.
 - Front end checks are convenience only: name `maxLength` 256, rule limits (200 access rules, 10 rate rules), exclusive wait 0 to 30 days, JSON validity, typing the exact game name before delete. The backend must enforce them (it answers 400, 409, 423).
 - `<fieldset disabled>` is not security; the backend lock (423) is.
-- No secrets are stored in the browser. `completions.ts` lists only public sandbox names. A Send mail node holds the name of a template and an address of the game, never a password or a text of a mail.
+- No secrets are stored in the browser. `completions.ts` lists only public sandbox names. A Send mail node holds the name of a template, a language and an address of the game, never a password or a text of a mail.
 
 ## Performance limits
 

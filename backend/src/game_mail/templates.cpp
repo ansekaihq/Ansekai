@@ -8,13 +8,14 @@
 #include <algorithm>
 #include <format>
 #include <iostream>
+#include <map>
 
 /**
  * Usings
  */
 using ansekai::db::Database;
 using ansekai::game_mail::Listed;
-using ansekai::game_mail::Look;
+using ansekai::game_mail::Part;
 using ansekai::game_mail::Stored;
 using ansekai::game_mail::Template;
 using json = nlohmann::json;
@@ -28,6 +29,8 @@ constexpr int kKeptNames = 20;    // Of a template
 constexpr int kKeptVersions = 5; // Of a template, beside the ones a mail waits with
 constexpr std::size_t kMaxImageBytes = 200 * 1000;
 constexpr int kMaxImagesOfMail = 300 * 1000; // Together: every mail carries them
+constexpr double kHighestPicture = 1000;     // Points, as it is drawn
+constexpr double kFarthestApart = 700;       // Points of pictures and spaces in a mail with a code: who never asked for it has to see the line that says so
 
 namespace
 {
@@ -84,6 +87,51 @@ namespace
                        {game_id, std::to_string(kKeptNames * kMostTemplates)});
     }
 
+    // The pictures of a mail as an array of PostgreSQL. A picture of another game would leave with the mails of this one, and all of them travel in every mail.
+    // One that is as narrow as a line would be drawn as high as a house and push everything below it out of sight
+    std::string pictures_of(Database &database, const std::string &game_id, const Template &content, bool codes, std::string &wrong)
+    {
+        std::map<std::string, double> shapes; // Their heights for a width of one
+        std::string ids = "{";
+        int bytes = 0;
+
+        for (const std::string &image : ansekai::game_mail::images_of(content))
+        {
+            auto rows = database.query("SELECT width, height, octet_length(data) FROM mail_images WHERE id = $1 AND game_id = $2", {image, game_id});
+
+            if (rows.empty())
+            {
+                wrong = "image_not_found";
+                return "";
+            }
+
+            shapes.emplace(image, std::stod(*rows.front()[1]) / std::max(std::stod(*rows.front()[0]), 1.0));
+            bytes += std::stoi(*rows.front()[2]);
+            ids += (ids.size() > 1 ? "," : "") + image;
+        }
+
+        double apart = 0; // What stands between the words of a mail with a code
+
+        for (const auto &beside : content.rows)
+        {
+            double highest = 0;
+
+            for (const Part &part : beside)
+            {
+                double height = part.type == Part::Type::Image ? ansekai::game_mail::place_of(beside.size()) * part.width / 100.0 * shapes.at(part.image) : 0;
+
+                wrong = wrong.empty() && height > kHighestPicture ? "image_too_tall" : wrong;
+                highest = std::max(highest, height + part.above + part.below + (part.type == Part::Type::Space ? part.height : 0));
+            }
+
+            apart += highest;
+        }
+
+        wrong = !wrong.empty() ? wrong : bytes > kMaxImagesOfMail ? "images_too_large" : codes && apart > kFarthestApart ? "words_too_far" : "";
+
+        return ids + "}";
+    }
+
     void one_at_a_time(Database &database, const std::string &game_id)
     {
         ansekai::db::line_up(database, "game mail " + game_id);
@@ -97,12 +145,11 @@ std::vector<Listed> ansekai::game_mail::templates(Database &database, const std:
 {
     std::vector<Listed> found;
 
-    for (const auto &row : database.query("SELECT t.id, t.name, t.version, to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), v.content->>'subject', v.content->>'accent', "
-                                          "(SELECT COALESCE(string_agg(p->>'name', ',' ORDER BY place), '') FROM jsonb_array_elements(v.content->'parameters') WITH ORDINALITY AS list (p, place)) "
+    for (const auto &row : database.query("SELECT t.id, t.name, t.version, to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), v.content::text "
                                           "FROM mail_templates t JOIN mail_template_versions v ON v.template_id = t.id AND v.version = t.version WHERE t.game_id = $1 ORDER BY t.name",
                                           {game_id}))
     {
-        found.push_back({*row[0], *row[1], std::stoi(*row[2]), *row[3], row[4].value_or(""), row[5].value_or(""), *row[6], 0});
+        found.push_back({*row[0], *row[1], std::stoi(*row[2]), *row[3], content_of(*row[4]), 0});
     }
 
     // Read once for all of them, each of the three ways to say no by its own index
@@ -177,7 +224,10 @@ std::string ansekai::game_mail::save_template(Database &database, const std::str
     // One that can't be sent with its own samples can't be sent at all
     try
     {
-        write_template(content, samples(content), {}, {});
+        for (const std::string &language : content.languages)
+        {
+            write_template(content, language, samples(content), {}, {});
+        }
     }
     catch (const TooLarge &)
     {
@@ -187,27 +237,12 @@ std::string ansekai::game_mail::save_template(Database &database, const std::str
     db::Transaction transaction(database);
     one_at_a_time(database, game_id);
 
-    // A picture of another game would leave with the mails of this one
-    auto wanted = images_of(content);
+    std::string wrong;
+    std::string ids = pictures_of(database, game_id, content, false, wrong);
 
-    for (const std::string &image : wanted)
+    if (!wrong.empty())
     {
-        if (database.query("SELECT 1 FROM mail_images WHERE id = $1 AND game_id = $2", {image, game_id}).empty())
-        {
-            return "image_not_found";
-        }
-    }
-
-    std::string ids = "{";
-
-    for (const std::string &image : wanted)
-    {
-        ids += (ids.size() > 1 ? "," : "") + image;
-    }
-
-    if (std::stoi(*database.query("SELECT COALESCE(sum(octet_length(data)), 0) FROM mail_images WHERE id = ANY($1::uuid[])", {ids + "}"}).front()[0]) > kMaxImagesOfMail)
-    {
-        return "images_too_large";
+        return wrong;
     }
 
     if (!database.query("SELECT 1 FROM mail_templates WHERE game_id = $1 AND name = $2 AND id::text <> $3", {game_id, name, id}).empty())
@@ -254,7 +289,7 @@ std::string ansekai::game_mail::save_template(Database &database, const std::str
     id = *saved.front()[0];
     remember_name(database, game_id, id, name);
     database.query("INSERT INTO mail_template_versions (template_id, game_id, version, content, images) VALUES ($1, $2, $3::int, $4::jsonb, $5::uuid[])",
-                   {id, game_id, *saved.front()[1], text, ids + "}"});
+                   {id, game_id, *saved.front()[1], text, ids});
     database.query("DELETE FROM mail_template_versions v WHERE v.template_id = $1 AND v.version <= $2::int - $3::int "
                    "AND NOT EXISTS (SELECT 1 FROM game_mails m WHERE m.template_id = v.template_id AND m.template_version = v.version AND m.state = 'waiting')",
                    {id, *saved.front()[1], std::to_string(kKeptVersions)});
@@ -323,35 +358,50 @@ std::map<std::string, std::string> ansekai::game_mail::images(Database &database
 }
 
 /**
- * How the mails with codes look
+ * How the mails with codes of a kind look
  */
-Look ansekai::game_mail::look(Database &database, const std::string &game_id)
+Template ansekai::game_mail::code_look(Database &database, const std::string &game_id, const std::string &kind)
 {
-    auto rows = database.query("SELECT accent, COALESCE(logo::text, '') FROM mail_looks WHERE game_id = $1", {game_id});
+    auto saved = database.query("SELECT content::text FROM mail_code_designs WHERE game_id = $1 AND kind = $2", {game_id, kind == "move" ? "change" : kind});
+    std::string wrong;
 
-    return rows.empty() ? Look{} : Look{*rows.front()[0], *rows.front()[1]};
+    if (auto design = saved.empty() ? std::nullopt : read_code_design(core::parse_json(*saved.front()[0]), wrong))
+    {
+        return std::move(*design);
+    }
+
+    // Nobody designed it yet: the color and the logo a game picked in 1.21.0, which was 56 points high
+    auto picked = database.query("SELECT l.accent, COALESCE(i.id::text, ''), COALESCE(56 * 100 * i.width / (496 * greatest(i.height, 1)), 30) FROM mail_looks l LEFT JOIN mail_images i ON i.id = l.logo "
+                                 "WHERE l.game_id = $1",
+                                 {game_id});
+
+    return picked.empty() ? code_design() : code_design(*picked.front()[0], *picked.front()[1], std::stoi(*picked.front()[2]));
 }
 
 /**
  * Save how they look
  */
-std::string ansekai::game_mail::save_look(Database &database, const std::string &game_id, const Look &look)
+std::string ansekai::game_mail::save_code_look(Database &database, const std::string &game_id, const std::vector<std::string> &kinds, const Template &design)
 {
-    bool color = look.accent.size() == 7 && look.accent[0] == '#' &&
-                 std::ranges::all_of(look.accent.substr(1), [](char sign) { return (sign >= '0' && sign <= '9') || (sign >= 'a' && sign <= 'f'); });
+    db::Transaction transaction(database);
+    one_at_a_time(database, game_id);
 
-    if (!color)
+    std::string wrong;
+    std::string ids = pictures_of(database, game_id, design, true, wrong);
+
+    if (!wrong.empty())
     {
-        return "invalid_color";
+        return wrong;
     }
 
-    if (!look.logo.empty() && (!core::is_uuid(look.logo) || database.query("SELECT 1 FROM mail_images WHERE id = $1 AND game_id = $2", {look.logo, game_id}).empty()))
+    for (const std::string &kind : kinds)
     {
-        return "image_not_found";
+        database.query("INSERT INTO mail_code_designs (game_id, kind, content, images) VALUES ($1, $2, $3::jsonb, $4::uuid[]) "
+                       "ON CONFLICT (game_id, kind) DO UPDATE SET content = EXCLUDED.content, images = EXCLUDED.images, updated_at = now()",
+                       {game_id, kind, template_json(design).dump(), ids});
     }
 
-    database.query("INSERT INTO mail_looks (game_id, accent, logo) VALUES ($1, $2, NULLIF($3, '')::uuid) ON CONFLICT (game_id) DO UPDATE SET accent = $2, logo = NULLIF($3, '')::uuid",
-                   {game_id, look.accent, look.logo});
+    transaction.commit();
 
     return "";
 }
@@ -368,5 +418,6 @@ void ansekai::game_mail::clean_templates(Database &database)
     // A day for a picture that was put up and whose template isn't saved yet
     database.query("DELETE FROM mail_images WHERE ctid = ANY(ARRAY(SELECT i.ctid FROM mail_images i WHERE i.created_at < now() - interval '1 day' "
                    "AND NOT EXISTS (SELECT 1 FROM mail_looks l WHERE l.game_id = i.game_id AND l.logo = i.id) "
+                   "AND NOT EXISTS (SELECT 1 FROM mail_code_designs d WHERE d.game_id = i.game_id AND i.id = ANY(d.images)) "
                    "AND NOT EXISTS (SELECT 1 FROM mail_template_versions v WHERE v.game_id = i.game_id AND i.id = ANY(v.images)) LIMIT 200))");
 }

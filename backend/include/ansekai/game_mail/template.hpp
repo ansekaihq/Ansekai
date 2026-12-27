@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -29,6 +30,9 @@ namespace ansekai::game_mail
         std::size_t most = 100;    // Letters
     };
 
+    // One text in each language that has it, by the name of the language like tr or pt-BR
+    using Texts = std::map<std::string, std::string>;
+
     struct Part
     {
         enum class Type
@@ -43,19 +47,35 @@ namespace ansekai::game_mail
         };
 
         Type type = Type::Text;
-        std::string text;  // Of a button its label, of a picture what it shows
-        std::string url;   // Of a button
-        std::string image; // The id of a picture
+        Texts text = {};        // Of a button its label, of a picture what it shows
+        std::string url = {};   // Of a button
+        std::string image = {}; // The id of a picture
+        std::string role = {};  // In a mail with a code: which of the words of this server stands here
+
+        // How it looks. The numbers are points, only the ones its type has count
+        std::string align = "left";
+        std::string ink = {};  // The color of its letters
+        std::string fill = {}; // Of a button, a code box and a line
+        int size = 16;
+        int corners = 14;
+        int above = 0;
+        int below = 0;
+        int height = 0;   // Of a line and a space
+        int width = 100;  // Of a picture, percent of its place
+        bool wide = false; // A button or a code box over its whole place
     };
 
     struct Template
     {
-        std::string subject;
-        std::string accent;     // #5b4bff
+        Texts subject;
+        std::vector<std::string> languages; // At least one
+        std::string language;               // The one a mail has when nobody asks for another
+        bool stops = false;                 // A mail in a language that isn't there doesn't go out, else it goes out in the one above
+        bool warns = true;                  // The logs of the game say so then
         std::string background;
-        bool tr = false; // The language of what this server writes below it
+        std::string card; // The color behind the parts
         std::vector<Parameter> parameters;
-        std::vector<Part> parts;
+        std::vector<std::vector<Part>> rows; // Up to three parts beside each other
     };
 
     // Read a template and check all of it, an error is the word for the first thing that is wrong
@@ -63,6 +83,13 @@ namespace ansekai::game_mail
 
     // The template as it is saved: only the fields that are known, in their clean form
     nlohmann::json template_json(const Template &content);
+
+    // What a small picture of it needs: the first rows in its own language
+    nlohmann::json template_card(const Template &content);
+
+    // The language a mail goes out in: the one that was asked for, else one that is close to it, pt-BR for pt and tr for tr-TR. Nothing when it has neither
+    // and doesn't go out in another one
+    std::optional<std::string> pick_language(const Template &content, std::string_view asked);
 
     // The ids of its pictures
     std::vector<std::string> images_of(const Template &content);
@@ -88,21 +115,52 @@ namespace ansekai::game_mail
         std::string link; // The page of the choices
     };
 
+    // The words of it in every language that has its own, for the panel
+    struct FootText
+    {
+        std::string why;
+        std::string kind;
+        std::string address;
+    };
+
+    std::map<std::string, FootText> foot_texts(const std::string &game);
+
     // A mail of many values can grow without an end, this one is thrown for it
     struct TooLarge : std::runtime_error
     {
         using std::runtime_error::runtime_error;
     };
 
-    // Write the mail. The addresses of the pictures come from the caller, inside of a mail or for the preview
-    Written write_template(const Template &content, const std::map<std::string, std::string> &values, const std::map<std::string, std::string> &pictures, const Footer &footer);
+    // Write the mail in one of its languages, a text that has no words in it stands there in the first language of the template. The addresses of the pictures
+    // come from the caller, inside of a mail or for the preview
+    Written write_template(const Template &content, const std::string &language, const std::map<std::string, std::string> &values, const std::map<std::string, std::string> &pictures,
+                           const Footer &footer);
+
+    // The mails with codes are templates too. Their words are of this server, a player has to be able to trust them: a developer picks where they stand and how
+    // they look, with pictures, lines and spaces between them. No parameter gets in there, these mails go to addresses nobody proved
+    inline constexpr std::array<std::string_view, 5> kCodeRoles{"what", "code", "life", "not_you", "game"};
+
+    std::optional<Template> read_code_design(const nlohmann::json &content, std::string &wrong);
+
+    // How they look before anybody changed it, with the color and the logo of a game. The width is the one of the logo in percent
+    Template code_design(const std::string &accent = "#5b4bff", const std::string &logo = "", int width = 30);
+
+    // Put the words into the design and write it
+    Written write_code(const Template &design, const std::map<std::string, std::string> &words, const std::string &subject, const std::string &language,
+                       const std::map<std::string, std::string> &pictures);
+
+    // The points between the two sides of a mail, and between two parts beside each other. The panel draws with the same numbers
+    inline constexpr int kInside = 496;
+    inline constexpr int kBetween = 14;
+
+    // How much of it a part has that stands beside others
+    constexpr int place_of(std::size_t beside)
+    {
+        return (kInside - kBetween * (static_cast<int>(beside) - 1)) / static_cast<int>(beside);
+    }
 
     // A text inside of HTML, every text of anybody comes through here
     std::string html_text(std::string_view text);
-
-    // A mail with a code in the look of a game: the words are given, they are of this server
-    Written write_code(const std::string &subject, const std::string &what, const std::string &code, const std::vector<std::string> &notes, const std::string &game, const std::string &accent,
-                       const std::string &logo);
 
     struct Picture
     {

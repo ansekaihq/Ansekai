@@ -84,6 +84,18 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
         return refuse("unknown_template", order.template_name);
     }
 
+    // The template says what happens with a language it doesn't have
+    auto language = pick_language(found->content, order.language);
+
+    if (!language)
+    {
+        Placed refusal = refuse("no_language", order.language);
+
+        refusal.quiet = !found->content.warns;
+
+        return refusal;
+    }
+
     std::string wrong;
     std::string name;
     auto values = read_values(found->content, order.params, wrong, name);
@@ -96,7 +108,7 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
     // Written once to see that it can be: the same value in many places of a template grows
     try
     {
-        write_template(found->content, *values, {}, {});
+        write_template(found->content, *language, *values, {}, {});
     }
     catch (const TooLarge &)
     {
@@ -157,10 +169,10 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
         return from.empty() ? refuse("mail_off") : refuse("unknown_sender", order.from);
     }
 
-    auto rows = database.query("INSERT INTO game_mails (game_id, account_id, player_id, type, priority, proven, dedupe_key, token, template_id, template_version, params, expires_at) "
-                               "VALUES ($1, $2, $3, 'custom', 1, true, NULLIF($4, ''), $5, $6, $7::int, $8::jsonb, now() + $9::interval) "
+    auto rows = database.query("INSERT INTO game_mails (game_id, account_id, player_id, type, priority, proven, dedupe_key, token, template_id, template_version, params, expires_at, locale) "
+                               "VALUES ($1, $2, $3, 'custom', 1, true, NULLIF($4, ''), $5, $6, $7::int, $8::jsonb, now() + $9::interval, $10) "
                                "ON CONFLICT (player_id, dedupe_key) WHERE dedupe_key IS NOT NULL AND state <> 'failed' DO NOTHING RETURNING 1",
-                               {game_id, *account[0], order.player, order.key, ansekai::auth::random_token(16), found->id, std::to_string(found->version), json(*values).dump(), kLife});
+                               {game_id, *account[0], order.player, order.key, ansekai::auth::random_token(16), found->id, std::to_string(found->version), json(*values).dump(), kLife, *language});
 
     return {.done = true, .word = rows.empty() ? "already_sent" : "", .detail = ""};
 }
@@ -171,7 +183,7 @@ Placed ansekai::game_mail::place(Database &database, const std::string &game_id,
 std::string ansekai::game_mail::log_line(const Placed &placed)
 {
     // A player who wants no mails is no mistake of the code
-    if (placed.done || placed.word == "opted_out")
+    if (placed.done || placed.quiet || placed.word == "opted_out")
     {
         return "";
     }
@@ -180,7 +192,7 @@ std::string ansekai::game_mail::log_line(const Placed &placed)
     {
         if (placed.word == "unknown_sender")
         {
-            return "\"" + placed.detail + "\" isn't connected to this game, look at its Mail page";
+            return "\"" + placed.detail + "\" isn't connected to this game, look at Mail in its settings";
         }
 
         if (placed.word == "unknown_template")
@@ -188,12 +200,17 @@ std::string ansekai::game_mail::log_line(const Placed &placed)
             return "there is no template \"" + placed.detail + "\"";
         }
 
+        if (placed.word == "no_language")
+        {
+            return "its template has no language \"" + placed.detail + "\", and its settings say to send none then";
+        }
+
         if (placed.word == "missing_param" || placed.word == "bad_param")
         {
             return "the parameter \"" + placed.detail + "\" is " + (placed.word == "missing_param" ? "missing" : "too long or not a text");
         }
 
-        return placed.word == "mail_off"           ? "no mail account of this game can send now, connect one and send a test on the Mail page"
+        return placed.word == "mail_off"           ? "no mail account of this game can send now, connect one and send a test in Mail of its settings"
                : placed.word == "no_email"         ? "the player has no email"
                : placed.word == "not_verified"     ? "the player never proved the email"
                : placed.word == "player_not_found" ? "there is no such player"
@@ -203,5 +220,5 @@ std::string ansekai::game_mail::log_line(const Placed &placed)
                                                    : "the key is too long or not a text";
     }();
 
-    return "mail not sent: " + because + " (" + placed.word + ")";
+    return std::string(placed.word == "no_language" ? "warning: " : "") + "mail not sent: " + because + " (" + placed.word + ")";
 }

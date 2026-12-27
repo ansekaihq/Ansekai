@@ -318,6 +318,34 @@ A custom checkbox built as a `<button role="checkbox">` with `aria-checked`. Cli
 ### `Ansekai/frontend/src/components/ui/check.module.css`
 Styles `.check` and `.box` (fill with bounce, tick draw).
 
+### `Ansekai/frontend/src/components/ui/color-picker.tsx`
+
+#### `ColorPickerProps`
+`label`, `value` (a color like `#5b4bff`), optional `swatches` (colors that are used already), `warning` (a text below the code, for example that letters are hard to read), `onChange(color)`.
+
+#### `EyeDropperWindow`, `width`, `height`
+The type for the eye dropper some browsers have, and the size of the panel: 268 points wide and about 340 high, for the side it opens to.
+
+#### `ColorPicker(props)`
+A color picker in the look of the site. The one of the browser looks different on every machine. The button shows the color and its code. Pressing it opens a panel that is drawn with `createPortal` into `document.body`:
+
+- a field: from left to right the color gets stronger, from below to above lighter;
+- a line with the hue;
+- the code, to read, copy or type. It counts as soon as it is a whole color, with or without the `#`. In a browser with an eye dropper a button beside it picks a color from the screen;
+- the `warning` and the `swatches`, when there are some.
+
+State: `open`, `place`, `hsv` and `typed` (the code while somebody types it). `onChange` is called at every move, the caller holds the color. Grey has no hue and black no strength, so the picker keeps the last hue the hand picked (`hsv`) as long as it gives the color that is shown.
+
+- Layout effect on `open`: puts the panel beside the nearest element with `data-panel` around the button, so it covers nothing of that panel. Without room at the sides it goes below the button.
+- Effect on `open`: a press outside of the button and the panel closes it. Escape closes it too, stops there and gives the focus back to the button.
+- `drag(event, take)`: field and line hold the pointer (`setPointerCapture`), so the hand may leave them while it drags. The color stays at the edge then.
+- `step(event, moves)`: the arrow keys move strength and light by 2 %, and the hue by 3 degrees. Both are `role="slider"`.
+
+Used by the components and the settings of the mail editor (`inspector.tsx`, `drawers.tsx` in `app/dashboard/games/[gameId]/mail/[templateId]`). The counting with colors is in `lib/color`.
+
+### `Ansekai/frontend/src/components/ui/color-picker.module.css`
+Styles `.trigger`, `.panel`, `.field`, `.hue`, `.code`, `.warning`, `.swatches` (seven in a row). With less motion wanted the panel opens at once.
+
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.tsx`
 
 #### `ConfirmDialogProps`
@@ -493,6 +521,7 @@ Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (s
 | `maxDegrees` | 7 | Tilt of `TiltCard` |
 | `listHeight` | 260 px | Select opens up below this room |
 | Select min width | 140 px | Minimum list width |
+| `width` / `height` (color picker) | 268 / 340 px | Size of the panel, the height is a guess for its place |
 | `least` (slider) | 10 percent | What every side of a comparison keeps |
 | step of the arrow keys (slider) | 4 percent | How far a handle moves |
 | `slow` (fold) | 420 ms | Opening and closing |
@@ -512,6 +541,8 @@ Styles `.track` (tall), `.backdrop` (dark overlay driven by `--dark`), `.pin` (s
 - `IrisTransition` only listens when mounted (in `app/layout.tsx`). `irisNavigate` does nothing without it.
 - `ReturnAfterSignIn` runs `takeReturn()`, which consumes the saved address. Mount it only once, or the second copy sees nothing.
 - `Select` closes on any wheel event outside it, and on resize. `Escape` calls `stopPropagation` so a dialog under it stays open.
+- `ColorPicker` calls `onChange` at every move of the hand. A caller with steps to undo has to put them together, like the mail editor does with a group.
+- `ColorPicker` gives only colors like `#5b4bff`. Its `value` must have that form too, any other text counts as black in the field.
 - `ConfirmDialog` is shown by existing. If the parent keeps it mounted after close, it will not reopen (`showModal` runs only on mount). Render it conditionally.
 - `ParticleStage` and the shader: any attribute name must match between `buildField` and `vertexShader`. Buffers must be disposed (done in `stop`).
 - `ScrollWorld`: the number of `stops` should be `cuts.length + 1`.

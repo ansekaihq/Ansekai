@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { getGame } from "@/lib/auth";
 
 import styles from "../game.module.css";
-import { MailAccounts } from "./mail-accounts";
 import { MailTemplates } from "./mail-templates";
 
 export const metadata: Metadata = {
@@ -26,9 +25,8 @@ async function Mail({ params }: { params: Promise<{ gameId: string }> }) {
         <h1 className={styles.title}>Mail</h1>
       </div>
 
-      <p className={styles.subtitle}>Connect your own mail account and {game.name} writes to its players from your address.</p>
+      <p className={styles.subtitle}>Mails {game.name} sends to its players.</p>
 
-      <MailAccounts gameId={game.id} />
       <MailTemplates gameId={game.id} />
     </>
   );

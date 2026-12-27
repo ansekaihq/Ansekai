@@ -194,5 +194,5 @@ Checked:
 - **New client route in a module.** Use `add_client_route`; in the handler call `request_access`, `check_gate`, `name_protocol`, `request_token`. For the link add a branch in `link_call`.
 - **Stop a game for a new reason.** Call `stop_clients`; for account-wide reasons extend the SQL in `follow_hold`.
 - **Something new that opens or closes an account.** Change it in a transaction and call `close_access` inside of it, with the token of the session that may stay.
-- **A new purpose of a code.** A constant in `codes.hpp`, the CHECK of `player_codes.purpose` in a new migration, a handler with `code_checks` and `codes::ask`, and its words in `game_mail::code_letter`.
+- **A new purpose of a code.** A constant in `codes.hpp`, the CHECK of `player_codes.purpose` in a new migration, a handler with `code_checks` and `codes::ask`, and its words in `game_mail::code_words`.
 - Migrations are append-only: new column means a new migration number.

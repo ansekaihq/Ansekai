@@ -7,8 +7,8 @@ import { Segmented } from "@/components/ui/segmented";
 import { timeAgo } from "@/lib/format";
 
 import styles from "../game.module.css";
-import own from "./mail.module.css";
-import { guessPerDay, saveErrors, stageText } from "./words";
+import { guessPerDay, saveErrors, stageText } from "../mail/words";
+import own from "./mail-accounts.module.css";
 
 export type Account = {
   id: string;

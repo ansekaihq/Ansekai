@@ -83,7 +83,7 @@ panel -> games/routes.cpp (main)
 browser -> main  /api/game/...  (signed-in owner)
    router.set_forward -> homes::forward
         home down -> 503 node_down;  pending -> 503 game_pending
-        else call_member(home, same method/path/body, 60 s ticket) -> passed_on: status and bytes, as JSON or a file and never as a page
+        else call_member(home, same method/path/body, 60 s ticket) -> passed_on: status and bytes, as JSON, a PNG or a file and never as a page
              a change of the mail accounts of the game -> game_mail::tell_owner: a mail of the site to the owner
 game client -> main with a key of a remote game -> homes::misdirected -> 421 wrong_home (+ home), 503 node_down when the home is out of the network
 ```

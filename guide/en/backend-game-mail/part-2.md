@@ -5,11 +5,11 @@
 [Part 1](part-1.md) explained how a mail is written and handed to a mail server. This part explains everything around it that is kept in the database:
 
 1. **Accounts** (`accounts.hpp`, `accounts.cpp`): the mail addresses a developer connects, with a locked password.
-2. **Templates** (`templates.hpp`, `templates.cpp`): the mails a developer puts together, their versions and pictures.
+2. **Templates** (`templates.hpp`, `templates.cpp`): the mails a developer puts together, their versions and pictures, and how the mails with codes look.
 3. **Order** (`order.hpp`, `order.cpp`): what happens when server code calls `ansekai.mail.send`.
 4. **Choices** (`choices.hpp`, `choices.cpp`): the page below every mail where a player turns mails off.
 5. **Sender** (`sender.hpp`, `sender.cpp`): the thread that sends what waits.
-6. **Routes** (`routes.hpp`, `routes.cpp`): the mail page of a game in the panel.
+6. **Routes** (`routes.hpp`, `routes.cpp`): the Mail page of a game in the panel, and the tab **Mail** in its settings, where the addresses are connected.
 
 Words you need:
 - **Queue**: the table `game_mails`. A mail is a row, and the row says how far it came.
@@ -87,10 +87,10 @@ Opens the password. It gives nothing when the value isn't locked, when it was lo
 ### `templates.hpp` and `templates.cpp`: templates and pictures in the database
 
 #### Types
-`Stored` (`id`, `name`, `version`, `content`), `Listed` (what the list of the panel shows, without the content, with `opted_out`: how many players want none of it) and `Look` (`accent`, `logo`).
+`Stored` (`id`, `name`, `version`, `content`) and `Listed` (what the list of the panel shows, with `updated_at` and `opted_out`: how many players want none of it). The `content` of a `Listed` is empty when this server can't read what lies there, a newer version may have saved it.
 
 #### Constants
-`kMostTemplates` 50, `kMostImages` 100, `kKeptNames` 20, `kKeptVersions` 5, `kMaxImageBytes` 200000, `kMaxImagesOfMail` 300000 bytes together.
+`kMostTemplates` 50, `kMostImages` 100, `kKeptNames` 20, `kKeptVersions` 5, `kMaxImageBytes` 200000, `kMaxImagesOfMail` 300000 bytes together, `kHighestPicture` 1000 points as it is drawn, `kFarthestApart` 700 points of pictures and spaces in a mail with a code. `kCodeKinds` are the mails with codes a developer can design: `reset`, `verify` and `change`.
 
 #### `hex_of`, `bytes_of`, `valid_name` (private)
 Bytes as hex and back, for a `BYTEA`. A template is called with small letters, digits and `-`, 40 at most, and doesn't start with `-`.
@@ -101,6 +101,9 @@ Reads a stored template with `read_template`, so it is checked again on its way 
 #### `remember_name(database, game_id, id, name)` (private)
 Keeps the last 20 names of a template. A template that is made with an old name again is the same thing for who said no to it. When another template that is still there had this name, the name is taken from it: from then on they are two things.
 
+#### `pictures_of(database, game_id, content, codes, wrong)` (private)
+The pictures of a mail as an array for SQL, when all of them fit. They are of this game (`image_not_found`), none is drawn higher than 1000 points (`image_too_tall`), and together they are small enough (`images_too_large`). In a mail with a code the pictures and spaces take at most 700 points (`words_too_far`): a player who never asked for it has to see the line that says so.
+
 #### `templates(database, game_id)`
 The list. The number of players who said no is read once for all, by the id, by the name and by the names a template had.
 
@@ -108,7 +111,7 @@ The list. The number of players who said no is read once for all, by the id, by 
 One template for the panel, the one code names, and the version a mail was written with.
 
 #### `save_template(database, game_id, id, name, content)`
-An empty id makes a new one. The name has to be right (`invalid_name`). It is written once with its samples, one that is too large with them can't be sent at all (`mail_too_large`). Then in the line of the game: its pictures are of this game (`image_not_found`) and small enough together (`images_too_large`), the name is free (`name_taken`), there are at most 50 (`too_many_templates`), and an id that is given is one of this game (`template_not_found`). The same content makes no new version. A new version is a new row and no version ever changes, so a mail that waits says what the template said when the code ordered it. Versions older than the last five go, but for those a mail waits with.
+An empty id makes a new one. The name has to be right (`invalid_name`). It is written once in each of its languages with its samples, one that is too large with them can't be sent at all (`mail_too_large`). Then in the line of the game: its pictures fit (`pictures_of`), the name is free (`name_taken`), there are at most 50 (`too_many_templates`), and an id that is given is one of this game (`template_not_found`). The same content makes no new version. A new version is a new row and no version ever changes, so a mail that waits says what the template said when the code ordered it. Versions older than the last five go, but for those a mail waits with.
 
 #### `delete_template(database, game_id, id)`
 Mails that wait for it find nothing to say and aren't sent. The names stay, so what players said no to stays.
@@ -116,16 +119,16 @@ Mails that wait for it find nothing to say and aren't sent. The names stay, so w
 #### `add_image(database, game_id, data, wrong)`, `images(database, game_id, ids)`
 Keeps a picture after `clean_png` and gives its id. The words are `image_too_large`, `invalid_image` and `too_many_images`. `images` gives the bytes, only those of this game.
 
-#### `look(database, game_id)`, `save_look(database, game_id, look)`
-The color and the logo of the mails with codes. `#5b4bff` and no logo while nothing is saved.
+#### `code_look(database, game_id, kind)`, `save_code_look(database, game_id, kinds, design)`
+How the mails with codes of a kind look. The mail to the address an account leaves (`move`) has the design of `change`. A design is checked again on its way out. When there is none, it is the one of `code_design` with the color and the logo of `mail_looks`, where 1.21.0 kept them, or with `#5b4bff` and no logo. `save_code_look` saves one design for one kind or for several at once, after `pictures_of`.
 
 #### `clean_templates(database)`
-Versions nobody reads any more go after an hour. A picture goes when no template and no look shows it, but not on its first day: its template may not be saved yet. 200 of each at once.
+Versions nobody reads any more go after an hour. A picture goes when no template and no design of a mail with a code shows it, but not on its first day: its template may not be saved yet. 200 of each at once.
 
 ### `order.hpp` and `order.cpp`: a mail of server code
 
 #### `struct Order`, `struct Placed`
-What the code wants: `player`, `from` (empty is the main account), `template_name`, `params`, `key`. What became of it: `done`, `word` and `detail`. Neither says the address of the player.
+What the code wants: `player`, `from` (empty is the main account), `template_name`, `language` (empty is the first one of the template), `params`, `key`. What became of it: `done`, `word`, `detail` and `quiet` (the developer wants no line about it in the logs). Neither says the address of the player.
 
 #### Constants
 `kPlayerADay` 10, `kWaitingSolo` 1000 and `kWaiting` 10000 of one customer with all games, `kMaxKey` 100 letters, `kLife` 3 days.
@@ -142,6 +145,7 @@ Puts a mail in line, inside of the transaction of the code. So a run that fails,
 | The sender is an address, and connected to the game | `unknown_sender` |
 | There is an account, it is tested, has its password and is within the plan | `mail_off` |
 | The template is there | `unknown_template` |
+| The template has the language or one close to it, or goes out in its first one | `no_language` |
 | Every parameter is there and fits | `missing_param`, `bad_param` |
 | The mail with these values has an end | `mail_too_large` |
 | The player is one of this game | `player_not_found` |
@@ -152,10 +156,10 @@ Puts a mail in line, inside of the transaction of the code. So a run that fails,
 | Fewer than ten mails of code in a day | `too_many` |
 | Fewer than 1000 or 10000 mails of the customer wait | `queue_full` |
 
-Then it holds the row of the account until the end of the transaction and writes the row with the version of the template and the values. The row of the player is only read, so two runs that write to one player don't wait for each other.
+Then it holds the row of the account until the end of the transaction and writes the row with the version of the template, the language and the values. The row of the player is only read, so two runs that write to one player don't wait for each other.
 
 #### `log_line(placed)`
-The line for the logs of the game, like `mail not sent: there is no template "gifts" (unknown_template)`. Empty for a mail that is in line and for `opted_out`: a player who wants no mails is no mistake of the code.
+The line for the logs of the game, like `mail not sent: there is no template "gifts" (unknown_template)`. Empty for a mail that is in line and for `opted_out`: a player who wants no mails is no mistake of the code. The line for `no_language` starts with `warning: `, and it is empty when the template says that nothing is written about it.
 
 ### `choices.hpp` and `choices.cpp`: what a player turns off
 
@@ -249,7 +253,10 @@ Writes down how a job went, in one transaction. It takes the row of the account 
 A mail that isn't sent after all: `template` is gone, `no_address`, `opted_out`, or `late` for a ticket that was used.
 
 #### `template_letter(...)` (private)
-Writes the mail of a template. Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited. The pictures of a job are read once. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
+Writes the mail of a template. Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited. The pictures of a job are read once. The language is the one of the row, or the first one of the template when it isn't there. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
+
+#### `code_mail(...)`, `kind_of(params)` (private)
+`code_mail` writes a mail with a code in the design of the game. The designs and the pictures of a job are read once. `kind_of` says which of these mails a test shows, `{"codes": "reset"}` in the `params` of its row.
 
 #### `drop_mail(database, id, stage)` (private)
 Ends a mail that isn't sent, with its stage.
@@ -277,8 +284,8 @@ Tickets after a day, mails nobody wants any more (`late`), done mails after 7 da
 #### `configure(config)`
 Reads the test server and the address of the site. It says in the log when a test server is set.
 
-#### `add_test(database, game_id, account_id, to, tr, template_id)`
-Puts a test in line, to the owner. With a template it shows that one with its samples. Nothing when one of this account waits. A test lives 2 minutes, one that was taken at least 4 more.
+#### `add_test(database, game_id, account_id, to, language, template_id, codes)`
+Puts a test in line, to the owner. With a template it shows that one with its samples in the language, or in its first one when it doesn't have it. With `codes`, a kind like `reset`, it shows this mail with the code `ABCD EFGH`, which nobody has. Nothing when one of this account waits. A test lives 2 minutes, one that was taken at least 4 more.
 
 #### `code_account(database, game_id)`
 The account for codes: the main one, tested, with a password, within the plan, and not resting for longer than 10 minutes. Nothing when there is none, `players/codes.cpp` answers `mail_off` then.
@@ -298,19 +305,25 @@ What became of a test, for the page that waits for it.
 Who asks and for which game. Only the signed in owner: with an `Authorization` header it is a deploy key or a program and gets 401. On a node the ticket of the main has to say that it was a person. A game of somebody else is 404.
 
 #### `too_often(rule, what, caller, refusal)` (private)
-A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
+A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kPictures` 600 a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
 
-#### `text_field`, `number_field`, `accounts_json`, `templates_json`, `template_answer`, `base64_of` (private)
-Fields that never throw, and the answers. `most` is how many accounts the plan has, `testTo` where a test goes, `reach` how many players have a proven address.
+#### `text_field`, `number_field`, `accounts_json`, `templates_json`, `code_words_json`, `template_answer`, `base64_of` (private)
+Fields that never throw, and the answers. `most` is how many accounts the plan has, `testTo` where a test goes. `templates_json` is what the Mail page shows: `templates` with their languages, their parameters and a `card` for a small picture, `codes` with the design and the words of each mail with a code, `feet` with the lines below a mail in every language that has its own, and `reach`, how many players have a proven address.
 
 #### `show`, `change`, `save`, `delete_one`, `main_one` (private)
 The accounts. `change` is the way of all three changes: read the body, know the caller, change, tell the owner, show how it is now.
 
 #### `test`, `test_result` (private)
-A test is put in line and the request answers 201 at once. A request that waited for the mail server of a stranger would hold a thread of this server. The page asks for the state.
+A test is put in line and the request answers 201 at once. A request that waited for the mail server of a stranger would hold a thread of this server. The page asks for the state. A test may name a template and a language, or in `codes` a kind of the mails with codes.
 
-#### `show_templates`, `show_template`, `designer_of`, `keep_template`, `drop_template`, `keep_look`, `keep_image`, `preview` (private)
-The designer. `preview` writes the mail with the same code that sends it, with pictures as `data:`.
+#### `show_templates`, `show_template`, `designer_of`, `keep_template`, `drop_template`, `keep_codes` (private)
+The templates and the editor. `keep_codes` saves the design of the mails with codes, for the `kinds` the body names.
+
+#### `keep_image`, `show_image` (private)
+A picture comes as base64 in JSON and gets an id. `show_image` gives it to the editor as `image/png` with `nosniff` and a policy that lets nothing run. Its id names it for good, so a browser keeps it for a day.
+
+#### `names_of(pictures)`, `shown(written, pictures)`, `preview` (private)
+`preview` writes the mail with the same code that sends it, in the language the body asks for, or a mail with a code when it has `codes`. A preview has no parts beside its HTML, so `shown` puts the pictures into it as `data:` once the mail is written: they don't count for how long it may be. It puts one only where `Writer` made an `<img>`, a text that names a picture stays a text.
 
 #### `tell_owner(request, user_id, game_id, status)`
 A mail of the site to the owner after a change of the accounts, whatever server the game is on. The main calls it, from `change` for its own games and from `homes::forward` for the others. When a node gives no answer, that counts like a yes. Three in ten minutes for each kind of change. Only a save names an address in it, and only one that passes `strict_address`.
@@ -321,9 +334,11 @@ A mail of the site to the owner after a change of the accounts, whatever server 
 | `GET /api/game/mail` | Accounts, limit of the plan, where a test goes |
 | `POST /api/game/mail/save`, `/delete`, `/main` | Change an account |
 | `POST /api/game/mail/test`, `GET` | Send a test, ask what became of it |
-| `GET /api/game/mail/templates`, `/template` | The list, one with its content |
+| `GET /api/game/mail/templates`, `/template` | The list with the mails with codes, one template with its content |
 | `POST /api/game/mail/template/save`, `/template/delete` | Change a template |
-| `POST /api/game/mail/look`, `/image`, `/preview` | The look of the codes, a picture, a preview |
+| `POST /api/game/mail/codes/save` | The design of the mails with codes, for one kind or several |
+| `POST /api/game/mail/image`, `GET` | Keep a picture, show one |
+| `POST /api/game/mail/preview` | A mail as a player gets it |
 
 All of them are `Blocking`. A POST below `/api/game/mail` may have 640 KB (`kLargeRequestPaths` in `http/request.hpp`).
 
@@ -334,7 +349,9 @@ All of them are `Blocking`. A POST below `/api/game/mail` may have 640 KB (`kLar
 | `game_mail_accounts` | An account |
 | `game_mails` | A mail that waits or what became of one |
 | `mail_templates`, `mail_template_versions`, `mail_template_names` | A template, a version of it, a name it had |
-| `mail_images`, `mail_looks` | A picture, the look of the codes of a game |
+| `mail_images` | A picture |
+| `mail_code_designs` | The design of one kind of the mails with codes of a game |
+| `mail_looks` | The color and the logo 1.21.0 kept for the codes of a game, they count until a kind has its design |
 | `mail_refusals`, `mail_links` | A no of a player, a link below a mail |
 
 They are described in [backend-migrations, part 2](../backend-migrations/part-2.md).
@@ -346,7 +363,7 @@ They are described in [backend-migrations, part 2](../backend-migrations/part-2.
 - **`updated_at` is a guard.** `rest` and the yes of a mail only change the account when it wasn't saved since. Every save sets it, so don't touch it elsewhere.
 - **Don't lock the player.** `place` runs in the transaction of server code, and that code may hold rows of players itself.
 - **The order of the locks is account, then mails.** `settle` and `delete_account` both keep it.
-- **`mail_off` for a room** also comes from a home of an older version that knows no mails (`rooms/remote_data.cpp`).
+- **`mail_off` for a room** also comes from a home of an older version that knows no mails (`rooms/remote_data.cpp`). One of 1.21.0 knows mails but no languages: a call with `language` hears `no_language` from there.
 - **Migrations are append-only.** A change of these tables gets the next number.
 
 ## How to change it
@@ -354,7 +371,8 @@ They are described in [backend-migrations, part 2](../backend-migrations/part-2.
 **A new mail with a code.**
 1. Add the purpose in `players/codes.hpp` and the way it is asked for in `players/routes.cpp`.
 2. Add the type to the CHECK of `game_mails.type` with a new migration.
-3. Add its words to `code_letter`, and the address it goes to in `take`.
+3. Add its words to `code_words`, and the address it goes to in `take`.
+4. When it gets a design of its own, add it to `kCodeKinds` and to the CHECK of `mail_code_designs.kind`. Else name the kind it looks like in `code_look`, like `change` for `move`.
 
 **A new reason to refuse a mail of code.** Add it to `place` before the INSERT and its sentence to `log_line`. The code of games sees the word, so add it to the docs.
 

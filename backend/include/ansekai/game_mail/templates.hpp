@@ -3,6 +3,7 @@
 #include "ansekai/db/database.hpp"
 #include "ansekai/game_mail/template.hpp"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -20,17 +21,15 @@ namespace ansekai::game_mail
         Template content;
     };
 
-    // What the list of the panel shows of one, without its content
+    // What the list of the panel shows of one
     struct Listed
     {
         std::string id;
         std::string name;
         int version = 0;
         std::string updated_at;
-        std::string subject;
-        std::string accent;
-        std::string parameters; // Their names with commas
-        int64_t opted_out = 0;  // Players who want none of it
+        std::optional<Template> content; // Nothing when this server can't read what lies there, a newer one may have saved it
+        int64_t opted_out = 0;           // Players who want none of it
     };
 
     std::vector<Listed> templates(db::Database &database, const std::string &game_id);
@@ -53,15 +52,12 @@ namespace ansekai::game_mail
     // The bytes of pictures of a game, by their ids
     std::map<std::string, std::string> images(db::Database &database, const std::string &game_id, const std::vector<std::string> &ids);
 
-    struct Look
-    {
-        std::string accent = "#5b4bff";
-        std::string logo; // The id of a picture, or empty
-    };
+    // The mails with codes a developer can design. The one for the address an account leaves looks like the one for the new address
+    inline constexpr std::array<std::string_view, 3> kCodeKinds{"reset", "verify", "change"};
 
-    // How the mails with codes of a game look
-    Look look(db::Database &database, const std::string &game_id);
-    std::string save_look(db::Database &database, const std::string &game_id, const Look &look);
+    // How the mails with codes of a kind look in a game
+    Template code_look(db::Database &database, const std::string &game_id, const std::string &kind);
+    std::string save_code_look(db::Database &database, const std::string &game_id, const std::vector<std::string> &kinds, const Template &design);
 
     // Versions nobody sees and no mail waits for, and pictures no template has
     void clean_templates(db::Database &database);
