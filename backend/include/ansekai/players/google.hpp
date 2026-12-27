@@ -15,6 +15,7 @@ namespace ansekai::players
         std::string id; // The subject, it stays when the email changes
         std::string email;
         int64_t expires = 0; // Unix seconds, when the token runs out
+        bool authority = false; // Google runs the mailbox itself, for others it only knows that somebody had it once
     };
 
     // Where the public keys of Google are read, tests point it at a fake one

@@ -74,6 +74,7 @@ namespace ansekai::core
         std::string smtp_password;
         std::string mail_from;       // Like Ansekai <no-reply@ansekai.app>
         std::string mail_reply_to;   // Where answers go, empty leaves them at the sender
+        std::string mail_test_server; // The mail server of the tests for the mails of games, a name below .test that leads to this machine
         std::string paddle_environment;    // The one in use until the admin picks one on the admin side: sandbox or production
         std::string paddle_api_url;        // Empty means the API of the environment, the tests give a fake one
 

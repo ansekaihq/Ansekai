@@ -202,7 +202,7 @@ def test_guests():
     check(status == 201 and body["player"]["guest"] is True and body["player"]["email"] is None and body["token"], f"a guest gets a player and a token, got {status} {body}")
     guest_id = body["player"]["id"]
     guest = {**key, "Authorization": f"Bearer {body['token']}"}
-    check(player("me", who=guest, verb="GET")[1]["player"] == {"id": guest_id, "email": None, "guest": True}, "a guest knows who it is")
+    check(player("me", who=guest, verb="GET")[1]["player"] == {"id": guest_id, "email": None, "guest": True, "verified": False}, "a guest knows who it is")
     check(player("guest", {})[1]["player"]["id"] != guest_id, "every guest is a new player")
 
     status, _, _ = call("POST", "/api/data/set", {"key": "level", "value": 7}, extra=guest)
@@ -216,7 +216,7 @@ def test_guests():
     check(player("upgrade", {"email": "hero@example.com", "password": "short"}, guest)[1]["error"] == "invalid_password", "and a good password")
     check(player("upgrade", {"email": "hero@example.com", "password": "a good password"}, key)[0] == 401, "an upgrade needs the token of the guest")
     status, body = player("upgrade", {"email": "Hero@Example.com", "password": "a good password"}, guest)
-    check(status == 200 and body["player"] == {"id": guest_id, "email": "hero@example.com", "guest": False}, f"the guest is an account now, got {status} {body}")
+    check(status == 200 and body["player"] == {"id": guest_id, "email": "hero@example.com", "guest": False, "verified": False}, f"the guest is an account now, got {status} {body}")
     check(player("me", who=guest, verb="GET")[1]["player"]["guest"] is False, "its session goes on")
     check(player("upgrade", {"email": "other@example.com", "password": "a good password"}, guest)[1]["error"] == "not_a_guest", "an account upgrades once")
     status, body = player("login", {"email": "hero@example.com", "password": "a good password"})
@@ -356,7 +356,7 @@ def test_google_players():
     status, body = player("upgrade", {"idToken": google_id_token(claims())}, guest_key)
     check(status == 409 and body["error"] == "google_taken", f"an account of another player can't be added, got {status} {body}")
     status, body = player("upgrade", {"idToken": google_id_token(claims(sub="google-guest", email="guest@example.com"))}, guest_key)
-    check(status == 200 and body["player"] == {"id": guest["player"]["id"], "email": "guest@example.com", "guest": False}, f"the guest has Google now, got {status} {body}")
+    check(status == 200 and body["player"] == {"id": guest["player"]["id"], "email": "guest@example.com", "guest": False, "verified": False}, f"the guest has Google now, got {status} {body}")
     status, body = google(google_id_token(claims(sub="google-guest", email="guest@example.com")))
     check(status == 200 and body["player"]["id"] == guest["player"]["id"], "and signs in with it")
     check(player("upgrade", {"idToken": "nonsense"}, guest_key)[1]["error"] == "invalid_google_token", "a wrong token is refused")
@@ -568,7 +568,7 @@ def test_player_list():
     check(listing("&page=3")["players"] == [], "past the end")
 
     row = listing("&search=ALPHA")["players"][0]
-    check(sorted(row) == ["activeSessions", "createdAt", "email", "google", "guest", "id", "lastSignInAt"], "a row has only these fields")
+    check(sorted(row) == ["activeSessions", "createdAt", "email", "google", "guest", "id", "lastSignInAt", "verified"], "a row has only these fields")
     check(row["activeSessions"] == 1 and row["lastSignInAt"].endswith("Z"), "register counts as a sign in")
 
     check(listing("&search=beta_")["total"] == 1, "underscore is a letter in a search")

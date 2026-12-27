@@ -600,3 +600,20 @@
     display: none;
   }
 }
+
+/* A template that changed after its node was made */
+.refresh {
+  display: block;
+  width: calc(100% - 1.2rem);
+  margin: 0.2rem 0.6rem 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: #ffefd2;
+  color: #7a4b00;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}

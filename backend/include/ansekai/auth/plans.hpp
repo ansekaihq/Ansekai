@@ -24,6 +24,7 @@ namespace ansekai::auth
         int room_budget_ms;            // Time of shared threads that all rooms of a game take in one second
         int max_room_regions;          // Regions a game picks for its rooms
         int64_t included_cents;        // Use in a month the plan pays for, above it only what the developer allows in the overage limits
+        std::optional<int> mail_accounts; // Own mail accounts one game connects, empty means no limit
     };
 
     // A server of its own owner can give everyone the unlimited plan, Ansekai is open source

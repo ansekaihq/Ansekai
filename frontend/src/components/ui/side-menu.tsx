@@ -16,6 +16,7 @@ const icons: Record<string, ReactNode> = {
   realtime: <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />,
   storage: <path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2h-13a2 2 0 01-2-2z" />,
   cache: <path d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />,
+  mail: <path d="M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6" />,
   content: <path d="M4 5h8M8 5v2M5.5 7c.5 3 2.5 5 5 6M10.5 7c-.5 3-2.5 5-5.5 6.5M13 20l4-9 4 9M14.3 17h5.4" />,
   plugins: <path d="M9.5 4.5a2 2 0 014 0V6H17v3.5h1.5a2 2 0 010 4H17V18h-3.5v-1.5a2 2 0 00-4 0V18H6v-4.5h1.5a2 2 0 000-4H6V6h3.5z" />,
   loops: <path d="M19 12a7 7 0 01-12.3 4.6M5 12a7 7 0 0112.3-4.6M17.5 3.5v4h-4M6.5 20.5v-4h4" />,

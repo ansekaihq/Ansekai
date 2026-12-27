@@ -142,6 +142,16 @@ std::string ansekai::site::secrets::seal(std::string_view value)
 }
 
 /**
+ * A key for one purpose
+ */
+std::string ansekai::site::secrets::derived(std::string_view purpose)
+{
+    std::string held = current_key();
+
+    return held.empty() ? "" : ansekai::auth::hmac_sha256_hex(held, "ansekai key for\n" + std::string(purpose));
+}
+
+/**
  * Open a value from the database
  */
 std::string ansekai::site::secrets::open(std::string_view value)

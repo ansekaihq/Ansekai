@@ -181,10 +181,12 @@ bool ansekai::games::purge_game(Database &database, const std::string &game_id, 
     // Children first, the usage of every month and the counters of the game stay. The versions of a world go with it, the last one of a file sends it
     // to the trash of the files and the sweep removes it from Kura
     // The tests look whether a table of games is missing here
-    static constexpr std::array<std::string_view, 27> kTables = {"storage_files", "storage_folders", "room_logs", "cheat_logs", "rooms", "room_templates", "worlds", "player_data", "players", "realtime_changes",
+    static constexpr std::array<std::string_view, 37> kTables = {"storage_files", "storage_folders", "room_logs", "cheat_logs", "rooms", "room_templates", "worlds", "player_data", "player_codes", "mail_refusals", "mail_links", "players", "realtime_changes",
                                                                 "realtime_nodes", "realtime_games", "plugin_handlers", "plugin_logs", "plugins",
                                                                 "loop_logs", "loops", "game_modules", "game_auth_methods", "game_tokens",
-                                                                "content_versions", "content_texts", "content_config", "content_settings", "deploy_keys", "data_leases", "room_writes"};
+                                                                "content_versions", "content_texts", "content_config", "content_settings", "deploy_keys", "data_leases", "room_writes",
+                                                                "game_mails", "game_mail_accounts",
+                                                                "mail_template_versions", "mail_template_names", "mail_looks", "mail_templates", "mail_images"};
 
     // A few rows at a time, each step on its own: a big game in one statement would hold the row of its account and a place in the database for minutes,
     // and one that didn't end in time would start over forever. What is gone stays gone, the next call goes on after it

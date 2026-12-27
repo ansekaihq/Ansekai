@@ -480,6 +480,19 @@ namespace
                          : action == "scopes" ? (tr ? "Bir deploy anahtarının yetkileri değişti." : "The scopes of a deploy key changed.")
                                               : (tr ? "Bir deploy anahtarı silindi, artık çalışmıyor." : "A deploy key was deleted, it works no more.");
             }
+            else if (text_of(values, "change") == "mail_account")
+            {
+                std::string action = text_of(values, "action");
+
+                change = action == "deleted" ? (tr ? "Oyuna bağlı bir mail hesabı silindi." : "A mail account of the game was removed.")
+                         : action == "main"  ? (tr ? "Oyuncuların kodlarını gönderen mail hesabı değişti." : "Another mail account sends the codes of players now.")
+                                             : (tr ? "Oyuna bağlı bir mail hesabı kaydedildi." : "A mail account of the game was saved.");
+
+                if (!text_of(values, "address").empty())
+                {
+                    content.facts = {{tr ? "Adres" : "Address", text_of(values, "address")}};
+                }
+            }
             else if (text_of(values, "change") == "auth_method")
             {
                 std::string method = text_of(values, "method");

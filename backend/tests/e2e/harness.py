@@ -498,7 +498,7 @@ def start_node(index, wait=True, **values):
     port = PORT + 10 * (index + 1)
     files = tempfile.TemporaryDirectory()
     subprocess.run(["dropdb", *ADMIN, "--if-exists", NODE_DATABASES[index]], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["createdb", *ADMIN, NODE_DATABASES[index]], check=True)
+    subprocess.run(["createdb", *ADMIN, "-E", "UTF8", "-T", "template0", NODE_DATABASES[index]], check=True)
 
     environment = {**server_environment,
                    "DATABASE_URL": f"postgresql://postgres@localhost:5432/{NODE_DATABASES[index]}",

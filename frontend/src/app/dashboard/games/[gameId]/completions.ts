@@ -95,6 +95,16 @@ const sharedMembers: Completion[] = [
   { label: "physics", detail: "Jolt Physics", info: "Worlds with boxes, spheres and capsules. Keep a world at the top of a loop and step it in the tick.", type: "namespace" },
   { label: "physics2d", detail: "Box2D", info: "Flat worlds with boxes, circles and capsules, for platformers and top down games.", type: "namespace" },
   { label: "rooms", detail: "Rooms", info: "Open rooms from templates and send players to them.", type: "namespace" },
+  { label: "mail", detail: "Mail", info: "Send the templates of the Mail page to players.", type: "namespace" },
+];
+
+const mailMembers: Completion[] = [
+  call(
+    "send",
+    'send(${player}, { template = "${gift-code}", params = { ${} } })',
+    "(player, options)",
+    "Sends a template to a player with a proven email. Options: template, params, from (a connected address, the one for codes without it) and key (the same key sends once). Gives true, or false and why.",
+  ),
 ];
 
 const loopMembers: Completion[] = [
@@ -144,6 +154,7 @@ const keywords = ["and", "break", "continue", "do", "else", "elseif", "end", "fa
 const hooks: Completion[] = [
   { label: "player.registered", detail: "hook", info: "After a player signs up.", type: "constant" },
   { label: "player.signed_in", detail: "hook", info: "After a player signs in.", type: "constant" },
+  { label: "player.verified", detail: "hook", info: "After a player proved the email with a code.", type: "constant" },
 ];
 
 const codeBlocks: Completion[] = [
@@ -192,6 +203,7 @@ const shared: Record<string, Completion[]> = {
   "ansekai.physics": physicsMembers,
   "ansekai.physics2d": physics2dMembers,
   "ansekai.rooms": roomsMembers,
+  "ansekai.mail": mailMembers,
   ...Object.fromEntries(Object.entries(libraries).map(([library, names]) => [library, names.map((label) => ({ label, type: "function" }))])),
 };
 

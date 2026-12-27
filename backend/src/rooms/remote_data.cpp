@@ -5,6 +5,7 @@
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/data/leases.hpp"
+#include "ansekai/game_mail/order.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/rooms/network.hpp"
 #include "ansekai/site/alerts.hpp"
@@ -1744,7 +1745,16 @@ Answer ansekai::rooms::remote_data::call(const std::string &home, const std::str
     call.module = module;
     call.name = name;
     call.arguments = std::move(arguments);
-    call.done = [promise](json value) { promise->set_value(std::move(value)); };
+    call.done = [promise, mail = module == "mail"](json value)
+    {
+        // A home of an older version knows no mails, for the code that is a game that has none and no error
+        if (mail && value.is_object() && value.contains("error") && (value["error"] == "room_not_found" || value["error"] == "there is no such call"))
+        {
+            value = {{"n", 2}, {"values", {{"1", false}, {"2", "mail_off"}}}, {"logs", {ansekai::game_mail::log_line({.done = false, .word = "mail_off", .detail = ""})}}};
+        }
+
+        promise->set_value(std::move(value));
+    };
     call.until = start + kCallWait;
 
     {

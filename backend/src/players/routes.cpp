@@ -7,10 +7,12 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/data/routes.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/game_mail/forms.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/link/cipher.hpp"
 #include "ansekai/link/kem.hpp"
+#include "ansekai/players/codes.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/players/stopped.hpp"
 #include "ansekai/plugins/routes.hpp"
@@ -64,6 +66,7 @@ constexpr int kGuessesFromAll = 50;
 constexpr int kGuessesFew = 3;
 constexpr ansekai::limits::Rule kGuessesOfAddress{ansekai::limits::Scope::SameIp, kGuessWindow, 50, 0}; // Wrong passwords of one address in a game, whoever they are of
 constexpr ansekai::limits::Rule kEmailChecks{ansekai::limits::Scope::SameIp, 3600, 100, 0}; // Answers about an email an address gets in an hour
+constexpr ansekai::limits::Rule kCodesOfLine{ansekai::limits::Scope::SameIp, 3600, 300, 0}; // Codes a whole line of IPv6 asks for
 
 namespace
 {
@@ -114,7 +117,7 @@ namespace
 
     json player_json(const Player &player)
     {
-        return {{"id", player.id}, {"email", player.guest ? json(nullptr) : json(player.email)}, {"guest", player.guest}};
+        return {{"id", player.id}, {"email", player.guest ? json(nullptr) : json(player.email)}, {"guest", player.guest}, {"verified", player.verified}};
     }
 
     std::string text_field(const json &body, const char *name)
@@ -169,7 +172,15 @@ namespace
 
     Response signed_in(const Player &player, int status)
     {
-        auto session = ansekai::players::create_session(ansekai::db::thread_connection(), player);
+        auto opened = ansekai::players::create_session(ansekai::db::thread_connection(), player);
+
+        // The account closed while this sign in was on its way, like by a new password: what was checked doesn't open it any more
+        if (!opened)
+        {
+            return error_response(401, "invalid_credentials");
+        }
+
+        const auto &session = *opened;
 
         return {.status = status, .body = json{{"player", player_json(player)}, {"token", session.token}, {"expiresAt", session.expires_at ? json(*session.expires_at) : json(nullptr)}}.dump()};
     }
@@ -238,53 +249,312 @@ namespace
     }
 
     // Every game counts wrong passwords, with limits of its own developer or without: guessing gets slow, and a flood of guesses leaves the password hash
-    // free for those who sign in. Only wrong ones count, many players behind one address sign in at once
-    Response login(const GameAccess &access, const json &body, std::string_view ip)
+    // free for those who sign in. Only wrong ones count, many players behind one address sign in at once. Every place that takes a password comes here
+    std::optional<Player> check_password(const GameAccess &access, const std::string &email, const std::string &password, std::string_view ip, Response &refusal)
     {
         static ansekai::limits::Guesses guesses(kGuessWindow, kGuessesFromOne, kGuessesFromAll, kGuessesFew);
         static ansekai::limits::Limiter addresses;
         static const ansekai::limits::Policy of_address{.rules = {kGuessesOfAddress}, .allow = {}, .block = {}};
 
-        if (!access.email_password)
-        {
-            return error_response(403, "method_disabled");
-        }
-
-        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
-        std::string password = text_field(body, "password");
+        refusal = error_response(401, "invalid_credentials");
 
         // A long password would only make the hash slower
         if (password.size() > kMaxPasswordSize)
         {
-            return error_response(401, "invalid_credentials");
+            return std::nullopt;
         }
 
         std::string account = access.game_id + "|" + email;
 
         if (auto verdict = addresses.check(access.game_id, of_address, ip); verdict.status != 0)
         {
-            return wait_for(verdict.retry_after);
+            refusal = wait_for(verdict.retry_after);
+            return std::nullopt;
         }
 
         auto taken = guesses.take(account, ip);
 
         if (taken.wait > 0)
         {
-            return wait_for(taken.wait);
+            refusal = wait_for(taken.wait);
+            return std::nullopt;
         }
 
         auto player = ansekai::players::verify_player(ansekai::db::thread_connection(), access.game_id, email, password);
 
-        if (!player)
+        if (player)
         {
-            return error_response(401, "invalid_credentials");
+            guesses.give_back(account, ip, taken);
+            addresses.give_back(access.game_id, of_address, ip);
         }
 
-        guesses.give_back(account, ip, taken);
-        addresses.give_back(access.game_id, of_address, ip);
+        return player;
+    }
+
+    Response login(const GameAccess &access, const json &body, std::string_view ip)
+    {
+        if (!access.email_password)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        Response refusal;
+        auto player = check_password(access, ansekai::auth::normalize_email(text_field(body, "email")), text_field(body, "password"), ip, refusal);
+
+        if (!player)
+        {
+            return refusal;
+        }
+
         ansekai::plugins::fire(access.game_id, "player.signed_in", player->id);
 
         return signed_in(*player, 200);
+    }
+
+    std::string locale_of(const json &body)
+    {
+        return text_field(body, "locale").starts_with("tr") ? "tr" : "en";
+    }
+
+    // The player of a token, or the answer for one that is none
+    std::optional<Player> player_of(const GameAccess &access, std::string_view token, Response &refusal)
+    {
+        Player player;
+
+        switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
+        {
+        case ansekai::players::SessionState::Missing:
+            refusal = error_response(401, "not_signed_in");
+            return std::nullopt;
+        case ansekai::players::SessionState::Expired:
+            refusal = error_response(401, "token_expired");
+            return std::nullopt;
+        case ansekai::players::SessionState::Active:
+            break;
+        }
+
+        return player;
+    }
+
+    // How often one address asks for codes, with the other questions about an email. A line of IPv6 has thousands of addresses, it counts as one too
+    Response code_checks(const GameAccess &access, std::string_view ip)
+    {
+        static ansekai::limits::Limiter lines;
+
+        if (Response stop = email_checks(access, ip); stop.status != 0)
+        {
+            return stop;
+        }
+
+        auto verdict = lines.check(access.game_id + "|codes", ansekai::limits::Policy{.rules = {kCodesOfLine}, .allow = {}, .block = {}}, ansekai::limits::line_of(ip));
+
+        return verdict.status == 0 ? Response{.status = 0} : wait_for(verdict.retry_after);
+    }
+
+    // A player forgot the password. Whether the address has a player shows nowhere: what every address hears the same comes first, and then a ticket for all
+    Response forgot(const GameAccess &access, const json &body, std::string_view ip)
+    {
+        if (!access.email_password)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        if (Response stop = code_checks(access, ip); stop.status != 0)
+        {
+            return stop;
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        std::string ticket = ansekai::players::codes::ask(database, {.purpose = ansekai::players::codes::kReset, .game_id = access.game_id,
+                                                                     .player = ansekai::players::player_by_email(database, access.game_id, email), .address = email, .locale = locale_of(body)});
+
+        return ticket.empty() ? error_response(503, "mail_off") : Response{.body = json{{"ticket", ticket}}.dump()};
+    }
+
+    Response wrong_code(ansekai::players::codes::Answer answer)
+    {
+        return answer == ansekai::players::codes::Answer::Taken   ? error_response(409, "email_taken")
+               : answer == ansekai::players::codes::Answer::Wrong ? error_response(400, "wrong_code")
+                                                                  : error_response(400, "code_expired");
+    }
+
+    // A ticket and a code are texts of this server, longer ones aren't looked at
+    bool code_fields(const json &body, std::string &ticket, std::string &code)
+    {
+        ticket = text_field(body, "ticket");
+        code = text_field(body, "code");
+
+        return !ticket.empty() && ticket.size() <= 128 && !code.empty() && code.size() <= 64;
+    }
+
+    Response reset(const GameAccess &access, const json &body)
+    {
+        if (!access.email_password)
+        {
+            return error_response(403, "method_disabled");
+        }
+
+        std::string ticket;
+        std::string code;
+        std::string password = text_field(body, "password");
+
+        // Before the code, a password that is too short costs no try
+        if (password.size() < kMinPasswordSize || password.size() > kMaxPasswordSize)
+        {
+            return error_response(400, "invalid_password");
+        }
+
+        if (!code_fields(body, ticket, code))
+        {
+            return error_response(400, "code_expired");
+        }
+
+        auto done = ansekai::players::codes::reset(ansekai::db::thread_connection(), access.game_id, ticket, code, password);
+
+        if (done.verified)
+        {
+            ansekai::plugins::fire(access.game_id, "player.verified", done.player_id);
+        }
+
+        // It opens no session: whoever has the new password signs in with it
+        return done.answer == ansekai::players::codes::Answer::Done ? Response{.body = "{}"} : wrong_code(done.answer);
+    }
+
+    // The signed in player proves the address of the account
+    Response verify(const GameAccess &access, const json &body, std::string_view token, std::string_view ip)
+    {
+        Response refusal;
+        auto player = player_of(access, token, refusal);
+
+        if (!player)
+        {
+            return refusal;
+        }
+
+        if (player->guest)
+        {
+            return error_response(409, "no_email");
+        }
+
+        if (player->verified)
+        {
+            return error_response(409, "already_verified");
+        }
+
+        if (!ansekai::game_mail::strict_address(player->email))
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        if (Response stop = code_checks(access, ip); stop.status != 0)
+        {
+            return stop;
+        }
+
+        std::string ticket = ansekai::players::codes::ask(ansekai::db::thread_connection(), {.purpose = ansekai::players::codes::kVerify, .game_id = access.game_id, .player = player,
+                                                                                             .address = player->email, .locale = locale_of(body)});
+
+        return ticket.empty() ? error_response(503, "mail_off") : Response{.body = json{{"ticket", ticket}}.dump()};
+    }
+
+    // Move the account to another address. A session alone isn't enough, it may be a lost phone: the password is asked for, and the mailbox the account has now
+    // agrees with a code of its own when the player proved that one
+    Response change_email(const GameAccess &access, const json &body, std::string_view token, std::string_view ip)
+    {
+        Response refusal;
+        auto player = player_of(access, token, refusal);
+
+        if (!player)
+        {
+            return refusal;
+        }
+
+        if (player->guest)
+        {
+            return error_response(409, "no_email");
+        }
+
+        auto &database = ansekai::db::thread_connection();
+        bool has_password = ansekai::players::has_password(database, player->id);
+
+        // Nothing would show that this is the player: it proves the address first
+        if (!has_password && !player->verified)
+        {
+            return error_response(409, "verify_first");
+        }
+
+        // Before anything about the new address is said, with the guesses of the login: this is no second place to try passwords
+        if (has_password)
+        {
+            auto checked = check_password(access, player->email, text_field(body, "password"), ip, refusal);
+
+            if (!checked || checked->id != player->id)
+            {
+                return checked ? error_response(401, "invalid_credentials") : refusal;
+            }
+        }
+
+        std::string email = ansekai::auth::normalize_email(text_field(body, "email"));
+
+        if (!ansekai::game_mail::strict_address(email) || email == player->email)
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        if (Response stop = code_checks(access, ip); stop.status != 0)
+        {
+            return stop;
+        }
+
+        if (ansekai::players::player_by_email(database, access.game_id, email))
+        {
+            return error_response(409, "email_taken");
+        }
+
+        std::string ticket = ansekai::players::codes::ask(database, {.purpose = ansekai::players::codes::kChange, .game_id = access.game_id, .player = player, .address = email,
+                                                                     .locale = locale_of(body)});
+
+        // The game shows a second field when the address it leaves has to agree
+        return ticket.empty() ? error_response(503, "mail_off") : Response{.body = json{{"ticket", ticket}, {"currentCode", player->verified}}.dump()};
+    }
+
+    Response confirm(const GameAccess &access, const json &body, std::string_view token)
+    {
+        Response refusal;
+        auto player = player_of(access, token, refusal);
+        std::string ticket;
+        std::string code;
+
+        if (!player)
+        {
+            return refusal;
+        }
+
+        if (!code_fields(body, ticket, code))
+        {
+            return error_response(400, "code_expired");
+        }
+
+        auto done = ansekai::players::codes::confirm(ansekai::db::thread_connection(), *player, token, ticket, code, text_field(body, "currentCode").substr(0, 64));
+
+        if (done.answer != ansekai::players::codes::Answer::Done)
+        {
+            return wrong_code(done.answer);
+        }
+
+        if (done.verified)
+        {
+            ansekai::plugins::fire(access.game_id, "player.verified", player->id);
+        }
+
+        return {.body = json{{"player", player_json(done.player)}}.dump()};
     }
 
     // The Google account of an ID token in the body, empty means that the token is wrong, old or for another game
@@ -439,19 +709,10 @@ namespace
 
     Response me(const GameAccess &access, std::string_view token)
     {
-        Player player;
+        Response refusal;
+        auto player = player_of(access, token, refusal);
 
-        switch (ansekai::players::session_player(ansekai::db::thread_connection(), access.game_id, token, player))
-        {
-        case ansekai::players::SessionState::Missing:
-            return error_response(401, "not_signed_in");
-        case ansekai::players::SessionState::Expired:
-            return error_response(401, "token_expired");
-        case ansekai::players::SessionState::Active:
-            break;
-        }
-
-        return {.body = json{{"player", player_json(player)}}.dump()};
+        return player ? Response{.body = json{{"player", player_json(*player)}}.dump()} : refusal;
     }
 
     Response logout(const GameAccess &access, std::string_view token)
@@ -818,6 +1079,23 @@ void ansekai::players::add_routes(Router &router, const Config &config, SessionT
     });
     add("POST", "/api/players/logout", [](const Request &request) { return http_token_call(request, logout); });
     add("GET", "/api/players/me", [](const Request &request) { return http_token_call(request, me); });
+    add("POST", "/api/players/forgot", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return forgot(access, body, request.peer); });
+    });
+    add("POST", "/api/players/reset", [](const Request &request) { return http_call(request, reset); });
+    add("POST", "/api/players/verify", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return verify(access, body, bearer_token(request), request.peer); });
+    });
+    add("POST", "/api/players/email", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return change_email(access, body, bearer_token(request), request.peer); });
+    });
+    add("POST", "/api/players/confirm", [](const Request &request)
+    {
+        return http_call(request, [&request](const GameAccess &access, const json &body) { return confirm(access, body, bearer_token(request)); });
+    });
     add("POST", "/api/link/session", [&config, &sessions](const Request &request) { return open_link(config, sessions, request); });
 
     // Where a browser reaches the modules over WebTransport, null when this server has none
@@ -989,6 +1267,31 @@ std::string ansekai::players::link_call(const std::string &game_id, std::string_
         if (method == "auth.me")
         {
             return reply(me(*access, token));
+        }
+
+        if (method == "auth.forgot")
+        {
+            return reply(forgot(*access, values, ip));
+        }
+
+        if (method == "auth.reset")
+        {
+            return reply(reset(*access, values));
+        }
+
+        if (method == "auth.verify")
+        {
+            return reply(verify(*access, values, token, ip));
+        }
+
+        if (method == "auth.email")
+        {
+            return reply(change_email(*access, values, token, ip));
+        }
+
+        if (method == "auth.confirm")
+        {
+            return reply(confirm(*access, values, token));
         }
 
         if (method == "auth.logout")

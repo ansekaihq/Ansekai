@@ -6,6 +6,8 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/game_mail/accounts.hpp"
+#include "ansekai/game_mail/routes.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/http/collect.hpp"
 #include "ansekai/loops/loops.hpp"
@@ -392,6 +394,7 @@ namespace
         ansekai::loops::stop_game(ticket->game);
         ansekai::players::stop_clients(ticket->game);
         ansekai::cache::drop_game(ticket->game);
+        ansekai::game_mail::forget_logins(ansekai::db::thread_connection(), ticket->game);
 
         return {.body = "{}"};
     }
@@ -549,7 +552,7 @@ namespace
             return node_down(home);
         }
 
-        return {.body = json{{"url", ansekai::network::url_of(home)}, {"ticket", ansekai::network::homes::ticket(user->id, game, home, kPanelTicket)}}.dump()};
+        return {.body = json{{"url", ansekai::network::url_of(home)}, {"ticket", ansekai::network::homes::ticket(user->id, game, home, kPanelTicket, false)}}.dump()}; // It stands in addresses of pictures, whoever has one isn't the owner in person
     }
 
     // Any member answers where a game lives, the SDK asks here once and remembers it
@@ -942,6 +945,9 @@ std::optional<Response> ansekai::network::homes::forward(const Request &request)
 
     std::string path = std::string(request.path) + (request.query.empty() ? "" : "?" + std::string(request.query));
     auto answer = call_member(home, request.method, path, request.body, request.header("Content-Type"), ticket(user->id, game, home, kForwardTicket, request.header("Authorization").empty()));
+
+    // No answer may be a yes that got lost
+    ansekai::game_mail::tell_owner(request, user->id, game, answer ? static_cast<int>(answer->status) : 0);
 
     if (!answer)
     {

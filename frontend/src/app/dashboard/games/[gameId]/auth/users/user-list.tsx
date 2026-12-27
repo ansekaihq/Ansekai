@@ -14,6 +14,7 @@ export type Player = {
   email: string; // A guest gets a name made from its id here
   guest: boolean;
   google: boolean; // Signs in with Google
+  verified?: boolean; // Proved the email. A server of an older version says nothing about it
   createdAt: string;
   lastSignInAt: string | null;
   activeSessions: number;
@@ -148,6 +149,7 @@ export function UserList({ gameId }: { gameId: string }) {
                       <small>
                         Joined {shortDate(player.createdAt)}
                         {player.google && " · Google"}
+                        {player.verified && " · Email verified"}
                       </small>
                     </span>
 

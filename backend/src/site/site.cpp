@@ -616,6 +616,7 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     auto current = settings();
     bool game = std::ranges::any_of(kGamePaths, [&request](std::string_view path) { return request.path.starts_with(path); });
     bool network = request.path.starts_with("/api/network/");
+    bool choices = request.path == "/api/mail/choices"; // The link below a mail of a game, whoever got the mail opens it on the home of the game
 
     // /metrics asks for a token or for this machine itself, on every role
     if (request.path == "/metrics")
@@ -663,7 +664,7 @@ std::optional<Response> ansekai::site::gate(const Request &request)
         bool panel = (request.path == "/api/game" || request.path.starts_with("/api/game/")) && ticket &&
                      ticket->game == ansekai::network::homes::request_game(request);
 
-        return game || network || panel || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
+        return game || network || choices || panel || request.path == "/api/site" ? std::nullopt : std::optional(error_response(404, "not_found"));
     }
 
     // A game client that came to the main for a game on another server learns where to go
@@ -687,7 +688,7 @@ std::optional<Response> ansekai::site::gate(const Request &request)
     }
 
     // The same answer as a route that doesn't exist, nothing tells that there is a server behind it
-    if (!current->setup_done || !(game || network))
+    if (!current->setup_done || !(game || network || choices))
     {
         return error_response(404, "not_found");
     }

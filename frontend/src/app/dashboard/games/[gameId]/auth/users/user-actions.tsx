@@ -18,7 +18,7 @@ type UserActionsProps = {
   onChanged: () => void;
 };
 
-type Dialog = { kind: "delete" | "sessions" | "password"; player: Player };
+type Dialog = { kind: "delete" | "sessions" | "password" | "email"; player: Player };
 
 const edgeGap = 8;
 const passwordBytes = 12;
@@ -38,7 +38,7 @@ async function post(path: string, body: object) {
   });
 
   if (!response.ok) {
-    throw new Error(`The action failed with ${response.status}`);
+    throw new Error((await response.json().catch(() => null))?.error ?? "failed");
   }
 }
 
@@ -48,8 +48,9 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
   const modal = useRef<HTMLDialogElement>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   // A menu near the edge of the screen opens toward the inside
@@ -110,7 +111,8 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
 
     setDialog({ kind, player: menu.player });
     setPassword(kind === "password" ? newPassword() : "");
-    setError(false);
+    setEmail("");
+    setError("");
     setNotice("");
     onClose();
   }
@@ -140,7 +142,7 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
     const target = { gameId, playerId: dialog.player.id };
 
     setPending(true);
-    setError(false);
+    setError("");
 
     try {
       if (dialog.kind === "delete") {
@@ -149,6 +151,9 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
       } else if (dialog.kind === "sessions") {
         await post("/api/game/player/reset-sessions", target);
         setNotice(`${dialog.player.email} was signed out everywhere.`);
+      } else if (dialog.kind === "email") {
+        await post("/api/game/player/email", { ...target, email });
+        setNotice(`${dialog.player.email} signs in with ${email.trim()} now.`);
       } else {
         await post("/api/game/player/reset-password", { ...target, password });
         setNotice(`Password of ${dialog.player.email} was changed.`);
@@ -156,8 +161,10 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
 
       modal.current?.close();
       onChanged();
-    } catch {
-      setError(true);
+    } catch (problem) {
+      const words: Record<string, string> = { email_taken: "Another player of this game has that email.", invalid_email: "That is no email address." };
+
+      setError(words[(problem as Error).message] ?? "Couldn't do that. Try again.");
     }
 
     setPending(false);
@@ -167,6 +174,7 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
     delete: { title: "Delete this user?", text: "The account and its sessions are gone for good.", action: "Delete" },
     sessions: { title: "Reset sessions?", text: "The player is signed out on every device.", action: "Reset sessions" },
     password: { title: "Reset password", text: "Give this password to the player now, it won't be shown again. Their sessions close too.", action: "Reset password" },
+    email: { title: "Change the email", text: "For a player who lost the mailbox. Make sure it is the owner of the account who asks: whoever has the new mailbox gets in. The sessions close.", action: "Change email" },
   }[dialog?.kind ?? "delete"];
 
   return (
@@ -188,6 +196,11 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
               Reset Password
             </button>
           )}
+          {!menu.player.guest && (
+            <button type="button" role="menuitem" onClick={() => ask("email")}>
+              Change Email
+            </button>
+          )}
           <button type="button" role="menuitem" onClick={() => ask("sessions")}>
             Reset Sessions
           </button>
@@ -205,7 +218,9 @@ export function UserActions({ gameId, menu, onClose, onChanged }: UserActionsPro
 
         {dialog?.kind === "password" && <input aria-label="New password" value={password} minLength={8} maxLength={128} spellCheck={false} onChange={(event) => setPassword(event.target.value)} />}
 
-        {error && <p className={styles.error}>Couldn&apos;t do that. Try again.</p>}
+        {dialog?.kind === "email" && <input type="email" aria-label="New email" placeholder="player@example.com" value={email} maxLength={254} spellCheck={false} onChange={(event) => setEmail(event.target.value)} />}
+
+        {error && <p className={styles.error}>{error}</p>}
 
         <div className={styles.modalActions}>
           <button className={styles.quietButton} type="button" disabled={pending} onClick={() => modal.current?.close()}>

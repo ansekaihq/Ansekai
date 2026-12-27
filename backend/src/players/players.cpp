@@ -71,10 +71,13 @@ namespace
     std::shared_mutex checked_mutex;
     std::unordered_map<std::string, std::string> checked_keys;
 
+// The columns player_from reads, in its order
+#define ANSEKAI_PLAYER "id, game_id, email, email_verified_at IS NOT NULL, access_epoch"
+
     Player player_from(const Row &row)
     {
         // A guest has no email
-        return {*row[0], *row[1], row[2].value_or(""), !row[2].has_value()};
+        return {*row[0], *row[1], row[2].value_or(""), !row[2].has_value(), *row[3] == "t", std::stoll(*row[4])};
     }
 
     std::string to_hex(std::string_view data)
@@ -149,7 +152,10 @@ namespace
 
             ansekai::data::line_up(database, game_id, "");
 
-            auto gone = database.query("DELETE FROM players p WHERE p.game_id = $1 AND " + condition + " RETURNING p.id, p.game_id", {game_id, value});
+            // The links below the mails it got know its email, they go with it
+            auto gone = database.query("WITH gone AS (DELETE FROM players p WHERE p.game_id = $1 AND " + condition + " RETURNING p.id, p.game_id), "
+                                       "links AS (DELETE FROM mail_links l USING gone WHERE l.player_id = gone.id) SELECT id, game_id FROM gone",
+                                       {game_id, value});
 
             transaction.commit();
 
@@ -228,7 +234,7 @@ std::optional<Player> ansekai::players::create_player(Database &database, const 
     try
     {
         auto rows = database.query("INSERT INTO players (game_id, email, password_hash) VALUES ($1, $2, $3) "
-                                   "RETURNING id, game_id, email",
+                                   "RETURNING " ANSEKAI_PLAYER,
                                    {game_id, email, hash_password(password, game_id)});
 
         return player_from(rows.front());
@@ -249,7 +255,7 @@ std::optional<Player> ansekai::players::create_player(Database &database, const 
  */
 Player ansekai::players::create_guest(Database &database, const std::string &game_id)
 {
-    return player_from(database.query("INSERT INTO players (game_id) VALUES ($1) RETURNING id, game_id, email", {game_id}).front());
+    return player_from(database.query("INSERT INTO players (game_id) VALUES ($1) RETURNING " ANSEKAI_PLAYER, {game_id}).front());
 }
 
 /**
@@ -260,7 +266,7 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest(Database &database, co
 {
     try
     {
-        auto rows = database.query("UPDATE players SET email = $3, password_hash = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING id, game_id, email",
+        auto rows = database.query("UPDATE players SET email = $3, password_hash = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING " ANSEKAI_PLAYER,
                                    {player_id, game_id, email, hash_password(password, game_id)});
 
         if (rows.empty())
@@ -293,24 +299,37 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
     // Two first sign ins of one account can race, the one that loses finds the row of the other
     for (int attempt = 0; attempt < 2; ++attempt)
     {
-        auto rows = database.query("SELECT id, game_id, email FROM players WHERE game_id = $1 AND google_id = $2", {game_id, account.id});
+        // It proves the address again when it still is the one of the player
+        auto rows = database.query("SELECT " ANSEKAI_PLAYER " FROM players WHERE game_id = $1 AND google_id = $2", {game_id, account.id});
 
         if (!rows.empty())
         {
-            return player_from(rows.front());
+            Player player = player_from(rows.front());
+
+            if (account.authority && !player.verified && player.email == account.email)
+            {
+                player.verified = !database.query("UPDATE players SET email_verified_at = now() WHERE id = $1 AND email = $2 RETURNING 1", {player.id, account.email}).empty();
+            }
+
+            return player;
         }
 
         // Google checked the email, a registration never did: anyone could have registered the address of another person first and kept its password.
-        // The player is the owner of the address now, so the password of the registration stops working and every session it opened is closed
+        // The player is the owner of the address now, so the password of the registration stops working and every way it opened is closed.
+        // An address the player proved with a code is taken by nobody but the authority for it: other Google accounts may carry an address they had once
         {
             Transaction transaction(database);
 
-            rows = database.query("UPDATE players SET google_id = $3, password_hash = NULL WHERE game_id = $1 AND email = $2 AND google_id IS NULL RETURNING id, game_id, email",
-                                  {game_id, account.email, account.id});
+            rows = database.query("UPDATE players SET google_id = $3, password_hash = NULL, email_verified_at = CASE WHEN $4::boolean THEN COALESCE(email_verified_at, now()) ELSE email_verified_at END "
+                                  "WHERE game_id = $1 AND email = $2 AND google_id IS NULL AND (email_verified_at IS NULL OR $4::boolean) RETURNING id",
+                                  {game_id, account.email, account.id, account.authority ? "t" : "f"});
 
             if (!rows.empty())
             {
-                database.query("DELETE FROM player_sessions WHERE player_id = $1", {*rows.front()[0]});
+                std::string id = *rows.front()[0];
+
+                close_access(database, id);
+                rows = database.query("SELECT " ANSEKAI_PLAYER " FROM players WHERE id = $1", {id});
                 transaction.commit();
 
                 return player_from(rows.front());
@@ -319,8 +338,8 @@ std::optional<Player> ansekai::players::google_player(Database &database, const 
 
         try
         {
-            rows = database.query("INSERT INTO players (game_id, email, google_id) VALUES ($1, $2, $3) RETURNING id, game_id, email",
-                                  {game_id, account.email, account.id});
+            rows = database.query("INSERT INTO players (game_id, email, google_id, email_verified_at) VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END) RETURNING " ANSEKAI_PLAYER,
+                                  {game_id, account.email, account.id, account.authority ? "t" : "f"});
             created = true;
 
             return player_from(rows.front());
@@ -345,8 +364,9 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest_google(Database &datab
 {
     try
     {
-        auto rows = database.query("UPDATE players SET email = $3, google_id = $4 WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING id, game_id, email",
-                                   {player_id, game_id, account.email, account.id});
+        auto rows = database.query("UPDATE players SET email = $3, google_id = $4, email_verified_at = CASE WHEN $5::boolean THEN now() END "
+                                   "WHERE id = $1 AND game_id = $2 AND email IS NULL RETURNING " ANSEKAI_PLAYER,
+                                   {player_id, game_id, account.email, account.id, account.authority ? "t" : "f"});
 
         if (rows.empty())
         {
@@ -374,23 +394,18 @@ ansekai::players::Upgrade ansekai::players::upgrade_guest_google(Database &datab
 std::optional<Player> ansekai::players::verify_player(Database &database, const std::string &game_id, const std::string &email,
                                                       const std::string &password)
 {
-    auto rows = database.query("SELECT id, game_id, email, password_hash FROM players WHERE game_id = $1 AND email = $2",
+    // The number of the account comes with the hash: a new password that is set while this one is checked closes the session it would open
+    auto rows = database.query("SELECT " ANSEKAI_PLAYER ", password_hash FROM players WHERE game_id = $1 AND email = $2",
                                {game_id, email});
 
-    if (rows.empty())
-    {
-        waste_password_check(password, game_id);
-        return std::nullopt;
-    }
-
     // A player of Google has no password, the check costs the same so the time doesn't tell
-    if (!rows.front()[3])
+    if (rows.empty() || !rows.front()[5] || rows.front()[5]->empty())
     {
         waste_password_check(password, game_id);
         return std::nullopt;
     }
 
-    if (!verify_password(password, *rows.front()[3], game_id))
+    if (!verify_password(password, *rows.front()[5], game_id))
     {
         return std::nullopt;
     }
@@ -538,14 +553,14 @@ PlayerPage ansekai::players::list_players(Database &database, const std::string 
     page.signed_in = std::stoi(*stats.front()[2]);
 
     auto rows = database.query("SELECT p.id, p.email, " ANSEKAI_ISO_TIME("p.created_at") ", " ANSEKAI_ISO_TIME("p.last_sign_in_at") ", "
-                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())), p.google_id IS NOT NULL "
+                               "(SELECT count(*) FROM player_sessions s WHERE s.player_id = p.id AND (s.expires_at IS NULL OR s.expires_at > now())), p.google_id IS NOT NULL, p.email_verified_at IS NOT NULL "
                                "FROM players p WHERE p.game_id = $1 AND COALESCE(p.email, '') ILIKE $2 "
                                "ORDER BY p.created_at DESC, p.id LIMIT $3 OFFSET $4",
                                {game_id, pattern, std::to_string(limit), std::to_string(offset)});
 
     for (const Row &row : rows)
     {
-        page.players.push_back({*row[0], row[1].value_or(""), *row[5] == "t", *row[2], row[3].value_or(""), std::stoi(*row[4])});
+        page.players.push_back({*row[0], row[1].value_or(""), *row[5] == "t", *row[2], row[3].value_or(""), std::stoi(*row[4]), *row[6] == "t"});
     }
 
     return page;
@@ -564,14 +579,82 @@ bool ansekai::players::delete_player(Database &database, const std::string &game
  */
 bool ansekai::players::reset_sessions(Database &database, const std::string &game_id, const std::string &player_id)
 {
+    Transaction transaction(database);
+
     if (database.query("SELECT 1 FROM players WHERE id = $1 AND game_id = $2", {player_id, game_id}).empty())
     {
         return false;
     }
 
-    database.query("DELETE FROM player_sessions WHERE player_id = $1", {player_id});
+    close_access(database, player_id);
+    transaction.commit();
 
     return true;
+}
+
+/**
+ * Close every way into an account
+ */
+void ansekai::players::close_access(Database &database, const std::string &player_id, std::string_view keep_token)
+{
+    // The number first: a sign in on its way holds the row for reading, so its session is there to be deleted or it finds the new number and opens none
+    database.query("UPDATE players SET access_epoch = access_epoch + 1 WHERE id = $1", {player_id});
+    database.query("DELETE FROM player_sessions WHERE player_id = $1 AND token_hash <> $2", {player_id, keep_token.empty() ? "" : sha256_hex(keep_token)});
+    // Closed and not deleted, the mails of a day are counted from them. The time they were made is over for every request that knows one
+    database.query("UPDATE player_codes SET expires_at = created_at WHERE player_id = $1 AND expires_at > created_at", {player_id});
+}
+
+/**
+ * The player with an address
+ */
+std::optional<Player> ansekai::players::player_by_email(Database &database, const std::string &game_id, const std::string &email)
+{
+    auto rows = database.query("SELECT " ANSEKAI_PLAYER " FROM players WHERE game_id = $1 AND email = $2", {game_id, email});
+
+    return rows.empty() ? std::nullopt : std::optional(player_from(rows.front()));
+}
+
+/**
+ * Does a player have a password
+ */
+bool ansekai::players::has_password(Database &database, const std::string &player_id)
+{
+    return !database.query("SELECT 1 FROM players WHERE id = $1 AND password_hash <> ''", {player_id}).empty();
+}
+
+/**
+ * Put a player on another address
+ */
+ansekai::players::Upgrade ansekai::players::set_email(Database &database, const std::string &game_id, const std::string &player_id, const std::string &email)
+{
+    try
+    {
+        Transaction transaction(database);
+
+        // The Google account goes too: whoever took the account over may have linked one, and it would open it again and again. An account that only had Google
+        // gets a new password with a code to the new address, or from the developer
+        if (database.query("UPDATE players SET email = $3, email_verified_at = NULL, google_id = NULL, password_hash = COALESCE(password_hash, '') WHERE id = $1 AND game_id = $2 "
+                           "AND email IS NOT NULL RETURNING 1",
+                           {player_id, game_id, email})
+                .empty())
+        {
+            return Upgrade::NotGuest;
+        }
+
+        close_access(database, player_id);
+        transaction.commit();
+
+        return Upgrade::Done;
+    }
+    catch (const DatabaseError &error)
+    {
+        if (error.unique_violation())
+        {
+            return Upgrade::EmailTaken;
+        }
+
+        throw;
+    }
 }
 
 /**
@@ -589,7 +672,7 @@ bool ansekai::players::reset_password(Database &database, const std::string &gam
         return false;
     }
 
-    database.query("DELETE FROM player_sessions WHERE player_id = $1", {player_id});
+    close_access(database, player_id);
     transaction.commit();
 
     return true;
@@ -598,7 +681,7 @@ bool ansekai::players::reset_password(Database &database, const std::string &gam
 /**
  * Open a session in the way that the game chose
  */
-NewSession ansekai::players::create_session(Database &database, const Player &player)
+std::optional<NewSession> ansekai::players::create_session(Database &database, const Player &player)
 {
     TokenSettings settings = token_settings(database, player.game_id);
 
@@ -612,14 +695,20 @@ NewSession ansekai::players::create_session(Database &database, const Player &pl
     // Old sessions stay a while, so a late client hears expired and not unknown
     database.query("DELETE FROM player_sessions WHERE player_id = $1 AND expires_at < now() - $2::interval", {player.id, kExpiredLife});
 
-    auto rows = database.query("INSERT INTO player_sessions (token_hash, player_id, expires_at) "
-                               "VALUES ($1, $2, to_timestamp($3)) "
+    // Only while the account still opens with what was checked. The share of the row makes a change of it wait until this session is there to be closed
+    auto rows = database.query("WITH open AS (SELECT id FROM players WHERE id = $2 AND access_epoch = $4::bigint FOR SHARE) "
+                               "INSERT INTO player_sessions (token_hash, player_id, expires_at) SELECT $1, id, to_timestamp($3) FROM open "
                                "RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
-                               {sha256_hex(token), player.id, expires == 0 ? std::nullopt : ansekai::db::Value(std::to_string(expires))});
+                               {sha256_hex(token), player.id, expires == 0 ? std::nullopt : ansekai::db::Value(std::to_string(expires)), std::to_string(player.access_epoch)});
+
+    if (rows.empty())
+    {
+        return std::nullopt;
+    }
 
     database.query("UPDATE players SET last_sign_in_at = now(), last_seen_at = now() WHERE id = $1", {player.id});
 
-    return {token, rows.front()[0]};
+    return NewSession{token, rows.front()[0]};
 }
 
 /**
@@ -651,7 +740,7 @@ SessionState ansekai::players::session_player(Database &database, const std::str
         }
     }
 
-    auto rows = database.query("SELECT p.id, p.game_id, p.email, s.expires_at IS NULL OR s.expires_at > now(), "
+    auto rows = database.query("SELECT p.id, p.game_id, p.email, p.email_verified_at IS NOT NULL, p.access_epoch, s.expires_at IS NULL OR s.expires_at > now(), "
                                "p.last_seen_at IS NULL OR p.last_seen_at < now() - interval '1 day' FROM player_sessions s "
                                "JOIN players p ON p.id = s.player_id "
                                "WHERE s.token_hash = $1 AND p.game_id = $2",
@@ -662,7 +751,7 @@ SessionState ansekai::players::session_player(Database &database, const std::str
         return SessionState::Missing;
     }
 
-    if (*rows.front()[3] != "t")
+    if (*rows.front()[5] != "t")
     {
         return SessionState::Expired;
     }
@@ -670,7 +759,7 @@ SessionState ansekai::players::session_player(Database &database, const std::str
     player = player_from(rows.front());
 
     // Seen once a day is enough for a cleanup counted in days, and it keeps a write off every call
-    if (*rows.front()[4] == "t")
+    if (*rows.front()[6] == "t")
     {
         database.query("UPDATE players SET last_seen_at = now() WHERE id = $1", {player.id});
     }

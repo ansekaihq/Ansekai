@@ -335,5 +335,11 @@ std::optional<GoogleAccount> ansekai::players::verify_google_token(std::string_v
         return std::nullopt;
     }
 
-    return GoogleAccount{subject, email, expires};
+    // An account of Google may carry an address at another provider, checked once and long ago. Google is the one to say whose an address is for its own domain
+    // and for the companies whose mail it runs, those have a name of a domain in the token
+    std::string company = claims.contains("hd") && claims["hd"].is_string() ? claims["hd"].get<std::string>() : "";
+    std::string domain = email.substr(email.rfind('@') + 1);
+    std::ranges::transform(domain, domain.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+
+    return GoogleAccount{subject, email, expires, domain == "gmail.com" || (!company.empty() && domain == company)};
 }

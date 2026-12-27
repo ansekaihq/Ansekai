@@ -19,6 +19,9 @@ namespace ansekai::site::secrets
     // Open a value from the database, a plain value from before the lock comes back as it is
     std::string open(std::string_view value);
 
+    // A key of its own for one purpose, made from the key of this server: what one of them signs or hides says nothing to another. Empty without a key file
+    std::string derived(std::string_view purpose);
+
     // Lock the secrets of the alerts, the text is the JSON of the alerts
     std::string seal_alerts(const std::string &alerts);
 

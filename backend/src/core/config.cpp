@@ -137,6 +137,7 @@ ansekai::core::Config ansekai::core::load_config()
     config.smtp_password = env_or("ANSEKAI_SMTP_PASSWORD", "");
     config.mail_from = env_or("ANSEKAI_MAIL_FROM", "Ansekai <no-reply@ansekai.app>");
     config.mail_reply_to = env_or("ANSEKAI_MAIL_REPLY_TO", "");
+    config.mail_test_server = env_or("ANSEKAI_MAIL_TEST", "");
     config.paddle_environment = env_or("ANSEKAI_PADDLE_ENVIRONMENT", "sandbox");
     config.paddle_api_url = env_or("ANSEKAI_PADDLE_API_URL", "");
 

@@ -15,6 +15,7 @@ export type Field = {
   type: "text" | "number" | "boolean" | "select";
   options?: string[];
   default: Value;
+  hidden?: boolean; // Set by another field, nobody types it
 };
 
 export type Category =
@@ -33,6 +34,7 @@ export type Category =
   | "Files"
   | "Cache"
   | "Rooms"
+  | "Mail"
   | "This room"
   | "Server";
 
@@ -67,7 +69,7 @@ export type NodeDef = {
 
 const all: KumiKind[] = ["plugin", "loop", "room"];
 
-export const hooks = ["player.registered", "player.signed_in"];
+export const hooks = ["player.registered", "player.signed_in", "player.verified"];
 
 const exec = (id = "next", label = ""): Pin => ({ id, label, type: "exec" });
 const pin = (id: string, label: string, type: PinType, optional = false): Pin => ({ id, label, type, optional });
@@ -482,6 +484,42 @@ const path = pin("path", "Path", "string");
 const file = pin("id", "File", "string");
 const result = (type: PinType = "any", label = "Result") => [pin("result", label, type)];
 
+// The parameters of the picked template, each one is an input of the node
+export const mailParams = (values: Record<string, Value>) =>
+  text(values, "params")
+    .split(",")
+    .filter((name) => /^[a-z][a-z0-9_]{0,39}$/.test(name));
+
+const reserved = new Set(["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"]);
+
+// A mail has no text of its own here: it names a template, and its parameters come from the wires
+const mail: NodeDef = {
+  type: "mail.send",
+  title: "Send mail",
+  category: "Mail",
+  info: "Sends a template of the Mail page to a player with a proven email. false when it can't go out, the logs say why. With the same Only once text a player gets it once.",
+  kinds: all,
+  shape: "statement",
+  inputs: (values) => [exec("run"), player, ...mailParams(values).map((name) => pin(`param_${name}`, name, "any")), pin("key", "Only once", "string", true)],
+  outputs: fixed([exec(), ...result("boolean", "Sent")]),
+  fields: [
+    { id: "template", label: "Template", type: "select", default: "" },
+    { id: "from", label: "From", type: "select", default: "" },
+    { id: "params", label: "", type: "text", default: "", hidden: true },
+  ],
+  call: ({ in: args, values }) => {
+    const params = mailParams(values).map((name) => `${reserved.has(name) ? `["${name}"]` : name} = ${args[`param_${name}`] ?? '""'}`);
+    const options = [
+      ...(text(values, "from") ? [`from = ${luauString(text(values, "from"))}`] : []),
+      `template = ${luauString(text(values, "template"))}`,
+      ...(params.length > 0 ? [`params = { ${params.join(", ")} }`] : []),
+      ...(args.key ? [`key = ${args.key}`] : []),
+    ];
+
+    return `ansekai.mail.send(${args.player ?? '""'}, { ${options.join(", ")} })`;
+  },
+};
+
 const services: NodeDef[] = [
   api("data.get", "Get data", "Player Data", all, "Reads a value of a player, nil if there is none.", "ansekai.data.get", [player, key], result("any", "Value")),
   api("data.list", "List data", "Player Data", all, "Every key of a player as a table.", "ansekai.data.list", [player], result("table", "Keys")),
@@ -514,6 +552,7 @@ const services: NodeDef[] = [
   api("rooms.add", "Send to room", "Rooms", all, "Sends a player to an open room. false when the room isn't open.", "ansekai.rooms.add", [pin("room", "Room", "string"), player], result("boolean", "Sent")),
   api("rooms.close", "Close room", "Rooms", all, "Ends an open room, the result is kept with its record.", "ansekai.rooms.close", [pin("room", "Room", "string"), pin("result", "Result", "any", true)], []),
   api("rooms.list", "List rooms", "Rooms", all, "The open rooms of the game.", "ansekai.rooms.list", [], result("table", "Rooms")),
+  mail,
 ];
 
 const room: NodeDef[] = [

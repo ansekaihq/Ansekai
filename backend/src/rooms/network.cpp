@@ -174,7 +174,7 @@ namespace
     // What reads may do: a copy only keeps calls that change nothing
     const std::set<std::string, std::less<>> kReadCalls = {"realtime.get", "realtime.list", "data.get", "data.list", "cache.get"};
 
-    const std::set<std::string, std::less<>> kModules = {"data", "realtime", "storage", "cache", "rooms"};
+    const std::set<std::string, std::less<>> kModules = {"data", "realtime", "storage", "cache", "rooms", "mail"};
 
     int64_t now_seconds()
     {
@@ -329,7 +329,13 @@ namespace
                 changes.release();
             }
 
-            return {result.value};
+            // What the call wrote to the logs belongs to the room, like why a mail didn't go out
+            if (!result.logs.empty() && value.is_object())
+            {
+                value["logs"] = result.logs;
+            }
+
+            return {value};
         }
         catch (const DatabaseError &error)
         {
@@ -938,13 +944,17 @@ namespace
             {
                 // What the cache did stays when a run is undone, and doing it again would count twice: its calls have runs of their own, and none is made again
                 const bool of_cache = !of_writes && text_field(list[first], "module") == "cache";
+                // A mail has one too: why it didn't go out belongs to the logs of its room and of no other
+                const bool of_mail = !of_writes && text_field(list[first], "module") == "mail";
 
                 // Each alone, so one that fails says so and not the ones before it
-                end = std::min(list.size(), first + (of_cache ? 1 : kWritesInRun));
+                end = std::min(list.size(), first + (of_cache || of_mail ? 1 : kWritesInRun));
 
-                for (std::size_t index = first; !of_writes && index < end; index++)
+                for (std::size_t index = first + 1; !of_writes && index < end; index++)
                 {
-                    end = (text_field(list[index], "module") == "cache") == of_cache ? end : index;
+                    std::string module = text_field(list[index], "module");
+
+                    end = module == "cache" || module == "mail" ? index : end;
                 }
 
                 json calls = json::array();
@@ -976,6 +986,12 @@ namespace
                     if (all.end == End::Done && all.answer.contains("answers") && all.answer["answers"].is_array())
                     {
                         done = std::move(all.answer["answers"]);
+
+                        if (of_mail && !done.empty() && done[0].is_object() && all.answer.contains("logs"))
+                        {
+                            done[0]["logs"] = std::move(all.answer["logs"]);
+                        }
+
                         trips->alone_until = waits ? std::chrono::steady_clock::time_point{} : trips->alone_until;
                     }
                     else if (of_cache)

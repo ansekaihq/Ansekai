@@ -436,7 +436,7 @@ def test_migrations_wait():
 
     database = NODE_DATABASES[2]
     subprocess.run(["dropdb", *ADMIN, "--if-exists", database], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["createdb", *ADMIN, database], check=True)
+    subprocess.run(["createdb", *ADMIN, "-E", "UTF8", "-T", "template0", database], check=True)
     source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "migrations")
     url = f"postgresql://postgres@localhost:5432/{database}"
 

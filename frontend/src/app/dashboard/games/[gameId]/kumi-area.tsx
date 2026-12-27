@@ -21,6 +21,7 @@ import {
   type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
+import { useParams } from "next/navigation";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 
 import { Check } from "@/components/ui/check";
@@ -31,6 +32,8 @@ import { tidy } from "@/lib/kumi/layout";
 import { defaultValues, hooks, nodeDef, nodeDefs, type Category, type Field, type NodeDef, type Pin } from "@/lib/kumi/nodes";
 
 import styles from "./kumi.module.css";
+import type { Account } from "./mail/mail-accounts";
+import type { Listed } from "./mail/templates";
 
 type KumiAreaProps = {
   start: Graph; // Only the first graph, the editor owns it after that
@@ -51,7 +54,10 @@ type Shared = {
   problems: Map<string, string[]>;
   broken: string | null; // The node of the last error of the server
   setValue: (node: string, key: string, value: Value) => void;
+  mail: Mail | null; // What the Mail page has, for the nodes that send
 };
+
+type Mail = { addresses: string[]; templates: { name: string; params: string }[] };
 
 const SharedContext = createContext<Shared | null>(null);
 
@@ -72,6 +78,7 @@ export const categoryColors: Record<Category, string> = {
   Files: "#1fb5a8",
   Cache: "#1fb5a8",
   Rooms: "#1fb5a8",
+  Mail: "#1fb5a8",
   "This room": "#3b7cff",
   Server: "#8f8a99",
 };
@@ -149,6 +156,33 @@ function FieldInput({ node, field, value }: { node: string; field: Field; value:
 
   if (field.type === "boolean") {
     return <Check label={field.label} checked={value === true} onChange={set} />;
+  }
+
+  if (field.id === "template" || field.id === "from") {
+    const known = field.id === "from" ? ["", ...(shared.mail?.addresses ?? [])] : (shared.mail?.templates.map((template) => template.name) ?? []);
+    const chosen = String(value ?? "");
+    // What the code names may be gone by now: it stays readable, and the node says so
+    const options = [...known, ...(chosen && !known.includes(chosen) ? [chosen] : [])].map((item) => ({ value: item, label: item || "The one for codes" }));
+
+    return (
+      <div className={styles.field}>
+        <span>{field.label}</span>
+        <Select
+          label={field.label}
+          value={chosen}
+          options={options}
+          placeholder={shared.mail && shared.mail.templates.length === 0 ? "Design one on the Mail page" : "Choose…"}
+          small
+          onChange={(next) => {
+            set(next);
+
+            if (field.id === "template") {
+              shared.setValue(node, "params", shared.mail?.templates.find((template) => template.name === next)?.params ?? "");
+            }
+          }}
+        />
+      </div>
+    );
   }
 
   if (field.type === "select") {
@@ -245,7 +279,16 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
       </div>
     );
   }
-  const fields = (def.fields ?? []).filter((field) => !(def.type === "getVariable" || def.type === "setVariable") || field.id === "variable");
+  const fields = (def.fields ?? []).filter((field) => !(def.type === "getVariable" || def.type === "setVariable") || field.id === "variable").filter((field) => !field.hidden);
+  const template = def.type === "mail.send" ? shared.mail?.templates.find((item) => item.name === values.template) : undefined;
+  const mailProblem =
+    def.type !== "mail.send" || !shared.mail || !values.template
+      ? null
+      : !template
+        ? "The Mail page has no template with this name"
+        : values.from && !shared.mail.addresses.includes(String(values.from))
+          ? "This address isn't connected any more"
+          : null;
 
   return (
     <div className={`${look} ${def.shape === "pure" ? styles.pure : ""}`} title={def.info}>
@@ -283,7 +326,13 @@ const KumiNodeView = memo(function KumiNodeView({ id, data, selected }: NodeProp
         </div>
       </div>
 
-      {problems.length > 0 && <footer>{problems[0]}</footer>}
+      {template && template.params !== values.params && (
+        <button className={`${styles.refresh} nodrag`} type="button" onClick={() => shared.setValue(id, "params", template.params)}>
+          The template has other parameters now, take them
+        </button>
+      )}
+
+      {(problems.length > 0 || mailProblem) && <footer>{problems[0] ?? mailProblem}</footer>}
     </div>
   );
 });
@@ -517,6 +566,40 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
     }
   }, [graph, compiled]);
 
+  // Asked for once somebody uses it, most graphs send no mail
+  const mails = nodes.some((node) => node.data.type === "mail.send");
+  const [mail, setMail] = useState<Mail | null>(null);
+  const { gameId } = useParams<{ gameId: string }>();
+
+  useEffect(() => {
+    if (!mails) {
+      return;
+    }
+
+    let here = true;
+
+    Promise.all([fetch(`/api/game/mail?id=${gameId}`), fetch(`/api/game/mail/templates?id=${gameId}`)])
+      .then(async ([accounts, templates]) => {
+        if (!accounts.ok || !templates.ok) {
+          return;
+        }
+
+        const next: Mail = {
+          addresses: ((await accounts.json()).accounts as Account[]).map((account) => account.address),
+          templates: ((await templates.json()).templates as Listed[]).map((template) => ({ name: template.name, params: template.parameters })),
+        };
+
+        if (here) {
+          setMail(next);
+        }
+      })
+      .catch(() => undefined); // The node keeps what it has
+
+    return () => {
+      here = false;
+    };
+  }, [mails, gameId]);
+
   const setValue = useCallback((id: string, key: string, value: Value) => {
     setNodes((current) => current.map((node) => (node.id === id ? { ...node, data: { ...node.data, values: { ...node.data.values, [key]: value } } } : node)));
   }, []);
@@ -533,8 +616,8 @@ function Canvas({ start, kind, error, onChange, onSave }: KumiAreaProps) {
     const connected = new Set(edges.map((edge) => `${edge.target}:${edge.targetHandle}`));
     const linked = new Set([...connected, ...edges.map((edge) => `${edge.source}:${edge.sourceHandle}`)]);
 
-    return { variables, connected, linked, problems, broken, setValue };
-  }, [variables, edges, compiled, broken, setValue]);
+    return { variables, connected, linked, problems, broken, setValue, mail };
+  }, [variables, edges, compiled, broken, setValue, mail]);
 
   const add = useCallback(
     (def: NodeDef, at?: { x: number; y: number }) => {

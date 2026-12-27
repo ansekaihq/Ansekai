@@ -17,6 +17,8 @@ namespace ansekai::players
         std::string game_id;
         std::string email; // Empty for a guest
         bool guest = false;
+        bool verified = false;    // The player proved the address, a mail there reaches nobody else
+        int64_t access_epoch = 0; // A session only opens while this is still the number of the account
     };
 
     // What a game key says about its game
@@ -69,6 +71,7 @@ namespace ansekai::players
         std::string created_at;
         std::string last_sign_in_at; // Empty if the player never signed in
         int active_sessions = 0;
+        bool verified = false; // Proved the email
     };
 
     struct PlayerPage
@@ -153,11 +156,24 @@ namespace ansekai::players
     // Close all sessions of a player, false means that the game has no such player
     bool reset_sessions(db::Database &database, const std::string &game_id, const std::string &player_id);
 
+    // The player with this address, nothing about a password is checked
+    std::optional<Player> player_by_email(db::Database &database, const std::string &game_id, const std::string &email);
+
+    // Does the player sign in with a password? One of Google may have none
+    bool has_password(db::Database &database, const std::string &player_id);
+
+    // Put a player on another address, for one that lost its mailbox or typed it wrong. Nobody proved it, and every session is closed
+    Upgrade set_email(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &email);
+
     // Set a new password and close all sessions, false means that the game has no such player
     bool reset_password(db::Database &database, const std::string &game_id, const std::string &player_id, const std::string &password);
 
-    // Open a session in the way that the game chose
-    NewSession create_session(db::Database &database, const Player &player);
+    // Open a session in the way that the game chose. Nothing when the old ways into the account closed since the player was read, like by a new password
+    std::optional<NewSession> create_session(db::Database &database, const Player &player);
+
+    // Close every way into an account that is open now: its sessions but the one that asks, the tickets of its codes, and a sign in that is on its way.
+    // Call it inside of the transaction that changes what the account opens with
+    void close_access(db::Database &database, const std::string &player_id, std::string_view keep_token = {});
 
     // Get the state of a token, a token only works for the game that it was made for
     SessionState session_player(db::Database &database, const std::string &game_id, std::string_view token, Player &player);

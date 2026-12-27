@@ -9,6 +9,7 @@
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/game_mail/accounts.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
 #include "ansekai/limits/limits.hpp"
@@ -317,6 +318,7 @@ namespace
             ansekai::loops::stop_game(id);
             ansekai::players::stop_clients(id);
             ansekai::cache::drop_game(ansekai::db::id(id));
+            ansekai::game_mail::forget_logins(database, ansekai::db::id(id));
         }
 
         // A place opened: the oldest locked game is let go
@@ -505,6 +507,7 @@ namespace
                             {"email", row.email.empty() ? json(nullptr) : json(row.email)},
                             {"guest", row.email.empty()},
                             {"google", row.google},
+                            {"verified", row.verified},
                             {"createdAt", row.created_at},
                             {"lastSignInAt", row.last_sign_in_at.empty() ? json(nullptr) : json(row.last_sign_in_at)},
                             {"activeSessions", row.active_sessions}});
@@ -550,6 +553,30 @@ namespace
         }
 
         return {.body = "{}"};
+    }
+
+    // For a player who lost the mailbox or typed the address wrong. The owner can set any password already, this gives no new power over an account
+    Response change_player_email(const Request &request)
+    {
+        json body = ansekai::core::parse_json(request.body);
+        std::string email = ansekai::auth::normalize_email(body.is_object() ? text_field(body, "email") : "");
+
+        if (email.empty())
+        {
+            return error_response(400, "invalid_email");
+        }
+
+        bool taken = false;
+        Response response = player_action(request, [&email, &taken](ansekai::db::Database &database, const std::string &game, const std::string &player, const json &)
+        {
+            auto done = ansekai::players::set_email(database, game, player, email);
+
+            taken = done == ansekai::players::Upgrade::EmailTaken;
+
+            return done == ansekai::players::Upgrade::Done;
+        });
+
+        return taken ? error_response(409, "email_taken") : response;
     }
 
     Response change_player_password(const Request &request)
@@ -916,6 +943,7 @@ void ansekai::games::add_routes(Router &router)
             return ansekai::players::reset_sessions(database, game, player);
         });
     }, RouteMode::Blocking);
+    router.add("POST", "/api/game/player/email", [](const Request &request) { return change_player_email(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/player/reset-password", [](const Request &request) { return change_player_password(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/tokens", [](const Request &request) { return change_tokens(request); }, RouteMode::Blocking);
     router.add("POST", "/api/game/guest-cleanup", [](const Request &request) { return change_guest_cleanup(request); }, RouteMode::Blocking);

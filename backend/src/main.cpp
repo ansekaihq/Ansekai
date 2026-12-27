@@ -5,6 +5,9 @@
 #include "ansekai/cache/cache.hpp"
 #include "ansekai/cache/routes.hpp"
 #include "ansekai/content/routes.hpp"
+#include "ansekai/game_mail/choices.hpp"
+#include "ansekai/game_mail/routes.hpp"
+#include "ansekai/game_mail/sender.hpp"
 #include "ansekai/core/config.hpp"
 #include "ansekai/core/crashes.hpp"
 #include "ansekai/core/watchdog.hpp"
@@ -291,6 +294,8 @@ int main(int argc, char **argv)
         ansekai::storage::add_routes(server.router());
         ansekai::cache::add_routes(server.router());
         ansekai::content::add_routes(server.router());
+        ansekai::game_mail::add_routes(server.router());
+        ansekai::game_mail::add_choice_routes(server.router());
 
         ansekai::usage::add_routes(server.router());
         ansekai::plugins::add_routes(server.router());
@@ -450,6 +455,10 @@ int main(int argc, char **argv)
             ansekai::mail::configure(config);
             background(std::jthread([](std::stop_token stop) { ansekai::mail::run(stop); }));
 
+            // Mails of games to their players go out beside them, through the mail accounts of their developers
+            ansekai::game_mail::configure(config);
+            auto &mail_thread = background(std::jthread([](std::stop_token stop) { ansekai::game_mail::run(stop); }));
+
             // Problems of the servers reach the admins, a node tells the main
             background(std::jthread([](std::stop_token stop) { ansekai::site::alerts::run(stop); }));
 
@@ -535,12 +544,16 @@ int main(int argc, char **argv)
 
             // systemd stops the server with SIGTERM: what waits in memory is written once more, then it goes at once
             // A request that runs at that moment ends with its connection, the client or a proxy in front tries it again
-            background(std::jthread([&ticker_thread, stop_signals]
+            background(std::jthread([&ticker_thread, &mail_thread, stop_signals]
             {
                 int received = 0;
 
                 sigwait(&stop_signals, &received);
                 std::cerr << "stopping on " << (received == SIGTERM ? "SIGTERM" : "SIGINT") << std::endl;
+
+                // It takes no new mails from here on. The ones on their way have the time the rooms need, what became of them is written down before the end:
+                // a mail that nobody knows about would go out once more after the next start
+                mail_thread.request_stop();
 
                 // Rooms end like they would on their own: their code saves what it holds in stop, the homes hear that they ended
                 ansekai::rooms::stop_all(kRoomsStopFor);
@@ -580,6 +593,7 @@ int main(int argc, char **argv)
                 // A home that started again at the same moment, like in an update of the whole network, hears now what the rooms used last
                 ansekai::rooms::network::send_beats_now();
                 ansekai::site::alerts::stopping();
+                mail_thread.join();
 
                 // The other threads still run, so the process goes without destructors, a sanitizer looks for leaks before that
                 if (__lsan_do_recoverable_leak_check != nullptr)

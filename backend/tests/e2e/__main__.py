@@ -31,6 +31,7 @@ import connections
 import content
 import faults
 import fuzz
+import game_mail
 import games
 import kumi
 import latency
@@ -138,6 +139,20 @@ PLAN = [
     Step(storage, storage.test_file_check),
     Step(storage, storage.test_cache),
     Step(content, content.test_content),
+    Step(game_mail, game_mail.test_game_mail_accounts),
+    Step(game_mail, game_mail.test_game_mail_sending),
+    Step(game_mail, game_mail.test_game_mail_logins),
+    Step(game_mail, game_mail.test_game_mail_reset),
+    Step(game_mail, game_mail.test_game_mail_addresses),
+    Step(game_mail, game_mail.test_game_mail_templates),
+    Step(game_mail, game_mail.test_game_mail_choices),
+    Step(game_mail, game_mail.test_game_mail_sdks),
+    Step(game_mail, game_mail.test_game_mail_takeover),
+    Step(game_mail, game_mail.test_game_mail_unlimited, needs="admin"),
+    Step(game_mail, game_mail.test_game_mail_lanes),
+    Step(game_mail, game_mail.test_game_mail_stop),
+    Step(game_mail, game_mail.test_game_mail_removed),
+    Step(game_mail, game_mail.test_game_mail_names),
     Step(content, content.test_content_module),
     Step(content, content.test_content_storage),
     Step(server_code, server_code.test_plugin_settings),
@@ -184,6 +199,7 @@ PLAN = [
     Step(members, members.test_home_starts_again, needs="admin"),
     Step(members, members.test_join_while_it_starts, needs="admin"),
     Step(members, members.test_home_takes_less, needs="admin"),
+    Step(game_mail, game_mail.test_game_mail_nodes, needs="admin"),
     Step(network, network.test_scylla_login, needs="admin"),
     Step(network, network.test_releases, needs="admin"),
     Step(network, network.test_rollouts, needs="admin"),
@@ -316,7 +332,7 @@ def main():
     steps = pick(names)
 
     subprocess.run(["dropdb", *ADMIN, "--if-exists", DATABASE], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["createdb", *ADMIN, DATABASE], check=True)
+    subprocess.run(["createdb", *ADMIN, "-E", "UTF8", "-T", "template0", DATABASE], check=True)
 
     if WITH_SCYLLA:
         cql(f"DROP KEYSPACE IF EXISTS {SCYLLA_KEYSPACE}")
@@ -367,6 +383,7 @@ def main():
         **operations.environment(),  # GitHub, the stores and AWS are fakes of the tests
         **metrics.environment(),  # A minute of the graphs is a second
         **faults.environment(),  # A query gives up after a few seconds
+        **game_mail.environment(),  # The mail accounts of games lead to the mail server of the tests
     }
 
     # The releases the main gives its members, the test of releases writes them

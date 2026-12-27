@@ -6,6 +6,7 @@
 #include "ansekai/core/text.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/game_mail/order.hpp"
 #include "ansekai/plugins/history.hpp"
 #include "ansekai/plugins/physics.hpp"
 #include "ansekai/plugins/replica.hpp"
@@ -105,7 +106,7 @@ end
 )";
 constexpr int kTurnsInStep = 4;
 constexpr std::size_t kMaxWaitingHandlers = 1024; // Of one room, eight seconds of ticks at 128 and about a kilobyte each; more calls wait for the home where they are
-constexpr std::array<std::string_view, 2> kHooks = {"player.registered", "player.signed_in"};
+constexpr std::array<std::string_view, 3> kHooks = {"player.registered", "player.signed_in", "player.verified"};
 
 namespace
 {
@@ -658,6 +659,79 @@ namespace
         return 1;
     }
 
+    // A value of a parameter as a text: a number is written like a person would, everything that is no single value is a slip of the code
+    std::string parameter_text(const json &value, const std::string &name)
+    {
+        if (value.is_string())
+        {
+            return value.get<std::string>();
+        }
+
+        if (value.is_boolean())
+        {
+            return value.get<bool>() ? "true" : "false";
+        }
+
+        if (value.is_number_float() && std::isfinite(value.get<double>()) && std::trunc(value.get<double>()) == value.get<double>() && std::abs(value.get<double>()) < 1e15)
+        {
+            return std::to_string(static_cast<int64_t>(value.get<double>()));
+        }
+
+        if (!value.is_number())
+        {
+            throw ApiError("the parameter " + name.substr(0, 40) + " must be a text or a number");
+        }
+
+        return value.dump();
+    }
+
+    // ansekai.mail.send(player, {from, template, params, key}): true, or false and why. It breaks nothing when a mail can't go out, the logs of the game say it
+    int mail_send(lua_State *state, Context &context)
+    {
+        ansekai::game_mail::Order order{.player = text_argument(state, 1), .from = "", .template_name = "", .params = {}, .key = ""};
+        json options = options_argument(state, 2);
+
+        for (const auto &[name, value] : options.items())
+        {
+            std::string *field = name == "from" ? &order.from : name == "template" ? &order.template_name : name == "key" ? &order.key : nullptr;
+
+            if (name == "params" && (value.is_object() || (value.is_array() && value.empty())))
+            {
+                for (const auto &[parameter, given] : value.items())
+                {
+                    order.params.emplace(parameter, parameter_text(given, parameter));
+                }
+            }
+            else if (field != nullptr && value.is_string())
+            {
+                *field = value.get<std::string>();
+            }
+            else
+            {
+                throw ApiError("mail.send takes from, template, params and key");
+            }
+        }
+
+        auto placed = ansekai::game_mail::place(ansekai::db::thread_connection(), context.access->game_id, order);
+
+        // The same line a thousand times says no more than once
+        if (std::string line = ansekai::game_mail::log_line(placed); !line.empty() && !std::ranges::contains(context.logs, line) && context.logs.size() < kMaxLogs)
+        {
+            context.logs.push_back(line);
+        }
+
+        lua_pushboolean(state, placed.done ? 1 : 0);
+
+        if (placed.word.empty())
+        {
+            return 1;
+        }
+
+        lua_pushlstring(state, placed.word.data(), placed.word.size());
+
+        return 2;
+    }
+
     int cache_delete(lua_State *state, Context &context)
     {
         json player = lua_isnoneornil(state, 2) ? json(nullptr) : read_json(state, 2);
@@ -1164,6 +1238,12 @@ namespace
         context.waited_for_data = context.waited_for_data || error == kNoHome || error.starts_with(kSlowDatabase) || error == "busy" || error == "database_unavailable";
     }
 
+    // The start of a text of the code that the logs, the databases and JSON all take
+    std::string readable_start(std::string_view text, std::size_t most)
+    {
+        return ansekai::core::start_of(ansekai::core::readable(text.substr(0, most)), most);
+    }
+
     // The values of an answer of the home as results of the call, its error as an error of the call
     int push_answer(lua_State *state, const json &answer)
     {
@@ -1171,6 +1251,19 @@ namespace
         {
             hear_home(context_of(state), answer);
             throw ApiError(answer.is_object() && answer["error"].is_string() ? answer["error"].get<std::string>() : kNoHome);
+        }
+
+        Context &context = context_of(state);
+
+        if (auto lines = answer.find("logs"); lines != answer.end() && lines->is_array())
+        {
+            for (const json &line : *lines)
+            {
+                if (line.is_string() && context.logs.size() < kMaxLogs && !std::ranges::contains(context.logs, line.get<std::string>()))
+                {
+                    context.logs.push_back(readable_start(line.get<std::string>(), kMaxLogSize));
+                }
+            }
         }
 
         int results = answer.value("n", 0);
@@ -1405,12 +1498,6 @@ namespace
         luaL_errorL(state, "fail: %s", code.c_str());
     }
 
-    // The start of a text of the code that the logs, the databases and JSON all take
-    std::string readable_start(std::string_view text, std::size_t most)
-    {
-        return ansekai::core::start_of(ansekai::core::readable(text.substr(0, most)), most);
-    }
-
     int write_log(lua_State *state)
     {
         Context &context = context_of(state);
@@ -1621,6 +1708,11 @@ namespace
         add_api(state, context, "cache", "increment", api_call<cache_increment>);
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "cache");
+
+        lua_createtable(state, 0, 1);
+        add_api(state, context, "mail", "send", api_call<mail_send>);
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "mail");
 
         lua_createtable(state, 0, 4);
         add_api(state, context, "rooms", "create", api_call<rooms_create>);

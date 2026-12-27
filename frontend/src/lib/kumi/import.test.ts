@@ -223,3 +223,24 @@ end)
 
   assert.ok(types.includes("history.record") && types.includes("history.raycast") && types.includes("history.forget"), `the nodes of lag compensation, got ${types}`);
 });
+
+test("a mail keeps its template and gets an input for each parameter", () => {
+  const source = `ansekai.on("player.verified", function(ctx, event)
+  local sent = ansekai.mail.send(event.player, { from = "gifts@studio.example.com", template = "gift-code", params = { player = "Mia", code = "A" .. event.player }, key = "welcome" })
+  ansekai.log(sent)
+  ansekai.mail.send(event.player, { template = "news" })
+end)`;
+  const imported = importCode(source, "plugin");
+
+  assert.ok("graph" in imported, "error" in imported ? imported.error : "");
+
+  const mails = imported.graph.nodes.filter((node) => node.type === "mail.send");
+
+  assert.deepEqual(mails.map((node) => [node.values?.template, node.values?.from, node.values?.params]), [["gift-code", "gifts@studio.example.com", "player,code"], ["news", "", ""]]);
+
+  const written = compile(imported.graph, "plugin").source;
+
+  assert.match(written, /template = "gift-code", params = \{ player = "Mia", code = /);
+  assert.match(written, /ansekai\.mail\.send\(event\.player, \{ template = "news" \}\)/);
+  assert.ok("error" in importCode(`ansekai.on("player.verified", function(ctx, event) ansekai.mail.send(event.player, { subject = "Hi", text = "x" }) end)`, "plugin"));
+});

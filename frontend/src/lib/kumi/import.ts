@@ -2,7 +2,7 @@ import type { Graph, GraphEdge, GraphNode, KumiKind, PinType, Value, Variable } 
 import { LuauError, parse, type Expr, type Stmt } from "./luau.ts";
 import { fits } from "./compile.ts";
 import { tidy } from "./layout.ts";
-import { defaultValues, hooks, nodeDef, nodeDefs, type NodeDef, type Pin } from "./nodes.ts";
+import { defaultValues, hooks, mailParams, nodeDef, nodeDefs, type NodeDef, type Pin } from "./nodes.ts";
 
 // Code back into a graph: every node of the catalog says what code it writes, a piece of code becomes the node whose code it matches
 // Code that no node writes, like a while or a function of its own, can't be drawn and the answer says on which line
@@ -38,7 +38,7 @@ function templatesOf() {
 
   const pure: Template[] = [];
   const statement: Template[] = [];
-  const skip = new Set(["getVariable", "setVariable", "number", "text", "boolean", "nil", "makeTable"]);
+  const skip = new Set(["getVariable", "setVariable", "number", "text", "boolean", "nil", "makeTable", "mail.send"]);
 
   for (const def of nodeDefs) {
     if (skip.has(def.type) || (def.shape !== "pure" && def.shape !== "statement")) {
@@ -85,6 +85,36 @@ function templatesOf() {
   templates = { pure, statement };
 
   return templates;
+}
+
+// The inputs of Send mail come from the parameters its code names, so its code to match is made for each call
+function mailTemplateOf(expr: Expr): { template: Template; values: Record<string, Value> } | null {
+  const isSend = expr.k === "call" && expr.fn.k === "index" && expr.fn.key.k === "str" && expr.fn.key.v === "send" && expr.fn.obj.k === "index" && expr.fn.obj.key.k === "str" && expr.fn.obj.key.v === "mail";
+  const options = isSend ? expr.args[1] : undefined;
+
+  if (options?.k !== "table") {
+    return null;
+  }
+
+  const part = (name: string) => options.fields.find((field) => field.key === name)?.value;
+  const [from, template, params] = [part("from"), part("template"), part("params")];
+
+  if ((from && from.k !== "str") || template?.k !== "str" || (params && (params.k !== "table" || params.fields.some((field) => field.key === null)))) {
+    return null;
+  }
+
+  const def = nodeDef.get("mail.send")!;
+  const names = params?.k === "table" ? params.fields.map((field) => field.key!) : [];
+  const values: Record<string, Value> = { from: from?.k === "str" ? from.v : "", template: template.v, params: names.join(",") };
+
+  if (mailParams(values).length !== names.length) {
+    return null;
+  }
+
+  const inputs = def.inputs(values).filter((input) => input.type !== "exec" && (input.id !== "key" || part("key")));
+  const tree = parse(def.call!({ in: Object.fromEntries(inputs.map((input) => [input.id, `__in_${input.id}`])), values }))[0];
+
+  return tree?.k === "call" ? { template: { def, expr: tree.e, size: 0, optional: new Set(), flags: new Set() }, values } : null;
 }
 
 type Binding = { inputs: Map<string, Expr>; fields: Map<string, Value> };
@@ -530,6 +560,13 @@ class Importer {
 
   // The first template whose inputs fit the types the code already knows, a body of 2D never goes to a node of 3D
   private choose(list: Template[], expr: Expr, scope: Scope) {
+    const mail = mailTemplateOf(expr);
+    const mailBinding: Binding = { inputs: new Map(), fields: new Map(Object.entries(mail?.values ?? {})) };
+
+    if (mail && list === templatesOf().statement && unify(mail.template, mail.template.expr, expr, mailBinding)) {
+      return { template: mail.template, binding: mailBinding };
+    }
+
     for (const template of list) {
       const binding: Binding = { inputs: new Map(), fields: new Map() };
 
