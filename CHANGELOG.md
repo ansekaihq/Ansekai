@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.21.0
+
+- Mail: a game connects its own mail account on the new Mail page of the panel and writes to its players from its own address. A game has one address on Solo, five on Studio and up to 100 on Live. A test shows at once whether the account works, and which step of the way refused when it doesn't.
+- Mail: templates are made in the panel with blocks, a color, pictures and parameters, with a preview for the computer and the phone, and nobody writes HTML for it. Code sends one with `ansekai.mail.send`, in Kumi it is the block Send mail. The answer says why a mail didn't go out, and a key keeps a mail from going out twice.
+- Mail: below every mail of a template a player can turn off mails of that kind or everything from that address, and turn them on again. Only players who proved their email get such mails.
+- Accounts: players set a forgotten password anew, prove their email and change it with codes by mail, once the game has an address. The SDKs have five calls for it: native 1.5.0, web 1.4.0, Godot 1.6.0 and Unity 1.5.0. Code hears `player.verified`. The list of players shows whose email is proven, and the panel can change an email.
+- Site: the landing opens with a video behind its headline. Three winter scenes come with the site, each visit shows the next one, and the admin picks which are shown, in order or by chance, and adds videos of its own with a picture for the first moment, a color for the headline and a look at how it stands on a phone. Who asked for less motion or saves data gets the picture alone.
+- Site: 19 new pages for people who search for a game backend: one for Godot, Unity and web games each, comparisons with Photon, Nakama, PlayFab, Colyseus, Epic Online Services, Firebase and Supabase, and Unity Gaming Services, and nine guides with code. Each has pictures and colors of its own. A comparison says near its top when the other one is the better choice, and each page lists its sources. They are in the foot of the landing, in the sitemap of ansekai.dev with their pictures and in `llms.txt`.
+- Site: the title is "Ansekai • Multiplayer game backend for Godot, Unity & Web", with a description that says open source, hosted or on your own server. A site whose admin wrote words of its own there keeps them.
+- Site: every picture has a text for people who don't see it and for search engines, in the language of the site, and a soft placeholder until it is loaded.
+- Site: the landing promises only what a game gets. Matchmaking by skill, guilds, a ledger, roles and an export of everything are gone from its words, an admin who wrote words of its own there keeps them.
+- Site: the foot of the landing and of the new pages has its links in columns.
+- Site: the new pages are built once and a cache in front may keep them for a minute, the characters and the logo stay in the browser for a week, and a visitor who closed the cookie notice no longer asks the server for its language with every page.
+- Fixed: a link to a section of the landing from another page, like the prices, ends at that section and no longer at the top.
+- The share image, `llms.txt` and the sitemaps stay in a cache for a minute and no longer for up to an hour, so an edit of the admin shows there as fast as a closed site disappears.
+- Fixed: `/favicon.ico`, a wrong path below `/models` or `/characters` and a guess like `/guess/plan-requests` get the usual 404. Until now they got an empty page of the admin side with its title, and the first ones even while the site wasn't public. Nothing of the admin side was in it.
+- The panel and the docs always get the real host name from Caddy, the sitemap, `robots.txt` and the share links are written with it. Run `install.sh` again to get it.
+
 ## 1.20.1
 
 - Fixed: a room goes on over UDP and TCP when a move, an input or an answer to a ping gets lost. Until now nothing the player sent after it arrived any more, for as long as the connection lasted.

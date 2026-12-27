@@ -43,24 +43,24 @@ create link server
 start threads: link, webtransport, peers tcp/quic, usage sharing, homes jobs,
                rollouts, gossip
 resume loops
-start threads: billing, operations, mail, alerts, metrics, status, telegram,
+start threads: billing, operations, mail, game mail, alerts, metrics, status, telegram,
                rooms network, remote data, watch, files, cache, ticker
 start signal thread (waits for SIGTERM/SIGINT)
 server.run()   <- blocks here, serving HTTP
 ```
 
-Stop: the signal thread wakes, stops rooms, stops the ticker, writes waiting numbers and logs to the database with a few retries, flushes remote data, tells the alerts it is stopping, then calls `std::_Exit` (no destructors).
+Stop: the signal thread wakes, asks the mails of games to end, stops rooms, stops the ticker, writes waiting numbers and logs to the database with a few retries, flushes remote data, tells the alerts it is stopping, waits for the mails of games, then calls `std::_Exit` (no destructors).
 
 ## Files
 
 ### `backend/CMakeLists.txt` — the build recipe
 
-One CMake project called `ansekai`, version 1.20.1, language C++ only. It has no functions; it is a list of steps. Each step is described below in source order.
+One CMake project called `ansekai`, version 1.21.0, language C++ only. It has no functions; it is a list of steps. Each step is described below in source order.
 
 #### `cmake_minimum_required(VERSION 3.25)`
 The first line. CMake older than 3.25 refuses to configure the project.
 
-#### `project(ansekai VERSION 1.20.1 LANGUAGES CXX)`
+#### `project(ansekai VERSION 1.21.0 LANGUAGES CXX)`
 Names the project and sets `PROJECT_VERSION`. This number is later passed to the code as the macro `ANSEKAI_VERSION`. It is used in `network/protocol.cpp` (the software text members tell each other, sometimes followed by " · release N") and in `mcp/mcp.cpp` (the `serverInfo` version sent to MCP clients). To release a new version you change this one line.
 
 #### `CMAKE_EXPORT_COMPILE_COMMANDS ON`
@@ -229,7 +229,7 @@ Step by step:
     - `site::` routes: `add_routes`, `add_user_routes`, `add_doc_routes`, `add_pre_registration_routes`, `add_plan_request_routes`, `add_status_routes`, `add_numbers_routes`, `add_observe_routes`.
     - `network::add_routes`, `network::releases::add_routes`, `network::rollouts::add_routes`, `network::homes::add_routes`.
     - `set_forward(...)`: a lambda for requests the panel of the main sends toward games on other servers. It first calls `auth::refuse_held(request)`; if that returns a response (the account is held), that is returned. Otherwise `network::homes::forward(request)` sends the request to the game's home.
-    - Then `auth` (routes, deploy keys, second factor), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (takes `sessions`), `data`, `realtime`, `storage`, `cache`, `content`, `usage`, `plugins`, `loops`, `rooms` (takes `sessions`), `worlds`.
+    - Then `auth` (routes, deploy keys, second factor), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (takes `sessions`), `data`, `realtime`, `storage`, `cache`, `content`, `game_mail` (the mail page of a game, and `add_choice_routes` for the page below its mails), `usage`, `plugins`, `loops`, `rooms` (takes `sessions`), `worlds`.
     - The order matters only where two modules could claim the same path (unclear: the router rules for duplicates are in `http/`, not read here).
 
 12. **WebSocket callbacks.** `server.set_sockets({...})` gives nine callbacks:
@@ -256,16 +256,17 @@ Step by step:
 
 17. **Resume.** `loops::resume` restarts the loops that were running, on the main thread.
 
-18. **More threads.** `billing::run` (plans paid through Paddle; the main charges use of a month that ended), `operations::run`, then `mail::configure(config)` and `mail::run` (mails go out in the background on four threads it starts, none while the mail server is not set), `alerts::run`, `metrics::run` (a graph point every minute), `site::run_status` (interval `config.status_minute_seconds`: the main counts minutes of every region for the status of the landing), `notify::run_telegram` (Telegram bot for alerts), `rooms::network::run` (matching, beats, and rooms on other servers), `rooms::remote_data::run` (rooms of games on other servers send writes and keep copies fresh), `rooms::watch::run` (homes tell room servers what changed), `storage::run` (bytes of deleted files, compaction and the comparison of the files with the database, with `config.keep_deleted_seconds` and `config.file_check_seconds`), `cache::run` (keys of the cache that ran out and their objects). The last two have threads of their own because a compaction may take long.
+18. **More threads.** `billing::run` (plans paid through Paddle; the main charges use of a month that ended), `operations::run`, then `mail::configure(config)` and `mail::run` (mails go out in the background on four threads it starts, none while the mail server is not set), `game_mail::configure(config)` and `game_mail::run` (the mails of games to their players, through the mail accounts of their developers; it is kept as `mail_thread` for the stop), `alerts::run`, `metrics::run` (a graph point every minute), `site::run_status` (interval `config.status_minute_seconds`: the main counts minutes of every region for the status of the landing), `notify::run_telegram` (Telegram bot for alerts), `rooms::network::run` (matching, beats, and rooms on other servers), `rooms::remote_data::run` (rooms of games on other servers send writes and keep copies fresh), `rooms::watch::run` (homes tell room servers what changed), `storage::run` (bytes of deleted files, compaction and the comparison of the files with the database, with `config.keep_deleted_seconds` and `config.file_check_seconds`), `cache::run` (keys of the cache that ran out and their objects). The last two have threads of their own because a compaction may take long.
 
 19. **Ticker thread.** Every `kTickPeriod` (5 s) it waits on a `condition_variable_any` with the stop token (so a stop request wakes it at once), then runs, each in `tick_step`: `plugins::run_due_jobs` (name "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), an alert while the cache is too small for the plans of its accounts (`cache::keeps_promises`, "cache"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Why: numbers of the last seconds would be lost in a crash, and the database does not pay for every message. Also, every `config.guest_sweep_seconds` it runs `players::delete_idle_guests` and `logs::sweep` (log lines older than 30 days, per the comment). `guests_swept` starts at "now minus the period", so the first sweep is on the first tick.
 
 20. **Signal thread.** `sigwait` blocks until SIGTERM or SIGINT, prints `stopping on SIGTERM/SIGINT`, then:
+    - `mail_thread.request_stop()`: no new mail of a game is taken. The ones on their way have the time the rooms need. A mail nobody wrote down would go out once more after the next start.
     - `rooms::stop_all(kRoomsStopFor)`: rooms end as they would on their own, their code saves what it holds in `stop`, homes hear they ended.
     - `rooms::network::send_beats_now()`.
     - `ticker_thread.request_stop()` and `join()` so no tick runs at the same time as the last write.
-    - Retry loop over `write_waiting()`. On `db::DatabaseError`: if it is not `unavailable()` or attempts reached `kLastWriteTries`, print `the last write failed` and give up; else sleep 1100 ms and retry. Other `std::exception` gives up at once. A comment says what waits goes back when a write fails, so a retry loses nothing.
-    - `rooms::remote_data::flush_all()` (rooms of games on other servers send their last changes and give back the data of their players, for 30 seconds at most), `site::alerts::stopping()`.
+    - Retry loop over `write_waiting()`. On `db::DatabaseError`: if `passes()` is false or attempts reached `kLastWriteTries`, print `the last write failed` and give up; else sleep 1100 ms and retry. Other `std::exception` gives up at once. A comment says what waits goes back when a write fails, so a retry loses nothing.
+    - `rooms::remote_data::flush_all()` (rooms of games on other servers send their last changes and give back the data of their players, for 30 seconds at most), `rooms::network::send_beats_now()` once more, `site::alerts::stopping()`, and `mail_thread.join()`.
     - If the leak check symbol exists, run `__lsan_do_recoverable_leak_check()` (done before exit since destructors will not run).
     - `std::cout.flush()` then `std::_Exit(EXIT_SUCCESS)`. The other threads still run, so the process exits without destructors. A request that runs at that moment ends with its connection; the client or a proxy retries.
 
@@ -275,7 +276,7 @@ Step by step:
 
 | Name | Value | Meaning |
 |---|---|---|
-| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.20.1 | Version string baked into the build |
+| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.21.0 | Version string baked into the build |
 | `ANSEKAI_SOURCE_DIR` | backend folder path | Where `.env`, `migrations`, `cql`, `mail`, default `storage`/`cache` live |
 | `TSUNAGI_DIR` | `../../Tsunagi` | Tsunagi source path, overridable |
 | `KURA_DIR` | `../../Kura` | Kura source path, overridable |
@@ -299,7 +300,7 @@ Step by step:
 - Signals are blocked at the very start of `main`. Any thread created before that block would receive SIGTERM by default. Keep the block above everything else.
 - `curl_global_init` must run before any thread uses curl. Do not move thread creation above it.
 - The watchdog thread starts before the database wait and migrations on purpose. If you add slow work before it, systemd (`WatchdogSec=60`) can kill the server during startup.
-- Stop order matters: rooms stop first (they save into the database), then the ticker is joined (so no tick races the final write), then the final write, then remote data flush. Do not call `write_waiting` while the ticker can still run.
+- Stop order matters: the mails of games are asked to end first and joined last. Rooms stop first of the rest (they save into the database), then the ticker is joined (so no tick races the final write), then the final write, then remote data flush. Do not call `write_waiting` while the ticker can still run.
 - The process leaves with `std::_Exit`, so destructors never run. Anything that must be saved has to be saved in the stop sequence. The 20 s room stop, the beats, 4 retries (about 3 s of sleeps) and the 30 s of `remote_data::flush_all` stay below systemd's 90 s.
 - After the first port is open an error must not leave `main` by a `return`: the background threads never end. Keep new start code inside the inner `try`, or before the first port.
 - What the last run left in the database has to be read before the first port opens.

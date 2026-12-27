@@ -43,24 +43,24 @@ create link server
 start threads: link, webtransport, peers tcp/quic, usage sharing, homes jobs,
                rollouts, gossip
 resume loops
-start threads: billing, operations, mail, alerts, metrics, status, telegram,
+start threads: billing, operations, mail, game mail, alerts, metrics, status, telegram,
                rooms network, remote data, watch, files, cache, ticker
 start signal thread (waits for SIGTERM/SIGINT)
 server.run()   <- blocks here, serving HTTP
 ```
 
-Durma: sinyal iş parçacığı uyanır, odaları durdurur, ticker'ı durdurur, bekleyen sayıları ve günlükleri (log) birkaç yeniden denemeyle veritabanına yazar, uzak veriyi (remote data) boşaltır (flush), uyarı modülüne (alerts) durduğunu bildirir, sonra `std::_Exit` çağırır (yıkıcı fonksiyonlar (destructor) çalışmaz).
+Durma: sinyal iş parçacığı uyanır, oyunların maillerinden bitmesini ister, odaları durdurur, ticker'ı durdurur, bekleyen sayıları ve günlükleri (log) birkaç yeniden denemeyle veritabanına yazar, uzak veriyi (remote data) boşaltır (flush), uyarı modülüne (alerts) durduğunu bildirir, oyunların maillerini bekler, sonra `std::_Exit` çağırır (yıkıcı fonksiyonlar (destructor) çalışmaz).
 
 ## Dosyalar
 
 ### `backend/CMakeLists.txt` — derleme tarifi
 
-`ansekai` adında, sürümü 1.20.1 olan, yalnızca C++ dilinde tek bir CMake projesi. İçinde fonksiyon yoktur; adımlardan oluşan bir listedir. Her adım aşağıda kaynak sırasıyla anlatılmıştır.
+`ansekai` adında, sürümü 1.21.0 olan, yalnızca C++ dilinde tek bir CMake projesi. İçinde fonksiyon yoktur; adımlardan oluşan bir listedir. Her adım aşağıda kaynak sırasıyla anlatılmıştır.
 
 #### `cmake_minimum_required(VERSION 3.25)`
 İlk satır. 3.25'ten eski CMake projeyi yapılandırmayı reddeder.
 
-#### `project(ansekai VERSION 1.20.1 LANGUAGES CXX)`
+#### `project(ansekai VERSION 1.21.0 LANGUAGES CXX)`
 Projeyi adlandırır ve `PROJECT_VERSION` değerini belirler. Bu numara daha sonra koda `ANSEKAI_VERSION` makrosu olarak geçirilir. `network/protocol.cpp` içinde (üyelerin birbirine söylediği yazılım metni, bazen sonuna " · release N" eklenir) ve `mcp/mcp.cpp` içinde (MCP istemcilerine gönderilen `serverInfo` sürümü) kullanılır. Yeni bir sürüm çıkarmak için bu tek satırı değiştirirsiniz.
 
 #### `CMAKE_EXPORT_COMPILE_COMMANDS ON`
@@ -229,7 +229,7 @@ Adım adım:
     - `site::` rotaları: `add_routes`, `add_user_routes`, `add_doc_routes`, `add_pre_registration_routes`, `add_plan_request_routes`, `add_status_routes`, `add_numbers_routes`, `add_observe_routes`.
     - `network::add_routes`, `network::releases::add_routes`, `network::rollouts::add_routes`, `network::homes::add_routes`.
     - `set_forward(...)`: main'in paneli başka sunuculardaki oyunlara doğru istek gönderdiğinde kullanılan lambda. Önce `auth::refuse_held(request)` çağırır; bir yanıt döndürürse (hesap bekletiliyor), o döndürülür. Aksi halde `network::homes::forward(request)` isteği oyunun home'una gönderir.
-    - Sonra `auth` (rotalar, dağıtım anahtarları (deploy keys), ikinci faktör), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (`sessions` alır), `data`, `realtime`, `storage`, `cache`, `content`, `usage`, `plugins`, `loops`, `rooms` (`sessions` alır), `worlds`.
+    - Sonra `auth` (rotalar, dağıtım anahtarları (deploy keys), ikinci faktör), `oauth`, `mcp`, `billing`, `site::alerts`, `site::notify`, `site::operations`, `metrics`, `games`, `players` (`sessions` alır), `data`, `realtime`, `storage`, `cache`, `content`, `game_mail` (bir oyunun mail sayfası ve maillerinin altındaki sayfa için `add_choice_routes`), `usage`, `plugins`, `loops`, `rooms` (`sessions` alır), `worlds`.
     - Sıra yalnızca iki modülün aynı yolu sahiplenebileceği yerlerde önemlidir (belirsiz: yinelenenler için yönlendirici kuralları `http/` içindedir, burada okunmadı).
 
 12. **WebSocket geri çağrıları (callback).** `server.set_sockets({...})` dokuz geri çağrı verir:
@@ -256,16 +256,17 @@ Adım adım:
 
 17. **Devam ettirme (resume).** `loops::resume`, çalışmakta olan loop'ları ana iş parçacığında yeniden başlatır.
 
-18. **Daha fazla iş parçacığı.** `billing::run` (Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations::run`, sonra `mail::configure(config)` ve `mail::run` (postalar arka planda, başlattığı dört thread'de gider, posta sunucusu ayarlanmamışsa hiç gitmez), `alerts::run`, `metrics::run` (her dakika bir grafik noktası), `site::run_status` (aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `notify::run_telegram` (uyarılar için Telegram botu), `rooms::network::run` (eşleştirme, beat'ler ve başka sunuculardaki odalar), `rooms::remote_data::run` (başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `rooms::watch::run` (home'lar oda sunucularına neyin değiştiğini söyler), `storage::run` (silinen dosyaların baytları, sıkıştırma ve dosyaların veritabanıyla karşılaştırılması, `config.keep_deleted_seconds` ve `config.file_check_seconds` ile), `cache::run` (önbelleğin süresi dolan key'leri ve nesneleri). Son ikisinin kendi iş parçacıkları vardır, çünkü bir sıkıştırma uzun sürebilir.
+18. **Daha fazla iş parçacığı.** `billing::run` (Paddle ile ödenen planlar; main, biten bir ayın kullanımını ücretlendirir), `operations::run`, sonra `mail::configure(config)` ve `mail::run` (postalar arka planda, başlattığı dört thread'de gider, posta sunucusu ayarlanmamışsa hiç gitmez), `game_mail::configure(config)` ve `game_mail::run` (oyunların oyuncularına mailleri, geliştiricilerin mail hesapları üzerinden; durma için `mail_thread` olarak saklanır), `alerts::run`, `metrics::run` (her dakika bir grafik noktası), `site::run_status` (aralık `config.status_minute_seconds`: main, açılış sayfasının durumu için her bölgenin dakikalarını sayar), `notify::run_telegram` (uyarılar için Telegram botu), `rooms::network::run` (eşleştirme, beat'ler ve başka sunuculardaki odalar), `rooms::remote_data::run` (başka sunuculardaki oyunların odaları yazmaları gönderir ve kopyaları taze tutar), `rooms::watch::run` (home'lar oda sunucularına neyin değiştiğini söyler), `storage::run` (silinen dosyaların baytları, sıkıştırma ve dosyaların veritabanıyla karşılaştırılması, `config.keep_deleted_seconds` ve `config.file_check_seconds` ile), `cache::run` (önbelleğin süresi dolan key'leri ve nesneleri). Son ikisinin kendi iş parçacıkları vardır, çünkü bir sıkıştırma uzun sürebilir.
 
 19. **Ticker iş parçacığı.** Her `kTickPeriod` (5 sn) sürede bir stop token ile `condition_variable_any` üzerinde bekler (böylece durdurma isteği onu hemen uyandırır), sonra her biri `tick_step` içinde şunları çalıştırır: `plugins::run_due_jobs` (ad "jobs"), `loops::meter_memory` + `rooms::meter_memory` ("memory"), önbellek hesaplarının planlarına yetmezken bir uyarı (`cache::keeps_promises`, "cache"), `network::updating::refresh(rooms::running())` ("updating"), `usage::meter().flush` ("usage"), `loops::flush_logs`, `rooms::flush_logs`. Neden: son birkaç saniyenin sayıları bir çökmede kaybolurdu ve veritabanı her mesaj için ödeme yapmaz. Ayrıca her `config.guest_sweep_seconds` sürede `players::delete_idle_guests` ve `logs::sweep` çalıştırır (yoruma göre 30 günden eski günlük satırları). `guests_swept`, "şimdi eksi periyot" ile başlar, bu yüzden ilk süpürme ilk tick'te olur.
 
 20. **Sinyal iş parçacığı.** `sigwait`, SIGTERM veya SIGINT gelene kadar bloklar, `stopping on SIGTERM/SIGINT` yazar, sonra:
+    - `mail_thread.request_stop()`: artık bir oyunun yeni maili alınmaz. Yoldakilerin, odaların ihtiyaç duyduğu kadar süresi vardır. Kimsenin yazmadığı bir mail sonraki başlangıçtan sonra bir kez daha giderdi.
     - `rooms::stop_all(kRoomsStopFor)`: odalar kendi kendilerine bitecekleri gibi biter, kodları tuttuklarını `stop` içinde kaydeder, home'lar bittiklerini duyar.
     - `rooms::network::send_beats_now()`.
     - `ticker_thread.request_stop()` ve `join()`, böylece hiçbir tick son yazmayla aynı anda çalışmaz.
-    - `write_waiting()` üzerinde yeniden deneme döngüsü. `db::DatabaseError` durumunda: `unavailable()` değilse veya deneme sayısı `kLastWriteTries` değerine ulaştıysa `the last write failed` yazar ve vazgeçer; aksi halde 1100 ms uyur ve yeniden dener. Başka bir `std::exception` hemen vazgeçirir. Bir yorum, yazma başarısız olunca bekleyenin geri konduğunu söyler, yani yeniden deneme hiçbir şey kaybettirmez.
-    - `rooms::remote_data::flush_all()` (başka sunuculardaki oyunların odaları son değişikliklerini gönderir ve oyuncularının verisini geri verir, en çok 30 saniye), `site::alerts::stopping()`.
+    - `write_waiting()` üzerinde yeniden deneme döngüsü. `db::DatabaseError` durumunda: `passes()` değilse veya deneme sayısı `kLastWriteTries` değerine ulaştıysa `the last write failed` yazar ve vazgeçer; aksi halde 1100 ms uyur ve yeniden dener. Başka bir `std::exception` hemen vazgeçirir. Bir yorum, yazma başarısız olunca bekleyenin geri konduğunu söyler, yani yeniden deneme hiçbir şey kaybettirmez.
+    - `rooms::remote_data::flush_all()` (başka sunuculardaki oyunların odaları son değişikliklerini gönderir ve oyuncularının verisini geri verir, en çok 30 saniye), bir kez daha `rooms::network::send_beats_now()`, `site::alerts::stopping()` ve `mail_thread.join()`.
     - Sızıntı denetimi sembolü varsa `__lsan_do_recoverable_leak_check()` çalıştırılır (çıkıştan önce yapılır, çünkü yıkıcılar çalışmayacaktır).
     - `std::cout.flush()` sonra `std::_Exit(EXIT_SUCCESS)`. Diğer iş parçacıkları hâlâ çalışır, bu yüzden süreç yıkıcılar olmadan çıkar. O anda çalışan bir istek bağlantısıyla birlikte biter; istemci ya da bir vekil yeniden dener.
 
@@ -275,7 +276,7 @@ Adım adım:
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.20.1 | Derlemeye gömülen sürüm metni |
+| `PROJECT_VERSION` / `ANSEKAI_VERSION` | 1.21.0 | Derlemeye gömülen sürüm metni |
 | `ANSEKAI_SOURCE_DIR` | backend klasörünün yolu | `.env`, `migrations`, `cql`, `mail`, varsayılan `storage`/`cache` nerede durur |
 | `TSUNAGI_DIR` | `../../Tsunagi` | Tsunagi kaynak yolu, değiştirilebilir |
 | `KURA_DIR` | `../../Kura` | Kura kaynak yolu, değiştirilebilir |
@@ -299,7 +300,7 @@ Adım adım:
 - Sinyaller `main` başlar başlamaz engellenir. Bu engelden önce oluşturulan herhangi bir iş parçacığı SIGTERM'i varsayılan olarak alır. Engeli her şeyin üstünde tutun.
 - `curl_global_init`, herhangi bir iş parçacığı curl kullanmadan önce çalışmalıdır. İş parçacığı oluşturmayı onun üstüne taşımayın.
 - Watchdog iş parçacığı bilerek veritabanı beklemesinden ve migration'lardan önce başlar. Ondan önce yavaş bir iş eklerseniz systemd (`WatchdogSec=60`) sunucuyu başlangıç sırasında öldürebilir.
-- Durma sırası önemlidir: önce odalar durur (veritabanına kaydederler), sonra ticker join edilir (hiçbir tick son yazmayla yarışmasın), sonra son yazma, sonra uzak veri boşaltma. Ticker hâlâ çalışabilirken `write_waiting` çağırmayın.
+- Durma sırası önemlidir: oyunların maillerinden bitmesi ilk istenir ve en son beklenirler. Geri kalanından önce odalar durur (veritabanına kaydederler), sonra ticker join edilir (hiçbir tick son yazmayla yarışmasın), sonra son yazma, sonra uzak veri boşaltma. Ticker hâlâ çalışabilirken `write_waiting` çağırmayın.
 - Süreç `std::_Exit` ile çıkar, yani yıkıcılar hiç çalışmaz. Kaydedilmesi gereken her şey durma dizisinde kaydedilmelidir. 20 sn'lik oda durdurma, beat'ler, 4 yeniden deneme (yaklaşık 3 sn uyku) ve `remote_data::flush_all`'ın 30 sn'si systemd'in 90 sn'sinin altında kalır.
 - İlk port açıldıktan sonra bir hata `main`'den `return` ile çıkmamalıdır: arka plan iş parçacıkları hiç bitmez. Yeni başlangıç kodunu içteki `try` içinde ya da ilk porttan önce tutun.
 - Son çalışmanın veritabanında bıraktıkları ilk port açılmadan önce okunmalıdır.

@@ -27,7 +27,7 @@ README'den: "Bir oyun backend'i ve onu işletmek için bir web paneli."
 1. **Sunucu**, C++ ile yazılmış. Oyun istemcilerini (telefonlardaki ve bilgisayarlardaki oyunlar) dinler ve işi yapar. Klasör: `Ansekai/backend`.
 2. **Panel ve site**, Next.js ile yazılmış (React ile web sitesi yapma aracı). Panel, oyun yapanın oyun oluşturup ayar değiştirdiği web sayfasıdır. Klasör: `Ansekai/frontend`.
 
-Gerçekten ansekai.dev adresinde çalışır ve "herkes kendi sunucularında çalıştırabilir" (README). Yazıldığı sırada koddaki sürüm 1.20.1'dir (`backend/CMakeLists.txt` içinde `project(ansekai VERSION 1.20.1 ...)`).
+Gerçekten ansekai.dev adresinde çalışır ve "herkes kendi sunucularında çalıştırabilir" (README). Yazıldığı sırada koddaki sürüm 1.21.0'dir (`backend/CMakeLists.txt` içinde `project(ansekai VERSION 1.21.0 ...)`).
 
 ## Çevresindeki insanlar kimler?
 
@@ -58,6 +58,7 @@ README bunu tek cümleyle sayar. Burada parçalara ayrılmış hali var (her par
 | Worlds ve Sync | Sunucunun oyuncu hareketlerini kontrol etmek için kullandığı bir seviye dosyası, böylece hile yakalanır. Nesneler oyuncular arasında eşlenebilir (AnsekaiSync) | `backend/src/worlds`, [docs/worlds.md](../../../docs/worlds.md) |
 | Dosyalar (Storage) | Oyuncular ve oyunlar dosya yükler ve indirir | `backend/src/storage` (Kura kullanır) |
 | Cache (Önbellek) | Hızlı geçici depolama, bellekte ve diskte | `backend/src/cache` |
+| Mail | Unutulan bir şifre ya da yeni bir e-posta için kodlar ve geliştiricinin tasarladığı mailler, oyunculara geliştiricinin kendi mail adresinden gider | `backend/src/game_mail` |
 | Content (İçerik) | Birçok dilde metinler ve uzaktan ayar (oyunun yeni sürümü olmadan değiştirebildiğin ayarlar) | `backend/src/content` |
 | Billing, planlar, kullanım | Solo, Studio ve Live gibi planlar, bir oyunun ne kullandığını sayma, fiyatlar | `backend/src/billing`, `usage`, `limits` |
 | Çok sunucu | Bir kurulum, birçok bölgede sunuculardan oluşan bir ağ olabilir | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |

@@ -46,9 +46,10 @@ Declares the configuration object. It is the default export, typed as `NextConfi
 - `output: "standalone"`: a release takes the standalone build, which contains the server and only the packages it needs. This is why `server.mjs` has to hand the config back to Next (see below).
 - `cacheComponents: true` and `partialPrefetching: true`: Next 16 features for caching and prefetching parts of pages. (unclear: the exact effect on each page; the code only turns them on.)
 - `poweredByHeader: false`: removes the `X-Powered-By: Next.js` header.
-- `async headers()`: returns two groups.
+- `async headers()`: returns three groups.
   1. For every path (`/:path*`): `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'`. Why: no other site may put a page of this panel in a frame; a hidden frame of the consent page (`/connect`) or the admin side could steal a click. The other two keep a page from pointing its relative addresses at another site and from loading plugins.
-  2. For `/models/:path*` and `/landing/:path*`: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (one week, plus one day of serving stale while refreshing). Models and landing pictures rarely change. (In the source, the comment about this caching sits just above `poweredByHeader`, but it describes this rule.)
+  2. For the files below `/models/`, `/landing/`, `/worlds/` and `/characters/` and for `/logo.svg`: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (one week, plus one day of serving stale while refreshing). These files (models, the characters, the logo, the pictures and videos of the landing, the pictures of the pages) rarely change and hold no word of any account, so a cache in front may keep them too. Only names with a dot count: `/models/users` is no file, the route `[admin]/users` would match it, and no cache may keep that.
+  3. For `/engines/...`, `/compare/...` and `/guides/...`, the pages of `lib/pages`: `Cache-Control: public, max-age=0, s-maxage=60`, so a cache in front may keep a page for a minute and a browser always asks. A request with the header `RSC` gets `no-store` instead. That is the router of Next asking the same address for its data, and the answer is a redirect or data and not the page; a cache that kept it would hand it to everybody. This can't move to `src/proxy.ts`: Next takes that header away before the proxy runs, and without a rule of its own the data would be allowed to stay in a cache for a year.
 - `async rewrites()`: returns `beforeFiles`, `afterFiles`, `fallback`.
   - `beforeFiles` (run before pages, so the hidden admin path, which is a catch-all single segment, never swallows them): `/oauth/:path*` to backend `/oauth/:path*`; `/mcp` to backend `/mcp`; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. In production Caddy sends these to the backend directly; the rewrites are for development and for setups without Caddy. (OAuth = login protocol for outside apps; MCP = the tool server for AI assistants.)
   - `afterFiles`: `/api/:path*` to backend `/api/:path*`. This is how the browser reaches the backend API through one address.
@@ -58,7 +59,7 @@ Who uses it: Next reads it at build time (`next build`) and at start. In product
 
 ### `package.json` — name, version, scripts and dependencies
 
-Plain manifest, private package named `frontend`, version `1.20.1` (the main repo version; keep it in step when releasing).
+Plain manifest, private package named `frontend`, version `1.21.0` (the main repo version; keep it in step when releasing).
 
 #### Scripts
 - `dev`: `node server.mjs --dev`. Runs our own server in development mode (not `next dev`), so the header stamping applies.
@@ -72,7 +73,7 @@ Plain manifest, private package named `frontend`, version `1.20.1` (the main rep
 - `@xyflow/react`: node-graph canvas (the Kumi visual editor).
 - `box2d3-wasm`, `jolt-physics`: 2D and 3D physics engines compiled to WebAssembly (the Worlds tab and sync checks).
 - `lenis`: smooth scrolling.
-- `marked`: Markdown to HTML (docs pages).
+- `marked`: Markdown to HTML (docs pages, and the engine pages, comparisons and guides).
 - `next` 16.4.5, `react` and `react-dom` 19.3.0: the framework. `eslint-config-next` is pinned to the same Next version.
 - `three`: 3D rendering (landing models, world view).
 - `uqr`: QR code generation (for example the TOTP setup).
@@ -123,7 +124,7 @@ Next 16 calls this file `proxy` (formerly "middleware"). It runs before pages re
 First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
 
 #### `adminPages` (constant, Set)
-Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `incidents`, `operations`, `observe`, `stats`.
+Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (exported, async)
 Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:
@@ -133,14 +134,15 @@ Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:
 4. Path is `/setup` and already set up: redirect to `/`.
 5. `!site.public && !site.local`: 404 rewrite (private site closed to the internet).
 6. Path is `/` and no landing page: redirect to `/login`.
-7. Split the path. If there is a first part that is not in `pages` AND (it is the only part, OR it has exactly two parts and the second is in `adminPages`): call `adminState(parts[0], cookie, client)` (`GET /api/admin/state` with header `x-ansekai-admin` set to the path and the visitor's cookie). If it returns null (wrong path, not signed in, error), 404 rewrite.
-8. Otherwise `NextResponse.next()`.
-Redirects and rewrites are built with `new URL(..., request.url)`. Calls `fetchSite` on each request, so one backend call per navigation (extra one for admin paths). Edge case: three or more parts, or a two-part path whose second part is not in `adminPages`, is not checked here (it falls through to Next, where pages or the 404 handle it). A new admin subpage must be added to `adminPages` or it is not gated by this check (unclear: whether the page itself also checks, see the admin page code). Note: the folder `src/app/[admin]/plan-requests` exists but `plan-requests` is NOT in `adminPages`, so this check does not gate it (unclear: whether the page checks by itself).
+7. Split the path. When the first part is one of `pageGroups` (`engines`, `compare`, `guides`) and there are two or more parts: a path that isn't in `pagePaths`, or a site without a landing, gets the 404 rewrite. A known page passes with the cache header of `next.config.ts`, and with `X-Robots-Tag: noindex, nofollow` when `listed(site)` is false: these pages are built before anybody knows whether the site wants to be found. When the site isn't public, so only this machine sees it, the page gets `private, no-store`: a cache in front would hand it to the internet. One part alone, like `/guides`, is no page and goes on to the next check.
+8. If there is a first part that is not in `pages` AND (it is the only part, OR it has exactly two parts and the second is in `adminPages`): call `adminState(parts[0], cookie, client)` (`GET /api/admin/state` with header `x-ansekai-admin` set to the path and the visitor's cookie). If it returns null (wrong path, not signed in, error), 404 rewrite.
+9. Otherwise `NextResponse.next()`.
+Redirects and rewrites are built with `new URL(..., request.url)`. Calls `fetchSite` on each request, so one backend call per navigation (extra one for admin paths). Edge case: three or more parts, or a two-part path whose second part is not in `adminPages`, is not checked here (it falls through to Next, where pages or the 404 handle it). A new admin subpage must be added to `adminPages`: without it the page still asks `adminState` by itself and shows nothing, but a guess gets a 200 with the title of the admin side instead of the usual 404.
 
 Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chunk, summary only): `fetchSite(client)` also returns `fallbackSite` when the backend answers with a non-OK status or invalid JSON, merges the answer over `fallbackSite`, and forces `language` to `"en"` if it is not a known language. `backendHeaders(client)` returns `x-ansekai-frontend` (the secret) and `x-ansekai-client`, but only when `client` is not null; with no client it sends neither, so the backend treats the call as a stranger. `adminState(path, cookie, client)` returns the parsed JSON on an OK answer, otherwise `null`.
 
 #### `config` (exported, Next matcher)
-`matcher` with a regex that skips: `api/`, `oauth/`, `mcp` (exact), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `draco/`, `logo.svg`, `icon.svg`, `favicon.ico`. Reason: the API, OAuth and MCP have their own gate in the backend, and the public files are only pictures or models.
+`matcher` with a regex that skips: `api/`, `oauth/`, `mcp` (exact), `.well-known/oauth-`, `_next/`, the files below `characters/`, `models/`, `landing/`, `worlds/` and `draco/`, `logo.svg` and `icon.svg`. Reason: the API, OAuth and MCP have their own gate in the backend, and the public files are only pictures, videos or models. A file is a name with a dot: `/models/users` goes through the proxy like any other path. There is no `favicon.ico`, so it is a missing page and not skipped, else the route `[admin]` would answer it even on a closed site.
 
 ## Settings, constants and limits
 
@@ -155,7 +157,8 @@ Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chu
 | `--dev` | flag | dev mode, hot reload, upgrade handler |
 | `x-ansekai-client` | header | real client address |
 | `x-ansekai-admin` | header (set in `site-fetch.ts`) | hidden admin path being checked |
-| cache for `/models`, `/landing` | `max-age=604800`, `stale-while-revalidate=86400` | one week plus one day |
+| cache for the files of `/models`, `/landing`, `/worlds`, `/characters` and for `/logo.svg` | `max-age=604800`, `stale-while-revalidate=86400` | one week plus one day |
+| cache for the pages of `lib/pages` | `max-age=0`, `s-maxage=60` | a minute in a shared cache, `no-store` for a request with `RSC` |
 | page headers | `X-Frame-Options: DENY`, `frame-ancestors 'none'; base-uri 'self'; object-src 'none'` | no framing, no other base address, no plugins |
 | `missing` | `/_/missing` | 404 target |
 
@@ -166,11 +169,12 @@ Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chu
 - With `ANSEKAI_TRUST_PROXY=true` and a proxy that does not append to `X-Forwarded-For`, a visitor can forge the address. Turn it on only behind a proxy you control on the same machine.
 - Backend down means `fallbackSite` and a closed site (404 for non-local). This is deliberate: fail closed.
 - `pages` must list every real top-level route. A new top-level page not in this set is treated as a possible admin path and returns 404 unless the admin check passes.
-- New admin subpages must be added to `adminPages` (today `plan-requests` is missing from it).
+- New admin subpages must be added to `adminPages`.
 - OAuth/MCP rewrites live in `beforeFiles` so the catch-all admin segment never takes them. Do not move them to `afterFiles`.
 - Production must not pass `hostname` and `port` to `next()` (EPROTO behind Caddy).
 - The matcher excludes `api/`: API calls are not gated by the proxy, the backend gates them itself.
-- Static folders in the matcher exclusion (`characters/`, `models/`, `draco/`) must match the real public folders.
+- A cache rule for a page must leave out requests with the header `RSC` (`missing` in `headers()`), or one such request puts a redirect in the cache for everybody.
+- Static folders in the matcher exclusion (`characters/`, `models/`, `landing/`, `worlds/`, `draco/`) must match the real public folders.
 
 ## How to change it
 

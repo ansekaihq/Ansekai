@@ -27,7 +27,7 @@ It is two big programs plus helpers:
 1. **The server**, written in C++. It listens for game clients (the games on phones and computers) and does the work. Folder: `Ansekai/backend`.
 2. **The panel and the site**, written with Next.js (a tool for building web sites with React). The panel is the web page where a game maker creates games and changes settings. Folder: `Ansekai/frontend`.
 
-It runs for real at ansekai.dev, and "anyone may run it on their own servers" (README). The version in the code at the time of writing is 1.20.1 (`project(ansekai VERSION 1.20.1 ...)` in `backend/CMakeLists.txt`).
+It runs for real at ansekai.dev, and "anyone may run it on their own servers" (README). The version in the code at the time of writing is 1.21.0 (`project(ansekai VERSION 1.21.0 ...)` in `backend/CMakeLists.txt`).
 
 ## Who are the people around it?
 
@@ -58,6 +58,7 @@ The README lists it in one sentence. Here it is split into pieces (each piece is
 | Worlds and Sync | A level file the server uses to check player moves, so cheating is caught. Objects can be synced between players (called AnsekaiSync) | `backend/src/worlds`, [docs/worlds.md](../../../docs/worlds.md) |
 | Files (Storage) | Players and games upload and download files | `backend/src/storage` (uses Kura) |
 | Cache | Fast temporary storage, in memory and on disk | `backend/src/cache` |
+| Mail | Codes for a forgotten password or a new email, and mails the developer designs, sent to players from the developer's own mail address | `backend/src/game_mail` |
 | Content | Texts in many languages and remote config (settings you can change without a new game version) | `backend/src/content` |
 | Billing, plans, usage | Plans like Solo, Studio and Live, counting what a game uses, prices | `backend/src/billing`, `usage`, `limits` |
 | Many servers | One installation can be a network of servers in many regions | `backend/src/network`, [docs/cluster.md](../../../docs/cluster.md) |

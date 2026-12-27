@@ -46,9 +46,10 @@ Yapılandırma nesnesini tanımlar. Varsayılan dışa aktarımdır (default exp
 - `output: "standalone"`: bir sürüm (release) standalone derlemeyi alır; bu derleme sunucuyu ve yalnızca ihtiyaç duyduğu paketleri içerir. `server.mjs`'in yapılandırmayı Next'e geri vermek zorunda olmasının nedeni budur (aşağıya bakın).
 - `cacheComponents: true` ve `partialPrefetching: true`: sayfaların bölümlerini önbelleğe alma ve önceden getirme (prefetch) için Next 16 özellikleri. (belirsiz: her sayfadaki tam etkisi; kod yalnızca bunları açar.)
 - `poweredByHeader: false`: `X-Powered-By: Next.js` başlığını kaldırır.
-- `async headers()`: iki grup döndürür.
+- `async headers()`: üç grup döndürür.
   1. Her yol için (`/:path*`): `X-Frame-Options: DENY` ve `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'`. Neden: hiçbir başka site bu panelin bir sayfasını çerçeve (frame) içine koyamamalı; onay sayfasının (`/connect`) ya da yönetici tarafının gizli bir çerçevesi bir tıklamayı çalabilir. Diğer ikisi, bir sayfanın göreli adreslerini başka bir siteye çevirmesini ve eklenti (plugin) yüklemesini engeller.
-  2. `/models/:path*` ve `/landing/:path*` için: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (bir hafta, artı yenilenirken bir gün eski içeriği sunma). Modeller ve landing resimleri nadiren değişir. (Kaynakta bu önbellek yorumu `poweredByHeader`'ın hemen üstünde durur, ama bu kuralı anlatır.)
+  2. `/models/`, `/landing/`, `/worlds/` ve `/characters/` altındaki dosyalar ile `/logo.svg` için: `Cache-Control: public, max-age=604800, stale-while-revalidate=86400` (bir hafta, artı yenilenirken bir gün eski içeriği sunma). Bu dosyalar (modeller, karakterler, logo, açılış sayfasının resim ve videoları, sayfaların resimleri) nadiren değişir ve hiçbir hesaptan söz taşımaz, bu yüzden öndeki bir önbellek de onları tutabilir. Yalnızca noktalı adlar sayılır: `/models/users` bir dosya değildir, `[admin]/users` rotası onunla eşleşir ve bunu hiçbir önbellek tutmamalıdır.
+  3. `/engines/...`, `/compare/...` ve `/guides/...` için, yani `lib/pages` sayfaları: `Cache-Control: public, max-age=0, s-maxage=60`; öndeki bir önbellek sayfayı bir dakika tutabilir, tarayıcı her seferinde sorar. `RSC` başlıklı bir istek bunun yerine `no-store` alır. Bu, Next'in yönlendiricisinin aynı adresten kendi verisini istemesidir ve cevap sayfa değil, bir yönlendirme ya da veridir; bunu tutan bir önbellek onu herkese verirdi. Bu kural `src/proxy.ts` içine taşınamaz: Next o başlığı proxy çalışmadan önce kaldırır ve kendi kuralı olmasa veri bir önbellekte bir yıl kalabilirdi.
 - `async rewrites()`: `beforeFiles`, `afterFiles`, `fallback` döndürür.
   - `beforeFiles` (sayfalardan önce çalışır; böylece her şeyi yakalayan tek parçalı gizli yönetici yolu bunları yutamaz): `/oauth/:path*` backend'deki `/oauth/:path*`'a; `/mcp` backend'deki `/mcp`'ye; `/.well-known/oauth-authorization-server`; `/.well-known/oauth-protected-resource/:path*`. Üretimde Caddy bunları doğrudan backend'e gönderir; rewrite kuralları geliştirme ve Caddy'siz kurulumlar içindir. (OAuth = dış uygulamalar için giriş protokolü; MCP = yapay zekâ asistanları için araç sunucusu.)
   - `afterFiles`: `/api/:path*` backend'deki `/api/:path*`'a. Tarayıcı backend API'sine bu sayede tek adres üzerinden ulaşır.
@@ -58,7 +59,7 @@ Kim kullanır: Next bunu derleme zamanında (`next build`) ve başlangıçta oku
 
 ### `package.json` — ad, sürüm, script'ler ve bağımlılıklar
 
-Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.20.1` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
+Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.21.0` (main deposunun sürümü; sürüm çıkarırken bununla aynı tutulmalı).
 
 #### Script'ler
 - `dev`: `node server.mjs --dev`. Geliştirmede `next dev` yerine kendi sunucumuzu çalıştırır; böylece başlık damgalama uygulanır.
@@ -72,7 +73,7 @@ Düz bir bildirim; `frontend` adlı özel (private) paket, sürüm `1.20.1` (mai
 - `@xyflow/react`: düğüm grafiği tuvali (Kumi görsel düzenleyicisi).
 - `box2d3-wasm`, `jolt-physics`: WebAssembly'ye derlenmiş 2B ve 3B fizik motorları (Worlds sekmesi ve sync kontrolleri).
 - `lenis`: yumuşak kaydırma (smooth scrolling).
-- `marked`: Markdown'dan HTML'e (docs sayfaları).
+- `marked`: Markdown'dan HTML'e (docs sayfaları, motor sayfaları, karşılaştırmalar ve rehberler).
 - `next` 16.4.5, `react` ve `react-dom` 19.3.0: çatı (framework). `eslint-config-next` aynı Next sürümüne sabitlenmiştir.
 - `three`: 3B çizim (landing modelleri, dünya görünümü).
 - `uqr`: QR kodu üretimi (örneğin TOTP kurulumu).
@@ -123,7 +124,7 @@ Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önc
 Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
 
 #### `adminPages` (sabit, Set)
-Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `incidents`, `operations`, `observe`, `stats`.
+Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (dışa aktarılan, async)
 Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:
@@ -133,14 +134,15 @@ Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:
 4. Yol `/setup` ve zaten kurulmuş: `/`'a yönlendir.
 5. `!site.public && !site.local`: 404 rewrite (internete kapalı özel site).
 6. Yol `/` ve landing sayfası yok: `/login`'e yönlendir.
-7. Yolu parçala. İlk parça varsa ve `pages` içinde değilse VE (tek parça ise YA DA tam iki parça ise ve ikincisi `adminPages` içindeyse): `adminState(parts[0], cookie, client)` çağrılır (`GET /api/admin/state`, `x-ansekai-admin` başlığı yola ve ziyaretçinin çerezine ayarlanır). null dönerse (yanlış yol, giriş yapılmamış, hata) 404 rewrite.
-8. Aksi halde `NextResponse.next()`.
-Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her istekte `fetchSite` çağrılır; yani gezinme başına bir backend çağrısı (yönetici yollarında bir tane daha). Sınır durumu: üç ya da daha fazla parça, ya da ikinci parçası `adminPages` içinde olmayan iki parçalı bir yol burada kontrol edilmez (Next'e düşer; orada sayfalar ya da 404 devreye girer). Yeni bir yönetici alt sayfası `adminPages`'e eklenmelidir, yoksa bu kontrolle korunmaz (belirsiz: sayfanın kendisinin de kontrol edip etmediği, yönetici sayfası koduna bakın). Not: `src/app/[admin]/plan-requests` klasörü vardır ama `plan-requests` `adminPages` içinde DEĞİLDİR; yani bu kontrol onu korumaz (belirsiz: sayfanın kendi başına kontrol edip etmediği).
+7. Yolu parçala. İlk parça `pageGroups` içindeyse (`engines`, `compare`, `guides`) ve iki ya da daha çok parça varsa: `pagePaths` içinde olmayan bir yol ya da açılış sayfası kapalı bir site 404 rewrite alır. Bilinen bir sayfa `next.config.ts` içindeki önbellek başlığıyla geçer; `listed(site)` false ise `X-Robots-Tag: noindex, nofollow` da eklenir: bu sayfalar, sitenin bulunmak isteyip istemediği bilinmeden önce derlenir. Site herkese açık değilse, yani onu yalnızca bu makine görüyorsa, sayfa `private, no-store` alır: öndeki bir önbellek onu internete verirdi. `/guides` gibi tek parça bir sayfa değildir ve sonraki kontrole gider.
+8. İlk parça varsa ve `pages` içinde değilse VE (tek parça ise YA DA tam iki parça ise ve ikincisi `adminPages` içindeyse): `adminState(parts[0], cookie, client)` çağrılır (`GET /api/admin/state`, `x-ansekai-admin` başlığı yola ve ziyaretçinin çerezine ayarlanır). null dönerse (yanlış yol, giriş yapılmamış, hata) 404 rewrite.
+9. Aksi halde `NextResponse.next()`.
+Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her istekte `fetchSite` çağrılır; yani gezinme başına bir backend çağrısı (yönetici yollarında bir tane daha). Sınır durumu: üç ya da daha fazla parça, ya da ikinci parçası `adminPages` içinde olmayan iki parçalı bir yol burada kontrol edilmez (Next'e düşer; orada sayfalar ya da 404 devreye girer). Yeni bir yönetici alt sayfası `adminPages`'e eklenmelidir: eklenmezse sayfa yine kendisi `adminState` sorar ve bir şey göstermez, ama bir tahmin her zamanki 404 yerine yönetici tarafının başlığını taşıyan bir 200 alır.
 
 `proxy`'nin kullandığı `@/lib/site-fetch` yardımcıları (bu dosya bu parçanın dışında, yalnızca özet): `fetchSite(client)`, backend OK olmayan bir durumla ya da geçersiz JSON ile yanıt verdiğinde de `fallbackSite` döndürür, yanıtı `fallbackSite` üzerine birleştirir ve `language` bilinen bir dil değilse onu `"en"` yapar. `backendHeaders(client)`, `x-ansekai-frontend` (sır) ve `x-ansekai-client` döndürür, ama yalnızca `client` null değilse; istemci yoksa ikisini de göndermez ve backend çağrıyı yabancı sayar. `adminState(path, cookie, client)`, OK yanıtta ayrıştırılmış JSON'u döndürür, aksi halde `null`.
 
 #### `config` (dışa aktarılan, Next matcher)
-Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `draco/`, `logo.svg`, `icon.svg`, `favicon.ico`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim ya da modeldir.
+Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `landing/`, `worlds/` ve `draco/` altındaki dosyalar, `logo.svg` ve `icon.svg`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim, video ya da modeldir. Dosya, noktalı bir addır: `/models/users` her yol gibi proxy'den geçer. `favicon.ico` yoktur, bu yüzden atlanmaz ve eksik bir sayfadır; atlansaydı kapalı bir sitede bile ona `[admin]` rotası cevap verirdi.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -155,7 +157,8 @@ Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her iste
 | `--dev` | bayrak | dev modu, hot reload, upgrade işleyicisi |
 | `x-ansekai-client` | başlık | gerçek istemci adresi |
 | `x-ansekai-admin` | başlık (`site-fetch.ts` içinde ayarlanır) | kontrol edilen gizli yönetici yolu |
-| `/models`, `/landing` önbelleği | `max-age=604800`, `stale-while-revalidate=86400` | bir hafta artı bir gün |
+| `/models`, `/landing`, `/worlds`, `/characters` dosyalarının ve `/logo.svg` önbelleği | `max-age=604800`, `stale-while-revalidate=86400` | bir hafta artı bir gün |
+| `lib/pages` sayfalarının önbelleği | `max-age=0`, `s-maxage=60` | ortak bir önbellekte bir dakika, `RSC` başlıklı istekte `no-store` |
 | sayfa başlıkları | `X-Frame-Options: DENY`, `frame-ancestors 'none'; base-uri 'self'; object-src 'none'` | çerçevelemek, başka bir taban adres ve eklenti yasak |
 | `missing` | `/_/missing` | 404 hedefi |
 
@@ -166,11 +169,12 @@ Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her iste
 - `ANSEKAI_TRUST_PROXY=true` iken ve `X-Forwarded-For`'a ekleme yapmayan bir proxy ile, ziyaretçi adresi taklit edebilir. Yalnızca aynı makinede kontrol ettiğiniz bir proxy'nin arkasında açın.
 - Backend kapalıysa `fallbackSite` ve kapalı site olur (yerel olmayanlara 404). Bu bilinçlidir: güvenli tarafta kapanır (fail closed).
 - `pages` her gerçek üst düzey rotayı listelemelidir. Bu kümede olmayan yeni bir üst düzey sayfa olası yönetici yolu sayılır ve yönetici kontrolü geçmedikçe 404 döndürür.
-- Yeni yönetici alt sayfaları `adminPages`'e eklenmelidir (bugün `plan-requests` içinde yok).
+- Yeni yönetici alt sayfaları `adminPages`'e eklenmelidir.
 - OAuth/MCP rewrite'ları `beforeFiles` içinde durur; böylece her şeyi yakalayan yönetici parçası onları almaz. Bunları `afterFiles`'a taşımayın.
 - Üretim, `next()`'e `hostname` ve `port` vermemelidir (Caddy arkasında EPROTO).
 - Matcher `api/`'yi dışlar: API çağrıları proxy tarafından kapıdan geçirilmez, backend onları kendisi kontrol eder.
-- Matcher dışlamasındaki statik klasörler (`characters/`, `models/`, `draco/`) gerçek public klasörleriyle eşleşmelidir.
+- Bir sayfanın önbellek kuralı `RSC` başlıklı istekleri dışarıda bırakmalıdır (`headers()` içinde `missing`), yoksa böyle tek bir istek önbelleğe herkes için bir yönlendirme koyar.
+- Matcher dışlamasındaki statik klasörler (`characters/`, `models/`, `landing/`, `worlds/`, `draco/`) gerçek public klasörleriyle eşleşmelidir.
 
 ## Nasıl değiştirilir
 
