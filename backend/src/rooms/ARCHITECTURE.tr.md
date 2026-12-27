@@ -199,7 +199,7 @@ Sıcak noktalar: bir adım sırasında oda kilidi ve `Host` liste taramaları (u
 
 - `backend/tests/rooms_test.cpp` (CMake hedefi `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `removals_have_a_size`, `a_removal_reaches_a_player_before_its_ack`, `history_looks_back`. Rooms sınıflarını doğrudan değil, odaların kullandığı plugins modülündeki wire biçimini, `replica`'yı ve `history`'yi test eder.
 - `backend/tests/e2e/rooms.py`: `test_rooms` (şablonlar, katılma, biletler, matching, bölgeler, link'ler), `test_room_fairness`, `test_limit_races` (çok istek aynı anda geldiğinde açık odalar ve şablonlar), `test_join_at_once` (oyuncular eşleşmelerini gördükleri an katılır), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
-- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_calls`, `test_web_sync`.
+- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_beside`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (uzak odalar), `test_holds` (tutulan veri), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: diğerlerinin yanında `test_silent_player`.

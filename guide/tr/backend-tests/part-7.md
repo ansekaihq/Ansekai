@@ -21,7 +21,7 @@ test_usage (usage)                       (early, on its own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
-test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_calls, test_web_sync   (sync)
+test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_beside, test_sync_calls, test_web_sync   (sync)
 ```
 
 Her test `new_account` ile yeni hesaplar açar, `give_plan` ile plan verir, `create_game` ile oyun oluşturur ve sunucuyu `call(method, path, body, cookie=..., extra={headers})` ile çağırır. Bu yardımcılar (`call`, `check`, `new_account`, `sql`, `sql_count`, `main_sql`, `code_mails`, `mail_to`, ...) bu modülün diğer bölümleri olan `harness.py` / `clients.py` dosyalarından gelir. `check(condition, message)` koşul sağlanmazsa çalıştırmayı mesajla birlikte başarısız kılar.
@@ -140,6 +140,10 @@ Bir oyuncunun nerede nesne yapabileceği; birkaç çağrı iki adımın arasına
 - Tam hızda koşan bir kahraman altı saniye boyunca her 0,6 saniyede bir önüne bir sandık atar: hiçbiri reddedilmez ve kahraman hiç düzeltilmez.
 - Şablonu hiçbir prefab anmayan bir odada her ad zeminde yürür, 25 m'lik bir sıçrama düzeltilir.
 İç yardımcılar `player`, `panel`, `open_room`, `enter`.
+
+#### `test_sync_beside()`
+Bir topun hemen yanında oyuna giren misafir: ilgi alanı olmayan bir odada üç kez, 10 m olan bir odada üç kez. Odalar 8 tick'liktir, böylece hello ile kahraman iki adımın arasına düşer ve kahraman ilk adımında topa dokunur: misafir önce topun `sync.spawned` olayını anahtarıyla ve sahipsiz olarak bir kez, ardından kendi kimliğiyle `sync.authority` olayını duyar. Kahraman gidince top sunucuya geri döner.
+İç yardımcı `panel`.
 
 #### `test_sync_calls()`
 Oda kodunun senkronize nesneleri okuyabildiğini kanıtlar: `ansekai.room.sync.objects(player)`, `.objects()` (hepsi), `.position(player)` (kimse için ya da hiçbir şeyi olmayan oyuncu için nil döndürür), `first.prefab`, `first.owner`, `first.rotation.y` (radyan olarak okunur; çeyrek tur pi/2 verir). Önce boş odayı, sonra Alice oluşturup x boyunca 1.5 m hareket ettikten sonrasını kontrol eder. İç yardımcı `ask()` bir `message` çağrısı gönderir ve bir `room.message` olayı için 2 sn'ye kadar bekler.

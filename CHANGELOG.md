@@ -13,6 +13,7 @@
 - Site: the landing promises only what a game gets. Matchmaking by skill, guilds, a ledger, roles and an export of everything are gone from its words, an admin who wrote words of its own there keeps them.
 - Site: the foot of the landing and of the new pages has its links in columns.
 - Site: the new pages are built once and a cache in front may keep them for a minute, the characters and the logo stay in the browser for a week, and a visitor who closed the cookie notice no longer asks the server for its language with every page.
+- Fixed: a player who comes into a room right beside a ball or another body of its world can push it. Until now that body stood still on the screen of this player for as long as the player stayed.
 - Fixed: a link to a section of the landing from another page, like the prices, ends at that section and no longer at the top.
 - The share image, `llms.txt` and the sitemaps stay in a cache for a minute and no longer for up to an hour, so an edit of the admin shows there as fast as a closed site disappears.
 - Fixed: `/favicon.ico`, a wrong path below `/models` or `/characters` and a guess like `/guess/plan-requests` get the usual 404. Until now they got an empty page of the admin side with its title, and the first ones even while the site wasn't public. Nothing of the admin side was in it.

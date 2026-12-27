@@ -453,7 +453,7 @@ The set of object ids a player should see. Every object but its own. With an int
 
 #### `Sync::view(viewer, greeted, output, now, full)`
 
-Builds what one player gets after a step. If `greeted` (it just said hello) it gets a spawn for every visible object. Otherwise it gets the spawns of the step that it can see, plus spawns for objects that newly came near (not in `seen_`). `despawned` has those of the output that it had seen, plus objects that left the view (not shown, not held, still existing). Then `seen_` is replaced by the new shown set plus held ones. Packets come from `snapshot` (full when `full` or `greeted`). Note: `objects_.at(id)` is used, which would throw if an id is not in the map; ids come from `visible`, which only lists existing ones.
+Builds what one player gets after a step. If `greeted` (it just said hello) it gets a spawn for every visible object. Otherwise it gets the spawns of the step that it can see, plus spawns for objects that newly came near (not in `seen_`). `despawned` has those of the output that it had seen, plus objects that left the view (not shown, not held, still existing). An object of the world the player holds isn't in the shown set. If the player never heard of it, because it touched it in the step it came in, or if it is `greeted`, it gets a spawn for it too, with an empty owner; the `sync.authority` event after it says that the player holds it. Then `seen_` is replaced by the new shown set plus held ones. Packets come from `snapshot` (full when `full` or `greeted`). Note: `objects_.at(id)` is used, which would throw if an id is not in the map; ids come from `visible`, which only lists existing ones.
 
 #### `Sync::listing(owner)` (const)
 

@@ -1117,6 +1117,51 @@ end)
     check(not bob.events_named("sync.authority"), f"dave far away doesn't hear of it, got {bob.events_named('sync.authority')}")
 
 
+def test_sync_beside():
+    """A player that comes in right beside a ball: it holds the ball at once, and still hears first that the ball is there, by its key."""
+    owner = new_account("beside.owner@example.com")
+    check(give_plan(owner, "live") == 200, "plan for beside")
+    game_id = json.loads(create_game(owner, "Beside Game")[2])["game"]["id"]
+    key = {"X-Ansekai-Key": game_detail(owner, game_id)["apiKey"]}
+    check(call("POST", "/api/game/auth-method", {"gameId": game_id, "method": "guest", "enabled": True}, cookie=owner)[0] == 200, "guests for beside")
+
+    def panel(path, body):
+        status, _, text = call("POST", f"/api/game/rooms/{path}", {"gameId": game_id, **body}, cookie=owner)
+        return status, json.loads(text) if text else {}
+
+    world = worlds.upload_world(owner, game_id, worlds.world_file_with_objects(
+        [{"name": "Floor", "position": [0, -0.5, 0], "shape": {"type": "box", "halfExtents": [30, 0.5, 30]}}],
+        [{"key": "ball", "position": [0, 0.5, 0], "motion": "dynamic", "shape": {"type": "sphere", "radius": 0.5}}]), "Beside")["world"]
+
+    # Eight steps a second: the hello and the hero right after it land between two of them. With an interest the ball comes near with the hero
+    for name, interest in (("beside", None), ("beside_near", 10)):
+        template = panel("templates/create", {"name": name, "tickRate": 8, "source": "ansekai.on('join', function() end)"})[1]["id"]
+        check(panel("templates/save", {"templateId": template, "worldId": world["id"], "syncObjects": [rules(8)], "interestRadius": interest})[0] == 200 and
+              panel("templates/publish", {"templateId": template})[0] == 200, f"the template {name}")
+        room = panel("open", {"template": name})[1]["id"]
+        time.sleep(1)
+
+        for _ in range(3):
+            guest = json.loads(call("POST", "/api/players/guest", {}, extra=key)[2])
+            who = {**key, "Authorization": f"Bearer {guest['token']}"}
+            joined = Player(json.loads(call("POST", "/api/rooms/join", {"room": room}, extra=who)[2])["ticket"])
+            check(joined.call("hello")[0] == 200, "a player says hello")
+            status, reply = joined.call("sync.spawn", {"prefab": "Hero", "position": [-0.88, 0, 0]})
+            check(status == 200, f"a hero beside the ball, got {status} {reply}")
+            joined.listen(0.8)
+
+            order = [(kind, data.get("owner")) for kind, data in joined.events if kind in ("sync.spawned", "sync.authority") and data.get("object") == 1]
+            check(order[:2] == [("sync.spawned", ""), ("sync.authority", guest["player"]["id"])], f"the ball is there first, then the player holds it, got {order}")
+            check(order.count(("sync.spawned", "")) == 1, f"it hears of the ball once, got {order}")
+            check([item["key"] for item in joined.events_named("sync.spawned") if item["object"] == 1] == ["ball"], "the ball comes with its key")
+
+            # The next one finds the ball free where it was
+            check(joined.call("sync.despawn", {"object": reply["object"]})[0] == 200, "the hero goes")
+            joined.listen(1.5)
+            check(("sync.authority", None) in [(kind, data.get("owner")) for kind, data in joined.events], "the ball goes back to the server")
+            joined.sock.socket.close()
+
+
 def test_sync_calls():
     """The code of a room reads the synced objects: where the first one of a player is, the objects of a player and of everyone."""
     owner = new_account("synccalls.owner@example.com")

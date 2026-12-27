@@ -542,6 +542,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_interest`: Proves interest radius (`interestRadius`): a template that only sends what is near a player.
 - `test_sync_cheats`: What a changed client can't do: go faster with many small moves, travel by making its hero again, fill the room with events, take a full place, hold a ball after it was kicked.
 - `test_sync_places`: Where a player may make an object: hops within one step stop at a wall, a runner throws as it likes, and a template without prefabs only checks the speed.
+- `test_sync_beside`: A player that comes in right beside a ball hears first that the ball is there, by its key, and then that it holds it.
 - `test_sync_calls`: Proves the room code can read synced objects: `ansekai.room.sync.objects(player)`, `.objects()` (all), `.position(player)` (returns nil for nobody or a player with nothing), `first.prefab`, `first.owner`, `first.rotation.y` (read in radians; a quarter turn gives pi/2).
 - `test_web_sync`: Runs the Web SDK in Node through `e2e/sdk_sync.mjs`. Skipped (prints a line) if `node` or the built `SDKs/web/dist/index.js` is missing.
 

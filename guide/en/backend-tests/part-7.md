@@ -21,7 +21,7 @@ test_usage (usage)                       (early, on its own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
-test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_calls, test_web_sync   (sync)
+test_sync, test_world_objects, test_interest, test_sync_cheats, test_sync_places, test_sync_beside, test_sync_calls, test_web_sync   (sync)
 ```
 
 Each test makes fresh accounts with `new_account`, gives a plan with `give_plan`, creates a game with `create_game`, and calls the server with `call(method, path, body, cookie=..., extra={headers})`. These helpers (`call`, `check`, `new_account`, `sql`, `sql_count`, `main_sql`, `code_mails`, `mail_to`, ...) come from `harness.py` / `clients.py`, which are other parts of this module. `check(condition, message)` fails the run with the message.
@@ -140,6 +140,10 @@ Where a player may make an object, in rooms of 8 ticks, so that a few calls land
 - A hero at full speed throws a crate ahead of it every 0.6 seconds for six seconds: none is refused and the hero is never corrected.
 - In a room whose template names no prefab any name walks on the floor, and a jump of 25 m is corrected.
 Inner helpers `player`, `panel`, `open_room`, `enter`.
+
+#### `test_sync_beside()`
+A guest that comes in right beside a ball, three times in a room without an interest and three times in one with 10 m. The rooms have 8 ticks, so the hello and the hero land between two steps and the hero touches the ball in its first one: the guest hears `sync.spawned` of the ball with its key and no owner, once, and `sync.authority` with its own id after that. When the hero goes, the ball goes back to the server.
+Inner helper `panel`.
 
 #### `test_sync_calls()`
 Proves the room code can read synced objects: `ansekai.room.sync.objects(player)`, `.objects()` (all), `.position(player)` (returns nil for nobody or a player with nothing), `first.prefab`, `first.owner`, `first.rotation.y` (read in radians; a quarter turn gives pi/2). Checks the empty room first, then after Alice spawns and moves 1.5 m along x. Inner helper `ask()` sends a `message` call and waits up to 2 s for a `room.message` event.

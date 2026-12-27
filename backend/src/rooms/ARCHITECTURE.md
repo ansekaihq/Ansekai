@@ -199,7 +199,7 @@ Hot spots: the room lock during a step and `Host` list scans (unclear: not measu
 
 - `backend/tests/rooms_test.cpp` (CMake target `rooms_test`): `values_round_trip`, `reliable_players_get_only_changes`, `unreliable_players_resend_until_acked`, `removals_have_a_size`, `a_removal_reaches_a_player_before_its_ack`, `history_looks_back`. It tests the wire format, `replica` and `history` of the plugins module that rooms use, not rooms classes directly.
 - `backend/tests/e2e/rooms.py`: `test_rooms` (templates, join, tickets, matching, regions, links), `test_room_fairness`, `test_limit_races` (open rooms and templates when many requests come at once), `test_join_at_once` (players join the moment they see their match), `test_fps_example`, `test_cubes_example`, `test_webtransport`.
-- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_calls`, `test_web_sync`.
+- `backend/tests/e2e/sync.py`: `test_sync`, `test_world_objects`, `test_interest`, `test_sync_cheats`, `test_sync_places`, `test_sync_beside`, `test_sync_calls`, `test_web_sync`.
 - `backend/tests/e2e/worlds.py`: `test_worlds`, `test_room_worlds`.
 - `backend/tests/e2e/network.py`: `test_room_network` (remote rooms), `test_holds` (held data), `test_member_keys`, `test_gossip_attacks`, `test_peer_strangers`.
 - `backend/tests/e2e/faults.py`: `test_silent_player` among others.

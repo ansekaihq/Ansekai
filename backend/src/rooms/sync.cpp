@@ -1233,6 +1233,14 @@ View Sync::view(const std::string &viewer, bool greeted, const SyncOutput &outpu
         if (object.server && object.owner == viewer)
         {
             held.insert(id);
+
+            // One it touched before it ever heard of it, like a ball beside the place it came in at: it hears that the object is there first and that
+            // it holds it after that. With its name as the owner a client would take it for a body it made itself
+            if (greeted || !seen.contains(id))
+            {
+                view.spawned.push_back(spawned_json(object));
+                view.spawned.back()["owner"] = "";
+            }
         }
     }
 

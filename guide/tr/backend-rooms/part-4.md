@@ -453,7 +453,7 @@ Bir oyuncunun görmesi gereken nesne id'lerinin kümesi. Kendi nesneleri dışı
 
 #### `Sync::view(viewer, greeted, output, now, full)`
 
-Bir adımdan sonra bir oyuncunun aldığı şeyi oluşturur. `greeted` ise (az önce merhaba dedi) görünen her nesne için bir spawn alır. Aksi halde görebildiği adımın spawn'larını, ayrıca yeni yaklaşan nesneler için spawn'lar alır (`seen_` içinde olmayanlar). `despawned`, çıktıdakilerden gördüklerini taşır, artı görüşten çıkan nesneler (gösterilmeyen, tutulmayan, hâlâ var olan). Sonra `seen_`, yeni gösterilen küme artı tutulanlarla değiştirilir. Paketler `snapshot`'tan gelir (`full` veya `greeted` ise tam). Not: `objects_.at(id)` kullanılır; bir id haritada yoksa hata fırlatır, ama id'ler yalnızca var olanları listeleyen `visible`'dan gelir.
+Bir adımdan sonra bir oyuncunun aldığı şeyi oluşturur. `greeted` ise (az önce merhaba dedi) görünen her nesne için bir spawn alır. Aksi halde görebildiği adımın spawn'larını, ayrıca yeni yaklaşan nesneler için spawn'lar alır (`seen_` içinde olmayanlar). `despawned`, çıktıdakilerden gördüklerini taşır, artı görüşten çıkan nesneler (gösterilmeyen, tutulmayan, hâlâ var olan). Oyuncunun tuttuğu bir dünya nesnesi gösterilen kümede yoktur. Oyuncu onu hiç duymadıysa (geldiği adımda ona dokunduysa) ya da `greeted` ise onun için de sahibi boş bir spawn alır; oyuncunun onu tuttuğunu ardından gelen `sync.authority` olayı söyler. Sonra `seen_`, yeni gösterilen küme artı tutulanlarla değiştirilir. Paketler `snapshot`'tan gelir (`full` veya `greeted` ise tam). Not: `objects_.at(id)` kullanılır; bir id haritada yoksa hata fırlatır, ama id'ler yalnızca var olanları listeleyen `visible`'dan gelir.
 
 #### `Sync::listing(owner)` (const)
 
