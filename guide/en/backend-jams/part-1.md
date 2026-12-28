@@ -39,7 +39,7 @@ For the settings of a game: `jam`, `jams` to pick from, `planLimits` and `planFu
 ## itch.io
 
 #### `slug_of(page)`, `look(slug)`
-The name out of an address of a jam, and what its page says: number, title and the end of the voting, or of the jam without one. The page starts a script with these facts, there is no API for them.
+The name out of an address of a jam, and what its page says: number, title and the end of the voting, or of the jam without one. The page starts a script with these facts, there is no API for them. A 403 is `Problem::Blocked`, the route answers 409 `itch_blocked` and the admin types the jam by hand.
 
 #### `sent_a_game(jam_id, account)`
 Is the account in `itch.io/jam/<number>/entries.json`, as the one who uploaded a game (by number) or as somebody who made it with others (by the address of its page). itch.io doesn't document this list. When it can't be read the answer is empty and only codes work.

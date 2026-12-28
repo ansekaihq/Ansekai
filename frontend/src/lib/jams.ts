@@ -38,6 +38,7 @@ export type PublicJam = {
   scene: string; // The picture behind it, see lib/jam-scenes. Empty when the admin picked none
   logo: string | null; // The address of its logo
   itch: boolean; // It is on itch.io: who joins signs in there
+  byGame: boolean; // A game of theirs in the list of the jam lets them in without a code
   limits: JamLimits;
   free: JamLimits; // What Solo gives
   endsAt: string;
@@ -69,6 +70,7 @@ export type AdminJam = {
   logo: string | null;
   shown: boolean; // On the landing
   itch: boolean;
+  byGame: boolean;
   limits: JamLimits;
   seats: number;
   members: number; // Who holds a place

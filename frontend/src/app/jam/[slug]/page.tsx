@@ -191,9 +191,11 @@ async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | 
                 <li>
                   <h3>{jam.itch ? "Sign in with itch.io" : "Type the code"}</h3>
                   <p>
-                    {jam.itch
-                      ? "Once, so we know you are in the jam. With the link of the host you are in at once. Without it you get in as soon as a game of yours is among the submissions, an early build counts."
-                      : "It is in the link of the host, so you may not even have to type it."}
+                    {!jam.itch
+                      ? "It is in the link of the host, so you may not even have to type it."
+                      : jam.byGame
+                        ? "Once, so we know you are in the jam. With the link of the host you are in at once. Without it you get in as soon as a game of yours is among the submissions, an early build counts."
+                        : "Once, so we know which account is yours. With the link of the host you are in at once."}
                   </p>
                 </li>
               </ol>

@@ -27,7 +27,7 @@ export function JamJoin({ jam, itch, arrival, holds, onJoined, onItch }: JamJoin
   const back = arrival?.itch === "done" && jam.itch && !needsItch; // Fresh from itch.io, the join they left for goes on by itself
 
   const [code, setCode] = useState(arrival?.code ?? "");
-  const [asksCode, setAsksCode] = useState(!jam.itch || code !== "");
+  const [asksCode, setAsksCode] = useState(!jam.byGame || code !== "");
   const [pending, setPending] = useState<"join" | "unlink" | null>(back ? "join" : null);
   const [problem, setProblem] = useState<Problem | null>(arrival?.itch && arrival.itch !== "done" ? { error: arrival.itch, retryAfter: 0 } : null);
   const [ways, setWays] = useState(false); // Joining without a code found no game, so both ways in are explained
@@ -69,13 +69,23 @@ export function JamJoin({ jam, itch, arrival, holds, onJoined, onItch }: JamJoin
     }
   }
 
-  const goOn = useEffectEvent(() => join(takeCode(jam.slug) || code));
+  const goOn = useEffectEvent(() => {
+    const kept = takeCode(jam.slug) || code;
+
+    // Only a code opens this one, so it waits for somebody to type it
+    if (!kept && !jam.byGame) {
+      setPending(null);
+      return;
+    }
+
+    void join(kept);
+  });
 
   // Once for each way over itch.io, whether a code waited here or not
   useEffect(() => {
     if (back && !tried.current) {
       tried.current = true;
-      void goOn();
+      goOn();
     }
   }, [back]);
 
@@ -164,9 +174,9 @@ export function JamJoin({ jam, itch, arrival, holds, onJoined, onItch }: JamJoin
             </button>
           )}
         </div>
-      ) : (
-        <p>Type the code of the jam. The host mails it to everybody who joined.</p>
-      )}
+      ) : null}
+
+      {!jam.byGame && <p>Type the code of the jam. The host mails it to everybody who joined.</p>}
 
       {ways && (
         <div className={styles.ways}>
@@ -205,7 +215,7 @@ export function JamJoin({ jam, itch, arrival, holds, onJoined, onItch }: JamJoin
               autoCapitalize="characters"
               spellCheck={false}
               maxLength={60}
-              required={!jam.itch}
+              required={!jam.byGame}
               aria-invalid={problem?.error === "wrong_code"}
               aria-describedby={problem?.error === "wrong_code" ? errorId : undefined}
               value={code}

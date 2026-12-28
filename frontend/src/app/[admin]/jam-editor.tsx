@@ -247,6 +247,15 @@ export function JamEditor({ jam, free, ask, words, onKept, onSaved, onClose }: {
 
     if (!answer.ok) {
       setProblem({ field: "page", text: answer.text });
+
+      // itch.io keeps this server off its page. The address of the jam says most of its name, the rest is typed
+      if (answer.code === "itch_blocked") {
+        const parts = /itch\.io\/jam\/([\w-]+)/i.exec(draft.page)?.[1].split("-") ?? [];
+        const name = parts.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+
+        setDraft((known) => ({ ...known, name: known.name || name, slug: jam || ownSlug ? known.slug : slugOf(known.name || name) }));
+      }
+
       return;
     }
 

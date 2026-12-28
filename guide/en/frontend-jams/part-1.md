@@ -65,7 +65,7 @@ Small strips below the three plans while `user.custom` is there, one for each ja
 The list with the running and the past jams, one opened with `JamDetails`, and the application on itch.io (`JamItch`).
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
-The drawer. **Look up** reads name and end from a page on itch.io. The logo is made small in the browser (`smallLogo`, at most 640 x 320, WebP) and sent after the jam was saved, because a new jam has no id before. The scene is picked from small pictures. **On the landing** is the switch `shown`.
+The drawer. **Look up** reads name and end from a page on itch.io. When itch.io keeps the server off its pages, it guesses the name from the address and says what to type. The logo is made small in the browser (`smallLogo`, at most 640 x 320, WebP) and sent after the jam was saved, because a new jam has no id before. The scene is picked from small pictures. **On the landing** is the switch `shown`.
 
 #### `JamDetails`
 Link with the code, a mail for the host to copy (`hostMail`), a new code, who is in, taking out and letting in again, delete.

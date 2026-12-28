@@ -35,6 +35,10 @@ class FakeItch(http.server.BaseHTTPRequestHandler):
         if itch["down"]:
             return self.answer(503, "")
 
+        # Its pages keep some servers off, the part for programs doesn't
+        if itch.get("blocked") and self.path.startswith("/jam/"):
+            return self.answer(403, "<html><title>Just a moment...</title></html>", "text/html")
+
         if self.path in ("/jam/winter-jam", "/jam/summer-jam"):
             days = lambda count: time.strftime("%Y-%m-%d 22:59:59", time.gmtime(time.time() + count * 86400))
             return self.answer(200, JAM_PAGE % (days(60), 77 if "winter" in self.path else 78, days(90)), "text/html")
@@ -377,6 +381,21 @@ def test_jams(admin, path):
     itch["down"] = False
     dora_id = desk.members(local["id"])[0]["userId"]
     check(desk.post("member", {"id": local["id"], "userId": dora_id, "removed": True})[0] == 200 and desk.post("delete", {"id": local["id"]})[0] == 200 and [item["slug"] for item in desk.jams()["jams"]] == ["summer", "winter"], "an empty jam goes")
+
+    # itch.io keeps this server off its pages: the admin types what the page would say, and only the code lets people in who signed in there
+    itch["blocked"] = True
+    autumn = {"slug": "autumn", "name": "Autumn Jam", "page": "https://itch.io/jam/winter-jam"}
+    check(desk.post("look", {"page": autumn["page"]}) == (409, {"error": "itch_blocked"}), "it can't be looked up")
+    status, body = desk.save(**autumn)
+    check(status == 201 and body["jam"]["itch"] is True and body["jam"]["byGame"] is False and body["jam"]["page"] == autumn["page"], f"and is there with its page, got {status} {body}")
+    finn, hand = new_account("jam.finn@example.com"), body["jam"]
+    person(5, "finn")
+    game_of(5, "finn")
+    check(join(finn, "autumn", hand["code"]) == (409, "itch_needed") and link_itch(finn, "finn") == "/dashboard/jams?itch=done", "they still show who they are there")
+    check(join(finn, "autumn") == (403, "wrong_code") and join(finn, "autumn", hand["code"]) == (200, "code"), "and only the code lets them in")
+    check(desk.save(id=hand["id"], **{**autumn, "about": "By hand."})[1]["jam"]["byGame"] is False, "a change of its words keeps it")
+    itch["blocked"] = False
+    check(desk.save(id=hand["id"], **autumn)[1]["jam"]["byGame"] is True, "once the page can be read a game counts too")
 
     # A few tries a minute, then it waits
     eve = new_account("jam.eve@example.com")

@@ -49,6 +49,7 @@ GET /api/itch/start -> cookie (state, verifier, account, jam) -> itch.io -> GET 
 - `settle` compares and writes only what differs, so it can run at any time and again. It goes from account to account, and one that fails doesn't keep the others from their limits. The limits and the locks of the game limit are one transaction, and it sets `users.jams_unsettled`: the mark goes after loops, clients and other servers followed, so a stop in between is no loss. A node that was away gets the account with the next delivery. A node says that it took the limits, one of an older version doesn't and gets the account again until it is updated.
 - A node whose main is away ends the limits by itself: the end stands beside them. New loops and rooms have the plan at once, loops that run hear it within a minute.
 - After the end the game counts for the plan again. Without room there it is locked like any game above the limit: the ones the owner picked and the oldest stay open, nothing is deleted.
+- itch.io keeps some servers off its pages with a 403, mostly those in data centers. The part for programs, where people sign in, stays open. The admin then types the jam by hand and leaves its address in: `itch_jam_id` is 0, people still sign in there, and only the code lets them in (`byGame` is false). The next save that can read the page finds the number.
 - itch.io that doesn't answer: a code still works, joining without one says so, and no jam of itch.io can be added.
 
 ## Security boundaries

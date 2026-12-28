@@ -264,6 +264,11 @@ std::expected<Jam, Problem> ansekai::jams::itch::look(const std::string &slug)
         return std::unexpected(Problem::Unreachable);
     }
 
+    if (answer.status == 401 || answer.status == 403)
+    {
+        return std::unexpected(Problem::Blocked);
+    }
+
     // The page starts its script with what the jam is
     constexpr std::string_view kStart = "I.ViewJam(";
     std::size_t script = answer.status == 200 ? answer.body.find(kStart) : std::string::npos;

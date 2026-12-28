@@ -39,7 +39,7 @@ Bir oyunun ayarları için: `jam`, seçilecek `jams`, `planLimits` ve `planFull`
 ## itch.io
 
 #### `slug_of(page)`, `look(slug)`
-Bir jam adresindeki ad ve sayfasının söyledikleri: numara, başlık ve oylamanın bitişi, oylama yoksa jam'in bitişi. Sayfa bu bilgilerle bir betik başlatır, bunlar için API yoktur.
+Bir jam adresindeki ad ve sayfasının söyledikleri: numara, başlık ve oylamanın bitişi, oylama yoksa jam'in bitişi. Sayfa bu bilgilerle bir betik başlatır, bunlar için API yoktur. 403, `Problem::Blocked` demektir, route 409 `itch_blocked` verir ve admin jam'i elle yazar.
 
 #### `sent_a_game(jam_id, account)`
 Hesap `itch.io/jam/<numara>/entries.json` içinde mi: oyunu yükleyen olarak (numarasıyla) ya da başkalarıyla yapan biri olarak (sayfasının adresiyle). itch.io bu listeyi belgelemez. Okunamazsa cevap boştur ve sadece kodlar çalışır.

@@ -65,7 +65,7 @@ Bir oyunun ayarlarındaki **Game jam** sekmesi, sadece süren bir jam'de olan i�
 Süren ve biten jam'lerin listesi, `JamDetails` ile açılan biri ve itch.io'daki uygulama (`JamItch`).
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
-Çekmece. **Look up**, itch.io'daki bir sayfadan adı ve bitişi okur. Logo tarayıcıda küçültülür (`smallLogo`, en çok 640 x 320, WebP) ve jam kaydedildikten sonra yollanır, çünkü yeni bir jam'in ondan önce id'si yoktur. Sahne küçük resimlerden seçilir. **On the landing**, `shown` anahtarıdır.
+Çekmece. **Look up**, itch.io'daki bir sayfadan adı ve bitişi okur. itch.io sunucuyu sayfalarından uzak tutuyorsa adı adresten tahmin eder ve neyin yazılacağını söyler. Logo tarayıcıda küçültülür (`smallLogo`, en çok 640 x 320, WebP) ve jam kaydedildikten sonra yollanır, çünkü yeni bir jam'in ondan önce id'si yoktur. Sahne küçük resimlerden seçilir. **On the landing**, `shown` anahtarıdır.
 
 #### `JamDetails`
 Kodlu link, düzenleyen için kopyalanacak bir e-posta (`hostMail`), yeni kod, kimlerin içinde olduğu, çıkarma ve yeniden alma, silme.

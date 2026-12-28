@@ -49,6 +49,7 @@ GET /api/itch/start -> çerez (state, verifier, hesap, jam) -> itch.io -> GET /a
 - `settle` karşılaştırır ve sadece farklı olanı yazar, bu yüzden her an ve yeniden çalışabilir. Hesap hesap ilerler, hata veren biri diğerlerini limitlerinden etmez. Limitler ve oyun sınırının kilitleri tek transaction'dır ve `users.jams_unsettled` işaretini koyar: işaret loop'lar, bağlantılar ve diğer sunucular uyduktan sonra kalkar, arada durmak bir şey kaybettirmez. Ortada olmayan bir node hesabı sonraki teslimatta alır. Bir node limitleri aldığını söyler, eski sürümdeki söylemez ve güncellenene kadar hesabı yeniden alır.
 - Main'i ortada olmayan bir node limitleri kendisi bitirir: bitiş yanlarında yazar. Yeni loop ve odalar hemen planı alır, çalışan loop'lar bir dakika içinde uyar.
 - Bittikten sonra oyun yeniden plana sayılır. Orada yer yoksa limitin üstündeki her oyun gibi kilitlenir: sahibinin seçtikleri ve en eskiler açık kalır, hiçbir şey silinmez.
+- itch.io bazı sunucuları, çoğunlukla veri merkezindekileri, 403 ile sayfalarından uzak tutar. Programlar için olan, giriş yapılan kısım açık kalır. Admin o zaman jam'i elle yazar ve adresini bırakır: `itch_jam_id` 0 olur, katılanlar yine orada giriş yapar ve içeri sadece kodla girilir (`byGame` false). Sayfayı okuyabilen sonraki kayıt numarayı bulur.
 - itch.io cevap vermezse kod yine çalışır, kodsuz katılma bunu söyler ve itch.io'dan yeni jam eklenemez.
 
 ## Güvenlik sınırları

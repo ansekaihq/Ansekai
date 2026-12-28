@@ -78,7 +78,7 @@ namespace
     struct Jam
     {
         std::string id, slug, name, page;
-        std::optional<int64_t> itch_id;
+        std::optional<int64_t> itch_id; // Zero for one there whose number isn't known: itch.io kept this server off its page
         json limits;
         int seats, members;
         bool open;
@@ -94,6 +94,12 @@ namespace
             return over ? "over" : !open ? "closed" : members >= seats ? "full" : "open";
         }
     };
+
+    // Does a game in the list of the jam let its people in, or only the code
+    bool by_game(const Jam &jam)
+    {
+        return jam.itch_id.value_or(0) > 0;
+    }
 
     Jam jam_from(const Row &row)
     {
@@ -137,7 +143,7 @@ namespace
     // What anyone sees of a jam. Its code isn't part of it
     json public_json(const Jam &jam)
     {
-        return {{"slug", jam.slug}, {"name", jam.name}, {"page", jam.page}, {"about", jam.about}, {"scene", jam.scene}, {"logo", logo_of(jam)}, {"itch", jam.itch_id.has_value()}, {"limits", jam.limits}, {"endsAt", jam.ends_at}, {"state", jam.state()}};
+        return {{"slug", jam.slug}, {"name", jam.name}, {"page", jam.page}, {"about", jam.about}, {"scene", jam.scene}, {"logo", logo_of(jam)}, {"itch", jam.itch_id.has_value()}, {"byGame", by_game(jam)}, {"limits", jam.limits}, {"endsAt", jam.ends_at}, {"state", jam.state()}};
     }
 
     json admin_json(const Jam &jam)
@@ -570,10 +576,10 @@ namespace
             return error_response(409, "itch_needed");
         }
 
-        // The code is the quick way. Without one a game in the list of the jam says the same
+        // The code is the quick way. Without one a game in the list of the jam says the same, where that list can be read
         std::string way = "code";
 
-        if (!code.empty() || !jam->itch_id)
+        if (!code.empty() || !by_game(*jam))
         {
             if (!ansekai::jams::same_code(jam->code, code))
             {
@@ -732,7 +738,9 @@ namespace
 
     Response problem_response(Problem problem)
     {
-        return problem == Problem::Unreachable ? error_response(503, "itch_unreachable") : error_response(400, "not_a_jam_page");
+        return problem == Problem::Unreachable ? error_response(503, "itch_unreachable")
+               : problem == Problem::Blocked   ? error_response(409, "itch_blocked")
+                                               : error_response(400, "not_a_jam_page");
     }
 
     Response look(const Request &request)
@@ -869,13 +877,20 @@ namespace
 
         if (!itch_slug.empty())
         {
-            if (before && before->itch_id && ansekai::jams::itch::slug_of(before->page) == itch_slug)
+            bool same = before && before->itch_id && ansekai::jams::itch::slug_of(before->page) == itch_slug;
+
+            if (same && by_game(*before))
             {
                 itch_id = before->itch_id;
             }
             else if (auto found = ansekai::jams::itch::look(itch_slug))
             {
                 itch_id = found->id;
+            }
+            else if (same || found.error() == Problem::Blocked)
+            {
+                // People still show who they are there, only the code lets them in then
+                itch_id = 0;
             }
             else
             {

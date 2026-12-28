@@ -29,6 +29,7 @@ namespace ansekai::jams::itch
     enum class Problem
     {
         Unreachable,
+        Blocked, // It answers, but keeps this server off its pages, as it does with many addresses of data centers
         NotAJam
     };
 

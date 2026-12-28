@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 203 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 204 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 203, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 204, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -342,6 +342,9 @@ Creates `jams` (name, link, code, the four limits, places, end), `jam_members` (
 
 ### `203_jams_docs.sql`: the docs of game jams
 Changes `plans-and-billing` and `admin-side` with `replace`: what participants get, how they join and pick the game for a jam, and how the admin adds a jam.
+
+### `204_jams_by_hand_docs.sql`: jams typed by hand
+Adds to `admin-side` what to do when itch.io keeps the server off its pages.
 
 ## Settings, constants and limits
 

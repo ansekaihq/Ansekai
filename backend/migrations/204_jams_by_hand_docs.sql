@@ -1,0 +1,2 @@
+-- What to do when itch.io keeps the server off its pages
+UPDATE docs SET body = replace(body, $old$press **Look up**: name and end come from its page.$old$, $new$press **Look up**: name and end come from its page. itch.io keeps some servers off its pages. Then type name and end by hand and leave the address in: people still sign in with itch.io, and only the code lets them in.$new$) WHERE slug = 'admin-side';
