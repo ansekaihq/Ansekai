@@ -26,7 +26,7 @@ Create a game:
 POST /api/games -> create()
   clean_name, homes::place
   Transaction (outer)
-     create_game (inner = SAVEPOINT): lock user row, count, INSERT
+     create_game (inner = SAVEPOINT): lock user row, count (or the free place of a jam), INSERT
      UPDATE games SET home, region, state
   commit  (row lock freed)
   remote home? homes::open_remote -> ok: state ready (201)
@@ -48,6 +48,7 @@ Game limit:
 ```
 apply_game_limit: lock user, order games (preferred_at DESC NULLS LAST, created_at, id),
    first N open, rest locked_at=now(); if changed: account_revision+1
+   a game in the place of a running game jam isn't counted and stays open (ANSEKAI_GAME_OF_A_JAM)
 enforce_game_limit: if changed -> loops::stop_game for locked, players::follow_hold
 ```
 

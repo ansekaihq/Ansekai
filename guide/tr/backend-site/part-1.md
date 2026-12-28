@@ -119,13 +119,13 @@ Bir kez olan bir şey (bir chargeback, bir çökme, bir admin'in ikinci faktör 
 ### `include/ansekai/site/legal.hpp` — şartların kabulü
 
 #### `kTermsVersion`
-`inline constexpr std::string_view` = `"2026-12-08"`. Yasal sayfaların (şartlar, gizlilik, iade) en son değiştiği gün. Sayfaların kendisi frontend'de durur; burada yalnızca kabul saklanır. Her kabul satırı, kabul edilen sürümü tutar. Kullanıcılara yeni bir metni kabul ettirmek için bu tarih değiştirilir.
+`inline constexpr std::string_view` = `"2026-12-28"`. Yasal sayfaların (şartlar, gizlilik, iade) en son değiştiği gün. Sayfaların kendisi frontend'de durur; burada yalnızca kabul saklanır. Her kabul satırı, kabul edilen sürümü tutar. Kullanıcılara yeni bir metni kabul ettirmek için bu tarih değiştirilir.
 
 #### `accepted_terms(const nlohmann::json &body)`
 Yalnızca gövdede `true` olan boolean bir `acceptTerms` varsa true döndürür. Çağıranlar: `auth/routes.cpp` (kayıt olma) ve `billing/billing.cpp` (iki satın alma rotası).
 
 #### `record_acceptance(database, user_id, email, kind, detail, ip)`
-`terms_acceptances` içine bir satır yazar. Çağıranlar: kayıt olma (`kind` `"sign_up"`, detail `""`, `"google"` ya da `"pre-registration"`) ve satın almalar (`kind` `"purchase"`, detail `"balance:500"` ya da `"plan:interval"` gibi).
+`terms_acceptances` içine bir satır yazar. Çağıranlar: kayıt olma (`kind` `"sign_up"`, detail `""`, `"google"`, `"pre-registration"` ya da bir game jam'in koduyla gelen için `"jam"`) ve satın almalar (`kind` `"purchase"`, detail `"balance:500"` ya da `"plan:interval"` gibi).
 
 ### `include/ansekai/site/notify.hpp` — geliştiriciler için bildirimler
 
@@ -171,7 +171,7 @@ Hesap sayfası rotaları.
 - `member_private`, `member_public`: bu sunucunun gossip'i ve üye çağrılarını imzaladığı anahtar; açık (public) kısım sertifikasındadır. `member_private` kilitlidir (`enc1:`); yukarıdaki satırları `site::load`, `secrets::open` ile açar.
 - `scylla_user`, `scylla_password` (""): Ağ sayfasında yazılan ScyllaDB girişi, bir node onu main'den alır. `.env` içindekinden önce geçerlidir. `scylla_password` kilitlidir (`enc1:`).
 - `unlimited` (false): herkesin sınırsız planı var, kimse ödemez.
-- `pre_registration` (false): bir kayıt admin'i bekler.
+- `pre_registration` (false): bir kayıt admin'i bekler, bir game jam'in koduyla gelen beklemez.
 - `peer_transport` ("tcp"): üyelerin birbirini nasıl çağırdığı: http, tcp ya da quic.
 - `docs_url`: doküman sitesinin adresi; boşsa ana sayfadaki bağlantı gizlenir.
 - `heartbeat_url`: dışarıdaki bir servis bu sunucuyu her dakika burada duyar.
@@ -191,7 +191,7 @@ Hesap sayfası rotaları.
 - `set_second_step_required(required)`: ikinci adım kuralını açar veya kapatır. `main.cpp` bunu `config.admin_second_step` ile çağırır (varsayılan açık); e2e testleri kapatır.
 - `gate(request)`: bu sunucunun göstermediği bir isteği cevaplar; boş demek devam et demektir. `router.set_gate` ile kaydedilir; `storage/routes.cpp` içinde de çağrılır.
 - `add_routes(router, config)`: `/api/site`, `/api/setup`, `/api/admin` rotaları; config router'dan uzun yaşamalıdır.
-- `pre_register`, `pre_register_google`, `pre_registration_state`, `add_pre_registration_routes`: ön kayıt (kayıt admin'i bekler). Gövdeler `pre_registrations.cpp` içinde.
+- `pre_register`, `pre_register_google`, `turned_away`, `close_request`, `pre_registration_state`, `add_pre_registration_routes`: ön kayıt (kayıt admin'i bekler). Gövdeler `pre_registrations.cpp` içinde.
 - `add_plan_request_routes`: plan isteği formu ve admin kararları (`plan_requests.cpp`).
 - `add_doc_routes`: `docs.cpp` içinde tanımlı, aşağıda anlatılıyor.
 - `add_user_routes`: hesap listesi, askıya alma (suspend), yasaklama (ban) (`users.cpp`).
@@ -558,7 +558,7 @@ Yedek: anahtar dosyasını veritabanı yedeklerinden ayrı yedekle, anahtarıyla
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `kTermsVersion` | `"2026-12-08"` | Her kabulle birlikte saklanan yasal sayfa sürümü |
+| `kTermsVersion` | `"2026-12-28"` | Her kabulle birlikte saklanan yasal sayfa sürümü |
 | alerts `kSendEvery` | 5 s | Uyarı döngüsünün adımı (send/deliver) |
 | alerts `check_every` | 30 s (env `ANSEKAI_ALERTS_EVERY`) | Sunucuların kendilerine ne sıklıkla baktığı |
 | alerts `kRemindEvery` | 30 min | Süren bir sorunun tekrarı |

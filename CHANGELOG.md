@@ -4,6 +4,7 @@
 
 - Panel: the new page Costs shows what each game and each service cost, day by day, for any of the last twelve months, with an estimate for the month that runs. A game shows what it used, with the amount and the price of everything. The settings of a game have the same as a tab.
 - Rooms and loops are counted apart from now on, and games in every region stand on the same page. A region that doesn't answer is named.
+- Game jams: the admin adds jams on the new page Game Jams, and whoever takes part in one gets one more game until it is over, on top of any plan, and that game has the limits of the jam. The owner picks which game is for which jam, while making it or later in its settings. The plan and all other games stay as they are. Participants prove their itch.io account by signing in there, and join with the code of the host or with a game they sent to the jam. A jam elsewhere works with its code alone. With pre-registration on, the link of a jam makes an account at once. The admin picks which jams stand on the landing, six at most, each as a strip that opens with its picture, its logo and what it gives, and every jam has a page of its own that stands in the sitemap while it is on the landing. While a jam runs, the page Plan shows it under its own name below the plans. After it the game counts for the plan again, and nothing is deleted.
 - Site: the chart of an invented launch night is gone from the landing. What is left there is measured: the ping to each region and the last 90 days.
 
 ## 1.23.0

@@ -49,7 +49,7 @@ Registers the panel routes (see the table in `loops.cpp` below). Called once in 
 After a restart the memory of the loops is gone, but the owner had them switched on (`running = true` in the database). This function starts them again. Called once from `main.cpp` at start-up with the thread connection. Side effects: database read, new Instances, scheduler entries.
 
 #### `apply_plan(const std::string &owner_id)`
-Run after the plan of an account changes. Stops loops the new plan does not allow and lowers rates. Callers: `billing/billing.cpp`, `games/routes.cpp`, `network/homes.cpp`, `site/site.cpp`.
+Run after the plan of an account changes, or what a game jam adds to it. Stops loops the new plan does not allow and lowers rates. Callers: `billing/billing.cpp`, `games/routes.cpp`, `jams/jams.cpp`, `network/homes.cpp`, `site/site.cpp`.
 
 #### `stop_game(const std::string &game_id, const std::string &reason = "the game is stopped")`
 Stops every running loop of one game and also the game's rooms. `reason` is saved as `last_error` so the owner sees why. Callers: `games/limit.cpp`, `usage/spend.cpp` (reason "the overage limit is reached"), `games/routes.cpp` (game deleted), `network/homes.cpp`.
@@ -194,11 +194,8 @@ Edge case: a stopping instance that never started still runs its start phase fir
 #### `text_field(const json&, const char*)`
 Returns the string value of a key, or "" if missing or not a string.
 
-#### `plan_of(Database&, game_id)`
-Reads the owner's plan with one join (`games` to `users`) and returns `auth::Plan`. Dereferences `find_plan` without checking: an unknown plan name would be undefined behavior (unclear if it can happen).
-
 #### `compiled_limit(int rate, const Plan&)`
-Clamps `rate` to 1 .. min(plan max tick rate, `kMaxTickRate`).
+Clamps `rate` to 1 .. min(plan max tick rate, `kMaxTickRate`). The plan comes from [`jams::plan_of`](../backend-jams/part-1.md#plan_ofdatabase-game_id), like everywhere in this file: the plan of the owner, with what the game jam of this game adds.
 
 #### `compile_version(Database&, loop_id, version)`
 Returns the bytecode of a published version through `plugins::compiled` under the key `loop <id> <version>`: from the cache the whole server shares, or compiled from `loop_versions.source`. `nullptr` if the row is missing or compilation fails. Versions never change once written, which is why caching is safe.
@@ -314,7 +311,7 @@ Takes waiting lines and calls `logs::write(database, "loop", lines)`. If it thro
 | `kBudgetWindow` | 1 s | Window of the per-game budget |
 | `kStopCheck` | 5 ms | Re-check delay of a stopping loop |
 | `kStartedMessage` | "started" | First log line |
-| plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | from `auth::Plan` | Running loops, rate and ms per second per game |
+| plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | `auth::Plan`, from `jams::plan_of` | Running loops, rate and ms per second per game; a game jam can raise the first two |
 
 ## Things that bite
 
@@ -328,13 +325,13 @@ Takes waiting lines and calls `logs::write(database, "loop", lines)`. If it thro
 - Logs are lost silently when more than 2000 wait, and over 20 lines per second per loop are dropped.
 - `panel_create` and `panel_save` do not compile; only `publish` and `test` do.
 - `compile_version` caches by (loop, version); never change an existing version row.
-- `plan_of` and `check_code`/`panel_test` dereference optional values without checks.
+- `check_code` and `panel_test` dereference optional values without checks.
 - `ANSEKAI_LOOP_COLUMNS` order is relied on by index in `loop_json` and `panel_detail` (source is index 7, graph index 8).
 
 ## How to change it
 
 1. **Add a new panel route** (for example "duplicate loop"): write `Response panel_duplicate(const Request&)` in the anonymous namespace of `loops.cpp`, start with `read_panel_call`, and register it in `add_routes` with `add("/api/game/loops/duplicate", panel_duplicate)`. Document the route in the panel frontend (outside this part).
-2. **Change a limit** (max loops, tick rate cap, versions kept): edit the matching `k...` constant at the top of `loops.cpp`. Plan-based limits live in `auth/plans` (`Plan` fields), not here.
+2. **Change a limit** (max loops, tick rate cap, versions kept): edit the matching `k...` constant at the top of `loops.cpp`. Plan-based limits live in `auth/plans` (`Plan` fields), not here. Read them with `jams::plan_of`, `find_plan` alone knows nothing of game jams.
 3. **Add a new field to the loop JSON**: add the column to `ANSEKAI_LOOP_COLUMNS` at the END (so indexes 7 and 8 in `panel_detail` must be shifted) and read it in `loop_json`; or add it to `stats_of` if it is a live counter (add an atomic to `Instance` first).
 4. **Add a new phase or tick input for the code**: extend `plugins::Tick` (in the plugins module), fill it in `Host::step`, and call `step` with the new phase name from `Host::work`.
 5. **Stop loops in a new situation** (for example a new account state): call `ansekai::loops::stop_game(game_id, "reason")` or `stop_games_of(owner)` from the place that detects it; do not touch the Host directly.

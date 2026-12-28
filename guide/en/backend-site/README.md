@@ -47,7 +47,7 @@ What the module does:
 Who calls it:
 
 - `src/main.cpp` starts it: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, all `add_*_routes`, and four threads (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
-- `auth/routes.cpp` uses `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `is_local`.
+- `auth/routes.cpp` uses `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `turned_away`, `close_request`, `is_local`.
 - `billing/billing.cpp` uses `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell`.
 - Many modules call `site::settings()` and `site::load()`. `storage/routes.cpp` calls `site::gate`. `metrics/metrics.cpp` uses `is_local`. `rooms/remote_data.cpp` and `data/leases.cpp` raise alerts.
 

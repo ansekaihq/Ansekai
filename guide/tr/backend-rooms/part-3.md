@@ -336,7 +336,7 @@ Bir oyunun kapatma ya da ekleme isteğine cevap vermeyen sunucular ve oyunun onl
 ##### `open(database, game_id, template_name, options)`
 Bir oda açar ve id'sini ya da bir hata kodunu (string) döndürür. Adımlar:
 
-1. Template'i ada göre okur; sahibin planı, bağlantı ayarları, canlı sürümün dünya hash'i, `kick_suspicion`, `interest_radius` ve `sync_objects` ile birlikte. Hatalar: `template_not_found`, `template_not_published` (canlı sürüm yok).
+1. Template'i ada göre okur; sahibin planı ve bir game jam'in ona ekledikleri ([`jams::lifted`](../backend-jams/part-1.md#liftedplan-extra)), bağlantı ayarları, canlı sürümün dünya hash'i, `kick_suspicion`, `interest_radius` ve `sync_objects` ile birlikte. Hatalar: `template_not_found`, `template_not_published` (canlı sürüm yok).
 2. Bölge: `options.region` ya da `regions_of`'un ilki; aralarında değilse: `region_not_allowed`.
 3. Açık oda sınırı: `plan.max_rooms`, ekstra bölgeleri olan bir oyun için bölge sayısıyla çarpılır. Oyun için `rooms` içindeki `open` satırlarını sayar. Hata `too_many_rooms`. Yeri olmayan bir oda için yavaş bir şey başlamasın diye burada, bir kez de 9. adımda sorulur.
 4. Ömür: `options.lifetime_seconds` ya da template'inki; 10..`kMaxLifetimeSeconds` (24 saat) olmalı, aksi halde `invalid_lifetime`.

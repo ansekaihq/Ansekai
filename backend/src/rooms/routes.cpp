@@ -6,6 +6,7 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/modules.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/kumi/graph.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/network/homes.hpp"
@@ -121,11 +122,6 @@ namespace
         auto field = body.find(name);
 
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
-    }
-
-    ansekai::auth::Plan plan_of(Database &database, const std::string &game_id)
-    {
-        return *ansekai::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
     }
 
     std::optional<std::string> panel_game(const Request &request, const std::string &game_id)
@@ -383,7 +379,7 @@ namespace
                              {"logs", logs},
                              {"tickRates", ansekai::rooms::kTickRates},
                              {"regions", ansekai::rooms::regions_of(database, *game)},
-                             {"plan", plan_json(plan_of(database, *game))},
+                             {"plan", plan_json(ansekai::jams::plan_of(database, *game))},
                              {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute},
                              {"dollarsPerMillionTicks", ansekai::usage::kDollarsPerMillionTicks}}
                             .dump()};
@@ -496,7 +492,7 @@ namespace
         item["interestRadius"] = bound[5] ? json(std::stod(*bound[5])) : json(nullptr);
         item["syncObjects"] = ansekai::core::parse_json(*bound[6]);
 
-        return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(plan_of(database, *game))}}.dump()};
+        return {.body = json{{"template", item}, {"tickRates", ansekai::rooms::kTickRates}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}}.dump()};
     }
 
     struct PanelCall
@@ -569,7 +565,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto plan = plan_of(database, call.game);
+        auto plan = ansekai::jams::plan_of(database, call.game);
         Settings settings;
 
         settings.tick_rate = std::min(settings.tick_rate, plan.max_room_tick_rate);
@@ -629,7 +625,7 @@ namespace
                              .front();
         Settings settings = {std::stoi(*row[0]), std::stoi(*row[1]), row[2] ? std::optional(std::stoi(*row[2])) : std::nullopt, std::stoi(*row[3]), {*row[5], *row[6], *row[7], *row[8]},
                              std::stoi(*row[9]), std::stoi(*row[10]), *row[11] == "t"};
-        auto plan = plan_of(database, call.game);
+        auto plan = ansekai::jams::plan_of(database, call.game);
         auto source = call.body.find("source");
 
         // A plan that went down doesn't stop the code from being saved, only a higher rate is refused
@@ -930,7 +926,7 @@ namespace
                              {"active", ansekai::rooms::regions_of(database, *game)},
                              {"available", ansekai::rooms::network::regions(database)},
                              {"home", ansekai::site::settings()->region},
-                             {"max", ansekai::rooms::extra_regions(database, *game) ? static_cast<int>(ansekai::rooms::network::regions(database).size()) : plan_of(database, *game).max_room_regions},
+                             {"max", ansekai::rooms::extra_regions(database, *game) ? static_cast<int>(ansekai::rooms::network::regions(database).size()) : ansekai::jams::plan_of(database, *game).max_room_regions},
                              {"extraRegions", ansekai::rooms::extra_regions(database, *game)}}
                             .dump()};
     }
@@ -969,7 +965,7 @@ namespace
             }
         }
 
-        if (!ansekai::rooms::extra_regions(database, call.game) && static_cast<int>(regions.size()) > plan_of(database, call.game).max_room_regions)
+        if (!ansekai::rooms::extra_regions(database, call.game) && static_cast<int>(regions.size()) > ansekai::jams::plan_of(database, call.game).max_room_regions)
         {
             return error_response(403, "too_many_regions");
         }

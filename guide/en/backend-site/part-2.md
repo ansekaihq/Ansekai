@@ -6,7 +6,7 @@ This is the second half of the `site` module of the Ansekai backend. Ansekai is 
 
 - `site.cpp`: the in-memory copy of the site settings, the **gate** (the function that decides which requests this server answers), the setup wizard, and the admin settings routes.
 - `status.cpp`: the public status page numbers (uptime, incidents) and the minute-by-minute check of the network.
-- `pre_registrations.cpp`: a waiting list. When it is on, a sign-up does not make an account; it leaves a request the admin approves or rejects.
+- `pre_registrations.cpp`: a waiting list. When it is on, a sign-up does not make an account; it leaves a request the admin approves or rejects. Only the code of a game jam makes one at once.
 - `plan_requests.cpp`: a form where an account asks the admin for a paid plan, and the admin side to decide.
 - `users.cpp`: the admin list of accounts, suspend/ban, gift a plan, cancel a plan.
 - `operations.cpp`: the admin Operations page: where the SDKs are published (npm, Godot stores, Unity store) against the latest GitHub release, the AWS bill, and a list of servers the admin pays for.
@@ -276,7 +276,7 @@ Registers `GET`/`POST /api/plan-requests`, `GET /api/admin/plan-requests`, `POST
 
 ### `src/site/pre_registrations.cpp` — the waiting list
 
-When `settings.pre_registration` is on, signing up (email/password or Google) does not create a `users` row. It creates a row in `pre_registrations` (status `pending`). The admin approves (the account is made now) or rejects. Callers outside this file: `auth/routes.cpp` calls `pre_register`, `pre_registration_state` and `pre_register_google`.
+When `settings.pre_registration` is on, signing up (email/password or Google) does not create a `users` row. It creates a row in `pre_registrations` (status `pending`). The admin approves (the account is made now) or rejects. Who comes with the code of a game jam doesn't wait: `auth/routes.cpp` asks `jams::lets_in` (see [Codes](../backend-jams/part-1.md#codes)) and `turned_away`, and then makes the `users` row at once. Callers outside this file: `auth/routes.cpp` calls `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` and `close_request`.
 
 #### Constant
 
@@ -307,6 +307,14 @@ Declared in `site.hpp`. Called by the sign-up route after the email was checked.
 #### `pre_register_google(database, google_id, email, display_name)`
 
 Same for Google sign-in. Looks up by email or google id; if rejected returns `"rejected"`. Otherwise upserts (`ON CONFLICT (email)`: sets `google_id`, status `pending`, clears `decided_at`; unlike `pre_register` it does not refresh `created_at` and does not touch an old `password_hash`) and mails. Returns `"pending"`. The caller turns these into `pre_registration_rejected` / `pre_registration_pending` errors.
+
+#### `turned_away(database, email, google_id = "")`
+
+True when the admin rejected a request of this email, or of this Google id if one is given. The code of a game jam opens the door for everybody who has it, but not for whoever the admin turned away.
+
+#### `close_request(database, email)`
+
+An account was made another way than over the request, so nobody has to decide about it any more: a `pending` request of this email becomes `approved`, its `password_hash` is cleared and `decided_at` is set. No mail. A rejected request stays as it is. Called after every sign up that made an account, with a password or with Google.
 
 #### `pre_registration_state(database, email, password)`
 

@@ -12,6 +12,7 @@
 #include "ansekai/data/data.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/games/modules.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/players/players.hpp"
 #include "ansekai/plugins/code_cache.hpp"
@@ -755,11 +756,6 @@ namespace
         return field != body.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
-    ansekai::auth::Plan plan_of(Database &database, const std::string &game_id)
-    {
-        return *ansekai::auth::find_plan(*database.query("SELECT u.plan FROM games g JOIN users u ON u.id = g.owner_id WHERE g.id = $1", {game_id}).front()[0]);
-    }
-
     int compiled_limit(int rate, const ansekai::auth::Plan &plan)
     {
         return std::clamp(rate, 1, std::min(plan.max_tick_rate, kMaxTickRate));
@@ -792,7 +788,7 @@ namespace
             return false;
         }
 
-        auto plan = plan_of(database, *row[0]);
+        auto plan = ansekai::jams::plan_of(database, *row[0]);
         auto instance = std::make_shared<Instance>();
 
         instance->id = loop_id;
@@ -882,7 +878,7 @@ namespace
             logs.push_back(std::move(line));
         }
 
-        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loops", loops}, {"logs", logs}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     Response panel_detail(const Request &request)
@@ -920,7 +916,7 @@ namespace
 
         loop["versions"] = versions;
 
-        return {.body = json{{"loop", loop}, {"plan", plan_json(plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
+        return {.body = json{{"loop", loop}, {"plan", plan_json(ansekai::jams::plan_of(database, *game))}, {"dollarsPerMegabyteMinute", ansekai::usage::kDollarsPerMegabyteMinute}}.dump()};
     }
 
     struct PanelCall
@@ -1014,7 +1010,7 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto plan = plan_of(database, *game);
+        auto plan = ansekai::jams::plan_of(database, *game);
         int tick_rate = rate != body.end() && rate->is_number_integer() ? static_cast<int>(rate->get<int64_t>()) : 1;
 
         if (tick_rate < 1 || tick_rate > plan.max_tick_rate)
@@ -1175,7 +1171,7 @@ namespace
 
         std::scoped_lock turn(turn_of(call.loop));
         auto &database = ansekai::db::thread_connection();
-        auto plan = plan_of(database, call.game);
+        auto plan = ansekai::jams::plan_of(database, call.game);
         const auto rows = database.query("SELECT running, live_version, tick_rate FROM loops WHERE id = $1", {call.loop});
 
         // Another request deleted it while this one waited
@@ -1259,7 +1255,7 @@ namespace
             return error_response(400, "invalid_tick_rate");
         }
 
-        if (rate->get<int64_t>() > plan_of(database, call.game).max_tick_rate)
+        if (rate->get<int64_t>() > ansekai::jams::plan_of(database, call.game).max_tick_rate)
         {
             return error_response(403, "tick_rate_over_plan");
         }
@@ -1406,7 +1402,7 @@ void ansekai::loops::apply_plan(const std::string &owner_id)
 
     for (const Row &game : database.query("SELECT id FROM games WHERE owner_id = $1", {owner_id}))
     {
-        auto plan = plan_of(database, *game[0]);
+        auto plan = ansekai::jams::plan_of(database, *game[0]);
         int kept = 0;
 
         ansekai::cache::shrink_account(owner_id, plan.cache_disk);

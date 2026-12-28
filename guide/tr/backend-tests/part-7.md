@@ -173,6 +173,22 @@ Admin ister ve bir node başlatır. Bir hesabın buradaki ve oradaki oyunları t
 - 5.5 sn sonra sayılar `realtime_usage` veritabanı tablosundadır ve iki kez sayılmaz.
 Yan etkiler: iç `sql` yardımcısı üzerinden doğrudan `psql` (`subprocess` ile `ADMIN` ve `DATABASE`), `users.storage_bytes` değerini düzenler, bir oyun satırı siler. Kırılgan nokta: sabit 5.5 sn uyku, sayaçların periyodik boşaltılmasını (flush) bekler.
 
+### `Ansekai/backend/tests/e2e/jams.py` — game jam'ler
+
+Kendi itch.io'su vardır (`PORT + 46`'da `FakeItch`): bir girişin koduyla insanlar, bir jam'in sayfası ve oyun listesi. Bir kodu sadece, özeti daha önce sayfaya giden verifier ile kabul eder.
+
+#### `test_jams(admin, path)`
+Admin bir jam oluşturur ve içindeki her yanlış reddedilir. Sonra itch.io üzerinden yol (başka state, başka hesap, yanlış kod), iki giriş yolu, bir itch.io hesabının tek katılımı, yer sayısı, kapalı jam, yeni kod, çıkarma ve geri alma, değişen limitler, bitişten önceki mail (bir hafta sonu süren jam'de de), limitlerle ardından gelenler arasında duran bir sunucu ve bitiş. Katılmak bir oyunluk fazladan yer verir: içindeki oyun jam'in limitlerini, diğeri planın verdiğini alır ve üçüncüsü yoktur. Bittikten sonra planda yeri olmayan oyun bekler, hangisinin açık kalacağını sahibi seçer. Limitler loop ve oda sayfalarından okunur ve gerçek loop'larla denenir.
+
+#### `test_jam_places(admin, path)`
+Aynı anda, limitleri ayrı üç jam. Bir oyun bir yere girer, doğrudan bir jam'den diğerine ve plana geçer ve hemen bulunduğu yerin limitlerini alır: fazla loop'lar durur. Planda bir oyun fazla bırakacak olan, oyunun adıyla reddedilir ve hiçbir şey değişmez. Bir yere giren kilitli oyun açılır, silinen yeri boş bırakır. Aynı anda açılan sekiz oyun bir yeri bir kez doldurur, aynı anda plana dönen iki oyun orada tek yer bulur.
+
+#### `test_jam_sign_up(admin, path)`
+Ön kayıt açıkken: jam'in kodu hesabı hemen açar, e-postayla da Google'la da. Kod yoksa, yanlışsa, jam doluysa ya da admin e-postayı reddettiyse hiçbir şey değişmez. Bir kod yer sayısı kadar hesap açar, yeni kod baştan sayar.
+
+#### `test_jam_nodes(admin, path)`
+Başka sunucuda bir jam için açılan oyunun limitleri orada ilk andan vardır ve ayarları jam'leri bilir. Başka jam'e geçiş, yer değiştirme ve sahibinin çıkarılması kilitlerle birlikte sunucuya hemen ulaşır. Main ortada yokken limitleri kendisi bitirir ve planın üstündeki loop'lar durur.
+
 ### `Ansekai/backend/tests/e2e/website.py` — site: kurulum, yönetici tarafı, dokümanlar, durum, ön kayıt, sayılar
 
 Birkaç test bir oturumu paylaşır: `test_setup` `(admin cookie, admin path)` döndürür ve çalıştırıcı bunları diğer testlere verir ("needs admin"). "Admin path", yöneticinin `X-Ansekai-Admin` başlığında göndermesi gereken gizli 16 onaltılık karakterlik bir dizgedir; onsuz yönetici yolları 404 cevaplar (yokmuş gibi görünürler). `X-Ansekai-Client` (ön yüzün bildirdiği ziyaretçi IP'si) ve `X-Ansekai-Frontend` (isteğin ön yüzden geldiğini kanıtlayan bir sır) başlıkları, testler tarafından internetten gelen bir yabancı gibi davranmak için sahte olarak gönderilir.

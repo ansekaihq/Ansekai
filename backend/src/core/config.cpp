@@ -81,6 +81,8 @@ ansekai::core::Config ansekai::core::load_config()
     config.google_client_secret = env_or("GOOGLE_CLIENT_SECRET", "");
     config.google_token_url = env_or("GOOGLE_TOKEN_URL", kGoogleTokenUrl);
     config.google_keys_url = env_or("GOOGLE_KEYS_URL", kGoogleKeysUrl);
+    config.itch_url = env_or("ITCH_URL", "https://itch.io");
+    config.itch_api_url = env_or("ITCH_API_URL", "https://api.itch.io");
     config.tls_certificate = env_or("ANSEKAI_TLS_CERT", "");
     config.tls_key = env_or("ANSEKAI_TLS_KEY", "");
     config.tls_port = static_cast<uint16_t>(std::stoi(env_or("ANSEKAI_TLS_PORT", "4443")));

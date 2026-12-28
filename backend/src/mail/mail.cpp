@@ -548,6 +548,38 @@ namespace
             content.button = tr ? "Panele git" : "Open the panel";
             content.link = dashboard;
         }
+        else if (template_name == ansekai::mail::templates::kJamEnding)
+        {
+            std::string jam = text_of(values, "jam");
+            std::string date = text_of(values, "date");
+            std::string game = text_of(values, "game");
+
+            content.subject = tr ? jam + " bitiyor" : jam + " ends soon";
+            content.title = tr ? jam + " için verdiklerimiz bitiyor" : "What " + jam + " gave you ends soon";
+
+            // Whoever never put a game into the place of the jam loses nothing
+            if (game.empty())
+            {
+                content.lines.push_back(tr ? "Bu jam'in verdiği fazladan oyun hakkı o gün biter. Oyunların olduğu gibi kalır." : "The place this jam gave you for one more game ends that day. Your games stay as they are.");
+            }
+            else
+            {
+                content.lines.push_back(tr ? "O günden sonra " + game + " planındaki oyunlardan biri sayılır ve planının limitleriyle devam eder: fazla loop'ları durur, odaları planının hızında açılır."
+                                           : "After that day " + game + " counts as a game of your plan and goes on with its limits: loops above them stop, and its rooms open at the speed of your plan.");
+                content.lines.push_back(tr ? "Hiçbir şey silinmez. Planında bütün oyunlarına yer yoksa en eskileri açık kalır, diğerleri durur. Hangisinin açık kalacağını sen seçersin."
+                                           : "Nothing is deleted. If your plan has no room for all your games, the oldest ones stay open and the others stop. You pick which ones stay open.");
+            }
+
+            content.facts = {{"Game jam", jam}, {tr ? "Bitiş" : "Ends", date}};
+
+            if (!game.empty())
+            {
+                content.facts.insert(content.facts.begin() + 1, {tr ? "Oyun" : "Game", game});
+            }
+
+            content.button = tr ? "Planları gör" : "See the plans";
+            content.link = dashboard + "/plans";
+        }
         else if (template_name == ansekai::mail::templates::kPlanRequested)
         {
             std::string plan = text_of(values, "plan");

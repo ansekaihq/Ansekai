@@ -38,7 +38,7 @@ Words: **main** is the central server with the account database. A **node** is a
 | `include/ansekai/games/modules.hpp` | `ModuleConfig`, `GameDetail`, module setting declarations | [part-1](part-1.md#files) |
 | `include/ansekai/games/routes.hpp` | `add_routes`, `module_json` | [part-1](part-1.md#files) |
 | `src/games/games.cpp` | `list_games`, `create_game`, `change_plan`, `apply_game_limit`, `purge_game`, `refuse_stopped` | [part-1](part-1.md#files) |
-| `src/games/limit.cpp` | `enforce_game_limit` | [part-1](part-1.md#files) |
+| `src/games/limit.cpp` | `enforce_game_limit`, `stop_locked_games` | [part-1](part-1.md#files) |
 | `src/games/modules.cpp` | allowed values, `find_game`, `set_module`, token/guest/Google/SDK setters, `plugin_key` | [part-1](part-1.md#files) |
 | `src/games/routes.cpp` | every `/api/game*` and `/api/plan` handler | [part-1](part-1.md#files) |
 

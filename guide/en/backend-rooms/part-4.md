@@ -75,17 +75,13 @@ A fake room. `RoomLink` is the interface that Luau code uses to talk to its room
 
 Reads a string field from a JSON object. Returns the empty string if the field is missing or not a string. Never throws. Example: `{"name": 5}` gives "".
 
-#### `plan_of(database, game_id)`
-
-Finds the plan of the game's owner (a join of `games` and `users`) and returns the `Plan` struct from `ansekai::auth::find_plan`. It dereferences the result of `find_plan` directly and `.front()` of the query, so it assumes the game and a valid plan name exist (unclear: no guard; a game that vanished would crash/throw). Callers always checked the game before.
-
 #### `panel_game(request, game_id)`
 
 The panel's access check. Gets the logged-in user from the request (`auth::request_user`), checks the id looks like a UUID, and checks the game belongs to that user (`games::find_game`). Returns the game id, or nothing. All panel routes answer 404 `game_not_found` when it returns nothing (so a stranger cannot tell if the game exists).
 
 #### `plan_json(plan)`
 
-Makes `{maxTickRate, maxRooms}` from the plan, for the panel.
+Makes `{maxTickRate, maxRooms}` from the plan, for the panel. The plan comes from [`jams::plan_of`](../backend-jams/part-1.md#plan_ofdatabase-game_id), like everywhere in this file: the plan of the owner, with what the game jam of this game adds.
 
 #### `code_error(message)`
 

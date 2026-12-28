@@ -264,9 +264,11 @@ def test_broken_member(admin, path):
         key = main_sql(f"SELECT api_key FROM games WHERE id = '{game['id']}'")
 
         # What a node answers is shown under the address of the main: data and nothing else, whatever the node calls it
-        member.answer = lambda path: (200, [("Content-Type", "application/json"), ("Set-Cookie", "session=stolen"), ("Location", "https://evil.example")], b'{"game":{"name":"x"}}')
+        member.answer = lambda path: (200, [("Content-Type", "application/json"), ("Set-Cookie", "session=stolen"), ("Location", "https://evil.example")], b'{"game":{"name":"x","jams":"of the node","planFull":"yes"}}')
         status, headers, text, _ = panel(page)
-        check(status == 200 and text == '{"game":{"name":"x"}}' and headers["Content-Type"] == "application/json" and headers["X-Content-Type-Options"] == "nosniff"
+        seen = json.loads(text)["game"]
+        check(status == 200 and seen["name"] == "x" and seen["jams"] == [] and seen["jam"] is None and seen["planFull"] in (True, False), f"the main says itself what only it knows, got {text}")
+        check(status == 200 and headers["Content-Type"] == "application/json" and headers["X-Content-Type-Options"] == "nosniff"
               and "sandbox" in headers["Content-Security-Policy"] and headers["Set-Cookie"] is None and headers["Location"] is None, f"an answer goes on as data, got {dict(headers)}")
         page_of_node = b"<script>alert(document.domain)</script>"
 

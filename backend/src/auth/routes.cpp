@@ -11,6 +11,7 @@
 #include "ansekai/oauth/oauth.hpp"
 #include "ansekai/auth/plans.hpp"
 #include "ansekai/db/database.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/limits/limits.hpp"
 #include "ansekai/network/homes.hpp"
 #include "ansekai/site/legal.hpp"
@@ -45,6 +46,7 @@ using json = nlohmann::json;
  */
 constexpr const char *kSessionCookie = "ansekai_session";
 constexpr const char *kStateCookie = "ansekai_oauth_state";
+constexpr const char *kJamCookie = "ansekai_jam";
 constexpr const char *kDeviceCookie = "ansekai_device";
 constexpr int kSessionSeconds = 30 * 24 * 60 * 60;
 constexpr int kDeviceDays = 180;
@@ -93,15 +95,17 @@ namespace
 
     json user_json(const User &user)
     {
+        auto &database = ansekai::db::thread_connection();
         auto limit = ansekai::auth::find_plan(user.plan)->game_limit;
 
+        // Each game jam it is in gives it a place for one more game. The panel then calls what it has custom
+        json standing = ansekai::jams::standing_of(database, user.id, user.plan);
+
         json body = {{"id", user.id}, {"email", user.email}, {"displayName", user.display_name}, {"plan", std::string(ansekai::auth::find_plan(user.plan)->id)},
-                     {"gameLimit", limit ? json(*limit) : json(nullptr)}, {"isAdmin", user.is_admin},
+                     {"gameLimit", limit ? json(*limit + standing["places"].get<int>()) : json(nullptr)}, {"jamPlaces", standing["free"]}, {"custom", standing["custom"]}, {"isAdmin", user.is_admin},
                      {"hold", user.hold.empty() ? json(nullptr) : json{{"status", user.hold}, {"until", user.hold_until.empty() ? json(nullptr) : json(user.hold_until)}}}};
 
         // Games locked for the game limit of the plan and a payment that failed, the panel warns about both at the top
-        auto &database = ansekai::db::thread_connection();
-
         body["lockedGames"] = std::stoll(*database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {user.id}).front()[0]);
         body["paymentFailed"] = !database.query("SELECT 1 FROM billing_subscriptions WHERE user_id = $1 AND status = 'past_due' LIMIT 1", {user.id}).empty();
 
@@ -278,7 +282,11 @@ namespace
         const auto &waiting = result.ticket;
 
         // With pre-registration on the admin lets every new account in by hand, the terms were accepted all the same
-        if (ansekai::site::settings()->pre_registration)
+        // The code of a game jam is such a yes for everybody who has it
+        bool from_jam = ansekai::site::settings()->pre_registration && ansekai::jams::lets_in(database, text_field(body, "jam"), text_field(body, "jamCode")) &&
+                        !ansekai::site::turned_away(database, waiting.email);
+
+        if (ansekai::site::settings()->pre_registration && !from_jam)
         {
             ansekai::site::record_acceptance(database, "", waiting.email, "sign_up", "pre-registration", request.peer);
             return ansekai::site::pre_register(database, waiting.email, waiting.display_name, waiting.password_hash);
@@ -291,7 +299,13 @@ namespace
             return error_response(409, "email_taken");
         }
 
-        ansekai::site::record_acceptance(database, user->id, user->email, "sign_up", "", request.peer);
+        ansekai::site::record_acceptance(database, user->id, user->email, "sign_up", from_jam ? "jam" : "", request.peer);
+        ansekai::site::close_request(database, user->email);
+
+        if (from_jam)
+        {
+            ansekai::jams::came_in(database, text_field(body, "jam"));
+        }
 
         ansekai::mail::send(database, user->email, ansekai::mail::templates::kWelcome, {{"name", user->display_name}});
 
@@ -928,7 +942,16 @@ namespace
         return {.body = json{{"user", answer}}.dump()};
     }
 
-    Response google_start(const Config &config)
+    // The jam somebody came for, kept in the browser on the way over Google
+    std::pair<std::string, std::string> jam_in(const Request &request)
+    {
+        std::string kept(request.cookie(kJamCookie));
+        std::size_t dot = kept.find('.');
+
+        return dot == std::string::npos ? std::pair<std::string, std::string>() : std::pair(kept.substr(0, dot), kept.substr(dot + 1));
+    }
+
+    Response google_start(const Config &config, const Request &request)
     {
         if (!config.login_enabled || !ansekai::site::settings()->sign_in)
         {
@@ -944,6 +967,11 @@ namespace
 
         Response response = redirect_response(ansekai::auth::google_login_url(config, state));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, state, kStateSeconds));
+
+        // One from an earlier try goes, else a sign in without a jam would end on its page
+        bool for_jam = !ansekai::jams::path_of(request.query_value("jam"), request.query_value("jamCode")).empty();
+
+        response.headers.emplace_back("Set-Cookie", for_jam ? cookie_header(config, kJamCookie, request.query_value("jam") + "." + request.query_value("jamCode"), kStateSeconds) : cookie_header(config, kJamCookie, "", 0));
 
         return response;
     }
@@ -983,6 +1011,7 @@ namespace
         std::string name = profile->name.empty() ? email.substr(0, email.find('@')) : profile->name;
 
         auto &database = ansekai::db::thread_connection();
+        auto [jam, jam_code] = jam_in(request);
         User user;
 
         // A new Google account is a sign up
@@ -993,7 +1022,8 @@ namespace
 
         // A new Google account waits like any other sign up when the admin lets accounts in by hand
         if (ansekai::site::settings()->pre_registration && database.query("SELECT 1 FROM identities WHERE provider = 'google' AND provider_user_id = $1", {profile->id}).empty() &&
-            database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty())
+            database.query("SELECT 1 FROM users WHERE email = $1", {email}).empty() &&
+            (!ansekai::jams::lets_in(database, jam, jam_code) || ansekai::site::turned_away(database, email, profile->id)))
         {
             return failed(ansekai::site::pre_register_google(database, profile->id, email, name) == "rejected" ? "pre_registration_rejected" : "pre_registration_pending");
         }
@@ -1009,6 +1039,12 @@ namespace
         if (!known)
         {
             ansekai::site::record_acceptance(database, user.id, user.email, "sign_up", "google", request.peer);
+            ansekai::site::close_request(database, user.email);
+
+            if (ansekai::site::settings()->pre_registration)
+            {
+                ansekai::jams::came_in(database, jam);
+            }
         }
 
         if (user.hold == "banned")
@@ -1034,8 +1070,11 @@ namespace
 
         tell_sign_in(user, request);
 
-        Response response = redirect_response(config.public_url + "/dashboard");
+        std::string jam_page = ansekai::jams::path_of(jam, jam_code);
+
+        Response response = redirect_response(config.public_url + (jam_page.empty() ? "/dashboard" : jam_page));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kStateCookie, "", 0));
+        response.headers.emplace_back("Set-Cookie", cookie_header(config, kJamCookie, "", 0));
         response.headers.emplace_back("Set-Cookie", cookie_header(config, kSessionCookie, *token, kSessionSeconds));
         response.headers.emplace_back("Set-Cookie", remember_device(config, user.id));
 
@@ -1185,7 +1224,7 @@ void ansekai::auth::add_routes(Router &router, const Config &config)
     router.add("POST", "/api/account/avatar", [](const Request &request) { return change_avatar(request); }, RouteMode::Blocking);
     router.add("POST", "/api/account/avatar/remove", [](const Request &request) { return remove_avatar(request); }, RouteMode::Blocking);
     router.add("GET", "/api/account/avatar", [](const Request &request) { return avatar(request); }, RouteMode::Blocking);
-    router.add("GET", "/api/auth/google", [&config](const Request &) { return google_start(config); });
+    router.add("GET", "/api/auth/google", [&config](const Request &request) { return google_start(config, request); });
     router.add("GET", "/api/auth/google/callback", [&config](const Request &request) { return google_callback(config, request); }, RouteMode::Blocking);
 }
 

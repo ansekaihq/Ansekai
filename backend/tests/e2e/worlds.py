@@ -450,12 +450,13 @@ end)
     check(sql(DATABASE, f"SELECT content_bytes FROM game_storage WHERE game_id = '{game_id}'") == "0", "its content no longer counts in the cloud saves")
     check(sql(DATABASE, f"SELECT count(*) FROM deploy_keys WHERE game_id = '{game_id}'") == "0", "its deploy keys are gone")
 
-    # Every table of games loses the rows of a purged one, but those that hold its usage: a new table has to be in one of the two lists
+    # Every table of games loses the rows of a purged one, but those that hold its usage: a new table has to be in one of the two lists.
+    # The place of a jam belongs to the account, it lets go of its game when that is deleted
     kept = {"game_storage", "realtime_usage", "plugin_usage", "loop_usage", "storage_usage", "usage_days", "overage_notices", "metric_games"}
     tables = set(sql(DATABASE, "SELECT table_name FROM information_schema.columns WHERE column_name = 'game_id' AND table_schema = 'public'").split())
     left = {table for table in tables - kept if sql(DATABASE, f"SELECT count(*) FROM {table} WHERE game_id = '{game_id}'") != "0"}
     source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../src/games/games.cpp")).read()
-    unnamed = {table for table in tables - kept if f'"{table}"' not in source} - {"content_bundles", "world_versions", "room_players"}
+    unnamed = {table for table in tables - kept if f'"{table}"' not in source} - {"content_bundles", "world_versions", "room_players", "jam_members"}
     check(not left and not unnamed, f"a table forgot a purged game: {left or unnamed}")
     check(swept(f"worlds/{game_id}/"), "and the sweep takes them from Kura")
     unwatch_trash()

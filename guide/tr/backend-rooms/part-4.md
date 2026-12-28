@@ -75,17 +75,13 @@ Sahte bir oda. `RoomLink`, Luau kodunun odasıyla konuşmak için kullandığı 
 
 Bir JSON nesnesinden metin alanını okur. Alan yoksa veya metin değilse boş metin döner. Asla hata fırlatmaz. Örnek: `{"name": 5}` "" verir.
 
-#### `plan_of(database, game_id)`
-
-Oyunun sahibinin planını bulur (`games` ve `users` birleşimi) ve `ansekai::auth::find_plan` içinden gelen `Plan` struct'ını döndürür. `find_plan` sonucunu doğrudan, sorgunun sonucunu da `.front()` ile kullanır; yani oyunun ve geçerli bir plan adının var olduğunu varsayar (belirsiz: koruma yok; kaybolmuş bir oyun çökmeye/hataya yol açar). Çağıranlar oyunu her zaman daha önce denetlemiştir.
-
 #### `panel_game(request, game_id)`
 
 Panelin erişim denetimi. İstekten giriş yapmış kullanıcıyı alır (`auth::request_user`), id'nin UUID'ye benzediğini denetler ve oyunun o kullanıcıya ait olduğunu denetler (`games::find_game`). Oyun id'sini veya hiçbir şey döndürür. Hiçbir şey döndürdüğünde tüm panel rotaları 404 `game_not_found` yanıtlar (böylece yabancı biri oyunun var olup olmadığını anlayamaz).
 
 #### `plan_json(plan)`
 
-Panel için plandan `{maxTickRate, maxRooms}` üretir.
+Panel için plandan `{maxTickRate, maxRooms}` üretir. Plan, bu dosyanın her yerinde olduğu gibi [`jams::plan_of`](../backend-jams/part-1.md#plan_ofdatabase-game_id)'tan gelir: sahibin planı, bu oyunun game jam'inin ekledikleriyle.
 
 #### `code_error(message)`
 

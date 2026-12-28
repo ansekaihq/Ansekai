@@ -89,7 +89,7 @@ Logs: `Host::log` -> `logs_` (max 2000) -> periodic `flush_logs` -> `logs::write
 - Checks: every id is uuid-shaped (`is_uuid`) before SQL; game must belong to the user (`games::find_game`); the loop must belong to that game; JSON content type and object body; name length 64 and `data::valid_key`; source max 64 KiB; graph validity; tick rate against plan; loop count max 50; SQL always uses parameters.
 - User Luau code runs in the plugin sandbox with a time budget per tick, a memory limit (via `LoopMachine`) and data access of that game only (`find_access_by_id(..., "plugins")`).
 - `test` route changes are rolled back (Transaction never committed, `HeldChanges` dropped).
-- Unclear: `plan_of`, `check_code` and `panel_test` dereference optional values with no check.
+- Unclear: `check_code` and `panel_test` dereference optional values with no check.
 
 ## Performance limits
 
@@ -105,7 +105,7 @@ Logs: `Host::log` -> `logs_` (max 2000) -> periodic `flush_logs` -> `logs::write
 ## How to add / change
 
 1. New panel route: write `Response panel_x(const Request&)` in the anonymous namespace, start with `read_panel_call`, register with `add("/api/game/loops/x", panel_x)` in `add_routes`.
-2. Change a limit: edit the `k...` constant at the top of `loops.cpp`; plan limits live in `auth::Plan`.
+2. Change a limit: edit the `k...` constant at the top of `loops.cpp`; plan limits live in `auth::Plan`, and `jams::plan_of` gives them with what the game jam of a game adds.
 3. New JSON field: append the column to `ANSEKAI_LOOP_COLUMNS` at the end, move the source/graph indexes (7, 8) in `panel_detail`, read it in `loop_json`. Never edit an old migration; add a new one for schema.
 4. New phase or tick input: extend `plugins::Tick`, fill it in `Host::step`, call `step` with the new phase from `Host::work`.
 5. Stop loops in a new case: call `loops::stop_game` or `stop_games_of` from the code that sees the case.

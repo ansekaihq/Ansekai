@@ -47,7 +47,7 @@ Modül ne yapar:
 Onu kim çağırır:
 
 - `src/main.cpp` başlatır: `site::set_second_step_required`, `secrets::configure`, `secrets::seal_stored`, `site::load`, `alerts::configure`, `operations::configure`, `router.set_gate(site::gate)`, bütün `add_*_routes` ve dört thread (`operations::run`, `alerts::run`, `site::run_status`, `notify::run_telegram`).
-- `auth/routes.cpp`: `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `is_local` kullanır.
+- `auth/routes.cpp`: `legal`, `pre_register`, `pre_register_google`, `pre_registration_state`, `turned_away`, `close_request`, `is_local` kullanır.
 - `billing/billing.cpp`: `legal`, `notify::tell/clear/settings_of`, `alerts::raise/tell` kullanır.
 - Birçok modül `site::settings()` ve `site::load()` çağırır. `storage/routes.cpp` `site::gate` çağırır. `metrics/metrics.cpp` `is_local` kullanır. `rooms/remote_data.cpp` ve `data/leases.cpp` uyarı yükseltir.
 

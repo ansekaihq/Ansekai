@@ -6,7 +6,7 @@ Bu bölüm, Ansekai backend'indeki `site` modülünün ikinci yarısıdır. Anse
 
 - `site.cpp`: site ayarlarının bellekteki kopyası, **gate** (bu sunucunun hangi isteklere cevap vereceğine karar veren fonksiyon), kurulum sihirbazı ve yönetici ayar route'ları.
 - `status.cpp`: herkese açık durum sayfasının sayıları (çalışma süresi, olaylar) ve ağın dakika dakika kontrolü.
-- `pre_registrations.cpp`: bir bekleme listesi. Açıkken kayıt olmak hesap oluşturmaz; yöneticinin onaylayacağı ya da reddedeceği bir istek bırakır.
+- `pre_registrations.cpp`: bir bekleme listesi. Açıkken kayıt olmak hesap oluşturmaz; yöneticinin onaylayacağı ya da reddedeceği bir istek bırakır. Yalnızca bir game jam'in kodu hesabı hemen oluşturur.
 - `plan_requests.cpp`: bir hesabın yöneticiden ücretli plan istediği form ve karar verilen yönetici tarafı.
 - `users.cpp`: yönetici hesap listesi, askıya alma/yasaklama, plan hediye etme, plan iptal etme.
 - `operations.cpp`: yönetici Operations sayfası: SDK'ların nerede yayımlandığı (npm, Godot mağazaları, Unity mağazası) ve en son GitHub sürümüyle karşılaştırması, AWS faturası ve yöneticinin ödediği sunucuların listesi.
@@ -276,7 +276,7 @@ Sorgularda kullanılan sütun listesi: `r.id ... r.status` ve ISO UTC string ola
 
 ### `src/site/pre_registrations.cpp` — bekleme listesi
 
-`settings.pre_registration` açıkken kayıt olmak (e-posta/şifre ya da Google) bir `users` satırı oluşturmaz. `pre_registrations` tablosunda bir satır oluşturur (durum `pending`). Yönetici onaylar (hesap o anda oluşturulur) ya da reddeder. Bu dosyanın dışındaki çağıranlar: `auth/routes.cpp`, `pre_register`, `pre_registration_state` ve `pre_register_google` fonksiyonlarını çağırır.
+`settings.pre_registration` açıkken kayıt olmak (e-posta/şifre ya da Google) bir `users` satırı oluşturmaz. `pre_registrations` tablosunda bir satır oluşturur (durum `pending`). Yönetici onaylar (hesap o anda oluşturulur) ya da reddeder. Bir game jam'in koduyla gelen beklemez: `auth/routes.cpp` önce `jams::lets_in`'e (bkz. [Kodlar](../backend-jams/part-1.md#kodlar)) ve `turned_away`'e sorar, sonra `users` satırını hemen oluşturur. Bu dosyanın dışındaki çağıranlar: `auth/routes.cpp`, `pre_register`, `pre_registration_state`, `pre_register_google`, `turned_away` ve `close_request` fonksiyonlarını çağırır.
 
 #### Sabit
 
@@ -307,6 +307,14 @@ Kayıt sayfasına "listedesiniz" diyen 202 cevabını `{"preRegistration": {"ema
 #### `pre_register_google(database, google_id, email, display_name)`
 
 Google ile giriş için aynısı. E-posta ya da google kimliğine göre arar; reddedilmişse `"rejected"` döndürür. Aksi halde upsert eder (`ON CONFLICT (email)`: `google_id` ayarlar, durum `pending`, `decided_at` temizlenir; `pre_register`'ın aksine `created_at` yenilemez ve eski bir `password_hash`'e dokunmaz) ve mail gönderir. `"pending"` döndürür. Çağıran bunları `pre_registration_rejected` / `pre_registration_pending` hatalarına çevirir.
+
+#### `turned_away(database, email, google_id = "")`
+
+Yönetici bu e-postanın, ya da verilmişse bu Google kimliğinin bir isteğini reddettiyse true. Bir game jam'in kodu, ona sahip herkese kapıyı açar, ama yöneticinin geri çevirdiğine açmaz.
+
+#### `close_request(database, email)`
+
+Hesap istekten başka bir yolla oluşturuldu, artık kimsenin o isteğe karar vermesi gerekmez: bu e-postanın `pending` isteği `approved` olur, `password_hash` değeri temizlenir ve `decided_at` ayarlanır. Mail gitmez. Reddedilmiş bir istek olduğu gibi kalır. Şifreyle ya da Google ile hesap oluşturan her kayıttan sonra çağrılır.
 
 #### `pre_registration_state(database, email, password)`
 

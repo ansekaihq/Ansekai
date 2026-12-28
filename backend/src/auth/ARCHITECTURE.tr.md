@@ -38,7 +38,7 @@ Modül "kim istek yapıyor ve ne yapabilir?" sorusuna cevap verir. Başlıklar `
 | `second_factor.cpp` | admin TOTP ve kurtarma kodları, ikinci adım ticket'ları | `Database`, `crypto`, `limits` (adminin denemeleri), `site` (admin, uyarılar, sırlar) |
 | `deploy_keys.cpp` | anahtar işlemleri, izin listesi, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limitleri, genel unlimited bayrağı | hiçbir şey |
-| `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `oauth`, `limits`, `network::homes` |
+| `routes.cpp` | HTTP işleyicileri, limiter, `request_user`, `refuse_held` | yukarıdakilerin hepsi, `site`, `jams`, `oauth`, `limits`, `network::homes` |
 
 Kural: alttaki parçalar (`crypto`, `accounts`, `plans`) HTTP hakkında hiçbir şey bilmez. Yalnızca `routes.cpp`, `second_factor.cpp` ve `deploy_keys.cpp` HTTP ile konuşur.
 
@@ -64,7 +64,7 @@ POST /api/auth/register/code
    |<-- 201 {user} + Set-Cookie ansekai_session + ansekai_device
 ```
 
-`pre_registration` site ayarı açıksa `register_code`, veriyi `site::pre_register` fonksiyonuna verir ve admin içeri alana kadar hesap yapılmaz.
+`pre_registration` site ayarı açıksa `register_code`, veriyi `site::pre_register` fonksiyonuna verir ve admin içeri alana kadar hesap yapılmaz. Bunun tek istisnası bir game jam'in kodudur: gövdede `jam` ve `jamCode` varsa, ya da Google yolunda `ansekai_jam` cookie'si varsa, `jams::lets_in` evet ve `site::turned_away` hayır dediğinde hesap hemen yapılır. Ardından `site::close_request` hâlâ bekleyen bir isteği kapatır, `jams::came_in` bir kişi daha sayar, bkz. [jam kodları](../../../guide/tr/backend-jams/part-1.md#kodlar).
 
 ### 2.2 Giriş
 
@@ -129,7 +129,7 @@ change_email_code : (yalnız Google hesapları: önce mevcut adresin kodu) -> ch
 | Yer tutucu özet | Bellek: `waste_password_check` içinde fonksiyon-yerel static | İlk kullanımda yapılır. |
 | "Herkes unlimited" bayrağı | Bellek: `plans.cpp` içinde `std::atomic<bool>` | `site` ayarlardan kurar. |
 | Plan tablosu (bir oyunun kaç mail hesabı bağladığı da) | Kod: `kPlans`, `kUnlimitedPlan` | Limit değiştirmek yeni derleme ister. |
-| Cookie'ler | Tarayıcı: `ansekai_session`, `ansekai_oauth_state`, `ansekai_device` | Hepsi `HttpOnly`, `SameSite`; `secure_cookies` açıksa `Secure`. |
+| Cookie'ler | Tarayıcı: `ansekai_session`, `ansekai_oauth_state`, `ansekai_jam` (Google yolunda, birinin hangi jam için geldiği), `ansekai_device` | Hepsi `HttpOnly`, `SameSite`; `secure_cookies` açıksa `Secure`. |
 
 Modülün kendisi dosya kullanmaz. `email_codes` dışındaki tabloları hangi migration'ın yaptığı: (unclear: izlenmedi).
 

@@ -47,13 +47,13 @@ Sahiplik kuralı: `modules.cpp` içinde bir şeyi değiştiren her fonksiyon `ow
 Bir SQL metni üretir. İki argüman, sorgudaki `games` ve `users` tablolarının *takma adlarıdır* (alias). Şuna açılır: oyun silinmiştir, veya kilitlidir, veya hesap durumu `active` değildir ve hold'un bitişi yoktur (`status_until IS NULL`) ya da bitiş hâlâ gelecektedir. Süresi geçmiş bir hold yine aktif sayılır. `players/players.cpp` (erişim sorgusu ve misafir temizliği), `loops/loops.cpp` (hangi döngüler çalışabilir) ve `site/observe.cpp` (askıdaki oyunların sayısı) tarafından kullanılır. Örnek: `"... WHERE NOT " ANSEKAI_GAME_STOPPED("g", "u")`. Bu bir string literal birleştirmesidir, bu yüzden argümanlar literal olmak zorundadır.
 
 #### `struct Game`
-Listenin gösterdiği haliyle tek bir oyun. Alanlar: `id`, `name`, `created_at` (ISO 8601 UTC), `home` (oyunu ömür boyu tutan node'un adı), `region`, `state` (başka bir sunucudaki oyunun home'u da onu yazana kadar `pending`, sonra `ready`), `locked` (planın oyun limitini aşmış).
+Listenin gösterdiği haliyle tek bir oyun. Alanlar: `id`, `name`, `created_at` (ISO 8601 UTC), `home` (oyunu ömür boyu tutan node'un adı), `region`, `state` (başka bir sunucudaki oyunun home'u da onu yazana kadar `pending`, sonra `ready`), `locked` (planın oyun limitini aşmış), `jam` (yerinde durduğu game jam'in adı, planın oyunu için boş).
 
-#### `enum class CreateGame { Done, NameTaken, LimitReached }`
-`create_game` sonucu.
+#### `enum class CreateGame { Done, NameTaken, LimitReached, UnknownJam, JamPlaceTaken }`
+`create_game` sonucu. Son ikisi sadece bir jam adıyla gelir: hesap jam'de değil ya da jam bitti, veya yerinde başka bir oyun var.
 
 #### `enum class ChangePlan { Done, TooManyGames, TooMuchData }`
-`change_plan` sonucu. `TooManyGames`: hesabın, yeni planın izin verdiğinden fazla oyunu var. `TooMuchData`: kayıtlı değerler yeni planın depolamasından büyük.
+`change_plan` sonucu. `TooManyGames`: hesabın, yeni planın izin verdiğinden fazla oyunu var, jam'lerindekiler sayılmaz. `TooMuchData`: kayıtlı değerler yeni planın depolamasından büyük.
 
 #### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `refuse_stopped`, `change_plan`
 Bildirimler; `games.cpp` ve `limit.cpp` altında açıklanır.
@@ -82,25 +82,28 @@ Bir `ModuleConfig`'i panelin gördüğü JSON'a çevirir. Ayrıca bir eklentinin
 `db::Database`, `Transaction` (RAII: `commit()` çağrılmadıkça geri alır), `auth::find_plan` ve `usage::account_totals` kullanır.
 
 #### `ANSEKAI_GAME_COLUMNS` (makro)
-`id, name, created_at (UTC text), home, region, state, locked_at IS NOT NULL` sütun listesi. `game_from`'un okuduğu sıraya uyar.
+`id, name, created_at (UTC text), home, region, state, locked_at IS NOT NULL` ve oyunun yerinde durduğu, süren game jam'in adından oluşan sütun listesi. `game_from`'un okuduğu sıraya uyar.
 
 #### `game_from(row)` (özel)
-Bu sütun sırasındaki bir satırdan `Game` oluşturur. Son sütun Postgres'ten `"t"` veya `"f"` gelir, bu yüzden `"t"` ile karşılaştırır.
+Bu sütun sırasındaki bir satırdan `Game` oluşturur. `locked` sütunu Postgres'ten `"t"` veya `"f"` gelir, bu yüzden `"t"` ile karşılaştırır. Son sütun jam'in adıdır, plandaki bir oyun için NULL'dır ve boş bir `jam` olur.
 
-#### `locked_game_count(database, owner_id, plan_id)` (özel)
-`SELECT plan FROM users WHERE id = $1 FOR UPDATE` çalıştırır; bu, transaction bitene kadar **kullanıcı satırını kilitler**. Plan id'sini `plan_id`'ye yazar, sonra silinmemiş oyunları sayar ve sayıyı döndürür. Neden: iki istek son boş yeri birlikte alamaz, çünkü ikincisi kilitte bekler. Bir `Transaction` içinde çağrılmalıdır. Kullanıcı yoksa, boş bir sonuçta `.front()` bir hatadır (belirsiz: çağıranlar her zaman giriş yapmış bir kullanıcı verir, bu yüzden beklenmez).
+#### `plan_game_count(database, owner_id)`
+Bir hesabın planının taşıması gereken oyunlar: silinmemiş olanlar, süren bir game jam'in yerinde duranlar hariç (`ANSEKAI_GAME_OF_A_JAM`). Oyunları oyun limitiyle karşılaştıran her şey bununla sayar.
+
+#### `locked_game_count(database, owner_id, plan_id)`
+`SELECT plan FROM users WHERE id = $1 FOR UPDATE` çalıştırır; bu, transaction bitene kadar **kullanıcı satırını kilitler**. Plan id'sini `plan_id`'ye yazar, sonra `plan_game_count` değerini döndürür. Neden: iki istek son boş yeri birlikte alamaz, çünkü ikincisi kilitte bekler. Bir `Transaction` içinde çağrılmalıdır. Kullanıcı yoksa, boş bir sonuçta `.front()` bir hatadır (belirsiz: çağıranlar her zaman giriş yapmış bir kullanıcı verir, bu yüzden beklenmez).
 
 #### `list_games`
 Bir sahibin silinmemiş oyunlarını, en yeniden başlayarak döndürür. Yalnızca okur. `list` rotası tarafından çağrılır.
 
 #### `create_game`
-Bir transaction açar, hesabı kilitler; planın oyun limiti varsa ve sayı limite zaten ulaşmışsa `LimitReached` ile reddeder (`find_plan(plan_id)->game_limit` bir optional'dır; değer yoksa sınırsız demektir). Aksi hâlde oyunu `INSERT ... RETURNING` ile ekler ve `game`'i doldurur. Benzersizlik ihlali (aynı sahip için aynı ad) `NameTaken` verir; diğer her veritabanı hatası yeniden fırlatılır. Sonunda commit eder. Not: `create` rotası bu çağrının çevresinde kendi dış `Transaction`'ını da açar, yani bu iç içedir (bkz. Isıran şeyler).
+Bir transaction açar ve hesabı kilitler. Bir jam'in kısa adı verilirse oyun, planda yer olsun olmasın, o jam'in verdiği yere girer (`jams::place_of`, `jams::put`) ve limitleri baştan yerindedir. Jam yoksa: planın oyun limiti varsa ve sayı limite zaten ulaşmışsa `LimitReached` ile reddeder (`find_plan(plan_id)->game_limit` bir optional'dır; değer yoksa sınırsız demektir). Aksi hâlde oyunu `INSERT ... RETURNING` ile ekler ve `game`'i doldurur. Benzersizlik ihlali (aynı sahip için aynı ad) `NameTaken` verir; diğer her veritabanı hatası yeniden fırlatılır. Sonunda commit eder. Not: `create` rotası bu çağrının çevresinde kendi dış `Transaction`'ını da açar, yani bu iç içedir (bkz. Isıran şeyler).
 
 #### `change_plan`
 Hesabı var olması gereken bir plana taşır (çağıran kontrol etmiştir). Bir transaction içinde hesabı kilitler, sayı yeni limitin üstündeyse `TooManyGames` ile reddeder (not: `>`, `>=` değil), sonra kullanımı `usage::account_totals` ile toplar (bu, diğer sunuculardaki oyunları da, sunucularının son bildirdiği değerlerle kapsar) ve toplam yeni planın `storage_bytes` değerinden fazlaysa `TooMuchData` ile reddeder. Aksi hâlde `users.plan`'ı günceller ve `account_revision`'ı bir artırır (böylece home'lar değişikliği fark eder), commit eder. `Done` döndürür.
 
 #### `apply_game_limit`
-Hesabı kilitler, silinmemiş tüm oyunları `preferred_at DESC NULLS LAST, created_at, id` sırasıyla okur. Bunların ilk `limit` tanesi açık kalır; geri kalanlara `locked_at = now()` verilir. Yeniden sığan bir oyun `locked_at = NULL` alır. Yani sıra şöyledir: önce sahibin seçtiği oyunlar (`preferred_at`, `keep_open` tarafından ayarlanır), sonra en eskiler. Bir şey değiştiyse `account_revision`'ı artırır. Bir kilidin değişip değişmediğini döndürür. Limit yoksa hiçbir şey kilitlenmez ve tüm kilitler kaldırılır. İstemcileri kesmez: bu `enforce_game_limit`'in işidir.
+Hesabı kilitler, silinmemiş tüm oyunları `preferred_at DESC NULLS LAST, created_at, id` sırasıyla okur. Bunların ilk `limit` tanesi açık kalır; geri kalanlara `locked_at = now()` verilir. Yeniden sığan bir oyun `locked_at = NULL` alır. Süren bir game jam'in yerindeki oyun açık kalır ve plandan yer almaz. Yani sıra şöyledir: önce sahibin seçtiği oyunlar (`preferred_at`, `keep_open` tarafından ayarlanır), sonra en eskiler. Bir şey değiştiyse `account_revision`'ı artırır. Bir kilidin değişip değişmediğini döndürür. Limit yoksa hiçbir şey kilitlenmez ve tüm kilitler kaldırılır. İstemcileri kesmez: bu `enforce_game_limit`'in işidir.
 
 #### `purge_game`
 Bir oyunun sakladığı her şeyi 1000'er satır (`kPurgeStep`), her adımı kendi başına, siler: tek ifadede büyük bir oyun hesabının satırını dakikalarca tutar, zamanında bitmeyeni baştan başlardı. Verilen süreye kadar devam eder ve bir şey kaldıysa false verir; giden gitmiştir, sonraki bir çağrı oradan devam eder. Sabit bir 38 tablolu listede (`kTables`) döner: `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `player_codes`, `mail_refusals`, `mail_links`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, `content_versions`, `content_texts`, `content_config`, `content_settings`, `deploy_keys`, `data_leases`, `room_writes`, `game_mails`, `game_mail_accounts`, `mail_template_versions`, `mail_template_names`, `mail_looks`, `mail_code_designs`, `mail_templates`, `mail_images`; her birinden, oyundan bir şey kalmayana kadar siler (önce çocuk tablolar). Sonra `games.purged_at` değerini ayarlar ve true verir. Oyun kaydı ve kullanım sayaçları faturalar için kalır. Dosya satırları kaldırılır ve dosyalar Storage'ın çöp kutusuna gider; sonraki süpürme (sweep) baytları Kura'dan siler. 60 günlük beklemeden sonra `network/homes.cpp` tarafından çağrılır. Tablo adları `std::format` ile eklenir; bu yalnızca sabit listeden geldikleri için güvenlidir.
@@ -111,7 +114,7 @@ Durdurulmuş bir oyuna yeni bir şey girmez: `ANSEKAI_GAME_STOPPED` ile tek bir 
 ### `Ansekai/backend/src/games/limit.cpp` — oyun limitini bu sunucuda uygula
 
 #### `enforce_game_limit`
-`apply_game_limit`'i çağırır. Hiçbir şey değişmediyse döner. Aksi hâlde sahibin kilitli ve silinmemiş her oyunu için `loops::stop_game(id)` çağırır (döngülerini burada durdurur), sonra `players::follow_hold(database, owner_id)` çağırır (artık durdurulmuş oyunların istemcilerini keser, yeniden sığanlarınkini geri alır). Çağıranlar: `site.cpp` (hesap işi), `billing.cpp` (ödemeden gelen plan değişikliğinden sonra) ve `keep_open`, `delete_game` rotaları. Yan etkiler: veritabanı yazmaları, yalnızca bu node'daki döngülerin ve ağ istemcilerinin durdurulması. Diğer node'lar yeni `account_revision` sayesinde öğrenir.
+`apply_game_limit`'i çağırır. Hiçbir şey değişmediyse döner. Aksi hâlde `stop_locked_games` çağırır: sahibin kilitli ve silinmemiş her oyunu için `loops::stop_game(id)` (döngülerini burada durdurur), sonra `players::follow_hold(database, owner_id)` çağırır (artık durdurulmuş oyunların istemcilerini keser, yeniden sığanlarınkini geri alır). Çağıranlar: `site.cpp` (hesap işi), `billing.cpp` (ödemeden gelen plan değişikliğinden sonra) ve `keep_open`, `delete_game` rotaları. Yan etkiler: veritabanı yazmaları, yalnızca bu node'daki döngülerin ve ağ istemcilerinin durdurulması. Diğer node'lar yeni `account_revision` sayesinde öğrenir.
 
 ### `Ansekai/backend/src/games/modules.cpp` — modül ayarları ve kimin neye sahip olduğu
 
@@ -220,7 +223,7 @@ Oyun adını okur ve verilen değerlerle sahibe e-posta gönderir (`mail::templa
 E-posta metni için bir plan id'sinin ilk harfini büyük yapar.
 
 #### `create` (POST `/api/games`)
-Gövde `{name, region}`. Hatalar: 400 `invalid_request`, 401, 400 `invalid_name` (boş veya 60'tan uzun), `homes::place`'in verdiği her şey (o bölgede sunucu yok), 409 `name_taken`, 403 `game_limit`. Başarı: bir transaction açar, `create_game`'i çağırır, `home`, `region`, `state` yazar (home başka bir node ise `pending`, değilse `ready`), commit eder (böylece hesap kilidi uzak çağrıdan önce serbest kalır), sonra remote bir home için `homes::open_remote`'u çağırır. `open_remote` bir `std::optional<Response>` döndürür: boş, işin başarılı olduğu anlamına gelir (o zaman ayrıca veritabanında satırı `ready` yapar), bir değer ise başarısız olduğu anlamına gelir. Yani başarılıysa cevap `ready` der (201). Başarısızsa durum satırda ve cevapta `pending` kalır (202); main bir süre yeniden dener ve home hiç gelmezse oyunu bırakır (`homes.hpp` içindeki yorum). `kGameCreated` e-postasını gönderir.
+Gövde `{name, region, jam}`, `jam` bir game jam'in kısa adıdır ya da yoktur. Hatalar: 400 `invalid_request`, 401, 400 `invalid_name` (boş veya 60'tan uzun), `homes::place`'in verdiği her şey (o bölgede sunucu yok), 409 `name_taken`, 403 `game_limit`, 404 `unknown_jam`, 409 `jam_place_taken`. Başarı: bir transaction açar, `create_game`'i çağırır, `home`, `region`, `state` yazar (home başka bir node ise `pending`, değilse `ready`), commit eder (böylece hesap kilidi uzak çağrıdan önce serbest kalır), sonra remote bir home için `homes::open_remote`'u çağırır. `open_remote` bir `std::optional<Response>` döndürür: boş, işin başarılı olduğu anlamına gelir (o zaman ayrıca veritabanında satırı `ready` yapar), bir değer ise başarısız olduğu anlamına gelir. Yani başarılıysa cevap `ready` der (201). Başarısızsa durum satırda ve cevapta `pending` kalır (202); main bir süre yeniden dener ve home hiç gelmezse oyunu bırakır (`homes.hpp` içindeki yorum). `kGameCreated` e-postasını gönderir.
 
 #### `detail` (GET `/api/game?id=`)
 Tam oyunu döndürür: modüller (`auth` olanın ayrıca `type`, `days`, `publicKey` içeren bir `token` bloğu vardır), `authMethods` (`emailPassword`, `guest`, `guestDays`, `google`, `googleClients`), `sdks`, `apiKey`, `region`, `locked`. Ek sorgular `region` ve `locked`'ı okur. 404 `game_not_found`.
@@ -229,7 +232,7 @@ Tam oyunu döndürür: modüller (`auth` olanın ayrıca `type`, `days`, `public
 (Üstündeki yorum bloğu delete hakkındadır; bu bir artıktır.) Gövde `{gameId}`. Sahip, kilitli bir oyunun açık kalmasını seçer: `preferred_at = now()` ayarlar, sonra `enforce_game_limit` çağırır; böylece son açık oyun kilitlenir. Hold `suspended` ise 403 `account_suspended`. Oyun sahibin değilse, silinmişse veya kilitli değilse (ya da id bir uuid değilse) 404 `game_not_found`.
 
 #### `delete_game` (POST `/api/game/delete`)
-Gövde `{gameId, name}`; ad eşleşmelidir (400 `name_mismatch`). Yumuşak silme (soft delete): `deleted_at = now()`, ve `home_stopped` yerel için true, remote için false. Remote: `homes::stop_remote`. Yerel: `loops::stop_game`, `players::stop_clients`, `cache::drop_game`, `game_mail::forget_logins` (mail hesaplarının parolaları hemen gider). Sonra `enforce_game_limit` (bir yer açıldı, en eski kilitli oyun bırakılır), `kGameDeleted` e-postası, `{deletedAt, purgeAt}` cevabı. Oyuncular, veri ve dosyalar 60 gün sonra gider (`purge_game` ile); kayıt ve kullanım kalır.
+Gövde `{gameId, name}`; ad eşleşmelidir (400 `name_mismatch`). Yumuşak silme (soft delete): `deleted_at = now()`, ve `home_stopped` yerel için true, remote için false. Remote: `homes::stop_remote`. Yerel: `loops::stop_game`, `players::stop_clients`, `cache::drop_game`, `game_mail::forget_logins` (mail hesaplarının parolaları hemen gider). İçinde olduğu game jam'in yeri yeniden boşalır. Sonra `enforce_game_limit` (bir yer açıldı, en eski kilitli oyun bırakılır), `kGameDeleted` e-postası, `{deletedAt, purgeAt}` cevabı. Oyuncular, veri ve dosyalar 60 gün sonra gider (`purge_game` ile); kayıt ve kullanım kalır.
 
 #### `change_module` (POST `/api/game/module`)
 Gövde: `gameId`, `module`, `mode`, `delivery`, `encryption`, `keyExchange`, isteğe bağlı `sdkAccess` (bool), `exclusive` (bool), `exclusiveIn` (tam sayı saniye, 0 ile 30 gün), `browser` (dizi). Kontroller sırasıyla: modül (bilinen veya oyunda bulunan bir plugin anahtarı), mod, delivery, encryption, key exchange, sonra isteğe bağlılar; 400 kodları `invalid_module`, `invalid_mode`, `invalid_delivery`, `invalid_encryption`, `invalid_key_exchange`, `invalid_sdk_access`, `invalid_exclusive`, `invalid_exclusive_in`, `invalid_browser`. `exclusive:false` -1 verir (kapalı); `exclusiveIn` olmadan `exclusive:true` 0 verir (hemen). `sdkAccess` eksikse true demektir (bu, onu atlayan her kayıtta true'ya sıfırlar). Sonra `set_module`; 404 `game_not_found`.

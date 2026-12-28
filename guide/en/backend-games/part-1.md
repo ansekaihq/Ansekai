@@ -47,13 +47,13 @@ Declares the `Game` struct, two result enums and the functions of `games.cpp` an
 Builds an SQL text. The two arguments are the *aliases* of the `games` and `users` tables in the query. It expands to: the game is deleted, or locked, or its account status is not `active` and the hold has no end (`status_until IS NULL`) or the end is still in the future. A hold whose time passed counts as active again. Used by `players/players.cpp` (the access query and the guest cleanup), `loops/loops.cpp` (which loops may run), `site/observe.cpp` (count of held games). Example: `"... WHERE NOT " ANSEKAI_GAME_STOPPED("g", "u")`. It is string-literal concatenation, so the arguments must be literals.
 
 #### `struct Game`
-One game as the list shows it. Fields: `id`, `name`, `created_at` (ISO 8601 UTC), `home` (name of the node that holds it for life), `region`, `state` (`pending` until the home of a game on another server also wrote it, then `ready`), `locked` (over the plan's game limit).
+One game as the list shows it. Fields: `id`, `name`, `created_at` (ISO 8601 UTC), `home` (name of the node that holds it for life), `region`, `state` (`pending` until the home of a game on another server also wrote it, then `ready`), `locked` (over the plan's game limit), `jam` (the name of the game jam whose place it is in, empty for a game of the plan).
 
-#### `enum class CreateGame { Done, NameTaken, LimitReached }`
-Result of `create_game`.
+#### `enum class CreateGame { Done, NameTaken, LimitReached, UnknownJam, JamPlaceTaken }`
+Result of `create_game`. The last two only come with the name of a jam: the account isn't in it or it is over, or another game is in its place.
 
 #### `enum class ChangePlan { Done, TooManyGames, TooMuchData }`
-Result of `change_plan`. `TooManyGames`: the account has more games than the new plan allows. `TooMuchData`: the saved values are bigger than the new plan's storage.
+Result of `change_plan`. `TooManyGames`: the account has more games than the new plan allows, those of its jams aren't counted. `TooMuchData`: the saved values are bigger than the new plan's storage.
 
 #### `list_games`, `create_game`, `purge_game`, `apply_game_limit`, `enforce_game_limit`, `refuse_stopped`, `change_plan`
 Declarations, explained under `games.cpp` and `limit.cpp`.
@@ -82,25 +82,28 @@ Turns a `ModuleConfig` into the JSON the panel sees. Also used by `plugins/route
 Uses `db::Database`, `Transaction` (RAII: it rolls back unless `commit()` is called), `auth::find_plan` and `usage::account_totals`.
 
 #### `ANSEKAI_GAME_COLUMNS` (macro)
-The column list `id, name, created_at (UTC text), home, region, state, locked_at IS NOT NULL`. It matches the order `game_from` reads.
+The column list `id, name, created_at (UTC text), home, region, state, locked_at IS NOT NULL` and the name of the running game jam whose place the game is in. It matches the order `game_from` reads.
 
 #### `game_from(row)` (private)
-Builds a `Game` from a row in that column order. The last column is `"t"` or `"f"` from Postgres, so it checks for `"t"`.
+Builds a `Game` from a row in that column order. The column of `locked` is `"t"` or `"f"` from Postgres, so it checks for `"t"`. The last one is the name of the jam, NULL for a game of the plan, which becomes an empty `jam`.
 
-#### `locked_game_count(database, owner_id, plan_id)` (private)
-Runs `SELECT plan FROM users WHERE id = $1 FOR UPDATE`, which **locks the user row** until the transaction ends. Writes the plan id into `plan_id`, then counts games that are not deleted and returns the count. Why: two requests can't both take the last free place, because the second waits on the lock. Must be called inside a `Transaction`. If the user does not exist, `.front()` on an empty result is a bug (unclear: callers always pass a signed-in user, so this is not expected).
+#### `plan_game_count(database, owner_id)`
+The games the plan of an account has to hold: those not deleted, without the ones in the place of a running game jam (`ANSEKAI_GAME_OF_A_JAM`). Everything that compares games with the game limit counts with it.
+
+#### `locked_game_count(database, owner_id, plan_id)`
+Runs `SELECT plan FROM users WHERE id = $1 FOR UPDATE`, which **locks the user row** until the transaction ends. Writes the plan id into `plan_id`, then returns `plan_game_count`. Why: two requests can't both take the last free place, because the second waits on the lock. Must be called inside a `Transaction`. If the user does not exist, `.front()` on an empty result is a bug (unclear: callers always pass a signed-in user, so this is not expected).
 
 #### `list_games`
 Returns the non-deleted games of an owner, newest first. Read only. Called by the `list` route.
 
 #### `create_game`
-Opens a transaction, locks the account, and refuses with `LimitReached` if the plan has a game limit and the count already reached it (`find_plan(plan_id)->game_limit` is an optional; no value means unlimited). Otherwise inserts the game with `INSERT ... RETURNING`, and fills `game`. A unique violation (same name for the same owner) gives `NameTaken`; any other database error is rethrown. Commits at the end. Note: the `create` route also opens its own outer `Transaction` around this call, so this one is nested (see Things that bite).
+Opens a transaction and locks the account. With the short name of a jam the game goes into the place that jam gives (`jams::place_of`, `jams::put`) and has its limits from the start, whatever the plan has room for. Without one it refuses with `LimitReached` if the plan has a game limit and the count already reached it (`find_plan(plan_id)->game_limit` is an optional; no value means unlimited). Otherwise inserts the game with `INSERT ... RETURNING`, and fills `game`. A unique violation (same name for the same owner) gives `NameTaken`; any other database error is rethrown. Commits at the end. Note: the `create` route also opens its own outer `Transaction` around this call, so this one is nested (see Things that bite).
 
 #### `change_plan`
 Moves the account to a plan that must exist (the caller checked). Inside a transaction it locks the account, refuses with `TooManyGames` if the count is above the new limit (note: `>`, not `>=`), then sums the usage with `usage::account_totals` (this includes games on other servers, with what their servers reported last) and refuses with `TooMuchData` if the total is more than `storage_bytes` of the new plan. Else it updates `users.plan` and raises `account_revision` by one (so homes notice the change), commits. Returns `Done`.
 
 #### `apply_game_limit`
-Locks the account, reads all non-deleted games ordered by `preferred_at DESC NULLS LAST, created_at, id`. The first `limit` of them stay open; the rest get `locked_at = now()`. A game that fits again gets `locked_at = NULL`. So the order is: games the owner picked (`preferred_at`, set by `keep_open`), then the oldest. If anything changed it bumps `account_revision`. Returns whether a lock changed. With no limit, nothing is locked and all locks are released. It does not cut clients: that is `enforce_game_limit`.
+Locks the account, reads all non-deleted games ordered by `preferred_at DESC NULLS LAST, created_at, id`. The first `limit` of them stay open; the rest get `locked_at = now()`. A game that fits again gets `locked_at = NULL`. A game in the place of a running game jam stays open and takes no place of the plan. So the order is: games the owner picked (`preferred_at`, set by `keep_open`), then the oldest. If anything changed it bumps `account_revision`. Returns whether a lock changed. With no limit, nothing is locked and all locks are released. It does not cut clients: that is `enforce_game_limit`.
 
 #### `purge_game`
 Deletes everything a game kept, 1000 rows (`kPurgeStep`) at a time and each step on its own: a big game in one statement would hold the row of its account for minutes, and one that didn't end in time would start over. It goes on until the time it was given and gives false when something is left; what is gone stays gone and a later call goes on from there. It loops over a fixed list of 38 tables (`kTables`): `storage_files`, `storage_folders`, `room_logs`, `cheat_logs`, `rooms`, `room_templates`, `worlds`, `player_data`, `player_codes`, `mail_refusals`, `mail_links`, `players`, `realtime_changes`, `realtime_nodes`, `realtime_games`, `plugin_handlers`, `plugin_logs`, `plugins`, `loop_logs`, `loops`, `game_modules`, `game_auth_methods`, `game_tokens`, `content_versions`, `content_texts`, `content_config`, `content_settings`, `deploy_keys`, `data_leases`, `room_writes`, `game_mails`, `game_mail_accounts`, `mail_template_versions`, `mail_template_names`, `mail_looks`, `mail_code_designs`, `mail_templates`, `mail_images`, deleting from each until nothing of the game is left (children first). Then sets `games.purged_at` and gives true. The game record and the usage counters stay for the bills. File rows are removed and the files go to the trash of Storage; the sweep later removes the bytes from Kura. Called from `network/homes.cpp`, after the 60 day wait. The table names are inserted with `std::format`, which is safe only because they come from the constant list.
@@ -111,7 +114,7 @@ Nothing new goes into a stopped game: one query with `ANSEKAI_GAME_STOPPED`. Emp
 ### `Ansekai/backend/src/games/limit.cpp` — apply the game limit on this server
 
 #### `enforce_game_limit`
-Calls `apply_game_limit`. If nothing changed, returns. Otherwise, for every locked non-deleted game of the owner it calls `loops::stop_game(id)` (stops its loops here), then `players::follow_hold(database, owner_id)` (cuts the clients of games that are now stopped, and lets back the ones that fit again). Callers: `site.cpp` (account job), `billing.cpp` (after a plan change from payment), and the routes `keep_open`, `delete_game`. Side effects: database writes, stopping loops and network clients on this node only. Other nodes learn through the new `account_revision`.
+Calls `apply_game_limit`. If nothing changed, returns. Otherwise it calls `stop_locked_games`: for every locked non-deleted game of the owner `loops::stop_game(id)` (stops its loops here), then `players::follow_hold(database, owner_id)` (cuts the clients of games that are now stopped, and lets back the ones that fit again). Callers: `site.cpp` (account job), `billing.cpp` (after a plan change from payment), and the routes `keep_open`, `delete_game`. Side effects: database writes, stopping loops and network clients on this node only. Other nodes learn through the new `account_revision`.
 
 ### `Ansekai/backend/src/games/modules.cpp` — module settings and who owns what
 
@@ -220,7 +223,7 @@ Reads the game name and mails the owner (`mail::templates::kSecurityChanged`) wi
 Upper-cases the first letter of a plan id for the mail text.
 
 #### `create` (POST `/api/games`)
-Body `{name, region}`. Errors: 400 `invalid_request`, 401, 400 `invalid_name` (empty or over 60), whatever `homes::place` gives (no server in that region), 409 `name_taken`, 403 `game_limit`. Success: opens a transaction, calls `create_game`, writes `home`, `region`, `state` (`pending` if the home is another node, else `ready`), commits (so the account lock is free before the remote call), then for a remote home calls `homes::open_remote`. `open_remote` returns `std::optional<Response>`: empty means it worked (it then also sets the row to `ready` in the database), a value means it failed. So when it worked the answer says `ready` (201). When it failed, the state stays `pending` in the row and in the answer (202); the main retries for a while and drops the game if the home never comes (comment in `homes.hpp`). Mails `kGameCreated`.
+Body `{name, region, jam}`, `jam` is the short name of a game jam or missing. Errors: 400 `invalid_request`, 401, 400 `invalid_name` (empty or over 60), whatever `homes::place` gives (no server in that region), 409 `name_taken`, 403 `game_limit`, 404 `unknown_jam`, 409 `jam_place_taken`. Success: opens a transaction, calls `create_game`, writes `home`, `region`, `state` (`pending` if the home is another node, else `ready`), commits (so the account lock is free before the remote call), then for a remote home calls `homes::open_remote`. `open_remote` returns `std::optional<Response>`: empty means it worked (it then also sets the row to `ready` in the database), a value means it failed. So when it worked the answer says `ready` (201). When it failed, the state stays `pending` in the row and in the answer (202); the main retries for a while and drops the game if the home never comes (comment in `homes.hpp`). Mails `kGameCreated`.
 
 #### `detail` (GET `/api/game?id=`)
 Returns the full game: modules (the `auth` one also has a `token` block with `type`, `days`, `publicKey`), `authMethods` (`emailPassword`, `guest`, `guestDays`, `google`, `googleClients`), `sdks`, `apiKey`, `region`, `locked`. Extra queries read `region` and `locked`. 404 `game_not_found`.
@@ -229,7 +232,7 @@ Returns the full game: modules (the `auth` one also has a `token` block with `ty
 (The comment block above it is about delete; it is a leftover.) Body `{gameId}`. The owner picks a locked game to stay open: sets `preferred_at = now()` then `enforce_game_limit`, so the last open game is locked instead. 403 `account_suspended` if the hold is `suspended`. 404 `game_not_found` if the game is not the owner's, is deleted, or is not locked (or the id is not a uuid).
 
 #### `delete_game` (POST `/api/game/delete`)
-Body `{gameId, name}`; the name must match (400 `name_mismatch`). Soft delete: `deleted_at = now()`, and `home_stopped` is true for local, false for remote. Remote: `homes::stop_remote`. Local: `loops::stop_game`, `players::stop_clients`, `cache::drop_game`, `game_mail::forget_logins` (the passwords of its mail accounts go at once). Then `enforce_game_limit` (a place opened, the oldest locked game is let go), mail `kGameDeleted`, answer `{deletedAt, purgeAt}`. Players, data and files go after 60 days (via `purge_game`); the record and usage stay.
+Body `{gameId, name}`; the name must match (400 `name_mismatch`). Soft delete: `deleted_at = now()`, and `home_stopped` is true for local, false for remote. Remote: `homes::stop_remote`. Local: `loops::stop_game`, `players::stop_clients`, `cache::drop_game`, `game_mail::forget_logins` (the passwords of its mail accounts go at once). The place of a game jam it was in is free again. Then `enforce_game_limit` (a place opened, the oldest locked game is let go), mail `kGameDeleted`, answer `{deletedAt, purgeAt}`. Players, data and files go after 60 days (via `purge_game`); the record and usage stay.
 
 #### `change_module` (POST `/api/game/module`)
 Body: `gameId`, `module`, `mode`, `delivery`, `encryption`, `keyExchange`, optional `sdkAccess` (bool), `exclusive` (bool), `exclusiveIn` (integer seconds, 0 to 30 days), `browser` (array). Checks in order: module (known, or a plugin key that the game has), mode, delivery, encryption, key exchange, then the optionals; 400 codes `invalid_module`, `invalid_mode`, `invalid_delivery`, `invalid_encryption`, `invalid_key_exchange`, `invalid_sdk_access`, `invalid_exclusive`, `invalid_exclusive_in`, `invalid_browser`. `exclusive:false` gives -1 (off); `exclusive:true` without `exclusiveIn` gives 0 (now). `sdkAccess` missing means true (this resets it to true on every save that omits it). Then `set_module`; 404 `game_not_found`.

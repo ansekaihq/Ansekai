@@ -33,6 +33,7 @@ import faults
 import fuzz
 import game_mail
 import games
+import jams
 import kumi
 import latency
 import load
@@ -166,6 +167,9 @@ PLAN = [
     Step(website, website.test_hero, needs="admin"),
     Step(website, website.test_docs, needs="admin"),
     Step(website, website.test_pre_registration, needs="admin"),
+    Step(jams, jams.test_jams, needs="admin"),
+    Step(jams, jams.test_jam_places, needs="admin"),
+    Step(jams, jams.test_jam_sign_up, needs="admin"),
     Step(website, website.test_status, needs="admin"),
     Step(website, website.test_numbers, needs="admin"),
     Step(billing, billing.test_plan_ends, needs="admin"),
@@ -209,6 +213,7 @@ PLAN = [
     Step(network, network.test_rollouts, needs="admin"),
     Step(game_mail, game_mail.test_game_mail_nodes, needs="admin"),
     Step(usage, usage.test_costs_nodes, needs="admin"),
+    Step(jams, jams.test_jam_nodes, needs="admin"),
     Step(alerts, alerts.test_alerts, needs="admin"),
     Step(alerts, alerts.test_database_alert, needs="admin"),
     Step(alerts, alerts.test_telegram, needs="admin"),
@@ -350,6 +355,7 @@ def main():
     paddle = billing.start_paddle()
     alerts.start_receiver()
     operations.start_fake()
+    jams.start_itch()
     smtp = socketserver.ThreadingTCPServer(("127.0.0.1", SMTP_PORT), FakeSmtp)
     smtp.daemon_threads = True
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
@@ -370,6 +376,8 @@ def main():
         "GOOGLE_CLIENT_SECRET": "test-secret",
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
         "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
+        "ITCH_URL": f"http://127.0.0.1:{jams.ITCH_PORT}",
+        "ITCH_API_URL": f"http://127.0.0.1:{jams.ITCH_PORT}",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
         "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, test_second_factor sets the step up by hand
         "ANSEKAI_SECRET_KEY_FILE": SECRET_KEY,  # The secrets of site_settings are locked in the tests too

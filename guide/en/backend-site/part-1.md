@@ -119,13 +119,13 @@ Registers `/api/health`, `/api/admin/alerts` (GET, POST), `/api/admin/alerts/tes
 ### `include/ansekai/site/legal.hpp` — terms acceptance
 
 #### `kTermsVersion`
-`inline constexpr std::string_view` = `"2026-12-08"`. The day the legal pages (terms, privacy, refund) last changed. The pages themselves live in the frontend; only the acceptance is stored here. Every acceptance row keeps the version it took. To make users accept a new text you change this date.
+`inline constexpr std::string_view` = `"2026-12-28"`. The day the legal pages (terms, privacy, refund) last changed. The pages themselves live in the frontend; only the acceptance is stored here. Every acceptance row keeps the version it took. To make users accept a new text you change this date.
 
 #### `accepted_terms(const nlohmann::json &body)`
 Returns true only if the body has a boolean `acceptTerms` that is `true`. Callers: `auth/routes.cpp` (sign up) and `billing/billing.cpp` (two purchase routes).
 
 #### `record_acceptance(database, user_id, email, kind, detail, ip)`
-Writes a row in `terms_acceptances`. Callers: sign up (`kind` `"sign_up"`, detail `""`, `"google"` or `"pre-registration"`) and purchases (`kind` `"purchase"`, detail like `"balance:500"` or `"plan:interval"`).
+Writes a row in `terms_acceptances`. Callers: sign up (`kind` `"sign_up"`, detail `""`, `"google"`, `"pre-registration"` or `"jam"` for who came in with the code of a game jam) and purchases (`kind` `"purchase"`, detail like `"balance:500"` or `"plan:interval"`).
 
 ### `include/ansekai/site/notify.hpp` — notifications for developers
 
@@ -171,7 +171,7 @@ A copy of the row of `site_settings`, kept in memory so a request never waits fo
 - `member_private`, `member_public`: the key this server signs gossip and member calls with; the public part is in its certificate. `member_private` is locked (`enc1:`); the rows above are opened by `site::load` with `secrets::open`.
 - `scylla_user`, `scylla_password` (""): the login of ScyllaDB typed on the Network page, a node has it from the main. It counts before the one of `.env`. `scylla_password` is locked (`enc1:`).
 - `unlimited` (false): everyone has the unlimited plan, nobody pays.
-- `pre_registration` (false): a sign up waits for the admin.
+- `pre_registration` (false): a sign up waits for the admin, unless it comes with the code of a game jam.
 - `peer_transport` ("tcp"): how members call each other: http, tcp or quic.
 - `docs_url`: docs site address; empty hides the link on the landing.
 - `heartbeat_url`: an outside service hears this server every minute here.
@@ -191,7 +191,7 @@ A copy of the row of `site_settings`, kept in memory so a request never waits fo
 - `set_second_step_required(required)`: turns the second step rule on or off. `main.cpp` calls it with `config.admin_second_step` (default on); the e2e tests turn it off.
 - `gate(request)`: answers a request this server does not show; empty means go on. Registered with `router.set_gate`; also called in `storage/routes.cpp`.
 - `add_routes(router, config)`: `/api/site`, `/api/setup`, `/api/admin` routes; config must outlive the router.
-- `pre_register`, `pre_register_google`, `pre_registration_state`, `add_pre_registration_routes`: pre-registration (sign up waits for the admin). Bodies in `pre_registrations.cpp`.
+- `pre_register`, `pre_register_google`, `turned_away`, `close_request`, `pre_registration_state`, `add_pre_registration_routes`: pre-registration (sign up waits for the admin). Bodies in `pre_registrations.cpp`.
 - `add_plan_request_routes`: plan request form and admin decisions (`plan_requests.cpp`).
 - `add_doc_routes`: defined in `docs.cpp`, described below.
 - `add_user_routes`: accounts list, suspend, ban (`users.cpp`).
@@ -558,7 +558,7 @@ Backup: back the key file up apart from the database backups, a backup that leak
 
 | Name | Value | Meaning |
 |---|---|---|
-| `kTermsVersion` | `"2026-12-08"` | Version of the legal pages stored with each acceptance |
+| `kTermsVersion` | `"2026-12-28"` | Version of the legal pages stored with each acceptance |
 | alerts `kSendEvery` | 5 s | Step of the alerts loop (send/deliver) |
 | alerts `check_every` | 30 s (env `ANSEKAI_ALERTS_EVERY`) | How often servers look at themselves |
 | alerts `kRemindEvery` | 30 min | Repeat of a problem that holds |

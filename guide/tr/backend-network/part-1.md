@@ -86,7 +86,7 @@ Başlangıçtan beri üye başına sayaçlar: `calls`, `failed`, `average_ms` (y
 #### `read_member_ticket(request, purpose)` — tam olarak bu amaç için olan ticket; başka her tür için boş.
 #### `request_game(request)` — bir panel isteğinin ilgili olduğu oyun (sorgu `id`, sorgu `gameId` veya JSON gövdesindeki `gameId`). Hiçbiri yoksa ya da iki ad farklıysa boş.
 #### `games_differ(request)` — istek iki farklı oyunu adlandırıyorsa true. İkisi de, bir oyun için yapılan izin kontrolünün bir handler'ın başka bir oyun üzerinde çalışmasına asla izin vermemesi için vardır.
-#### `forward(request)` — main üzerinde: başka bir üyenin oyunu için gelen panel isteğini onun home'una gönderir. Boş, "burada çalışır" demektir.
+#### `forward(request)` — main üzerinde: başka bir üyenin oyunu için gelen panel isteğini onun home'una gönderir. Boş, "burada çalışır" demektir. Bir oyunun ayarlarına (`GET /api/game`) oyunun hangi jam'ler için olabileceğini ekler (`jams::choice_of`), bunları sadece main bilir.
 #### `misdirected(request)` — main üzerinde: başka bir üyede yaşayan bir oyun için gelen oyun istemcisine home'u söylenir (HTTP 421, dosya bağlantıları için yönlendirme). Başka durumlarda asla engellemez.
 #### `load(database)` — başlangıçta, başka üyelerde yaşayan oyunların API anahtarlarını hatırlar.
 #### `place(database, region)` — bir bölgenin en az oyuna sahip sağlıklı üyesini seçer. Boş bölge, bu sunucunun bölgesi demektir.
@@ -327,11 +327,13 @@ libcurl ile HTTP çağrısı: `X-Ansekai-Ticket` ve `X-Ansekai-Protocol` başlı
 Bir node'un cevabı, sahibinin tarayıcısının aldığı haliyle: yalnızca veri. Yalnızca `application/json`, `application/octet-stream` ve `image/png` (bir mailin resmi) geçer; başka bir tür, 200'ün altında ya da 599'un üstünde bir status ya da bir yönlendirme 502 `node_failed` olur. Cevap `X-Content-Type-Options: nosniff` ve `Content-Security-Policy: default-src 'none'; sandbox` taşır, bir dosyanın baytları ayrıca `Content-Disposition: attachment`. Bir resim `Cache-Control: private, max-age=86400, immutable` alır, adresi onu kalıcı olarak adlandırır. Node'un gönderdiği başka hiçbir şey geçmez, ne bir başlık ne bir çerez.
 #### `node_down(home)` — 503 `{"error":"node_down","node":home}`.
 #### `user_json(database, user_id)`
-Bir node'un tuttuğu hâliyle hesap, parolasız (node üzerinde kimse giriş yapmaz): id, email, displayName, username, plan, status, statusUntil, statusReason, spendRules ve `lockedGames` (planın oyun sınırı yüzünden kilitli oyunların id'leri). Kullanıcı yoksa null JSON döndürür. Hold da birlikte gider, böylece node askıya alınmış bir hesabın oyunlarını kendisi durdurur.
+Bir node'un tuttuğu hâliyle hesap, parolasız (node üzerinde kimse giriş yapmaz): id, email, displayName, username, plan, status, statusUntil, statusReason, spendRules, `lockedGames` (planın oyun sınırı yüzünden kilitli oyunların id'leri) ve `jamGames` (bir game jam'in yerindeki her oyun için planın üstüne ne aldığı ve bittiği saniye). Kullanıcı yoksa null JSON döndürür. Hold da birlikte gider, böylece node askıya alınmış bir hesabın oyunlarını kendisi durdurur.
 #### `store_user(database, user)`
 O kullanıcıyı node'un `users` tablosuna upsert eder. `suspended`/`banned` dışındaki status `active` olur. Eksik `spendRules` `{}` olur.
+#### `store_jam_games(database, user_id, user)`
+`games.extra_limits` alanını `jamGames`'ten yazar, orada adı geçmeyen bir oyunun planının üstünde bir şeyi yoktur. Alanı olmayan bir hesap hiçbir şeyi değiştirmez.
 #### `node_create(request)` (route `POST /api/network/games`)
-Yalnızca bir node üzerinde, bir `create` üye ticket'ı ile. Gövde, id'leri ticket ile eşleşen `game` ve `owner` nesnelerini içermelidir (aksi hâlde 400 invalid_request; node değilse veya ticket yoksa 404). Tek bir transaction'da sahibi saklar ve oyunu ekler (`ON CONFLICT DO NOTHING`, bu yüzden kaybolan bir yanıttan sonra yeniden deneme sorun değildir). 201 `{}` döndürür.
+Yalnızca bir node üzerinde, bir `create` üye ticket'ı ile. Gövde, id'leri ticket ile eşleşen `game` ve `owner` nesnelerini içermelidir (aksi hâlde 400 invalid_request; node değilse veya ticket yoksa 404). Tek bir transaction'da sahibi saklar, oyunu ekler ve game jam'inin eklediğini yazar (`ON CONFLICT DO NOTHING`, bu yüzden kaybolan bir yanıttan sonra yeniden deneme sorun değildir). 201 `{}` döndürür.
 #### `node_drop(request)` (`POST /api/network/games/drop`)
 Yalnızca node, `drop` ticket'ı, oyun bir UUID olmalıdır. O sahibin oyun satırını siler: main'in vazgeçtiği ve kimsenin hiç ready görmediği bir oyun.
 #### `node_stop(request)` (`POST /api/network/games/stop`)
@@ -339,7 +341,7 @@ Yalnızca node, `stop` ticket'ı. Oyunu silinmiş işaretler, döngülerini (`lo
 #### `purge_deleted(database)`
 60 günden fazla önce silinmiş ve henüz temizlenmemiş oyunlar için: döngüleri durdur ve `games::purge_game` çağır, önce silinen önce gelir. Bir tur en çok `kPurgeFor` çalışır, büyük bir oyun birçok tur sürer. Gidemeyen biri stderr'e yazılır ve sırayı kendinden sonrakilere bırakır. Her sunucuda kendi oyunları için çalışır.
 #### `node_user(request)` (`POST /api/network/users`)
-Yalnızca node, game `-` ile `user` ticket'ı. Gövde hesap JSON'udur; id ticket ile eşleşmelidir. Hesabı saklar, planı döngülere uygular (`loops::apply_plan`), sonra sahibin oyunlarının `locked_at` değerini `lockedGames`'e göre günceller ve kilitli oyunların döngülerini durdurur. Hesap askıdaysa (status active değil ve süresi dolmamış) kullanıcının tüm döngülerini durdurur. Son olarak `players::follow_hold` bağlı istemcileri keser.
+Yalnızca node, game `-` ile `user` ticket'ı. Gövde hesap JSON'udur; id ticket ile eşleşmelidir. Hesabı ve game jam'lerin oyunlarına eklediğini saklar, planı döngülere uygular (`loops::apply_plan`), sonra sahibin oyunlarının `locked_at` değerini `lockedGames`'e göre günceller ve kilitli oyunların döngülerini durdurur. Hesap askıdaysa (status active değil ve süresi dolmamış) kullanıcının tüm döngülerini durdurur. Son olarak `players::follow_hold` bağlı istemcileri keser.
 #### `regions(request)` (`GET /api/regions`)
 Giriş yapmış bir kullanıcı ister (aksi hâlde 401). Her bölgeyi (`network_members` içinden, bölgesi olan satırlar) sunucu sayısı, sağlıklı sayısı ve bir `probe` adresiyle listeler (tarayıcının ping ile zamanladığı URL'si olan sağlıklı bir sunucu; boş string bu sunucu demektir; bölgenin hiçbir sunucusu sağlıklı değilse JSON null). Ayrıca `default` bölgeyi verir.
 #### `panel_ticket(request)` (`POST /api/game/ticket`)

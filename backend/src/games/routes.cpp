@@ -4,6 +4,7 @@
 #include "ansekai/billing/billing.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/mail/mail.hpp"
 #include "ansekai/auth/routes.hpp"
@@ -70,7 +71,7 @@ namespace
         bool remote = !game.home.empty() && game.home != ansekai::site::settings()->node_name;
 
         return {{"id", game.id}, {"name", game.name}, {"createdAt", game.created_at}, {"region", game.region},
-                {"pending", game.state == "pending"}, {"locked", game.locked}, {"down", remote && ansekai::network::homes::down(game.home)}};
+                {"pending", game.state == "pending"}, {"locked", game.locked}, {"jam", game.jam.empty() ? json(nullptr) : json(game.jam)}, {"down", remote && ansekai::network::homes::down(game.home)}};
     }
 
     std::string text_field(const json &body, const char *name)
@@ -167,12 +168,16 @@ namespace
         Game game;
         ansekai::db::Transaction transaction(database);
 
-        switch (ansekai::games::create_game(database, user->id, name, game))
+        switch (ansekai::games::create_game(database, user->id, name, text_field(body, "jam"), game))
         {
         case CreateGame::NameTaken:
             return error_response(409, "name_taken");
         case CreateGame::LimitReached:
             return error_response(403, "game_limit");
+        case CreateGame::UnknownJam:
+            return error_response(404, "unknown_jam");
+        case CreateGame::JamPlaceTaken:
+            return error_response(409, "jam_place_taken");
         case CreateGame::Done:
             break;
         }
@@ -229,6 +234,12 @@ namespace
                      {"modules", {{"auth", auth}, {"data", ansekai::games::module_json(game->data)}, {"realtime", ansekai::games::module_json(game->realtime)}, {"plugins", ansekai::games::module_json(game->plugins)}, {"storage", ansekai::games::module_json(game->storage)}, {"cache", ansekai::games::module_json(game->cache)}, {"content", ansekai::games::module_json(game->content)}}},
                      {"authMethods", {{"emailPassword", game->email_password}, {"guest", game->guest}, {"guestDays", game->guest_days}, {"google", game->google}, {"googleClients", game->google_clients}}},
                      {"sdks", game->sdks}};
+
+        // Its settings pick the jam it is for. Only the main knows the jams, and a program with access to this game doesn't hear of the other ones
+        if (ansekai::site::settings()->role != "node" && request.header("Authorization").empty())
+        {
+            body.update(ansekai::jams::choice_of(ansekai::db::thread_connection(), user->id, user->plan, game->id));
+        }
 
         return {.body = json{{"game", body}}.dump()};
     }
@@ -320,6 +331,9 @@ namespace
             ansekai::cache::drop_game(ansekai::db::id(id));
             ansekai::game_mail::forget_logins(database, ansekai::db::id(id));
         }
+
+        // The place of its jam is free for another one
+        database.query("UPDATE jam_members SET game_id = NULL WHERE game_id = $1", {id});
 
         // A place opened: the oldest locked game is let go
         ansekai::games::enforce_game_limit(database, user->id);

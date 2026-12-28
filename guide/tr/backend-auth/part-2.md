@@ -53,11 +53,12 @@ Dosya şöyle başlar: using ifadeleri, sabitler, sonra özel yardımcıları ve
 #### Sabitler (dosyanın başı)
 - `kSessionCookie` `"ansekai_session"`: oturum çerezinin adı.
 - `kStateCookie` `"ansekai_oauth_state"`: Google girişinin rastgele `state` değerini tutar.
+- `kJamCookie` `"ansekai_jam"`: Google yolunda, birinin hangi game jam için geldiği, `<ad>.<kod>` olarak.
 - `kDeviceCookie` `"ansekai_device"`: "tanınan tarayıcı" çerezi.
 - `kSessionSeconds` 30 gün: oturum çerezinin ömrü.
 - `kDeviceDays` 180: tanınan bir tarayıcının ne kadar süre hatırlanacağı.
 - `kDevicesKept` 10: bir hesabın kaç tarayıcıyı hatırladığı.
-- `kStateSeconds` 10 dakika: Google state çerezinin ömrü.
+- `kStateSeconds` 10 dakika: Google state çerezinin ve jam çerezinin ömrü.
 - `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxNameSize` 80, `kMaxAvatarSize` 256 KiB, `kStateSize` 32 (state için rastgele bayt sayısı).
 - `kLoginWindow` 15 dakika, `kLoginsFromOne` 10, `kLoginsFromAll` 50, `kLoginsFew` 3: bir hesabın yanlış şifreleri (bkz. `guesses`).
 - `kSignUps` 30 ve `kSignUpsOfLine` 100: bir adresin ve bütün bir IPv6 hattının bir saatteki kayıtları (bkz. `too_many_sign_ups`).
@@ -72,7 +73,7 @@ Yeni bir rastgele token üretir, özetini hesap için `login_devices` tablosuna 
 `{error:"account_banned", until: <tarih veya null>}` içeren 403 cevabını üretir. Çağıranlar: `login`, `login_code`, `reset_password`.
 
 #### `user_json(user)`
-Panelin bir hesap hakkında aldığı JSON: `id`, `email`, `displayName`, `plan`, `gameLimit` (null = sınırsız), `isAdmin`, `hold` (durum ve bitiş zamanı, veya null), `lockedGames` (planın oyun sınırı yüzünden kilitlenen oyunlar), `paymentFailed` (bir abonelik `past_due`), `lockedByPayment` (son abonelik gecikmiş veya gecikmeden sonra bitmiş), `adminPath` (yalnızca admin için: site ayarlarındaki gizli admin URL yolu) ve `avatar` (`/api/account/avatar?v=<ms>` biçiminde bir URL veya null; sürüm numarası yükleme zamanıdır, böylece tarayıcılar onu sonsuza kadar önbelleğe alabilir). Birkaç sorgu çalıştırır. `find_plan(user.plan)` bir `std::optional<Plan>` döndürür ve kontrol edilmeden dereference edilir; bu yüzden bilinmeyen bir plan kimliği tanımsız davranış (undefined behavior) olur (belirsiz: veritabanının bunu engelleyip engellemediği). Çağıranlar: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
+Panelin bir hesap hakkında aldığı JSON: `id`, `email`, `displayName`, `plan`, `gameLimit` (planın yerleri ve hesabın içinde olduğu, süren her game jam için bir yer, null = sınırsız), `jamPlaces` (jam'lerin henüz oyunu olmayan yerleri) ve `custom` (jam sürerken sahip olduğu ya da null), ikisi de `jams::standing_of`'tan, `isAdmin`, `hold` (durum ve bitiş zamanı, veya null), `lockedGames` (planın oyun sınırı yüzünden kilitlenen oyunlar), `paymentFailed` (bir abonelik `past_due`), `lockedByPayment` (son abonelik gecikmiş veya gecikmeden sonra bitmiş), `adminPath` (yalnızca admin için: site ayarlarındaki gizli admin URL yolu) ve `avatar` (`/api/account/avatar?v=<ms>` biçiminde bir URL veya null; sürüm numarası yükleme zamanıdır, böylece tarayıcılar onu sonsuza kadar önbelleğe alabilir). Birkaç sorgu çalıştırır. `find_plan(user.plan)` bir `std::optional<Plan>` döndürür ve kontrol edilmeden dereference edilir; bu yüzden bilinmeyen bir plan kimliği tanımsız davranış (undefined behavior) olur (belirsiz: veritabanının bunu engelleyip engellemediği). Çağıranlar: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
 
 #### `text_field(body, name)`
 JSON'dan bir metin alanı okur; alan yoksa veya metin değilse `""` verir. Yanlış bir tür asla istisna (exception) fırlatmasın diye her yerde kullanılır.
@@ -93,7 +94,7 @@ Kayıtları statik bir `Limiter` ile sayar: bir adresten saatte 30 (bir sınıf 
 Kaydın 1. adımı. Şu durumlarda reddeder: config'te giriş kapalıysa (`login_disabled`) veya site ayarlarında kayıt kapalıysa (`signup_disabled`), gövde bir JSON nesnesi değilse (`invalid_request`), `normalize_email` sonrası e-posta boşsa (`invalid_email`), şifre 8..128 bayt değilse (`invalid_password`), görünen isim 80'den uzunsa (`invalid_name`) veya şartlar kutusu işaretli değilse (`terms_required`, `site::accepted_terms` üzerinden). İsim yoksa e-postanın `@` öncesi kısmı kullanılır. Ardından `too_many_sign_ups` isteği 429 `too_many_codes` ile reddedebilir. Sonra e-postanın alınmış olup olmadığına bakar ve şifreyi HER ZAMAN özetler (böylece süre hiçbir şey ele vermez). Alınmışsa `send_taken` sahibine "zaten bir hesabın var" postası yollar; boşsa `send_code(kSignUp, {email,"",name,hash})` bekleyen veriyi saklar ve bir kod postalar. İkisi de aynı şekilde 202 cevabı verir, böylece hangi e-postaların hesabı olduğunu kimse öğrenemez. Henüz hesap oluşturulmaz.
 
 #### `register_code(config, request)` — POST /api/auth/register/code
-2. adım. Aynı anahtar (switch) kontrolleri, sonra `check_code(kSignUp, ticket, code)`. Site ayarlarında ön kayıt (pre-registration) açıksa şartların kabulünü kaydeder ve veriyi `site::pre_register` fonksiyonuna verir (admin hesapları elle içeri alır). Değilse `create_user_hashed` çalışır; null dönerse e-posta bu arada alınmış demektir (409 `email_taken`). Başarılı olursa kabulü kaydeder, hoş geldin postasını yollar ve `signed_in(config, user, 201)` döndürür.
+2. adım. Aynı anahtar (switch) kontrolleri, sonra `check_code(kSignUp, ticket, code)`. Site ayarlarında ön kayıt (pre-registration) açıksa şartların kabulünü kaydeder ve veriyi `site::pre_register` fonksiyonuna verir (admin hesapları elle içeri alır). Bir game jam'in kodu, ona sahip herkes için böyle bir onaydır: gövdede `jams::lets_in`'in kabul ettiği `jam` ve `jamCode` varsa (bkz. [Kodlar](../backend-jams/part-1.md#kodlar)) ve e-posta `site::turned_away` değilse hesap hemen oluşturulur. Hesabı `create_user_hashed` oluşturur; null dönerse e-posta bu arada alınmış demektir (409 `email_taken`). Başarılı olursa kabulü kaydeder (kodla gelen için ayrıntı `jam`), hâlâ bekleyen bir isteği kapatır (`site::close_request`), kodla geleni sayar (`jams::came_in`), hoş geldin postasını yollar ve `signed_in(config, user, 201)` döndürür.
 
 #### `picture_type(bytes)`
 İlk baytlara bakar: PNG imzası, JPEG `ff d8 ff` veya `RIFF....WEBP`. Mime türünü ya da hiçbir şey döndürür. İddia edilen Content-Type'a güvenilmez.
@@ -158,11 +159,14 @@ JSON içerik türü gerektirir (siteler arası formlara karşı). Oturum satır�
 #### `me(request)` — GET /api/auth/me
 Giriş yapılmamışsa 401, yoksa `{user: ..., hasPassword}`. Panel, e-posta değişikliğinden önce şifre sorup sormayacağını `hasPassword` ile anlar.
 
-#### `google_start(config)` — GET /api/auth/google
-Taze bir rastgele `state` ile Google giriş URL'sine yönlendirir ve state çerezini 10 dakikalığına ayarlar. Giriş kapalıysa `/login?error=login_disabled` adresine yönlendirir; Google client id ayarlı değilse `google_not_configured`. Blocking bir rota değildir (veritabanı yok).
+#### `jam_in(request)`
+`ansekai_jam` çerezindeki ad ve kod, çerez yoksa ikisi de boş. Çağıran: `google_callback`.
+
+#### `google_start(config, request)` — GET /api/auth/google
+Taze bir rastgele `state` ile Google giriş URL'sine yönlendirir ve state çerezini 10 dakikalığına ayarlar. Sorguda ada ve koda benzeyen `jam` ve `jamCode` varsa (`jams::path_of`) `ansekai_jam` çerezini de 10 dakikalığına ayarlar. Bunlar yoksa o çerezi temizler, aksi hâlde jam'siz bir giriş önceki jam'in sayfasında biterdi. Giriş kapalıysa `/login?error=login_disabled` adresine yönlendirir; Google client id ayarlı değilse `google_not_configured`. Blocking bir rota değildir (veritabanı yok).
 
 #### `google_callback(config, request)` — GET /api/auth/google/callback
-Her hata `/login?error=<code>` adresine yönlendirir ve state çerezini temizler (`failed` lambda'sı). Adımlar: giriş açık; `state` sorgusu state çerezine eşit (aynı tarayıcıyı kanıtlar); `google_profile` `code` değerini profille değiştirir; e-posta normalize edilir, isim varsayılan olarak e-posta ön ekidir. Kayıt kapalı ve Google kimliği yeni ise `signup_disabled`. Ön kayıt açık, Google kimliği ve e-posta ikisi de yeni ise: `site::pre_register_google` ve `pre_registration_pending` veya `pre_registration_rejected` ile başarısızlık. Sonra `google_user` hesabı bulur veya oluşturur (`EmailTaken` `email_taken` verir). İlk kez giriş şartların kabulünü kaydeder. Yasaklı ise `account_banned`. İkinci adım gerekiyorsa `/login?second=<ticket>` adresine yönlendirir. Değilse giriş postasını yollar, bir oturum oluşturur ve üç çerezle `/dashboard` adresine yönlendirir (state temizlenir, oturum, cihaz).
+Her hata `/login?error=<code>` adresine yönlendirir ve state çerezini temizler (`failed` lambda'sı). Adımlar: giriş açık; `state` sorgusu state çerezine eşit (aynı tarayıcıyı kanıtlar); `google_profile` `code` değerini profille değiştirir; e-posta normalize edilir, isim varsayılan olarak e-posta ön ekidir. Kayıt kapalı ve Google kimliği yeni ise `signup_disabled`. Ön kayıt açık, Google kimliği ve e-posta ikisi de yeni ise: çerezdeki jam onu `register_code`'daki gibi içeri alır (`site::turned_away` burada Google kimliğine de bakar), almazsa `site::pre_register_google` ve `pre_registration_pending` veya `pre_registration_rejected` ile başarısızlık. Sonra `google_user` hesabı bulur veya oluşturur (`EmailTaken` `email_taken` verir). İlk kez giriş şartların kabulünü kaydeder, hâlâ bekleyen bir isteği kapatır (`site::close_request`) ve ön kayıt açıksa jam için sayılır (`jams::came_in`). Yasaklı ise `account_banned`. İkinci adım gerekiyorsa `/login?second=<ticket>` adresine yönlendirir. Değilse bir oturum oluşturur, giriş postasını yollar ve çerez bir jam söylüyorsa `/jam/<ad>?code=<kod>` adresine (`jams::path_of`), söylemiyorsa `/dashboard` adresine dört çerezle yönlendirir (state ve jam temizlenir, oturum, cihaz).
 
 #### `ansekai::auth::signed_in(config, user, status)` (public)
 Veritabanında bir oturum oluşturur ve `{user}` ile iki çerez içeren bir cevap döndürür: oturum ve cihaz. `user` okunduktan sonra şifre değiştiyse oturum olmaz, cevap 410 `code_expired` olur. Kayıt, giriş, sıfırlama ve ikinci adım tarafından kullanılır.
@@ -276,7 +280,7 @@ POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.../start`,
 |---|---|---|
 | `kSessionSeconds` | 30 gün | oturum çerezi ömrü |
 | `kDeviceDays` / `kDevicesKept` | 180 gün / 10 | tanınan tarayıcılar |
-| `kStateSeconds` | 10 dk | Google state çerezi |
+| `kStateSeconds` | 10 dk | Google state çerezi ve jam çerezi |
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 bayt | şifre uzunluğu |
 | `kMaxNameSize` | 80 | görünen isim uzunluğu |
 | `kMaxAvatarSize` | 256 KiB | avatar yükleme |

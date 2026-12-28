@@ -336,7 +336,7 @@ Servers that didn't answer a close or an add of a game, and until when the game 
 ##### `open(database, game_id, template_name, options)`
 Opens a room and returns its id or an error code (string). Steps:
 
-1. Read the template by name, with the owner's plan, the connection settings, the world hash of the live version, `kick_suspicion`, `interest_radius` and `sync_objects`. Errors: `template_not_found`, `template_not_published` (no live version).
+1. Read the template by name, with the owner's plan and what a game jam adds to it ([`jams::lifted`](../backend-jams/part-1.md#liftedplan-extra)), the connection settings, the world hash of the live version, `kick_suspicion`, `interest_radius` and `sync_objects`. Errors: `template_not_found`, `template_not_published` (no live version).
 2. Region: `options.region` or the first of `regions_of`; if not among them: `region_not_allowed`.
 3. Open-room limit: `plan.max_rooms`, times the number of regions for a game with extra regions. Counts rows `open` in `rooms` for the game. Error `too_many_rooms`. Asked here so that nothing slow starts for a room that has no place, and again in step 9.
 4. Lifetime: `options.lifetime_seconds` or the template's; must be 10..`kMaxLifetimeSeconds` (24 h), else `invalid_lifetime`.

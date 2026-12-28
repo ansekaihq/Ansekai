@@ -1,6 +1,7 @@
 #include "ansekai/games/games.hpp"
 
 #include "ansekai/auth/plans.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/usage/usage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -25,7 +26,9 @@ using ansekai::games::Game;
 /**
  * Constants
  */
-#define ANSEKAI_GAME_COLUMNS "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state, locked_at IS NOT NULL"
+#define ANSEKAI_GAME_COLUMNS                                                                                                              \
+    "id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), home, region, state, locked_at IS NOT NULL, " \
+    "(SELECT j.name FROM jam_members m JOIN jams j ON j.id = m.jam_id WHERE m.game_id = games.id AND m.removed_at IS NULL AND j.ends_at > now())"
 
 constexpr int kPurgeStep = 1000; // Rows a statement deletes, a second of work at most
 
@@ -33,22 +36,32 @@ namespace
 {
     Game game_from(const Row &row)
     {
-        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t"};
-    }
-
-    // Lock the account and count its games, two requests can't both take the last free place
-    int locked_game_count(Database &database, const std::string &owner_id, std::string &plan_id)
-    {
-        plan_id = *database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {owner_id}).front()[0];
-
-        std::string text = *database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND deleted_at IS NULL", {owner_id}).front()[0];
-        int count = 0;
-
-        std::from_chars(text.data(), text.data() + text.size(), count);
-
-        return count;
+        return {*row[0], *row[1], *row[2], *row[3], *row[4], *row[5], *row[6] == "t", row[7].value_or("")};
     }
 } // namespace
+
+/**
+ * Count the games of the plan of an account
+ */
+int ansekai::games::plan_game_count(Database &database, const std::string &owner_id)
+{
+    std::string text = *database.query("SELECT count(*) FROM games WHERE owner_id = $1 AND deleted_at IS NULL AND NOT " ANSEKAI_GAME_OF_A_JAM("games"), {owner_id}).front()[0];
+    int count = 0;
+
+    std::from_chars(text.data(), text.data() + text.size(), count);
+
+    return count;
+}
+
+/**
+ * Lock the account and count
+ */
+int ansekai::games::locked_game_count(Database &database, const std::string &owner_id, std::string &plan_id)
+{
+    plan_id = *database.query("SELECT plan FROM users WHERE id = $1 FOR UPDATE", {owner_id}).front()[0];
+
+    return plan_game_count(database, owner_id);
+}
 
 /**
  * Get the games of an account
@@ -68,9 +81,9 @@ std::vector<Game> ansekai::games::list_games(Database &database, const std::stri
 }
 
 /**
- * Create a game if the plan of the account has room for it
+ * Create a game if the plan of the account or the place of a jam has room for it
  */
-CreateGame ansekai::games::create_game(Database &database, const std::string &owner_id, const std::string &name,
+CreateGame ansekai::games::create_game(Database &database, const std::string &owner_id, const std::string &name, const std::string &jam,
                                        Game &game)
 {
     Transaction transaction(database);
@@ -79,7 +92,19 @@ CreateGame ansekai::games::create_game(Database &database, const std::string &ow
     int count = locked_game_count(database, owner_id, plan_id);
     auto limit = ansekai::auth::find_plan(plan_id)->game_limit;
 
-    if (limit && count >= *limit)
+    auto place = jam.empty() ? std::nullopt : ansekai::jams::place_of(database, owner_id, jam);
+
+    if (!jam.empty() && !place)
+    {
+        return CreateGame::UnknownJam;
+    }
+
+    if (place && !place->game_id.empty())
+    {
+        return CreateGame::JamPlaceTaken;
+    }
+
+    if (!place && limit && count >= *limit)
     {
         return CreateGame::LimitReached;
     }
@@ -98,6 +123,14 @@ CreateGame ansekai::games::create_game(Database &database, const std::string &ow
         }
 
         throw;
+    }
+
+    // Its limits are there from the start, its home hears them with the game
+    if (place)
+    {
+        ansekai::jams::put(database, owner_id, place->jam_id, game.id);
+        ansekai::jams::write_limits(database, game.id);
+        game.jam = place->jam_name;
     }
 
     transaction.commit();
@@ -152,9 +185,9 @@ bool ansekai::games::apply_game_limit(Database &database, const std::string &own
     bool changed = false;
     int index = 0;
 
-    for (const auto &row : database.query("SELECT id, locked_at IS NOT NULL FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY preferred_at DESC NULLS LAST, created_at, id", {owner_id}))
+    for (const auto &row : database.query("SELECT id, locked_at IS NOT NULL, " ANSEKAI_GAME_OF_A_JAM("games") " FROM games WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY preferred_at DESC NULLS LAST, created_at, id", {owner_id}))
     {
-        bool locked = limit && index++ >= *limit;
+        bool locked = *row[2] == "f" && limit && index++ >= *limit;
 
         if (locked != (*row[1] == "t"))
         {

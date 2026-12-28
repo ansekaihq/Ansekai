@@ -173,6 +173,22 @@ Needs the admin and starts a node. The games of an account here and there stand 
 - After 5.5 s the counts are in the database table `realtime_usage` and not counted twice.
 Side effects: direct `psql` through the inner `sql` helper (`subprocess` with `ADMIN` and `DATABASE`), edits `users.storage_bytes`, deletes a game row. Fragile spot: the fixed sleep of 5.5 s waits for the periodic flush of counters.
 
+### `Ansekai/backend/tests/e2e/jams.py` — game jams
+
+Has an itch.io of its own (`FakeItch` on `PORT + 46`): people by the code of a sign in, the page of a jam and its list of games. It only takes a code with the verifier whose hash went to the page before.
+
+#### `test_jams(admin, path)`
+The admin makes a jam and everything wrong in it is refused. Then the way over itch.io (another state, another account, a wrong code), the two ways in, one itch.io account once, places, closed, a new code, taking out and letting in, changed limits, the mail before the end, also of a jam of a weekend, a server that stopped between the limits and what follows them, and the end. Joining gives a place for one more game: the game in it has the limits of the jam, the other one what the plan gives, and there is no third. After the end the game without room in the plan waits, and the owner picks which one stays open. Limits are read from the pages of loops and rooms and tried with real loops.
+
+#### `test_jam_places(admin, path)`
+Three jams at once with limits of their own. A game goes into a place, straight from one jam into another and back to the plan, and has the limits of where it is at once: loops above them stop. What would leave the plan with a game too many is refused with the name of the game, and nothing changes. A locked game that goes into a place opens, a deleted one leaves it free. Eight new games at once fill one place once, and two games that go back to the plan at once find one place there.
+
+#### `test_jam_sign_up(admin, path)`
+With pre-registration on: the code of a jam makes an account at once, with email and with Google. Without it, with a wrong one, when the jam is full or the admin turned the email away, nothing changes. A code makes as many accounts as there are places, a new one starts over.
+
+#### `test_jam_nodes(admin, path)`
+A game made for a jam on another server has the limits there from its first moment, and its settings know the jams. A move to another jam, changing places and taking the owner out reach the server at once, with the locks. It ends the limits by itself when the main is away, and the loops above the plan stop.
+
 ### `Ansekai/backend/tests/e2e/website.py` — the site: setup, admin side, docs, status, pre-registration, numbers
 
 Several tests share a login: `test_setup` returns `(admin cookie, admin path)` and the runner hands them to the other tests ("needs admin"). The "admin path" is a hidden 16 hex character string that the admin must send in the `X-Ansekai-Admin` header; without it the admin routes answer 404 (they look like they do not exist). Headers `X-Ansekai-Client` (the visitor's IP told by the frontend) and `X-Ansekai-Frontend` (a secret proving the request came through the frontend) are faked by tests to act as a stranger from the internet.

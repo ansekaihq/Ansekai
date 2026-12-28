@@ -85,6 +85,12 @@ namespace ansekai::site
     // The same for someone who came with Google, the result is the state of its request: pending or rejected
     std::string pre_register_google(db::Database &database, const std::string &google_id, const std::string &email, const std::string &display_name);
 
+    // The admin turned this email away, not even a game jam lets it in
+    bool turned_away(db::Database &database, const std::string &email, const std::string &google_id = "");
+
+    // An account came another way than over the request, which waits for nothing any more
+    void close_request(db::Database &database, const std::string &email);
+
     // Where the request of a password that matches it stands, empty when there is none, a sign in that failed tells it
     std::string pre_registration_state(db::Database &database, const std::string &email, const std::string &password);
 

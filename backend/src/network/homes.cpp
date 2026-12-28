@@ -10,6 +10,7 @@
 #include "ansekai/game_mail/routes.hpp"
 #include "ansekai/games/games.hpp"
 #include "ansekai/http/collect.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/network/gossip.hpp"
 #include "ansekai/network/network.hpp"
@@ -315,11 +316,17 @@ namespace
 
         const auto &row = rows.front();
         auto text = [](const ansekai::db::Value &value) { return value ? json(*value) : json(nullptr); };
+        json jam_games = json::object();
+
+        for (const auto &game : database.query("SELECT id, extra_limits::text FROM games WHERE owner_id = $1 AND extra_limits <> '{}' AND deleted_at IS NULL", {user_id}))
+        {
+            jam_games[*game[0]] = json::parse(*game[1]);
+        }
 
         // The hold goes along, a node stops the games of a held account by itself; so do the overage limits, a node holds back its games by itself
         return {{"id", *row[0]},         {"email", text(row[1])},       {"displayName", *row[2]}, {"username", text(row[3])},
                 {"plan", std::string(ansekai::auth::find_plan(*row[4])->id)}, {"status", *row[5]},           {"statusUntil", text(row[6])}, {"statusReason", *row[7]},
-                {"spendRules", json::parse(*row[8])}, {"lockedGames", locked_games(database, user_id)}};
+                {"spendRules", json::parse(*row[8])}, {"jamGames", jam_games}, {"lockedGames", locked_games(database, user_id)}};
     }
 
     void store_user(Database &database, const json &user)
@@ -336,6 +343,25 @@ namespace
                        "status_reason = COALESCE($8, ''), spend_rules = $9::jsonb",
                        {text("id"), text("email"), text("displayName"), text("username"), text("plan"),
                         status == "suspended" || status == "banned" ? status : "active", text("statusUntil"), text("statusReason"), rules});
+    }
+
+    // What the jams of its games add to the plan, a game that isn't named has nothing more. A main that says nothing about jams changes nothing
+    void store_jam_games(Database &database, const std::string &user_id, const json &user)
+    {
+        if (user.contains("jamGames") && user["jamGames"].is_object())
+        {
+            database.query("UPDATE games SET extra_limits = COALESCE($2::jsonb -> id::text, '{}') WHERE owner_id = $1 AND extra_limits IS DISTINCT FROM COALESCE($2::jsonb -> id::text, '{}')",
+                           {user_id, user["jamGames"].dump()});
+        }
+    }
+
+    // An older node answers without saying that it took the limits of the jams. Its account counts as not delivered, so it hears them once it is updated
+    bool took_jam_games(const json &user, const Answer &answer)
+    {
+        auto games = user.find("jamGames");
+        json said = ansekai::core::parse_json(answer.body);
+
+        return games == user.end() || games->empty() || (said.is_object() && said.value("jamGames", json(false)) == json(true));
     }
 
     // The main calls these on a node, each with a ticket for exactly what it does
@@ -367,9 +393,10 @@ namespace
                        "ON CONFLICT (id) DO NOTHING",
                        {ticket->game, ticket->user, text_field(game, "name"), text_field(game, "createdAt"),
                         text_field(game, "apiKey"), settings->node_name, text_field(game, "region")});
+        store_jam_games(database, ticket->user, body["owner"]);
         transaction.commit();
 
-        return {.status = 201, .body = "{}"};
+        return {.status = 201, .body = json{{"jamGames", true}}.dump()};
     }
 
     // A game the main gave up on, nobody ever saw it ready
@@ -453,6 +480,7 @@ namespace
         auto &database = ansekai::db::thread_connection();
 
         store_user(database, body);
+        store_jam_games(database, ticket->user, body);
         ansekai::loops::apply_plan(ticket->user);
 
         // The games of the account that the main locked for the game limit of its plan, or let go
@@ -483,7 +511,7 @@ namespace
 
         ansekai::players::follow_hold(database, ticket->user);
 
-        return {.body = "{}"};
+        return {.body = json{{"jamGames", true}}.dump()};
     }
 
     // Every region with its servers, the panel offers them when a game is created
@@ -961,6 +989,18 @@ std::optional<Response> ansekai::network::homes::forward(const Request &request)
         return answer.error();
     }
 
+    // Only the main knows the jams of the account, the settings of a game pick one of them
+    if (request.path == "/api/game" && answer->status == 200 && request.header("Authorization").empty())
+    {
+        json body = ansekai::core::parse_json(answer->body);
+
+        if (body.is_object() && body.contains("game") && body["game"].is_object())
+        {
+            body["game"].update(ansekai::jams::choice_of(ansekai::db::thread_connection(), user->id, user->plan, game));
+            answer->body = body.dump(-1, ' ', false, json::error_handler_t::replace);
+        }
+    }
+
     return passed_on(std::move(*answer));
 }
 
@@ -1146,8 +1186,9 @@ std::optional<Response> ansekai::network::homes::open_remote(Database &database,
         remote_keys.emplace(*row[3], home);
     }
 
+    json owner = user_json(database, *row[5]);
     json body = {{"game", {{"id", *row[0]}, {"name", *row[1]}, {"createdAt", *row[2]}, {"apiKey", *row[3]}, {"region", *row[4]}}},
-                 {"owner", user_json(database, *row[5])}};
+                 {"owner", owner}};
     auto answer = call_member(home, "POST", "/api/network/games", body.dump(), "application/json", member_ticket("create", *row[5], game_id, home, kForwardTicket));
 
     if (!answer || answer->status != 201)
@@ -1159,9 +1200,12 @@ std::optional<Response> ansekai::network::homes::open_remote(Database &database,
     database.query("UPDATE games SET state = 'ready' WHERE id = $1", {game_id});
 
     // The home took the account with the game, as it was then
-    database.query("INSERT INTO account_deliveries (user_id, home, revision) SELECT id, $2, account_revision FROM users WHERE id = $1 "
-                   "ON CONFLICT (user_id, home) DO UPDATE SET revision = GREATEST(account_deliveries.revision, EXCLUDED.revision)",
-                   {*row[5], home});
+    if (took_jam_games(owner, *answer))
+    {
+        database.query("INSERT INTO account_deliveries (user_id, home, revision) SELECT id, $2, account_revision FROM users WHERE id = $1 "
+                       "ON CONFLICT (user_id, home) DO UPDATE SET revision = GREATEST(account_deliveries.revision, EXCLUDED.revision)",
+                       {*row[5], home});
+    }
 
     return std::nullopt;
 }
@@ -1236,7 +1280,7 @@ bool ansekai::network::homes::deliver_account(Database &database, const std::str
     json user = user_json(database, user_id);
     auto answer = call_member(home, "POST", "/api/network/users", user.dump(), "application/json", member_ticket("user", user_id, std::string(kMainTicket), home, kForwardTicket));
 
-    if (!answer || answer->status != 200)
+    if (!answer || answer->status != 200 || !took_jam_games(user, *answer))
     {
         return false;
     }

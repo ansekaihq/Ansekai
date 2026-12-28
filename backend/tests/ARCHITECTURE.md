@@ -314,6 +314,15 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 - Node script (no test function; the whole script is one check, started by a Python suite): Node bridge to the panel's Kumi compiler. [part 2](../../guide/en/backend-tests/part-2.md#ansekaibackendtestse2ekumimjs--node-bridge-to-the-panels-kumi-compiler)
 
+### `e2e/jams.py`
+
+- `test_jams`: Proves the game jams: the admin makes them, itch.io says who somebody is, two ways in, the one game more they give, and their end.
+- `test_jam_places`: Several jams at once, the owner picks which game is for which one, and the plan never holds a game too many.
+- `test_jam_sign_up`: The code of a jam opens the door while pre-registration is on, nothing else does.
+- `test_jam_nodes`: The limits reach a game on another server and end there.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jams)
+
 ### `e2e/kumi.py`
 
 - `test_kumi`: Inner helpers `panel`, `detail`, `rpc`. Proves: the docs have a `kumi` page and the `luau` page points at it; `SUM` compiles without problems; a plugin created from a graph keeps graph and source as saved; publish makes handler `sum`; the version has `kumi: True`; `sum(4)` returns 10 and `sum(500)` ...

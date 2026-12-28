@@ -73,13 +73,15 @@ Yollar bu klasöre göredir. Her migration'ın "Dosyalar" başlığı altında b
 | `199` | Mail hakkındaki sayfa: QR kodlar, yazı tipleri ve bir URL'den gelen ya da yüksekliği olan resimler | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `200` | Gün gün kullanım, odalar loop'lardan ayrı | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `201` | Planlar sayfası: Costs sayfası | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `202` | Game jam'ler, üyeleri ve itch.io hesapları | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
+| `203` | Planlar ve admin tarafı sayfaları: game jam'ler | [Bölüm-2, Dosyalar](part-2.md#dosyalar) |
 | `146`, `150` ile `152`, `156`, `157` | Room bitiş bayrağı, world'ler, room world'leri, kick şüphesi, hile logları, ilgi yarıçapı | [bölüm 2, Dosyalar](part-2.md#dosyalar) |
 | Sabitler ve sınırlar | İzin verilen değerler (tick hızları, token günleri, kick şüphesi...) | [bölüm 1](part-1.md#ayarlar-sabitler-ve-limitler), [bölüm 2](part-2.md#ayarlar-sabitler-ve-sınırlar) |
 | Tuzaklar | Yazılmış bir migration'ı düzenleyince ne bozulur | [bölüm 1](part-1.md#dikkat-edilecekler), [bölüm 2](part-2.md#isıran-şeyler) |
 | Tarifler | Yeni tablo, docs değişikliği, Scylla tablosu, CHECK genişletme | [bölüm 1](part-1.md#nasıl-değiştirilir), [bölüm 2](part-2.md#nasıl-değiştirilir) |
 | Bütün modülün tasarımı | Akışlar, kilitler, hata, testler | [ARCHITECTURE.tr.md](../../../backend/migrations/ARCHITECTURE.tr.md) |
 
-Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 201". `backend/migrations` klasöründe 001 ile 201 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
+Not: bölüm 1 başlığı "001 ile 127", bölüm 2 "128 ile 203". `backend/migrations` klasöründe 001 ile 203 arası dosyalar var. Bölüm 1 bazı yerlerde migration'ları grup halinde yazar (örneğin `096`/`098`, `104` ile `107`); numarayı grup başlığında arayın.
 
 ## Temel kavramlar
 

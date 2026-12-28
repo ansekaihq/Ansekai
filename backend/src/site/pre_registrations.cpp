@@ -231,6 +231,22 @@ std::string ansekai::site::pre_register_google(Database &database, const std::st
 }
 
 /**
+ * Did the admin turn an email away
+ */
+bool ansekai::site::turned_away(Database &database, const std::string &email, const std::string &google_id)
+{
+    return !database.query("SELECT 1 FROM pre_registrations WHERE status = 'rejected' AND (email = $1 OR (google_id = $2 AND $2 <> ''))", {email, google_id}).empty();
+}
+
+/**
+ * Nobody has to decide about a request any more
+ */
+void ansekai::site::close_request(Database &database, const std::string &email)
+{
+    database.query("UPDATE pre_registrations SET status = 'approved', password_hash = NULL, decided_at = now() WHERE email = $1 AND status = 'pending'", {email});
+}
+
+/**
  * Where a request stands
  */
 std::string ansekai::site::pre_registration_state(Database &database, const std::string &email, const std::string &password)

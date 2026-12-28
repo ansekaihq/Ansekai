@@ -38,7 +38,7 @@ The module answers "who is asking, and what may they do?". Headers are in `backe
 | `second_factor.cpp` | admin TOTP and recovery codes, second-step tickets | `Database`, `crypto`, `limits` (tries of the admin), `site` (admin, alerts, secrets) |
 | `deploy_keys.cpp` | key CRUD, allow-list, `deploy_user` | `Database`, `games`, `network::homes`, `mail` |
 | `plans.cpp` | plan limits, global unlimited flag | nothing |
-| `routes.cpp` | HTTP handlers, limiter, `request_user`, `refuse_held` | all of the above, `site`, `oauth`, `limits`, `network::homes` |
+| `routes.cpp` | HTTP handlers, limiter, `request_user`, `refuse_held` | all of the above, `site`, `jams`, `oauth`, `limits`, `network::homes` |
 
 Rule: the lower parts (`crypto`, `accounts`, `plans`) know nothing about HTTP. Only `routes.cpp`, `second_factor.cpp` and `deploy_keys.cpp` talk HTTP.
 
@@ -64,7 +64,7 @@ POST /api/auth/register/code
    |<-- 201 {user} + Set-Cookie ansekai_session + ansekai_device
 ```
 
-If the site setting `pre_registration` is on, `register_code` hands the data to `site::pre_register` and no account is made until the admin lets it in.
+If the site setting `pre_registration` is on, `register_code` hands the data to `site::pre_register` and no account is made until the admin lets it in. The code of a game jam is the one way around that: with `jam` and `jamCode` in the body, or in the cookie `ansekai_jam` on the way over Google, the account is made at once when `jams::lets_in` says yes and `site::turned_away` says no. After that `site::close_request` closes a request that still waited and `jams::came_in` counts one more, see [the codes of jams](../../../guide/en/backend-jams/part-1.md#codes).
 
 ### 2.2 Sign in
 
@@ -129,7 +129,7 @@ change_email_code : (Google-only accounts: current-address code first) -> check_
 | Placeholder hash | Memory: a function-local static in `waste_password_check` | Made on first use. |
 | "Everyone unlimited" flag | Memory: `std::atomic<bool>` in `plans.cpp` | Set by `site` from settings. |
 | Plan table (also how many mail accounts a game connects) | Code: `kPlans`, `kUnlimitedPlan` | Changing a limit needs a new build. |
-| Cookies | Browser: `ansekai_session`, `ansekai_oauth_state`, `ansekai_device` | All `HttpOnly`, `SameSite`; `Secure` when `secure_cookies`. |
+| Cookies | Browser: `ansekai_session`, `ansekai_oauth_state`, `ansekai_jam` (the jam somebody came for, on the way over Google), `ansekai_device` | All `HttpOnly`, `SameSite`; `Secure` when `secure_cookies`. |
 
 No files are used by the module itself. Which migration made each table other than `email_codes`: (unclear: not traced).
 

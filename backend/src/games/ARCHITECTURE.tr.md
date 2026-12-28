@@ -26,7 +26,7 @@ Oyun oluşturma:
 POST /api/games -> create()
   clean_name, homes::place
   Transaction (dış)
-     create_game (iç = SAVEPOINT): kullanıcı satırını kilitle, say, INSERT
+     create_game (iç = SAVEPOINT): kullanıcı satırını kilitle, say (ya da bir jam'in boş yeri), INSERT
      UPDATE games SET home, region, state
   commit  (satır kilidi açılır)
   home uzakta mı? homes::open_remote -> olduysa: state ready (201)
@@ -48,6 +48,7 @@ Oyun limiti:
 ```
 apply_game_limit: kullanıcıyı kilitle, oyunları sırala (preferred_at DESC NULLS LAST, created_at, id),
    ilk N açık, kalanı locked_at=now(); değiştiyse: account_revision+1
+   süren bir game jam'in yerindeki oyun sayılmaz ve açık kalır (ANSEKAI_GAME_OF_A_JAM)
 enforce_game_limit: değiştiyse -> kilitliler için loops::stop_game, players::follow_hold
 ```
 

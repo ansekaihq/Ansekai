@@ -49,7 +49,7 @@ Panel route'larını kaydeder (aşağıda `loops.cpp` altındaki tabloya bakın)
 Yeniden başlatmadan sonra loop'ların belleği gider, ama sahibi onları açık tutmuştu (veritabanında `running = true`). Bu fonksiyon onları yeniden başlatır. Başlangıçta `main.cpp` içinden thread bağlantısıyla bir kez çağrılır. Yan etkiler: veritabanı okuması, yeni Instance'lar, zamanlayıcı girdileri.
 
 #### `apply_plan(const std::string &owner_id)`
-Bir hesabın planı değiştikten sonra çalıştırılır. Yeni planın izin vermediği loop'ları durdurur ve hızları düşürür. Çağıranlar: `billing/billing.cpp`, `games/routes.cpp`, `network/homes.cpp`, `site/site.cpp`.
+Bir hesabın planı ya da bir game jam'in ona ekledikleri değiştikten sonra çalıştırılır. Yeni planın izin vermediği loop'ları durdurur ve hızları düşürür. Çağıranlar: `billing/billing.cpp`, `games/routes.cpp`, `jams/jams.cpp`, `network/homes.cpp`, `site/site.cpp`.
 
 #### `stop_game(const std::string &game_id, const std::string &reason = "the game is stopped")`
 Bir oyunun çalışan her loop'unu ve ayrıca oyunun room'larını durdurur. `reason` (sebep), sahibi nedenini görsün diye `last_error` olarak kaydedilir. Çağıranlar: `games/limit.cpp`, `usage/spend.cpp` (sebep "the overage limit is reached"), `games/routes.cpp` (oyun silindi), `network/homes.cpp`.
@@ -194,11 +194,8 @@ Uç durum: hiç başlamamış bir stopping instance, durmadan önce yine de star
 #### `text_field(const json&, const char*)`
 Bir anahtarın string değerini döndürür; anahtar yoksa ya da string değilse "" döner.
 
-#### `plan_of(Database&, game_id)`
-Sahibin planını tek bir join ile (`games` ile `users`) okur ve `auth::Plan` döndürür. `find_plan` sonucunu kontrol etmeden dereference eder: bilinmeyen bir plan adı tanımsız davranış (undefined behavior) olurdu (bunun olup olamayacağı belirsiz).
-
 #### `compiled_limit(int rate, const Plan&)`
-`rate` değerini 1 .. min(planın en yüksek tick hızı, `kMaxTickRate`) aralığına sıkıştırır (clamp).
+`rate` değerini 1 .. min(planın en yüksek tick hızı, `kMaxTickRate`) aralığına sıkıştırır (clamp). Plan, bu dosyanın her yerinde olduğu gibi [`jams::plan_of`](../backend-jams/part-1.md#plan_ofdatabase-game_id)'tan gelir: sahibin planı, bu oyunun game jam'inin ekledikleriyle.
 
 #### `compile_version(Database&, loop_id, version)`
 Yayımlanmış bir sürümün bytecode'unu `plugins::compiled` üzerinden, `loop <id> <sürüm>` anahtarıyla döndürür: bütün sunucunun paylaştığı cache'ten ya da `loop_versions.source` derlenerek. Satır yoksa ya da derleme başarısızsa `nullptr` döner. Sürümler yazıldıktan sonra asla değişmez, cache'lemenin güvenli olmasının nedeni budur.
@@ -314,7 +311,7 @@ Bekleyen satırları alır ve `logs::write(database, "loop", lines)` çağırır
 | `kBudgetWindow` | 1 s | Oyun başına bütçenin penceresi |
 | `kStopCheck` | 5 ms | Duran bir loop'un yeniden kontrol gecikmesi |
 | `kStartedMessage` | "started" | İlk log satırı |
-| plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | `auth::Plan` içinden | Oyun başına çalışan loop'lar, hız ve saniyedeki ms |
+| plan: `max_loops`, `max_tick_rate`, `loop_budget_ms` | `auth::Plan`, `jams::plan_of`'tan | Oyun başına çalışan loop'lar, hız ve saniyedeki ms; bir game jam ilk ikisini yükseltebilir |
 
 ## Dikkat edilecek tuzaklar
 
@@ -328,13 +325,13 @@ Bekleyen satırları alır ve `logs::write(database, "loop", lines)` çağırır
 - 2000'den fazla log beklerse sessizce kaybolur, loop başına saniyede 20 satırı aşanlar atılır.
 - `panel_create` ve `panel_save` derlemez; yalnızca `publish` ve `test` derler.
 - `compile_version` (loop, sürüm) ile cache'ler; mevcut bir sürüm satırını asla değiştirmeyin.
-- `plan_of` ve `check_code`/`panel_test`, optional değerleri kontrol etmeden dereference eder.
+- `check_code` ve `panel_test`, optional değerleri kontrol etmeden dereference eder.
 - `ANSEKAI_LOOP_COLUMNS` sırasına `loop_json` ve `panel_detail` içinde indeksle güvenilir (source indeks 7, graph indeks 8).
 
 ## Nasıl değiştirilir
 
 1. **Yeni bir panel route'u ekleme** (örneğin "loop'u çoğalt"): `loops.cpp` dosyasının anonim namespace'inde `Response panel_duplicate(const Request&)` yazın, `read_panel_call` ile başlayın ve `add_routes` içinde `add("/api/game/loops/duplicate", panel_duplicate)` ile kaydedin. Route'u panel frontend'inde belgeleyin (bu bölümün dışında).
-2. **Bir limiti değiştirme** (en çok loop, tick hızı üst sınırı, tutulan sürümler): `loops.cpp` başındaki ilgili `k...` sabitini düzenleyin. Plana bağlı limitler burada değil, `auth/plans` içinde (`Plan` alanları) durur.
+2. **Bir limiti değiştirme** (en çok loop, tick hızı üst sınırı, tutulan sürümler): `loops.cpp` başındaki ilgili `k...` sabitini düzenleyin. Plana bağlı limitler burada değil, `auth/plans` içinde (`Plan` alanları) durur. Onları `jams::plan_of` ile okuyun, tek başına `find_plan` game jam'leri bilmez.
 3. **Loop JSON'una yeni bir alan ekleme**: sütunu `ANSEKAI_LOOP_COLUMNS` SONUNA ekleyin (bu yüzden `panel_detail` içindeki 7 ve 8 indeksleri kaydırılmalıdır) ve `loop_json` içinde okuyun; canlı bir sayaçsa `stats_of` içine ekleyin (önce `Instance` içine bir atomic ekleyin).
 4. **Kod için yeni bir faz ya da tick girdisi ekleme**: `plugins::Tick` yapısını genişletin (plugins modülünde), `Host::step` içinde doldurun ve `Host::work` içinden `step` fonksiyonunu yeni faz adıyla çağırın.
 5. **Loop'ları yeni bir durumda durdurma** (örneğin yeni bir hesap durumu): bunu tespit eden yerden `ansekai::loops::stop_game(game_id, "reason")` ya da `stop_games_of(owner)` çağırın; Host'a doğrudan dokunmayın.

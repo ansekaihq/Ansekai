@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 201 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 203 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 201, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 203, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -337,6 +337,12 @@ Creates `usage_days` with a row for each game and day (UTC): the numbers of the 
 ### `201_costs_docs.sql`: the docs of Costs
 Changes `plans-and-billing` with `replace`: a section **Costs** below the bill, with what each service counts and what the page can't tell.
 
+### `202_jams.sql`: game jams
+Creates `jams` (name, link, code, the four limits, places, end), `jam_members` (who joined, how, with which itch.io account, and `game_id`, the game in the place the jam gives; a game is in one place at most) and `itch_accounts` (one itch.io account for one account here). Adds `games.extra_limits`, what the jam of a game adds to the plan with the second it ends, `users.jams_unsettled`, the mark of an account whose loops and other servers don't follow yet, and `site_settings.itch_client_id`.
+
+### `203_jams_docs.sql`: the docs of game jams
+Changes `plans-and-billing` and `admin-side` with `replace`: what participants get, how they join and pick the game for a jam, and how the admin adds a jam.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -368,7 +374,7 @@ Changes `plans-and-billing` with `replace`: a section **Costs** below the bill, 
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `202_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `204_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

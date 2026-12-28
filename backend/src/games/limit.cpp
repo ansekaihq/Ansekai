@@ -8,11 +8,17 @@
  */
 void ansekai::games::enforce_game_limit(db::Database &database, const std::string &owner_id)
 {
-    if (!apply_game_limit(database, owner_id))
+    if (apply_game_limit(database, owner_id))
     {
-        return;
+        stop_locked_games(database, owner_id);
     }
+}
 
+/**
+ * Stop what the locked games of an account run here
+ */
+void ansekai::games::stop_locked_games(db::Database &database, const std::string &owner_id)
+{
     for (const auto &row : database.query("SELECT id FROM games WHERE owner_id = $1 AND locked_at IS NOT NULL AND deleted_at IS NULL", {owner_id}))
     {
         ansekai::loops::stop_game(*row[0]);

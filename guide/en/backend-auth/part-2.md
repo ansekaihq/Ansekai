@@ -53,11 +53,12 @@ The file starts with usings, constants, then an anonymous namespace with private
 #### Constants (top of file)
 - `kSessionCookie` `"ansekai_session"`: the session cookie name.
 - `kStateCookie` `"ansekai_oauth_state"`: holds the random `state` of a Google sign in.
+- `kJamCookie` `"ansekai_jam"`: the game jam somebody came for on the way over Google, as `<name>.<code>`.
 - `kDeviceCookie` `"ansekai_device"`: the "known browser" cookie.
 - `kSessionSeconds` 30 days: session cookie lifetime.
 - `kDeviceDays` 180: how long a known browser is remembered.
 - `kDevicesKept` 10: how many browsers one account remembers.
-- `kStateSeconds` 10 minutes: life of the Google state cookie.
+- `kStateSeconds` 10 minutes: life of the Google state cookie and of the jam cookie.
 - `kMinPasswordSize` 8, `kMaxPasswordSize` 128, `kMaxNameSize` 80, `kMaxAvatarSize` 256 KiB, `kStateSize` 32 (random bytes for the state).
 - `kLoginWindow` 15 minutes, `kLoginsFromOne` 10, `kLoginsFromAll` 50, `kLoginsFew` 3: wrong passwords of one account (see `guesses`).
 - `kSignUps` 30 and `kSignUpsOfLine` 100: sign ups of one address and of one whole line of IPv6 in an hour (see `too_many_sign_ups`).
@@ -72,7 +73,7 @@ Makes a new random token, stores its hash in `login_devices` for the account, de
 Builds the 403 response `{error:"account_banned", until: <date or null>}`. Callers: `login`, `login_code`, `reset_password`.
 
 #### `user_json(user)`
-The JSON the panel gets about an account: `id`, `email`, `displayName`, `plan`, `gameLimit` (null = unlimited), `isAdmin`, `hold` (status and until, or null), `lockedGames` (games locked because of the plan's game limit), `paymentFailed` (a subscription is `past_due`), `lockedByPayment` (the last subscription is past due or ended after being past due), `adminPath` (only for the admin: the hidden admin URL path from site settings) and `avatar` (a URL `/api/account/avatar?v=<ms>` or null; the version number is the time of upload so browsers can cache it forever). It runs several queries. `find_plan(user.plan)` returns an `std::optional<Plan>` and it is dereferenced without a check, so an unknown plan id would be undefined behavior (unclear: whether the database prevents that). Callers: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
+The JSON the panel gets about an account: `id`, `email`, `displayName`, `plan`, `gameLimit` (the places of the plan and one for each running game jam the account is in, null = unlimited), `jamPlaces` (the places of jams without a game yet) and `custom` (what it has while a jam runs, or null), both from `jams::standing_of`, `isAdmin`, `hold` (status and until, or null), `lockedGames` (games locked because of the plan's game limit), `paymentFailed` (a subscription is `past_due`), `lockedByPayment` (the last subscription is past due or ended after being past due), `adminPath` (only for the admin: the hidden admin URL path from site settings) and `avatar` (a URL `/api/account/avatar?v=<ms>` or null; the version number is the time of upload so browsers can cache it forever). It runs several queries. `find_plan(user.plan)` returns an `std::optional<Plan>` and it is dereferenced without a check, so an unknown plan id would be undefined behavior (unclear: whether the database prevents that). Callers: `signed_in`, `change_name`, `change_avatar`, `remove_avatar`, `me`.
 
 #### `text_field(body, name)`
 Reads a string field from JSON; missing or not a string gives `""`. Used everywhere so a wrong type never throws.
@@ -93,7 +94,7 @@ Counts sign ups in a static `Limiter`: 30 in an hour from one address (a class s
 Step 1 of sign up. Refuses if login is off in config (`login_disabled`) or sign up is off in site settings (`signup_disabled`), body is not JSON object (`invalid_request`), email empty after `normalize_email` (`invalid_email`), password not 8..128 bytes (`invalid_password`), display name longer than 80 (`invalid_name`), or the terms box is not ticked (`terms_required`, via `site::accepted_terms`). With no name, the part of the email before `@` is used. Then `too_many_sign_ups` may refuse with 429 `too_many_codes`. It then checks whether the email is taken and ALWAYS hashes the password (so timing tells nothing). If taken, `send_taken` mails the owner "you already have an account"; if free, `send_code(kSignUp, {email,"",name,hash})` stores the waiting data and mails a code. Both answer 202 the same way, so nobody learns which emails have accounts. No account is created yet.
 
 #### `register_code(config, request)` — POST /api/auth/register/code
-Step 2. Same switches checks, then `check_code(kSignUp, ticket, code)`. If pre-registration is on in site settings, it records the terms acceptance and hands the data to `site::pre_register` (the admin lets accounts in by hand). Otherwise `create_user_hashed`; null means the email was taken meanwhile (409 `email_taken`). On success it records the acceptance, mails the welcome mail, and returns `signed_in(config, user, 201)`.
+Step 2. Same switches checks, then `check_code(kSignUp, ticket, code)`. If pre-registration is on in site settings, it records the terms acceptance and hands the data to `site::pre_register` (the admin lets accounts in by hand). The code of a game jam is such a yes for everybody who has it: with `jam` and `jamCode` in the body that `jams::lets_in` takes (see [Codes](../backend-jams/part-1.md#codes)), and an email that isn't `site::turned_away`, the account is made at once. It is made with `create_user_hashed`; null means the email was taken meanwhile (409 `email_taken`). On success it records the acceptance (with the detail `jam` for who came in with a code), closes a request that still waited (`site::close_request`), counts who came in with a code (`jams::came_in`), mails the welcome mail, and returns `signed_in(config, user, 201)`.
 
 #### `picture_type(bytes)`
 Looks at the first bytes: PNG signature, JPEG `ff d8 ff`, or `RIFF....WEBP`. Returns the mime type or nothing. The claimed Content-Type is not trusted.
@@ -158,11 +159,14 @@ Requires a JSON content type (against cross-site forms). Deletes the session row
 #### `me(request)` — GET /api/auth/me
 401 if not signed in, else `{user: ..., hasPassword}`. The panel uses `hasPassword` to know whether to ask for the password before an email change.
 
-#### `google_start(config)` — GET /api/auth/google
-Redirects to the Google login URL with a fresh random `state`, and sets the state cookie for 10 minutes. If sign in is closed redirects to `/login?error=login_disabled`; if no Google client id is configured, `google_not_configured`. Not a Blocking route (no database).
+#### `jam_in(request)`
+The name and the code out of the cookie `ansekai_jam`, both empty without it. Caller: `google_callback`.
+
+#### `google_start(config, request)` — GET /api/auth/google
+Redirects to the Google login URL with a fresh random `state`, and sets the state cookie for 10 minutes. With `jam` and `jamCode` in the query that look like a name and a code (`jams::path_of`) it also sets the cookie `ansekai_jam` for 10 minutes. Without them it clears that cookie, else a sign in without a jam would end on the page of an earlier one. If sign in is closed redirects to `/login?error=login_disabled`; if no Google client id is configured, `google_not_configured`. Not a Blocking route (no database).
 
 #### `google_callback(config, request)` — GET /api/auth/google/callback
-Every failure redirects to `/login?error=<code>` and clears the state cookie (lambda `failed`). Steps: sign in open; `state` query equals the state cookie (proves the same browser); `google_profile` exchanges the `code` for the profile; normalize email, name defaults to the email prefix. Sign up closed and the Google id is new gives `signup_disabled`. Pre-registration on, and Google id and email both new: `site::pre_register_google` and fail with `pre_registration_pending` or `pre_registration_rejected`. Then `google_user` finds or creates the account (`EmailTaken` gives `email_taken`). A first time sign in records terms acceptance. Banned gives `account_banned`. If a second step is needed it redirects to `/login?second=<ticket>`. Else it sends the sign in mail, creates a session and redirects to `/dashboard` with three cookies (state cleared, session, device).
+Every failure redirects to `/login?error=<code>` and clears the state cookie (lambda `failed`). Steps: sign in open; `state` query equals the state cookie (proves the same browser); `google_profile` exchanges the `code` for the profile; normalize email, name defaults to the email prefix. Sign up closed and the Google id is new gives `signup_disabled`. Pre-registration on, and Google id and email both new: the jam of the cookie lets it in like in `register_code` (`site::turned_away` also looks at the Google id here), else `site::pre_register_google` and fail with `pre_registration_pending` or `pre_registration_rejected`. Then `google_user` finds or creates the account (`EmailTaken` gives `email_taken`). A first time sign in records terms acceptance, closes a request that still waited (`site::close_request`) and, while pre-registration is on, counts for the jam (`jams::came_in`). Banned gives `account_banned`. If a second step is needed it redirects to `/login?second=<ticket>`. Else it creates a session, sends the sign in mail and redirects to `/jam/<name>?code=<code>` when the cookie names a jam (`jams::path_of`), otherwise to `/dashboard`, with four cookies (state and jam cleared, session, device).
 
 #### `ansekai::auth::signed_in(config, user, status)` (public)
 Creates a session in the database and returns a response with `{user}` and two cookies: session and device. When the password changed since `user` was read there is no session, the answer is 410 `code_expired`. Used by register, login, reset, and the second step.
@@ -276,7 +280,7 @@ Registers POST `/api/auth/login/second`, GET `/api/admin/second-factor`, POST `.
 |---|---|---|
 | `kSessionSeconds` | 30 days | session cookie life |
 | `kDeviceDays` / `kDevicesKept` | 180 days / 10 | known browsers |
-| `kStateSeconds` | 10 min | Google state cookie |
+| `kStateSeconds` | 10 min | Google state cookie and jam cookie |
 | `kMinPasswordSize` / `kMaxPasswordSize` | 8 / 128 bytes | password length |
 | `kMaxNameSize` | 80 | display name length |
 | `kMaxAvatarSize` | 256 KiB | avatar upload |

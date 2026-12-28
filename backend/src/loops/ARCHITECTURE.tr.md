@@ -89,7 +89,7 @@ Loglar: `Host::log` -> `logs_` (en çok 2000) -> periyodik `flush_logs` -> `logs
 - Kontrol ettikleri: her id SQL'den önce uuid biçiminde mi (`is_uuid`); oyun kullanıcıya ait mi (`games::find_game`); loop o oyuna ait mi; JSON content type ve nesne gövde; ad uzunluğu 64 ve `data::valid_key`; kaynak en çok 64 KiB; graf geçerliliği; tick rate plana göre; loop sayısı en çok 50; SQL her zaman parametreli.
 - Kullanıcının Luau kodu plugin sandbox'ında çalışır: tick başına zaman bütçesi, bellek sınırı (`LoopMachine` üzerinden) ve yalnızca o oyunun veri erişimi (`find_access_by_id(..., "plugins")`).
 - `test` route'unun değişiklikleri geri alınır (Transaction hiç commit edilmez, `HeldChanges` atılır).
-- (unclear: `plan_of`, `check_code` ve `panel_test` opsiyonel değerleri kontrolsüz dereference eder.)
+- (unclear: `check_code` ve `panel_test` opsiyonel değerleri kontrolsüz dereference eder.)
 
 ## Performans limitleri
 
@@ -105,7 +105,7 @@ Tüm oyunlar için paylaşılan 4 pool thread'i, bir oyun için 2'si; 1024 kuyru
 ## Nasıl eklenir / değiştirilir
 
 1. Yeni panel route'u: anonim namespace'te `Response panel_x(const Request&)` yaz, `read_panel_call` ile başla, `add_routes` içinde `add("/api/game/loops/x", panel_x)` ile kaydet.
-2. Limit değiştir: `loops.cpp` başındaki `k...` sabitini düzenle; plan limitleri `auth::Plan` içindedir.
+2. Limit değiştir: `loops.cpp` başındaki `k...` sabitini düzenle; plan limitleri `auth::Plan` içindedir, `jams::plan_of` onları oyunun game jam'inin ekledikleriyle verir.
 3. Yeni JSON alanı: sütunu `ANSEKAI_LOOP_COLUMNS`'un SONUNA ekle, `panel_detail`'deki source/graph indekslerini (7, 8) kaydır, `loop_json`'da oku. Eski migration'ı asla değiştirme; şema için yenisini ekle.
 4. Yeni faz veya tick girdisi: `plugins::Tick`'i genişlet, `Host::step`'te doldur, `Host::work`'ten yeni faz adıyla `step` çağır.
 5. Yeni durumda loop durdur: durumu gören koddan `loops::stop_game` veya `stop_games_of` çağır.

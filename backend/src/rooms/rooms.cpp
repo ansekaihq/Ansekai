@@ -8,6 +8,7 @@
 #include "ansekai/core/json.hpp"
 #include "ansekai/core/thread_pool.hpp"
 #include "ansekai/data/data.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/link/sessions.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/network/homes.hpp"
@@ -2594,7 +2595,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
     std::ranges::transform(options.players, options.players.begin(), [](const std::string &player) { return ansekai::db::id(player); });
 
     auto rows = database.query("SELECT t.id, t.live_version, t.tick_rate, t.max_players, t.empty_close, t.lifetime, u.plan, t.mode, t.delivery, t.encryption, t.key_exchange, "
-                               "v.world_hash, t.kick_suspicion, t.interest_radius, t.sync_objects::text FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
+                               "v.world_hash, t.kick_suspicion, t.interest_radius, t.sync_objects::text, g.extra_limits::text FROM room_templates t JOIN games g ON g.id = t.game_id JOIN users u ON u.id = g.owner_id "
                                "LEFT JOIN room_template_versions v ON v.template_id = t.id AND v.version = t.live_version WHERE t.game_id = $1 AND t.name = $2",
                                {game_id, template_name});
 
@@ -2610,7 +2611,7 @@ std::expected<std::string, std::string> ansekai::rooms::open(Database &database,
         return std::unexpected("template_not_published");
     }
 
-    auto plan = *ansekai::auth::find_plan(*row[6]);
+    auto plan = ansekai::jams::lifted(*ansekai::auth::find_plan(*row[6]), *row[15]);
     auto settings = ansekai::site::settings();
     auto regions = regions_of(database, game_id);
     std::string region = options.region.empty() ? regions.front() : options.region;

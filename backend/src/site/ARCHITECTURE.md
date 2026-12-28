@@ -115,6 +115,7 @@ admin buttons: POST routes edit rows and return overview(); "check" runs both on
 
 ```
 sign up (pre_registration on) -> pre_register -> pre_registrations(pending) + mail
+  with the code of a game jam -> users row at once, not for one the admin turned_away; close_request -> a pending request is approved
 admin decide approve -> users row (or auth::google_user) -> approved + mail
 user asks plan -> plan_requests(pending, one per user) + mail to admins
 admin decide approve -> billing::give_plan -> approved

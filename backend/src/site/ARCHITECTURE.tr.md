@@ -115,6 +115,7 @@ admin düğmeleri: POST route'ları satırları değiştirir ve overview() döne
 
 ```
 kayıt (pre_registration açık) -> pre_register -> pre_registrations(pending) + e-posta
+  bir game jam'in koduyla -> users satırı hemen, admin'in turned_away dediğine değil; close_request -> bekleyen istek approved olur
 admin decide approve -> users satırı (ya da auth::google_user) -> approved + e-posta
 kullanıcı plan ister -> plan_requests(pending, kullanıcı başına bir) + admin'lere e-posta
 admin decide approve -> billing::give_plan -> approved

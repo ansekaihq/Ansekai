@@ -86,7 +86,7 @@ Per-member counters since start: `calls`, `failed`, `average_ms` (only calls tha
 #### `read_member_ticket(request, purpose)` — the ticket for exactly this purpose, empty for any other kind.
 #### `request_game(request)` — the game a panel request is about (query `id`, query `gameId`, or JSON body `gameId`). Empty if none or if two names differ.
 #### `games_differ(request)` — true if the request names two different games. Both exist so a permission check for one game can never let a handler work on another.
-#### `forward(request)` — on the main: send a panel request for a game of another member to its home. Empty means "it runs here".
+#### `forward(request)` — on the main: send a panel request for a game of another member to its home. Empty means "it runs here". To the settings of a game (`GET /api/game`) it adds the jams the game can be for (`jams::choice_of`), only the main knows them.
 #### `misdirected(request)` — on the main: a game client that came for a game that lives on another member is told its home (HTTP 421, or a redirect for file links). Never blocks otherwise.
 #### `load(database)` — at start, remember the API keys of games that live on other members.
 #### `place(database, region)` — pick the healthy member of a region with the fewest games. An empty region means the region of this server.
@@ -327,11 +327,13 @@ HTTP call with libcurl: headers `X-Ansekai-Ticket` and `X-Ansekai-Protocol` (fro
 What a node answered, as the browser of the owner gets it: data and nothing else. Only `application/json`, `application/octet-stream` and `image/png` (a picture of a mail) go on, any other type, a status below 200, above 599 or a redirect becomes 502 `node_failed`. The answer carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, the bytes of a file also `Content-Disposition: attachment`. A picture gets `Cache-Control: private, max-age=86400, immutable`, its address names it for good. Nothing else of what the node sent goes along, no header and no cookie.
 #### `node_down(home)` — 503 `{"error":"node_down","node":home}`.
 #### `user_json(database, user_id)`
-The account as a node keeps it, without password (nobody signs in on a node): id, email, displayName, username, plan, status, statusUntil, statusReason, spendRules, and `lockedGames` (ids of games locked for the plan's game limit). Returns null JSON if the user does not exist. The hold goes along so a node stops games of a held account by itself.
+The account as a node keeps it, without password (nobody signs in on a node): id, email, displayName, username, plan, status, statusUntil, statusReason, spendRules, `lockedGames` (ids of games locked for the plan's game limit) and `jamGames` (for each game in the place of a game jam what it has on top of the plan, with the second it ends). Returns null JSON if the user does not exist. The hold goes along so a node stops games of a held account by itself.
 #### `store_user(database, user)`
 Upsert that user in the node's `users` table. Status other than `suspended`/`banned` becomes `active`. Missing `spendRules` becomes `{}`.
+#### `store_jam_games(database, user_id, user)`
+Writes `games.extra_limits` from `jamGames`, a game that isn't named there has nothing on top of its plan. An account without the field changes nothing.
 #### `node_create(request)` (route `POST /api/network/games`)
-On a node only, with a `create` member ticket. The body must hold `game` and `owner` objects whose ids match the ticket (else 400 invalid_request; not a node or no ticket gives 404). In one transaction stores the owner and inserts the game (`ON CONFLICT DO NOTHING`, so a retry after a lost answer is fine). Returns 201 `{}`.
+On a node only, with a `create` member ticket. The body must hold `game` and `owner` objects whose ids match the ticket (else 400 invalid_request; not a node or no ticket gives 404). In one transaction stores the owner, inserts the game and writes what its game jam adds (`ON CONFLICT DO NOTHING`, so a retry after a lost answer is fine). Returns 201 `{}`.
 #### `node_drop(request)` (`POST /api/network/games/drop`)
 Node only, ticket `drop`, game must be a UUID. Deletes the game row of that owner: a game the main gave up on that nobody ever saw ready.
 #### `node_stop(request)` (`POST /api/network/games/stop`)
@@ -339,7 +341,7 @@ Node only, ticket `stop`. Marks the game deleted, stops its loops (`loops::stop_
 #### `purge_deleted(database)`
 For games deleted over 60 days ago and not purged: stop loops and call `games::purge_game`, the ones deleted first come first. A round works for `kPurgeFor` at most, a big game goes over many of them. One that can't go is told on stderr and leaves the ones after it their turn. Runs on every server for its own games.
 #### `node_user(request)` (`POST /api/network/users`)
-Node only, ticket `user` with game `-`. The body is the account JSON; id must match the ticket. Stores it, applies the plan to loops (`loops::apply_plan`), then updates `locked_at` of the owner's games from `lockedGames` and stops loops of locked games. If the account is held (status not active and not expired) it stops all loops of the user. Finally `players::follow_hold` cuts connected clients.
+Node only, ticket `user` with game `-`. The body is the account JSON; id must match the ticket. Stores it and what the game jams add to its games, applies the plan to loops (`loops::apply_plan`), then updates `locked_at` of the owner's games from `lockedGames` and stops loops of locked games. If the account is held (status not active and not expired) it stops all loops of the user. Finally `players::follow_hold` cuts connected clients.
 #### `regions(request)` (`GET /api/regions`)
 Needs a signed-in user (401 otherwise). Lists each region (from `network_members`, rows with a region) with server count, healthy count and a `probe` address (a healthy server whose URL the browser times with a ping; empty string means this server; JSON null when no server of the region is healthy). Also gives the `default` region.
 #### `panel_ticket(request)` (`POST /api/game/ticket`)

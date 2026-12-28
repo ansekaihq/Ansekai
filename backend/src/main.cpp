@@ -17,6 +17,7 @@
 #include "ansekai/db/migrations.hpp"
 #include "ansekai/games/routes.hpp"
 #include "ansekai/http/server.hpp"
+#include "ansekai/jams/jams.hpp"
 #include "ansekai/link/server.hpp"
 #include "ansekai/logs/logs.hpp"
 #include "ansekai/loops/loops.hpp"
@@ -260,6 +261,8 @@ int main(int argc, char **argv)
         ansekai::site::add_doc_routes(server.router());
         ansekai::site::add_pre_registration_routes(server.router());
         ansekai::site::add_plan_request_routes(server.router());
+        ansekai::jams::configure(config);
+        ansekai::jams::add_routes(server.router());
         ansekai::site::add_status_routes(server.router());
         ansekai::site::add_numbers_routes(server.router());
         ansekai::site::add_observe_routes(server.router());
@@ -452,6 +455,9 @@ int main(int argc, char **argv)
             // Plans paid through Paddle, the main keeps them right and charges the use of a month that ended
             background(std::jthread([](std::stop_token stop) { ansekai::billing::run(stop); }));
             background(std::jthread([](std::stop_token stop) { ansekai::site::operations::run(stop); }));
+
+            // Game jams that are over give nothing any more, and their people hear of the end before it
+            background(std::jthread([](std::stop_token stop) { ansekai::jams::run(stop); }));
 
             // Mails to accounts go out in the background, none while the mail server isn't set
             ansekai::mail::configure(config);

@@ -1,0 +1,25 @@
+# backend-jams: module index
+
+## What this module is
+
+Ansekai is a game backend. This module lets its owner help **game jams**: whoever takes part in one gets a place for one more game until it is over, and the game in it has the limits of the jam, for example five loops and rooms with 32 ticks a second on the free plan. The plan itself doesn't change. The admin adds and changes jams in the panel, nothing is written into the code for one jam.
+
+Words: "main" is the server with the accounts, a "node" runs games in another region. A "loop" is a script on a timer, a "room" a live play session. itch.io is the site where many jams take place.
+
+## Files
+
+| File | What it holds | Where |
+|---|---|---|
+| `include/ansekai/jams/jams.hpp`, `src/jams/jams.cpp` | places, limits on top of a plan, `settle`, the thread of the main | [jams](part-1.md#limits-and-places) |
+| `include/ansekai/jams/codes.hpp` | the code of a jam and its name in a link | [codes](part-1.md#codes) |
+| `include/ansekai/jams/itch.hpp`, `src/jams/itch.cpp` | what itch.io is asked | [itch](part-1.md#itchio) |
+| `src/jams/routes.cpp` | the routes | [routes](part-1.md#routes) |
+
+Design: [ARCHITECTURE.md](../../../backend/src/jams/ARCHITECTURE.md). Tables: `202_jams.sql` in [backend-migrations](../backend-migrations/README.md).
+
+## Key concepts
+
+- **Place**: every running jam an account is in gives it one, for one game. Which game is up to its owner, when making it or later in its settings. That game doesn't count against the plan.
+- **Extra limits**: `games.extra_limits`, what the jam of a game adds, with the second it ends. Rooms and loops take the higher one of the plan and this. Limits of several jams are never put together.
+- **Settle**: compare what every game should have with what it has, and write only the difference.
+- **Way in**: `code` (the host gave it) or `game` (a game of the itch.io account is in the list of the jam).

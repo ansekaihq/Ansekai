@@ -314,6 +314,15 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 - Node script (test fonksiyonu yok; tüm betik bir kontroldür, bir Python takımı başlatır): panelin Kumi derleyicisine Node köprüsü. [part 2](../../guide/tr/backend-tests/part-2.md#ansekaibackendtestse2ekumimjs--panelin-kumi-derleyicisine-node-köprüsü)
 
+### `e2e/jams.py`
+
+- `test_jams`: Game jam'leri kanıtlar: admin oluşturur, itch.io kimin kim olduğunu söyler, iki giriş yolu, verdikleri bir oyunluk yer ve bitişleri.
+- `test_jam_places`: Aynı anda birkaç jam; hangi oyunun hangisi için olduğunu sahibi seçer, planda asla fazla oyun kalmaz.
+- `test_jam_sign_up`: Ön kayıt açıkken kapıyı jam'in kodu açar, başka hiçbir şey açmaz.
+- `test_jam_nodes`: Limitler başka sunucudaki oyuna ulaşır ve orada biter.
+
+[bölüm 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2ejamspy--game-jamler)
+
 ### `e2e/kumi.py`
 
 - `test_kumi`: İç yardımcılar `panel`, `detail`, `rpc`. Şunları kanıtlar: dokümanlarda bir `kumi` sayfası vardır ve `luau` sayfası ona işaret eder; `SUM` sorunsuz derlenir; bir grafikten oluşturulan plugin, grafiği ve kaynağı kaydedildiği gibi tutar; yayın `sum` handler'ını üretir; sürümde `kumi: True` vardır; ...
