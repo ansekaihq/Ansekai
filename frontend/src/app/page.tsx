@@ -16,7 +16,6 @@ import { KumiPreview } from "@/components/site/kumi-preview";
 import { KumiTour } from "@/components/site/kumi-tour";
 import { Gauge } from "@/components/site/gauge";
 import { SaveSlots } from "@/components/site/save-slots";
-import { LaunchChart } from "@/components/site/launch-chart";
 import { NetworkStatus } from "@/components/site/network-status";
 import { Physics2d } from "@/components/site/physics-2d";
 import { Physics3d } from "@/components/site/physics-3d";
@@ -384,10 +383,6 @@ function Landing({ content: c, docsUrl, language, offers, hero }: { content: Lan
             <Reveal className={styles.lead}>
               <h2 className={styles.title}>{c.network.title}</h2>
               <p>{c.network.text}</p>
-            </Reveal>
-
-            <Reveal delay={100}>
-              <LaunchChart peakText={c.network.peak} caption={c.network.caption} online={c.network.online} />
             </Reveal>
 
             <Reveal delay={100}>

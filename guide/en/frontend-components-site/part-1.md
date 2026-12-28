@@ -2,11 +2,11 @@
 
 ## What this part is
 
-Ansekai is a game backend: a service that runs rooms, storage, plugins and more for online games. Its public website (the "landing page") is a Next.js app in `Ansekai/frontend`. The folder `Ansekai/frontend/src/components/site` holds the visual pieces (widgets) of that landing page. This part covers the first 14 files, in alphabetical order: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `missing-page`, `network-status` and `physics-2d`.
+Ansekai is a game backend: a service that runs rooms, storage, plugins and more for online games. Its public website (the "landing page") is a Next.js app in `Ansekai/frontend`. The folder `Ansekai/frontend/src/components/site` holds the visual pieces (widgets) of that landing page. This part covers the first 13 files, in alphabetical order: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `lost-page`, `missing-page`, `network-status` and `physics-2d`.
 
 Almost all of them are "presentational": the page (`src/app/page.tsx`) or the error pages pass in text and data as props, and the widget only draws. Two of them draw by hand on a `<canvas>` (connection-lanes, physics-2d), one shows a picture and a video (hero-scene). Kumi is the visual (node graph) scripting editor of Ansekai; `kumi-preview` and `kumi-tour` only show a picture of it. Each widget has a CSS module next to it (same name plus `.module.css`).
 
-Two words used below: a "client component" is a React component with `"use client"` at the top, so it runs in the browser and may use state and effects. A "server component" has no such line and is rendered on the server. Files with `"use client"` here: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, launch-chart, missing-page, network-status, physics-2d. Without it: engine-strip, game-marquee, kumi-preview, lost-page.
+Two words used below: a "client component" is a React component with `"use client"` at the top, so it runs in the browser and may use state and effects. A "server component" has no such line and is rendered on the server. Files with `"use client"` here: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, missing-page, network-status, physics-2d. Without it: engine-strip, game-marquee, kumi-preview, lost-page.
 
 ## How it works from start to finish
 
@@ -18,10 +18,10 @@ src/app/page.tsx (landing)           src/app/not-found.tsx, error.tsx, global-er
  EngineStrip, Faq, GameMarquee,         lost-page.tsx
  Gauge, KumiTour(+KumiPreview),
  NetworkStatus, ConnectionLanes,
- CodeTabs, LaunchChart, Physics2d, HeroScene
+ CodeTabs, Physics2d, HeroScene
    |
    +-- scenes from src/lib/hero.ts     (HeroScene)
-   +-- data from src/lib/site-data.ts  (codeSamples, launchNight)
+   +-- data from src/lib/site-data.ts  (codeSamples)
    +-- data from /api/site/status      (NetworkStatus; route added by add_status_routes in backend/src/site/status.cpp)
    +-- regions from src/lib/use-regions (NetworkStatus ping bars)
 ```
@@ -174,25 +174,6 @@ Style: `kumi-tour.module.css`.
 #### `KumiTour({ title, text, points, children })`
 Client component. State `step` (0 at start). Renders `<section id="kumi" data-kumi-step={step}>` (the anchor `#kumi` is used for links on the page; the attribute is read by CSS and lights parts of `KumiPreview`, which is the `children` in `page.tsx`). Shows the heading and text, a tablist with numbered buttons ("01", "02"...), a `role="tabpanel"` paragraph with `aria-live="polite"` showing `points[step].text`, and a stage div for the children. Tabs have `aria-selected`, but not `aria-controls` / roving focus.
 
-### `Ansekai/frontend/src/components/site/launch-chart.tsx` — line chart of players online on a launch night
-
-Style: `launch-chart.module.css`. Data: `launchNight` from `@/lib/site-data` (25 numbers, thousands of players, one per half hour starting 18:00).
-
-#### Constants
-`ceiling = 500` (top of the chart in K), `gridLines = [100,200,300,400]`, `axisHours` labels (18:00, 21:00, 00:00, 03:00, 06:00), `peak`, `peakIndex`, `last` (computed from the data).
-
-#### `x(index)`, `y(value)`
-Convert to percent: x is `index/last*100`, y is `100 - value/ceiling*100`.
-
-#### `line`
-SVG path string built once at module load (M and L commands).
-
-#### `hour(index)`
-Label for a point: start 18:00, 30 minutes per index, hours mod 24, minutes "00" or "30".
-
-#### `LaunchChart({ peakText, caption, online })`
-Client component. State `hovered` (index or null). `move` (pointer move on the plot) maps the pointer x to the nearest index, clamped to 0..last. The active `point` is the hovered one or the peak. Renders a figcaption with the peak `{peak}K` and `peakText`; the plot with grid labels, an SVG (viewBox 100x100, `preserveAspectRatio="none"`, gradient fill under a purple #5b4bff line, non-scaling stroke), a vertical cross line, a dot, and a tooltip (flips to the left when `x(point) > 72`); an axis row; and a visually hidden table (`caption`, hour and value for each point) for screen readers. Pointer leave resets to the peak. The gradient id `launch-fill` is global: two charts on one page would share it.
-
 ### `Ansekai/frontend/src/components/site/lost-page.tsx` — shared layout for 404, error and global error pages
 
 Style: `lost-page.module.css`. Uses `Logo` and `Arrow` components. Imported by `missing-page.tsx` (the 404), `app/error.tsx` and `app/global-error.tsx`.
@@ -274,7 +255,6 @@ Exported client component. An `IntersectionObserver` with `rootMargin: "400px"` 
 | Name | Value | Meaning |
 |---|---|---|
 | `<img>` size (hero-scene) | 2560x1440 | Keeps the place of the picture, CSS stretches it over the section |
-| `ceiling` (launch-chart) | 500 | Chart top in K players |
 | `badShare` (network-status) | 0.05 | Day with 5 percent or more down minutes is "down" |
 | `/api/site/status` | fetched once, no-store | Source of uptime data |
 | `every`, `travel`, `resend` (connection-lanes) | 0.16, 1.05, 0.55 s | Packet spacing, flight time, resend delay |
@@ -293,7 +273,7 @@ Exported client component. An `IntersectionObserver` with `rootMargin: "400px"` 
 - hero-scene: it needs the `<style>` of `heroStyle` in the same section. Without it no picture is shown, because `.scene picture` is hidden by default.
 - hero-scene: the video has to start on the very frame of its picture. The change from one to the other has no fade, any difference would be a jump.
 - connection-lanes: `replies` depends on a mode named exactly `"HTTP"`, and "drops" on the `lost` string being exactly `"drops"`.
-- ids that are global in the page: `faq-N` (Faq), `launch-fill` (LaunchChart gradient), `kumi-dots` (KumiPreview pattern), `#kumi` and `#engines` anchors. Duplicating a widget on one page would clash.
+- ids that are global in the page: `faq-N` (Faq), `kumi-dots` (KumiPreview pattern), `#kumi` and `#engines` anchors. Duplicating a widget on one page would clash.
 - KumiPreview colors parts only through CSS and the `data-kumi-step` attribute of KumiTour's section; they must stay in sync with the number of points in the page content.
 - network-status: days are counted in UTC (same as the server). Incident titles can be empty for unknown causes.
 - Reduced-motion users get a still frame everywhere; keep that path when changing loops.

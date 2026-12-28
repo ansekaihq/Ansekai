@@ -8,7 +8,7 @@ Kısa sözlük. Ansekai = bu sitenin sattığı oyun backend'i. Main = veritaban
 
 Modülün ortak bir state'i ve merkezi bir yöneticisi yok. Her widget bağımsızdır. İhtiyaçlarına göre gruplanırlar.
 
-- Statik gösterim (effect yok): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, yalnızca açık olan soru), `code-tabs`, `kumi-tour`, `gauge`, `launch-chart`, `pricing-plans` (client, aralık anahtarı).
+- Statik gösterim (effect yok): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, yalnızca açık olan soru), `code-tabs`, `kumi-tour`, `gauge`, `pricing-plans` (client, aralık anahtarı).
 - Canvas ya da WebGL sahneleri: `connection-lanes` ve `rewind-shot` (2D canvas, kendi döngüsü), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `world-layers` (three.js).
 - Bir resim ve videosu: `hero-scene`, başlığın arkasında `src/lib/hero.ts` sahnelerinden biri. Çevresindeki bölümde sağ tıklama menüsü yoktur, tarayıcı orada videonun menüsünü açardı.
 - Veri çeken widget'lar: `network-status` (`/api/site/status`, `useRegions`), `server-browser` (`useRegions`), `stat-strip` (`/api/site/numbers`), `use-language` (`/api/site`) ve onu kullanan 404 sayfası `missing-page`.
@@ -23,7 +23,7 @@ Prop akışı (çoğu widget):
 
 ```
 admin paneli -> backend -> /api/site (LandingContent) -> page.tsx (server) -> prop -> widget -> DOM / canvas
-src/lib/site-data.ts (codeSamples, launchNight) -> page.tsx -> CodeTabs, LaunchChart
+src/lib/site-data.ts (codeSamples) -> page.tsx -> CodeTabs
 ```
 
 Başlığın arkasındaki sahne:

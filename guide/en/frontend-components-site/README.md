@@ -18,7 +18,7 @@ components/legal/cookie-notice.tsx -> useWords
 ```
 
 - Called by: `src/app/page.tsx` (all widgets except `MissingPage`, `LostPage` and the hooks), `src/app/not-found.tsx` (`MissingPage`), `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) and `src/components/legal/cookie-notice.tsx` (`useWords`).
-- It calls: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `useRegions` from `src/lib/use-regions.ts` (ServerBrowser, NetworkStatus), `getCurrentUser` from `src/lib/auth` (StartLink), `src/lib/hero.ts` (the scenes behind the headline), `src/lib/site-data.ts` (code samples, launch night), `src/lib/billing` (prices), `src/lib/i18n` (dictionaries), and static models and pictures under `public/`.
+- It calls: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `useRegions` from `src/lib/use-regions.ts` (ServerBrowser, NetworkStatus), `getCurrentUser` from `src/lib/auth` (StartLink), `src/lib/hero.ts` (the scenes behind the headline), `src/lib/site-data.ts` (code samples), `src/lib/billing` (prices), `src/lib/i18n` (dictionaries), and static models and pictures under `public/`.
 
 ## Files
 
@@ -33,7 +33,6 @@ components/legal/cookie-notice.tsx -> useWords
 | `hero-scene.tsx` | The scene behind the headline: a picture, then its video | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitehero-scenetsx-the-picture-and-the-video-behind-the-headline) |
 | `kumi-preview.tsx` | Drawn Kumi node graph (cards, wires, pins) | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-previewtsx--a-drawn-kumi-graph-inside-an-editor-window) |
 | `kumi-tour.tsx` | Tabbed tour that drives KumiPreview through `data-kumi-step` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-tourtsx--tabbed-tour-that-drives-kumipreview) |
-| `launch-chart.tsx` | Line chart of players online on a launch night | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelaunch-charttsx--line-chart-of-players-online-on-a-launch-night) |
 | `lost-page.tsx` | Shared layout for 404, error and global error | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelost-pagetsx--shared-layout-for-404-error-and-global-error-pages) |
 | `missing-page.tsx` | The 404 page: `LostPage` with the words and the docs address the browser asked for | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitemissing-pagetsx-the-404-page-in-the-language-of-the-site) |
 | `network-status.tsx` | Ping bars and per-day uptime strip from `/api/site/status` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--live-ping-bars-and-a-per-day-uptime-strip) |
@@ -49,7 +48,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `use-language.ts` | `useSite()` and `useWords()`, hooks that fetch the language and the docs address of the site | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--a-hook-for-client-pages-that-need-the-sites-words) |
 | `world-layers.tsx` | A race track and the shapes a room checks it with, the card of Worlds | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteworld-layerstsx--a-level-twice-as-players-see-it-and-as-the-shapes-a-room-checks) |
 
-CSS modules (one per widget, same name plus `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`, `world-layers`. Each only styles its widget. `physics-scenes.module.css` is shared by the two physics scenes.
+CSS modules (one per widget, same name plus `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`, `world-layers`. Each only styles its widget. `physics-scenes.module.css` is shared by the two physics scenes.
 
 ## Key concepts
 

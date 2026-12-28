@@ -371,9 +371,6 @@ Trap: the plan numbers exist in three places (this list, `planStats`, and the pr
 #### `export const planStats`
 Per plan, six `{ label, value }` rows (Games, Cloud saves, Cache in memory, Loops, Plugin runs a month, Use included a month). The payment page shows them before and after like stats after a level up. Live shows "No limit" games. Caller: `checkout-form.tsx`.
 
-#### `export const launchNight`
-25 numbers, thousands of players, one reading every half hour from 18:00 (peak 412). Drawn by `components/site/launch-chart.tsx`. Invented demo data for the picture.
-
 #### `export const codeSamples`
 Two tabs, `TypeScript` and `Luau`, each with `label` and `code`. The TypeScript one uses `createClient`, `auth.login`, `rooms.match("duel")`, `rooms.join`, `room.on("state")`, `room.input`. The Luau one uses `ansekai.on("join")`, `ansekai.room.state.set/get`, `ansekai.on("message")`, `ansekai.history.raycast` (lag-compensated), `ansekai.room.broadcast`. Shown by `components/site/code-tabs.tsx`. These are display strings; they are not compiled or tested here, so they can drift from the real SDK (unclear: no test links them).
 

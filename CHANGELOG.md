@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Site: the chart of an invented launch night is gone from the landing. What is left there is measured: the ping to each region and the last 90 days.
+
 ## 1.23.0
 
 - Mail: QR codes in templates. One holds a link or a code, also from a parameter, so each player gets one of their own. With shapes for its squares and corners, colors and a logo in the middle.

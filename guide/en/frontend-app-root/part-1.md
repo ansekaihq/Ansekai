@@ -99,7 +99,7 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Kumi** (`c.kumi`): `KumiTour` (Kumi is the visual/Luau scripting of Ansekai) with `KumiPreview` inside, showing `c.kumi.mistake`.
    - **Connections** (`#connections`): text, security title, a list of ciphers, and `ConnectionLanes` with the connection modes.
    - **Panel** (`#panel`): a fake drawn preview of the web panel (`role="img"` with an aria-label). Hard-coded: studio name "Blackwell Forge", numbers 184,392 online, 12,806 matches, 19 ms ping. The side list comes from `panelGames` and the first is marked active; the bars come from `panelChart` values as percent heights.
-   - **Network** (`#network`): `LaunchChart` and `NetworkStatus`.
+   - **Network** (`#network`): `NetworkStatus`.
    - **Engine** (`#engine`): gauges. `Gauge` gets `value`, `label` and a `fill` from `gaugeFills[index % 3]`. Then a footnote.
    - **Files** (`#files`): `SaveSlots`; each slot gets a `scene` from `slotScenes[index % 3]`.
    - **Testing** (`#testing`): a `<dl>` of number/label pairs and a footnote.

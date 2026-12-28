@@ -64,10 +64,7 @@ export type LandingContent = {
     visible: boolean;
     title: string;
     text: string;
-    peak: string;
-    caption: string;
     pingTitle: string;
-    online: string;
     daysTitle: string;
     operational: string;
     uptime: string;
@@ -281,10 +278,7 @@ const english: LandingContent = {
     visible: true,
     title: "Launch night is the easy part",
     text: "Rooms open as players arrive and close when they leave, so a quiet Tuesday costs less than a launch.",
-    peak: "players at the peak, six times the forecast, and no restarts",
-    caption: "Players online in thousands, every half hour",
     pingTitle: "Median ping by region",
-    online: "online",
     daysTitle: "Last 90 days",
     operational: "All systems operational",
     uptime: "Uptime",
@@ -575,10 +569,7 @@ const turkish: LandingContent = {
     visible: true,
     title: "Çıkış gecesi işin kolay kısmı",
     text: "Odalar oyuncular geldikçe açılır, gidince kapanır. Sakin bir salı, bir çıkış gecesinden daha ucuza gelir.",
-    peak: "oyuncu zirvede, tahminin altı katı ve hiç yeniden başlatma yok",
-    caption: "Bin kişi olarak çevrim içi oyuncular, yarım saatte bir",
     pingTitle: "Bölgelere göre ortanca ping",
-    online: "çevrim içi",
     daysTitle: "Son 90 gün",
     operational: "Tüm sistemler çalışıyor",
     uptime: "Çalışma",

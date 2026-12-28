@@ -8,7 +8,7 @@ Short glossary. Ansekai = the game backend this site sells. Main = the central s
 
 The module has no shared state and no central controller. Each widget is independent. They are grouped by what they need.
 
-- Static display (no effects): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, only open state), `code-tabs`, `kumi-tour`, `gauge`, `launch-chart`, `pricing-plans` (client, interval switch).
+- Static display (no effects): `engine-strip`, `game-marquee`, `stories`, `save-slots`, `kumi-preview`, `lost-page`, `faq` (client, only open state), `code-tabs`, `kumi-tour`, `gauge`, `pricing-plans` (client, interval switch).
 - Canvas or WebGL scenes: `connection-lanes` and `rewind-shot` (2D canvas, own loop), `physics-2d` (Box2D wasm), `physics-3d` (three.js + Jolt wasm), `world-layers` (three.js).
 - A picture and its video: `hero-scene`, one of the scenes of `src/lib/hero.ts` behind the headline. The section around it has no menu of a right click, a browser would offer the one of the video there.
 - Fetching widgets: `network-status` (`/api/site/status`, `useRegions`), `server-browser` (`useRegions`), `stat-strip` (`/api/site/numbers`), `use-language` (`/api/site`) and `missing-page`, the 404 page that uses it.
@@ -23,7 +23,7 @@ Props flow (most widgets):
 
 ```
 admin panel -> backend -> /api/site (LandingContent) -> page.tsx (server) -> props -> widget -> DOM / canvas
-src/lib/site-data.ts (codeSamples, launchNight) -> page.tsx -> CodeTabs, LaunchChart
+src/lib/site-data.ts (codeSamples) -> page.tsx -> CodeTabs
 ```
 
 The scene behind the headline:

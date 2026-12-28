@@ -371,9 +371,6 @@ Tuzak: plan sayıları üç yerde (bu liste, `planStats` ve `landing.ts` içinde
 #### `export const planStats`
 Plan başına altı `{ label, value }` satırı (Games, Cloud saves, Cache in memory, Loops, Plugin runs a month, Use included a month). Ödeme sayfası bunları, seviye atlama sonrası istatistikler gibi, önce ve sonra olarak gösterir. Live için "No limit" oyun gösterir. Çağıran: `checkout-form.tsx`.
 
-#### `export const launchNight`
-25 sayı, binlerce oyuncu, 18:00'den itibaren her yarım saatte bir okuma (zirve 412). `components/site/launch-chart.tsx` tarafından çizilir. Resim için uydurulmuş demo verisidir.
-
 #### `export const codeSamples`
 İki sekme, `TypeScript` ve `Luau`, her biri `label` ve `code` ile. TypeScript olanı `createClient`, `auth.login`, `rooms.match("duel")`, `rooms.join`, `room.on("state")`, `room.input` kullanır. Luau olanı `ansekai.on("join")`, `ansekai.room.state.set/get`, `ansekai.on("message")`, `ansekai.history.raycast` (gecikme telafili), `ansekai.room.broadcast` kullanır. `components/site/code-tabs.tsx` tarafından gösterilir. Bunlar gösterim string'leridir; burada derlenmez veya test edilmez, bu yüzden gerçek SDK'dan ayrışabilirler (belirsiz: hiçbir test bunları bağlamaz).
 

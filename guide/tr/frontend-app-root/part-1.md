@@ -99,7 +99,7 @@ Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılı
    - **Kumi** (`c.kumi`): içinde `KumiPreview` bulunan `KumiTour` (Kumi, Ansekai'nin görsel/Luau betik sistemidir); `c.kumi.mistake` gösterir.
    - **Connections** (`#connections`): metin, güvenlik başlığı, şifre (cipher) listesi ve bağlantı modlarıyla `ConnectionLanes`.
    - **Panel** (`#panel`): web panelinin sahte, çizilmiş bir önizlemesi (aria-label'lı `role="img"`). Koda gömülü: stüdyo adı "Blackwell Forge", sayılar 184,392 online, 12,806 maç, 19 ms ping. Yan liste `panelGames`'ten gelir ve ilki aktif işaretlenir; çubuklar `panelChart` değerlerinden yüzde yükseklik olarak gelir.
-   - **Network** (`#network`): `LaunchChart` ve `NetworkStatus`.
+   - **Network** (`#network`): `NetworkStatus`.
    - **Engine** (`#engine`): göstergeler (gauge). `Gauge`, `value`, `label` ve `gaugeFills[index % 3]`'ten bir `fill` alır. Sonra bir dipnot.
    - **Files** (`#files`): `SaveSlots`; her slot `slotScenes[index % 3]`'ten bir `scene` alır.
    - **Testing** (`#testing`): sayı/etiket çiftlerinden oluşan bir `<dl>` ve bir dipnot.

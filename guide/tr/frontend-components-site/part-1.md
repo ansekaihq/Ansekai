@@ -2,11 +2,11 @@
 
 ## Bu bölüm nedir
 
-Ansekai bir oyun backend'idir (game backend): çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık web sitesi ("karşılama sayfası", landing page), `Ansekai/frontend` içinde bulunan bir Next.js uygulamasıdır. `Ansekai/frontend/src/components/site` klasörü bu karşılama sayfasının görsel parçalarını (widget) barındırır. Bu bölüm alfabetik sırayla ilk 14 dosyayı kapsar: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `missing-page`, `network-status` ve `physics-2d`.
+Ansekai bir oyun backend'idir (game backend): çevrimiçi oyunlar için oda, depolama, eklenti (plugin) ve daha fazlasını çalıştıran bir hizmettir. Herkese açık web sitesi ("karşılama sayfası", landing page), `Ansekai/frontend` içinde bulunan bir Next.js uygulamasıdır. `Ansekai/frontend/src/components/site` klasörü bu karşılama sayfasının görsel parçalarını (widget) barındırır. Bu bölüm alfabetik sırayla ilk 13 dosyayı kapsar: `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `lost-page`, `missing-page`, `network-status` ve `physics-2d`.
 
 Hemen hepsi "sunumsal"dır (presentational): sayfa (`src/app/page.tsx`) ya da hata sayfaları metni ve veriyi prop olarak verir, bileşen yalnızca çizer. İkisi elle bir `<canvas>` üzerine çizer (connection-lanes, physics-2d), biri bir resim ve bir video gösterir (hero-scene). Kumi, Ansekai'nin görsel (düğüm grafiği, node graph) betik düzenleyicisidir; `kumi-preview` ve `kumi-tour` yalnızca onun bir resmini gösterir. Her bileşenin yanında bir CSS modülü vardır (aynı ad artı `.module.css`).
 
-Aşağıda geçen iki terim: "client component", en üstünde `"use client"` bulunan, tarayıcıda çalışan ve state ile effect kullanabilen bir React bileşenidir. "Server component" ise bu satırı taşımaz ve sunucuda render edilir. Burada `"use client"` olan dosyalar: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, launch-chart, missing-page, network-status, physics-2d. Olmayanlar: engine-strip, game-marquee, kumi-preview, lost-page.
+Aşağıda geçen iki terim: "client component", en üstünde `"use client"` bulunan, tarayıcıda çalışan ve state ile effect kullanabilen bir React bileşenidir. "Server component" ise bu satırı taşımaz ve sunucuda render edilir. Burada `"use client"` olan dosyalar: code-tabs, connection-lanes, faq, gauge, hero-scene, kumi-tour, missing-page, network-status, physics-2d. Olmayanlar: engine-strip, game-marquee, kumi-preview, lost-page.
 
 ## Baştan sona nasıl çalışır
 
@@ -18,10 +18,10 @@ src/app/page.tsx (landing)           src/app/not-found.tsx, error.tsx, global-er
  EngineStrip, Faq, GameMarquee,         lost-page.tsx
  Gauge, KumiTour(+KumiPreview),
  NetworkStatus, ConnectionLanes,
- CodeTabs, LaunchChart, Physics2d, HeroScene
+ CodeTabs, Physics2d, HeroScene
    |
    +-- scenes from src/lib/hero.ts     (HeroScene)
-   +-- data from src/lib/site-data.ts  (codeSamples, launchNight)
+   +-- data from src/lib/site-data.ts  (codeSamples)
    +-- data from /api/site/status      (NetworkStatus; route added by add_status_routes in backend/src/site/status.cpp)
    +-- regions from src/lib/use-regions (NetworkStatus ping bars)
 ```
@@ -174,25 +174,6 @@ Stil: `kumi-tour.module.css`.
 #### `KumiTour({ title, text, points, children })`
 Client component. `step` state'i (başta 0). `<section id="kumi" data-kumi-step={step}>` çizer (`#kumi` çapası sayfadaki bağlantılar için kullanılır; öznitelik CSS tarafından okunur ve `page.tsx` içinde `children` olan `KumiPreview`'un parçalarını yakar). Başlığı ve metni, numaralı düğmeli ("01", "02"...) bir tablist'i, `points[step].text` gösteren `aria-live="polite"` taşıyan `role="tabpanel"` bir paragrafı ve children için bir sahne div'ini gösterir. Sekmelerde `aria-selected` vardır, ancak `aria-controls` / roving focus yoktur.
 
-### `Ansekai/frontend/src/components/site/launch-chart.tsx` — lansman gecesinde çevrimiçi oyuncuların çizgi grafiği
-
-Stil: `launch-chart.module.css`. Veri: `@/lib/site-data` içinden `launchNight` (25 sayı, binlerce oyuncu, 18:00'den başlayıp yarım saatte bir).
-
-#### Sabitler
-`ceiling = 500` (grafiğin tepesi, K olarak), `gridLines = [100,200,300,400]`, `axisHours` etiketleri (18:00, 21:00, 00:00, 03:00, 06:00), `peak`, `peakIndex`, `last` (veriden hesaplanır).
-
-#### `x(index)`, `y(value)`
-Yüzdeye çevirir: x `index/last*100`, y `100 - value/ceiling*100`.
-
-#### `line`
-Modül yüklenirken bir kez oluşturulan SVG yol dizgisi (M ve L komutları).
-
-#### `hour(index)`
-Bir nokta için etiket: başlangıç 18:00, indeks başına 30 dakika, saat mod 24, dakika "00" ya da "30".
-
-#### `LaunchChart({ peakText, caption, online })`
-Client component. `hovered` state'i (indeks ya da null). `move` (çizim alanında işaretçi hareketi) işaretçinin x'ini en yakın indekse eşler ve 0..last aralığına sıkıştırır. Etkin `point`, üzerine gelinen ya da tepe noktasıdır. Çizdikleri: `{peak}K` tepesi ve `peakText` içeren bir figcaption; ızgara etiketleri olan çizim alanı, bir SVG (viewBox 100x100, `preserveAspectRatio="none"`, mor #5b4bff çizginin altında gradyan dolgu, ölçeklenmeyen stroke), dikey bir çapraz çizgi, bir nokta ve bir tooltip (`x(point) > 72` olunca sola döner); bir eksen satırı; ve ekran okuyucular için görsel olarak gizli bir tablo (`caption`, her nokta için saat ve değer). İşaretçi ayrılınca tepe noktasına döner. `launch-fill` gradyan id'si geneldir: bir sayfadaki iki grafik onu paylaşırdı.
-
 ### `Ansekai/frontend/src/components/site/lost-page.tsx` — 404, hata ve genel hata sayfaları için ortak düzen
 
 Stil: `lost-page.module.css`. `Logo` ve `Arrow` bileşenlerini kullanır. `missing-page.tsx` (404), `app/error.tsx` ve `app/global-error.tsx` tarafından içe aktarılır.
@@ -274,7 +255,6 @@ Dışa aktarılan client component. `rootMargin: "400px"` olan bir `Intersection
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `<img>` boyutu (hero-scene) | 2560x1440 | Resmin yerini tutar, CSS onu bölümün tamamına yayar |
-| `ceiling` (launch-chart) | 500 | Grafiğin tepesi, K oyuncu |
 | `badShare` (network-status) | 0.05 | Kesinti dakikası yüzde 5 ya da üstü olan gün "down" sayılır |
 | `/api/site/status` | bir kez getirilir, no-store | Uptime verisinin kaynağı |
 | `every`, `travel`, `resend` (connection-lanes) | 0.16, 1.05, 0.55 sn | Paket aralığı, uçuş süresi, yeniden gönderim gecikmesi |
@@ -293,7 +273,7 @@ Dışa aktarılan client component. `rootMargin: "400px"` olan bir `Intersection
 - hero-scene: aynı bölümde `heroStyle`'ın `<style>`'ını ister. O olmadan hiçbir resim görünmez, çünkü `.scene picture` varsayılan olarak gizlidir.
 - hero-scene: video tam olarak resminin karesiyle başlamalıdır. Birinden ötekine geçiş yumuşatılmaz, en küçük fark bir sıçrama olurdu.
 - connection-lanes: `replies`, tam olarak `"HTTP"` adlı bir kipe, "drops" ise `lost` dizgisinin tam olarak `"drops"` olmasına bağlıdır.
-- Sayfada genel olan id'ler: `faq-N` (Faq), `launch-fill` (LaunchChart gradyanı), `kumi-dots` (KumiPreview deseni), `#kumi` ve `#engines` çapaları. Bir bileşeni aynı sayfada çoğaltmak çakışmaya yol açar.
+- Sayfada genel olan id'ler: `faq-N` (Faq), `kumi-dots` (KumiPreview deseni), `#kumi` ve `#engines` çapaları. Bir bileşeni aynı sayfada çoğaltmak çakışmaya yol açar.
 - KumiPreview parçaları yalnızca CSS ve KumiTour'un section'ındaki `data-kumi-step` özniteliği ile renklendirir; bunlar sayfa içeriğindeki nokta sayısıyla uyumlu kalmalıdır.
 - network-status: günler UTC olarak sayılır (sunucuyla aynı). Bilinmeyen nedenlerde olay başlıkları boş olabilir.
 - Reduced-motion kullanıcıları her yerde hareketsiz bir kare alır; döngüleri değiştirirken bu yolu koru.

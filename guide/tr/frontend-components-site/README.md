@@ -18,7 +18,7 @@ components/legal/cookie-notice.tsx -> useWords
 ```
 
 - Onu çağıranlar: `src/app/page.tsx` (`MissingPage`, `LostPage` ve kancalar dışındaki tüm widget'lar), `src/app/not-found.tsx` (`MissingPage`), `src/app/error.tsx`, `src/app/global-error.tsx` (`LostPage`, `useWords`) ve `src/components/legal/cookie-notice.tsx` (`useWords`).
-- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/hero.ts` (başlığın arkasındaki sahneler), `src/lib/site-data.ts` (kod örnekleri, lansman gecesi), `src/lib/billing` (fiyatlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
+- Onun çağırdıkları: `/api/site/status` (NetworkStatus), `/api/site/numbers` (StatStrip), `/api/site` (`useSite`), `src/lib/use-regions.ts` içindeki `useRegions` (ServerBrowser, NetworkStatus), `src/lib/auth` içindeki `getCurrentUser` (StartLink), `src/lib/hero.ts` (başlığın arkasındaki sahneler), `src/lib/site-data.ts` (kod örnekleri), `src/lib/billing` (fiyatlar), `src/lib/i18n` (sözlükler) ve `public/` altındaki modeller ve resimler.
 
 ## Dosyalar
 
@@ -33,7 +33,6 @@ components/legal/cookie-notice.tsx -> useWords
 | `hero-scene.tsx` | Başlığın arkasındaki sahne: bir resim, sonra videosu | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitehero-scenetsx-başlığın-arkasındaki-resim-ve-video) |
 | `kumi-preview.tsx` | Çizilmiş Kumi düğüm grafiği (kartlar, teller, pinler) | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-previewtsx--bir-editör-penceresi-içinde-çizilmiş-kumi-grafiği) |
 | `kumi-tour.tsx` | KumiPreview'u `data-kumi-step` ile yöneten sekmeli tur | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-tourtsx--kumipreviewu-yöneten-sekmeli-tur) |
-| `launch-chart.tsx` | Lansman gecesi çevrimiçi oyuncu çizgi grafiği | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelaunch-charttsx--lansman-gecesinde-çevrimiçi-oyuncuların-çizgi-grafiği) |
 | `lost-page.tsx` | 404, hata ve genel hata için ortak düzen | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelost-pagetsx--404-hata-ve-genel-hata-sayfaları-için-ortak-düzen) |
 | `missing-page.tsx` | 404 sayfası: tarayıcının sorduğu yazılar ve doküman adresiyle `LostPage` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitemissing-pagetsx-sitenin-dilinde-404-sayfası) |
 | `network-status.tsx` | `/api/site/status` ile ping çubukları ve günlük uptime şeridi | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--canlı-ping-çubukları-ve-günlük-çalışma-süresi-uptime-şeridi) |
@@ -49,7 +48,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `use-language.ts` | `useSite()` ve `useWords()`, sitenin dilini ve doküman adresini çeken kancalar | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteuse-languagets--sitenin-yazılarına-ihtiyaç-duyan-istemci-sayfaları-için-bir-kanca) |
 | `world-layers.tsx` | Bir yarış pisti ve odanın onu kontrol ettiği şekiller, Worlds kartı | [part-2.md](part-2.md#ansekaifrontendsrccomponentssiteworld-layerstsx--bir-bölüm-iki-kez-oyuncuların-gördüğü-ve-odanın-kontrol-ettiği-haliyle) |
 
-CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `launch-chart`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`, `world-layers`. Her biri yalnızca kendi widget'ını biçimler. `physics-scenes.module.css` iki fizik sahnesinin ortak dosyasıdır.
+CSS modülleri (her widget için bir tane, aynı ad artı `.module.css`): `code-tabs`, `connection-lanes`, `engine-strip`, `faq`, `game-marquee`, `gauge`, `hero-scene`, `kumi-preview`, `kumi-tour`, `lost-page`, `network-status`, `physics-scenes` (shared by physics-2d and physics-3d), `pricing-plans`, `rewind-shot`, `save-slots`, `server-browser`, `stat-strip`, `stories`, `world-layers`. Her biri yalnızca kendi widget'ını biçimler. `physics-scenes.module.css` iki fizik sahnesinin ortak dosyasıdır.
 
 ## Temel kavramlar
 

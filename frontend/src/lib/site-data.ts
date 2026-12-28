@@ -77,10 +77,6 @@ export const planStats: Record<PlanId, { label: string; value: string }[]> = {
   ],
 };
 
-// Thousands of players, one reading every half hour from 18:00
-export const launchNight = [3, 4, 6, 9, 14, 62, 148, 236, 301, 352, 389, 412, 404, 391, 366, 331, 289, 244, 203, 171, 146, 128, 117, 109, 104];
-
-
 // Real code of the Web SDK and of a room, the landing shows what a game really writes
 export const codeSamples = [
   {
