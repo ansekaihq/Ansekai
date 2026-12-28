@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { SpendLimit } from "@/components/billing/spend-limit";
-import { getBilling, getGame } from "@/lib/auth";
+import { CostsView } from "@/components/costs/costs-view";
+import { getBilling, getCosts, getCurrentUser, getGame } from "@/lib/auth";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
@@ -22,6 +23,7 @@ const tabs = [
   { id: "regions", label: "Room regions" },
   { id: "mail", label: "Mail" },
   { id: "keys", label: "Deploy keys" },
+  { id: "costs", label: "Costs" },
 ];
 
 type Asked = Promise<{ tab?: string | string[] }>;
@@ -30,10 +32,20 @@ function createdOn(date: string) {
   return new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 }
 
+// The page of the account for this game alone
+async function GameCosts({ gameId }: { gameId: string }) {
+  const costs = await getCosts();
+
+  return costs ? <CostsView initial={costs} only={gameId} /> : <p className={styles.hint}>What this game costs can&apos;t be shown right now. Try again in a minute.</p>;
+}
+
 async function Settings({ params, searchParams }: { params: Promise<{ gameId: string }>; searchParams: Asked }) {
   const [{ gameId }, { tab: asked }] = await Promise.all([params, searchParams]);
-  const tab = tabs.find((one) => one.id === asked)?.id ?? "general";
-  const [game, billing] = await Promise.all([getGame(gameId), getBilling()]);
+  const [game, billing, user] = await Promise.all([getGame(gameId), getBilling(), getCurrentUser()]);
+
+  // Nothing costs anything on a server that lifted every limit
+  const shown = tabs.filter((one) => one.id !== "costs" || user?.plan !== "unlimited");
+  const tab = shown.find((one) => one.id === asked)?.id ?? "general";
 
   if (!game) {
     redirect("/dashboard");
@@ -45,7 +57,7 @@ async function Settings({ params, searchParams }: { params: Promise<{ gameId: st
       <p className={styles.subtitle}>What holds for the whole game.</p>
 
       <nav className={own.tabs} aria-label="Settings">
-        {tabs.map((one) => (
+        {shown.map((one) => (
           <Link key={one.id} href={one.id === "general" ? `/dashboard/games/${game.id}/settings` : `/dashboard/games/${game.id}/settings?tab=${one.id}`} aria-current={one.id === tab ? "page" : undefined} scroll={false}>
             {one.label}
           </Link>
@@ -82,6 +94,11 @@ async function Settings({ params, searchParams }: { params: Promise<{ gameId: st
       {tab === "regions" && <RoomRegions gameId={game.id} />}
       {tab === "mail" && <MailAccounts gameId={game.id} />}
       {tab === "keys" && <DeployKeys gameId={game.id} />}
+      {tab === "costs" && (
+        <Suspense fallback={<p className={styles.hint}>Adding up this game…</p>}>
+          <GameCosts gameId={game.id} />
+        </Suspense>
+      )}
     </>
   );
 }

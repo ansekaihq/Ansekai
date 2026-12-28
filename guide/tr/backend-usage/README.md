@@ -11,7 +11,7 @@ Ansekai bir oyun backend'idir. Geliştiriciler oyunlarını buraya koyar, oyuncu
 3. **Sunucular arası bulut kayıt limiti.** Sunucular ScyllaDB üzerinden bir hesabın kaç bayt tuttuğunu birbirine söyler. Böylece her biri planda ne kadar yer kaldığını bilir.
 4. **CPU hesabı.** Thread'in gerçek CPU süresini oyun başına ölçer, CPU yüzdesi verir.
 
-Bir de HTTP route'u var: `GET /api/game/usage`. Panele bir oyunun kullanımını, faturasını ve ay sonu tahminini verir.
+Panel için iki HTTP route'u da var: `GET /api/game/usage` bir oyunun kullanımını, faturasını ve ay sonu tahminini, `GET /api/costs` hesabın her oyununun gün gün ve hizmet hizmet ne tuttuğunu verir.
 
 ## Sistemdeki yeri
 
@@ -31,6 +31,7 @@ Sözlük: "main" merkez sunucudur (fatura, mail). "node" ek sunucudur. "home" oy
 | `src/usage/spend.cpp` | kural parser'ı, `check_limits`, blocked/stopped kümeleri, aşım maili | [spend.cpp](part-1.md#ansekaibackendsrcusagespendcpp--kural-parserı-durum-ve-limit-denetleyicisi) |
 | `src/usage/accounts.cpp` | kayıt ve aylık toplamların ScyllaDB ile paylaşımı, `share` thread'i | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--sunucular-arası-bulut-kayıt-paylaşımı) |
 | `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | ScyllaDB'de sunucular arası imzalı satırlar: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-ve-sharedhpp--sunucular-arası-imzalı-satırlar) |
+| `src/usage/costs.cpp`, `include/ansekai/usage/costs.hpp` | Costs sayfası: günler, hizmetler, `paid_runs`, `GET /api/costs` | [costs.cpp](part-1.md#ansekaibackendsrcusagecostscpp-ve-costshpp--costs-sayfası) |
 | `src/usage/usage.cpp` | `Meter`, fatura hesabı, `month_spend`, `fits_plan`, usage route'u | [usage.cpp](part-1.md#ansekaibackendsrcusageusagecpp--meter-fatura-hesabı-ve-usage-routeu) |
 
 Bölümün diğer kısımları: [nasıl çalışır](part-1.md#baştan-sona-nasıl-çalışır), [ayarlar ve sabitler](part-1.md#ayarlar-sabitler-ve-limitler), [dikkat edilecekler](part-1.md#dikkat-edilmesi-gerekenler), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir). Modülün genel tasarımı [ARCHITECTURE.tr.md](../../../backend/src/usage/ARCHITECTURE.tr.md) dosyasında.

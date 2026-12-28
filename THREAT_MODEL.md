@@ -241,6 +241,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `/api/game/mail*` | owner in person | sign-in and ownership, no deploy key and no program; on a node a ticket of a person | per owner: 60 changes and 10 tests an hour, 240 designs, 60 previews with a QR code, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes |
 | `/api/deploy/whoami` and 26 `kRoutes` | deploy key | key hash, scope read/write/publish/delete, game id; refused on a node and for banned owners (`auth/deploy_keys.cpp`) | per route scope |
 | `/api/billing*` | owner | sign-in, payments on, terms, ranges, game ownership | per account and hour: 10 top-ups, 20 checkouts, 20 customer pages, 3 tries again of a refused charge |
+| `GET /api/costs` | signed-in user | `request_user`; only games of the account; a month from its own list; a node is asked with a member ticket and only speaks for games that live on it | 60 a minute per account |
 | `/api/billing/paddle` | Paddle only | HMAC-SHA256 over `ts:rawbody`, constant-time, 300 s window | none besides the signature |
 | `/api/admin/*`, `/api/setup` | admin / local setup | `admin_of` (hidden path + login + `is_admin` + TOTP) else 404; setup: `is_local`, once, setup code | site limit |
 | `/api/plan-requests` | owner | sign-in | site limit |
@@ -260,6 +261,7 @@ Legend: **Key** = valid `X-Ansekai-Key`. **Token** = valid player session (`sess
 | `GET /api/network/release`, `/release/package` | members | `X-Ansekai-Network-Key`; strict package name regex |
 | `POST /api/network/release/take`, `GET .../take` | the main only | `from_main`, ticket ("-","-") |
 | `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main to node | member ticket `t3` of purpose `create`/`drop`/`stop`/`user`; role must be `node` |
+| `GET /api/network/costs` | main to node | member ticket `t3` of purpose `costs`; answers for the account in the ticket only |
 | `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | members | `rooms::network::caller` (signature for this receiver, once), room ownership checks |
 | `POST /api/network/data/take,apply` | members | `caller`; token for the game, change order, expiry |
 | `POST /api/network/worlds/piece` | members | `caller`; the member must have a room of that world |

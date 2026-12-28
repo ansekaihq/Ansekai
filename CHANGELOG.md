@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Panel: the new page Costs shows what each game and each service cost, day by day, for any of the last twelve months, with an estimate for the month that runs. A game shows what it used, with the amount and the price of everything. The settings of a game have the same as a tab.
+- Rooms and loops are counted apart from now on, and games in every region stand on the same page. A region that doesn't answer is named.
 - Site: the chart of an invented launch night is gone from the landing. What is left there is measured: the ping to each region and the last 90 days.
 
 ## 1.23.0

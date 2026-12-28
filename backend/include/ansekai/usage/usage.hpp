@@ -31,6 +31,13 @@ namespace ansekai::usage
     // Files cost by what leaves the server, keeping them is inside the plan
     inline constexpr double kFileDownloadDollarsPerGb = 0.08;
 
+    // The Realtime Database costs by what goes in and out
+    inline constexpr double kReadDollarsPerGb = 0.10;
+    inline constexpr double kWriteDollarsPerGb = 0.20;
+
+    // Only runs above what the plan includes
+    inline constexpr double kDollarsPerMillionRuns = 0.20;
+
     struct Traffic
     {
         int64_t read = 0;
@@ -45,6 +52,9 @@ namespace ansekai::usage
         int64_t tick_micros = 0;
         int64_t tick_cpu_micros = 0;
         int64_t loop_byte_seconds = 0; // Memory that loops held, over time
+        int64_t room_ticks = 0; // The part of the three above that rooms used, the bill makes no difference between them
+        int64_t room_cpu_micros = 0;
+        int64_t room_byte_seconds = 0;
         int64_t file_downloads = 0; // Bytes of files that went to game clients
         int64_t file_uploads = 0;
     };
@@ -63,7 +73,7 @@ namespace ansekai::usage
         void add_run(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, int64_t byte_seconds);
 
         // Count a step of a loop or of a room, an event of a room costs its time but isn't a tick
-        void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted = true);
+        void add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted = true, bool room = false);
 
         // Count the ticks that a room on another server ran for a game of this one, they come together
         void add_ticks(const std::string &game_id, int64_t ticks, int64_t errors, int64_t micros, int64_t cpu_micros);
@@ -71,8 +81,8 @@ namespace ansekai::usage
         // Count bytes of files that game clients moved
         void add_files(const std::string &game_id, int64_t downloaded, int64_t uploaded);
 
-        // Count the memory that a loop held for some time
-        void add_loop_memory(const std::string &game_id, int64_t byte_seconds);
+        // Count the memory that a loop or a room held for some time
+        void add_loop_memory(const std::string &game_id, int64_t byte_seconds, bool room = false);
 
         // Get what isn't in the database yet
         Traffic pending(const std::string &game_id);
@@ -172,6 +182,9 @@ namespace ansekai::usage
     // What use costs on each server, in dollars: the runs of a plan are taken off, and with a multiplier above 1 the servers outside the free regions of the
     // account count at it, as those regions are now
     double price_of(db::Database &database, const std::string &account, const std::string &month, const std::map<std::string, Use> &servers, int64_t included_runs, double multiplier = 1);
+
+    // What each game of an account on this server used in a month, deleted ones too, with what is still in the meter. Hold the flush of the meter for it
+    std::map<std::string, Use> use_by_game(db::Database &database, const std::string &account, const std::string &month);
 
     struct MonthSpend
     {

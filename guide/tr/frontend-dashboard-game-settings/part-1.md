@@ -47,17 +47,18 @@ Bir React Server Component'tir. Oyunu sunucuda okuyan tek dosyadır. Ortak still
 Next.js sayfa metadata'sı. Tarayıcı sekmesi başlığını "Settings · Ansekai" yapar. Yalnızca Next.js tarafından okunur.
 
 #### `tabs` (sabit)
-Kimlikleri ve etiketleriyle dört sekme: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys". Kimlik adreste `?tab=` olarak durur, General'da yoktur.
+Kimlikleri ve etiketleriyle beş sekme: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Bütün sınırları kaldıran bir sunucuda Costs yoktur. Kimlik adreste `?tab=` olarak durur, General'da yoktur.
 
 #### `createdOn(date: string)`
 Özel (private) yardımcı fonksiyon. ISO tarih metnini "December 21, 2026" gibi uzun bir İngilizce tarihe çevirir; sunucu ve tarayıcı aynı sonucu görsün diye her zaman UTC kullanır. Yalnızca bir kez, "Created" bilgisi için kullanılır.
 
 #### `Settings({ params, searchParams })` (async, export edilmez)
-Asıl işi yapar. `params` ve `searchParams` birer Promise'tir (Next.js 15+ tarzı), bu yüzden `gameId`'yi ve sekmeyi almak için await edilirler. `tabs` içinde olmayan bir sekme General'ı açar. Sonra `@/lib/auth` içinden `Promise.all([getGame(gameId), getBilling()])` ile ikisi birden yüklenir. `game` boşsa `redirect("/dashboard")` çağrılır. Aksi halde bir `h1` "Settings", bir alt başlık ve her sekme için bir bağlantı taşıyan bir `nav` çizer (açık olanda `aria-current="page"`, sayfa zıplamasın diye `scroll={false}`). Altında açık sekme durur:
+Asıl işi yapar. `params` ve `searchParams` birer Promise'tir (Next.js 15+ tarzı), bu yüzden `gameId`'yi ve sekmeyi almak için await edilirler. `tabs` içinde olmayan bir sekme General'ı açar. Sonra `@/lib/auth` içinden `Promise.all([getGame(gameId), getBilling(), getCurrentUser()])` ile hepsi birden yüklenir. `game` boşsa `redirect("/dashboard")` çağrılır. Aksi halde bir `h1` "Settings", bir alt başlık ve her sekme için bir bağlantı taşıyan bir `nav` çizer (açık olanda `aria-current="page"`, sayfa zıplamasın diye `scroll={false}`). Altında açık sekme durur:
 - General: bir tanım listesi içeren "Game" kartı: Name, Region (`game.region`, boşsa "This server" metni), Created; ve oyunun ve kayıtlarının kalıcı olarak kendi bölgesinde kaldığını, odaların ise daha fazla bölgede çalışabileceğini söyleyen bir ipucu. Sonra yalnızca `billing.enabled` iken `SpendLimit`; `game.id` ve `billing.overage` değeri `initial` olarak verilir (spend limit, plan üstündeki kullanım için para üst sınırıdır); ve id ile ad verilen `DeleteGame`;
 - Room regions: oyun id'siyle `RoomRegions`;
 - Mail: oyun id'siyle `MailAccounts`, [bölüm 2'ye](part-2.md) bakın;
-- Deploy keys: oyun id'siyle `DeployKeys`.
+- Deploy keys: oyun id'siyle `DeployKeys`;
+- Costs: bu dosyadaki sunucu bileşeni `GameCosts`. `getCosts()` ile sorar ve `CostsView`'u `only` ile gösterir, bkz. [Costs](../frontend-dashboard-costs/README.md).
 Uç durum: billing kapalıyken (ücretsiz beta) spend limit kartı hiç görünmez.
 
 #### `SettingsPage({ params, searchParams })` (default export)

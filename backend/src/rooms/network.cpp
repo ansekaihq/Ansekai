@@ -1409,7 +1409,7 @@ namespace
             int64_t micros = bounded("micros", time * 1e6);
 
             ansekai::usage::meter().add_ticks(game, ticks, bounded("errors", time * kMaxStepsInSecond), micros, bounded("cpuMicros", time * 1e6));
-            ansekai::usage::meter().add_loop_memory(game, bounded("byteSeconds", time * kMaxRoomBytes));
+            ansekai::usage::meter().add_loop_memory(game, bounded("byteSeconds", time * kMaxRoomBytes), true);
             ansekai::metrics::remote_ticks(game, ticks, bounded("late", static_cast<double>(ticks)), bounded("errors", time * kMaxStepsInSecond));
             ansekai::metrics::remote_room_bytes(game, bounded("sent", time * kMaxRoomBytesInSecond), bounded("received", time * kMaxRoomBytesInSecond));
 

@@ -2287,22 +2287,6 @@ namespace
         }
     }
 
-    // The plan a month is charged against, the best one it had: one paid on Live and then moved to Solo keeps the credit of Live
-    std::string plan_of_month(Database &database, const std::string &user_id, const std::string &month, const std::string &current)
-    {
-        auto [from, until] = ansekai::billing::money::month_range(month);
-        std::vector<std::string> had;
-
-        for (const auto &row : database.query("SELECT plan FROM plan_history WHERE user_id = $1 AND since < $3::timestamptz "
-                                              "AND since >= COALESCE((SELECT max(since) FROM plan_history WHERE user_id = $1 AND since <= $2::timestamptz), '-infinity')",
-                                              {user_id, from, until}))
-        {
-            had.push_back(*row[0]);
-        }
-
-        return ansekai::billing::money::plan_of_month(had, current);
-    }
-
     // A limit that went down in the sandbox holds nothing up in production
     std::string floor_name(const std::string &month)
     {
@@ -2332,7 +2316,7 @@ namespace
 
         for (const std::string &month : counted::open_months(database))
         {
-            auto plan = ansekai::auth::find_plan(plan_of_month(database, user_id, month, current));
+            auto plan = ansekai::auth::find_plan(ansekai::billing::plan_of_month(database, user_id, month, current));
 
             if (!plan || plan->id == ansekai::auth::kUnlimited)
             {
@@ -2460,7 +2444,7 @@ namespace
     {
         auto rows = database.query("SELECT plan FROM users WHERE id = $1", {user_id});
 
-        std::erase_if(months, [&](const auto &item) { return rows.empty() || plan_of_month(database, user_id, item.first, *rows.front()[0]) == "solo"; });
+        std::erase_if(months, [&](const auto &item) { return rows.empty() || ansekai::billing::plan_of_month(database, user_id, item.first, *rows.front()[0]) == "solo"; });
     }
 
     // Charge what an account owes in one go, the balance pays first; what is left waits for the next week while it is under a dollar
@@ -3641,6 +3625,22 @@ void ansekai::billing::configure(const core::Config &config)
 bool ansekai::billing::enabled()
 {
     return configured(account()) && ansekai::site::settings()->payments_enabled;
+}
+
+// One paid on Live and then moved to Solo keeps the credit of Live for the month
+std::string ansekai::billing::plan_of_month(Database &database, const std::string &user_id, const std::string &month, const std::string &current)
+{
+    auto [from, until] = ansekai::billing::money::month_range(month);
+    std::vector<std::string> had;
+
+    for (const auto &row : database.query("SELECT plan FROM plan_history WHERE user_id = $1 AND since < $3::timestamptz "
+                                          "AND since >= COALESCE((SELECT max(since) FROM plan_history WHERE user_id = $1 AND since <= $2::timestamptz), '-infinity')",
+                                          {user_id, from, until}))
+    {
+        had.push_back(*row[0]);
+    }
+
+    return ansekai::billing::money::plan_of_month(had, current);
 }
 
 void ansekai::billing::refresh_limits(Database &database, const std::string &user_id)

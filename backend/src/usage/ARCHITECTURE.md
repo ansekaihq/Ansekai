@@ -8,13 +8,14 @@ The module that counts how much each game uses, prices it in dollars, and enforc
 
 ## Parts
 
-Sources: `backend/src/usage/{cpu,spend,accounts,shared,usage}.cpp`, headers in `backend/include/ansekai/usage/{cpu,spend,shared,usage}.hpp`.
+Sources: `backend/src/usage/{cpu,spend,accounts,shared,costs,usage}.cpp`, headers in `backend/include/ansekai/usage/{cpu,spend,shared,costs,usage}.hpp`.
 
 - `cpu.cpp`: `cpu::Scope`, one-second windows per game.
 - `usage.cpp`: `Meter` (in-memory counters and flush), price math (`costs_of`), `month_spend`, `fits_plan`, route `GET /api/game/usage`.
 - `spend.cpp`: `parse_rules`, `check_limits`, blocked and stopped sets, `over_limit`, `standing_of`, `rules_of`, `region_multiplier`, overage mail (`tell_once`).
 - `accounts.cpp`: ScyllaDB sharing (`tell`, `learn`, `tell_months`), `account_limit`, `saves_fit`, `account_totals`, and the `share` thread loop.
 - `shared.cpp`: the rows servers write for each other, each signed with the member key of its server (`tell`, `heard`, `from_before`).
+- `costs.cpp`: the page Costs. What each game used on each day (`add_day`, `use_of`), its price by service (`services_json`), whose runs are above the plan of that month (`paid_runs`), route `GET /api/costs`, and `GET /api/network/costs` that the main asks the other servers. The bill reads none of it.
 
 How they talk: other modules call `meter().add_*` -> `Meter`. `share` calls `check_limits` -> `month_spend` (reads PostgreSQL, `Meter::pending`, `remote_month` from ScyllaDB). `fits_plan` -> `saves_fit` -> `account_limit` (uses `elsewhere` from `learn`).
 
@@ -28,6 +29,16 @@ Meter.games_ (memory)  <--- hold_flush() readers: month_spend, game_usage
    | flush(db), main.cpp "usage" tick and at shutdown
    v
 PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (game, month)
+           usage_days  (game, day; in the same transaction, rooms apart from loops)
+```
+
+```
+GET /api/costs?month=2026-12  (main, the owner)
+   use_of(): months + days + pending of the games here, under hold_flush()
+   ask_homes(): one call to each node with games of the account, all at once, ticket t3 "costs"
+        -> GET /api/network/costs on the node -> use_of() there -> numbers, no prices
+   paid_runs(): runs above the plan, over all games, day by day
+   services_json(): dollars -> games, days, services, regions that didn't answer
 ```
 
 ```
@@ -53,7 +64,7 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 ## State
 
 - Memory: `Meter::games_` (guarded by `mutex_`), `blocked` and `stopped` sets in `spend.cpp` (shared mutex), `elsewhere` and `shared_at` (atomic) in `accounts.cpp`, the CPU `windows` map and a `thread_local` `Running` in `cpu.cpp`.
-- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
+- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days` (kept for 13 months), `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
 - ScyllaDB: `signed_usage`; `account_usage`, `monthly_usage` and `monthly_compute` for members from before it.
 - Memory of `shared.cpp`: keys of the members (10 s), checked signatures and the latest row of each server (at most 200000 each).
 - Files: none.
@@ -76,10 +87,13 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 - Exceptions in the `share` loop are printed and the loop goes on. `check_limits` runs even without a network.
 - `parse_rules` never throws; bad JSON gives rules that are not enforced.
 - The sets are rebuilt on every check, so a game is unblocked when the check no longer lists it. Stopped loops are not restarted by the system.
+- A server that doesn't answer `GET /api/costs`: its region stands in `silent`, its games come with nothing, the others are complete.
+- Use from before `usage_days` existed is in the months only: `undatedDollars` of a game, and `mixed` for loops and rooms nobody can tell apart any more.
 
 ## Security boundaries
 
 - `game_usage` needs a signed-in user (`auth::request_user`) and checks the id is a UUID and the game is that user's (`games::find_game`). Else 401 `not_signed_in` or 404 `game_not_found`.
+- `show_costs` needs a signed-in user and only reads games of that account, 60 times a minute. `member_costs` answers a member ticket of purpose `costs` only, for the account in it. What another server says counts only for games that live on it, and every number is bounded (`use_from`).
 - Spend rules come from the main through `users.spend_rules`; they are parsed defensively (types checked, `multiplier` at least 1, `hard` at least `account`).
 - Overage mail is sent only by the main and once per account/game/month (`overage_notices`).
 - Data from ScyllaDB counts only when a member of the network wrote it: each row is signed with the key of its server over the network, the account, the month, the server and the numbers. Nothing below zero counts, an older row in the place of a newer one says nothing, and neither does one more than 5 minutes from the future. The months of a server that is out stay on the bill, what it kept doesn't count anymore. Unsigned rows count only for members whose format is under 3, in the place of the signed row the same server wrote last and never on top of it: both say everything it counted.
@@ -99,13 +113,14 @@ write that grows data -> fits_plan(old,new) -> saves_fit -> account_limit
 
 - `backend/tests/e2e/billing.py` (sets `ANSEKAI_SPEND_CHECK_EVERY`, fills `plugin_usage`, checks the overage limit and the weekly charge).
 - `backend/tests/e2e/network.py` (`test_quotas`: rows of nobody and of a server that was taken out count for nothing, those of a member do).
+- `backend/tests/e2e/usage.py` (`test_costs`: days, services, the runs of the plan, deleted games, a loop beside a room; `test_costs_nodes`: games on another server, one that is away, tickets).
 - `backend/tests/e2e/security.py` and `backend/tests/e2e/__main__.py` touch it.
 - No unit test file for this module was found (unclear: none outside `tests/e2e`).
 
 ## How to add or change
 
-- **New priced resource:** price constant; field in `Traffic`, `Month` (and `operator+`), `Costs`; `costs_of`; a `Meter::add_x` and the put-back block and upsert in `flush`; a new migration (never edit old ones); update the `ANSEKAI_MONTH_*` macros and `month_from` together; `remote_month` and `tell_months` if nodes must share it; JSON of `game_usage`.
-- **Change a price:** edit the constant. The panel reads `prices` from the route.
+- **New priced resource:** price constant; field in `Traffic`, `Month` (and `operator+`), `Costs`; `costs_of`; a `Meter::add_x` and the put-back block and upsert in `flush`; a new migration (never edit old ones); update the `ANSEKAI_MONTH_*` macros and `month_from` together; `remote_month` and `tell_months` if nodes must share it; JSON of `game_usage`; the days (`numbers_of`, `parts_of`, `services_json` in `costs.cpp`, the same order as `ANSEKAI_DAY_COLUMNS`).
+- **Change a price:** edit the constant in `usage.hpp` and the words of the same price in `factsOf` of `frontend/src/lib/costs.ts`. The Home page of a game reads `prices` from its route and follows.
 - **Change overage sharing or limits:** `check_limits` in `spend.cpp`. New rule fields: `parse_rules` and `SpendRules`.
 - **Count CPU for new work:** `ansekai::usage::cpu::Scope cpu(game_id);` at the start (or no game, then `charge(game_id)`).
 - **Count an event from another module:** call `ansekai::usage::meter().add_*`.

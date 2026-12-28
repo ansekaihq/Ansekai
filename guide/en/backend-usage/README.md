@@ -11,7 +11,7 @@ The `usage` module counts that use, turns it into dollars, and enforces limits. 
 3. **Cloud save limits across servers.** Servers tell each other, through ScyllaDB, how many bytes an account keeps, so each one knows how much room is left in the plan.
 4. **CPU accounting.** Measure real thread CPU time per game and give a CPU percent.
 
-It also has one HTTP route, `GET /api/game/usage`, which gives the panel the usage, bill and a month-end estimate of one game.
+It also has two HTTP routes for the panel: `GET /api/game/usage` gives the usage, bill and a month-end estimate of one game, `GET /api/costs` what every game of an account cost, by day and by service.
 
 ## Where it sits
 
@@ -31,6 +31,7 @@ Vocabulary: "main" is the central server (billing, mail). A "node" is an extra s
 | `src/usage/spend.cpp` | rules parser, `check_limits`, blocked/stopped sets, overage mail | [spend.cpp](part-1.md#ansekaibackendsrcusagespendcpp--rules-parser-standing-and-limit-checker) |
 | `src/usage/accounts.cpp` | ScyllaDB sharing of saves and monthly totals, the `share` thread | [accounts.cpp](part-1.md#ansekaibackendsrcusageaccountscpp--cloud-save-sharing-between-servers) |
 | `src/usage/shared.cpp`, `include/ansekai/usage/shared.hpp` | signed rows between servers in ScyllaDB: `tell`, `heard`, `from_before` | [shared.cpp](part-1.md#ansekaibackendsrcusagesharedcpp-and-sharedhpp--signed-rows-between-servers) |
+| `src/usage/costs.cpp`, `include/ansekai/usage/costs.hpp` | the page Costs: days, services, `paid_runs`, `GET /api/costs` | [costs.cpp](part-1.md#ansekaibackendsrcusagecostscpp-and-costshpp--the-page-costs) |
 | `src/usage/usage.cpp` | `Meter`, bill math, `month_spend`, `fits_plan`, the usage route | [usage.cpp](part-1.md#ansekaibackendsrcusageusagecpp--meter-bill-math-and-the-usage-route) |
 
 Other sections of the part: [how it works](part-1.md#how-it-works-from-start-to-finish), [settings and constants](part-1.md#settings-constants-and-limits), [things that bite](part-1.md#things-that-bite), [how to change it](part-1.md#how-to-change-it). The design of the whole module is in [ARCHITECTURE.md](../../../backend/src/usage/ARCHITECTURE.md).

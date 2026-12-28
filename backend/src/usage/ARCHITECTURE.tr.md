@@ -8,13 +8,14 @@ Her oyunun ne kadar kullandığını sayan, dolarla fiyatlayan, harcama ve bulut
 
 ## Parçalar
 
-Kaynaklar: `backend/src/usage/{cpu,spend,accounts,shared,usage}.cpp`, başlıklar `backend/include/ansekai/usage/{cpu,spend,shared,usage}.hpp`.
+Kaynaklar: `backend/src/usage/{cpu,spend,accounts,shared,costs,usage}.cpp`, başlıklar `backend/include/ansekai/usage/{cpu,spend,shared,costs,usage}.hpp`.
 
 - `cpu.cpp`: `cpu::Scope`, oyun başına bir saniyelik pencereler.
 - `usage.cpp`: `Meter` (bellek sayaçları ve flush), fiyat hesabı (`costs_of`), `month_spend`, `fits_plan`, `GET /api/game/usage` route'u.
 - `spend.cpp`: `parse_rules`, `check_limits`, blocked ve stopped kümeleri, `over_limit`, `standing_of`, `rules_of`, `region_multiplier`, aşım maili (`tell_once`).
 - `accounts.cpp`: ScyllaDB paylaşımı (`tell`, `learn`, `tell_months`), `account_limit`, `saves_fit`, `account_totals` ve `share` thread döngüsü.
 - `shared.cpp`: sunucuların birbiri için yazdığı satırlar, her biri kendi sunucusunun üye anahtarıyla imzalı (`tell`, `heard`, `from_before`).
+- `costs.cpp`: Costs sayfası. Her oyunun her gün ne kullandığı (`add_day`, `use_of`), hizmet hizmet fiyatı (`services_json`), kimin çalıştırmaları o ayın planının üstünde (`paid_runs`), `GET /api/costs` route'u ve main'in diğer sunuculara sorduğu `GET /api/network/costs`. Fatura bunların hiçbirini okumaz.
 
 Nasıl konuşurlar: diğer modüller `meter().add_*` çağırır -> `Meter`. `share` thread'i `check_limits` çağırır -> `month_spend` (PostgreSQL, `Meter::pending`, ScyllaDB'den `remote_month` okur). `fits_plan` -> `saves_fit` -> `account_limit` (`learn`'ün doldurduğu `elsewhere`'i kullanır).
 
@@ -28,6 +29,16 @@ Meter.games_ (bellek)  <--- hold_flush() okuyucuları: month_spend, game_usage
    | flush(db), main.cpp "usage" tick'i ve kapanışta
    v
 PostgreSQL realtime_usage / plugin_usage / loop_usage / storage_usage  (oyun, ay)
+           usage_days  (oyun, gün; aynı transaction içinde, odalar loop'lardan ayrı)
+```
+
+```
+GET /api/costs?month=2026-12  (main, oyunların sahibi)
+   use_of(): buradaki oyunların ayları + günleri + pending, hold_flush() altında
+   ask_homes(): hesabın oyunu olan her node'a bir çağrı, hepsi aynı anda, t3 "costs" bileti
+        -> node'da GET /api/network/costs -> orada use_of() -> sayılar, fiyat yok
+   paid_runs(): planın üstündeki çalıştırmalar, bütün oyunlar üzerinden, gün gün
+   services_json(): dolar -> oyunlar, günler, hizmetler, cevap vermeyen bölgeler
 ```
 
 ```
@@ -53,7 +64,7 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 ## Durum
 
 - Bellek: `Meter::games_` (`mutex_` korur), `spend.cpp` içinde `blocked` ve `stopped` kümeleri (shared mutex), `accounts.cpp` içinde `elsewhere` ve `shared_at` (atomic), `cpu.cpp` içinde pencere haritası ve `thread_local` `Running`.
-- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
+- PostgreSQL: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days` (13 ay tutulur), `overage_notices`, `users.spend_rules`, `users.storage_bytes`, `file_bytes`.
 - ScyllaDB: `signed_usage`; ondan önceki üyeler için `account_usage`, `monthly_usage` ve `monthly_compute`.
 - `shared.cpp` belleği: üyelerin anahtarları (10 sn), denetlenmiş imzalar ve her sunucunun en son satırı (her biri en çok 200000).
 - Dosya: yok.
@@ -76,10 +87,13 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 - `share` döngüsündeki istisnalar yazdırılır, döngü sürer. `check_limits` ağ olmadan da çalışır.
 - `parse_rules` asla fırlatmaz; bozuk JSON uygulanmayan kural verir.
 - Kümeler her denetimde baştan kurulur; oyun denetim onu listelemeyince blocked'dan çıkar. Durdurulan loop'ları sistem kendisi yeniden başlatmaz.
+- `GET /api/costs` sorusuna cevap vermeyen sunucu: bölgesi `silent` içinde durur, oyunları boş gelir, diğerleri tamdır.
+- `usage_days` yokken kullanılan sadece aylarda vardır: oyunun `undatedDollars` alanı, artık ayrılamayan loop ve odalar için de `mixed`.
 
 ## Güvenlik sınırları
 
 - `game_usage` giriş yapmış kullanıcı ister (`auth::request_user`), id'nin UUID olduğunu ve oyunun o kullanıcıya ait olduğunu denetler (`games::find_game`). Yoksa 401 `not_signed_in` veya 404 `game_not_found`.
+- `show_costs` giriş yapmış kullanıcı ister ve sadece o hesabın oyunlarını okur, dakikada 60 kez. `member_costs` sadece amacı `costs` olan üye biletine, biletteki hesap için cevap verir. Başka bir sunucunun söylediği sadece onda yaşayan oyunlar için geçerlidir, her sayı sınırlanır (`use_from`).
 - Harcama kuralları main'den `users.spend_rules` ile gelir; dikkatli ayrıştırılır (tipler denetlenir, `multiplier` en az 1, `hard` en az `account`).
 - Aşım maili sadece main'den gider ve hesap/oyun/ay başına bir kez (`overage_notices`).
 - ScyllaDB'den gelen veri yalnızca ağın bir üyesi yazdıysa sayılır: her satır, kendi sunucusunun anahtarıyla ağ, hesap, ay, sunucu ve sayılar üzerinde imzalıdır. Sıfırın altında hiçbir şey sayılmaz, yenisinin yerindeki eski bir satır hiçbir şey söylemez, 5 dakikadan fazla gelecekten gelen bir satır da. Çıkmış bir sunucunun ayları faturada kalır, sakladığı artık sayılmaz. İmzasız satırlar yalnızca biçimi 3'ün altında olan üyeler için sayılır; aynı sunucunun en son yazdığı imzalı satırın yerine geçer, hiçbir zaman üstüne eklenmez: ikisi de saydığı her şeyi söyler.
@@ -99,13 +113,15 @@ veriyi büyüten yazma -> fits_plan(old,new) -> saves_fit -> account_limit
 
 - `backend/tests/e2e/billing.py` (`ANSEKAI_SPEND_CHECK_EVERY` ayarlar, `plugin_usage` doldurur, aşım limitini ve haftalık ücreti denetler).
 - `backend/tests/e2e/network.py` (`test_quotas`: kimsenin olmayan ve çıkarılmış bir sunucunun satırları sayılmaz, bir üyeninkiler sayılır).
+- `backend/tests/e2e/usage.py` (`test_costs`: günler, hizmetler, planın çalıştırmaları, silinen oyunlar, bir odanın yanında bir loop; `test_costs_nodes`: başka sunucudaki oyunlar, cevap vermeyen bir sunucu, biletler).
 - `backend/tests/e2e/security.py` ve `backend/tests/e2e/__main__.py` de dokunur.
 - Bu modül için birim test dosyası bulunmadı (belirsiz: `tests/e2e` dışında yok).
 
 ## Nasıl eklenir veya değiştirilir
 
 - **Yeni fiyatlı kaynak:** fiyat sabiti; `Traffic`, `Month` (ve `operator+`), `Costs` alanları; `costs_of`; `Meter::add_x`, `flush` içindeki geri koyma bloğu ve upsert; yeni migration (eskisini asla düzenleme); `ANSEKAI_MONTH_*` makroları ve `month_from` birlikte güncellenir; node'lar paylaşacaksa `remote_month` ve `tell_months`; `game_usage` JSON'u.
-- **Fiyat değiştirmek:** sabiti düzenle. Panel `prices`'ı route'tan okur.
+- **Günlere yeni sayı:** `costs.cpp` içinde `numbers_of`, `parts_of`, `services_json`, hepsi `ANSEKAI_DAY_COLUMNS` ile aynı sırada; yeni migration.
+- **Fiyat değiştirmek:** `usage.hpp` içindeki sabiti ve `frontend/src/lib/costs.ts` içinde `factsOf`'taki aynı fiyatın yazısını düzenle. Bir oyunun Home sayfası `prices`'ı kendi route'undan okur ve onu izler.
 - **Aşım paylaşımı veya limit davranışı:** `spend.cpp` içinde `check_limits`. Yeni kural alanı: `parse_rules` ve `SpendRules`.
 - **Yeni iş için CPU saymak:** işin başında `ansekai::usage::cpu::Scope cpu(game_id);` (oyun bilinmiyorsa boş ver, sonra `charge(game_id)`).
 - **Başka modülden olay saymak:** `ansekai::usage::meter().add_*` çağır.

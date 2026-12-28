@@ -83,6 +83,9 @@ Her backend çağrısının başlıklarını (headers) hazırlar: `cookie` bu is
 #### `type PlanRequest`
 Yöneticiye yapılan bir plan isteği: `id`, `kind` (`"individual" | "company"`), `name`, `company`, `plan`, `purpose`, `message`, `status` (`"pending" | "approved" | "rejected"`), `createdAt`, `decidedAt` (ya da null).
 
+#### `getCosts(): Promise<Costs | null>`
+Hesabın oyunlarının içinde bulunulan ayda ne tuttuğu, `GET /api/costs` cevabı. Backend reddederse ya da ulaşılamazsa null. Tipler `costs.ts` içindedir.
+
 #### `getPlanRequest()`
 `GET /api/plan-requests` çağrısını yapar. `{ open, request }` döndürür: yöneticiden plan isteyen formun açık olup olmadığı ve bu hesabın en son isteği. Hatada `{ open: false, request: null }` döndürür. `plans/apply` ve `plans/checkout` sayfalarında kullanılır.
 

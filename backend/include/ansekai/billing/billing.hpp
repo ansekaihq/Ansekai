@@ -20,6 +20,9 @@ namespace ansekai::billing
     // Does the account pay through a subscription that runs, its plan then only changes through Paddle
     bool subscribed(db::Database &database, const std::string &user_id);
 
+    // The plan a month like 2026-11 is charged against, the best one the account had in it. Current is the one it has now
+    std::string plan_of_month(db::Database &database, const std::string &user_id, const std::string &month, const std::string &current);
+
     // Write again what an account may spend above its plan, after its plan changed; the caller tells the homes of its games
     void refresh_limits(db::Database &database, const std::string &user_id);
 

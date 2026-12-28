@@ -49,7 +49,7 @@ Bir istemci bileşenidir. Hangi bağlantının geçerli olduğunu bilmek için `
 #### `DashboardNav({ words, adminPath, plans = true })`
 - Parametreler: `words`, dil sözlüğünün `dashboard` kısmıdır (`@/lib/i18n` içindeki `Dictionary["dashboard"]`); `adminPath`, isteğe bağlı gizli bir yönetici URL parçasıdır (yalnızca yöneticilere verilir); `plans` bir boolean'dır, varsayılan `true`.
 - Her girdi için bir Next.js `<Link>` içeren bir `<nav aria-label="Panel">` döndürür.
-- Bağlantı listesi şu sırayla kurulur: Games (`/dashboard`), sonra yalnızca `plans` true ise: Plan (`/dashboard/plans`) ve Balance (`/dashboard/balance`), sonra Account (`/dashboard/account`), sonra yalnızca `adminPath` tanımlıysa: Admin (`/${adminPath}`).
+- Bağlantı listesi şu sırayla kurulur: Games (`/dashboard`), sonra yalnızca `plans` true ise: Plan (`/dashboard/plans`), Balance (`/dashboard/balance`) ve Costs (`/dashboard/costs`), sonra Account (`/dashboard/account`), sonra yalnızca `adminPath` tanımlıysa: Admin (`/${adminPath}`).
 - Koddaki yorum `plans` için sebebi verir: tüm limitleri kaldırmış bir sunucuda gösterilecek plan yoktur.
 - Geçerli sayfa işareti: bir bağlantı, yol (path) href'e eşitse veya href `/dashboard` değilse ve yol `href + "/"` ile başlıyorsa `aria-current="page"` alır. `/dashboard` ana bağlantısı yalnızca tam eşleşmeyle çalışır; yoksa her alt sayfada "geçerli" görünürdü. Örnek: `/dashboard/games/abc` adresinde hiçbir bağlantı işaretlenmez (Games için alt yol kuralı yoktur, `/dashboard` yalnızca tam eşleşir), `/dashboard/plans/x` adresinde Plan işaretlenir. CSS (`dashboard.module.css` içinde) büyük olasılıkla `aria-current` öğesini stiller (belirsiz: bu parçada okunmadı).
 - Çağıran: `layout.tsx` içindeki `Chrome`. Yan etkisi yoktur.

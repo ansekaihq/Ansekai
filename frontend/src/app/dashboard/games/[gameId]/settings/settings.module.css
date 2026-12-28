@@ -27,6 +27,7 @@
 }
 
 .tabs a[aria-current="page"] {
+  scroll-initial-target: nearest; /* On a phone the open tab is in sight */
   background: var(--card);
   box-shadow: 0 2px 8px rgba(23, 21, 31, 0.1);
   color: var(--ink);

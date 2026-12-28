@@ -52,6 +52,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 |---|---|---|
 | `auth.ts` | Types of backend answers (`User`, `Game`, `GameDetail`, module setting types) and server-only fetchers (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--types-of-backend-answers-and-the-server-side-fetchers) |
 | `billing.ts` | Types of subscriptions, offers, balance; money and date text helpers | [part-1](part-1.md#ansekaifrontendsrclibbillingts--money-and-subscription-types-and-text-helpers) |
+| `costs.ts` | Types of the page Costs, the services with their colors, and its texts: money, months, amounts and prices | [Costs](../frontend-dashboard-costs/part-1.md#ansekaifrontendsrclibcoststs) |
 | `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: colors as the color picker and the mail editor handle them | [part-1](part-1.md#ansekaifrontendsrclibcolorts-colors-and-how-well-they-can-be-read) |
 | `countries.ts` | `countryCodes` (allowed buyer countries) and `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--buyer-countries) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--small-display-helpers) |

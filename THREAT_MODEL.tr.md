@@ -241,6 +241,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, QR kodlu 60 önizleme, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
+| `GET /api/costs` | giriş yapmış kullanıcı | `request_user`; sadece hesabın oyunları; kendi listesindeki bir ay; node'a üye biletiyle sorulur ve sadece kendinde yaşayan oyunlar için konuşur | hesap başına dakikada 60 |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
 | `/api/admin/*`, `/api/setup` | admin / yerel kurulum | `admin_of` (gizli yol + giriş + `is_admin` + TOTP) yoksa 404; kurulum: `is_local`, bir kez, kurulum kodu | site sınırı |
 | `/api/plan-requests` | sahip | giriş | site sınırı |
@@ -260,6 +261,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `GET /api/network/release`, `/release/package` | üyeler | `X-Ansekai-Network-Key`; katı paket adı regex'i |
 | `POST /api/network/release/take`, `GET .../take` | yalnız main | `from_main`, bilet ("-","-") |
 | `POST /api/network/games`, `/games/drop`, `/games/stop`, `/users` | main'den node'a | amacı `create`/`drop`/`stop`/`user` olan `t3` üye bileti; rol `node` olmalı |
+| `GET /api/network/costs` | main'den node'a | amacı `costs` olan `t3` üye bileti; sadece biletteki hesap için cevap verir |
 | `POST /api/network/rooms/batch,start,beat,home,join,add,close,changed` | üyeler | `rooms::network::caller` (bu alıcı için, bir kez geçerli imza), oda sahiplik kontrolleri |
 | `POST /api/network/data/take,apply` | üyeler | `caller`; oyun için token, değişiklik sırası, süre |
 | `POST /api/network/worlds/piece` | üyeler | `caller`; üyenin o world'ün odası olmalı |

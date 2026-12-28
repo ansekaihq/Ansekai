@@ -17,7 +17,7 @@ e2e çalıştırıcısı `e2e/__main__.py` dosyasıdır. Bir `Step` listesi kura
 ```
 test_setup (website)  -> gives "admin" = (cookie, hidden admin path)
 ...
-test_usage (usage)                       (early, on its own)
+test_usage, test_costs (usage)           (early, on their own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
@@ -164,6 +164,12 @@ Oyunların kullandığı şeylerin muhasebesini kanıtlar:
 - Plan bir duvardır: `users.storage_bytes` sınıra yakın ayarlandığında daha büyük bir yazma `403 storage_full` verir (veri set, panel set ve increment hep aynı); reddedilen yazma hiçbir şeyi değiştirmez; bir değeri küçültmek, silmek ve aynı boyutta yazmak duvarın üstündeyken bile çalışır; daha büyük hiçbir şey çalışmaz. Sığmayan bir plana geçmek 409 verir.
 - Trafik: bir yazma yol artı değer baytlarını sayar; reddedilen yazma (413) hiçbir şeye mal olmaz; bir okuma gönderilen baytları sayar; ıskalama (miss) ve panel okumaları ücretsizdir; bir WebSocket aboneliği döndürdüğünü sayar, ping ücretsizdir; üç dinleyici tarafından duyulan bir yazma üç okuma sayılır.
 - Fatura baytları izler (`readDollars = readBytes / 1e9 * readDollarsPerGb`, toplam = okuma + yazma).
+
+#### `test_costs()`
+Costs sayfasını (`GET /api/costs`) kanıtlar. Biten bir ayı, bir kısmı günleriyle, tablolara yazar ve her hizmeti fiyatıyla karşılaştırır: günü olmayan kullanım, ayrı sayılmadan önceki loop ve odalar, o ayın planının ödediği ve ödemediği çalıştırmalar, silinen oyunlar, hesabın seçemeyeceği aylar. Sonra bir oyunda gerçekten bir loop ve bir oda çalışır: ikisi ayrı durur, günler ayla, sayfa faturayla aynıyı söyler. Dakikada 60'tan fazla bakış 429 alır.
+
+#### `test_costs_nodes(admin, path)`
+Admin ister ve bir node başlatır. Bir hesabın buradaki ve oradaki oyunları tek sayfada durur. Node sadece main'in bu amaçla verdiği bilete cevap verir, durdurulunca bölgesinin adı yazılır ve diğer oyunlar doğru kalır.
 - 5.5 sn sonra sayılar `realtime_usage` veritabanı tablosundadır ve iki kez sayılmaz.
 Yan etkiler: iç `sql` yardımcısı üzerinden doğrudan `psql` (`subprocess` ile `ADMIN` ve `DATABASE`), `users.storage_bytes` değerini düzenler, bir oyun satırı siler. Kırılgan nokta: sabit 5.5 sn uyku, sayaçların periyodik boşaltılmasını (flush) bekler.
 

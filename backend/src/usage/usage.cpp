@@ -8,6 +8,7 @@
 #include "ansekai/loops/loops.hpp"
 #include "ansekai/scylla/scylla.hpp"
 #include "ansekai/site/site.hpp"
+#include "ansekai/usage/costs.hpp"
 #include "ansekai/usage/cpu.hpp"
 #include "ansekai/usage/shared.hpp"
 #include "ansekai/metrics/metrics.hpp"
@@ -34,6 +35,9 @@ using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
+using ansekai::usage::kDollarsPerMillionRuns;
+using ansekai::usage::kReadDollarsPerGb;
+using ansekai::usage::kWriteDollarsPerGb;
 using ansekai::usage::Life;
 using ansekai::usage::Measured;
 using ansekai::usage::Meter;
@@ -48,9 +52,6 @@ using json = nlohmann::json;
 constexpr double kGigabyte = 1000.0 * 1000.0 * 1000.0;
 constexpr double kBytesInMegabyte = 1000.0 * 1000.0;
 constexpr double kSecondsInMinute = 60.0;
-constexpr double kReadDollarsPerGb = 0.10;
-constexpr double kWriteDollarsPerGb = 0.20;
-constexpr double kDollarsPerMillionRuns = 0.20; // Only runs above what the plan includes, code time is free
 constexpr double kSecondsInDay = 24.0 * 60.0 * 60.0;
 
 namespace
@@ -491,7 +492,7 @@ void Meter::add_run(const std::string &game_id, bool failed, int64_t micros, int
 /**
  * Count a step of a loop
  */
-void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted)
+void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, int64_t cpu_micros, bool counted, bool room)
 {
     std::scoped_lock lock(mutex_);
     Traffic &game = games_[game_id];
@@ -500,6 +501,8 @@ void Meter::add_tick(const std::string &game_id, bool failed, int64_t micros, in
     game.tick_errors += failed ? 1 : 0;
     game.tick_micros += micros;
     game.tick_cpu_micros += cpu_micros;
+    game.room_ticks += room && counted ? 1 : 0;
+    game.room_cpu_micros += room ? cpu_micros : 0;
 }
 
 /**
@@ -514,6 +517,8 @@ void Meter::add_ticks(const std::string &game_id, int64_t ticks, int64_t errors,
     game.tick_errors += errors;
     game.tick_micros += micros;
     game.tick_cpu_micros += cpu_micros;
+    game.room_ticks += ticks;
+    game.room_cpu_micros += cpu_micros;
 }
 
 /**
@@ -529,13 +534,15 @@ void Meter::add_files(const std::string &game_id, int64_t downloaded, int64_t up
 }
 
 /**
- * Count the memory that a loop held for some time
+ * Count the memory that a loop or a room held for some time
  */
-void Meter::add_loop_memory(const std::string &game_id, int64_t byte_seconds)
+void Meter::add_loop_memory(const std::string &game_id, int64_t byte_seconds, bool room)
 {
     std::scoped_lock lock(mutex_);
+    Traffic &game = games_[game_id];
 
-    games_[game_id].loop_byte_seconds += byte_seconds;
+    game.loop_byte_seconds += byte_seconds;
+    game.room_byte_seconds += room ? byte_seconds : 0;
 }
 
 /**
@@ -574,7 +581,7 @@ void Meter::flush(Database &database)
     {
         try
         {
-            // The four counts of a game land together, a failure halfway would count the first ones again when they go back in line
+            // All counts of a game land together, a failure halfway would count the first ones again when they go back in line
             ansekai::db::Transaction transaction(database);
 
             // A game that was deleted since has nobody left to pay, it must not hold up the others
@@ -605,6 +612,7 @@ void Meter::flush(Database &database)
                            "ON CONFLICT (game_id, month) DO UPDATE SET download_bytes = storage_usage.download_bytes + EXCLUDED.download_bytes, "
                            "upload_bytes = storage_usage.upload_bytes + EXCLUDED.upload_bytes",
                            {game->first, std::to_string(game->second.file_downloads), std::to_string(game->second.file_uploads)});
+            ansekai::usage::costs::add_day(database, game->first, game->second);
             transaction.commit();
         }
         catch (...)
@@ -628,6 +636,9 @@ void Meter::flush(Database &database)
                 kept.tick_micros += game->second.tick_micros;
                 kept.tick_cpu_micros += game->second.tick_cpu_micros;
                 kept.loop_byte_seconds += game->second.loop_byte_seconds;
+                kept.room_ticks += game->second.room_ticks;
+                kept.room_cpu_micros += game->second.room_cpu_micros;
+                kept.room_byte_seconds += game->second.room_byte_seconds;
                 kept.file_downloads += game->second.file_downloads;
                 kept.file_uploads += game->second.file_uploads;
             }
@@ -767,6 +778,23 @@ double ansekai::usage::price_of(Database &database, const std::string &account, 
 }
 
 /**
+ * What each game used
+ */
+std::map<std::string, Use> ansekai::usage::use_by_game(Database &database, const std::string &account, const std::string &month)
+{
+    std::map<std::string, Use> games;
+    bool running = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0] == month;
+
+    // Deleted games too, their use stays on the bill; the meter only holds the month that runs
+    for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_CLOSED_MONTH_JOINS "WHERE g.owner_id = $1", {account, month + "-01"}))
+    {
+        games.emplace(*row[0], month_from(row, 1, running ? ansekai::usage::meter().pending(*row[0]) : Traffic{}));
+    }
+
+    return games;
+}
+
+/**
  * What the use of a month cost
  */
 ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const std::string &account, const std::string &month, int64_t included_runs, double multiplier,
@@ -775,16 +803,12 @@ ansekai::usage::MonthSpend ansekai::usage::month_spend(Database &database, const
     MonthSpend spend;
     Month used;
     std::string self = ansekai::site::settings()->node_name;
-    bool running = *database.query("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')").front()[0] == month;
     auto held = ansekai::usage::meter().hold_flush();
 
-    // Deleted games too, their use stays on the bill; the meter only holds the month that runs
-    for (const auto &row : database.query("SELECT g.id, " ANSEKAI_MONTH_COLUMNS " FROM games g " ANSEKAI_CLOSED_MONTH_JOINS "WHERE g.owner_id = $1", {account, month + "-01"}))
+    for (const auto &[id, game] : use_by_game(database, account, month))
     {
-        Month game = month_from(row, 1, running ? ansekai::usage::meter().pending(*row[0]) : Traffic{});
-
         used = used + game;
-        spend.games[*row[0]] = costs_of(game, 0).total();
+        spend.games[id] = costs_of(game, 0).total();
     }
 
     held.unlock();

@@ -1,0 +1,23 @@
+.page {
+  width: min(100%, 72rem);
+  margin: 0 auto;
+}
+
+.away,
+.wait {
+  padding: 1.2rem 1.4rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  color: var(--ink-soft);
+}
+
+/* Only a server far away takes long enough to see it */
+.wait {
+  animation: show 0.3s 0.6s backwards;
+}
+
+@keyframes show {
+  from {
+    opacity: 0;
+  }
+}

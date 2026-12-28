@@ -47,17 +47,18 @@ A React Server Component. It is the only file that reads the game on the server.
 Next.js page metadata. Sets the browser tab title to "Settings · Ansekai". Read by Next.js only.
 
 #### `tabs` (constant)
-The four tabs with their id and label: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys". The id stands in the address as `?tab=`, General has none.
+The five tabs with their id and label: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Costs is missing on a server that lifted every limit. The id stands in the address as `?tab=`, General has none.
 
 #### `createdOn(date: string)`
 Private helper. Turns an ISO date string into a long English date like "December 21, 2026", always in UTC so server and browser agree. Used once, for the "Created" fact.
 
 #### `Settings({ params, searchParams })` (async, not exported)
-Does the real work. `params` and `searchParams` are Promises (Next.js 15+ style), so they are awaited to get `gameId` and the tab. A tab that isn't in `tabs` opens General. Then `Promise.all([getGame(gameId), getBilling()])` from `@/lib/auth` loads both at once. If `game` is empty it calls `redirect("/dashboard")`. Otherwise it renders an `h1` "Settings", a subtitle and a `nav` with a link for each tab (`aria-current="page"` on the open one, `scroll={false}` so the page doesn't jump). Below stands the open tab:
+Does the real work. `params` and `searchParams` are Promises (Next.js 15+ style), so they are awaited to get `gameId` and the tab. A tab that isn't in `tabs` opens General. Then `Promise.all([getGame(gameId), getBilling(), getCurrentUser()])` from `@/lib/auth` loads all at once. If `game` is empty it calls `redirect("/dashboard")`. Otherwise it renders an `h1` "Settings", a subtitle and a `nav` with a link for each tab (`aria-current="page"` on the open one, `scroll={false}` so the page doesn't jump). Below stands the open tab:
 - General: a "Game" card with a definition list: Name, Region (`game.region`, or the text "This server" when empty), Created, and a hint that the game and its saves stay in their region for good, while rooms may run in more regions. Then `SpendLimit`, only when `billing.enabled`, with `game.id` and `billing.overage` as `initial` (the spend limit is the money cap for usage above the plan), and `DeleteGame` with the id and the name;
 - Room regions: `RoomRegions` with the game id;
 - Mail: `MailAccounts` with the game id, see [part 2](part-2.md);
-- Deploy keys: `DeployKeys` with the game id.
+- Deploy keys: `DeployKeys` with the game id;
+- Costs: `GameCosts`, a server component of this file. It asks `getCosts()` and shows `CostsView` with `only`, see [Costs](../frontend-dashboard-costs/README.md).
 Edge case: when billing is turned off (free beta) the spend limit card is simply missing.
 
 #### `SettingsPage({ params, searchParams })` (default export)

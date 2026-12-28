@@ -49,6 +49,7 @@
 #include "ansekai/site/site.hpp"
 #include "ansekai/storage/routes.hpp"
 #include "ansekai/storage/storage.hpp"
+#include "ansekai/usage/costs.hpp"
 #include "ansekai/usage/spend.hpp"
 #include "ansekai/usage/usage.hpp"
 #include "ansekai/webtransport/server.hpp"
@@ -298,6 +299,7 @@ int main(int argc, char **argv)
         ansekai::game_mail::add_choice_routes(server.router());
 
         ansekai::usage::add_routes(server.router());
+        ansekai::usage::costs::add_routes(server.router());
         ansekai::plugins::add_routes(server.router());
         ansekai::loops::add_routes(server.router());
         ansekai::rooms::add_routes(server.router(), config, sessions);
@@ -533,6 +535,7 @@ int main(int argc, char **argv)
                             }
                         });
                         tick_step("old logs", [] { ansekai::logs::sweep(ansekai::db::thread_connection()); });
+                        tick_step("old days", [] { ansekai::usage::costs::sweep(ansekai::db::thread_connection()); });
                     }
 
                     if (stop.stop_requested())

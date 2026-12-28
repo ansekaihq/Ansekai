@@ -555,6 +555,8 @@ One line per test function: what it proves. Order follows the files. A longer de
 ### `e2e/usage.py`
 
 - `test_usage`: Proves the accounting of what games use: Usage of a game needs the owner (404 for a stranger, 401 for no account).
+- `test_costs`: Proves the page Costs: days and services add up to the month and to the bill, the runs of the plan of that month, deleted games, a loop and a room apart.
+- `test_costs_nodes`: Games on another server stand on the same page, and one that is away is named. Needs the admin and starts a node.
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--usage-numbers-and-the-storage-wall)
 

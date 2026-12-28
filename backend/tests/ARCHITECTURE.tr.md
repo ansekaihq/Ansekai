@@ -555,6 +555,8 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 ### `e2e/usage.py`
 
 - `test_usage`: Oyunların kullandığı şeylerin muhasebesini kanıtlar: Bir oyunun kullanımı sahibini gerektirir (yabancı için 404, hesapsız için 401).
+- `test_costs`: Costs sayfasını kanıtlar: günler ve hizmetler ayı ve faturayı tutar, o ayın planının çalıştırmaları, silinen oyunlar, ayrı duran bir loop ve bir oda.
+- `test_costs_nodes`: Başka sunucudaki oyunlar aynı sayfada durur, cevap vermeyen sunucunun adı yazılır. Admin ister ve bir node başlatır.
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestse2eusagepy--kullanım-sayıları-ve-depolama-duvarı)
 

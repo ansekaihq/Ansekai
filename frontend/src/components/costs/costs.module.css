@@ -1,0 +1,758 @@
+.costs {
+  --soft: var(--ink-soft);
+  --tint: #eeecff;
+  container-type: inline-size;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere; /* A name may be one long word */
+}
+
+.costs button {
+  border: 0;
+}
+
+.costs h1,
+.costs h2,
+.costs h3 {
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: normal;
+}
+
+.costs h3 {
+  font-size: 1.1rem;
+}
+
+.soft {
+  color: var(--soft);
+}
+
+/* The title, and what is looked at */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin-bottom: 1.3rem;
+}
+
+.head h1 {
+  font-size: clamp(2.4rem, 5vw, 3.1rem);
+}
+
+.head p {
+  color: var(--soft);
+}
+
+/* In the settings of a game the words stand alone beside the month */
+.head > p {
+  flex: 1;
+  min-width: 0;
+}
+
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-left: auto;
+}
+
+.picker {
+  position: relative;
+}
+
+.pick,
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2.6rem;
+  padding: 0 1.1rem;
+  border-radius: 99px;
+  background: var(--card);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pick {
+  max-width: 16rem;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.short {
+  display: none;
+}
+
+.menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  width: 21rem;
+  max-width: calc(100vw - 3rem);
+  padding: 0.6rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  box-shadow: 0 14px 50px #17151f2e;
+}
+
+.menu[data-narrow="true"] {
+  width: 13rem;
+}
+
+.menu label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  height: 2.7rem;
+  margin-bottom: 0.4rem;
+  padding: 0 0.9rem;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--soft);
+}
+
+.menu label:focus-within {
+  outline: 2px solid var(--brand);
+}
+
+.menu input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.menu ul {
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.menu ul button {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.9rem;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+}
+
+.menu ul button:hover,
+.menu ul button:focus-visible {
+  background: var(--page);
+}
+
+.menu ul button[aria-selected="true"] {
+  background: var(--tint);
+}
+
+.aside {
+  margin-left: auto;
+  color: var(--soft);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.none {
+  padding: 0.8rem;
+  color: var(--soft);
+}
+
+/* The first letter of a game. One look everywhere, a copy of it flies from the list to the heading */
+.badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.9rem;
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: normal;
+}
+
+.badge[data-tiny] {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0.55rem;
+  font-size: 0.8rem;
+}
+
+.badge[data-flying] {
+  position: absolute;
+  z-index: 8;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 1rem 0;
+  padding: 0.8rem 1.2rem;
+  border-radius: 1.2rem;
+  background: #ece7de;
+  color: var(--soft);
+  font-size: 0.95rem;
+}
+
+.note button {
+  margin-left: auto;
+  padding: 0.35rem 0.9rem;
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.card {
+  min-width: 0;
+  padding: 1.6rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.card[data-tight] {
+  padding: 1.2rem 1.4rem;
+}
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17.5rem;
+  gap: 1rem;
+  transition: opacity 0.2s;
+}
+
+.costs[aria-busy="true"] .top,
+.costs[aria-busy="true"] .bottom {
+  opacity: 0.55;
+}
+
+/* Nothing around the sum moves while it counts */
+.sums {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin-bottom: 1.2rem;
+}
+
+.hero {
+  font-size: 3.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.estimate {
+  margin-left: auto;
+  color: var(--soft);
+  text-align: right;
+}
+
+.estimate b {
+  color: var(--ink);
+}
+
+.plot {
+  height: 300px;
+}
+
+.plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.plot text {
+  fill: var(--soft);
+  font-size: 12px;
+}
+
+.tip {
+  position: fixed;
+  z-index: 9;
+  max-width: 19rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 1rem;
+  background: var(--ink);
+  box-shadow: 0 8px 30px #17151f40;
+  color: #fff;
+  font-size: 0.88rem;
+  transform: translateY(-100%);
+  pointer-events: none;
+}
+
+.tip b {
+  display: block;
+  margin-bottom: 0.2rem;
+}
+
+.tip div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tip span {
+  margin-left: auto;
+  padding-left: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tip i {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 3px;
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+}
+
+.side h3 {
+  margin-bottom: 0.6rem;
+}
+
+.services {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0 -0.7rem -0.3rem;
+}
+
+.services button {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.9rem;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+}
+
+.services button:hover {
+  background: var(--page);
+}
+
+.services button[aria-pressed="false"] {
+  opacity: 0.4;
+}
+
+.services i {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 4px;
+}
+
+.services span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.left {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.meter {
+  height: 12px;
+  margin: 0.5rem 0 0.2rem;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #dedaff;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--brand);
+}
+
+/* The games, or one of them */
+.bottom {
+  margin-top: 1.8rem;
+}
+
+.bottom > h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-height: 2.6rem;
+  margin: 0 0 0.9rem 0.2rem;
+  font-size: 1.35rem;
+}
+
+.back {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 50%;
+  background: var(--card);
+}
+
+.back:hover {
+  background: #ece7de;
+}
+
+.games {
+  padding: 0.9rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+.games button {
+  display: grid;
+  grid-template-columns: auto 11rem 1fr 4.5rem;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border-radius: 1.1rem;
+  background: none;
+  text-align: left;
+}
+
+.games button:hover {
+  background: var(--page);
+}
+
+.games b {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.who {
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+}
+
+.who small {
+  display: block;
+  color: var(--soft);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+.split {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+
+.split i {
+  flex-basis: 0;
+  min-width: 2px;
+  border-radius: 2px;
+}
+
+.split i:first-child {
+  border-radius: 99px 2px 2px 99px;
+}
+
+.split i:last-child {
+  border-radius: 2px 99px 99px 2px;
+}
+
+.split i:only-child {
+  border-radius: 99px;
+}
+
+.more {
+  margin-top: 0.8rem;
+}
+
+.uses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.use {
+  padding: 1.4rem 1.5rem 1.5rem;
+  border-radius: 1.75rem;
+  background: var(--card);
+}
+
+/* The one that cost the most is wide, and so is a last one that would stand alone */
+.use:first-child,
+.use:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.use header {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.use h3 {
+  font-size: 1.2rem;
+}
+
+.use small {
+  color: var(--soft);
+  font-size: 0.85rem;
+}
+
+.use strong {
+  flex: none;
+  margin-left: auto;
+  font-size: 1.7rem;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.9rem;
+  height: 2.9rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--c) 16%, #fff);
+  color: color-mix(in srgb, var(--c) 72%, #17151f);
+}
+
+.share {
+  height: 6px;
+  margin: 1.1rem 0 1.2rem;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--c) 14%, #fff);
+}
+
+.share i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--c);
+}
+
+.use dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.2rem, 1fr));
+  gap: 1.1rem 1.4rem;
+}
+
+.use dt {
+  color: var(--soft);
+  font-size: 0.92rem;
+}
+
+.use dd {
+  display: grid;
+  line-height: 1.35;
+}
+
+.use dd b {
+  font-size: 1.3rem;
+}
+
+.use dd span {
+  font-size: 0.96rem;
+  font-weight: 600;
+}
+
+.costs button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .use {
+    animation: up 0.5s var(--ease-out) calc(var(--i) * 55ms) backwards;
+  }
+
+  .share i {
+    animation: grow 0.8s var(--ease-out) calc(120ms + var(--i) * 55ms) backwards;
+  }
+
+  .games li {
+    animation: up 0.42s var(--ease-out) calc(var(--i) * 28ms) backwards;
+  }
+
+  .split {
+    animation: grow 0.7s var(--ease-out) calc(80ms + var(--i) * 28ms) backwards;
+    transition: width 0.5s var(--ease-out);
+  }
+
+  .menu {
+    transform-origin: 80% 0;
+    animation: pop 0.2s var(--ease-out);
+  }
+
+  .meter i {
+    transition: width 0.5s var(--ease-out);
+  }
+
+  .services button,
+  .games button,
+  .back,
+  .more {
+    transition: background 0.15s, opacity 0.2s, transform 0.15s;
+  }
+
+  .games button:active {
+    transform: scale(0.99);
+  }
+
+  .back:active,
+  .more:active {
+    transform: scale(0.95);
+  }
+}
+
+/* While the end of a flight is measured, and for the row a badge came back to */
+.bottom[data-calm] *,
+.games li[data-home="true"] {
+  animation: none;
+}
+
+@keyframes up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes grow {
+  from {
+    width: 0;
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+/* Beside the menu of a game: three facts still stand in one line */
+@container (max-width: 1000px) {
+  .use dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+
+  .use dl div {
+    flex: 1 1 auto;
+  }
+}
+
+@container (max-width: 760px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .games button {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .room {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 600px) {
+  .card {
+    padding: 1.2rem;
+  }
+
+  .pickers:not([data-alone="true"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .pick {
+    justify-content: space-between;
+    width: 100%;
+    max-width: none;
+  }
+
+  .long {
+    display: none;
+  }
+
+  .short {
+    display: inline;
+  }
+
+  .menu:not([data-narrow="true"]) {
+    right: auto;
+    left: 0;
+  }
+
+  .estimate {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: left;
+  }
+
+  .estimate br {
+    display: none;
+  }
+
+  .uses {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .use dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .use dl div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 1rem;
+  }
+
+  .use dt {
+    align-self: start;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .use dd {
+    text-align: right;
+  }
+
+  .use dd b {
+    font-size: 1.1rem;
+  }
+
+  .use dd span {
+    font-size: 0.9rem;
+    font-weight: 400;
+  }
+}

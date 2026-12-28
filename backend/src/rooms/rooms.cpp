@@ -1001,7 +1001,7 @@ namespace
             }
             else
             {
-                ansekai::usage::meter().add_loop_memory(room.game_id, byte_seconds);
+                ansekai::usage::meter().add_loop_memory(room.game_id, byte_seconds, true);
             }
         }
     }
@@ -1556,7 +1556,7 @@ namespace
         }
         else
         {
-            ansekai::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick");
+            ansekai::usage::meter().add_tick(room->game_id, crashed, result.micros, result.cpu_micros, tick.phase == "tick", true);
         }
 
         // A room of a game of another server counts for this server here, and for its game on the home that hears the beat

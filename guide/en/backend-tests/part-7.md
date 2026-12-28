@@ -17,7 +17,7 @@ The e2e runner is `e2e/__main__.py`. It builds a list of `Step` entries and runs
 ```
 test_setup (website)  -> gives "admin" = (cookie, hidden admin path)
 ...
-test_usage (usage)                       (early, on its own)
+test_usage, test_costs (usage)           (early, on their own)
 test_site / test_docs / test_pre_registration / test_status / test_numbers
                                          (need "admin", run later)
 test_worlds, test_room_worlds            (worlds)
@@ -164,6 +164,12 @@ Proves the accounting of what games use:
 - The plan is a wall: with `users.storage_bytes` set near the limit, a bigger write gives `403 storage_full` (data set, panel set and increment alike); a refused write changes nothing; making a value smaller, deleting, and same-size writes still work even over the wall; nothing bigger. Moving to a plan that does not fit gives 409.
 - Traffic: a write counts path plus value bytes; a refused write (413) costs nothing; a read counts bytes sent; a miss and panel reads are free; a WebSocket subscribe counts what it returned, a ping is free; one write heard by three listeners counts three reads.
 - The bill follows the bytes (`readDollars = readBytes / 1e9 * readDollarsPerGb`, total = read + write).
+
+#### `test_costs()`
+Proves the page Costs (`GET /api/costs`). It writes a month that is over into the tables, part of it with days, and compares every service with its price: use without a day, loops and rooms from before they were apart, runs that the plan of that month pays or not, deleted games, months the account can't pick. Then a loop and a room run for real in one game: they stand apart, the days say the same as the month and the page the same as the bill. More than 60 looks a minute get 429.
+
+#### `test_costs_nodes(admin, path)`
+Needs the admin and starts a node. The games of an account here and there stand on one page. The node answers only a ticket of the main for this purpose, and once it is stopped its region is named and the other games are still right.
 - After 5.5 s the counts are in the database table `realtime_usage` and not counted twice.
 Side effects: direct `psql` through the inner `sql` helper (`subprocess` with `ADMIN` and `DATABASE`), edits `users.storage_bytes`, deletes a game row. Fragile spot: the fixed sleep of 5.5 s waits for the periodic flush of counters.
 

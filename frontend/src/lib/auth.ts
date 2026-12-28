@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import type { Billing } from "@/lib/billing";
+import type { Costs } from "@/lib/costs";
 import { backendHeaders, backendUrl } from "@/lib/site-fetch";
 import type { PlanId } from "@/lib/site-data";
 
@@ -146,6 +147,17 @@ export async function getBilling(): Promise<Billing> {
     return response.ok ? ((await response.json()) as Billing) : { enabled: false };
   } catch {
     return { enabled: false };
+  }
+}
+
+// What the games of the account cost in the month that runs. Null when it can't be told right now
+export async function getCosts(): Promise<Costs | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/costs`, { headers: await backendRequest(), cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as Costs) : null;
+  } catch {
+    return null;
   }
 }
 

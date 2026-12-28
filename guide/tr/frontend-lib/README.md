@@ -52,6 +52,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 |---|---|---|
 | `auth.ts` | Backend cevap tipleri (`User`, `Game`, `GameDetail`, modül ayar tipleri) ve sadece sunucuda çalışan veri çekiciler (`getCurrentUser`, `getGames`, `getGame`, ...) | [part-1](part-1.md#ansekaifrontendsrclibauthts--backend-cevap-tipleri-ve-sunucu-tarafı-veri-çekiciler-fetchers) |
 | `billing.ts` | Abonelik, teklif, bakiye tipleri; para ve tarih metin yardımcıları | [part-1](part-1.md#ansekaifrontendsrclibbillingts--para-ve-abonelik-tipleri-ile-metin-yardımcıları) |
+| `costs.ts` | Costs sayfasının tipleri, renkleriyle hizmetler ve metinleri: para, aylar, miktarlar ve fiyatlar | [Costs](../frontend-dashboard-costs/part-1.md#ansekaifrontendsrclibcoststs) |
 | `color.ts` | `isHex`, `fromHsv`, `toHsv`, `contrast`, `lettersOn`: renk seçicinin ve e-posta düzenleyicisinin kullandığı haliyle renkler | [part-1](part-1.md#ansekaifrontendsrclibcolorts-renkler-ve-ne-kadar-okunabildikleri) |
 | `countries.ts` | `countryCodes` (izin verilen alıcı ülkeleri) ve `guessCountry` | [part-1](part-1.md#ansekaifrontendsrclibcountriests--alıcı-ülkeleri) |
 | `format.ts` | `toneOf`, `timeAgo`, `playerName`, `typeOf`, `bytes` | [part-1](part-1.md#ansekaifrontendsrclibformatts--küçük-gösterim-yardımcıları) |

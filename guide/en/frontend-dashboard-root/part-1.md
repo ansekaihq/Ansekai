@@ -49,7 +49,7 @@ A client component. It needs `usePathname()` to know which link is current, so i
 #### `DashboardNav({ words, adminPath, plans = true })`
 - Parameters: `words` is the `dashboard` part of the language dictionary (`Dictionary["dashboard"]` from `@/lib/i18n`); `adminPath` is an optional secret admin URL segment (only admins get one); `plans` is a boolean, default `true`.
 - Returns a `<nav aria-label="Panel">` with one Next.js `<Link>` per entry.
-- Link list, built in order: Games (`/dashboard`), then only if `plans` is true: Plan (`/dashboard/plans`) and Balance (`/dashboard/balance`), then Account (`/dashboard/account`), then only if `adminPath` is set: Admin (`/${adminPath}`).
+- Link list, built in order: Games (`/dashboard`), then only if `plans` is true: Plan (`/dashboard/plans`), Balance (`/dashboard/balance`) and Costs (`/dashboard/costs`), then Account (`/dashboard/account`), then only if `adminPath` is set: Admin (`/${adminPath}`).
 - The comment in the code gives the reason for `plans`: a server that lifted every limit has no plans to show.
 - Current page marker: a link gets `aria-current="page"` if the path equals its href, or if the href is not `/dashboard` and the path starts with `href + "/"`. The `/dashboard` home link is exact-match only, otherwise it would be "current" on every sub-page. Example: on `/dashboard/games/abc`, no link is marked (there is no Games sub-path rule, `/dashboard` is exact only), on `/dashboard/plans/x`, Plan is marked. The CSS (in `dashboard.module.css`) presumably styles `aria-current` (unclear: not read in this chunk).
 - Called by: `Chrome` in `layout.tsx`. No side effects.

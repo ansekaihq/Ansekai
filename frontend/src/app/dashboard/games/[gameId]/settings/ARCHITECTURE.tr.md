@@ -13,7 +13,8 @@ Next.js router
    |-- general: bilgiler, SpendLimit (dışarıda; yalnızca billing.enabled ise), DeleteGame (dışarıda)
    |-- regions: RoomRegions   ("use client")  --fetch--> /api/...  --rewrite--> backend
    |-- mail:    MailAccounts  ("use client")  --fetch--> /api/...  --rewrite--> backend
-   `-- keys:    DeployKeys    ("use client")  --fetch--> /api/...  --rewrite--> backend
+   |-- keys:    DeployKeys    ("use client")  --fetch--> /api/...  --rewrite--> backend
+   `-- costs:   GameCosts     (sunucu) -> getCosts() -> components/costs içindeki CostsView, sadece bu oyun için
 ```
 
 Yalnızca açık sekme çizilir. Kartlar birbiriyle konuşmaz, her biri `page.tsx`'ten yalnızca `gameId` alır. `MailAccounts`, sunucunun söylediklerinin metinlerini `../mail/words.ts`'ten alır; Mail sayfası da `Account` türünü buradan alır. `next.config.ts` içindeki `/api/:path*` rewrite'ı istekleri Ansekai ana sunucusuna gönderir; route'lar `backend/src/rooms/routes.cpp`, `backend/src/billing/billing.cpp`, `backend/src/auth/deploy_keys.cpp` ve `backend/src/game_mail/routes.cpp` içindedir. Home'u ağın başka bir sunucusu olan oyunun e-posta isteklerine o sunucu cevap verir, çağrıyı main iletir.

@@ -83,6 +83,9 @@ Asks `GET /api/billing`. On a non-OK answer or an error it returns `{ enabled: f
 #### `type PlanRequest`
 A request to the admin for a plan: `id`, `kind` (`"individual" | "company"`), `name`, `company`, `plan`, `purpose`, `message`, `status` (`"pending" | "approved" | "rejected"`), `createdAt`, `decidedAt` (or null).
 
+#### `getCosts(): Promise<Costs | null>`
+What the games of the account cost in the month that runs, from `GET /api/costs`. Null when the backend refuses or can't be reached. The types are in `costs.ts`.
+
 #### `getPlanRequest()`
 Asks `GET /api/plan-requests`. Returns `{ open, request }`: whether the form that asks the admin for a plan is open, and the latest request of this account. On failure returns `{ open: false, request: null }`. Used by the `plans/apply` and `plans/checkout` pages.
 

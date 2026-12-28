@@ -11,7 +11,7 @@ It does four jobs.
 3. **Cloud save limits across servers.** Each plan has a number of bytes the account may keep ("cloud saves"). An account can have games on several servers, so the servers tell each other how much they keep, using ScyllaDB (a replicated database shared by the network). This lets a server know how much room is left.
 4. **CPU accounting.** `cpu.hpp`/`cpu.cpp` measure the real CPU time a thread uses for a game, and give a "CPU percent" for each game.
 
-It also has one HTTP route, `GET /api/game/usage`, which gives the panel (the developer's admin web UI) everything about one game's usage, bill and estimate.
+It also has two HTTP routes. `GET /api/costs` gives the page Costs what every game of an account cost, by day and by service. `GET /api/game/usage` gives the panel (the developer's admin web UI) everything about one game's usage, bill and estimate.
 
 ## How it works from start to finish
 
@@ -22,7 +22,7 @@ request / loop tick / plugin run / room tick / file transfer
    Meter (memory, per game)            cpu::Scope  --> windows (per game, 1 second)
         |  flush() every few seconds (main.cpp tick "usage")
         v
- PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month)
+ PostgreSQL: realtime_usage, plugin_usage, loop_usage, storage_usage (per game, per month), usage_days (per game, per day)
         |
         |  share() thread, every 2 s:
         |     tell()        -> ScyllaDB signed_usage, kind "saves" (bytes per account per node), signed by this server
@@ -107,9 +107,13 @@ Includes the database, the HTTP router, and standard headers (`<chrono>`, `<mute
 - `kDollarsPerCpuSecond = 0.00002`: loops and plugins pay for CPU time that really ran. Waiting for the database is free.
 - `kDollarsPerMillionTicks = 0.05`: every step of a loop; faster tick rate costs more.
 - `kFileDownloadDollarsPerGb = 0.08`: files cost by what leaves the server. Keeping them is inside the plan.
+- `kReadDollarsPerGb = 0.10`, `kWriteDollarsPerGb = 0.20`: the traffic of the Realtime Database, the Cache and Content.
+- `kDollarsPerMillionRuns = 0.20`: only runs above what the plan includes.
 
 #### `struct Traffic`
 The counts for one game that are not yet in the database. All `int64_t`, default 0: `read`, `write`, `runs`, `errors`, `micros` (time inside plugin code), `cpu_micros` (plugin CPU), `run_byte_seconds` (plugin memory over time), `ticks`, `tick_errors`, `tick_micros`, `tick_cpu_micros`, `loop_byte_seconds`, `file_downloads` (bytes to game clients), `file_uploads`.
+
+`room_ticks`, `room_cpu_micros` and `room_byte_seconds` are the part of the three loop counts that rooms used. The bill makes no difference between them, the page Costs does.
 
 #### `class Meter`
 Counts in memory. One change can reach many listeners, so each cannot cost a database write. Members: `mutex_` (guards `games_`), `flush_mutex_` (taken before `mutex_`), `games_` (map game id to `Traffic`). Methods are documented in `usage.cpp` below.
@@ -307,7 +311,7 @@ A number of a signed row or of a text column. Nothing below zero, and 0 for what
 ### `Ansekai/backend/src/usage/usage.cpp` — meter, bill math and the usage route
 
 #### Constants
-`kGigabyte` and `kBytesInMegabyte` (decimal, 1000-based), `kSecondsInMinute`, `kReadDollarsPerGb` 0.10, `kWriteDollarsPerGb` 0.20, `kDollarsPerMillionRuns` 0.20 (only runs above what the plan includes; code time is free), `kSecondsInDay`.
+`kGigabyte` and `kBytesInMegabyte` (decimal, 1000-based), `kSecondsInMinute`, `kSecondsInDay`. The prices are in `usage.hpp`, the page Costs uses them too.
 
 #### `struct Month` (anonymous)
 What a game or account used in a month, as doubles: `read`, `write`, `downloads`, `runs`, `plugin_cpu_micros`, `plugin_byte_seconds`, `ticks`, `loop_cpu_micros`, `loop_byte_seconds`. `operator+` adds fieldwise.
@@ -354,7 +358,7 @@ Also tell `metrics::game_bytes`. Then add to the game's counts under `mutex_`. C
 #### `Meter::add_run(game_id, failed, micros, cpu_micros, byte_seconds)`
 Tells `metrics::game_run`, counts one run, one error if failed, and adds time, CPU and memory. Called from `plugins/routes.cpp`.
 
-#### `Meter::add_tick(game_id, failed, micros, cpu_micros, counted = true)`
+#### `Meter::add_tick(game_id, failed, micros, cpu_micros, counted = true, room = false)`
 Counts a loop step. Passing `counted = false` (rooms do this for non-"tick" phases) adds the time but not a tick.
 
 #### `Meter::add_ticks(game_id, ticks, errors, micros, cpu_micros)`
@@ -363,8 +367,10 @@ Adds ticks a room on another server ran for a game of this one. They come togeth
 #### `Meter::add_files(game_id, downloaded, uploaded)`
 Adds file bytes. Called in `storage/routes.cpp`.
 
-#### `Meter::add_loop_memory(game_id, byte_seconds)`
+#### `Meter::add_loop_memory(game_id, byte_seconds, room = false)`
 Adds loop memory over time. Called in `loops/loops.cpp`, `rooms/rooms.cpp`, `rooms/network.cpp`.
+
+With `room` true the same amount also counts as the part of rooms, like in `add_tick`. `add_ticks` is always about rooms.
 
 #### `Traffic Meter::pending(game_id)`
 Copy of the unflushed counts (empty if none).
@@ -377,6 +383,9 @@ Takes `flush_mutex_`, then moves the whole map out under `mutex_`. For each game
 
 #### `Meter &meter()`
 Function-local static `Meter`.
+
+#### `use_by_game(database, account, month)` -> `map<game, Use>`
+What each game of an account on this server used in a month, deleted ones too, with the meter's pending counts when the month runs. The caller holds `hold_flush()`. `month_spend` and the page Costs read it.
 
 #### `MonthSpend month_spend(Database &, account, month, included_runs, multiplier = 1, left_out = {})`
 Computes the dollars an account used in a month: what this server counted (every game of the account, deleted ones too, with the meter's pending counts for the month that runs, read under `hold_flush()`) and what `remote` says of the others, priced by `price_of`. Servers in `left_out` are not in the total. Fills `spend.games[game]` with `costs_of(game, 0).total()`. Called by `check_limits` and `standing_of`.
@@ -396,6 +405,40 @@ Returns true when the write does not grow. Otherwise reads the owner's `storage_
 #### `void add_routes(Router &)`
 Registers `GET /api/game/usage` with `RouteMode::Blocking` (it runs where blocking database work is allowed). Called in `main.cpp`.
 
+### `Ansekai/backend/src/usage/costs.cpp` and `costs.hpp` — the page Costs
+
+What each game and each service cost in a month, and on which day. It only shows: the bill has the months and reads none of it.
+
+#### `struct Parts`, `struct GameUse`
+`Parts` is a `Use` whose loop numbers are of loops alone, with the three numbers of rooms beside it, and three `mixed` ones for loops and rooms from before they were counted apart. `GameUse` is the whole month of a game and its `days`, by the day of the month.
+
+#### `add_day(database, game_id, traffic)`
+Adds what waited in the meter to the row of today in `usage_days`. `Meter::flush` calls it in the transaction that writes the months, so both have it or neither. Days are in UTC. A game that is gone gets no row, and one with nothing that costs neither.
+
+#### `use_of(database, account, month)` -> `map<game, GameUse>`
+Months, days and what still waits in the meter, all under `hold_flush()`. What waits belongs to today.
+
+#### `use_json(games)`, `use_from(body)`
+How servers tell each other. `use_from` takes nothing for granted: ids that are no UUID, days outside of 1 to 31 and lists that are too short are left out, numbers are held between 0 and 1e18.
+
+#### `services_json(parts, paid_runs)`
+Dollars and amounts of `rooms`, `plugins`, `realtime`, `files`, `loops` and `mixed`. A service without any use isn't there.
+
+#### `paid_runs(games, included)`
+The plan of that month pays for the first runs over all games. It is the best plan the account had in the month, from `billing::plan_of_month` like on the bill. The day they are used up, each game pays its share of what is above, and after that everything. Day 0 is the use no day is known of, it comes first.
+
+#### `sweep(database)`
+Deletes days older than the twelve months before this one, 5000 at a time. The tick of the old logs calls it.
+
+#### `show_costs(request)`: `GET /api/costs?month=2026-12`
+Without a month it takes the one that runs. 401 `not_signed_in`, 400 `invalid_month` for a month the account has nothing to pick, 429 above 60 a minute.
+- `ask_homes` asks every server that has games of the account, all at once, with a member ticket of purpose `costs`. A server only speaks for games that live on it. The region of one that doesn't answer goes into `silent`.
+- `games` has each game with `dollars`, `undatedDollars`, `services` and `days` (the day, then dollars of rooms, plugins, realtime, files and loops). A deleted game is there when it cost something.
+- In the month that runs: `today`, `estimatedDollars` (the pace so far, the first day counts as a whole one), `free` while payments are off, else `plan` with the credit and what is used of it, the same numbers as on the page Balance.
+
+#### `member_costs(request)`: `GET /api/network/costs?month=`
+The answer of a node: `use_of` for the account of the ticket. Anything else gets 404.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -407,6 +450,9 @@ Registers `GET /api/game/usage` with `RouteMode::Blocking` (it runs where blocki
 | `kReadDollarsPerGb` | 0.10 | Realtime/cache reads to clients |
 | `kWriteDollarsPerGb` | 0.20 | Writes |
 | `kDollarsPerMillionRuns` | 0.20 | Plugin runs above the plan's `included_runs` |
+| `kMonths` (costs) | 13 | Months to look at, the one that runs included; older days are deleted |
+| `kLooks` (costs) | 60 a minute | `GET /api/costs` for each user |
+| `kTicket` (costs) | 60 s | How long the ticket for a node holds |
 | `kGigabyte` | 1e9 | Decimal gigabyte |
 | `kBytesInMegabyte` | 1e6 | Decimal megabyte |
 | `kSharePeriod` | 2 s | How often a server tells and learns |
@@ -422,7 +468,7 @@ Registers `GET /api/game/usage` with `RouteMode::Blocking` (it runs where blocki
 | `spend_every` | `config.spend_check_seconds` | How often `check_limits` runs. Set in `core/config.cpp` from the env var `ANSEKAI_SPEND_CHECK_EVERY`, default 30, at least 1 |
 | `region_multiplier` | 2.0 +0.1 per region after 2, max 3.0 | Cost multiplier of paid regions |
 
-ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `monthly_compute` for members from before it. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
+ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `monthly_compute` for members from before it. PostgreSQL tables: `realtime_usage`, `plugin_usage`, `loop_usage`, `storage_usage`, `usage_days`, `overage_notices`, `users`, `games`, `game_storage`, `network_members`, `network_removed`, `network_forgotten`.
 
 ## Things that bite
 
@@ -440,12 +486,13 @@ ScyllaDB tables used: `signed_usage`, and `account_usage`, `monthly_usage`, `mon
 - `percent` can be above 100 because threads add up.
 - `tell` writes the whole number, not a difference, so a lost insert heals on the next change or the 60 s rewrite.
 - `tell_months` ignores failed inserts and relies on repeating every 30 s.
+- The order of `ANSEKAI_DAY_COLUMNS`, `numbers_of` and `parts_of` in `costs.cpp` is one, and it is what servers tell each other. A new number goes to the end.
 - The macros' column order and `month_from`'s indexes must stay in sync. In `game_usage` the month columns start at index 10.
 
 ## How to change it
 
 - **Add a new priced resource (for example "bytes of X").** Add a price constant (in `usage.hpp` if panels need it). Add a field to `Traffic` and `Month`, to `Month::operator+` and `Costs`, and to `costs_of`. Add an `add_x` method on `Meter` (and add the new field to the "put back" block in `Meter::flush` and to the upsert). A new column needs a new migration (never edit an old one). Update the macros and `month_from` if it is stored in a table, update `remote_month` and `tell_months` if other nodes must see it, and add it to the JSON of `game_usage`.
-- **Change a price.** Edit the constant (`usage.hpp` or the top of `usage.cpp`). The panel reads `prices` from `game_usage`, so it follows.
+- **Change a price.** Edit the constant in `usage.hpp`, and the words of the same price in `factsOf` of `frontend/src/lib/costs.ts`. The Home page of a game reads `prices` from `game_usage`, so it follows.
 - **Change how the overage is shared or limits behave.** Edit `check_limits` in `spend.cpp` (`share`, `reached`, and the `stopped` condition). Parsing of new rule fields goes in `parse_rules` plus a field in `SpendRules`.
 - **Count CPU for new work.** Create `ansekai::usage::cpu::Scope cpu(game_id);` at the start of that work (or without a game, then call `charge(game_id)` when known). Pass `thread_micros()` differences to `Meter::add_run`/`add_tick` if you also bill it.
 - **Count a new kind of event from another module.** Call the matching `ansekai::usage::meter().add_*` function; it is thread safe.

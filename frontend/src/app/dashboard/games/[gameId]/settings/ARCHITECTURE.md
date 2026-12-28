@@ -13,7 +13,8 @@ Next.js router
    |-- general: facts, SpendLimit (outside; only when billing.enabled), DeleteGame (outside)
    |-- regions: RoomRegions   ("use client")  --fetch--> /api/...  --rewrite--> backend
    |-- mail:    MailAccounts  ("use client")  --fetch--> /api/...  --rewrite--> backend
-   `-- keys:    DeployKeys    ("use client")  --fetch--> /api/...  --rewrite--> backend
+   |-- keys:    DeployKeys    ("use client")  --fetch--> /api/...  --rewrite--> backend
+   `-- costs:   GameCosts     (server) -> getCosts() -> CostsView of components/costs, for this game only
 ```
 
 Only the open tab is rendered. The cards do not talk to each other, each gets only `gameId` from `page.tsx`. `MailAccounts` takes the words for what the server says from `../mail/words.ts`, and the Mail page takes the type `Account` from here. The `/api/:path*` rewrite in `next.config.ts` sends their requests to the Ansekai main server, where `backend/src/rooms/routes.cpp`, `backend/src/billing/billing.cpp`, `backend/src/auth/deploy_keys.cpp` and `backend/src/game_mail/routes.cpp` hold the routes. A game whose home is another server of the network is answered by that server for its mail, the main passes the call on.
