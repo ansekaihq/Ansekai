@@ -67,8 +67,8 @@ Başarısız bir sorgu. `what()` PostgreSQL mesajıdır. SQLSTATE'i de saklar. B
 #### `using Value = std::optional<std::string>`
 Tek bir hücre. `std::nullopt` SQL NULL demektir. Her şey metindir: sayılar string olarak gelir ve dönüştürmeyi siz yaparsınız. Parametre olarak `nullopt` NULL şeklinde gönderilir.
 
-#### `using Row = std::vector<Value>`, `using Rows = std::vector<Row>`
-Bir satır (row), sütun sırasına göre hücrelerin vektörüdür. Rows ise satırların vektörüdür. Örnek: `rows[0][1]`, ilk satırın ikinci sütunudur. Önce her zaman `rows.empty()` kontrol edin.
+#### `using Row = std::vector<Value>`, `class Rows : std::vector<Row>`
+Bir satır (row), sütun sırasına göre hücrelerin vektörüdür. Rows ise satırların vektörüdür. Örnek: `rows[0][1]`, ilk satırın ikinci sütunudur. Hiç satır olmaması normal bir cevapsa önce `rows.empty()` kontrol edin. Satırı olmayan bir `Rows`'un `front()`'u `02000` durumlu bir `DatabaseError` fırlatır: bir hesap ya da oyun iki ifade arasında silinebilir ve düz bir vektör olmayan bir belleği okurdu.
 
 #### `class Database`
 Tek bir canlı bağlantı. Beklerken bloklar, bu yüzden hiçbir zaman bir ağ thread'inde kullanılmamalıdır. Kopyalanamaz. Thread-safe değildir: bir thread bir `Database` kullanır (bağlantıların thread başına olmasının nedeni budur).

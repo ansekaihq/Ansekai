@@ -126,7 +126,7 @@ namespace
             return;
         }
 
-        auto name = game_id.empty() ? std::vector<ansekai::db::Row>{} : database.query("SELECT name FROM games WHERE id = $1", {game_id});
+        auto name = game_id.empty() ? ansekai::db::Rows{} : database.query("SELECT name FROM games WHERE id = $1", {game_id});
 
         ansekai::mail::send_to_user(database, user_id, ansekai::mail::templates::kOverageLimit, {{"game", name.empty() ? "" : *name.front()[0]}});
     }

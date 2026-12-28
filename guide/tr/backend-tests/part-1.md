@@ -353,7 +353,7 @@ Olaylar ve tıklamalar her sırada. Ödemesinden önce gelen bir iade, bakiyede 
 Testlerin Paddle'ı çağrıları alır ve hiçbir şey söylemez (`paddle["answering"]` temizlenir, `paddle["holding"]` tuttuğu yoldur). Herkese açık fiyatlar için kırk istek, dört saniye içinde fiyatsız cevaplanır; o sırada bir hesaba hizmet verilir ve fiyatlar Paddle ile geri gelir. Sonra aynı anda on top-up: üçü bekler, yedisi hemen 503 `paddle_busy` alır ve diğer herkese hizmet verilir.
 
 #### `test_payments_of_many(admin, path)`
-Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevaplanır, hesaplar ölçülürken sunucu herkese cevap verir ve o zamana kadar kullandıklarının fiyatı yoktur.
+Kullanımı olan 1500 hesap: ödemeleri kapatıp açmak saniyeler içinde cevaplanır, hesaplar ölçülürken sunucu herkese cevap verir ve o zamana kadar kullandıklarının fiyatı yoktur. Sonra sunucu her birinin kurallarını yazarken farklı anlarda silinirler ve sunucu çalışmaya devam eder.
 
 #### `test_payments_on_servers(admin, path)`
 ScyllaDB ister. Sürekli istek alan bir Solo oyunu ve kartı olan bir hesabın oyunu bir node'dadır; ScyllaDB, main için (`proxies["scylla"]`) ve node için (kendi `FaultProxy`'si) kesilir. Main ona ulaşamazken ödemeler durur ve başlar: adminler ikisini de duyar, oyun hiç 403 vermez, aradaki kullanımın fiyatı yoktur ve önceki on dolar borçtur. Node bir değişim boyunca kesilir ve kullanımını sonra söyler: ücretsizdir ve o zamana kadar `waiting` node'un adını taşır. Oyunun ilk bölgesi değişir: ücretsiz kullanım, iki kat sayılan bir bölgede de bir şey tutmaz. Ondan sonraki kullanım ödenir.

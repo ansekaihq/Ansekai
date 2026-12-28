@@ -659,7 +659,11 @@ namespace
                 Transaction transaction(database);
 
                 // Read and written with the account held: rules from before a top-up never land on those from after it
-                database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id});
+                // One that was deleted since somebody made a list of them has none
+                if (database.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", {user_id}).empty())
+                {
+                    return false;
+                }
 
                 bool changed = write_rules(database, user_id);
 

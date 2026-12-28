@@ -221,7 +221,7 @@ Paddle'dan gelen bir abonelik nesnesini `billing_subscriptions` tablosuna kayded
 Daha sonra tanımlanır.
 
 #### `rewrite_rules(database, user_id)` -> bool, `refresh_rules(database, user_id)`
-`rewrite_rules`, bir transaction içinde: kullanıcı satırını kilitle, `write_rules`, commit. `refresh_rules` onu çağırır ve kurallar değiştiyse ardından `homes::push_user` çağırır. Kurallar hesaplanırken hesap tutulduğu için bir top-up'tan önceki kurallar sonrakilerin üstüne yazılmaz. Hemen her para değişikliğinden sonra çağrılır.
+`rewrite_rules`, bir transaction içinde: kullanıcı satırını kilitle, `write_rules`, commit. Bu arada silinmiş bir hesabın kuralı yoktur, false döner. `refresh_rules` onu çağırır ve kurallar değiştiyse ardından `homes::push_user` çağırır. Kurallar hesaplanırken hesap tutulduğu için bir top-up'tan önceki kurallar sonrakilerin üstüne yazılmaz. Hemen her para değişikliğinden sonra çağrılır.
 
 #### `write_rules(database, user_id)` -> bool
 `rules_for` sonucunu JSON olarak yalnızca farklıysa `users.spend_rules` içine yazar (`spend_rules <> $2::jsonb`) ve o zaman `account_revision` değerini artırır. Neden karşılaştırılır: gereksiz itme olmasın. Hesabı çağıran tutar (`rewrite_rules`).

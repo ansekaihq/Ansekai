@@ -313,7 +313,7 @@ SQL olarak bir `Player`'ın sütunları ve onların bir satırından `Player`'a;
 Boş satırlar boş sonuç verir. Aksi halde `usage::cpu::charge(game_id)` çağırır ("oyununu bir anahtardan öğrenen iş, bundan sonra o oyun için sayılır"), struct'ı doldurur ve `browser_modes`, `sdks`, `google_clients` virgüllü listelerini `views::split` ile böler. Sınır durumu: boş bir liste tek bir boş string elemanı olur (C++ range'lerinde boş metni bölmek hiçbir şey vermez, bu yüzden (belirsiz: boş bir listenin sıfır mı bir mi eleman verdiği; önemliyse boş string üzerinde `std::views::split` kontrol edilmeli)).
 
 #### `find_access(database, api_key, module)`
-Anahtarla erişim (`g.api_key = $1`). Hiçbir oyunda bu anahtar yoksa boş döndürür. Sorgudan sonra anahtarı oyunuyla `checked_keys` içinde hatırlar, hiçbir şey açmadıysa unutur; `kMaxCheckedKeys` üstünde onun için başka bir anahtar çıkar. Çağıranlar: `access_of`, `socket_accept`.
+Anahtarla erişim (`g.api_key = $1`). Hiçbir oyunda bu anahtar yoksa boş döndürür. ASCII dışında harfi olan bir anahtar anahtar değildir, veritabanına sorulmaz. Sorgudan sonra anahtarı oyunuyla `checked_keys` içinde hatırlar, hiçbir şey açmadıysa unutur; `kMaxCheckedKeys` üstünde onun için başka bir anahtar çıkar. Çağıranlar: `access_of`, `socket_accept`.
 
 #### `game_of_key(api_key)`
 `find_access`'in burada yakın zamanda kontrol ettiği bir anahtarın oyunu, başkası için boş. Paylaşımlı bir kilit altında yalnızca belleği okur, bu yüzden bir ağ thread'i çağırabilir. HTTP sunucusu işlerini bununla sıraya koyar (`Sockets::game_of`); hiçbir kapıyı açmaz, her istek yine `find_access`'ten geçer.

@@ -1692,6 +1692,18 @@ def test_payments_of_many(admin, path):
     check(main_sql("SELECT count(*) FROM overage_use o JOIN users u ON u.id = o.user_id WHERE u.email LIKE 'many%' AND o.counted = '{}'") == "1500", "what they used until then has no price")
     main_sql("DELETE FROM users WHERE email LIKE 'many%'")
 
+    # They go while the server writes the rules of each of them: one that is gone is left out, whatever it was doing with it
+    for moment in range(6):
+        main_sql("INSERT INTO users (email, display_name) SELECT 'many' || n || '@example.com', 'Many' FROM generate_series(1, 1500) n")
+        main_sql("INSERT INTO games (owner_id, name, api_key) SELECT id, 'Many', 'many-' || id FROM users WHERE email LIKE 'many%'")
+        payments({"enabled": False})
+        payments({"enabled": True})
+        wait_until(lambda: main_sql("SELECT started_at IS NOT NULL FROM billing_spans WHERE ended_at IS NULL") == "t", "everybody is measured")
+        time.sleep(0.05 * moment)
+        main_sql("DELETE FROM users WHERE email LIKE 'many%'")
+        time.sleep(0.3)
+        check(server_process["process"].poll() is None and call("GET", "/api/auth/me", cookie=admin)[0] == 200, "the server goes on without them")
+
 
 def test_trials(admin, path):
     head = {"X-Ansekai-Admin": path}

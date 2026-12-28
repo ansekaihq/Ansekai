@@ -6,6 +6,7 @@
 #include "ansekai/games/games.hpp"
 #include "ansekai/usage/cpu.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <iostream>
@@ -177,6 +178,12 @@ namespace
  */
 std::optional<GameAccess> ansekai::players::find_access(Database &database, std::string_view api_key, const std::string &module)
 {
+    // No key has letters outside of ASCII, and the database refuses a text that isn't one instead of finding nothing
+    if (std::ranges::any_of(api_key, [](char sign) { return static_cast<unsigned char>(sign) > 126; }))
+    {
+        return std::nullopt;
+    }
+
     auto access = access_from(database.query(std::format(kAccessQuery, "g.api_key = $1"), {std::string(api_key), module}), module);
     std::unique_lock lock(checked_mutex);
 

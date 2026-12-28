@@ -353,7 +353,7 @@ Payments off, on, off and on again, three times in a moment too. An account that
 The Paddle of the tests takes calls and says nothing (`paddle["answering"]` cleared, `paddle["holding"]` is the path it holds). Forty requests for the public prices answer within four seconds without prices, an account is served meanwhile, and the prices come back with Paddle. Then ten top-ups at once: three wait, seven get 503 `paddle_busy` at once, and everybody else is served.
 
 #### `test_payments_of_many(admin, path)`
-1500 accounts with use: turning payments off and on answers within seconds, the server answers everybody while the accounts are measured, and what they used until then has no price.
+1500 accounts with use: turning payments off and on answers within seconds, the server answers everybody while the accounts are measured, and what they used until then has no price. Then they are deleted at different moments while the server writes the rules of each of them, and it goes on.
 
 #### `test_payments_on_servers(admin, path)`
 Needs ScyllaDB. A node with a game of Solo that is asked for all the time and a game of an account with a card; ScyllaDB is cut off for the main (`proxies["scylla"]`) and for the node (a `FaultProxy` of its own). Payments stop and start while the main can't reach it: the admins hear both, the game never answers 403, use from between has no price and the ten dollars from before are owed. The node is cut off over a switch and tells its use later: it is free, and `waiting` names the node until then. The first region of the game changes: free use costs nothing in a region that counts twice. Use after that is paid.

@@ -600,7 +600,8 @@ namespace
             key = request.query_value("key");
         }
 
-        auto rows = key.empty() ? ansekai::db::Rows{} : ansekai::db::thread_connection().query("SELECT home, region FROM games WHERE api_key = $1", {key});
+        bool looks_like_one = !key.empty() && std::ranges::none_of(key, [](char sign) { return static_cast<unsigned char>(sign) > 126; });
+        auto rows = !looks_like_one ? ansekai::db::Rows{} : ansekai::db::thread_connection().query("SELECT home, region FROM games WHERE api_key = $1", {key});
 
         if (rows.empty())
         {

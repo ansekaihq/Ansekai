@@ -304,7 +304,7 @@ namespace
         }
 
         std::string slug = request.query_value("slug");
-        auto rows = ansekai::jams::valid_slug(slug) ? ansekai::db::thread_connection().query("SELECT encode(logo, 'hex'), logo_type FROM jams WHERE slug = $1 AND logo IS NOT NULL", {slug}) : std::vector<Row>();
+        auto rows = ansekai::jams::valid_slug(slug) ? ansekai::db::thread_connection().query("SELECT encode(logo, 'hex'), logo_type FROM jams WHERE slug = $1 AND logo IS NOT NULL", {slug}) : ansekai::db::Rows();
 
         if (rows.empty())
         {

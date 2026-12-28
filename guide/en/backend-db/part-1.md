@@ -67,8 +67,8 @@ A failed query. `what()` is the PostgreSQL message. It also keeps the SQLSTATE. 
 #### `using Value = std::optional<std::string>`
 One cell. `std::nullopt` means SQL NULL. Everything is text: numbers come back as strings and you convert them yourself. As a parameter, `nullopt` is sent as NULL.
 
-#### `using Row = std::vector<Value>`, `using Rows = std::vector<Row>`
-A row is a vector of cells in column order. Rows is a vector of rows. Example: `rows[0][1]` is the second column of the first row. Always check `rows.empty()` first.
+#### `using Row = std::vector<Value>`, `class Rows : std::vector<Row>`
+A row is a vector of cells in column order. Rows is a vector of rows. Example: `rows[0][1]` is the second column of the first row. Check `rows.empty()` first when none is a normal answer. `front()` of no rows throws a `DatabaseError` with the state `02000`: an account or a game may go away between two statements, and a plain vector would read memory that isn't there.
 
 #### `class Database`
 One live connection. It blocks while waiting, so never use it on a network thread. Not copyable. Not thread safe: one thread uses one `Database` (that is why connections are per thread).

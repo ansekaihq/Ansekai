@@ -221,7 +221,7 @@ Must run inside the caller's transaction.
 Defined later.
 
 #### `rewrite_rules(database, user_id)` -> bool, `refresh_rules(database, user_id)`
-`rewrite_rules`, in a transaction: lock the user row, `write_rules`, commit. `refresh_rules` calls it and then `homes::push_user` when the rules changed. With the account held while the rules are computed, rules from before a top-up never land on those from after it. Called after almost every money change.
+`rewrite_rules`, in a transaction: lock the user row, `write_rules`, commit. An account that is gone meanwhile has no rules, it gives false. `refresh_rules` calls it and then `homes::push_user` when the rules changed. With the account held while the rules are computed, rules from before a top-up never land on those from after it. Called after almost every money change.
 
 #### `write_rules(database, user_id)` -> bool
 Writes `rules_for` as JSON to `users.spend_rules`, but only if it differs (`spend_rules <> $2::jsonb`), and bumps `account_revision` then. Why compare: no needless pushes. The caller holds the account (`rewrite_rules`).

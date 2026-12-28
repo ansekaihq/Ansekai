@@ -44,7 +44,24 @@ namespace ansekai::db
 
     using Value = std::optional<std::string>;
     using Row = std::vector<Value>;
-    using Rows = std::vector<Row>;
+
+    // The rows of an answer. The first one of none is an error like any other of the database: a vector would read memory that isn't there, and
+    // an account or a game may go away between two statements
+    class Rows : public std::vector<Row>
+    {
+    public:
+        using std::vector<Row>::vector;
+
+        const Row &front() const
+        {
+            return empty() ? throw DatabaseError("a row is gone that was there a moment ago", "02000") : std::vector<Row>::front();
+        }
+
+        Row &front()
+        {
+            return empty() ? throw DatabaseError("a row is gone that was there a moment ago", "02000") : std::vector<Row>::front();
+        }
+    };
 
     class Database;
 

@@ -313,7 +313,7 @@ Binary keys are stored as hex text in `game_tokens`. `from_hex` uses `std::stoi`
 Empty rows give empty. Otherwise it calls `usage::cpu::charge(game_id)` ("work that learns its game from a key is counted for that game from now on"), fills the struct, and splits the comma lists `browser_modes`, `sdks`, `google_clients` with `views::split`. Edge: an empty list becomes one empty string element (splitting empty text gives nothing in C++ ranges, so (unclear: whether an empty list yields zero or one element; check `std::views::split` on an empty string if it matters)).
 
 #### `find_access(database, api_key, module)`
-Access by key (`g.api_key = $1`). Returns empty when no game has this key. After the query it remembers the key with its game in `checked_keys`, or forgets it when it opened nothing; above `kMaxCheckedKeys` another key leaves for it. Callers: `access_of`, `socket_accept`.
+Access by key (`g.api_key = $1`). Returns empty when no game has this key. A key with a letter outside of ASCII is none, the database isn't asked about it. After the query it remembers the key with its game in `checked_keys`, or forgets it when it opened nothing; above `kMaxCheckedKeys` another key leaves for it. Callers: `access_of`, `socket_accept`.
 
 #### `game_of_key(api_key)`
 The game of a key `find_access` checked here lately, empty for any other. It reads only memory under a shared lock, so a network thread may call it. The HTTP server sorts its jobs with it (`Sockets::game_of`); it opens nothing, every request still goes through `find_access`.

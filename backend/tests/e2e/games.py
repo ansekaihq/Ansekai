@@ -165,6 +165,7 @@ def test_players(owner, game_id):
 
     check(player("register", account, {})[0] == 401, "no key")
     check(player("register", account, {"X-Ansekai-Key": "wrong"})[0] == 401, "wrong key")
+    check(player("register", account, {"X-Ansekai-Key": "wr\xf6ng"})[0] == 401 and call("GET", "/api/content", extra={"X-Ansekai-Key": "wr\xf6ng"})[0] == 401, "a key with a letter no key has is a wrong one too")
     check(call("POST", "/api/players/register", account, content_type="text/plain", extra=key)[0] == 400, "player forms of other sites")
     check(player("register", {**account, "email": "bad"})[0] == 400, "bad player email")
     check(player("register", {**account, "password": "short"})[0] == 400, "short player password")
