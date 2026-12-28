@@ -30,4 +30,4 @@ Tasarım: [ARCHITECTURE.tr.md](../../../frontend/src/app/dashboard/jams/ARCHITEC
 - **Yer**: jam'in verdiği şey, planın oyunlarının yanında bir oyunluk yer. Jam'in limitleri sadece oradaki oyunda geçer. Üç jam'de olanın üç yeri vardır.
 - **Current plan**: jam sürerken Plan sayfası onu planların altında kendi adıyla gösterir ve "Current plan" orada yazar. Sunucunun cevabında bunların hepsinin adı `custom`'dır.
 - **Sahne (stage)**: Game Jams sayfasında büyük duran jam, diğerleri altında resim olarak bekler.
-- **Kod**: bir jam'i açar. Düzenleyenin e-postayla yolladığı linktedir, hiçbir sayfada yazmaz.
+- **Kod**: bir jam'i açar. Düzenleyenin jam'in sayfasına koyduğu linktedir. Burada onu sadece o linkle gelenin alanı ve admin'in sayfası gösterir.

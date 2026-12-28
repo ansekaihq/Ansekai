@@ -72,10 +72,9 @@ export function hostMail(jam: AdminJam) {
   return [
     "Hi,",
     `Everybody who joined ${jam.name} can have ${givesOf(jam.limits, dictionaries.en.admin.jamWords, "en")} on Ansekai, until ${endText(jam.endsAt)}. It costs nothing.`,
-    `Could you mail this link to everybody who joined the jam?${jam.itch ? " The edit page of the jam on itch.io has a tool that mails all of them." : ""}`,
+    `Could you put this link on the page of the jam${jam.itch ? " on itch.io" : ""}? That is all, nobody has to be mailed.`,
     jam.link,
-    jam.itch ? "Who opens it makes an account, signs in with itch.io and has a place." : "Who opens it makes an account and has a place.",
-    `Please don't post the link in public. The code of the jam is in it, so anybody who sees it could take one of the ${jam.seats} places.`,
+    `Whoever opens it makes an account and has one of the ${jam.seats} places.`,
     "Thank you!",
   ].join("\n\n");
 }

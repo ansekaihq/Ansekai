@@ -250,13 +250,7 @@ export function JamDetails({ jam, ask, words, language, onBack, onEdit, onChange
                   </span>
 
                   <span className={styles.who}>
-                    {member.itch && (
-                      <a className={styles.link} href={member.itch.url} target="_blank" rel="noreferrer">
-                        {member.itch.username}
-                      </a>
-                    )}
                     <small>
-                      {words.ways[member.way]},{" "}
                       {member.game && `${words.withGame.replace("{game}", () => member.game ?? "")}, `}
                       {member.removedAt ? words.takenOut.replace("{date}", whenOf(member.removedAt, language)) : words.joined.replace("{date}", whenOf(member.joinedAt, language))}
                     </small>

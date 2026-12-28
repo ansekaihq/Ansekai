@@ -30,12 +30,6 @@
   min-height: 2.5rem;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
 .hint {
   color: var(--ink-soft);
   font-size: 0.92rem;
@@ -335,49 +329,6 @@
   padding: 0 0.4rem;
   color: var(--ink-soft);
   font-size: 0.92rem;
-}
-
-/* The way to the application on itch.io */
-.steps {
-  display: grid;
-  gap: 1.1rem;
-  counter-reset: step;
-}
-
-.steps li {
-  display: grid;
-  grid-template-columns: 1.9rem minmax(0, 1fr);
-  gap: 0.6rem 0.8rem;
-  align-items: start;
-  counter-increment: step;
-}
-
-.steps li::before {
-  display: grid;
-  grid-row: 1;
-  place-items: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  border-radius: 50%;
-  background: #ecebff;
-  color: var(--brand);
-  font-size: 0.92rem;
-  font-weight: 700;
-  content: counter(step);
-}
-
-.steps li > * {
-  grid-column: 2;
-}
-
-.steps p {
-  padding-top: 0.15rem;
-}
-
-.steps a {
-  color: var(--brand);
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 /* The drawer: its fields scroll, the button to save stays in sight */

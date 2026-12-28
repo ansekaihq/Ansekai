@@ -30,4 +30,4 @@ Design: [ARCHITECTURE.md](../../../frontend/src/app/dashboard/jams/ARCHITECTURE.
 - **Place**: what a jam gives, room for one game beside those of the plan. Only the game in it has the limits of the jam. Who is in three jams has three places.
 - **Current plan**: while a jam runs, the page Plan names it under its own name below the plans, and that one says "Current plan". The answer of the server calls all of it `custom`.
 - **Stage**: the jam that stands large on the page Game Jams, the others wait below it as pictures.
-- **Code**: opens a jam. It is in the link the host mails, never on a page.
+- **Code**: opens a jam. It is in the link the host puts on the page of the jam. Here only the field of whoever came with that link shows it, and the page of the admin.

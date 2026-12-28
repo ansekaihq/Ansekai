@@ -37,8 +37,7 @@ export type PublicJam = {
   about: string; // A sentence or two of the admin about it, may be empty
   scene: string; // The picture behind it, see lib/jam-scenes. Empty when the admin picked none
   logo: string | null; // The address of its logo
-  itch: boolean; // It is on itch.io: who joins signs in there
-  byGame: boolean; // A game of theirs in the list of the jam lets them in without a code
+  itch: boolean; // Its page is on itch.io
   limits: JamLimits;
   free: JamLimits; // What Solo gives
   endsAt: string;
@@ -49,12 +48,9 @@ export type PublicJam = {
 
 export type ShownJams = { jams: Omit<PublicJam, "free" | "shown" | "members">[]; free: JamLimits };
 
-export type JoinWay = "game" | "code"; // A game in the list of the jam, or its code
-
-export type Jam = Omit<PublicJam, "free" | "shown" | "members"> & { joined: { at: string; way: JoinWay; game: { id: string; name: string; locked: boolean } | null } | null };
+export type Jam = Omit<PublicJam, "free" | "shown" | "members"> & { joined: { at: string; game: { id: string; name: string; locked: boolean } | null } | null };
 
 export type Jams = {
-  itch: { ready: boolean; username: string | null; url: string | null }; // The itch.io account of this account
   jams: Jam[];
   plan: JamLimits; // What the plan gives without a jam
   gameLimit: number | null; // Of the plan alone, null means no limit: a jam gives no more games then
@@ -70,27 +66,24 @@ export type AdminJam = {
   logo: string | null;
   shown: boolean; // On the landing
   itch: boolean;
-  byGame: boolean;
   limits: JamLimits;
   seats: number;
   members: number; // Who holds a place
   letIn: number; // Accounts its code made while pre-registration is on, it makes as many as there are places
   code: string;
-  link: string; // The whole address with the code, for the mail of the host
+  link: string; // The whole address with the code, for the page of the jam
   open: boolean;
   endsAt: string;
   over: boolean;
   createdAt: string;
 };
 
-export type AdminJams = { itchClientId: string; itchCallback: string; jams: AdminJam[]; free: JamLimits };
+export type AdminJams = { jams: AdminJam[]; free: JamLimits };
 
 export type JamMember = {
   userId: string;
   email: string;
   name: string;
-  itch: { username: string; url: string } | null;
-  way: JoinWay;
   game: string | null; // The name of the game in the place of the jam
   joinedAt: string;
   removedAt: string | null;
@@ -111,7 +104,12 @@ export function isJamCode(value: unknown): value is string {
   return typeof value === "string" && codeOnly.test(value);
 }
 
-// The public page of a jam, and its place on the screen of a signed in account. Both carry the code of the mail along
+// Somebody may type a code in groups with spaces, an address keeps it in one piece
+export function plainCode(code: string) {
+  return code.replace(/\s/g, "");
+}
+
+// The public page of a jam, and its place on the screen of a signed in account. Both carry the code of a link along
 export function jamPage(slug: string, code = "") {
   return `/jam/${slug}${code && `?code=${code}`}`;
 }

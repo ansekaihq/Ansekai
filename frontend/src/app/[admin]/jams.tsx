@@ -8,7 +8,6 @@ import type { AdminJam, AdminJams } from "@/lib/jams";
 
 import { JamDetails } from "./jam-details";
 import { JamEditor } from "./jam-editor";
-import { JamItch } from "./jam-itch";
 import { JamGives, JamPlaces, JamState } from "./jam-parts";
 import { jamServer, type JamWords } from "./jam-tools";
 import styles from "./jams.module.css";
@@ -45,7 +44,6 @@ export function Jams({ adminPath, words, language }: { adminPath: string; words:
   const [editing, setEditing] = useState<AdminJam | "new" | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const left = useRef<string | null>(null); // The jam that was open last, its row has the focus after the way back
-  const moved = useRef(false); // The card of itch.io stands above the list until it is set up and below it after that
   const ask = useMemo(() => jamServer(adminPath, words, language), [adminPath, words, language]);
 
   const load = useCallback(async () => {
@@ -73,15 +71,6 @@ export function Jams({ adminPath, words, language }: { adminPath: string; words:
       left.current = null;
     }
   }, [opened]);
-
-  const clientId = known?.itchClientId;
-
-  useEffect(() => {
-    if (moved.current) {
-      moved.current = false;
-      title.current?.focus();
-    }
-  }, [clientId]);
 
   // A jam that was changed takes the place of the old one, a new one stands first
   function keep(jam: AdminJam) {
@@ -117,19 +106,6 @@ export function Jams({ adminPath, words, language }: { adminPath: string; words:
   const running = known.jams.filter((one) => !one.over);
   const over = known.jams.filter((one) => one.over);
 
-  const itch = (
-    <JamItch
-      clientId={known.itchClientId}
-      callback={known.itchCallback}
-      ask={ask}
-      words={words}
-      onSaved={(next) => {
-        moved.current = true;
-        setKnown({ ...known, itchClientId: next });
-      }}
-    />
-  );
-
   return (
     <>
       {failure}
@@ -152,8 +128,6 @@ export function Jams({ adminPath, words, language }: { adminPath: string; words:
         />
       ) : (
         <>
-          {!known.itchClientId && itch}
-
           <section className={styles.card}>
             <header className={styles.head}>
               <h2 ref={title} tabIndex={-1}>
@@ -189,8 +163,6 @@ export function Jams({ adminPath, words, language }: { adminPath: string; words:
               <JamRows jams={over} label={words.overList} words={words} language={language} onOpen={setOpened} />
             </section>
           )}
-
-          {known.itchClientId && itch}
         </>
       )}
 

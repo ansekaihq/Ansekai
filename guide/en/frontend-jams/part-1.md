@@ -36,13 +36,13 @@ A new place: the three files, a line in `jamScenes` and one in `public/jams/CRED
 ## Game jams in the panel
 
 #### `GameJams({ searchParams })` in `app/dashboard/jams/page.tsx`
-Reads the jams and the plan of the account. `?jam=` opens one, `?code=` fills the field in, `?itch=` says how the way over itch.io ended.
+Reads the jams and the plan of the account. `?jam=` opens one, `?code=` fills the field in.
 
 #### `JamsView`, `Screen`, `Stage`, `Joined`
 One jam on the stage: its picture, its name, what it gives in numbers, and a band with the one thing to do. That is joining, or for who is in, the way to the games. The other jams are pictures below, a press brings one to the stage and the focus goes to its name. `bring` does that in a view transition: the picture grows out of its card, the one before goes back into its own, and the words follow. The rules for it are at the end of `app/globals.css`, the names stand in the page itself because the styles of a module get names of their own. A browser without it, or somebody who asked for less motion, sees the change at once. `first` picks the one to start with: a jam the account is in, or one it can join. Games are neither made nor assigned here.
 
 #### `JamJoin`
-The way in: sign in with itch.io, then join with a code or a game sent to the jam. `kept-code.ts` keeps a typed code in the tab while itch.io is open, `ask.ts` sends and turns an error into a sentence.
+The way in: the code of the jam, which its link brings along, and one button. `ask.ts` sends it and turns an error into a sentence.
 
 ## Which jam a game is for
 
@@ -62,7 +62,7 @@ Small strips below the three plans while `user.custom` is there, one for each ja
 ## The page of the admin
 
 #### `Jams({ adminPath, words, language })`
-The list with the running and the past jams, one opened with `JamDetails`, and the application on itch.io (`JamItch`).
+The list with the running and the past jams, and one opened with `JamDetails`.
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
 The drawer. **Look up** reads name and end from a page on itch.io. When itch.io keeps the server off its pages, it guesses the name from the address and says what to type. The logo is made small in the browser (`smallLogo`, at most 640 x 320, WebP) and sent after the jam was saved, because a new jam has no id before. The scene is picked from small pictures. **On the landing** is the switch `shown`.

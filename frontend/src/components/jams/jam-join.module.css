@@ -13,7 +13,7 @@
   font-size: 1.45rem;
 }
 
-/* The field, the button and the quiet way beside it stand in one line */
+/* The field and the button stand in one line */
 .row {
   display: flex;
   width: 100%;
@@ -22,25 +22,10 @@
   align-items: flex-end;
 }
 
-.row .link {
-  padding: 0.75rem 0;
-}
-
-.join p,
-.join li {
+.join p {
   color: var(--ink-soft);
   font-size: 0.97rem;
   line-height: 1.5;
-}
-
-.join b {
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.join small {
-  color: var(--ink-soft);
-  font-size: 0.88rem;
 }
 
 .go:disabled {
@@ -53,45 +38,6 @@
   transform: none;
 }
 
-/* The itch.io account, and the quiet way to another one */
-.account {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  align-items: baseline;
-}
-
-.link {
-  padding: 0.2rem 0;
-  border: 0;
-  background: none;
-  color: var(--ink-soft);
-  font-size: 0.92rem;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.link:hover:not(:disabled) {
-  color: var(--ink);
-}
-
-.link:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.ways {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.ways ul {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.ways a,
 .error a {
   color: var(--brand);
   font-weight: 600;

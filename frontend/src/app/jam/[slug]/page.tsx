@@ -42,7 +42,7 @@ const shut = {
 };
 
 // The whole page of a jam, for people of the jam who have never heard of Ansekai and for people of Ansekai who don't know the jam.
-// The code of a mail only goes along in the links, it never stands on the page
+// The code of the link they came with only goes along in the links here, it never stands on the page
 async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | "searchParams">) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
 
@@ -177,10 +177,10 @@ async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | 
                   <p>
                     {jam.page ? (
                       <>
-                        On <a href={jam.page}>{jam.itch ? "its page on itch.io" : "its own page"}</a>. The host mails you a link that opens your place here.
+                        On <a href={jam.page}>{jam.itch ? "its page on itch.io" : "its own page"}</a>. A link there, or one from its host, opens your place here.
                       </>
                     ) : (
-                      "The host gives you a link that opens your place here."
+                      "Its host gives you a link that opens your place here."
                     )}
                   </p>
                 </li>
@@ -189,13 +189,9 @@ async function JamStory({ params, searchParams }: Pick<JamPageProps, "params" | 
                   <p>{account(jam, code !== "", site, Boolean(user))}</p>
                 </li>
                 <li>
-                  <h3>{jam.itch ? "Sign in with itch.io" : "Type the code"}</h3>
+                  <h3>Press Join</h3>
                   <p>
-                    {!jam.itch
-                      ? "It is in the link of the host, so you may not even have to type it."
-                      : jam.byGame
-                        ? "Once, so we know you are in the jam. With the link of the host you are in at once. Without it you get in as soon as a game of yours is among the submissions, an early build counts."
-                        : "Once, so we know which account is yours. With the link of the host you are in at once."}
+                    {code ? "The link you came with brings the code of the jam along, so there is nothing to type." : "With the code of the jam. The link has it in it, so you may not even have to type it."}
                   </p>
                 </li>
               </ol>
@@ -241,7 +237,7 @@ function joined({ members, state }: PublicJam) {
   );
 }
 
-// What the second step says: with pre-registration on only the code of the mail lets somebody in at once
+// What the second step says: with pre-registration on only the code of the jam lets somebody in at once
 function account(jam: PublicJam, hasCode: boolean, { signUp, preRegistration }: Site, signedIn: boolean) {
   if (signedIn) {
     return "You have an account already, Game Jams in the panel has this jam.";
@@ -251,7 +247,7 @@ function account(jam: PublicJam, hasCode: boolean, { signUp, preRegistration }: 
     return "New accounts are closed on this server right now.";
   }
 
-  return preRegistration && !hasCode ? "It is free and asks for no card. New accounts are let in by hand right now, the link of the host lets you in at once." : "It is free and asks for no card.";
+  return preRegistration && !hasCode ? "It is free and asks for no card. New accounts are let in by hand right now, the link of the jam lets you in at once." : "It is free and asks for no card.";
 }
 
 export default function JamPage({ params, searchParams }: JamPageProps) {

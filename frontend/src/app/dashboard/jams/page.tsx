@@ -13,14 +13,10 @@ export const metadata: Metadata = {
   title: "Game Jams · Ansekai",
 };
 
-// What the way over itch.io can come back with
-const outcomes = ["done", "failed", "taken", "not_ready"];
-
 async function GameJams({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
   const jam = isSlug(query.jam) ? query.jam : null;
   const code = jam && isJamCode(query.code) ? query.code : "";
-  const itch = typeof query.itch === "string" && outcomes.includes(query.itch) ? query.itch : null;
   const [user, answer] = await Promise.all([getCurrentUser(), getJams()]);
 
   // Their jam waits for them behind the sign in
@@ -43,7 +39,7 @@ async function GameJams({ searchParams }: { searchParams: Promise<Record<string,
   const asked = listed ?? (other ? { ...other, joined: null } : null);
   const jams = asked ? [asked, ...answer.jams.filter((item) => item !== asked)] : answer.jams;
 
-  return <JamsView answer={{ ...answer, jams }} plan={planName(user.plan)} arrival={{ jam, code, itch }} lost={other === null} />;
+  return <JamsView answer={{ ...answer, jams }} plan={planName(user.plan)} arrival={{ jam, code }} lost={other === null} />;
 }
 
 export default function JamsPage({ searchParams }: PageProps<"/dashboard/jams">) {

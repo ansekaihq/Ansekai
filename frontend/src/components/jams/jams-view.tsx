@@ -10,14 +10,13 @@ import { Empty } from "@/components/ui/empty";
 import { sceneOf, scenePicture, type JamScene } from "@/lib/jam-scenes";
 import { dayText, endText, gains, type Jam, type Jams } from "@/lib/jams";
 
-import { problemText } from "./ask";
-import { JamJoin, type Arrival } from "./jam-join";
+import { JamJoin } from "./jam-join";
 import styles from "./jams.module.css";
 
 type JamsViewProps = {
   answer: Jams;
   plan: string; // The name of the plan of the account
-  arrival: Arrival & { jam: string | null };
+  arrival: { jam: string | null; code: string }; // What the link they came with says
   lost: boolean; // The link they came with names a jam that isn't there
 };
 
@@ -42,18 +41,14 @@ function first(jams: Jam[]) {
 function Screen({ answer, plan, arrival, lost }: JamsViewProps) {
   const router = useRouter();
   const [jams, setJams] = useState(answer.jams);
-  const [itch, setItch] = useState(answer.itch);
   const [picked, setPicked] = useState(arrival.jam ?? first(answer.jams));
   const [fresh, setFresh] = useState(""); // The jam that was joined just now
   const [turns, setTurns] = useState(0); // How often another jam came to the stage
   const name = useRef<HTMLHeadingElement>(null);
-  // A way over itch.io that took too long comes back without its jam, so no jam can say what happened
-  const astray = arrival.jam === null && arrival.itch !== null && arrival.itch !== "done" ? problemText({ error: arrival.itch, retryAfter: 0 }) : "";
-  const holds = jams.some((jam) => jam.itch && jam.joined && jam.state !== "over");
   const jam = jams.find((item) => item.slug === picked) ?? jams[0];
   const others = jams.filter((item) => item !== jam);
 
-  // What the link brought is on the page now. A reload would join again, and nobody needs the code in the address
+  // What the link brought is on the page now, nobody needs the code in the address
   useEffect(() => {
     if (window.location.search) {
       window.history.replaceState(null, "", window.location.pathname);
@@ -83,9 +78,9 @@ function Screen({ answer, plan, arrival, lost }: JamsViewProps) {
 
   return (
     <div className={styles.jams}>
-      {(lost || astray) && (
+      {lost && (
         <p className={styles.notice} role="alert">
-          {astray || "There is no jam behind your link. Compare it with the one in the mail of the host."}
+          There is no jam behind your link. Compare it with the one on the page of the jam.
         </p>
       )}
 
@@ -99,10 +94,7 @@ function Screen({ answer, plan, arrival, lost }: JamsViewProps) {
         <Stage key={jam.slug} jam={jam} plan={plan} answer={answer} fresh={fresh === jam.slug} name={name}>
           <JamJoin
             jam={jam}
-            itch={itch}
-            arrival={arrival.jam === jam.slug ? arrival : null}
-            holds={holds}
-            onItch={setItch}
+            arrived={arrival.jam === jam.slug ? arrival.code : ""}
             onJoined={(joined) => {
               setJams((list) => list.map((item) => (item.slug === jam.slug ? { ...item, joined } : item)));
               setFresh(jam.slug);

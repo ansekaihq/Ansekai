@@ -36,13 +36,13 @@ Yeni bir yer: üç dosya, `jamScenes` içinde bir satır ve `public/jams/CREDITS
 ## Paneldeki Game jams
 
 #### `GameJams({ searchParams })`, `app/dashboard/jams/page.tsx` içinde
-Jam'leri ve hesabın planını okur. `?jam=` birini açar, `?code=` alanı doldurur, `?itch=` itch.io yolunun nasıl bittiğini söyler.
+Jam'leri ve hesabın planını okur. `?jam=` birini açar, `?code=` alanı doldurur.
 
 #### `JamsView`, `Screen`, `Stage`, `Joined`
 Sahnede bir jam: resmi, adı, sayılarla ne verdiği ve yapılacak tek şeyin durduğu bant. Bu, katılmaktır ya da içinde olan için oyunlara giden yoldur. Diğer jam'ler aşağıda resimdir, basılan sahneye gelir ve odak adına gider. `bring` bunu bir view transition içinde yapar: resim kartından büyür, önceki kendi kartına döner, yazılar arkadan gelir. Kuralları `app/globals.css` dosyasının sonundadır, adlar sayfanın kendisinde durur, çünkü bir modülün stilleri kendi adlarını alır. Bunu bilmeyen bir tarayıcı ya da az hareket isteyen biri değişimi hemen görür. `first` başlangıçtakini seçer: hesabın içinde olduğu ya da katılabileceği bir jam. Oyun burada ne açılır ne atanır.
 
 #### `JamJoin`
-Giriş yolu: itch.io ile giriş, sonra kodla ya da jam'e yollanmış bir oyunla katılma. `kept-code.ts` yazılmış bir kodu itch.io açıkken sekmede tutar, `ask.ts` yollar ve hatayı bir cümleye çevirir.
+Giriş yolu: linkin yanında getirdiği jam kodu ve tek düğme. `ask.ts` onu yollar ve hatayı bir cümleye çevirir.
 
 ## Bir oyun hangi jam için
 
@@ -62,7 +62,7 @@ Bir oyunun ayarlarındaki **Game jam** sekmesi, sadece süren bir jam'de olan i�
 ## Admin'in sayfası
 
 #### `Jams({ adminPath, words, language })`
-Süren ve biten jam'lerin listesi, `JamDetails` ile açılan biri ve itch.io'daki uygulama (`JamItch`).
+Süren ve biten jam'lerin listesi ve `JamDetails` ile açılan biri.
 
 #### `JamEditor({ jam, free, ask, words, onSaved, onClose })`
 Çekmece. **Look up**, itch.io'daki bir sayfadan adı ve bitişi okur. itch.io sunucuyu sayfalarından uzak tutuyorsa adı adresten tahmin eder ve neyin yazılacağını söyler. Logo tarayıcıda küçültülür (`smallLogo`, en çok 640 x 320, WebP) ve jam kaydedildikten sonra yollanır, çünkü yeni bir jam'in ondan önce id'si yoktur. Sahne küçük resimlerden seçilir. **On the landing**, `shown` anahtarıdır.

@@ -165,7 +165,7 @@ export async function getCosts(): Promise<Costs | null> {
   }
 }
 
-// The game jams this account can join or is in, with its itch.io account. Null when they can't be told right now
+// The game jams this account can join or is in. Null when they can't be told right now
 export async function getJams(): Promise<Jams | null> {
   try {
     const response = await fetch(`${backendUrl}/api/jams`, { headers: await backendRequest(), cache: "no-store" });
