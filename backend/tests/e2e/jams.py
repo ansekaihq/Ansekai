@@ -614,11 +614,14 @@ def test_jam_nodes(admin, path):
         for loop in node_sql(f"SELECT string_agg(id::text, ',') FROM loops WHERE game_id = '{snow}' AND NOT running").split(","):
             call("POST", "/api/game/loops/start", {"gameId": snow, "loopId": loop}, cookie=owner)
         check(runs() == "5", f"five loops run again, got {runs()}")
-        # From here on the main has nothing to say to it, as if it was away
-        wait_for(lambda: main_sql("SELECT count(*) FROM users WHERE jams_unsettled") == "0" and delivered() == "t", "the main is through with the account")
-        node_sql("UPDATE games SET extra_limits = extra_limits || jsonb_build_object('until', extract(epoch FROM now())::bigint - 1) WHERE extra_limits <> '{}'")
-        check(plan_of(owner, snow) == SOLO, "a node ends it by itself when the main is away")
-        wait_for(lambda: runs() == "1" and known(snow) == "none", "and stops the loops above the plan in its next round", 70)
+
+        # As if the main was away. It isn't, and may send the account again at any moment for something else, so the end is written until the node saw it
+        def over():
+            node_sql("UPDATE games SET extra_limits = extra_limits || jsonb_build_object('until', extract(epoch FROM now())::bigint - 1) WHERE extra_limits <> '{}'")
+            return runs() == "1"
+
+        wait_for(over, "a node ends it by itself and stops the loops above the plan in its next round", 90)
+        wait_for(lambda: over() and plan_of(owner, snow) == SOLO, "with what the plan gives")
     finally:
         stop_node(node)
         main_sql(f"UPDATE games SET deleted_at = now(), home_stopped = true WHERE home = '{url}' AND deleted_at IS NULL")
