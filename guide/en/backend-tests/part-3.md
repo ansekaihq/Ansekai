@@ -107,7 +107,7 @@ Proves: a node that stops cleanly sends its last changes and gives its leased pl
 Flow: join a node, create a game with a template `busy` (tick rate 64) that counts per player and does `ansekai.data.increment(player, "steps", 1)` and writes `stop/counted`. Waits up to 15 s while opening the room answers `region_unavailable` (a node reusing a dead node's name is pinged again by gossip, the node-to-node health talk, within a few rounds). Three players join. After 2 s the main database table `data_leases` must have 3 rows for the game (the node holds their data). Then `stop_node(node)`. Reads `stop/counted`; each player's home `steps` may differ from the room count by at most 1 (the last tick may or may not have been sent). Then `data_leases` must have 0 rows (given back). `finally` stops the node if it was not stopped.
 
 #### `COUNTING`
-A Luau script string used by `Network`. Each tick, for every player in the room, count it and `ansekai.data.increment(player, "steps", 1)`; write the counts to `count/<room id>`.
+A Luau script string used by `Network`. Each tick, for every player in the room, `ansekai.data.increment(player, "steps", 1)` and then count it, so a tick that a busy machine ends in the middle counts nothing it didn't save; write the counts to `count/<room id>`.
 
 #### `Network` (class)
 Helper that builds a small multi-region setup.

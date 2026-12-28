@@ -311,8 +311,8 @@ local counted = {}
 
 ansekai.tick(function(ctx)
   for _, player in ansekai.room.players() do
-    counted[player] = (counted[player] or 0) + 1
     ansekai.data.increment(player, "steps", 1)
+    counted[player] = (counted[player] or 0) + 1
   end
 
   ansekai.realtime.set("stop/counted", counted)
@@ -371,14 +371,15 @@ end)
             stop_node(node)
 
 
-# The rooms of a game on nodes of other regions, each test below starts from this
+# The rooms of a game on nodes of other regions, each test below starts from this. A step counts once it is saved: a busy machine ends a tick
+# that runs out of its time, and the call it ends in saves nothing
 COUNTING = """
 local counted = {}
 
 ansekai.tick(function(ctx)
   for _, player in ansekai.room.players() do
-    counted[player] = (counted[player] or 0) + 1
     ansekai.data.increment(player, "steps", 1)
+    counted[player] = (counted[player] or 0) + 1
   end
 
   ansekai.realtime.set("count/" .. ansekai.room.id, counted)

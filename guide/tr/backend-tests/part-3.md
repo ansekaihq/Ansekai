@@ -107,7 +107,7 @@ Neyi kanıtlar: temiz biçimde duran bir node, çıkmadan önce son değişiklik
 Akış: bir node katılır, oyuncu başına sayan ve `ansekai.data.increment(player, "steps", 1)` yapıp `stop/counted` yazan, `busy` adlı (tick hızı 64) bir şablonlu oyun oluşturulur. Oda açma `region_unavailable` cevabı verdiği sürece 15 sn'ye kadar bekler (ölü bir node'un ismini kullanan bir node, gossip (node'lar arası sağlık konuşması) tarafından birkaç tur içinde yeniden pinglenir). Üç oyuncu katılır. 2 sn sonra ana veritabanı tablosu `data_leases` içinde bu oyun için 3 satır olmalıdır (node onların verisini tutuyor). Sonra `stop_node(node)`. `stop/counted` okunur; her oyuncunun home'daki `steps` değeri oda sayısından en fazla 1 farklı olabilir (son tick gönderilmiş olabilir de olmayabilir de). Sonra `data_leases` içinde 0 satır olmalıdır (geri verildi). `finally`, durdurulmadıysa node'u durdurur.
 
 #### `COUNTING`
-`Network` tarafından kullanılan bir Luau betik dizesi. Her tick'te odadaki her oyuncu için sayar ve `ansekai.data.increment(player, "steps", 1)` yapar; sayıları `count/<room id>` alanına yazar.
+`Network` tarafından kullanılan bir Luau betik dizesi. Her tick'te odadaki her oyuncu için önce `ansekai.data.increment(player, "steps", 1)` yapar, sonra sayar; böylece meşgul bir makinenin ortasında bitirdiği tick, kaydetmediğini saymaz; sayıları `count/<room id>` alanına yazar.
 
 #### `Network` (sınıf)
 Küçük bir çok bölgeli kurulum hazırlayan yardımcı.
