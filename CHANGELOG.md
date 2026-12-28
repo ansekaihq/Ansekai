@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.23.0
 
 - Mail: QR codes in templates. One holds a link or a code, also from a parameter, so each player gets one of their own. With shapes for its squares and corners, colors and a logo in the middle.
 - Mail: fonts for the whole mail and for each part, from the ones phones and computers have.
