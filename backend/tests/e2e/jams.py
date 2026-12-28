@@ -454,6 +454,7 @@ def test_jam_places(admin, path):
           and call("POST", "/api/jams/game", {"gameId": last, "slug": 5}, cookie=gus)[0] == 400 and pick(gus, last, "big") == (404, {"error": "unknown_jam"}), "only its owner, and only into a jam the account is in")
     main_sql("UPDATE users SET status = 'suspended' WHERE email = 'places.gus@example.com'")
     check(pick(gus, second, "small")[0] == 403 and make(gus, "Held", "small")[0] == 403, "not a held account")
+    main_sql("UPDATE users SET status = 'active' WHERE email = 'places.gus@example.com'")  # The tests after this one count who is held
 
     # Many at once: a place takes one game, and the plan never more than it has room for
     def at_once(*jobs):
