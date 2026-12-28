@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.24.1
 
 - Game jams: the code of the jam is the only way in, also for a jam on itch.io. Nobody signs in with itch.io any more, and there is no application to set up there. The link with the code may stand on the page of the jam, so its host has to mail nobody, and the mail for the host that the admin copies says so.
 - A jam is saved without asking itch.io. Only **Look up** reads its page there.
