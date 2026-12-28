@@ -70,7 +70,7 @@ Google sign-in
 - `google_keys_url`: where the keys that check players' Google ID tokens come from.
 
 itch.io, for the [game jams](../backend-jams/part-1.md#itchio)
-- `itch_url`, `itch_api_url`: where the site and the API of itch.io are.
+- `itch_url`: where the pages of itch.io are.
 
 TLS and link ports
 - `tls_certificate`, `tls_key`: files for TLS. Empty keeps the TLS port closed.
@@ -316,7 +316,7 @@ Environment variable, default, and rule for each setting:
 - `ANSEKAI_PUBLIC_URL` -> `public_url`, `http://localhost:3000`.
 - `ANSEKAI_SECURE_COOKIES` -> `secure_cookies`, true only if the text is exactly `true`.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_URL`, `GOOGLE_KEYS_URL`.
-- `ITCH_URL` -> `itch_url`, `https://itch.io`. `ITCH_API_URL` -> `itch_api_url`, `https://api.itch.io`. The tests point both at an itch.io of their own.
+- `ITCH_URL` -> `itch_url`, `https://itch.io`. The tests point it at an itch.io of their own.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (empty), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: all at least 1. `ANSEKAI_KEEP_DELETED` 172800: 0 lets the bytes of a deleted file go with the next sweep.
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).

@@ -316,7 +316,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 ### `e2e/jams.py`
 
-- `test_jams`: Game jam'leri kanıtlar: admin oluşturur, itch.io kimin kim olduğunu söyler, iki giriş yolu, verdikleri bir oyunluk yer ve bitişleri.
+- `test_jams`: Game jam'leri kanıtlar: admin oluşturur, tek giriş yolu olarak kod, verdikleri bir oyunluk yer ve bitişleri.
 - `test_jam_places`: Aynı anda birkaç jam; hangi oyunun hangisi için olduğunu sahibi seçer, planda asla fazla oyun kalmaz.
 - `test_jam_sign_up`: Ön kayıt açıkken kapıyı jam'in kodu açar, başka hiçbir şey açmaz.
 - `test_jam_nodes`: Limitler başka sunucudaki oyuna ulaşır ve orada biter.

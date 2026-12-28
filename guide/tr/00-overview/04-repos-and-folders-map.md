@@ -53,7 +53,7 @@ Her modül için iki tür rehber dosyası vardır:
 | --- | --- |
 | `CMakeLists.txt`, `cmake/` | Derleme tarifi. `ansekai_core` ve `ansekai` çalıştırılabilir dosyasını derler. `cmake/luau-saturate.cmake` ve `cmake/luau-time.cmake` Luau'yu, `cmake/box2d-pairs.cmake` ve `cmake/box2d-hits.cmake` Box2D'yi, `cmake/jolt-trees.cmake` Jolt'u indirildikten sonra yamalar |
 | `src/` ve `include/ansekai/` | Kaynak (`.cpp`) ve başlıklar (`.hpp`), modül başına bir klasör |
-| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 203 dosya, sonuncusu `203_jams_docs.sql`). [rehber](../backend-migrations/README.md) |
+| `migrations/` | PostgreSQL tablolarını oluşturan ve değiştiren numaralı SQL dosyaları (yazıldığı sırada 205 dosya, sonuncusu `205_jams_by_code_docs.sql`). [rehber](../backend-migrations/README.md) |
 | `cql/` | ScyllaDB için dört CQL dosyası: `001_usage`, `002_logs`, `003_compute`, `004_signed` |
 | `tests/` | Birim testler, Python'da uçtan uca testler ve fuzzer'lar. [rehber](../backend-tests/README.md) |
 | `certs/`, `mail/`, `storage/`, `cache/` | Yerel geliştirme dosyaları: test sertifikaları, mail logosu ve Kura'nın dosyaları ile disk cache'ini tuttuğu varsayılan klasörler |
@@ -89,7 +89,7 @@ Her satır: modül, tek satırda ne yaptığı, sonra rehberi ve mimari dosyası
 | `loops` | Zamanlayıcıyla tick atan ve hayatta kalan Luau betikleri | [backend-loops](../backend-loops/README.md) | [dosya](../../../backend/src/loops/ARCHITECTURE.tr.md) |
 | `rooms` | Canlı maçlar, eşleştirme, başka sunucudaki odalar, sync | [backend-rooms](../backend-rooms/README.md) | [dosya](../../../backend/src/rooms/ARCHITECTURE.tr.md) |
 | `worlds` | Fizik kontrolleri ve sync için seviye dosyaları (`AWLD`) | [backend-worlds](../backend-worlds/README.md) | [dosya](../../../backend/src/worlds/ARCHITECTURE.tr.md) |
-| `jams` | Bu sunucunun desteklediği game jam'ler: katılımcılara yüksek limitli bir oyun daha, itch.io | [backend-jams](../backend-jams/README.md) | [dosya](../../../backend/src/jams/ARCHITECTURE.tr.md) |
+| `jams` | Bu sunucunun desteklediği game jam'ler: katılımcılara yüksek limitli bir oyun daha | [backend-jams](../backend-jams/README.md) | [dosya](../../../backend/src/jams/ARCHITECTURE.tr.md) |
 | `kumi` | Görsel betik grafiklerini kontrol eder ve geri okur; Luau'yu panel üretir | [backend-kumi](../backend-kumi/README.md) | [dosya](../../../backend/src/kumi/ARCHITECTURE.tr.md) |
 | `network` | Çok sunucu: katılma, gossip, home'lar, imzalı üye çağrıları, sürümler | [backend-network](../backend-network/README.md) | [dosya](../../../backend/src/network/ARCHITECTURE.tr.md) |
 | `site` | Site ayarları, kurulum, admin tarafı verisi, uyarılar | [backend-site](../backend-site/README.md) | [dosya](../../../backend/src/site/ARCHITECTURE.tr.md) |

@@ -1,6 +1,5 @@
 #include "ansekai/jams/jams.hpp"
 
-#include "ansekai/auth/crypto.hpp"
 #include "ansekai/auth/routes.hpp"
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
@@ -14,7 +13,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <format>
 #include <optional>
@@ -29,22 +27,16 @@ using ansekai::db::DatabaseError;
 using ansekai::db::Row;
 using ansekai::db::Transaction;
 using ansekai::http::error_response;
-using ansekai::http::redirect_response;
 using ansekai::http::Request;
 using ansekai::http::Response;
 using ansekai::http::RouteMode;
 using ansekai::http::Router;
-using ansekai::jams::itch::Account;
 using ansekai::jams::itch::Problem;
 using json = nlohmann::json;
 
 /**
  * Constants
  */
-constexpr const char *kItchCookie = "ansekai_itch";
-constexpr const char *kCallback = "/api/itch/callback";
-constexpr int kCookieSeconds = 10 * 60;
-constexpr std::size_t kTokenSize = 32;
 constexpr int kPageSize = 50;
 constexpr std::size_t kMaxName = 80;
 constexpr std::size_t kMaxPage = 300;
@@ -55,7 +47,7 @@ constexpr int kMaxLoops = 20;
 constexpr int kMaxLoopTicks = 60;
 constexpr int kMaxRoomTicks = 128;
 constexpr int kMaxRooms = 1000;
-constexpr ansekai::limits::Rule kTries{ansekai::limits::Scope::AnyIp, 60, 10, 0};   // Joining, for each account: a code can't be guessed and itch.io isn't asked all the time. Moving a game too
+constexpr ansekai::limits::Rule kTries{ansekai::limits::Scope::AnyIp, 60, 10, 0};   // Joining, for each account: a code can't be guessed. Moving a game too
 constexpr ansekai::limits::Rule kLooks{ansekai::limits::Scope::SameIp, 60, 1200, 0}; // The public page of a jam, for each address: a whole jam may sit behind one
 constexpr ansekai::limits::Rule kAsks{ansekai::limits::Scope::AnyIp, 60, 20, 0};    // Pages of itch.io the admin looks up
 
@@ -67,18 +59,17 @@ namespace
 #define ANSEKAI_ISO(column) "to_char(" column " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 #define ANSEKAI_JAM_MEMBERS "(SELECT count(*) FROM jam_members m WHERE m.jam_id = j.id AND m.removed_at IS NULL)"
 #define ANSEKAI_JAM_ROW                                                                                                                                                          \
-    "j.id, j.slug, j.name, j.page, j.itch_jam_id::text, j.loops, j.loop_ticks, j.room_ticks, j.rooms, j.seats, " ANSEKAI_JAM_MEMBERS ", j.open, " ANSEKAI_ISO("j.ends_at") ", " \
+    "j.id, j.slug, j.name, j.page, j.loops, j.loop_ticks, j.room_ticks, j.rooms, j.seats, " ANSEKAI_JAM_MEMBERS ", j.open, " ANSEKAI_ISO("j.ends_at") ", " \
     "j.ends_at <= now(), j.code, " ANSEKAI_ISO("j.created_at") ", j.about, j.shown, j.scene, (extract(epoch FROM j.logo_at) * 1000)::bigint, j.let_in"
-    constexpr std::size_t kJamColumns = 21;
+    constexpr std::size_t kJamColumns = 20;
 
-// How an account came into a jam, and the game in its place there
-#define ANSEKAI_JOINED ANSEKAI_ISO("m.joined_at") ", m.way, g.id, g.name, g.locked_at IS NOT NULL"
+// Since when an account is in a jam, and the game in its place there
+#define ANSEKAI_JOINED ANSEKAI_ISO("m.joined_at") ", g.id, g.name, g.locked_at IS NOT NULL"
 #define ANSEKAI_PLACE_GAME "LEFT JOIN games g ON g.id = m.game_id AND g.deleted_at IS NULL "
 
     struct Jam
     {
         std::string id, slug, name, page;
-        std::optional<int64_t> itch_id; // Zero for one there whose number isn't known: itch.io kept this server off its page
         json limits;
         int seats, members;
         bool open;
@@ -95,32 +86,25 @@ namespace
         }
     };
 
-    // Does a game in the list of the jam let its people in, or only the code
-    bool by_game(const Jam &jam)
-    {
-        return jam.itch_id.value_or(0) > 0;
-    }
-
     Jam jam_from(const Row &row)
     {
         return {*row[0],
                 *row[1],
                 *row[2],
                 *row[3],
-                row[4] ? std::optional<int64_t>(std::stoll(*row[4])) : std::nullopt,
-                {{"loops", std::stoi(*row[5])}, {"loopTicks", std::stoi(*row[6])}, {"roomTicks", std::stoi(*row[7])}, {"rooms", std::stoi(*row[8])}},
+                {{"loops", std::stoi(*row[4])}, {"loopTicks", std::stoi(*row[5])}, {"roomTicks", std::stoi(*row[6])}, {"rooms", std::stoi(*row[7])}},
+                std::stoi(*row[8]),
                 std::stoi(*row[9]),
-                std::stoi(*row[10]),
-                *row[11] == "t",
-                *row[12],
-                *row[13] == "t",
+                *row[10] == "t",
+                *row[11],
+                *row[12] == "t",
+                *row[13],
                 *row[14],
                 *row[15],
-                *row[16],
-                *row[17] == "t",
-                *row[18],
-                row[19] ? *row[19] : "",
-                std::stoi(*row[20])};
+                *row[16] == "t",
+                *row[17],
+                row[18] ? *row[18] : "",
+                std::stoi(*row[19])};
     }
 
     std::optional<Jam> jam_where(Database &database, const char *column, const std::string &value)
@@ -143,7 +127,7 @@ namespace
     // What anyone sees of a jam. Its code isn't part of it
     json public_json(const Jam &jam)
     {
-        return {{"slug", jam.slug}, {"name", jam.name}, {"page", jam.page}, {"about", jam.about}, {"scene", jam.scene}, {"logo", logo_of(jam)}, {"itch", jam.itch_id.has_value()}, {"byGame", by_game(jam)}, {"limits", jam.limits}, {"endsAt", jam.ends_at}, {"state", jam.state()}};
+        return {{"slug", jam.slug}, {"name", jam.name}, {"page", jam.page}, {"about", jam.about}, {"scene", jam.scene}, {"logo", logo_of(jam)}, {"itch", !ansekai::jams::itch::slug_of(jam.page).empty()}, {"limits", jam.limits}, {"endsAt", jam.ends_at}, {"state", jam.state()}};
     }
 
     json admin_json(const Jam &jam)
@@ -235,9 +219,9 @@ namespace
 
     json joined_json(const Row &row, std::size_t first)
     {
-        json game = row[first + 2] ? json{{"id", *row[first + 2]}, {"name", *row[first + 3]}, {"locked", *row[first + 4] == "t"}} : json(nullptr);
+        json game = row[first + 1] ? json{{"id", *row[first + 1]}, {"name", *row[first + 2]}, {"locked", *row[first + 3] == "t"}} : json(nullptr);
 
-        return {{"at", *row[first]}, {"way", *row[first + 1]}, {"game", game}};
+        return {{"at", *row[first]}, {"game", game}};
     }
 
     // The place of an account in a jam that runs
@@ -259,7 +243,7 @@ namespace
         {
             Jam jam = jam_from(row);
             json limits = own;
-            const auto &game = row[kJamColumns + 2];
+            const auto &game = row[kJamColumns + 1];
 
             for (auto &[name, value] : limits.items())
             {
@@ -267,7 +251,7 @@ namespace
             }
 
             list.push_back({.place = {{"slug", jam.slug}, {"name", jam.name}, {"scene", jam.scene}, {"logo", logo_of(jam)}, {"endsAt", jam.ends_at}, {"limits", limits},
-                                      {"game", game ? json{{"id", *game}, {"name", *row[kJamColumns + 3]}} : json(nullptr)}},
+                                      {"game", game ? json{{"id", *game}, {"name", *row[kJamColumns + 2]}} : json(nullptr)}},
                             .slug = jam.slug,
                             .ends_at = jam.ends_at,
                             .game = game.value_or(""),
@@ -340,20 +324,6 @@ namespace
         return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::find_plan("solo"))}}.dump()};
     }
 
-    std::string client_id(Database &database)
-    {
-        auto rows = database.query("SELECT itch_client_id FROM site_settings");
-
-        return rows.empty() ? "" : *rows.front()[0];
-    }
-
-    std::optional<Account> account_of(Database &database, const std::string &user_id)
-    {
-        auto rows = database.query("SELECT itch_id, username, url FROM itch_accounts WHERE user_id = $1", {user_id});
-
-        return rows.empty() ? std::nullopt : std::optional(Account{std::stoll(*rows.front()[0]), *rows.front()[1], *rows.front()[2]});
-    }
-
     Response show_mine(const Request &request)
     {
         auto user = ansekai::auth::request_user(request);
@@ -364,7 +334,6 @@ namespace
         }
 
         auto &database = ansekai::db::thread_connection();
-        auto account = account_of(database, user->id);
         json jams = json::array();
 
         // Those it is in come first, one that is over is only there for who was in it
@@ -380,135 +349,10 @@ namespace
 
         auto plan = ansekai::auth::find_plan(user->plan);
 
-        return {.body = json{{"itch", {{"ready", !client_id(database).empty()}, {"username", account ? json(account->username) : json(nullptr)}, {"url", account && !account->url.empty() ? json(account->url) : json(nullptr)}}},
-                             {"jams", jams},
+        return {.body = json{{"jams", jams},
                              {"gameLimit", plan && plan->game_limit ? json(*plan->game_limit) : json(nullptr)},
                              {"plan", limits_of(plan)}}
                             .dump()};
-    }
-
-    std::string cookie_header(const std::string &value, int seconds)
-    {
-        return std::format("{}={}; Path=/api/itch; HttpOnly; SameSite=Lax; Max-Age={}{}", kItchCookie, value, seconds, config->secure_cookies ? "; Secure" : "");
-    }
-
-    // The page the way over itch.io ends on, with what became of it
-    Response back_to(const std::string &slug, const char *itch)
-    {
-        Response response = redirect_response(config->public_url + "/dashboard/jams?" + (ansekai::jams::valid_slug(slug) ? "jam=" + slug + "&" : "") + "itch=" + itch);
-
-        response.headers.emplace_back("Set-Cookie", cookie_header("", 0));
-
-        return response;
-    }
-
-    Response start_itch(const Request &request)
-    {
-        auto user = ansekai::auth::request_user(request);
-        std::string slug = request.query_value("jam");
-
-        if (!user)
-        {
-            return redirect_response(config->public_url + "/login");
-        }
-
-        std::string client = client_id(ansekai::db::thread_connection());
-
-        if (client.empty())
-        {
-            return back_to(slug, "not_ready");
-        }
-
-        // Who started it, what comes back with it and what only this browser and this server know. The verifier is the proof itch.io asks for at the end
-        std::string state = ansekai::auth::random_token(kTokenSize);
-        std::string verifier = ansekai::auth::random_token(kTokenSize);
-        Response response = redirect_response(ansekai::jams::itch::sign_in_url(client, config->public_url + kCallback, state, verifier));
-
-        response.headers.emplace_back("Set-Cookie", cookie_header(std::format("{}.{}.{}.{}", state, verifier, user->id, ansekai::jams::valid_slug(slug) ? slug : ""), kCookieSeconds));
-
-        return response;
-    }
-
-    Response finish_itch(const Request &request)
-    {
-        auto user = ansekai::auth::request_user(request);
-        std::string kept(request.cookie(kItchCookie));
-        std::array<std::string, 4> parts;
-
-        for (std::size_t index = 0; index < parts.size(); index++)
-        {
-            std::size_t end = kept.find('.');
-
-            parts[index] = kept.substr(0, end);
-            kept = end == std::string::npos ? "" : kept.substr(end + 1);
-        }
-
-        const auto &[state, verifier, started_by, slug] = parts;
-
-        if (!user)
-        {
-            return redirect_response(config->public_url + "/login");
-        }
-
-        // Only the browser and the account that started it finish it
-        if (state.empty() || state != request.query_value("state") || started_by != user->id || request.query_value("code").empty())
-        {
-            return back_to(slug, "failed");
-        }
-
-        // Each of these asks itch.io, and the cookie works more than once
-        if (too_often("itch sign in " + user->id, kTries))
-        {
-            return back_to(slug, "failed");
-        }
-
-        auto &database = ansekai::db::thread_connection();
-        auto account = ansekai::jams::itch::account_of(client_id(database), config->public_url + kCallback, request.query_value("code"), verifier);
-
-        if (!account)
-        {
-            return back_to(slug, "failed");
-        }
-
-        try
-        {
-            database.query("INSERT INTO itch_accounts (user_id, itch_id, username, url) VALUES ($1, $2::bigint, $3, $4) "
-                           "ON CONFLICT (user_id) DO UPDATE SET itch_id = EXCLUDED.itch_id, username = EXCLUDED.username, url = EXCLUDED.url, linked_at = now()",
-                           {user->id, std::to_string(account->id), account->username, account->url});
-        }
-        catch (const DatabaseError &error)
-        {
-            if (!error.unique_violation())
-            {
-                throw;
-            }
-
-            return back_to(slug, "taken");
-        }
-
-        return back_to(slug, "done");
-    }
-
-    Response unlink_itch(const Request &request)
-    {
-        auto user = ansekai::auth::request_user(request);
-
-        if (!user)
-        {
-            return error_response(401, "not_signed_in");
-        }
-
-        if (!ansekai::auth::is_json(request))
-        {
-            return error_response(400, "invalid_request");
-        }
-
-        auto &database = ansekai::db::thread_connection();
-        auto gone = database.query("DELETE FROM itch_accounts a WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM jam_members m JOIN jams j ON j.id = m.jam_id WHERE m.user_id = $1 AND m.itch_id IS NOT NULL "
-                                   "AND m.removed_at IS NULL AND j.ends_at > now()) RETURNING 1",
-                                   {user->id});
-
-        return gone.empty() && account_of(database, user->id) ? error_response(409, "in_a_jam") : Response{.body = "{}"};
     }
 
     Response join(const Request &request)
@@ -556,7 +400,7 @@ namespace
                 return std::nullopt;
             }
 
-            return *rows.front()[5] == "t" ? error_response(409, "removed") : Response{.body = json{{"joined", joined_json(rows.front(), 0)}}.dump()};
+            return *rows.front()[4] == "t" ? error_response(409, "removed") : Response{.body = json{{"joined", joined_json(rows.front(), 0)}}.dump()};
         };
 
         if (auto already = mine())
@@ -569,38 +413,9 @@ namespace
             return error_response(409, state == "over" ? "jam_over" : state == "full" ? "jam_full" : "jam_closed");
         }
 
-        auto account = account_of(database, user->id);
-
-        if (jam->itch_id && !account)
+        if (!ansekai::jams::same_code(jam->code, code))
         {
-            return error_response(409, "itch_needed");
-        }
-
-        // The code is the quick way. Without one a game in the list of the jam says the same, where that list can be read
-        std::string way = "code";
-
-        if (!code.empty() || !by_game(*jam))
-        {
-            if (!ansekai::jams::same_code(jam->code, code))
-            {
-                return error_response(403, "wrong_code");
-            }
-        }
-        else
-        {
-            auto sent = ansekai::jams::itch::sent_a_game(*jam->itch_id, *account);
-
-            if (!sent)
-            {
-                return error_response(503, "itch_unreachable");
-            }
-
-            if (!*sent)
-            {
-                return error_response(403, "no_game");
-            }
-
-            way = "game";
+            return error_response(403, "wrong_code");
         }
 
         try
@@ -615,13 +430,18 @@ namespace
                 return error_response(409, "jam_closed");
             }
 
+            // The same account from two places at once: the first one has the place by now, maybe the last there was
+            if (auto already = mine())
+            {
+                return *already;
+            }
+
             if (std::stoi(*database.query("SELECT count(*) FROM jam_members WHERE jam_id = $1 AND removed_at IS NULL", {jam->id}).front()[0]) >= std::stoi(*rows.front()[1]))
             {
                 return error_response(409, "jam_full");
             }
 
-            database.query("INSERT INTO jam_members (jam_id, user_id, itch_id, itch_username, itch_url, way) VALUES ($1, $2, $3::bigint, $4, $5, $6)",
-                           {jam->id, user->id, jam->itch_id ? ansekai::db::Value(std::to_string(account->id)) : std::nullopt, jam->itch_id ? account->username : "", jam->itch_id ? account->url : "", way});
+            database.query("INSERT INTO jam_members (jam_id, user_id, way) VALUES ($1, $2, 'code')", {jam->id, user->id});
             transaction.commit();
         }
         catch (const DatabaseError &error)
@@ -631,8 +451,7 @@ namespace
                 throw;
             }
 
-            // The same account twice at once came in with the first, any other one used this itch.io account
-            return mine().value_or(error_response(409, "itch_used"));
+            // The same account twice at once came in with the first
         }
 
         // The place is free, which game goes into it is up to the account. The jam may be gone again by now
@@ -722,7 +541,7 @@ namespace
             jams.push_back(admin_json(jam_from(row)));
         }
 
-        return {.body = json{{"itchClientId", client_id(database)}, {"itchCallback", config->public_url + kCallback}, {"jams", jams}, {"free", limits_of(ansekai::auth::find_plan("solo"))}}.dump()};
+        return {.body = json{{"jams", jams}, {"free", limits_of(ansekai::auth::find_plan("solo"))}}.dump()};
     }
 
     // The body of a request of the admin, or what is wrong with it
@@ -871,33 +690,8 @@ namespace
             return error_response(400, "invalid_seats");
         }
 
-        // The number itch.io gives the jam, it stays while the page does: saving a jam needs no itch.io that answers
-        std::optional<int64_t> itch_id;
-        std::string itch_slug = ansekai::jams::itch::slug_of(page);
-
-        if (!itch_slug.empty())
-        {
-            bool same = before && before->itch_id && ansekai::jams::itch::slug_of(before->page) == itch_slug;
-
-            if (same && by_game(*before))
-            {
-                itch_id = before->itch_id;
-            }
-            else if (auto found = ansekai::jams::itch::look(itch_slug))
-            {
-                itch_id = found->id;
-            }
-            else if (same || found.error() == Problem::Blocked)
-            {
-                // People still show who they are there, only the code lets them in then
-                itch_id = 0;
-            }
-            else
-            {
-                return problem_response(found.error());
-            }
-        }
-        else if (page.starts_with("https://itch.io/") || page.starts_with("https://www.itch.io/"))
+        // An address on itch.io has to be one of a jam there
+        if ((page.starts_with("https://itch.io/") || page.starts_with("https://www.itch.io/")) && ansekai::jams::itch::slug_of(page).empty())
         {
             return error_response(400, "not_a_jam_page");
         }
@@ -921,24 +715,22 @@ namespace
             return error_response(400, "invalid_end");
         }
 
-        ansekai::db::Value itch = itch_id ? ansekai::db::Value(std::to_string(*itch_id)) : std::nullopt;
-
         try
         {
             if (before)
             {
-                // Who was told about the old end hears of the new one again
-                database.query("WITH old AS (SELECT ends_at FROM jams WHERE id = $1), moved AS (UPDATE jam_members SET told = 0 WHERE jam_id = $1 AND (SELECT ends_at FROM old) <> $11::timestamptz) "
-                               "UPDATE jams SET slug = $2, name = $3, page = $4, itch_jam_id = $5::bigint, loops = $6::int, loop_ticks = $7::int, room_ticks = $8::int, rooms = $9::int, seats = $10::int, "
-                               "ends_at = $11::timestamptz, open = $12::boolean, about = $13, shown = $14::boolean, scene = $15 WHERE id = $1",
-                               {before->id, slug, name, page, itch, std::to_string(*loops), std::to_string(*loop_ticks), std::to_string(*room_ticks), std::to_string(*rooms), std::to_string(*seats), ends,
+                // Who was told about the old end hears of the new one again. The number on itch.io is only for an older version, another page has another one
+                database.query("WITH old AS (SELECT ends_at FROM jams WHERE id = $1), moved AS (UPDATE jam_members SET told = 0 WHERE jam_id = $1 AND (SELECT ends_at FROM old) <> $10::timestamptz) "
+                               "UPDATE jams SET slug = $2, name = $3, page = $4, itch_jam_id = CASE WHEN page = $4 THEN itch_jam_id END, loops = $5::int, loop_ticks = $6::int, room_ticks = $7::int, rooms = $8::int, seats = $9::int, "
+                               "ends_at = $10::timestamptz, open = $11::boolean, about = $12, shown = $13::boolean, scene = $14 WHERE id = $1",
+                               {before->id, slug, name, page, std::to_string(*loops), std::to_string(*loop_ticks), std::to_string(*room_ticks), std::to_string(*rooms), std::to_string(*seats), ends,
                                 open ? "true" : "false", about, shown ? "true" : "false", scene});
             }
             else
             {
-                id = *database.query("INSERT INTO jams (slug, name, page, itch_jam_id, loops, loop_ticks, room_ticks, rooms, seats, ends_at, open, code, about, shown, scene) "
-                                     "VALUES ($1, $2, $3, $4::bigint, $5::int, $6::int, $7::int, $8::int, $9::int, $10::timestamptz, $11::boolean, $12, $13, $14::boolean, $15) RETURNING id",
-                                     {slug, name, page, itch, std::to_string(*loops), std::to_string(*loop_ticks), std::to_string(*room_ticks), std::to_string(*rooms), std::to_string(*seats), ends,
+                id = *database.query("INSERT INTO jams (slug, name, page, loops, loop_ticks, room_ticks, rooms, seats, ends_at, open, code, about, shown, scene) "
+                                     "VALUES ($1, $2, $3, $4::int, $5::int, $6::int, $7::int, $8::int, $9::timestamptz, $10::boolean, $11, $12, $13::boolean, $14) RETURNING id",
+                                     {slug, name, page, std::to_string(*loops), std::to_string(*loop_ticks), std::to_string(*room_ticks), std::to_string(*rooms), std::to_string(*seats), ends,
                                       open ? "true" : "false", ansekai::jams::new_code(), about, shown ? "true" : "false", scene})
                           .front()[0];
             }
@@ -1074,18 +866,16 @@ namespace
         int page = std::clamp(std::atoi(request.query_value("page").c_str()), 0, kMaxSeats);
         json list = json::array();
 
-        for (const Row &row : ansekai::db::thread_connection().query("SELECT u.id, COALESCE(u.email, ''), u.display_name, m.itch_username, m.itch_url, m.way, " ANSEKAI_ISO("m.joined_at") ", " ANSEKAI_ISO("m.removed_at") ", g.name "
+        for (const Row &row : ansekai::db::thread_connection().query("SELECT u.id, COALESCE(u.email, ''), u.display_name, " ANSEKAI_ISO("m.joined_at") ", " ANSEKAI_ISO("m.removed_at") ", g.name "
                                                                      "FROM jam_members m JOIN users u ON u.id = m.user_id " ANSEKAI_PLACE_GAME "WHERE m.jam_id = $1 ORDER BY m.joined_at DESC, u.id LIMIT $2 OFFSET $3",
                                                                      {id, std::to_string(kPageSize + 1), std::to_string(page * kPageSize)}))
         {
             list.push_back({{"userId", *row[0]},
                             {"email", *row[1]},
                             {"name", *row[2]},
-                            {"itch", row[3]->empty() ? json(nullptr) : json{{"username", *row[3]}, {"url", *row[4]}}},
-                            {"way", *row[5]},
-                            {"joinedAt", *row[6]},
-                            {"removedAt", row[7] ? json(*row[7]) : json(nullptr)},
-                            {"game", row[8] ? json(*row[8]) : json(nullptr)}});
+                            {"joinedAt", *row[3]},
+                            {"removedAt", row[4] ? json(*row[4]) : json(nullptr)},
+                            {"game", row[5] ? json(*row[5]) : json(nullptr)}});
         }
 
         bool more = list.size() > kPageSize;
@@ -1141,27 +931,6 @@ namespace
         }
 
         ansekai::jams::settle(database, user);
-
-        return {.body = "{}"};
-    }
-
-    Response set_itch(const Request &request)
-    {
-        json body = ansekai::core::parse_json(request.body);
-
-        if (auto refused = refuse_admin(request, body))
-        {
-            return *refused;
-        }
-
-        std::string client = trimmed(text_field(body, "clientId"));
-
-        if (!client.empty() && (client.size() < 8 || client.size() > 128 || !std::ranges::all_of(client, [](unsigned char sign) { return std::isalnum(sign) != 0; })))
-        {
-            return error_response(400, "invalid_client_id");
-        }
-
-        ansekai::db::thread_connection().query("UPDATE site_settings SET itch_client_id = $1", {client});
 
         return {.body = "{}"};
     }
@@ -1236,7 +1005,7 @@ json ansekai::jams::choice_of(Database &database, const std::string &user_id, co
 void ansekai::jams::configure(const core::Config &given)
 {
     config = &given;
-    itch::configure(given.itch_url, given.itch_api_url);
+    itch::configure(given.itch_url);
 }
 
 /**
@@ -1250,9 +1019,6 @@ void ansekai::jams::add_routes(Router &router)
     router.add("GET", "/api/jams", [](const Request &request) { return show_mine(request); }, RouteMode::Blocking);
     router.add("POST", "/api/jams/join", [](const Request &request) { return join(request); }, RouteMode::Blocking);
     router.add("POST", "/api/jams/game", [](const Request &request) { return pick(request); }, RouteMode::Blocking);
-    router.add("GET", "/api/itch/start", [](const Request &request) { return start_itch(request); }, RouteMode::Blocking);
-    router.add("GET", kCallback, [](const Request &request) { return finish_itch(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/itch/unlink", [](const Request &request) { return unlink_itch(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/jams", [](const Request &request) { return list(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/jams/look", [](const Request &request) { return look(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/jams/save", [](const Request &request) { return save(request); }, RouteMode::Blocking);
@@ -1261,5 +1027,4 @@ void ansekai::jams::add_routes(Router &router)
     router.add("POST", "/api/admin/jams/delete", [](const Request &request) { return remove_jam(request); }, RouteMode::Blocking);
     router.add("GET", "/api/admin/jams/members", [](const Request &request) { return members(request); }, RouteMode::Blocking);
     router.add("POST", "/api/admin/jams/member", [](const Request &request) { return change_member(request); }, RouteMode::Blocking);
-    router.add("POST", "/api/admin/jams/itch", [](const Request &request) { return set_itch(request); }, RouteMode::Blocking);
 }

@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 204 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 205 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 204 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 205 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -346,6 +346,9 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 ### `204_jams_by_hand_docs.sql`: elle yazılan jam'ler
 `admin-side` sayfasına, itch.io sunucuyu sayfalarından uzak tuttuğunda ne yapılacağını ekler.
 
+### `205_jams_by_code_docs.sql`: sadece kodla girilen jam'ler
+`plans-and-billing` ve `admin-side` sayfalarını değiştirir: artık kimse itch.io ile giriş yapmaz, tek giriş yolu koddur ve linki jam'in sayfasında durabilir.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -377,7 +380,7 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `204_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `206_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

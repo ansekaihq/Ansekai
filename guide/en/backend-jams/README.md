@@ -22,4 +22,4 @@ Design: [ARCHITECTURE.md](../../../backend/src/jams/ARCHITECTURE.md). Tables: `2
 - **Place**: every running jam an account is in gives it one, for one game. Which game is up to its owner, when making it or later in its settings. That game doesn't count against the plan.
 - **Extra limits**: `games.extra_limits`, what the jam of a game adds, with the second it ends. Rooms and loops take the higher one of the plan and this. Limits of several jams are never put together.
 - **Settle**: compare what every game should have with what it has, and write only the difference.
-- **Way in**: `code` (the host gave it) or `game` (a game of the itch.io account is in the list of the jam).
+- **Way in**: the code of the jam. It is in the link the host puts on the page of the jam, and the places say how many come in at most.

@@ -69,6 +69,6 @@ namespace ansekai::jams
     // On the main: jams that are over give nothing any more, and their people hear of the end some time before it. On a node: end_here
     void run(std::stop_token stop);
 
-    // Add /api/jam, /api/jams, /api/itch and /api/admin/jams
+    // Add /api/jam, /api/jams and /api/admin/jams
     void add_routes(http::Router &router);
 } // namespace ansekai::jams

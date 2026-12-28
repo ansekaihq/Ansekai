@@ -377,7 +377,6 @@ def main():
         "GOOGLE_TOKEN_URL": f"http://127.0.0.1:{GOOGLE_PORT}/token",
         "GOOGLE_KEYS_URL": f"http://127.0.0.1:{GOOGLE_PORT}/certs",
         "ITCH_URL": f"http://127.0.0.1:{jams.ITCH_PORT}",
-        "ITCH_API_URL": f"http://127.0.0.1:{jams.ITCH_PORT}",
         "ANSEKAI_LOGIN": "true",  # The .env of a developer can close signing in, the tests need it open
         "ANSEKAI_ADMIN_SECOND_STEP": "false",  # The admin of the tests signs in with a password alone, test_second_factor sets the step up by hand
         "ANSEKAI_SECRET_KEY_FILE": SECRET_KEY,  # The secrets of site_settings are locked in the tests too

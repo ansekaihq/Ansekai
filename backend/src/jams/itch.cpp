@@ -5,57 +5,29 @@
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <format>
-#include <iostream>
-#include <map>
 #include <memory>
-#include <mutex>
-#include <set>
 #include <string_view>
 #include <utility>
 
 /**
  * Usings
  */
-using ansekai::jams::itch::Account;
 using ansekai::jams::itch::Jam;
 using ansekai::jams::itch::Problem;
-using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
 /**
  * Constants
  */
 constexpr long kTimeoutSeconds = 10;
-constexpr std::size_t kMaxAnswer = 24 * 1024 * 1024;     // The list of a jam with 800 games has 400 KB
-constexpr std::size_t kMaxSmallAnswer = 1024 * 1024;     // A page, a token or a profile
-constexpr std::chrono::minutes kFresh(2);                // A list is read again after this
-constexpr std::chrono::hours kStale(1);                  // An older one still counts while itch.io doesn't answer
-constexpr std::chrono::seconds kRestAfterFailure(30);    // Nobody waits for itch.io again right after it didn't answer
-constexpr std::string_view kOwnPage = ".itch.io";
+constexpr std::size_t kMaxAnswer = 1024 * 1024; // A page
 
 namespace
 {
     std::string site = "https://itch.io";
-    std::string api = "https://api.itch.io";
-
-    // Who sent a game to a jam: the one who uploaded it by number, those who made it with them only by the address of their page
-    struct Senders
-    {
-        std::set<int64_t> ids;
-        std::set<std::string> names;
-        Clock::time_point read_at;
-    };
-
-    std::mutex senders_mutex; // Only for the maps, never held while itch.io is asked
-    std::map<int64_t, Senders> senders;
-    std::map<int64_t, Clock::time_point> failed;
-    std::set<int64_t> reading; // Jams whose list somebody reads right now, the others don't wait for it
 
     struct Answer
     {
@@ -63,25 +35,13 @@ namespace
         std::string body;
     };
 
-    std::string escape(const std::string &text)
-    {
-        std::unique_ptr<char, decltype(&curl_free)> escaped(curl_easy_escape(nullptr, text.c_str(), static_cast<int>(text.size())), curl_free);
-
-        return escaped ? escaped.get() : "";
-    }
-
-    // A redirect isn't followed: what is asked for lies on itch.io itself, and nothing that is sent along goes anywhere else
-    Answer ask(const std::string &url, std::size_t limit, const std::string &bearer = "", const std::string *form = nullptr)
+    // A redirect isn't followed: what is asked for lies on itch.io itself
+    Answer ask(const std::string &url)
     {
         std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
         curl_slist *lines = curl_slist_append(nullptr, "User-Agent: Ansekai");
-        ansekai::http::Collected collected{.body = {}, .limit = limit};
+        ansekai::http::Collected collected{.body = {}, .limit = kMaxAnswer};
         Answer answer;
-
-        if (!bearer.empty())
-        {
-            lines = curl_slist_append(lines, ("Authorization: Bearer " + bearer).c_str());
-        }
 
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(lines, curl_slist_free_all);
 
@@ -93,12 +53,6 @@ namespace
         curl_easy_setopt(curl.get(), CURLOPT_ACCEPT_ENCODING, "");
         curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, ansekai::http::collect);
         curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &collected);
-
-        if (form)
-        {
-            curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, form->c_str());
-            curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE, static_cast<long>(form->size()));
-        }
 
         if (curl_easy_perform(curl.get()) == CURLE_OK)
         {
@@ -130,52 +84,6 @@ namespace
         return text;
     }
 
-    // The name in https://name.itch.io, empty for any other address
-    std::string name_in(const std::string &url)
-    {
-        std::string rest = lower(url);
-        std::size_t start = rest.find("://");
-
-        rest = start == std::string::npos ? "" : rest.substr(start + 3);
-        rest = rest.substr(0, rest.find('/'));
-
-        return rest.size() > kOwnPage.size() && rest.ends_with(kOwnPage) ? rest.substr(0, rest.size() - kOwnPage.size()) : "";
-    }
-
-    // Everybody who sent a game to a jam. The list isn't trusted to look like it does today
-    std::optional<Senders> read_senders(int64_t jam_id)
-    {
-        Answer answer = ask(std::format("{}/jam/{}/entries.json", site, jam_id), kMaxAnswer);
-        json list = answer.status == 200 ? ansekai::core::parse_json(answer.body) : json(nullptr);
-
-        if (!list.is_object() || !list.contains("jam_games") || !list["jam_games"].is_array())
-        {
-            std::cerr << "itch.io didn't give the games of jam " << jam_id << ", status " << answer.status << std::endl;
-            return std::nullopt;
-        }
-
-        Senders read{.ids = {}, .names = {}, .read_at = Clock::now()};
-
-        for (const auto &entry : list["jam_games"])
-        {
-            json owner = entry.is_object() && entry.contains("game") && entry["game"].is_object() && entry["game"].contains("user") ? entry["game"]["user"] : json::object();
-
-            read.ids.insert(number_of(owner, "id"));
-            read.names.insert(name_in(text_of(owner, "url")));
-
-            for (const auto &other : entry.is_object() && entry.contains("contributors") && entry["contributors"].is_array() ? entry["contributors"] : json::array())
-            {
-                read.names.insert(name_in(text_of(other, "url")));
-            }
-        }
-
-        // What had no number or no page of its own is nobody
-        read.ids.erase(0);
-        read.names.erase("");
-
-        return read;
-    }
-
     // The few signs a title of a page is written with
     std::string unescaped(std::string text)
     {
@@ -199,31 +107,14 @@ namespace
 
         return looks ? time.substr(0, 10) + "T" + time.substr(11) + "Z" : "";
     }
-
-    std::string challenge_of(const std::string &verifier)
-    {
-        std::array<unsigned char, 32> hash{};
-        std::array<unsigned char, 64> text{};
-        unsigned int size = 0;
-
-        EVP_Digest(verifier.data(), verifier.size(), hash.data(), &size, EVP_sha256(), nullptr);
-
-        std::string encoded(reinterpret_cast<const char *>(text.data()), static_cast<std::size_t>(EVP_EncodeBlock(text.data(), hash.data(), static_cast<int>(size))));
-
-        std::ranges::replace(encoded, '+', '-');
-        std::ranges::replace(encoded, '/', '_');
-
-        return encoded.substr(0, encoded.find('='));
-    }
 } // namespace
 
 /**
  * Where itch.io is
  */
-void ansekai::jams::itch::configure(std::string site_url, std::string api_url)
+void ansekai::jams::itch::configure(std::string site_url)
 {
     site = std::move(site_url);
-    api = std::move(api_url);
 }
 
 /**
@@ -257,7 +148,7 @@ std::string ansekai::jams::itch::slug_of(const std::string &page)
  */
 std::expected<Jam, Problem> ansekai::jams::itch::look(const std::string &slug)
 {
-    Answer answer = ask(site + "/jam/" + slug, kMaxSmallAnswer);
+    Answer answer = ask(site + "/jam/" + slug);
 
     if (answer.status == 0 || answer.status == 429 || answer.status >= 500)
     {
@@ -281,10 +172,9 @@ std::expected<Jam, Problem> ansekai::jams::itch::look(const std::string &slug)
     }
 
     json facts = ansekai::core::parse_json(answer.body.substr(open, close - open + 1));
-    int64_t id = number_of(facts, "id");
     std::string voting = iso_of(text_of(facts, "voting_end_date"));
 
-    if (id <= 0)
+    if (number_of(facts, "id") <= 0)
     {
         return std::unexpected(Problem::NotAJam);
     }
@@ -298,103 +188,5 @@ std::expected<Jam, Problem> ansekai::jams::itch::look(const std::string &slug)
         name.resize(brand);
     }
 
-    return Jam{id, name.empty() ? slug : name, slug, voting.empty() ? iso_of(text_of(facts, "end_date")) : voting};
-}
-
-/**
- * Did an account send a game to a jam
- */
-std::optional<bool> ansekai::jams::itch::sent_a_game(int64_t jam_id, const Account &account)
-{
-    std::unique_lock lock(senders_mutex);
-    auto now = Clock::now();
-    auto known = senders.find(jam_id);
-    bool fresh = known != senders.end() && now - known->second.read_at < kFresh;
-    auto rest = failed.find(jam_id);
-
-    // One reads the list for everybody. Whoever asks meanwhile gets the last one, or hears that there is none yet
-    if (!fresh && !reading.contains(jam_id) && (rest == failed.end() || now - rest->second > kRestAfterFailure))
-    {
-        reading.insert(jam_id);
-        lock.unlock();
-
-        std::optional<Senders> read;
-
-        try
-        {
-            read = read_senders(jam_id);
-        }
-        catch (const std::exception &error)
-        {
-            std::cerr << "reading the games of jam " << jam_id << " failed: " << error.what() << std::endl;
-        }
-
-        lock.lock();
-        reading.erase(jam_id);
-
-        if (read)
-        {
-            failed.erase(jam_id);
-            senders.insert_or_assign(jam_id, std::move(*read));
-        }
-        else
-        {
-            failed[jam_id] = Clock::now();
-        }
-
-        known = senders.find(jam_id);
-    }
-
-    if (known == senders.end() || Clock::now() - known->second.read_at > kStale)
-    {
-        return std::nullopt;
-    }
-
-    std::string name = name_in(account.url);
-
-    return known->second.ids.contains(account.id) || (!name.empty() && known->second.names.contains(name));
-}
-
-/**
- * The page of itch.io that asks its visitor
- */
-std::string ansekai::jams::itch::sign_in_url(const std::string &client_id, const std::string &callback, const std::string &state, const std::string &verifier)
-{
-    return std::format("{}/user/oauth?client_id={}&scope=profile%3Ame&redirect_uri={}&response_type=code&code_challenge={}&code_challenge_method=S256&state={}", site, escape(client_id),
-                       escape(callback), challenge_of(verifier), escape(state));
-}
-
-/**
- * Trade the code of the callback for the account
- */
-std::optional<Account> ansekai::jams::itch::account_of(const std::string &client_id, const std::string &callback, const std::string &code, const std::string &verifier)
-{
-    std::string form = std::format("grant_type=authorization_code&code={}&code_verifier={}&redirect_uri={}&client_id={}", escape(code), escape(verifier), escape(callback), escape(client_id));
-    Answer traded = ask(api + "/oauth/token", kMaxSmallAnswer, "", &form);
-    std::string token = text_of(ansekai::core::parse_json(traded.body), "access_token");
-
-    if (traded.status != 200 || token.empty() || token.find_first_of("\r\n") != std::string::npos)
-    {
-        std::cerr << "itch.io took no code of a sign in, status " << traded.status << std::endl;
-        return std::nullopt;
-    }
-
-    Answer profile = ask(api + "/profile", kMaxSmallAnswer, token);
-    json body = ansekai::core::parse_json(profile.body);
-    json user = body.is_object() && body.contains("user") ? body["user"] : json::object();
-    Account account{number_of(user, "id"), text_of(user, "username"), text_of(user, "url")};
-
-    if (profile.status != 200 || account.id <= 0 || account.username.empty() || account.username.size() > 100)
-    {
-        std::cerr << "itch.io didn't say who signed in, status " << profile.status << std::endl;
-        return std::nullopt;
-    }
-
-    // The panel links it, so it is a page on itch.io or none
-    if (!account.url.starts_with("https://") || name_in(account.url).empty() || account.url.size() > 200)
-    {
-        account.url = "";
-    }
-
-    return account;
+    return Jam{name.empty() ? slug : name, slug, voting.empty() ? iso_of(text_of(facts, "end_date")) : voting};
 }

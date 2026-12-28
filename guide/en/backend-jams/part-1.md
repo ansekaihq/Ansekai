@@ -39,13 +39,7 @@ For the settings of a game: `jam`, `jams` to pick from, `planLimits` and `planFu
 ## itch.io
 
 #### `slug_of(page)`, `look(slug)`
-The name out of an address of a jam, and what its page says: number, title and the end of the voting, or of the jam without one. The page starts a script with these facts, there is no API for them. A 403 is `Problem::Blocked`, the route answers 409 `itch_blocked` and the admin types the jam by hand.
-
-#### `sent_a_game(jam_id, account)`
-Is the account in `itch.io/jam/<number>/entries.json`, as the one who uploaded a game (by number) or as somebody who made it with others (by the address of its page). itch.io doesn't document this list. When it can't be read the answer is empty and only codes work.
-
-#### `sign_in_url`, `account_of`
-The authorization code flow with PKCE, without a client secret. The token is used for one question, who it is, and then forgotten.
+The name out of an address of a jam, and what its page says: title and the end of the voting, or of the jam without one. The page starts a script with these facts, there is no API for them. A 403 is `Problem::Blocked`, the route answers 409 `itch_blocked` and the admin types the jam by hand.
 
 ## Routes
 
@@ -54,13 +48,11 @@ The authorization code flow with PKCE, without a client secret. The token is use
 | `GET /api/jam?slug=` | everybody, 1200 a minute per address | what a jam gives, whether it takes people, its logo and scene, and `members`: how many joined through this server, a number and never who |
 | `GET /api/jam/logo?slug=` | everybody, the same count | the bytes of the logo |
 | `GET /api/jams/shown` | everybody, the same count | the jams of the landing, six at most, those that take people first |
-| `GET /api/jams` | an account | the jams it can join or is in with the game in its place, its itch.io account, the limits and the game limit of its plan |
+| `GET /api/jams` | an account | the jams it can join or is in with the game in its place, the limits and the game limit of its plan |
 | `POST /api/jams/join` | an account, 10 a minute | `{slug, code}`, answers `joined` with the place, which is still free |
 | `POST /api/jams/game` | an account, 10 a minute | `{gameId, slug}`: this game is for this jam. `slug` null puts it back to the plan |
 | `POST /api/games` | an account | with `jam` the new game goes into the place of that jam |
-| `GET /api/itch/start`, `/callback` | an account | the way over itch.io, ends on `/dashboard/jams` |
-| `POST /api/itch/unlink` | an account | not while it is in a jam that runs |
-| `GET /api/admin/jams`, `POST .../look`, `save`, `logo`, `code`, `delete`, `itch` | the admin | the jams, their logos and codes, and the application on itch.io |
+| `GET /api/admin/jams`, `POST .../look`, `save`, `logo`, `code`, `delete` | the admin | the jams, their logos and codes |
 | `GET /api/admin/jams/members`, `POST .../member` | the admin | who is in, taking out and letting in again |
 
 `POST /api/admin/jams/logo?id=` takes the bytes of a picture, not JSON. An empty body takes the logo away. It stands in `kLargeRequestPaths`, else everything above 16 KB would be refused before it gets here.
@@ -69,7 +61,7 @@ The authorization code flow with PKCE, without a client secret. The token is use
 
 Errors of `POST /api/jams/game`: 400 `invalid_request`, 401 `not_signed_in`, 403 `account_suspended`, 404 `game_not_found`, 404 `unknown_jam` (not in it, or it is over), 409 `game_limit`, 429 `too_many_requests`. Of `POST /api/games` with `jam`: 404 `unknown_jam`, 409 `jam_place_taken`.
 
-Errors of `join`: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `itch_needed`, `itch_used`, `removed`, `no_game`, `wrong_code`, `itch_unreachable`, `account_suspended`, `too_many_requests`.
+Errors of `join`: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `removed`, `wrong_code`, `account_suspended`, `too_many_requests`.
 
 ## Settings, constants and limits
 
@@ -78,9 +70,7 @@ Errors of `join`: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `itch_nee
 | loops, loop ticks, room ticks, rooms | 20, 60, 128, 1000 | the most a jam can give. All 0 is a jam that only gives the extra game |
 | places | 1 to 10000 | for each jam |
 | `kMaxAbout`, `kMaxLogo` | 300 letters, 400 KB | the line about a jam and its logo |
-| `kFresh`, `kStale` | 2 minutes, 1 hour | how long a list of itch.io counts, and while it doesn't answer |
-| `kRestAfterFailure` | 30 s | nobody waits for itch.io again right after it failed |
-| `ITCH_URL`, `ITCH_API_URL` | itch.io | the tests have one of their own |
+| `ITCH_URL` | itch.io | the tests have one of their own |
 
 ## Things that bite
 
@@ -88,5 +78,5 @@ Errors of `join`: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `itch_nee
 - Whoever counts the games of an account against its plan has to use `games::plan_game_count` or `ANSEKAI_GAME_OF_A_JAM`.
 - After the end of a jam the main locks what has no room in the plan with its next round, up to a minute later. The limits end at once.
 - A room keeps the speed it opened with, also after the end of a jam. The next one has the speed of the plan.
-- `jam_members.itch_id` stays what it was when somebody joined, the account may be linked to another one later.
+- `itch_accounts`, `jams.itch_jam_id`, `site_settings.itch_client_id` and the itch.io columns of `jam_members` are from 1.24.0, where people signed in with itch.io. Nothing reads them any more, they stay for a way back to that version. `itch_jam_id` goes when the page of the jam changes. `way` is `code` for everybody who joins now, older rows may have `game`.
 - An older node doesn't know `jamGames`: add jams once every server runs this version.

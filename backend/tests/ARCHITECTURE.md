@@ -316,7 +316,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 ### `e2e/jams.py`
 
-- `test_jams`: Proves the game jams: the admin makes them, itch.io says who somebody is, two ways in, the one game more they give, and their end.
+- `test_jams`: Proves the game jams: the admin makes them, the code as the only way in, the one game more they give, and their end.
 - `test_jam_places`: Several jams at once, the owner picks which game is for which one, and the plan never holds a game too many.
 - `test_jam_sign_up`: The code of a jam opens the door while pre-registration is on, nothing else does.
 - `test_jam_nodes`: The limits reach a game on another server and end there.

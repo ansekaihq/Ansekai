@@ -22,4 +22,4 @@ Tasarım: [ARCHITECTURE.tr.md](../../../backend/src/jams/ARCHITECTURE.tr.md). Ta
 - **Yer**: hesabın içinde olduğu, süren her jam bir oyunluk bir yer verir. Hangi oyun olacağına sahibi karar verir, açarken ya da sonra oyunun ayarlarında. O oyun plana sayılmaz.
 - **Ek limitler**: `games.extra_limits`, bir oyunun jam'inin eklediği ve bittiği saniye. Odalar ve loop'lar planla bunun yüksek olanını alır. Birden çok jam'in limitleri asla birleşmez.
 - **Settle**: her oyunun alması gerekeni elindekiyle karşılaştır, sadece farkı yaz.
-- **Giriş yolu**: `code` (düzenleyen verdi) ya da `game` (itch.io hesabının bir oyunu jam'in listesinde).
+- **Giriş yolu**: jam'in kodu. Düzenleyenin jam'in sayfasına koyduğu linkin içindedir, en çok kaç kişinin gireceğini yer sayısı söyler.

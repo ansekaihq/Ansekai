@@ -16,7 +16,6 @@ namespace ansekai::core
         bool secure_cookies;
         std::string google_client_id;
         std::string itch_url;     // Where itch.io is, the tests have one of their own
-        std::string itch_api_url;
         std::string google_client_secret;
         std::string google_token_url;
         std::string google_keys_url; // Where the ID tokens of players are checked against

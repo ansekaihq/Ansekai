@@ -70,7 +70,7 @@ Google ile giriş
 - `google_keys_url`: oyuncuların Google ID token'larını doğrulayan anahtarların geldiği adres.
 
 itch.io, [game jam'ler](../backend-jams/part-1.md#itchio) için
-- `itch_url`, `itch_api_url`: itch.io sitesinin ve API'sinin adresi.
+- `itch_url`: itch.io sayfalarının adresi.
 
 TLS ve link portları
 - `tls_certificate`, `tls_key`: TLS için dosyalar. Boş olursa TLS portu kapalı kalır.
@@ -316,7 +316,7 @@ Her ayar için ortam değişkeni, varsayılan ve kural:
 - `ANSEKAI_PUBLIC_URL` -> `public_url`, `http://localhost:3000`.
 - `ANSEKAI_SECURE_COOKIES` -> `secure_cookies`, yalnızca metin tam olarak `true` ise true.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_URL`, `GOOGLE_KEYS_URL`.
-- `ITCH_URL` -> `itch_url`, `https://itch.io`. `ITCH_API_URL` -> `itch_api_url`, `https://api.itch.io`. Testler ikisini de kendi itch.io'larına yönlendirir.
+- `ITCH_URL` -> `itch_url`, `https://itch.io`. Testler onu kendi itch.io'larına yönlendirir.
 - `ANSEKAI_TLS_CERT`, `ANSEKAI_TLS_KEY` (boş), `ANSEKAI_TLS_PORT` (4443).
 - `ANSEKAI_STATUS_MINUTE` 60, `ANSEKAI_METRICS_MINUTE` 60, `ANSEKAI_GUEST_SWEEP` 3600, `ANSEKAI_FILE_CHECK` 86400: hepsi en az 1. `ANSEKAI_KEEP_DELETED` 172800: 0 olursa silinen bir dosyanın baytları sonraki süpürmeyle gider.
 - `ANSEKAI_RELEASES_PATH` (`/opt/ansekai/releases`), `ANSEKAI_RELEASE_STATE` (`/var/lib/ansekai-release`), `ANSEKAI_RELEASE_KEYS` (`/etc/ansekai/release-keys.json`), `ANSEKAI_UPDATE_PATH` (`/var/lib/ansekai/update`), `ANSEKAI_OS_UPDATES` (`/var/lib/ansekai/os-updates.json`), `ANSEKAI_MEMBERS_FILE` (`/var/lib/ansekai/members`).

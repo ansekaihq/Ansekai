@@ -39,13 +39,7 @@ Bir oyunun ayarları için: `jam`, seçilecek `jams`, `planLimits` ve `planFull`
 ## itch.io
 
 #### `slug_of(page)`, `look(slug)`
-Bir jam adresindeki ad ve sayfasının söyledikleri: numara, başlık ve oylamanın bitişi, oylama yoksa jam'in bitişi. Sayfa bu bilgilerle bir betik başlatır, bunlar için API yoktur. 403, `Problem::Blocked` demektir, route 409 `itch_blocked` verir ve admin jam'i elle yazar.
-
-#### `sent_a_game(jam_id, account)`
-Hesap `itch.io/jam/<numara>/entries.json` içinde mi: oyunu yükleyen olarak (numarasıyla) ya da başkalarıyla yapan biri olarak (sayfasının adresiyle). itch.io bu listeyi belgelemez. Okunamazsa cevap boştur ve sadece kodlar çalışır.
-
-#### `sign_in_url`, `account_of`
-Gizli anahtar olmadan, PKCE'li authorization code akışı. Token tek bir soru için, kim olduğu için kullanılır ve unutulur.
+Bir jam adresindeki ad ve sayfasının söyledikleri: başlık ve oylamanın bitişi, oylama yoksa jam'in bitişi. Sayfa bu bilgilerle bir betik başlatır, bunlar için API yoktur. 403, `Problem::Blocked` demektir, route 409 `itch_blocked` verir ve admin jam'i elle yazar.
 
 ## Route'lar
 
@@ -54,13 +48,11 @@ Gizli anahtar olmadan, PKCE'li authorization code akışı. Token tek bir soru i
 | `GET /api/jam?slug=` | herkes, adres başına dakikada 1200 | bir jam ne verir, insan alıyor mu, logosu ve sahnesi, bir de `members`: bu sunucudan kaç kişi katıldı, sadece bir sayı, kim oldukları asla |
 | `GET /api/jam/logo?slug=` | herkes, aynı sayaç | logonun baytları |
 | `GET /api/jams/shown` | herkes, aynı sayaç | ana sayfanın jam'leri, en çok altı, insan alanlar önce |
-| `GET /api/jams` | bir hesap | katılabileceği ya da içinde olduğu jam'ler ve yerindeki oyun, itch.io hesabı, planının limitleri ve oyun limiti |
+| `GET /api/jams` | bir hesap | katılabileceği ya da içinde olduğu jam'ler ve yerindeki oyun, planının limitleri ve oyun limiti |
 | `POST /api/jams/join` | bir hesap, dakikada 10 | `{slug, code}`, henüz boş olan yerle `joined` döner |
 | `POST /api/jams/game` | bir hesap, dakikada 10 | `{gameId, slug}`: bu oyun bu jam için. `slug` null ise plana döner |
 | `POST /api/games` | bir hesap | `jam` varsa yeni oyun o jam'in yerine açılır |
-| `GET /api/itch/start`, `/callback` | bir hesap | itch.io üzerinden yol, `/dashboard/jams`'te biter |
-| `POST /api/itch/unlink` | bir hesap | süren bir jam'in içindeyken olmaz |
-| `GET /api/admin/jams`, `POST .../look`, `save`, `logo`, `code`, `delete`, `itch` | admin | jam'ler, logoları ve kodları, bir de itch.io'daki uygulama |
+| `GET /api/admin/jams`, `POST .../look`, `save`, `logo`, `code`, `delete` | admin | jam'ler, logoları ve kodları |
 | `GET /api/admin/jams/members`, `POST .../member` | admin | kim içeride, çıkarma ve yeniden alma |
 
 `POST /api/admin/jams/logo?id=` JSON değil, bir resmin baytlarını alır. Boş gövde logoyu kaldırır. `kLargeRequestPaths` içindedir, yoksa 16 KB'ın üstündeki her şey buraya gelmeden reddedilirdi.
@@ -69,7 +61,7 @@ Gizli anahtar olmadan, PKCE'li authorization code akışı. Token tek bir soru i
 
 `POST /api/jams/game` hataları: 400 `invalid_request`, 401 `not_signed_in`, 403 `account_suspended`, 404 `game_not_found`, 404 `unknown_jam` (içinde değil ya da bitti), 409 `game_limit`, 429 `too_many_requests`. `jam` ile `POST /api/games`: 404 `unknown_jam`, 409 `jam_place_taken`.
 
-`join` hataları: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `itch_needed`, `itch_used`, `removed`, `no_game`, `wrong_code`, `itch_unreachable`, `account_suspended`, `too_many_requests`.
+`join` hataları: `unknown_jam`, `jam_closed`, `jam_over`, `jam_full`, `removed`, `wrong_code`, `account_suspended`, `too_many_requests`.
 
 ## Ayarlar, sabitler ve limitler
 
@@ -78,9 +70,7 @@ Gizli anahtar olmadan, PKCE'li authorization code akışı. Token tek bir soru i
 | loop, loop tick'i, oda tick'i, oda | 20, 60, 128, 1000 | bir jam'in en çok verebileceği. Hepsi 0 ise jam sadece fazladan oyunu verir |
 | yer | 1 ile 10000 | her jam için |
 | `kMaxAbout`, `kMaxLogo` | 300 harf, 400 KB | jam hakkındaki satır ve logosu |
-| `kFresh`, `kStale` | 2 dakika, 1 saat | itch.io listesi ne kadar geçerli, cevap vermezken ne kadar |
-| `kRestAfterFailure` | 30 sn | itch.io cevap vermeyince hemen ardından kimse onu beklemez |
-| `ITCH_URL`, `ITCH_API_URL` | itch.io | testlerin kendi itch.io'su vardır |
+| `ITCH_URL` | itch.io | testlerin kendi itch.io'su vardır |
 
 ## Dikkat edilmesi gerekenler
 
@@ -88,5 +78,5 @@ Gizli anahtar olmadan, PKCE'li authorization code akışı. Token tek bir soru i
 - Bir hesabın oyunlarını planına göre sayan kod `games::plan_game_count` ya da `ANSEKAI_GAME_OF_A_JAM` kullanmalıdır.
 - Bir jam bitince main, planda yeri olmayanı bir sonraki turunda kilitler, en geç bir dakika sonra. Limitler hemen biter.
 - Bir oda açıldığı hızda kalır, jam bittikten sonra da. Sonraki oda planın hızında açılır.
-- `jam_members.itch_id` katıldığı andaki gibi kalır, hesap sonradan başka birine bağlanabilir.
+- `itch_accounts`, `jams.itch_jam_id`, `site_settings.itch_client_id` ve `jam_members`'ın itch.io sütunları, itch.io ile giriş yapılan 1.24.0'dan kalmadır. Artık hiçbir şey onları okumaz, o sürüme dönüş için dururlar. Jam'in sayfası değişince `itch_jam_id` silinir. Şimdi katılan herkes için `way` `code`'dur, eski satırlarda `game` olabilir.
 - Eski bir node `jamGames`'i bilmez: jam'leri bütün sunucular bu sürümdeyken ekleyin.

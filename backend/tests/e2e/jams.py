@@ -1,13 +1,10 @@
 """Game jams this server helps: who may join, what it gives and when it ends."""
-import base64
-import hashlib
 import http.server
 import json
 import re
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 from harness import *  # noqa: F401,F403
@@ -15,8 +12,8 @@ from members import wait_for
 
 ITCH_PORT = PORT + 46
 
-# An itch.io of the tests: its people by the code of a sign in, a jam with its page and its list of games
-itch = {"people": {}, "games": [], "down": False, "asked": [], "challenges": {}}
+# An itch.io of the tests, with the page of one jam
+itch = {"down": False, "blocked": False, "asked": []}
 JAM_PAGE = """<html><head><title>Winter &amp; Friends Jam - itch.io</title></head><script>new I.ViewJam('#view_jam_1', {"end_date":"%s","id":%d,"voting_end_date":"%s","start_date":"2026-01-01 00:00:00"})</script></html>"""
 
 
@@ -35,34 +32,15 @@ class FakeItch(http.server.BaseHTTPRequestHandler):
         if itch["down"]:
             return self.answer(503, "")
 
-        # Its pages keep some servers off, the part for programs doesn't
-        if itch.get("blocked") and self.path.startswith("/jam/"):
+        # Its pages keep some servers off
+        if itch["blocked"]:
             return self.answer(403, "<html><title>Just a moment...</title></html>", "text/html")
 
-        if self.path in ("/jam/winter-jam", "/jam/summer-jam"):
+        if self.path == "/jam/winter-jam":
             days = lambda count: time.strftime("%Y-%m-%d 22:59:59", time.gmtime(time.time() + count * 86400))
-            return self.answer(200, JAM_PAGE % (days(60), 77 if "winter" in self.path else 78, days(90)), "text/html")
-
-        if self.path in ("/jam/77/entries.json", "/jam/78/entries.json"):
-            return self.answer(200, {"generated_on": 1, "jam_games": itch["games"]})
-
-        if self.path == "/profile":
-            person = itch["people"].get(self.headers.get("Authorization", "").removeprefix("Bearer token-"))
-            return self.answer(200, {"user": person}) if person else self.answer(401, {"errors": ["invalid key"]})
+            return self.answer(200, JAM_PAGE % (days(60), 77, days(90)), "text/html")
 
         self.answer(404, "<html><title>404</title></html>", "text/html")
-
-    def do_POST(self):
-        form = {key: value[0] for key, value in urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(form.get("code_verifier", "").encode()).digest()).decode().rstrip("=")
-        good = self.path == "/oauth/token" and form.get("grant_type") == "authorization_code" and form.get("client_id") == "itchclient1" and form.get("redirect_uri") == PUBLIC + "/api/itch/callback"
-
-        # The code only opens for the verifier whose hash went to the page before
-        if not good or form.get("code") not in itch["people"] or challenge not in itch["challenges"]:
-            return self.answer(400, {"error": "invalid_grant"})
-
-        del itch["challenges"][challenge]
-        self.answer(200, {"access_token": "token-" + form["code"], "token_type": "bearer", "scope": "profile:me"})
 
     def log_message(self, *args):
         pass
@@ -71,32 +49,6 @@ class FakeItch(http.server.BaseHTTPRequestHandler):
 def start_itch():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", ITCH_PORT), FakeItch)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-
-
-def person(number, name):
-    itch["people"][name] = {"id": number, "username": name, "url": f"https://{name}.itch.io", "display_name": name.title()}
-
-
-def game_of(number, name, *others):
-    itch["games"].append({"id": number, "game": {"id": number, "title": "A game", "user": {"id": number, "name": name, "url": f"https://{name}.itch.io"}},
-                          **({"contributors": [{"name": other, "url": f"https://{other}.itch.io"} for other in others]} if others else {})})
-
-
-def go_to_itch(cookie, jam=""):
-    """The way out: the cookie the browser keeps and the state itch.io gives back."""
-    status, headers, _ = call("GET", f"/api/itch/start?jam={jam}", cookie=cookie)
-    query = {key: value[0] for key, value in urllib.parse.parse_qs(urllib.parse.urlparse(headers["Location"]).query).items()}
-    itch["challenges"][query.get("code_challenge")] = True
-    return headers["Location"], (headers["Set-Cookie"] or "").split(";")[0], query
-
-
-def link_itch(cookie, name, jam="", **change):
-    """The whole way over itch.io and back, the address it ends on."""
-    _, kept, query = go_to_itch(cookie, jam)
-    values = {"state": query["state"], "code": name, "kept": kept, "as": cookie, **change}
-    status, headers, _ = call("GET", f"/api/itch/callback?state={values['state']}&code={values['code']}", cookie=f"{values['as']}; {values['kept']}")
-    check(status == 302, f"it goes back to the panel, got {status}")
-    return headers["Location"].removeprefix(PUBLIC)
 
 
 def ends_in(days):
@@ -127,7 +79,7 @@ class Desk:
 def join(cookie, slug="winter", code=None):
     status, _, text = call("POST", "/api/jams/join", {"slug": slug, **({"code": code} if code is not None else {})}, cookie=cookie)
     body = json.loads(text)
-    return status, body.get("error") or body["joined"]["way"]
+    return status, body.get("error") or "in"
 
 
 def mine(cookie):
@@ -203,7 +155,7 @@ def look_of_a_jam(desk, jam):
 
 def test_jams(admin, path):
     desk = Desk(admin, path)
-    itch.update(people={}, games=[], down=False, asked=[], challenges={})
+    itch.update(down=False, blocked=False, asked=[])
 
     # The admin makes one: itch.io says what it is, everything is checked
     check(call("GET", "/api/admin/jams", cookie=admin)[0] == 404 and desk.post("save", {}, extra={})[0] == 404 and desk.post("save", {}, cookie=new_account("jam.nobody@example.com"))[0] == 404, "only the admin")
@@ -213,7 +165,7 @@ def test_jams(admin, path):
         check(desk.post("look", {"page": page}) == (400, {"error": "not_a_jam_page"}), f"{page} is no jam")
     check(not any(".." in asked or "x=1" in asked for asked in itch["asked"]), f"only the name of a jam goes to itch.io, got {itch['asked']}")
     wrong = [("invalid_slug", {"slug": "Winter Jam"}), ("invalid_slug", {"slug": "-x"}), ("invalid_name", {"name": " "}), ("invalid_page", {"page": "javascript:alert(1)"}), ("invalid_page", {"page": "https://x.example/\"><b>"}),
-             ("not_a_jam_page", {"page": "https://itch.io/jam/none"}), ("not_a_jam_page", {"page": "https://itch.io/profile/x"}), ("invalid_limits", {"limits": {"loops": 21, "loopTicks": 0, "roomTicks": 0, "rooms": 0}}),
+             ("not_a_jam_page", {"page": "https://itch.io/profile/x"}), ("invalid_limits", {"limits": {"loops": 21, "loopTicks": 0, "roomTicks": 0, "rooms": 0}}),
              ("invalid_limits", {"limits": {"loops": 1, "loopTicks": 0, "roomTicks": 33, "rooms": 0}}), ("invalid_limits", {"limits": {"loops": -1, "loopTicks": 0, "roomTicks": 0, "rooms": 0}}), ("invalid_limits", {"limits": "x"}),
              ("invalid_seats", {"seats": 0}), ("invalid_seats", {"seats": "9"}), ("invalid_end", {"endsAt": ends_in(-1)}),
              ("invalid_end", {"endsAt": ends_in(1200)}), ("invalid_end", {"endsAt": "2027-02-31T00:00:00Z"}), ("invalid_end", {"endsAt": "infinity"}), ("invalid_end", {"endsAt": "tomorrow"})]
@@ -234,30 +186,11 @@ def test_jams(admin, path):
     look_of_a_jam(desk, jam)
     check(call("GET", "/api/jam?slug=other")[0] == 404 and call("GET", "/api/jam?slug=%27")[0] == 404 and call("GET", "/api/jams")[0] == 401, "no other jam, and the list needs an account")
 
-    # Without an application on itch.io nobody signs in there
-    anna = new_account("jam.anna@example.com")
+    # The code is the only way in
+    anna, ben, cem, dora = (new_account(f"jam.{name}@example.com") for name in ("anna", "ben", "cem", "dora"))
     own = json.loads(create_game(anna, "Anna's Game")[2])["game"]["id"]
-    check(plan_of(anna, own) == SOLO and mine(anna)["itch"]["ready"] is False and join(anna, code=jam["code"]) == (409, "itch_needed"), "a jam on itch.io needs an account there")
-    check(call("GET", "/api/itch/start?jam=winter", cookie=anna)[1]["Location"] == f"{PUBLIC}/dashboard/jams?jam=winter&itch=not_ready", "which isn't set up yet")
-    check(desk.post("itch", {"clientId": "a b"}) == (400, {"error": "invalid_client_id"}) and desk.post("itch", {"clientId": "itchclient1"})[0] == 200 and desk.jams()["itchCallback"] == PUBLIC + "/api/itch/callback", "the admin sets it up")
-
-    # The way over itch.io: only the browser and the account that started it finish it, with a code that is right
-    for number, name in ((1, "anna"), (2, "ben"), (3, "cem"), (4, "dora")):
-        person(number, name)
-    location, kept, query = go_to_itch(anna, "winter")
-    check(location.startswith(f"http://127.0.0.1:{ITCH_PORT}/user/oauth?") and query["scope"] == "profile:me" and query["code_challenge_method"] == "S256" and query["client_id"] == "itchclient1", f"the page of itch.io, got {location}")
-    ben = new_account("jam.ben@example.com")
-    failed = "/dashboard/jams?jam=winter&itch=failed"
-    check(link_itch(anna, "anna", "winter", state="0" * 64) == failed and link_itch(anna, "anna", "winter", kept="ansekai_itch=x") == "/dashboard/jams?itch=failed" and link_itch(anna, "nobody", "winter") == failed, "another state, no cookie and a wrong code fail")
-    check(link_itch(anna, "anna", "winter", **{"as": ben}) == failed and mine(ben)["itch"]["username"] is None and mine(anna)["itch"]["username"] is None, "somebody else doesn't finish it")
-    check(link_itch(anna, "anna", "winter") == "/dashboard/jams?jam=winter&itch=done" and mine(anna)["itch"] == {"ready": True, "username": "anna", "url": "https://anna.itch.io"}, "and then it is linked")
-    check(link_itch(ben, "anna") == "/dashboard/jams?itch=taken", "one itch.io account belongs to one account here")
-
-    # The two ways in: a game in the list of the jam, or the code
-    game_of(9, "studio", "ben")
-    game_of(4, "dora")
-    check(join(anna) == (403, "no_game") and join(anna, code="ABCD-EFGH-JKMN") == (403, "wrong_code") and make(anna, "Too Early", "winter") == (404, "unknown_jam") and account(anna)["gameLimit"] == 1, "neither of them opens nothing")
-    check(join(anna, code=jam["code"].lower().replace("-", " ")) == (200, "code") and join(anna) == (200, "code"), "the code, however it is typed, and once more")
+    check(plan_of(anna, own) == SOLO and join(anna) == (403, "wrong_code") and join(anna, code="ABCD-EFGH-JKMN") == (403, "wrong_code") and make(anna, "Too Early", "winter") == (404, "unknown_jam") and account(anna)["gameLimit"] == 1, "without it nothing opens")
+    check(join(anna, code=jam["code"].lower().replace("-", " ")) == (200, "in") and join(anna) == (200, "in"), "the code, however it is typed, and once more")
     joined = lambda: json.loads(call("GET", "/api/jam?slug=winter")[2])["members"]
     text = call("GET", "/api/jam?slug=winter")[2]
     check(joined() == 1 and "anna" not in text.lower() and "@" not in text, f"everybody sees how many joined and not who, got {text}")
@@ -277,9 +210,7 @@ def test_jams(admin, path):
     custom = lambda: account(anna)["custom"]
     check([(jam_of["slug"], jam_of["name"], jam_of["limits"], jam_of["game"]) for jam_of in custom()["jams"]] == [("winter", "Winter Jam", lifted, {"id": game, "name": "Snow"})] and custom()["endsAt"][:10] == ends_in(90)[:10]
           and custom()["plan"] == {"loops": 1, "loopTicks": 5, "roomTicks": 8, "rooms": 5} and account(anna)["jamPlaces"] == [], f"what she has is no plan of the list any more, got {custom()}")
-    check(link_itch(ben, "ben") == "/dashboard/jams?itch=done", "another one")
-    asked = len(itch["asked"])
-    check(join(ben) == (200, "game") and len(itch["asked"]) == asked, "a game he made with others is in the list, which isn't read for everybody")
+    check(join(ben, code=jam["code"]) == (200, "in"), "another one")
 
     def rate(owner, of):
         body = {"gameId": of, "name": "fast", "tickRate": 32, "matchSize": 2, "matchWait": 30, "source": "ansekai.tick(function(ctx) end)"}
@@ -293,24 +224,17 @@ def test_jams(admin, path):
     started = start_loops(anna, game, 6)
     check(started == [200] * 5 + [started[5]] and started[5] != 200, f"five loops at once and no sixth, got {started}")
 
-    # One itch.io account joins once, whichever account it is linked to
-    cem, dora = new_account("jam.cem@example.com"), new_account("jam.dora@example.com")
-    check(call("POST", "/api/itch/unlink", {}, cookie=anna)[0] == 409, "an account in a jam stays linked")
-    main_sql("DELETE FROM itch_accounts WHERE username = 'anna'")
-    check(link_itch(cem, "anna") == "/dashboard/jams?itch=done" and join(cem, code=jam["code"]) == (409, "itch_used"), "it can't come in again")
-    check(call("POST", "/api/itch/unlink", {}, cookie=cem)[0] == 200 and mine(cem)["itch"]["username"] is None and link_itch(cem, "cem") == "/dashboard/jams?itch=done", "who isn't in a jam may take another one")
-
     # Places, closed, a new code
     count = desk.jams()["jams"][0]["members"]
     check(desk.save(id=jam["id"], seats=count)[0] == 200 and join(cem, code=jam["code"]) == (409, "jam_full") and json.loads(call("GET", "/api/jam?slug=winter")[2])["state"] == "full", "no place left")
     check(desk.save(id=jam["id"], open=False)[0] == 200 and join(cem, code=jam["code"]) == (409, "jam_closed") and [item["slug"] for item in mine(anna)["jams"]] == ["winter"] and mine(cem)["jams"] == [], "closed, who is in stays")
     fresh = desk.post("code", {"id": jam["id"]})[1]["jam"]["code"]
-    check(desk.save(id=jam["id"])[0] == 200 and fresh != jam["code"] and join(cem, code=jam["code"]) == (403, "wrong_code") and join(cem, code=fresh) == (200, "code"), "the old code stops")
+    check(desk.save(id=jam["id"])[0] == 200 and fresh != jam["code"] and join(cem, code=jam["code"]) == (403, "wrong_code") and join(cem, code=fresh) == (200, "in"), "the old code stops")
 
     # Taken out and let in again
     in_it = {member["email"]: member for member in desk.members(jam["id"])}
     everybody = joined()
-    check(in_it["jam.anna@example.com"]["itch"] == {"username": "anna", "url": "https://anna.itch.io"} and in_it["jam.anna@example.com"]["way"] == "code" and in_it["jam.anna@example.com"]["game"] == "Snow" and in_it["jam.cem@example.com"]["game"] is None, f"the admin sees who is in, got {in_it}")
+    check(in_it["jam.anna@example.com"]["game"] == "Snow" and in_it["jam.cem@example.com"]["game"] is None, f"the admin sees who is in, got {in_it}")
     anna_id = in_it["jam.anna@example.com"]["userId"]
     check(desk.post("member", {"id": jam["id"], "userId": anna_id, "removed": True})[0] == 200 and plan_of(anna, game) == SOLO and custom() is None and join(anna, code=fresh) == (409, "removed"), "taken out, she can't come back by herself")
     check(everybody == 3 and joined() == 2, f"and she isn't counted, got {everybody} and {joined()}")
@@ -342,7 +266,7 @@ def test_jams(admin, path):
     # A short jam has no seven days: who came before the last one hears of it a day before, and who heard already doesn't hear it twice
     short = desk.save(slug="short", name="Short Jam", page="", endsAt=ends_in(0.9))[1]["jam"]
     late = new_account("jam.short@example.com")
-    check(join(late, "short", short["code"]) == (200, "code") and join(anna, "short", short["code"]) == (200, "code"), "two in a weekend jam")
+    check(join(late, "short", short["code"]) == (200, "in") and join(anna, "short", short["code"]) == (200, "in"), "two in a weekend jam")
     main_sql(f"UPDATE jam_members SET joined_at = now() - interval '1 day' WHERE jam_id = '{short['id']}' AND user_id = (SELECT id FROM users WHERE email = 'jam.short@example.com')")
     main_sql(f"UPDATE jam_members SET told = 7, joined_at = now() - interval '20 days' WHERE jam_id = '{short['id']}' AND user_id = (SELECT id FROM users WHERE email = 'jam.anna@example.com')")
     desk.save(id=short["id"], slug="short", name="Short Jam", page="", endsAt=short["endsAt"])
@@ -369,35 +293,28 @@ def test_jams(admin, path):
     check(join(dora, code=fresh)[1] == "jam_over", f"nobody joins one that is over, got {join(dora, code=fresh)}")
     check(mine(anna)["jams"][0]["state"] == "over" and mine(dora)["jams"] == [], f"it stands there as over for who was in it, got {mine(anna)['jams']} {mine(dora)['jams']}")
 
-    # A jam elsewhere needs no itch.io. itch.io that is down holds nobody back who has a code
+    # A jam needs no page and no limits of its own
     status, body = desk.save(slug="local-jam", name="Local Jam", page="", limits={"loops": 0, "loopTicks": 0, "roomTicks": 0, "rooms": 0})
     local = body["jam"]
-    check(status == 201 and local["itch"] is False and join(dora, "local-jam") == (403, "wrong_code") and join(dora, "local-jam", local["code"]) == (200, "code"), "only the code counts there")
-    summer = desk.save(slug="summer", name="Summer Jam", page="https://itch.io/jam/summer-jam")[1]["jam"]
-    check(link_itch(dora, "dora") == "/dashboard/jams?itch=done", "her account there")
-    itch["down"] = True
-    check(join(dora, "summer") == (503, "itch_unreachable") and join(dora, "summer", summer["code"]) == (200, "code"), "a code works while itch.io is down")
-    check(desk.post("look", {"page": "https://itch.io/jam/winter-jam"}) == (503, {"error": "itch_unreachable"}) and desk.save(slug="third", page="https://itch.io/jam/winter-jam") == (503, {"error": "itch_unreachable"}), "itch.io is down")
-    itch["down"] = False
+    check(status == 201 and local["itch"] is False and join(dora, "local-jam") == (403, "wrong_code") and join(dora, "local-jam", local["code"]) == (200, "in"), "only the code counts there")
     dora_id = desk.members(local["id"])[0]["userId"]
-    check(desk.post("member", {"id": local["id"], "userId": dora_id, "removed": True})[0] == 200 and desk.post("delete", {"id": local["id"]})[0] == 200 and [item["slug"] for item in desk.jams()["jams"]] == ["summer", "winter"], "an empty jam goes")
+    check(desk.post("member", {"id": local["id"], "userId": dora_id, "removed": True})[0] == 200 and desk.post("delete", {"id": local["id"]})[0] == 200 and [item["slug"] for item in desk.jams()["jams"]] == ["winter"], "an empty jam goes")
 
-    # itch.io keeps this server off its pages: the admin types what the page would say, and only the code lets people in who signed in there
-    itch["blocked"] = True
+    # Only looking a jam up needs itch.io: one that is down or keeps this server off its pages holds back neither the admin nor who joins
     autumn = {"slug": "autumn", "name": "Autumn Jam", "page": "https://itch.io/jam/winter-jam"}
+    itch["down"] = True
+    check(desk.post("look", {"page": autumn["page"]}) == (503, {"error": "itch_unreachable"}), "itch.io is down")
+    itch.update(down=False, blocked=True, asked=[])
     check(desk.post("look", {"page": autumn["page"]}) == (409, {"error": "itch_blocked"}), "it can't be looked up")
+    itch["asked"].clear()
     status, body = desk.save(**autumn)
-    check(status == 201 and body["jam"]["itch"] is True and body["jam"]["byGame"] is False and body["jam"]["page"] == autumn["page"], f"and is there with its page, got {status} {body}")
-    finn, hand = new_account("jam.finn@example.com"), body["jam"]
-    person(5, "finn")
-    game_of(5, "finn")
-    check(join(finn, "autumn", hand["code"]) == (409, "itch_needed") and link_itch(finn, "finn") == "/dashboard/jams?itch=done", "they still show who they are there")
-    check(join(finn, "autumn") == (403, "wrong_code") and join(finn, "autumn", hand["code"]) == (200, "code"), "and only the code lets them in")
-    check(desk.save(id=hand["id"], **{**autumn, "about": "By hand."})[1]["jam"]["byGame"] is False, "a change of its words keeps it")
+    check(status == 201 and body["jam"]["itch"] is True and body["jam"]["page"] == autumn["page"], f"typed by hand it is there with its page, got {status} {body}")
+    check(join(dora, "autumn", body["jam"]["code"]) == (200, "in") and itch["asked"] == [], f"and people join, without a word to itch.io, got {itch['asked']}")
     itch["blocked"] = False
-    check(desk.save(id=hand["id"], **autumn)[1]["jam"]["byGame"] is True, "once the page can be read a game counts too")
+    main_sql("UPDATE jams SET itch_jam_id = 77 WHERE slug = 'autumn'")
+    number = lambda: main_sql("SELECT COALESCE(itch_jam_id::text, 'none') FROM jams WHERE slug = 'autumn'")
+    check(desk.save(id=body["jam"]["id"], **{**autumn, "about": "New words."})[0] == 200 and number() == "77" and desk.save(id=body["jam"]["id"], **{**autumn, "page": ""})[0] == 200 and number() == "none", "what an older version knows about the page goes with the page")
 
-    # A few tries a minute, then it waits
     eve = new_account("jam.eve@example.com")
     check([join(eve, "winter", "x")[1] for _ in range(11)][-1] == "too_many_requests", "nobody guesses a code")
 
@@ -414,7 +331,7 @@ def test_jam_places(admin, path):
     def come(email, *slugs):
         cookie = new_account(email)
         for slug in slugs:
-            check(join(cookie, slug, made[slug]["code"]) == (200, "code"), f"{email} is in {slug}")
+            check(join(cookie, slug, made[slug]["code"]) == (200, "in"), f"{email} is in {slug}")
         return cookie
 
     small, big = (5, 5, 32, 5), (10, 20, 64, 5)
@@ -426,7 +343,7 @@ def test_jam_places(admin, path):
     old = make(fay, "Old Game")[1]
     check(pick(fay, old, "small") == (404, {"error": "unknown_jam"}) and detail(fay, old)["jam"] is None and detail(fay, old)["jams"] == [] and detail(fay, old)["planFull"] is True, "nobody is in a jam by asking for it")
     for slug in made:
-        check(join(fay, slug, made[slug]["code"]) == (200, "code"), f"she is in {slug}")
+        check(join(fay, slug, made[slug]["code"]) == (200, "in"), f"she is in {slug}")
     check(account(fay)["gameLimit"] == 4 and free(fay) == ["small", "big", "plain"] and [place["limits"]["loops"] for place in account(fay)["jamPlaces"]] == [5, 10, 1], f"three places with limits of their own, got {account(fay)['jamPlaces']}")
     check(pick(fay, old, "small") == (200, {"jam": "small"}) and plan_of(fay, old) == small, f"it has the limits of the one it is in and not the best of all, got {plan_of(fay, old)}")
     seen = detail(fay, old)
@@ -463,7 +380,7 @@ def test_jam_places(admin, path):
     first, second, last = (make(gus, name)[1] for name in ("First", "Second", "Last"))
     give_plan(gus, "solo")
     main_sql(f"UPDATE games SET locked_at = now() WHERE id IN ('{second}', '{last}')")
-    check(join(gus, "small", made["small"]["code"]) == (200, "code") and detail(gus, second)["planFull"] is True, "three games on Solo")
+    check(join(gus, "small", made["small"]["code"]) == (200, "in") and detail(gus, second)["planFull"] is True, "three games on Solo")
     check(pick(gus, second, "small") == (200, {"jam": "small"}) and games_of(gus) == {first: (None, False), second: ("The Small Jam", False), last: (None, True)} and plan_of(gus, second) == small, f"it is open, got {games_of(gus)}")
     check(pick(gus, last, "small") == (200, {"jam": "small"}) and games_of(gus) == {first: (None, False), second: (None, True), last: ("The Small Jam", False)}, "changing places adds none to the plan")
     check(pick(gus, last, None) == (409, {"error": "game_limit", "game": None}), "going back would")
@@ -492,6 +409,12 @@ def test_jam_places(admin, path):
     hal = come("places.hal@example.com", "small")
     results = at_once(*[lambda index=index: make(hal, f"Race {index}", "small") for index in range(8)])
     check(sorted(status for status, _ in results) == [201] + [409] * 7 and len(games_of(hal)) == 1, f"one of eight takes the place, got {results}")
+
+    # The last place of a jam: one of two gets it, and the same account twice at once is in both times
+    status, body = desk.save(slug="narrow", name="The Narrow Jam", page="", seats=1)
+    last, slow = new_account("places.last@example.com"), new_account("places.slow@example.com")
+    results = at_once(*[lambda: join(last, "narrow", body["jam"]["code"]) for _ in range(6)])
+    check(results == [(200, "in")] * 6 and join(slow, "narrow", body["jam"]["code"]) == (409, "jam_full"), f"in, however often it asks, got {results}")
 
     ida = come("places.ida@example.com", "small", "big")
     here, there = make(ida, "Here", "small")[1], make(ida, "There", "big")[1]
@@ -532,7 +455,7 @@ def test_jam_sign_up(admin, path):
     try:
         check(register("doors.wait@example.com")[0] == 202 and register("doors.wrong@example.com", jam="doors", jamCode="AAAA-AAAA-AAAA")[0] == 202 and register("doors.other@example.com", jam="none", jamCode=code)[0] == 202, "without the right code they wait")
         status, cookie = register("doors.in@example.com", jam="doors", jamCode=code)
-        check(status == 201 and join(cookie, "doors", code) == (200, "code"), f"with it the account is there, got {status}")
+        check(status == 201 and join(cookie, "doors", code) == (200, "in"), f"with it the account is there, got {status}")
         status, cookie = register("doors.wait@example.com", jam="doors", jamCode=code)
         waiting = json.loads(call("GET", "/api/admin/pre-registrations?status=pending", cookie=admin, extra=desk.head)[2])["requests"]
         check(status == 201 and "doors.wait@example.com" not in [item["email"] for item in waiting], "one that waited comes in too, and waits no more")
@@ -584,7 +507,7 @@ def test_jam_nodes(admin, path):
         game = json.loads(text)["game"]["id"]
         jam = desk.save(slug="far-jam", name="Far Jam", page="")[1]["jam"]
         wide = desk.save(slug="far-wide", name="Far And Wide", page="", limits={"loops": 10, "loopTicks": 20, "roomTicks": 64, "rooms": 0})[1]["jam"]
-        check(join(owner, "far-jam", jam["code"]) == (200, "code") and join(owner, "far-wide", wide["code"]) == (200, "code") and plan_of(owner, game) == SOLO, "she joins, and the game she has stays as it is")
+        check(join(owner, "far-jam", jam["code"]) == (200, "in") and join(owner, "far-wide", wide["code"]) == (200, "in") and plan_of(owner, game) == SOLO, "she joins, and the game she has stays as it is")
 
         # A game made for the jam has its limits there from the first moment
         known = lambda of: node_sql(f"SELECT COALESCE(extra_limits ->> 'loops', 'none') FROM games WHERE id = '{of}'")
