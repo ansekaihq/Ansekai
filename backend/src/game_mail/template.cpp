@@ -4,6 +4,7 @@
 #include "ansekai/core/ids.hpp"
 #include "ansekai/game_mail/filling.hpp"
 #include "ansekai/game_mail/forms.hpp"
+#include "ansekai/game_mail/qr.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +12,7 @@
 #include <array>
 #include <cctype>
 #include <ranges>
+#include <set>
 #include <utility>
 
 /**
@@ -39,16 +41,20 @@ constexpr std::size_t kMaxLanguages = 20;
 constexpr std::size_t kMaxParameters = 20;
 constexpr std::size_t kMaxImages = 3;
 constexpr std::ptrdiff_t kMaxPictures = 10; // The places they stand in, one may stand in many
+constexpr std::ptrdiff_t kMaxQrs = 3;       // Each is drawn for each player
+constexpr std::size_t kMaxShapes = 3;       // Pictures that are cut, every shape of one is another file in the mail
 constexpr std::size_t kMaxValue = 2000;
 constexpr std::size_t kMaxValues = 16 * 1000;  // All of a mail together, in bytes: thousands of mails can wait
 constexpr std::size_t kMaxTexts = 64 * 1000;   // All texts of a template in one language, in bytes
 constexpr std::size_t kMaxAllTexts = 160 * 1000; // And in all of them
 constexpr std::size_t kCardRows = 6;           // A small picture of a mail shows no more
 constexpr double kReadable = 2.5;              // A word of this server is seen, whatever colors a developer picks
+constexpr double kScannable = 3;               // A camera finds the squares of a QR code
 
 namespace
 {
-    constexpr std::array<std::pair<std::string_view, ParameterKind>, 3> kKinds = {{{"text", ParameterKind::Text}, {"player", ParameterKind::Player}, {"link", ParameterKind::Link}}};
+    constexpr std::array<std::pair<std::string_view, ParameterKind>, 4> kKinds = {
+        {{"text", ParameterKind::Text}, {"player", ParameterKind::Player}, {"link", ParameterKind::Link}, {"picture", ParameterKind::Picture}}};
 
     // A number of a part and the place it is kept in, with what it may be
     struct Number
@@ -88,7 +94,9 @@ namespace
              {.type = Part::Type::Button, .ink = "#ffffff", .fill = "#5b4bff", .size = 16, .corners = 24, .above = 8, .below = 20}},
             {"code", Part::Type::Code, kMaxCode, true, true, true, true, {kSize, kCorners, kAbove, kBelow},
              {.type = Part::Type::Code, .ink = "#17151f", .fill = "#f6f3ee", .size = 24, .corners = 14, .above = 8, .below = 16}},
-            {"image", Part::Type::Image, kMaxAlt, false, false, false, false, {kCorners, kWidth, kAbove, kBelow}, {.type = Part::Type::Image, .corners = 14, .below = 18}},
+            {"image", Part::Type::Image, kMaxAlt, false, false, false, false, {kCorners, kWidth, {"height", &Part::height, 0, 600}, kAbove, kBelow}, {.type = Part::Type::Image, .corners = 14, .below = 18}},
+            {"qr", Part::Type::Qr, 0, false, true, true, false, {kCorners, {"width", &Part::width, 20, 100}, kAbove, kBelow},
+             {.type = Part::Type::Qr, .align = "center", .ink = "#17151f", .fill = "#ffffff", .dots = "soft", .eyes = "soft", .accent = "#17151f", .corners = 14, .above = 4, .below = 18, .width = 40}},
             {"line", Part::Type::Line, 0, false, false, true, false, {{"height", &Part::height, 1, 12}, kAbove, kBelow}, {.type = Part::Type::Line, .fill = "#e4dfd6", .above = 8, .below = 22, .height = 1}},
             {"space", Part::Type::Space, 0, false, false, false, false, {{"height", &Part::height, 4, 120}}, {.type = Part::Type::Space, .height = 24}},
         };
@@ -120,6 +128,16 @@ namespace
         return field != object.end() && field->is_string() ? field->get<std::string>() : "";
     }
 
+    std::string host_in(const std::string &url)
+    {
+        constexpr std::size_t kStart = std::string_view("https://").size();
+        std::string host = url.size() < kStart ? "" : url.substr(kStart, std::min(url.find_first_of("/?#", kStart), url.size()) - kStart);
+
+        std::ranges::transform(host, host.begin(), [](char sign) { return sign >= 'A' && sign <= 'Z' ? static_cast<char>(sign + 32) : sign; });
+
+        return host;
+    }
+
     // An address a button may lead to: https, a host by its name, and no way to look like another one
     bool valid_url(const std::string &url, const std::vector<Parameter> &parameters)
     {
@@ -130,10 +148,8 @@ namespace
             return false;
         }
 
-        std::size_t end = std::min(url.find_first_of("/?#", kStart.size()), url.size());
-        std::string host = url.substr(kStart.size(), end - kStart.size());
-
-        std::ranges::transform(host, host.begin(), [](char sign) { return sign >= 'A' && sign <= 'Z' ? static_cast<char>(sign + 32) : sign; });
+        std::string host = host_in(url);
+        std::size_t end = kStart.size() + host.size();
 
         // The host is the one of the developer: no parameter can be a part of it, a brace is no sign of a host. Behind it only signs an address has
         bool signs = std::ranges::all_of(std::string_view(url).substr(end), [](char sign)
@@ -147,6 +163,52 @@ namespace
                    [&known](const Parameter &parameter) { known = known && parameter.kind == ParameterKind::Link; });
 
         return ansekai::game_mail::valid_host(host) && signs && known;
+    }
+
+    // The address of a picture that came as a value: the developer said with the sample where they lie
+    bool picture_from(const std::string &url, const std::string &sample)
+    {
+        return valid_url(url, {}) && !ansekai::game_mail::steps_out(url) && host_in(url) == host_in(sample);
+    }
+
+    // A picture that isn't in the mail: an address like the one of a button, or the parameter that is one
+    bool valid_picture_url(const std::string &url, const std::vector<Parameter> &parameters)
+    {
+        bool whole = std::ranges::any_of(parameters, [&url](const Parameter &parameter) { return parameter.kind == ParameterKind::Picture && url == "{" + parameter.name + "}"; });
+
+        return whole || valid_url(url, parameters);
+    }
+
+    // What a QR code may hold. A player types nothing into it, and the samples show that it works
+    bool valid_qr(const std::string &holds, const std::vector<Parameter> &parameters)
+    {
+        bool known = holds.size() <= kMaxUrl;
+
+        if (!holds.starts_with("https://"))
+        {
+            ansekai::game_mail::each_piece(holds, parameters, [&known](std::string_view plain) { known = known && ansekai::game_mail::is_code(plain); },
+                                           [&known](const Parameter &parameter) { known = known && (parameter.kind == ParameterKind::Text || parameter.kind == ParameterKind::Link); });
+        }
+        else
+        {
+            known = valid_url(holds, parameters);
+        }
+
+        std::map<std::string, std::string> samples;
+
+        for (const Parameter &parameter : parameters)
+        {
+            samples.emplace(parameter.name, parameter.sample);
+        }
+
+        try
+        {
+            return known && ansekai::game_mail::filled_qr(holds, parameters, samples);
+        }
+        catch (const ansekai::game_mail::TooLarge &)
+        {
+            return false;
+        }
     }
 
     // The first thing that is wrong, thrown out of the depths of a template
@@ -170,6 +232,18 @@ namespace
         }
 
         return color;
+    }
+
+    std::string font_of(const json &object)
+    {
+        std::string font = object.contains("font") ? text_of(object, "font") : "";
+
+        if (object.contains("font") && !ansekai::game_mail::fonts().contains(font))
+        {
+            throw Refused{"invalid_font"};
+        }
+
+        return font;
     }
 
     // A text in its languages, only the ones the template has. What is empty isn't kept, the mail has the text of its first language there
@@ -205,12 +279,40 @@ namespace
         return texts;
     }
 
+    void read_qr(const json &one, Part &part, const Template &content)
+    {
+        part.url = text_of(one, "url");
+        part.dots = one.contains("dots") ? text_of(one, "dots") : part.dots;
+        part.eyes = one.contains("eyes") ? text_of(one, "eyes") : part.eyes;
+        part.accent = color_of(one, "accent", part.accent);
+
+        if (!std::ranges::contains(ansekai::game_mail::kQrDots, part.dots) || !std::ranges::contains(ansekai::game_mail::kQrEyes, part.eyes))
+        {
+            throw Refused{"invalid_part"};
+        }
+
+        if (!valid_qr(part.url, content.parameters))
+        {
+            throw Refused{"invalid_qr"};
+        }
+
+        // Dark on light: many cameras find nothing in one that is light on dark
+        for (const std::string &color : {part.ink, part.accent})
+        {
+            if (ansekai::game_mail::contrast(color, part.fill) < kScannable || ansekai::game_mail::contrast(color, "#000000") > ansekai::game_mail::contrast(part.fill, "#000000"))
+            {
+                throw Refused{"hard_to_scan"};
+            }
+        }
+    }
+
     // One part, with its words or in a mail with a code with the name of the ones it stands for
     Part part_of(const json &one, const Template &content, bool codes)
     {
         auto kind = one.is_object() ? std::ranges::find(kinds(), std::string_view(text_of(one, "type")), &Kind::name) : kinds().end();
 
-        if (kind == kinds().end())
+        // What a QR code says can't be seen, so none stands among the words of this server
+        if (kind == kinds().end() || (codes && kind->type == Part::Type::Qr))
         {
             throw Refused{"invalid_part"};
         }
@@ -233,8 +335,11 @@ namespace
                 continue;
             }
 
-            bool known = name == "type" || (name == "text" && kind->most > 0 && !codes) || (name == "role" && ours) || (name == "url" && part.type == Part::Type::Button) ||
-                         (name == "image" && part.type == Part::Type::Image) || (name == "ink" && kind->has_ink) || (name == "fill" && kind->has_fill) || (name == "wide" && kind->has_wide) ||
+            bool qr = part.type == Part::Type::Qr;
+            bool picture = part.type == Part::Type::Image;
+            bool known = name == "type" || (name == "text" && kind->most > 0 && !codes) || (name == "role" && ours) || (name == "url" && (part.type == Part::Type::Button || qr || (picture && !codes))) ||
+                         (name == "image" && (picture || qr)) || (name == "ink" && kind->has_ink) || (name == "fill" && kind->has_fill) || (name == "wide" && kind->has_wide) ||
+                         (name == "font" && kind->needs_text) || ((name == "dots" || name == "eyes" || name == "accent") && qr) ||
                          (name == "align" && part.type != Part::Type::Line && part.type != Part::Type::Space);
 
             if (!known || (name == "wide" ? !value.is_boolean() : name != "text" && !value.is_string()))
@@ -245,6 +350,7 @@ namespace
 
         part.ink = kind->has_ink ? color_of(one, "ink", part.ink) : "";
         part.fill = kind->has_fill ? color_of(one, "fill", part.fill) : "";
+        part.font = font_of(one);
         part.wide = one.value("wide", false);
         part.align = one.contains("align") ? text_of(one, "align") : part.align;
 
@@ -292,7 +398,16 @@ namespace
             }
         }
 
-        if (part.type == Part::Type::Image)
+        if (part.type == Part::Type::Image && one.contains("url"))
+        {
+            part.url = text_of(one, "url");
+
+            if (one.contains("image") || !valid_picture_url(part.url, content.parameters))
+            {
+                throw Refused{one.contains("image") ? "invalid_part" : "invalid_picture_url"};
+            }
+        }
+        else if (part.type == Part::Type::Image || one.contains("image"))
         {
             part.image = text_of(one, "image");
 
@@ -300,6 +415,11 @@ namespace
             {
                 throw Refused{"invalid_image"};
             }
+        }
+
+        if (part.type == Part::Type::Qr)
+        {
+            read_qr(one, part, content);
         }
 
         return part;
@@ -344,6 +464,29 @@ namespace
         {
             throw Refused{"too_many_images"};
         }
+
+        if (std::ranges::count(read.rows | std::views::join, Part::Type::Qr, &Part::type) > kMaxQrs)
+        {
+            throw Refused{"too_many_qrs"};
+        }
+
+        std::set<std::string> shapes;
+
+        for (const auto &beside : read.rows)
+        {
+            for (const Part &part : beside)
+            {
+                if (part.type == Part::Type::Image && part.height > 0 && !part.image.empty())
+                {
+                    shapes.insert(ansekai::game_mail::picture_name(part, ansekai::game_mail::place_of(beside.size()), 0));
+                }
+            }
+        }
+
+        if (shapes.size() > kMaxShapes)
+        {
+            throw Refused{"too_many_shapes"};
+        }
     }
 
     std::vector<Parameter> read_parameters(const json &content)
@@ -385,6 +528,11 @@ namespace
             if (!sample)
             {
                 throw Refused{"invalid_parameter"};
+            }
+
+            if (parameter.kind == ParameterKind::Picture && !picture_from(*sample, *sample))
+            {
+                throw Refused{"invalid_sample"};
             }
 
             parameter.sample = *sample;
@@ -509,6 +657,7 @@ namespace
 
         read.background = color_of(content, "background", "#f6f3ee");
         read.card = color_of(content, "card", "#ffffff");
+        read.font = font_of(content);
         read.parameters = read_parameters(content);
         read_rows(content, read, false);
 
@@ -551,7 +700,7 @@ std::optional<Template> ansekai::game_mail::read_template(const json &content, s
         bool first = content.is_object() && !content.contains("rows") && !content.contains("languages");
 
         if (first ? !has_only(content, {"subject", "accent", "background", "language", "parameters", "parts"}) || !content.contains("parts")
-                  : !has_only(content, {"subject", "background", "card", "languages", "language", "missing", "warn", "parameters", "rows"}))
+                  : !has_only(content, {"subject", "background", "card", "font", "languages", "language", "missing", "warn", "parameters", "rows"}))
         {
             throw Refused{first && has_only(content, {"subject", "accent", "background", "language", "parameters"}) ? "no_parts" : "invalid_template"};
         }
@@ -575,13 +724,14 @@ std::optional<Template> ansekai::game_mail::read_code_design(const json &content
 {
     try
     {
-        if (!has_only(content, {"background", "card", "rows"}))
+        if (!has_only(content, {"background", "card", "font", "rows"}))
         {
             throw Refused{"invalid_template"};
         }
 
         Template read{.subject = {}, .languages = {"en"}, .language = "en", .background = color_of(content, "background", "#f6f3ee"), .card = color_of(content, "card", "#ffffff"), .parameters = {}, .rows = {}};
 
+        read.font = font_of(content);
         read_rows(content, read, true);
 
         // All of the words and each of them once, a mail without its code or without the line for who never asked for it isn't one
@@ -667,7 +817,8 @@ json ansekai::game_mail::template_json(const Template &content)
             const Kind &kind = kind_of(part.type);
             json one = {{"type", std::string(kind.name)}};
 
-            for (const auto &[name, value] : {std::pair<const char *, const std::string &>{"url", part.url}, {"image", part.image}, {"role", part.role}, {"ink", part.ink}, {"fill", part.fill}})
+            for (const auto &[name, value] : {std::pair<const char *, const std::string &>{"url", part.url}, {"image", part.image}, {"role", part.role}, {"font", part.font}, {"ink", part.ink}, {"fill", part.fill},
+                                             {"dots", part.dots}, {"eyes", part.eyes}, {"accent", part.accent}})
             {
                 if (!value.empty())
                 {
@@ -682,7 +833,11 @@ json ansekai::game_mail::template_json(const Template &content)
 
             for (const Number &number : kind.numbers)
             {
-                one[std::string(number.name)] = part.*number.place;
+                // A picture without a height of its own says nothing about it, like before there was one
+                if (part.type != Part::Type::Image || number.place != &Part::height || part.height > 0)
+                {
+                    one[std::string(number.name)] = part.*number.place;
+                }
             }
 
             if (part.type != Part::Type::Line && part.type != Part::Type::Space)
@@ -702,6 +857,11 @@ json ansekai::game_mail::template_json(const Template &content)
     }
 
     json saved = {{"background", content.background}, {"card", content.card}, {"rows", rows}};
+
+    if (!content.font.empty())
+    {
+        saved["font"] = content.font;
+    }
 
     // The words of a mail with a code are of this server, and so is everything that is about them
     if (codes)
@@ -817,7 +977,7 @@ std::optional<std::map<std::string, std::string>> ansekai::game_mail::read_value
 
         bytes += value ? value->size() : 0;
 
-        if (!value || bytes > kMaxValues)
+        if (!value || bytes > kMaxValues || (parameter.kind == ParameterKind::Picture && !picture_from(*value, parameter.sample)))
         {
             wrong = "bad_param";
             return std::nullopt;
@@ -826,12 +986,13 @@ std::optional<std::map<std::string, std::string>> ansekai::game_mail::read_value
         values.emplace(parameter.name, *value);
     }
 
-    // The value of a link stays in its place of the address, ".." would lead to another page and a very long one to none
+    // The value of a link stays in its place of the address, ".." would lead to another page and a very long one to none. And a QR code holds a code or an
+    // address, whatever the values are
     auto bad = [&](const Part &part)
     {
         try
         {
-            return part.type == Part::Type::Button && steps_out(filled_url(part.url, content.parameters, values));
+            return part.type == Part::Type::Qr ? !filled_qr(part.url, content.parameters, values) : !part.url.empty() && steps_out(filled_url(part.url, content.parameters, values));
         }
         catch (const TooLarge &)
         {
@@ -839,17 +1000,18 @@ std::optional<std::map<std::string, std::string>> ansekai::game_mail::read_value
         }
     };
 
-    if (std::ranges::any_of(content.rows | std::views::join, bad))
-    {
-        auto link = std::ranges::find(content.parameters, ParameterKind::Link, &Parameter::kind);
-
-        wrong = "bad_param";
-        name = link != content.parameters.end() ? link->name : "";
-
-        return std::nullopt;
-    }
-
     name.clear();
+
+    for (const Part &part : content.rows | std::views::join)
+    {
+        if (bad(part))
+        {
+            each_piece(part.url, content.parameters, [](std::string_view) {}, [&name](const Parameter &parameter) { name = name.empty() ? parameter.name : name; });
+            wrong = "bad_param";
+
+            return std::nullopt;
+        }
+    }
 
     return values;
 }

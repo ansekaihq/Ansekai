@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { Empty } from "@/components/ui/empty";
 import type { DataAccess } from "@/lib/auth";
 import { playerName, timeAgo, toneOf, typeOf } from "@/lib/format";
 
@@ -11,7 +13,7 @@ import { ValueEditor, type Editing } from "../value-editor";
 
 type Player = { id: string; email: string; createdAt: string; lastSignInAt: string | null }; // email is named for a guest when it arrives
 
-type Page = { players: Player[]; total: number; perPage: number };
+type Page = { players: Player[]; total: number; perPage: number; search: string }; // It belongs to a search, the next one has its answer later
 
 export type Entry = {
   key: string;
@@ -79,9 +81,9 @@ export function DataBrowser({ gameId }: { gameId: string }) {
           throw new Error(`Loading failed with ${response.status}`);
         }
 
-        const answer = (await response.json()) as Page;
+        const answer = (await response.json()) as Omit<Page, "search">;
 
-        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
+        setPage({ ...answer, search, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
         setFailed(false);
       })
       .catch((error: Error) => {
@@ -118,12 +120,33 @@ export function DataBrowser({ gameId }: { gameId: string }) {
     return () => controller.abort();
   }, [gameId, playerId, version]);
 
+  // Two empty halves beside each other say less than one place that tells what comes
+  if (page?.total === 0 && page.search === "" && search === "" && typed === "") {
+    return (
+      <Empty
+        card
+        icon={
+          <>
+            <circle cx="9" cy="8" r="3.500" />
+            <path d="M3 19c.5-3.500 3-5 6-5s5.500 1.500 6 5M16 5a3 3 0 010 6M17.500 14.500c2 .5 3.200 2 3.500 4.500" />
+          </>
+        }
+        title="No players yet"
+        action={
+          <Link href={`/dashboard/games/${gameId}/sdk`}>Connect your game</Link>
+        }
+      >
+        Everybody who signs up or plays as a guest shows up here, with what your game saved for them.
+      </Empty>
+    );
+  }
+
   return (
     <div className={styles.dataShell}>
       <aside className={styles.dataPlayers} aria-label="Players">
         <Search label="Search by email" value={typed} onChange={setTyped} />
 
-        {page?.players.length === 0 && <p className={styles.hint}>{search ? "No user matches this search." : "No users yet."}</p>}
+        {page?.players.length === 0 && page.search !== "" && <p className={styles.hint}>No player matches this search.</p>}
 
         <ul className={styles.playerList}>
           {page?.players.map((item) => (
@@ -167,8 +190,6 @@ export function DataBrowser({ gameId }: { gameId: string }) {
       </aside>
 
       <section className={styles.dataMain} aria-label="Saved data">
-        {!player && <p className={styles.none}>{page ? "Players show up here when they sign up." : ""}</p>}
-
         {player && (
           <>
             <div className={styles.dataHero}>
@@ -191,7 +212,19 @@ export function DataBrowser({ gameId }: { gameId: string }) {
               </button>
             </div>
 
-            {entries?.length === 0 && <p className={styles.none}>Nothing is saved for this player yet.</p>}
+            {entries?.length === 0 && (
+              <Empty
+                icon={
+                  <>
+                    <ellipse cx="12" cy="6" rx="7" ry="3" />
+                    <path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3" />
+                  </>
+                }
+                title="Nothing saved yet"
+              >
+                What your game or your plugins save for this player shows up here. You can add a key yourself too.
+              </Empty>
+            )}
             {entries && entries.length > 0 && shown.length === 0 && <p className={styles.none}>No key matches this filter.</p>}
 
             {shown.length > 0 && (

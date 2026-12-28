@@ -36,6 +36,7 @@ click -> toggle(name) -> picked = next (iyimser)
 
 Deploy key oluşturma:
 ```
+"New key", hiç anahtar yokken "Make the first one" (components/ui içindeki Empty) -> make() -> pencere
 form submit -> create() -> POST /api/deploy-keys/create {gameId,name,scopes}
             -> keys += answer.key ; secret = answer.secret -> pencere kopyalama görünümüne geçer
 Done/kapat -> secret sonsuza dek kaybolur (sunucuda yalnızca hash kalır)
@@ -75,7 +76,7 @@ Tarayıcı tek thread'lidir. Tek sıralama kuralı `saving` promise zinciridir; 
 
 ## Güvenlik sınırları
 
-Tarayıcı, uygulatması gereken hiçbir şeye güvenmez: sunucu ad, scope, anahtar sayısı (20), bölge sayısı (planın üst sınırı), bilinmeyen bölge ve oyuna erişimi doğrular. Arayüz yalnızca yönlendirir (kapalı düğmeler, hata metinleri). Deploy key yalnızca kendi oyununa ve kendi scope'larıyla erişir. Secret, panodan başka yolla React state'inden çıkmaz. Bir e-posta parolası sunucuya bir kez gider ve orada tek bir sunucu, port ve kullanıcı adı için kilitli tutulur, bunlardan biri değişince yeniden sorulur. E-posta hesaplarının route'ları yalnızca oturum açmış sahibi kabul eder, deploy key oraya giremez. Backend'in diğer route'larda sahipliği kontrol edip etmediği backend kodundadır (unclear: bu belge için okunmadı).
+Tarayıcı, uygulatması gereken hiçbir şeye güvenmez: sunucu ad, scope, anahtar sayısı (20), bölge sayısı (planın üst sınırı), bilinmeyen bölge ve oyuna erişimi doğrular. Arayüz yalnızca yönlendirir (kapalı düğmeler, hata metinleri). Deploy key yalnızca kendi oyununa ve kendi scope'larıyla erişir. Secret, panodan başka yolla React state'inden çıkmaz. Bir e-posta parolası sunucuya bir kez gider ve orada tek bir sunucu, port ve kullanıcı adı için kilitli tutulur, bunlardan biri değişince yeniden sorulur. Form parolanın kilitli tutulduğunu söyler ve posta kutusunun parolası yerine yalnızca gönderebilen bir anahtar önerir. E-posta hesaplarının route'ları yalnızca oturum açmış sahibi kabul eder, deploy key oraya giremez. Backend'in diğer route'larda sahipliği kontrol edip etmediği backend kodundadır (unclear: bu belge için okunmadı).
 
 ## Performans sınırları
 

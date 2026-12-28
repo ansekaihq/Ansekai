@@ -13,9 +13,12 @@ Words: an **account** is one mail address of a developer with its server and log
 | Connection | `smtp.hpp`, `smtp.cpp` | One talk with one mail server over libcurl, `Watch` ends sockets whose time is over |
 | Letter | `letter.hpp`, `letter.cpp` | Writes the bytes of a mail, the words of the mails with codes and of a test |
 | Template | `template.hpp`, `template.cpp` | Reads and checks a template and the design of a mail with a code, picks the language of a mail |
-| Page | `page.cpp` | Writes the HTML and the text of a mail, with the lines below it |
-| Filling | `filling.hpp`, `filling.cpp` | Puts values into texts and addresses, compares colors |
+| Page | `page.cpp` | Writes the HTML and the text of a mail, with the lines below it, and knows the fonts |
+| Filling | `filling.hpp`, `filling.cpp` | Puts values into texts, addresses and QR codes, compares colors |
 | Picture | `picture.cpp` | Cleans a PNG |
+| Pixels | `pixels.hpp`, `pixels.cpp` | Reads and writes the points of a PNG with zlib, cuts a picture and makes it smaller |
+| QR code | `qr.hpp`, `qr.cpp`, `qr_picture.cpp` | Turns a text into a QR code and draws it, with a logo in its middle |
+| Drawing | `drawing.cpp` | Makes the pictures one mail carries, and keeps what the next mail needs again |
 | Templates | `templates.hpp`, `templates.cpp` | Templates, versions, pictures and the designs of the mails with codes in the database |
 | Accounts | `accounts.hpp`, `accounts.cpp` | The mail accounts of a game and their locked passwords |
 | Order | `order.hpp`, `order.cpp` | `ansekai.mail.send` of server code: every check, then a row in the queue |
@@ -114,11 +117,21 @@ POST /api/game/mail/template/save              POST /api/game/mail/codes/save
         v                                              v
   mail_template_versions, a new version          mail_code_designs, one row for each kind
         |                                              |
+        +-- drawn (drawing.cpp): the pictures of both -+
+        |                                              |
         v                                              v
   write_template (page.cpp)                      write_code (page.cpp)
 ```
 
-The preview, a test and the mail itself come from the same two functions.
+The preview, a test and the mail itself come from the same three functions.
+
+Pictures come into a mail in three ways:
+
+- **In the mail.** It travels as a PNG and the HTML names it with `cid:`. When the part has a height, the server cuts the middle of it to that shape. The preview gets it whole, a browser cuts it by itself.
+- **From an address.** The `url` of the part, with parameters behind the host, or one parameter of the kind `picture` that is the whole address. The mail app loads it when the player opens the mail, and cuts it when the part has a height.
+- **A QR code.** The server draws it as a PNG with its shapes, its colors and a logo. It holds a link or a code. One with a parameter in it is drawn for each player.
+
+What is the same in the mails of all players, a cut picture, a small logo or a QR code without a parameter, is made once and kept in memory.
 
 A template in the database is checked again whenever it is read. Two forms lie there: rows with languages, and the list of parts with one language that 1.21.0 saved. `read_template` takes both.
 
@@ -145,6 +158,7 @@ POST /api/mail/choices?t=...   what = template | address, wish = stop | allow
 | Tickets of codes | `player_codes` (module players) | A day, the mails of a day are counted from them |
 | Minutes, refused logins, accounts with nothing to send | memory (`Sender`) | Until the server stops |
 | Test server, address of the site | memory, set by `configure` | Until the server stops |
+| Cut pictures, small logos, QR codes that are the same for all | memory (`Kept` in `drawing.cpp`) | 16 MB together, what was used longest ago goes first. Until the server stops |
 
 Migrations: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.sql`, `191_mail_refusals.sql`, `192_mail_template_images.sql`, `193_mail_queue.sql`, `194_mail_accounts_apart.sql`, `197_mail_languages.sql`. All rows are on the home of the game.
 
@@ -155,6 +169,7 @@ A row of `game_mails` has one of four states: `waiting`, `sent`, `unsure` (the s
 - One thread (`game_mail::run`, started in `main.cpp`) does everything with the database. The threads that send never touch it, so a slow mail server holds no connection of the database and no transaction is open while a mail is sent.
 - 48 threads for accounts that answer fast, 16 for new accounts and those that took 5 seconds or more, 8 for tests. A slow server only meets other slow ones.
 - `Sender::done_mutex` guards the list of finished jobs. The global `mutex` guards the test server and the flag of `wake`. `Watch` has a mutex of its own for its 256 places.
+- QR codes are drawn and pictures are cut in the thread that sends the mail, or in the one of a request for a preview. The one thread that takes mails for all games only hands on what they are made of. `Kept` in `drawing.cpp` has a mutex around its map, it is free while a picture is made.
 - A clock thread calls `Watch::look` every second. A cleaning thread runs `clean` once a minute with its own connection.
 - The transactions of the sender wait at most 1 second for a row and 5 seconds for a statement (`kPatience`). `settle` takes the row of the account first with `NOWAIT`: a job whose account somebody holds is written down in the next round, the others don't wait for it.
 - Changes of accounts and templates of one game stand in one line (`db::line_up` with `game mail <game>`), so counts and the main account are right.
@@ -174,6 +189,8 @@ A row of `game_mails` has one of four states: `waiting`, `sent`, `unsure` (the s
 | The database is away | The results stay in memory and are written down later |
 | A result the database never takes | The mails that may have arrived become `unsure` and never go out again |
 | A mail waits in a language its template doesn't have | It goes out in the first language of the template |
+| A picture with a height can't be taken apart here, like one with sixteen bits for a color | It goes out as it is, the mail app cuts it |
+| The logo of a QR code isn't there | The code goes out without it, it can be read the same |
 | An account is removed | Mails that wait fail, one on its way is `unsure` and keeps its key until its result is known |
 | The key file is another one | No password opens, the account rests an hour with the stage `password` and no connection is made |
 | The server stops | It takes no new mails, those on their way have 8 seconds, what didn't start waits in its rows |
@@ -185,8 +202,11 @@ A row of `game_mails` has one of four states: `waiting`, `sent`, `unsure` (the s
 - **The password.** It is locked with AES-256-GCM under the key file of the server, together with the id of the account, the host, the port and the user name (`locked_text`). `login_of` opens it only for exactly these. It is in no answer of any route.
 - **Where a socket goes.** The address of every socket is looked at when it opens (`open_socket`, `may_connect`): only IPv4 of the public internet, one address for one mail. What the name said before counts for nothing.
 - **What a mail server may do.** TLS 1.2 or newer with a certificate of that name is needed before the login, answers from before the TLS are forgotten, only PLAIN and LOGIN are spoken, and a server that asks for no login gets no text. A talk has 30 seconds, the answer to the text 120, all answers to one mail 64 KiB. Its words are never shown or kept, only three digits.
-- **What goes into a mail.** Every address, line and name passes `forms.cpp` when it is saved and again in `write_letter`. Every body is base64. HTML is written in `page.cpp` only and every text goes through `html_text`. A look is a color of six digits, a number with limits or one of a few fixed words, nothing else reaches a style. A value of the kind `player` gets marks that keep it from turning into a link. Pictures are PNG inside of the mail, nothing is loaded from anywhere.
-- **The words of the mails with codes.** They are of the server and in no table. A design takes no text of the developer and no parameter. It has each of the five words exactly once, with enough contrast to the color behind it (`kReadable`), and pictures and spaces can't push them far apart (`kFarthestApart`).
+- **What goes into a mail.** Every address, line and name passes `forms.cpp` when it is saved and again in `write_letter`. Every body is base64. HTML is written in `page.cpp` only and every text goes through `html_text`. A look is a color of six digits, a number with limits or one of a few fixed words like the name of a font, nothing else reaches a style. A value of the kind `player` gets marks that keep it from turning into a link.
+- **Where a picture comes from.** It is a PNG inside of the mail, or it lies at an `https` address on a host the developer named. A value can be a whole address only as a parameter of the kind `picture`, and only on the host of its sample (`picture_from`).
+- **What a QR code holds.** The camera of a phone opens whatever looks like an address. So a code holds a link to a host of the developer with values of the kind `link` behind it, or a text of letters, digits, spaces, `-` and `_`. It is looked at again with the values in it (`filled_qr`). What a player typed never gets in, and what a code holds stands in the alt of its picture and in the text version of the mail.
+- **Pictures the server takes apart.** `read_png` looks at the sides first, 1200 points at most, and unpacks to exactly the bytes they ask for or not at all.
+- **The words of the mails with codes.** They are of the server and in no table. A design takes no text of the developer, no parameter, no QR code and no picture from an address. It has each of the five words exactly once, with enough contrast to the color behind it (`kReadable`), and pictures and spaces can't push them far apart (`kFarthestApart`).
 - **Pictures in the panel.** `GET /api/game/mail/image` gives a picture only to the owner in person. It is a PNG this server put together, sent with `nosniff` and a policy that runs nothing.
 - **What server code learns.** Never an address. Mails of code only go to an address the player proved, and never to one who said no.
 - **The links below a mail.** They have a random key of 256 bits, locked with a key of this server. Opening one changes nothing. It speaks of the mailbox the mail went to.
@@ -210,17 +230,24 @@ The whole picture with the other modules is in the [threat model](../../../THREA
 | Templates, pictures of a game | 50, 100 | `kMostTemplates`, `kMostImages` |
 | Parts, parts beside each other, parameters of a template | 30, 3, 20 | `kMaxParts`, `kMaxBeside`, `kMaxParameters` |
 | Languages, texts in one language, in all of them | 20, 64 KB, 160 KB | `kMaxLanguages`, `kMaxTexts`, `kMaxAllTexts` |
-| Pictures of a template, places they stand in | 3, 10 | `kMaxImages`, `kMaxPictures` |
-| A picture | 200 KB, 1200 points on each side, 1000 points high in the mail, 300 KB together in a mail | `kMaxImageBytes`, `kMaxPictureSide`, `kHighestPicture`, `kMaxImagesOfMail` |
+| Pictures of a template with the logos of its QR codes, places pictures stand in | 3, 10 | `kMaxImages`, `kMaxPictures` |
+| QR codes of a template, what one holds | 3, 200 bytes | `kMaxQrs`, `kMaxQrText` |
+| A picture | 200 KB, 1200 points on each side, 1000 points high in the mail | `kMaxImageBytes`, `kMaxPictureSide`, `kHighestPicture` |
+| The pictures of a template together, as they are stored and as the mail carries them | 300 KB | `kMaxImagesOfMail` |
+| The height a part gives a picture | 600 points | `kinds()` in `template.cpp` |
+| Contrast of a QR code to what is behind it | 3 at least, and darker | `kScannable` |
+| Pictures kept in memory | 16 MB | `kMaxKept` |
 | Pictures and spaces of a mail with a code | 700 points together | `kFarthestApart` |
 | A mail | 95 KB of HTML, 400 lines | `kMaxMail`, `kMaxLines` |
-| Panel, of one owner | 60 changes and 10 tests an hour, 240 designs, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes | `routes.cpp` |
+| Panel, of one owner | 60 changes and 10 tests an hour, 240 designs, 60 previews with a QR code, 120 looks and 600 pictures a minute, 120 saved templates in 10 minutes | `routes.cpp` |
 | Buttons of one link | 30 a minute | `kPresses` |
 
 ## 8. How it is tested
 
 - `backend/tests/game_mail_test.cpp`: the forms, the guard with both ends of the special ranges and their neighbours, the setting of the test server, templates of both forms with every wrong field, languages, looks, the words of the mails with codes, links, the size of a mail and pictures with every byte changed.
-- `backend/tests/e2e/game_mail.py`: seventeen tests with a real server, a mail server with bad habits (`mailserver.py`), the Web SDK and the native SDK. They cover accounts, sending, refused logins, codes, moving an address, templates, languages, the designs of the mails with codes, choices, a taken over account, a node, a server without limits, lanes, a stop, a removed account and names of templates.
+- `backend/tests/mail_pictures_test.cpp`: PNG written and read back, broken ones, cut and small ones, a QR code against the one of another library, each shape as a camera sees it, the pictures a mail carries, values that try to lead elsewhere, and each wrong field of a QR code, a font and a picture from an address.
+- `backend/tests/fuzz/picture_fuzz.cpp`: any bytes as a picture, taken apart, written again, cut and drawn into a QR code.
+- `backend/tests/e2e/game_mail.py`: eighteen tests with a real server, a mail server with bad habits (`mailserver.py`), the Web SDK and the native SDK. They cover accounts, sending, refused logins, codes, moving an address, templates, languages, the designs of the mails with codes, QR codes and pictures, choices, a taken over account, a node, a server without limits, lanes, a stop, a removed account and names of templates.
 - See [backend/tests/ARCHITECTURE.md](../../tests/ARCHITECTURE.md).
 
 ## 9. How to add or change
@@ -228,7 +255,8 @@ The whole picture with the other modules is in the [threat model](../../../THREA
 1. **A new part of a template.** Add it to `Part::Type`, to `kinds()` in `template.cpp` with its letters, looks and first values, and a case to `Writer::cell` in `page.cpp` for the HTML and the text. Every text goes through `html_text`. Add it to the unit test and to the editor of the panel, which draws the mail with the same numbers.
 2. **A new mail with a code.** Add the purpose in `players/codes.hpp`, its words in `code_words`, the type in the CHECK of `game_mails.type` with a new migration, and a case where `take` picks the address. `code_look` says which design it has, a design of its own needs a kind in `kCodeKinds` and in the CHECK of `mail_code_designs.kind`.
 3. **A new reason to refuse a mail of code.** Return it with `refuse` in `place` before the row is written, add its sentence in `log_line`, and put the word into the docs of the SDKs.
-4. **Another limit.** The constants are at the top of `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp` and `routes.cpp`. The number of accounts of a plan is in `auth/plans.cpp`.
+4. **Another limit.** The constants are at the top of `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` and `routes.cpp`, and in `qr.hpp`. The number of accounts of a plan is in `auth/plans.cpp`.
 5. **A new route of the mail page.** Use `caller_of` or `designer_of`, a rule with `too_often`, and `RouteMode::Blocking`. When it changes where mails go, add its path to `tell_owner`.
 6. **A new language for the lines below a mail.** A line in `kFoot` in `page.cpp`, and its name in `right_to_left` when it begins on the right.
 7. **A new column.** A new migration with the next number. A new table with a `game_id` also goes into `kTables` in `games/games.cpp`.
+8. **A new font or a new shape of a QR code.** A font is a line in `fonts()` in `page.cpp` and one in `mail/fonts.ts` of the panel. A shape is a name in `kQrDots` or `kQrEyes`, its drawing in `qr_picture.cpp`, and the same in `mail/qr-picture.tsx`. The unit test goes through all shapes.

@@ -10,7 +10,7 @@ Buradaki her komut projenin bir README'sinden, `CMakeLists.txt`'sinden, `package
 | --- | --- | --- |
 | Bütün C++ | Linux, CMake 3.25 ya da yenisi (Tsunagi, Kura), C++23 derleyicisi, Ninja | `Tsunagi/CMakeLists.txt`, `Tsunagi/README.md` |
 | Tsunagi | `liburing`. Linux 6.12 ve yenisinde test edilmiş | `Tsunagi/README.md` |
-| Sunucu | OpenSSL 3.2 ya da yenisi (kod bunu ister; deploy README'si QUIC için 3.5 gerektiğini söyler), libpq, libcurl, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3 ve DataStax `cassandra` sürücüsü | `backend/CMakeLists.txt`, `deploy/README.md` |
+| Sunucu | OpenSSL 3.2 ya da yenisi (kod bunu ister; deploy README'si QUIC için 3.5 gerektiğini söyler), libpq, libcurl, zlib, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3 ve DataStax `cassandra` sürücüsü | `backend/CMakeLists.txt`, `deploy/README.md` |
 | Sunucu (CMake'in kendisi indirir) | nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1, her biri SHA256 ile doğrulanır | `backend/ARCHITECTURE.md` |
 | Veritabanı | Yerelde çalışan PostgreSQL. Testler için `postgres` kullanıcısına güvenen bir tane | README |
 | Bir ağın kullanımı ve logları | ScyllaDB (tek sunucu onsuz olabilir, **testler ister**) | README |
@@ -99,7 +99,7 @@ ANSEKAI_FRONTEND_SECRET=... npm run dev     # http://localhost:3000 üzerinde a�
 ctest --test-dir backend/build --output-on-failure
 ```
 
-Bu on beş birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
+Bu on altı birim programı (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test` ve sanitizer yoksa `crashes_test`) ve `e2e`'yi çalıştırır (`backend/tests/CMakeLists.txt`).
 
 **e2e** testi `ansekai_test` adında bir veritabanı oluşturur ve siler, gerçek `ansekai`'yi, sahte bir Google'ı ve sahte bir mail sunucusunu başlatır ve gerçek istemcileri oynatır. Sadece bir kısmını çalıştırabilirsin (`backend/tests/e2e/__main__.py`):
 
@@ -114,7 +114,7 @@ E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # başka bir k
 
 ### Robot sürümü: sanitizer'lar ve fuzzer'lar
 
-`.github/scripts/backend-ci.sh` bir Debian 13 konteynerinin içinde çalışır (sunucunun ihtiyaç duyduğu OpenSSL 3.5 onda var) ve dört kipi vardır: `e2e`, `tsan` (ThreadSanitizer: bir veri yarışı koşuyu düşürür), `asan` (Address ve Undefined Behavior sanitizer'ları: kötü bir bellek erişimi, sızıntı ya da tanımsız davranış koşuyu düşürür) ve `fuzz` (fuzzer'ları derler ve `FUZZ_SECONDS` süresince çalıştırır). Fuzzer'lar `-DANSEKAI_FUZZ=ON` ile derlenir ve adları `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`.
+`.github/scripts/backend-ci.sh` bir Debian 13 konteynerinin içinde çalışır (sunucunun ihtiyaç duyduğu OpenSSL 3.5 onda var) ve dört kipi vardır: `e2e`, `tsan` (ThreadSanitizer: bir veri yarışı koşuyu düşürür), `asan` (Address ve Undefined Behavior sanitizer'ları: kötü bir bellek erişimi, sızıntı ya da tanımsız davranış koşuyu düşürür) ve `fuzz` (fuzzer'ları derler ve `FUZZ_SECONDS` süresince çalıştırır). Fuzzer'lar `-DANSEKAI_FUZZ=ON` ile derlenir ve adları `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` ve `picture_fuzz`.
 
 ### Deploy testi
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +47,11 @@ namespace ansekai::game_mail
 
     // The same for the address of a button, a value is one piece of it and nothing else
     std::string filled_url(const std::string &url, const std::vector<Parameter> &parameters, const std::map<std::string, std::string> &values);
+
+    // What a QR code holds: an address like the one of a button, or a code of letters and digits like ABCD-1234. Nothing when it came out as anything else, the
+    // camera of a phone opens whatever looks like an address
+    std::optional<std::string> filled_qr(const std::string &holds, const std::vector<Parameter> &parameters, const std::map<std::string, std::string> &values);
+    bool is_code(std::string_view text);
 
     // Does a filled address have a step that leads out of its folder, a browser follows it to another page
     bool steps_out(std::string_view url);

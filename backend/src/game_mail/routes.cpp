@@ -23,6 +23,7 @@
 #include <cctype>
 #include <charconv>
 #include <map>
+#include <ranges>
 #include <string>
 
 /**
@@ -44,6 +45,7 @@ using json = nlohmann::json;
 constexpr ansekai::limits::Rule kTests{ansekai::limits::Scope::AnyIp, 3600, 10, 0};
 constexpr ansekai::limits::Rule kSaves{ansekai::limits::Scope::AnyIp, 3600, 60, 0};
 constexpr ansekai::limits::Rule kDesigns{ansekai::limits::Scope::AnyIp, 60, 240, 0}; // The preview follows the typing
+constexpr ansekai::limits::Rule kDrawings{ansekai::limits::Scope::AnyIp, 60, 60, 0}; // A preview with a QR code is drawn by this server
 constexpr ansekai::limits::Rule kLooks{ansekai::limits::Scope::AnyIp, 60, 120, 0};
 constexpr ansekai::limits::Rule kPictures{ansekai::limits::Scope::AnyIp, 60, 600, 0}; // A browser keeps each of them
 constexpr ansekai::limits::Rule kTemplates{ansekai::limits::Scope::AnyIp, 600, 120, 0}; // Each is a new version
@@ -312,7 +314,15 @@ namespace
 
         auto reach = database.query("SELECT count(*) FILTER (WHERE email_verified_at IS NOT NULL), count(*) FROM players WHERE game_id = $1 AND email IS NOT NULL", {caller.game});
 
-        return {{"reach", {{"verified", std::stoll(*reach.front()[0])}, {"players", std::stoll(*reach.front()[1])}}}, {"templates", list}, {"codes", codes}, {"feet", feet}};
+        // The fonts say too that this server knows QR codes: while a network gets an update the panel may be newer than the home of a game
+        json fonts = json::array();
+
+        for (const auto &[name, style] : ansekai::game_mail::fonts())
+        {
+            fonts.push_back(name);
+        }
+
+        return {{"reach", {{"verified", std::stoll(*reach.front()[0])}, {"players", std::stoll(*reach.front()[1])}}}, {"templates", list}, {"codes", codes}, {"feet", feet}, {"fonts", fonts}};
     }
 
     Response show_templates(const Request &request)
@@ -558,7 +568,7 @@ namespace
             }
 
             auto words = ansekai::game_mail::code_words(kind, caller->game_name, "ABCDEFGH", language == "tr");
-            auto pictures = ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*design));
+            auto pictures = ansekai::game_mail::drawn(*design, {}, ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*design)), true);
 
             return {.body = shown(ansekai::game_mail::write_code(*design, words.words, words.subject, language == "tr" ? "tr" : "en", names_of(pictures)), pictures).dump()};
         }
@@ -570,12 +580,18 @@ namespace
             return error_response(400, wrong);
         }
 
-        auto pictures = ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*content));
+        if (std::ranges::any_of(content->rows | std::views::join, [](const auto &part) { return part.type == ansekai::game_mail::Part::Type::Qr; }) && too_often(kDrawings, "drawings", *caller, refusal))
+        {
+            return refusal;
+        }
+
+        auto samples = ansekai::game_mail::samples(*content);
+        auto pictures = ansekai::game_mail::drawn(*content, samples, ansekai::game_mail::images(database, caller->game, ansekai::game_mail::images_of(*content)), true);
         auto main = database.query("SELECT address FROM game_mail_accounts WHERE game_id = $1 AND is_main", {caller->game});
 
         try
         {
-            auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, ansekai::game_mail::samples(*content),
+            auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, samples,
                                                               names_of(pictures),
                                                               {.game = caller->game_name, .address = main.empty() ? "no-reply@example.com" : *main.front()[0], .link = "#"});
 

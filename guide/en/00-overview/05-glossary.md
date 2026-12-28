@@ -167,7 +167,7 @@ A **module** is one feature of a game that can be switched on or off, with a **m
 | **Static library / executable** | `ansekai_core` is a library of all the server code, `ansekai` the program that uses it |
 | **Unit test** | Tests one small function, no server, no network |
 | **E2E (end to end) test** | Starts the real server and plays real clients. `backend/tests/e2e` in Python |
-| **Fuzzing** | Feeding a program random garbage to find crashes. Six fuzzers: http request, luau, physics, websocket, wire, world |
+| **Fuzzing** | Feeding a program random garbage to find crashes. Seven fuzzers: http request, luau, physics, picture, websocket, wire, world |
 | **Sanitizer (ASan, UBSan, TSan, LSan)** | Tools built into the compiler that catch memory bugs, undefined behavior, data races and leaks while tests run |
 | **CI** | The robot on GitHub that builds and tests on every push |
 | **Soak** | A very long run to find slow leaks |

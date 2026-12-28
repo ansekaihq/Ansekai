@@ -20,6 +20,7 @@ ansekai_add_test(cache_test cache_test.cpp)
 ansekai_add_test(members_test members_test.cpp)
 ansekai_add_test(code_test code_test.cpp)
 ansekai_add_test(game_mail_test game_mail_test.cpp)
+ansekai_add_test(mail_pictures_test mail_pictures_test.cpp)
 
 # A build with a sanitizer keeps the signals for itself
 if(NOT TSUNAGI_SANITIZE)

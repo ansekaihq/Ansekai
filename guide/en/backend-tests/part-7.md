@@ -328,7 +328,7 @@ Proves templates and worlds together:
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — how the fuzzers are built
 
-Only used when clang and `ANSEKAI_FUZZ` are on. Comments show the commands. Defines the CMake function `ansekai_add_fuzzer(name)`: one executable from `name.cpp`, linked with `ansekai_core`, warnings on, linked with `-fsanitize=fuzzer`. It makes `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`. The comment mentions dictionaries `luau.dict` and `world.dict` and a seed folder `seeds/world`; the dictionaries and the seed folders exist next to the fuzzers (their contents are not covered here).
+Only used when clang and `ANSEKAI_FUZZ` are on. Comments show the commands. Defines the CMake function `ansekai_add_fuzzer(name)`: one executable from `name.cpp`, linked with `ansekai_core`, warnings on, linked with `-fsanitize=fuzzer`. It makes `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`. The comment mentions dictionaries `luau.dict` and `world.dict` and a seed folder `seeds/world`; the dictionaries and the seed folders exist next to the fuzzers (their contents are not covered here).
 
 ### `Ansekai/backend/tests/fuzz/check.hpp` — the `FUZZ_CHECK` macro
 
@@ -394,6 +394,19 @@ Picks one of 22 API calls: make a 3D or 2D world (`ansekai.physics.world`, `anse
 
 #### `LLVMFuzzerTestOneInput(data, size)`
 Generates up to 64 calls, each wrapped in `try(function() ... end)` (a `pcall`, so an error is just the API's answer and the next call goes on). Every third call goes to the per-tick part, the others at the top. The program ends with `ansekai.tick(...)` that runs the per-tick calls, steps all worlds with the tick seconds, and then checks a promise: every position, velocity and spin of a valid body must be finite, otherwise `ansekai.fail("fuzz-physics-not-finite")`. (Reason in the comment: a NaN in a position would go on to every player of the room.) Setting environment variable `FUZZ_PRINT` prints the generated source. Runs `fuzz::run_loop(source, 4, 1.0/60)`.
+
+### `Ansekai/backend/tests/fuzz/picture_fuzz.cpp` — fuzzes the pictures of mails
+
+A developer can put any file up as a picture for a mail, so the reader of PNG has to take every byte there is.
+
+#### `number(value)`, `chunk(name, data)`, `packed(lines)`
+A number of four bytes, a chunk of a PNG with its right sum, and lines packed with zlib.
+
+#### `file_of(input)`
+Picks by the first byte what the rest is: a whole file, the chunks of one that get their sums here, or the head and the lines of a small picture of 40 points on a side at most. So the fuzzer gets past the sums and past zlib, where most random bytes end.
+
+#### `LLVMFuzzerTestOneInput(data, size)`
+Gives the file to `clean_png` and `read_png`. Promises: what `clean_png` keeps is 1200 points on a side at most. A picture `read_png` takes has exactly the points its sides say, reads back the same after `write_png`, and `cut_to` gives one with at least one point and the right number of bytes. The first bytes of the input (`kMaxQrText`) are also the text of a QR code. With a short input that is a picture too, the picture is drawn into that code as its logo, and the result reads back the same. No dictionary and no seeds: `file_of` writes good heads by itself.
 
 ### `Ansekai/backend/tests/fuzz/websocket_fuzz.cpp` — fuzzes the WebSocket frame reader
 
@@ -463,6 +476,7 @@ Each is a one-line hostile script, a starting point for the fuzzer:
 | Fuzz tick | budget 50 ms, rate 60, ticks 3 or 4 | `run_loop` |
 | `luau_fuzz` input limit | 4096 bytes | larger returns 0 |
 | `physics_fuzz` calls | at most 64 | per input |
+| `picture_fuzz` drawing | input under 60 bytes | a longer one makes a QR code too, but it isn't drawn |
 | Wire tags | 0 null, 1 false, 2 true, 3 int, 4 double, 5 text, 6 list, 7 map, 8 vector | `wire_value` |
 | Room packet kinds | `0x81` request, `0x91` reply, `0x92` event, `0x85` move, `0x95` snapshot | Player class |
 | `FUZZ_PRINT` | environment variable | prints the generated or failing code |

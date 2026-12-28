@@ -8,7 +8,7 @@ Sign the [Contributor License Agreement](CLA.md) once, in your first pull reques
 
 ## Setup
 
-Tsunagi and Kura sit next to Ansekai (`../Tsunagi`, `../Kura`) as in CI. You need a C++ compiler with C++23 (clang++), CMake, Ninja, OpenSSL 3.5, liburing, libpq, libcurl, Node 24 and a local PostgreSQL that trusts the `postgres` user. `deploy/install.sh` names the exact versions of every library and CI builds in Debian 13; the README has the quick start.
+Tsunagi and Kura sit next to Ansekai (`../Tsunagi`, `../Kura`) as in CI. You need a C++ compiler with C++23 (clang++), CMake, Ninja, OpenSSL 3.5, liburing, libpq, libcurl, zlib, Node 24 and a local PostgreSQL that trusts the `postgres` user. `deploy/install.sh` names the exact versions of every library and CI builds in Debian 13; the README has the quick start.
 
 ## Build
 

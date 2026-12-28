@@ -1,8 +1,8 @@
-# backend-tests — part 8: http, limits, link, realtime, rooms, shares, thread pool and tokens tests
+# backend-tests — part 8: http, limits, link, mails, realtime, rooms, shares, thread pool and tokens tests
 
 ## What this part is
 
-Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers thirteen of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
+Ansekai is the game backend (a C++ server that gives games accounts, rooms, plugins, storage and so on). The folder `Ansekai/backend/tests` holds small test programs. This part covers fourteen of them: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` and `tokens_test.cpp`.
 
 Every file is its own program with its own `main()`. There is no test framework (no GoogleTest, no Catch). Each file defines the same macro `ANSEKAI_CHECK(condition)`. If the condition is false, it prints `file:line: check failed: <the condition text>` to stderr and calls `std::abort()`. It does not use `assert`, so it also works in release builds (where `assert` is switched off). The test functions sit in an anonymous namespace and `main()` calls them one by one. A non-zero exit (abort) means the test failed.
 
@@ -21,6 +21,7 @@ ctest
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
+  |-- mail_pictures_test -> QR codes, cut pictures, fonts and pictures from an address
   |-- members_test      -> waits between members that end in time, certificates, headers
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
@@ -29,7 +30,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `game_mail_test` prints `game mail tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
+Each program: `main()` runs its test functions in order. The first failed `ANSEKAI_CHECK` aborts the whole program. If all pass, `cache_test` and `http_test` print `ok`, `code_test` prints `code tests passed`, `crashes_test` prints `crashes tests passed`, `game_mail_test` prints `game mail tests passed`, `mail_pictures_test` prints `mail pictures tests passed`, `rooms_test` prints `rooms tests passed`, `shares_test` prints `shares tests passed`, `members_test` prints `members tests passed`, `thread_pool_test` prints `thread pool tests passed`, `link_test` prints `link tests passed`. The others print nothing and return 0.
 
 ## Files
 
@@ -174,6 +175,34 @@ The design of a mail with a code changes how it looks and never what it says. A 
 
 #### `pictures_are_only_pictures()`
 A PNG of one point: cut at every place or with any byte changed it is none, and nothing behind its end is kept.
+
+### `Ansekai/backend/tests/mail_pictures_test.cpp`: QR codes and pictures of mails
+
+Tests the pictures of [game_mail](../backend-game-mail/part-1.md#pixelshpp-and-pixelscpp-the-points-of-a-picture): `pixels.hpp`, `qr.hpp`, `drawing.cpp`, and the fonts, QR codes and addresses of pictures in `template.hpp`. No database.
+
+#### `painted(...)`, `with_sum(...)`, `png_with(...)`, `head_of(...)`, `card()`
+Private helpers: a picture of two colors or of noise, with clear points or without. A chunk, a file and a head of a PNG written by hand, always with right sums. `card()` is a template with two QR codes, a picture in two shapes and one from a parameter.
+
+#### `pictures_come_back()`
+What `write_png` writes reads back the same, for each of the ways it can write, and `clean_png` changes nothing in it.
+
+#### `broken_pictures_are_none()`
+Files whose sums are right and whose content isn't: more points than there are bytes, too many bytes, sides of 0 and 1201, sixteen bits, steps, a kind and a filter that don't exist, a color the palette doesn't have, a file that is cut, and one with two heads. `read_png` takes none of them.
+
+#### `pictures_get_a_shape()`
+`cut_to` takes the middle, also of a picture that is one point high. `fit_into` keeps the shape of a wide picture and leaves clear points above and below it.
+
+#### `codes_are_right()`
+The QR code of `ABCD-1234` square by square, as another library makes it with the same mask. An empty text and one over `kMaxQrText` give nothing. A strong code is never smaller than a weak one, for every length.
+
+#### `codes_can_be_seen()`
+Every shape of squares with every shape of corners, with a logo and without. In the middle of each square the picture has to be as dark as the code says. A logo may hide a twentieth of the squares, and a round corner may lose its edges.
+
+#### `mails_carry_them()`
+`drawn` gives four pictures for `card()`: two QR codes, the picture whole and the same one cut. The preview gets the cut one whole, and without its logo a QR code still is one. The HTML and the text have what the codes hold. Then a list of values that lead elsewhere, each `bad_param` with the name of its parameter.
+
+#### `only_what_a_camera_can_read()`
+Each wrong field of a QR code, a font, a height and an address of a picture with its word. A fourth QR code is `too_many_qrs`. The design of a mail with a code takes a font, but neither a QR code nor a picture from an address. A design that uses no font is saved without that field.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router and response head
 
@@ -512,6 +541,7 @@ Runs the five tests.
 | `ThreadPool(4, {32, 4, 8, 2})` | threads, queue, lane, group, running | the pool of `group_limits` |
 | `ThreadPool(4, {32, 8, 16, 0, 2})` | the same, then `lane_running` | the pool of `lane_threads` |
 | `kClaims` | game, player, session, 1000, 2000 | claims used for token tests |
+| `kMaxQrText` | 200 bytes | the longest text of a QR code, `codes_are_right` tries every length |
 
 ## Things that bite
 

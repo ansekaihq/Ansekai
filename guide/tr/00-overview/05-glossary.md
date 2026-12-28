@@ -167,7 +167,7 @@ Bir **modül**, bir oyunun açılıp kapatılabilen tek özelliğidir ve ona nas
 | **Statik kütüphane / çalıştırılabilir** | `ansekai_core` bütün sunucu kodunun kütüphanesi, `ansekai` onu kullanan program |
 | **Birim test** | Tek küçük bir fonksiyonu sınar, sunucu yok, ağ yok |
 | **E2E (uçtan uca) test** | Gerçek sunucuyu başlatır ve gerçek istemcileri oynatır. `backend/tests/e2e`, Python |
-| **Fuzzing** | Çökmeleri bulmak için bir programa rastgele çöp vermek. Altı fuzzer: http request, luau, physics, websocket, wire, world |
+| **Fuzzing** | Çökmeleri bulmak için bir programa rastgele çöp vermek. Yedi fuzzer: http request, luau, physics, picture, websocket, wire, world |
 | **Sanitizer (ASan, UBSan, TSan, LSan)** | Testler çalışırken bellek hatalarını, tanımsız davranışı, veri yarışlarını ve sızıntıları yakalayan derleyiciye gömülü araçlar |
 | **CI** | Her push'ta derleyen ve test eden GitHub robotu |
 | **Soak** | Yavaş sızıntıları bulmak için çok uzun bir çalıştırma |

@@ -10,7 +10,7 @@ Every command here was copied from a README, a `CMakeLists.txt`, a `package.json
 | --- | --- | --- |
 | Everything C++ | Linux, CMake 3.25 or newer (Tsunagi, Kura), a C++23 compiler, Ninja | `Tsunagi/CMakeLists.txt`, `Tsunagi/README.md` |
 | Tsunagi | `liburing`. Linux 6.12 or newer was tested | `Tsunagi/README.md` |
-| The server | OpenSSL 3.2 or newer (the code asks for it; the deploy README says QUIC needs 3.5), libpq, libcurl, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3, and the DataStax `cassandra` driver | `backend/CMakeLists.txt`, `deploy/README.md` |
+| The server | OpenSSL 3.2 or newer (the code asks for it; the deploy README says QUIC needs 3.5), libpq, libcurl, zlib, libngtcp2 + libngtcp2_crypto_ossl + libnghttp3, and the DataStax `cassandra` driver | `backend/CMakeLists.txt`, `deploy/README.md` |
 | The server (downloaded by CMake itself) | nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1, each verified by SHA256 | `backend/ARCHITECTURE.md` |
 | The database | PostgreSQL running locally. For tests, one that trusts the `postgres` user | README |
 | Usage and logs of a network | ScyllaDB (a single server can go without it, **the tests need it**) | README |
@@ -99,7 +99,7 @@ Open `http://localhost:3000` on the machine itself. The setup asks for the langu
 ctest --test-dir backend/build --output-on-failure
 ```
 
-That runs fifteen unit programs (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
+That runs sixteen unit programs (`http_test`, `auth_test`, `limits_test`, `tokens_test`, `realtime_test`, `rooms_test`, `billing_test`, `thread_pool_test`, `link_test`, `shares_test`, `cache_test`, `members_test`, `code_test`, `game_mail_test`, `mail_pictures_test`, and `crashes_test` without a sanitizer) and `e2e` (`backend/tests/CMakeLists.txt`).
 
 The **e2e** test creates and drops a database named `ansekai_test`, starts the real `ansekai`, a fake Google and a fake mail server, and plays real clients. You can run only part of it (`backend/tests/e2e/__main__.py`):
 
@@ -114,7 +114,7 @@ E2E_SLOT=1 python3 backend/tests/e2e backend/build/ansekai        # a second run
 
 ### The robot version: sanitizers and fuzzers
 
-`.github/scripts/backend-ci.sh` runs inside a Debian 13 container (its OpenSSL 3.5 is what the server needs) and has four modes: `e2e`, `tsan` (ThreadSanitizer: a data race fails the run), `asan` (Address and Undefined Behavior sanitizers: a bad memory access, a leak, undefined behavior fails the run) and `fuzz` (builds and runs the fuzzers for `FUZZ_SECONDS`). The fuzzers are built with `-DANSEKAI_FUZZ=ON` and are named `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`.
+`.github/scripts/backend-ci.sh` runs inside a Debian 13 container (its OpenSSL 3.5 is what the server needs) and has four modes: `e2e`, `tsan` (ThreadSanitizer: a data race fails the run), `asan` (Address and Undefined Behavior sanitizers: a bad memory access, a leak, undefined behavior fails the run) and `fuzz` (builds and runs the fuzzers for `FUZZ_SECONDS`). The fuzzers are built with `-DANSEKAI_FUZZ=ON` and are named `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` and `picture_fuzz`.
 
 ### The deploy test
 

@@ -25,7 +25,7 @@ maildeki oyuncu   -> choices.cpp -> mail_refusals
 ```
 
 - **Kim çağırır.** `src/main.cpp` (`configure`, `run`, route'lar), `src/players/codes.cpp` (`code_account`, `add_code`, `wake`), `src/players/routes.cpp` (`strict_address`), `src/plugins/vm.cpp` (`place`, `log_line`), `src/rooms/remote_data.cpp` (`log_line`), `src/network/homes.cpp` (`tell_owner`, `forget_logins`), `src/games/routes.cpp` (`forget_logins`).
-- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `content::valid_language`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim) ve libcurl.
+- **Neyi çağırır.** `db::Database`, `db::Transaction` ve `db::line_up`, `site::secrets` (parolayı kilitler, anahtar yapar), `site::settings`, `auth::find_plan`, `players::codes::code_of`, `content::valid_language`, `core::ThreadPool`, `core::crashes`, `limits::Limiter`, `mail::send_to_user` (sahibe bildirim), libcurl ve zlib.
 - **Hangi sunucuda.** Her şey oyunun home'undadır. Bir node'daki oyun için main panelin isteklerini iletir ve sahibe bildirimi gönderir. Başka bir sunucudaki oda home'a sorar.
 
 ## Dosyalar
@@ -37,9 +37,13 @@ maildeki oyuncu   -> choices.cpp -> mail_refusals
 | `smtp.hpp`, `smtp.cpp` | `Watch`, `Connection`, `Outcome` | [bölüm 1](part-1.md#smtphpp-ve-smtpcpp-tek-bir-mail-sunucusuyla-konuşma) |
 | `letter.hpp`, `letter.cpp` | Bir mailin baytları, kodların ve denemelerin sözleri | [bölüm 1](part-1.md#letterhpp-ve-lettercpp-bir-mailin-baytları) |
 | `template.hpp`, `template.cpp` | Şablonu okur ve kontrol eder, bir mailin dilini seçer | [bölüm 1](part-1.md#templatehpp-ve-templatecpp-parçalar-mail-olur) |
-| `page.cpp` | Bir mailin HTML'ini ve metnini yazar | [bölüm 1](part-1.md#pagecpp-bir-mailin-htmli-ve-metni) |
-| `filling.hpp`, `filling.cpp` | Metinlerdeki ve adreslerdeki değerler, renkler | [bölüm 1](part-1.md#fillinghpp-ve-fillingcpp-bir-metindeki-değerler-ve-renkler) |
+| `page.cpp` | Bir mailin HTML'ini ve metnini yazar, yazı tiplerini bilir | [bölüm 1](part-1.md#pagecpp-bir-mailin-htmli-ve-metni) |
+| `filling.hpp`, `filling.cpp` | Metinlerdeki, adreslerdeki ve QR kodlardaki değerler, renkler | [bölüm 1](part-1.md#fillinghpp-ve-fillingcpp-bir-metindeki-değerler-ve-renkler) |
 | `picture.cpp` | PNG temizler | [bölüm 1](part-1.md#picturecpp-temiz-bir-png) |
+| `pixels.hpp`, `pixels.cpp` | Bir PNG'nin noktalarını okur ve yazar, bir resmi keser ve küçültür | [bölüm 1](part-1.md#pixelshpp-ve-pixelscpp-bir-resmin-noktaları) |
+| `qr.hpp`, `qr.cpp` | Bir metni QR kodun karelerine çevirir | [bölüm 1](part-1.md#qrhpp-ve-qrcpp-bir-metin-qr-kod-olur) |
+| `qr_picture.cpp` | Bir QR kodu şekilleri, renkleri ve logosuyla çizer | [bölüm 1](part-1.md#qr_picturecpp-bir-qr-kodun-çizimi) |
+| `drawing.cpp` | Tek bir mailin taşıdığı resimleri yapar, sonraki mailin yeniden isteyeceğini saklar | [bölüm 1](part-1.md#drawingcpp-tek-bir-mailin-resimleri) |
 | `accounts.hpp`, `accounts.cpp` | Bir oyunun mail hesapları | [bölüm 2](part-2.md#accountshpp-ve-accountscpp-bir-oyunun-mail-hesapları) |
 | `templates.hpp`, `templates.cpp` | Saklanan şablonlar, sürümler, resimler, kodların görünümü | [bölüm 2](part-2.md#templateshpp-ve-templatescpp-veritabanında-şablonlar-ve-resimler) |
 | `order.hpp`, `order.cpp` | `ansekai.mail.send` | [bölüm 2](part-2.md#orderhpp-ve-ordercpp-sunucu-kodunun-bir-maili) |
@@ -47,7 +51,7 @@ maildeki oyuncu   -> choices.cpp -> mail_refusals
 | `sender.hpp`, `sender.cpp` | Kuyruk ve gönderen thread | [bölüm 2](part-2.md#senderhpp-ve-sendercpp-gönderen-thread) |
 | `routes.hpp`, `routes.cpp` | Panelin Mail sayfası ve bir oyunun ayarlarındaki Mail | [bölüm 2](part-2.md#routeshpp-ve-routescpp-paneldeki-mail-sayfası) |
 
-Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası ve `197_mail_languages.sql`. Testler: `backend/tests/game_mail_test.cpp` ve `mailserver.py` ile `backend/tests/e2e/game_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
+Başlıklar `backend/include/ansekai/game_mail/`, kaynaklar `backend/src/game_mail/` klasöründedir. Migration'lar: `188_game_mail.sql` ile `194_mail_accounts_apart.sql` arası ve `197_mail_languages.sql`. Testler: `backend/tests/game_mail_test.cpp`, `backend/tests/mail_pictures_test.cpp`, `backend/tests/fuzz/picture_fuzz.cpp` fuzzer'ı ve `mailserver.py` ile `backend/tests/e2e/game_mail.py`. Biletler ve kodların kendisi players modülündedir, bkz. [codes.cpp](../backend-players/part-1.md#backendsrcplayerscodescpp-biletler-ve-kodlar).
 
 Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md). İngilizce: [../../en/backend-game-mail/README.md](../../en/backend-game-mail/README.md).
 
@@ -61,7 +65,10 @@ Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mai
 - **Emin değil (`unsure`).** Mail sunucusu metnin tamamını aldı ve hiç cevap vermedi. Yalnız bir kod yeniden gider.
 - **Key.** Kod bir maile bir key verir; aynı key aynı oyuncuya bir ay boyunca ikinci kez bir şey göndermez.
 - **Diller.** Bir şablonun tek tasarımı ve en çok 20 dilde metinleri vardır. Kod bir dil ister, o dil yoksa ne olacağını şablon söyler: mail ilk dilde gider ya da `no_language` ile hiç gitmez.
-- **Satırlar.** Bir mailin parçaları satırlarda durur, en çok üçü yan yana. Her parçanın kendi görünümü vardır: renk, boyut, köşeler, boşluk, genişlik.
+- **Satırlar.** Bir mailin parçaları satırlarda durur, en çok üçü yan yana. Her parçanın kendi görünümü vardır: yazı tipi, renk, boyut, köşeler, boşluk, genişlik, yükseklik.
+- **Yazı tipleri.** Mailin tamamı ve bir parça için sabit bir ad listesi. Mail uygulamaları yazı tipi yüklemez, bu yüzden listede telefonlarla ve bilgisayarlarla gelenler vardır.
+- **QR kodlar.** Bir mail hiçbir şey çalıştırmaz, bu yüzden her birini sunucu bir PNG olarak çizer. Bir link ya da bir kod taşır. İçinde bir parametre varsa her oyuncu kendininkini alır.
+- **Bir resmin iki yeri.** Biri mailin içinde gider ve hemen oradadır. Diğeri bir `https` adresinde durur ve onu mail uygulaması yükler.
 - **Roller.** Kodlu bir mailin tasarımı, sunucunun her sözünün nerede durduğunu ve nasıl göründüğünü söyler, ne dediğini asla.
 - **Katı biçimler.** Her metin kaydedilirken ve gönderilirken kontrol edilir.
 - **Üç rakam.** Bir mail sunucusunun cevabından yalnız sayısı saklanır ve gösterilir.
@@ -72,6 +79,6 @@ Mimari: [backend/src/game_mail/ARCHITECTURE.tr.md](../../../backend/src/game_mai
 2. `order.cpp`: bir mailin bütün kurallarını görmenin en kısa yolu.
 3. `sender.cpp`: `run`, `look_for_mails`, `take`, `send_all`, `settle`.
 4. `smtp.cpp`: `send_once`, `hear`, `give`.
-5. `forms.cpp`, `template.cpp`, `page.cpp` ve `letter.cpp`: bir mail nasıl yazılır.
+5. `forms.cpp`, `template.cpp`, `drawing.cpp`, `page.cpp` ve `letter.cpp`: bir mail nasıl yazılır.
 6. `choices.cpp` ve `routes.cpp`.
 7. Hatalar, güvenlik ve sınırlar için [ARCHITECTURE.tr.md](../../../backend/src/game_mail/ARCHITECTURE.tr.md), sonra `backend/tests/e2e/game_mail.py`.

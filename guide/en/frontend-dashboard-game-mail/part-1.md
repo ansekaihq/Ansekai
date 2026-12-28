@@ -18,7 +18,7 @@ Mails go out through the account of the owner. Ansekai sends none of them throug
 /dashboard/games/G/mail                    (page.tsx, server component)
    getGame(G)  -> not found? redirect /dashboard
    '-- MailTemplates  (client)
-         GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet }
+         GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet, fonts }
          GET  /api/game/mail?id=G            -> { accounts, most, testTo }, for the note
          MailNote      -> link to /dashboard/games/G/settings?tab=mail
          a card        -> SmallMail, link to /mail/<id of the template> or /mail/<kind of the code>
@@ -81,49 +81,81 @@ All three links lead to the Mail tab of the settings.
 
 ### `mail-view.tsx`: a mail drawn in the panel
 
-The editor needs a mail one can click and type into, the list needs small pictures of it. So this file draws the parts with React, with the same numbers as `backend/src/game_mail/page.cpp`. What a player gets is always the mail of the server, the editor can show that one too.
+The editor needs a mail one can click and type into, the list needs small pictures of it. So this file, a client module, draws the parts with React, with the same numbers as `backend/src/game_mail/page.cpp`. What a player gets is always the mail of the server, the editor can show that one too.
 
 #### `pictureUrl(gameId, image)`
 The address of a picture of the game: `/api/game/mail/image?id=...&image=...`. Only the signed in owner gets it.
 
 #### `logical(align)` (private), `placeOf(part)`, `boxOf(part)`
-Styles of a part. `placeOf` is the space around it and where it stands in its place. `boxOf` is the part itself: the size and color of its letters, its fill, its corners. A button and a code box are as wide as their words, or as wide as their place with `wide`. `logical` turns left and right into the start and the end of a line, so a mail in Arabic or Hebrew is mirrored.
+Styles of a part. `placeOf` is the space around it and where it stands in its place. `boxOf` is the part itself: the size, color and font of its letters, its fill, its corners. A button and a code box are as wide as their words, or as wide as their place with `wide`. A code box without a font of its own has `mono`. A picture with a `height` fills this shape with its middle (`object-fit: cover`). `logical` turns left and right into the start and the end of a line, so a mail in Arabic or Hebrew is mirrored.
 
-#### `PartView({ part, gameId, children })`
-One part with `children` in place of its words: plain text in the list, a text one can type into in the editor. A picture part without a picture shows an icon in an empty box.
+#### `PartView({ part, gameId, parameters, children })`
+One part with `children` in place of its words: plain text in the list, a text one can type into in the editor. `parameters` are for what stands in `url`, their samples go into it:
+
+- A QR code is drawn by `QrPicture`. While it holds nothing it shows an example and is pale (`data-unset`).
+- A picture comes from the game (`pictureUrl`), or from its `url` when that is an `https` address with the samples in it.
+
+#### `Picture({ source, style })` (private)
+The `<img>` of a picture. Without an address, or when it doesn't load, an icon stands in an empty box. The request carries no referrer. Until the picture is there, its place is at least 90 points high.
 
 #### `withSamples(text, parameters)`
-Puts the samples of the parameters into a text. A `{name}` that is no parameter stays as it is.
+Puts the samples of the parameters into a text, an address or what a QR code holds. A `{name}` that is no parameter stays as it is.
 
 #### `SmallMail({ gameId, design, language, parameters, words })`
 A whole mail at 36 % of its size, cut off below. Nothing in it can be clicked and screen readers skip it. `words` are the ones of a mail with a code, they stand where a part has a `role`. Also used for the starts of a new template.
+
+### `fonts.ts`: the fonts of a mail
+
+#### `fonts`, `type Font`, `stackOf(font)`
+Mail apps load no fonts, so a mail can only use the ones a phone or a computer has already. `fonts` has twelve of them by name: `system`, `arial`, `verdana`, `trebuchet`, `rounded`, `georgia`, `times`, `palatino`, `impact`, `comic`, `courier` and `mono`. Each has a `label` for the page and a `stack`: the font, and behind it the nearest ones for the systems that don't have it.
+
+A mail keeps only the name. The server has the same list in `fonts()` in `page.cpp` and refuses every other name with `invalid_font`. `stackOf` gives the stack of a name, and the one of `system` when there is none.
+
+### `qr-picture.tsx`: a QR code drawn in the panel
+
+A mail runs nothing and most mail apps draw no SVG, so the server draws a QR code as a PNG (`backend/src/game_mail/qr_picture.cpp`). This file draws the same one as an SVG, with the same numbers. So it follows every change in the editor at once, without a request.
+
+#### `type QrDots`, `type QrEyes`, `quiet`, `hole`, `mostText`
+`QrDots` are the shapes of the squares: `square`, `soft` (a little round), `round` and `smooth` (they flow into each other). `QrEyes` are the shapes of the three large corners a camera looks for: `square`, `soft`, `round` and `drop` (it points to the middle). `quiet` are the 4 empty squares around the code. `hole` is the place of a logo, 22 % of a side and at least 5 squares. `mostText` is 200 bytes, a longer text is cut off here and refused by the server.
+
+#### `Corners`, `box`, `all` (private), `eyePath(shape, x, y, right, below)`, `dotsPath(shape, side, dark, from)`
+They write the paths of the SVG. `eyePath` is one of the three corners, a ring of seven squares with a box of three in it. `dotsPath` are all dark squares. The editor draws its buttons for the shapes with these two as well.
+
+#### `QrPicture({ holds, dots, eyes, ink, accent, fill, logo })`
+The whole code. `encode` of the library `uqr` says which squares are dark. Without a logo a code can still be read when 15 % of it is lost, with one it is a stronger code that can lose 30 %. The squares below the logo stay empty. The logo has round corners, with `square` squares it has sharp ones. An empty text shows the code of `https://yourgame.com`. The squares are worked out again only when the text, the shapes or the logo change (`useMemo`).
 
 ### `templates.ts`: what a mail is made of
 
 A plain module without React, used by both screens and by Kumi.
 
 #### `type Part` and its small types
-`PartType` is `heading`, `text`, `button`, `code`, `image`, `line` or `space`. `Texts` is one text for each language, like `{ en: "Hi", tr: "Selam" }`. A part has the fields its type has, the server refuses any other one:
+`PartType` is `heading`, `text`, `button`, `code`, `image`, `qr`, `line` or `space`. `Texts` is one text for each language, like `{ en: "Hi", tr: "Selam" }`. A part has the fields its type has, the server refuses any other one:
 
 | Field | Which types | Meaning | Values |
 |---|---|---|---|
 | `text` | heading, text, button, code, image | its words, of a picture what it shows | `Texts` |
 | `role` | heading, text and code of a mail with a code | which words of the server stand here | `what`, `code`, `life`, `not_you`, `game` |
-| `url` | button | where it leads | an `https` address |
-| `image` | image | the id of a picture | |
+| `url` | button, image, qr | where a button leads, where a picture lies that isn't in the mail, what a QR code holds | an `https` address, in a QR code also a code like `ABCD-1234` |
+| `image` | image, qr | the id of a picture, of a QR code the logo in its middle | |
 | `align` | all but line and space | where it stands in its place | `left`, `center`, `right` |
-| `ink` | heading, text, button, code | color of the letters | `#rrggbb` |
-| `fill` | button, code, line | color of the box or the line | `#rrggbb` |
+| `font` | heading, text, button, code | the font of its letters, without one it is the one of the mail, in a code box `mono` | a name of `fonts` |
+| `ink` | heading, text, button, code, qr | color of the letters or of the squares | `#rrggbb` |
+| `fill` | button, code, line, qr | color of the box or the line, or behind the QR code | `#rrggbb` |
+| `dots` | qr | the shape of its squares | `square`, `soft`, `round`, `smooth` |
+| `eyes` | qr | the shape of its three corners | `square`, `soft`, `round`, `drop` |
+| `accent` | qr | color of its three corners | `#rrggbb` |
 | `size` | heading, text, button, code | size of the letters | 11 to 44 |
-| `corners` | button, code, image | how round it is | 0 to 40 |
+| `corners` | button, code, image, qr | how round it is | 0 to 40 |
 | `above`, `below` | all but space | space around it | 0 to 80 |
-| `height` | line, space | how thick or how high | 1 to 12, 4 to 120 |
-| `width` | image | percent of its place | 10 to 100 |
+| `height` | line, space, image | how thick or how high, a picture without one has the height of its shape | 1 to 12, 4 to 120, up to 600 |
+| `width` | image, qr | percent of its place | 10 to 100, 20 to 100 |
 | `wide` | button, code | over its whole place | true or false |
 
+A picture has either `image` or `url`. In a mail with a code it has `image`.
+
 #### `Parameter`, `Design`, `Content`, `Template`, `Listed`
-- `ParameterKind`: `text` (the code wrote it), `player` (a player typed it), `link` (the end of an address). `Parameter` is `{ name, kind, sample, most }`: `sample` stands in the preview, `most` is how many letters the value can have.
-- `Design` is what a mail looks like: `background`, `card` (the color behind the parts) and `rows`, each with up to three parts.
+- `ParameterKind`: `text` (the code wrote it), `player` (a player typed it), `link` (the end of an address), `picture` (the whole address of a picture, from the same host as its `sample`). `Parameter` is `{ name, kind, sample, most }`: `sample` stands in the preview, `most` is how many letters the value can have.
+- `Design` is what a mail looks like: `background`, `card` (the color behind the parts), `font` (none is `system`) and `rows`, each with up to three parts.
 - `Content` is a whole template: a `Design` with `subject` (`Texts`), `languages`, `language` (the first one), `missing` (`default` sends the first language when code asks for one that isn't there, `stop` sends nothing), `warn` (the logs say so then) and `parameters`.
 - `Template` is `{ id, name, version, content }`.
 - `Listed` is a row of the list. `parameters` and `languages` are lists of names. `card` is a `Content` with the first six rows in the first language, or null when the server can't read the template.
@@ -131,7 +163,7 @@ A plain module without React, used by both screens and by Kumi.
 #### `CodeKind`, `CodeWords`, `CodeMail`, `Foot`, `TemplatesPage`
 - `CodeKind` is `reset`, `verify` or `change`. `CodeWords` has the words of one language by their role, and the subject. `CodeMail` is `{ kind, content, words }`: the `Design` a game gave it and the words in English and Turkish.
 - `Foot` is what the server writes below the mail of a template: `why` it came and the two links to get no more (`kind`, `address`).
-- `TemplatesPage` is the answer of `GET /api/game/mail/templates`: `templates`, `codes`, `feet` (a `Foot` by language) and `reach`.
+- `TemplatesPage` is the answer of `GET /api/game/mail/templates`: `templates`, `codes`, `feet` (a `Foot` by language), `reach` and `fonts`, the names of the fonts the server knows. A server of an older version sends no `fonts`. It knows no QR codes and no addresses and heights of pictures either, so the editor doesn't offer any of these there.
 
 #### `isOfToday(page)`
 Tells whether the answer has `codes` and `feet`. The servers of a network get an update one after the other, so for some minutes one of them may answer like an older version. Both screens then say that the server is being updated.
@@ -140,7 +172,7 @@ Tells whether the answer has `codes` and `feet`. The servers of a network get an
 What the three mails with codes are called on the page ("Password reset", "Email check", "New email"), and whether the last piece of the address is one of them.
 
 #### `guard` (private) and `framed(html)`
-`framed` puts a Content Security Policy into the head of the HTML before the frame gets it: no scripts, no requests, only pictures that are in the HTML and its own styles. Links open nowhere, because the frame is `sandbox=""`. The server made the HTML from checked parts already, the frame is a second lock.
+`framed` puts a Content Security Policy into the head of the HTML before the frame gets it: no scripts, its own styles, and no requests except for pictures over `https`. Links open nowhere, because the frame is `sandbox=""`. The server made the HTML from checked parts already, the frame is a second lock.
 
 #### `partNames`, `kindNames`, `hasWords(type)`, `mostLetters`
 What the parts and the kinds of parameters are called on the page, for example `code` is "Code box" and `player` is "Typed by a player". `hasWords` is true for heading, text, button and code box. `mostLetters` is how long the text of each type can be.
@@ -152,7 +184,7 @@ How a part looks when it is new. These are the same numbers the server takes for
 The 31 languages the editor offers. The server takes any other code of the same form too. `languageName` is the name of a language in itself, like "Deutsch" for `de`. `isRightToLeft` is true for Arabic, Hebrew, Persian and Urdu.
 
 #### `templateErrors`
-The words for the codes of the template routes, from `invalid_name` and `name_taken` to `hard_to_read`, `words_too_far` and `mail_too_large`. The editor and the list use the same ones.
+The words for the codes of the template routes, from `invalid_name` and `name_taken` to `invalid_qr`, `hard_to_scan`, `hard_to_read`, `words_too_far` and `mail_too_large`. The editor and the list use the same ones.
 
 #### `player`, `base`, `say` (private) and `starters`
 Three templates to start from: `gift` (name `gift-code`, with the parameters `player` and `code`), `ban` (name `account-notice`, with `player`, `reason` and `until`) and `empty`. They are in English. The private helpers are the parameter they share, the colors and languages they share, and a short way to write a row with one part.
@@ -193,13 +225,13 @@ What the plain accounts of a few providers take in a day: 500 for `smtp.gmail.co
 195,000 bytes and 1000 pixels. The server takes 200 KB for a picture.
 
 #### `pictureOf(file, most = widest)`
-Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. While that is too large, or higher than 1200 pixels, it tries again with 80 % of the width, 12 times at most and not below 16 pixels. Returns the bytes in base64. Throws when the file is no picture or doesn't get small enough. Every mail carries its pictures, so they have to be small.
+Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. While that is too large, or higher than 1200 pixels, it tries again with 80 % of the width, 12 times at most and not below 16 pixels. Returns the bytes in base64. Throws when the file is no picture or doesn't get small enough. Every mail carries the pictures that are picked, so they have to be small. The logo of a QR code comes through here too.
 
 ### `mail.module.css` and `mail-view.module.css`: the styles
 
 `mail.module.css` is the first screen, imported as `own`: the empty box while it loads (`loading`), the note (`note`, `data-stopped` makes it orange), the groups (`group`) and the cards (`cards`, `card`, `fresh`, `unread`, `tags`, `off`, `drop`). The delete button of a card shows when the pointer is over it, when a key reaches it, and always on a touch screen. At `40rem` the link of the note goes below its text.
 
-`mail-view.module.css` is a drawn mail, used by both screens: `mail` is the card of 560 points with the letters of a mail app, `row` and `part` put up to three parts beside each other with 14 points between them, `picture` and `noPicture` are for pictures, `small` is the small picture of the list.
+`mail-view.module.css` is a drawn mail, used by both screens: `mail` is the card of 560 points with the letters of a mail app, `row` and `part` put up to three parts beside each other with 14 points between them, `picture` and `noPicture` are for pictures, `data-unset` makes a QR code pale that holds nothing yet, `small` is the small picture of the list.
 
 ## Settings, constants and limits
 
@@ -213,10 +245,15 @@ Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. W
 | `mostLetters` | heading 150, text 5000, button 60, code box 100, picture 150 | letters of a text in each language |
 | `mostBytes` / `widest` | 195,000 bytes / 1000 pixels | `pictureOf` |
 | pictures of a game | at most 100 | the server checks it |
+| `fonts` | 12 | the same list as `fonts()` in `page.cpp` |
+| `quiet` / `hole` | 4 squares / 22 % of a side | the empty edge of a QR code, and the place of its logo |
+| `mostText` | 200 bytes | what a QR code holds, `kMaxQrText` on the server |
 
 ## Things that bite
 
-- `mail-view.tsx` and `page.cpp` hold the same numbers, and so do `fresh` and the list of kinds in `template.cpp`. Change both sides, or the editor shows another mail than the player gets.
+- `mail-view.tsx` and `page.cpp` hold the same numbers. So do `fresh` and the list of kinds in `template.cpp`, `fonts.ts` and `fonts()` in `page.cpp`, and `qr-picture.tsx` and `qr_picture.cpp`. Change both sides, or the editor shows another mail than the player gets.
+- A font shows up only when the device has it. The mail looks different on a phone without it, the next font of the stack stands there.
+- The panel loads a picture from a URL itself, in the list and in the editor, with the samples in its address.
 - The list needs both answers. A server that gives the templates and not the accounts shows the text for `missing`.
 - `MailNote` shows one thing at a time. A game with two problems shows the second one after the first is solved.
 - A resting account says "stopped" also when others work. Its mails wait, they aren't lost.
@@ -230,6 +267,7 @@ Reads the file with `createImageBitmap`, draws it on a canvas and makes a PNG. W
 1. **Add a word for a new code of the server.** A refused save of an address goes into `saveErrors`, a step a mail can stop at into `stages` in `words.ts`, a code of a template route into `templateErrors` in `templates.ts`. A code without words gets a general text.
 2. **Add a starter.** One entry in `starters` with a name the server takes: small letters, digits and dashes. Every parameter in its texts has to be in `parameters`.
 3. **Offer another language.** One code in `languageCodes`. The name comes from the browser. For the last lines of the server add it to `kFoot` in `backend/src/game_mail/page.cpp`, without that they are in English. Is it written from right to left, add it to `isRightToLeft` and to the same list in `page.cpp`.
-4. **Change how a part is drawn.** `boxOf` and `placeOf` here, and `cell` and `cell_html` in `page.cpp`.
-5. **Add a guess for a provider.** One line in `guessPerDay`.
-6. After any change add a line under Unreleased in `CHANGELOG.md`.
+4. **Change how a part is drawn.** `boxOf` and `placeOf` here, and `cell`, `picture` and `cell_html` in `page.cpp`. For a QR code `qr-picture.tsx` here and `qr_picture.cpp` there.
+5. **Add a font.** One entry in `fonts`, and one with the same name and the same fonts in `fonts()` in `page.cpp`.
+6. **Add a guess for a provider.** One line in `guessPerDay`.
+7. After any change add a line under Unreleased in `CHANGELOG.md`.

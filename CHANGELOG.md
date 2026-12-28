@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Mail: QR codes in templates. One holds a link or a code, also from a parameter, so each player gets one of their own. With shapes for its squares and corners, colors and a logo in the middle.
+- Mail: fonts for the whole mail and for each part, from the ones phones and computers have.
+- Mail: a picture can come from a URL, and code can give the address with a parameter of the new kind "Address of a picture". It only takes pictures from the domain of its sample.
+- Mail: a picture can have a height. The server cuts it to that shape, so no mail app presses it together.
+- Panel: Deploy keys, Player Data and Users say what comes there while they are empty, and offer the next step.
+- Panel: the settings of a mail address say that a key that can only send is better than the password of a mailbox.
+
 ## 1.22.0
 
 - Mail: a template has its texts in up to 20 languages with one design for all of them. Code picks one with `language` in `ansekai.mail.send`, in Kumi it is an input of Send mail. The template says what happens with a language it doesn't have: it goes out in its first one, or not at all with `no_language` and a warning in the logs, which can be turned off.

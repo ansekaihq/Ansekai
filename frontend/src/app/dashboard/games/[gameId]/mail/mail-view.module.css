@@ -25,6 +25,11 @@
   height: auto;
 }
 
+/* It holds an example until somebody says what */
+.part [data-unset="true"] {
+  opacity: 0.35;
+}
+
 .noPicture {
   display: inline-grid !important;
   place-items: center;

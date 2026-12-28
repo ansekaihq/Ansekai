@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 
-import { hasWords, newPart, type Content, type Design, type Part, type PartType, type Texts } from "../templates";
+import { hasWords, newPart, type Content, type Design, type ParameterKind, type Part, type PartType, type Texts } from "../templates";
 
 // A part with a number that stays with it wherever it goes
 export type Entity = Part & { key: number };
@@ -32,7 +32,7 @@ const onlyIn = (texts: Texts, languages: string[]) =>
   );
 
 // A mail with a code: no part of it has words of its own
-export const designOf = (draft: Draft): Design => ({ background: draft.background, card: draft.card, rows: plain(draft.rows).map((row) => row.map(({ text, ...part }) => (void text, part))) });
+export const designOf = (draft: Draft): Design => ({ background: draft.background, card: draft.card, font: draft.font, rows: plain(draft.rows).map((row) => row.map(({ text, ...part }) => (void text, part))) });
 
 // What the server gets: only the languages the mail has, a text somebody wrote in one that was taken out stays in the draft for an undo
 export function contentOf(draft: Draft): Content {
@@ -114,6 +114,22 @@ export const renameParameter = (draft: Draft, from: string, to: string): Draft =
   ...inAll(draft, (text) => text.replaceAll(`{${from}}`, `{${to}}`)),
   parameters: draft.parameters.map((parameter) => (parameter.name === from ? { ...parameter, name: to } : parameter)),
 });
+
+const freshNames: Partial<Record<ParameterKind, string[]>> = { text: ["code", "ticket", "coupon"], picture: ["picture", "avatar", "banner"] };
+
+// A new parameter that is all a picture or a QR code is made of
+export function withParameter(draft: Draft, key: number, kind: ParameterKind): Draft {
+  const taken = draft.parameters.map((one) => one.name);
+  const name = freshNames[kind]?.find((one) => !taken.includes(one)) ?? `value_${taken.length + 1}`;
+
+  if (taken.length >= 20 || taken.includes(name)) {
+    return draft;
+  }
+
+  const sample = kind === "picture" ? "https://cdn.yourgame.com/picture.png" : "ABCD-1234";
+
+  return changePart({ ...draft, parameters: [...draft.parameters, { name, kind, sample, most: kind === "picture" ? 500 : 100 }] }, key, { url: `{${name}}` });
+}
 
 type History = { now: Draft; past: Draft[]; future: Draft[]; group: string; at: number };
 

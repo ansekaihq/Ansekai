@@ -18,6 +18,7 @@ landing foot -> PageLinks
 login, checkout, balance -> LegalLinks
 account + game settings -> SpendLimit
 many pages -> ui/*
+players, saved data, deploy keys without anything in them -> Empty
 ```
 
 ## Data flows
@@ -120,3 +121,4 @@ No test file covers these components. The frontend `npm test` runs only `src/lib
 7. The foot of the site: `PageLinks`. New pages of the list stand there by themselves.
 8. Iris speed: `closeMs`, `openMs` and the CSS durations together.
 9. New motion code: respect `prefers-reduced-motion`. Add a new control: a `.tsx` plus `.module.css` in `ui`, with an `aria` role.
+10. A list that can be empty: `Empty` with an icon, what comes there and the next step. The `action` is a plain button or link, its look comes from `empty.module.css`.

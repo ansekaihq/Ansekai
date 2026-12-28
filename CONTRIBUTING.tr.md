@@ -8,7 +8,7 @@ Bu depo oyun arka ucu sunucusu (Tsunagi ve Kura ile C++), Next.js paneli, komut 
 
 ## Kurulum
 
-Tsunagi ve Kura, CI'daki gibi Ansekai'nin yanında durur (`../Tsunagi`, `../Kura`). C++23 destekli derleyici (clang++), CMake, Ninja, OpenSSL 3.5, liburing, libpq, libcurl, Node 24 ve `postgres` kullanıcısına güvenen yerel bir PostgreSQL gerekir. Kitaplıkların tam sürümleri `deploy/install.sh` içindedir, CI Debian 13 içinde derler; hızlı başlangıç README'de.
+Tsunagi ve Kura, CI'daki gibi Ansekai'nin yanında durur (`../Tsunagi`, `../Kura`). C++23 destekli derleyici (clang++), CMake, Ninja, OpenSSL 3.5, liburing, libpq, libcurl, zlib, Node 24 ve `postgres` kullanıcısına güvenen yerel bir PostgreSQL gerekir. Kitaplıkların tam sürümleri `deploy/install.sh` içindedir, CI Debian 13 içinde derler; hızlı başlangıç README'de.
 
 ## Derleme
 

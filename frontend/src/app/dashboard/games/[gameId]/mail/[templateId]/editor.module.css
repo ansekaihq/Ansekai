@@ -408,6 +408,7 @@
 }
 
 .parameters label span {
+  flex: none;
   color: var(--ink-soft);
 }
 
@@ -876,6 +877,54 @@
 
 .chips button:hover {
   background: #dfdbff;
+}
+
+.chips button[data-new] {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.chips button[data-new]:hover {
+  background: #ece6db;
+}
+
+.source {
+  display: flex;
+  margin: 0.2rem 0 0.4rem;
+}
+
+.shapes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.45rem;
+}
+
+.shapes button {
+  display: grid;
+  place-items: center;
+  height: 3.4rem;
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  background: var(--page);
+  color: var(--ink);
+}
+
+.shapes button:hover {
+  background: #ece6db;
+}
+
+.shapes button[aria-checked="true"] {
+  border-color: var(--brand);
+  background: var(--tint);
+  color: var(--deep);
+}
+
+.shapes svg {
+  width: 1.9rem;
+}
+
+.component .hint {
+  margin: 0.1rem 0 0.3rem;
 }
 
 .file input {

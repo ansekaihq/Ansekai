@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { contrast, lettersOn } from "@/lib/color";
 
+import { stackOf } from "../fonts";
 import { PartView } from "../mail-view";
 import view from "../mail-view.module.css";
 import { pictureOf } from "../picture";
@@ -29,8 +30,8 @@ import {
   type Template,
 } from "../templates";
 import { stageText } from "../words";
-import { addPart, changePart, contentOf, copyPart, designOf, entity, mostParts, movePart, partsOf, partWith, putPart, removePart, unwritten, useDraft, type Draft } from "./draft";
-import { Colors, LanguagePicker, Layers, Parameters, Settings, type DrawerName } from "./drawers";
+import { addPart, changePart, contentOf, copyPart, designOf, entity, mostParts, movePart, partsOf, partWith, putPart, removePart, unwritten, useDraft, withParameter, type Draft } from "./draft";
+import { LanguagePicker, Layers, Parameters, Settings, WholeMail, type DrawerName } from "./drawers";
 import own from "./editor.module.css";
 import { Icon } from "./icons";
 import { Inspector } from "./inspector";
@@ -45,6 +46,7 @@ type EditorProps = {
   id: string; // Empty while the template is new
   codes?: Codes; // A mail with a code: its words stay
   feet: Record<string, Foot>;
+  today: boolean; // The server of the game knows fonts, QR codes, and addresses and heights of pictures
   account: { id: string; address: string } | null; // The one tests go through
 };
 
@@ -58,7 +60,7 @@ const offeredForCodes: PartType[] = ["image", "line", "space"];
 const hidesViolet = (color: string) => contrast("#3c2ee0", color) < 4; // The parameters in a text have the color of the letters there
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
 
-export function Editor({ gameId, start, id, codes, feet, account }: EditorProps) {
+export function Editor({ gameId, start, id, codes, feet, today, account }: EditorProps) {
   const router = useRouter();
   const { draft, change: edit, undo, redo, canUndo, canRedo } = useDraft(start);
   const [saved, setSaved] = useState({ id, draft: start });
@@ -368,7 +370,12 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
       const { ok, answer } = await send("image", { data: await pictureOf(file) });
 
       if (ok) {
-        set(key, { image: answer.image });
+        // An undo while it was on its way may have given a picture its URL back
+        change((now) => {
+          const current = partWith(now, key);
+
+          return current ? changePart(now, key, { image: answer.image, ...(current.type === "image" ? { url: undefined } : {}) }) : now;
+        });
       } else {
         setNote({ text: templateErrors[answer.error] ?? "The picture didn't load up. Try again.", bad: true });
       }
@@ -533,7 +540,7 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
         <nav className={own.side} aria-label="Parts and settings">
           <div className={own.dock}>
             <div className={own.offered}>
-              {(codes ? offeredForCodes : offered).map((type) => (
+              {(codes ? offeredForCodes : offered.filter((type) => today || type !== "qr")).map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -567,12 +574,12 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
                 </button>
               </header>
               {drawer === "layers" && <Layers draft={draft} language={shown} words={words} picked={picked} onPick={setPicked} />}
-              {drawer === "parameters" && <Parameters draft={draft} onChange={change} />}
-              {drawer === "settings" && !codes && <Settings draft={draft} onChange={change} onAdd={addLanguage} />}
+              {drawer === "parameters" && <Parameters draft={draft} today={today} onChange={change} />}
+              {drawer === "settings" && !codes && <Settings draft={draft} today={today} onChange={change} onAdd={addLanguage} />}
               {drawer === "settings" && codes && (
                 <>
                   <p className={own.hint}>The words are ours, in English and Turkish. A game asks for the language of its player, any other one gets English.</p>
-                  <Colors draft={draft} onChange={change} />
+                  <WholeMail draft={draft} today={today} onChange={change} />
                   <button className={own.quiet} type="button" disabled={pending} onClick={() => save(true)}>
                     Use this look for all three
                   </button>
@@ -620,7 +627,7 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
               )}
             </div>
 
-            <div ref={mail} className={`${view.mail} ${own.sheet}`} data-mail data-phone={phone} dir={isRightToLeft(shown) ? "rtl" : "ltr"} style={{ background: draft.card, color: lettersOn(draft.card) }}>
+            <div ref={mail} className={`${view.mail} ${own.sheet}`} data-mail data-phone={phone} dir={isRightToLeft(shown) ? "rtl" : "ltr"} style={{ background: draft.card, color: lettersOn(draft.card), fontFamily: stackOf(draft.font) }}>
               {draft.rows.length === 0 && <p className={own.empty}>Drag something in here</p>}
 
               {draft.rows.map((row, index) => (
@@ -639,7 +646,7 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
                       onPointerDown={() => setPicked(one.key)}
                       onFocus={() => setPicked(one.key)}
                     >
-                      <PartView part={one} gameId={gameId}>
+                      <PartView part={one} gameId={gameId} parameters={draft.parameters}>
                         {one.role
                           ? words?.[one.role]
                           : hasWords(one.type) && (
@@ -699,7 +706,7 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
             </div>
 
             {!codes && foot && (
-              <p className={own.foot} dir={isRightToLeft(shown) ? "rtl" : "ltr"}>
+              <p className={own.foot} dir={isRightToLeft(shown) ? "rtl" : "ltr"} style={{ fontFamily: stackOf(draft.font) }}>
                 {foot.why}
                 <br />
                 {account?.address ?? "no-reply@yourgame.com"}
@@ -720,8 +727,13 @@ export function Editor({ gameId, start, id, codes, feet, account }: EditorProps)
             language={shown}
             pending={pending}
             codes={!!codes}
+            today={today}
             onChange={(update, group) => set(part.key, update, group)}
             onInsert={(parameter) => texts.current.get(part.key)?.(parameter)}
+            onParameter={(kind) => {
+              change((now) => withParameter(now, part.key, kind));
+              setDrawer("parameters");
+            }}
             onPicture={(file) => putPicture(part.key, file)}
           />
         </aside>

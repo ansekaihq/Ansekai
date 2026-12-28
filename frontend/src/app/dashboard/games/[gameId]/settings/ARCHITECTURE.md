@@ -36,6 +36,7 @@ click -> toggle(name) -> picked = next (optimistic)
 
 Deploy key create:
 ```
+"New key", or "Make the first one" while there is none (Empty of components/ui) -> make() -> dialog
 form submit -> create() -> POST /api/deploy-keys/create {gameId,name,scopes}
             -> keys += answer.key ; secret = answer.secret -> dialog shows copy view
 Done/close -> secret is gone for good (only the server hash remains)
@@ -75,7 +76,7 @@ Browser is single threaded. The only ordering rule is the `saving` promise chain
 
 ## Security boundaries
 
-The browser trusts nothing it must enforce: the server validates names, scopes, key count (20), region count (plan max), unknown regions and access to the game. The UI only guides (disabled buttons, error texts). A deploy key reaches only its game, with its scopes. The secret never leaves React state except through the clipboard. A mail password goes to the server once and is kept locked there for one server, port and user name, a change of any of these asks for it again. The routes of the mail accounts take only the signed in owner, no deploy key gets there. Whether the backend checks ownership on each other route is in backend code (unclear: not read for this document).
+The browser trusts nothing it must enforce: the server validates names, scopes, key count (20), region count (plan max), unknown regions and access to the game. The UI only guides (disabled buttons, error texts). A deploy key reaches only its game, with its scopes. The secret never leaves React state except through the clipboard. A mail password goes to the server once and is kept locked there for one server, port and user name, a change of any of these asks for it again. The form says that it is kept locked, and advises a key that can only send in place of the password of a mailbox. The routes of the mail accounts take only the signed in owner, no deploy key gets there. Whether the backend checks ownership on each other route is in backend code (unclear: not read for this document).
 
 ## Performance limits
 

@@ -89,6 +89,7 @@ Same for Kura, default `../../Kura`. It is added after the sanitizer flags so it
 
 #### System dependencies
 - `Threads` and `OpenSSL 3.2` (required; the comment says Argon2 password hashing comes with 3.2).
+- `ZLIB` (`ZLIB::ZLIB`: packs and unpacks the PNG pictures of mails, see `game_mail/pixels.cpp`).
 - `PkgConfig`, then `pkg_check_modules` for: `libpq` (PostgreSQL, target `PkgConfig::PQ`), `libcurl` (`CURL`), `libngtcp2 libngtcp2_crypto_ossl libnghttp3` (`QUIC`: WebTransport, which is HTTP/3 over QUIC, using the TLS of OpenSSL), and `cassandra` (`CASSANDRA`: the DataStax driver that talks to ScyllaDB, where usage and logs go).
 All are REQUIRED, so configure fails if one is missing.
 
@@ -112,7 +113,7 @@ Plugins run in Luau. Sets `LUAU_BUILD_CLI` and `LUAU_BUILD_TESTS` OFF so only th
 #### Target `ansekai_core` (static library)
 Holds all sources except main.cpp.
 - Public include folder: `include` (so headers are used as `"ansekai/..."`).
-- Public link libraries: `tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d`. PUBLIC so the executable and the tests get them too.
+- Public link libraries: `tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d`. PUBLIC so the executable and the tests get them too.
 - Private warnings: `-Wall -Wextra`.
 - Private define `ANSEKAI_SOURCE_DIR` = the backend folder path. Code uses it to find `.env`, `migrations/`, `cql/`, `mail/*.png` and default `storage/` and `cache/` folders.
 - Public define `ANSEKAI_VERSION` = project version string, as the comment says: "Members tell each other which build they run".

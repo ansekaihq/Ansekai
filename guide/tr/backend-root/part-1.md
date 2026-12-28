@@ -89,6 +89,7 @@ Kura için aynısı, varsayılan `../../Kura`. Sanitizer bayraklarından sonra e
 
 #### Sistem bağımlılıkları
 - `Threads` ve `OpenSSL 3.2` (zorunlu; yoruma göre Argon2 parola özetleme 3.2 ile gelir).
+- `ZLIB` (`ZLIB::ZLIB`: maillerin PNG resimlerini sıkıştırır ve açar, bkz. `game_mail/pixels.cpp`).
 - `PkgConfig`, ardından şunlar için `pkg_check_modules`: `libpq` (PostgreSQL, hedef `PkgConfig::PQ`), `libcurl` (`CURL`), `libngtcp2 libngtcp2_crypto_ossl libnghttp3` (`QUIC`: WebTransport, yani QUIC üzerinde HTTP/3, OpenSSL'in TLS'ini kullanır) ve `cassandra` (`CASSANDRA`: kullanım ve günlüklerin gittiği ScyllaDB ile konuşan DataStax sürücüsü).
 Hepsi REQUIRED'dır, biri eksikse yapılandırma (configure) başarısız olur.
 
@@ -112,7 +113,7 @@ Loop'lar ve eklentiler için 3B fizik; onu isteyen kodun adımı içinde tek iş
 #### Hedef `ansekai_core` (statik kütüphane)
 main.cpp dışındaki tüm kaynakları tutar.
 - Açık (public) include klasörü: `include` (başlıklar `"ansekai/..."` olarak kullanılır).
-- Açık bağlama kütüphaneleri: `tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d`. PUBLIC olduğu için çalıştırılabilir dosya ve testler de bunları alır.
+- Açık bağlama kütüphaneleri: `tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d`. PUBLIC olduğu için çalıştırılabilir dosya ve testler de bunları alır.
 - Özel (private) uyarılar: `-Wall -Wextra`.
 - Özel tanım `ANSEKAI_SOURCE_DIR` = backend klasörünün yolu. Kod bunu `.env`, `migrations/`, `cql/`, `mail/*.png` ile varsayılan `storage/` ve `cache/` klasörlerini bulmak için kullanır.
 - Açık tanım `ANSEKAI_VERSION` = proje sürüm metni; yorumun dediği gibi: "Members tell each other which build they run".

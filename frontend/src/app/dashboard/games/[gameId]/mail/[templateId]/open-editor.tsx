@@ -104,5 +104,5 @@ export function OpenEditor({ gameId, templateId }: { gameId: string; templateId:
     );
   }
 
-  return <Editor gameId={gameId} id={templateId === "new" ? "" : templateId} start={ready.draft} codes={ready.codes} feet={ready.page.feet} account={ready.account} />;
+  return <Editor gameId={gameId} id={templateId === "new" ? "" : templateId} start={ready.draft} codes={ready.codes} feet={ready.page.feet} today={!!ready.page.fonts} account={ready.account} />;
 }

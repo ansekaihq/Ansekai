@@ -24,7 +24,7 @@ Next.js router --> page.tsx (server) --> getGame()  (@/lib/auth)
 ```
 
 - Called by: Next.js only (it serves `page.tsx`); `page.tsx` calls the two client components.
-- Calls: `getGame` on the server; the backend HTTP routes from the browser; sibling components `ValueEditor`, `AccessRules`, `ModuleSettings`; helpers from `@/lib/format` and `@/lib/modules`.
+- Calls: `getGame` on the server; the backend HTTP routes from the browser; sibling components `ValueEditor`, `AccessRules`, `ModuleSettings`; `Arrow` and `Empty` from `@/components/ui`; helpers from `@/lib/format` and `@/lib/modules`.
 
 ## Files
 

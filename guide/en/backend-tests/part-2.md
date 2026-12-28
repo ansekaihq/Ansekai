@@ -369,8 +369,11 @@ Three helpers, each built on the one before. `Panel` is an owner with a game and
 #### `text_of`, `html_of`, `code_in`, `open_link`, `links_in`, `until`, `server_took`
 The two versions of a mail, the code in it, what a browser does with a link of a mail, the two links below a mail, and two ways to wait.
 
-#### `png`, `noisy_png`, `line_png`
-Three pictures: a small one with a text in it, one of random points that nothing makes smaller (about three bytes for each point), and one that is a single point wide.
+#### `png`, `noisy_png`, `deep_png`, `line_png`
+Four pictures: a small one with a text in it, one of random points that nothing makes smaller (about three bytes for each point), one with sixteen bits for a color, which no browser makes, and one that is a single point wide.
+
+#### `carried(mail)`
+The pictures a mail carries by the names they have in it, each with its width, its height and its bytes.
 
 #### `design(**changes)`, `news(**changes)`
 Two templates. `design` is one as 1.21.0 saved it, with one language and a list of parts: such versions lie in databases, and the server takes them. `news` has English and Turkish, looks, and two parts beside each other.
@@ -398,6 +401,9 @@ Proves that one design speaks many languages. A text that is missing in one stan
 
 #### `test_game_mail_code_looks()`
 Proves that the mails with codes are designed like templates and keep their words. The color and the logo 1.21.0 kept count until there is a design. A design without one of the words, with one nobody can read, with a text of the developer, with words far apart or with a picture of another game is refused. A code comes in the saved look, for one kind or for all three. The owner alone sees a picture of the game, and gets a test with a code nobody has.
+
+#### `test_game_mail_pictures()`
+Proves what a mail shows beside its words, with two QR codes, a cut picture and one from an address in it. The page of the panel names the fonts, and what is saved comes back with the first values of a QR code. The preview has all of it. Three mails go out: two with the same code carry the same QR code, one with another code another, and a QR code without this parameter is the same in all three. The picture is cut and not pressed together. What a QR code holds stands in the alt and in the text of the mail. Then six values that lead elsewhere are each `bad_param`: an address as a code, `..` in a link, and pictures from other hosts or with another scheme. A logo of another game isn't there. `invalid_logo`, `invalid_qr`, `hard_to_scan` and `invalid_part` each have their case. A mail with a code goes out with its font and a cut picture, and takes no QR code.
 
 #### `test_game_mail_choices()`
 Proves the page below a mail. Opening it changes nothing, changed links open nothing, the button of a mail app works. A no holds for a new name, for the same name again and for an address that was connected again. Codes always come. Who has the old mailbox of a player changes nothing, and with the player everything that knows the address goes.

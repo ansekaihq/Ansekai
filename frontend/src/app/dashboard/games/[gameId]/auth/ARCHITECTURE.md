@@ -31,6 +31,7 @@ User list:
 ```
 typed --250 ms--> search, page=1 --> GET /api/game/players?id&search&page (AbortController)
        --> page {players,total,perPage,stats} --> rows
+       --> no players --> a line for a search, else Empty (components/ui) with a link to the SDK page
 row menu --> UserActions --> POST /api/game/player/{delete|reset-sessions|reset-password|email}
        --> onChanged() --> version++ --> refetch
 ```

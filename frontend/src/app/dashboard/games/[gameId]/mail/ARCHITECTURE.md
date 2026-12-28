@@ -19,9 +19,10 @@ page.tsx (server) --> getGame, redirect if missing
    '-- OpenEditor (client) --> starters of templates.ts, SmallMail
             '-- Editor --> draft.ts (useDraft and all changes)
                   |-- MailText (typing)   |-- use-carry.ts (dragging)
-                  |-- Inspector (components of a part) --> ColorPicker, picture of picture.ts
+                  |-- Inspector (components of a part) --> ColorPicker, Select (fonts), qr-picture.tsx (shapes), picture of picture.ts
                   |-- Layers, Parameters, Settings (drawers.tsx)
                   '-- mail-view.tsx (PartView), templates.ts (framed), words.ts (stageText)
+mail-view.tsx --> fonts.ts (stackOf), qr-picture.tsx (QrPicture) --> library uqr
 ../settings/mail-accounts.tsx --> words.ts ; its type Account is used here
 ../kumi-area.tsx --> languageName and the type Listed
 ```
@@ -30,12 +31,14 @@ Server components pass only ids. Client components call `/api/game/mail...`, `re
 
 The mail is drawn twice: by `mail-view.tsx` as something to click and type into, and by `backend/src/game_mail/page.cpp` for the player. Both use the same numbers. The eye of the editor shows the second one.
 
+Two more things exist on both sides. A QR code is an SVG of `qr-picture.tsx` in the panel and a PNG of `qr_picture.cpp` in the mail. The fonts of `fonts.ts` are the ones of `fonts()` in `page.cpp`, a mail keeps only their names.
+
 ## Main data flows
 
 Open the page:
 
 ```
-GET templates + GET mail, at the same time -> { reach, templates, codes, feet } + { accounts }
+GET templates + GET mail, at the same time -> { reach, templates, codes, feet, fonts } + { accounts }
    accounts -> MailNote: none connected | one stopped | main one not tested | nothing
    templates, codes -> cards (six rows, first language), pictures from GET image
 ```
@@ -49,7 +52,9 @@ Save    -> POST template/save {templateId or "", name, content} -> the saved tem
         -> POST codes/save {kinds, content} for a mail with a code, one kind or all three
 Send it to me -> save when something changed -> POST test {accountId, language, templateId or codes} -> {test: number}
         every 700 ms GET test?test=number -> waiting | sent | unsure | failed + stage + three digits
-picture -> pictureOf(file): small PNG in base64 -> POST image -> id -> part.image
+picture, logo of a QR code -> pictureOf(file): small PNG in base64 -> POST image -> id -> part.image
+picture from a URL -> part.url, with parameters in it or one that is all of it -> loaded by the panel with the samples, by the mail app of the player with the values
+QR code -> part.url -> an SVG in the panel, a PNG from the server for each player
 ```
 
 A language that is missing, decided on the server when code sends:
@@ -78,6 +83,8 @@ Single-threaded browser code. Previews of a draft are ended by an `AbortControll
 - Missing game: both pages redirect to `/dashboard`.
 - The list or the editor doesn't load (for example while the server of the game is being updated, `isOfToday` notices an older one): a text says so, loading the page again is the way back.
 - A template a newer server saved: its card says that this server can't show it.
+- An older server that sends no `fonts`: the editor works without fonts, QR codes, and addresses and heights of pictures (`today` is false).
+- A picture from a URL that doesn't load: an icon stands in its place.
 - Refused save: words for the code at the bottom of the editor, the draft stays as it is. A refused name opens the settings.
 - A draft the server refuses while the eye is open: the words for it, the last good preview stays.
 - Leaving with unsaved changes, by a link, by Back or by closing the tab: a question first.
@@ -87,19 +94,22 @@ Single-threaded browser code. Previews of a draft are ended by an `AbortControll
 ## Security boundaries
 
 - Trusts: the backend. Every route takes only the signed in owner of the game, no deploy key and no program gets there.
-- The panel writes no HTML of a mail and puts none into its own page. What the server wrote goes into a frame with `sandbox=""` and a Content Security Policy that allows no script and no request.
+- The panel writes no HTML of a mail and puts none into its own page. What the server wrote goes into a frame with `sandbox=""` and a Content Security Policy that allows no script and no request but pictures over `https`.
 - What somebody types or pastes into a mail becomes text nodes, never HTML. Only the known pieces of parameters are elements.
 - The words of the mails with codes are the ones of the server. A design without one of them, or with words nobody can read on their color, is refused there.
 - Pictures leave the browser as a PNG that was drawn anew, and the server keeps only what is needed to see it. They come back as `image/png` to the owner only.
+- A picture from a URL lies on the host that stands in the design, or on the one of the sample of its parameter. The server refuses a value with another host. `mail-view.tsx` asks for these pictures without a referrer.
+- A QR code holds an `https` link or a code of letters and digits. No parameter a player types can stand in it, and the server checks it again with the values of every mail.
+- A mail with a code has no QR code and no picture from a URL, so nothing in it leads anywhere.
 - Checks here (letters, counts, contrast, ranges of the sliders) are for comfort. The server checks every field again.
 
 ## Performance limits
 
-A test is asked for every 700 ms. The preview is only asked for while the eye is open, 150 ms after a change. A picture is at most 1000 pixels wide and 195,000 bytes before it leaves. A game has at most 50 templates, so the list has no pages, and a card carries six rows in one language. The components follow the picked part by setting two styles, not by rendering.
+A test is asked for every 700 ms. The preview is only asked for while the eye is open, 150 ms after a change. A picture is at most 1000 pixels wide and 195,000 bytes before it leaves. A game has at most 50 templates, so the list has no pages, and a card carries six rows in one language. The components follow the picked part by setting two styles, not by rendering. The panel draws QR codes itself and asks the server for none, their squares are worked out again only when the text, the shapes or the logo change.
 
 ## Tests
 
-No test file in this folder. The routes it calls are covered by `Ansekai/backend/tests/e2e/game_mail.py`, with the mail server of the tests in `mailserver.py`, and the rules of templates by `Ansekai/backend/tests/game_mail_test.cpp`.
+No test file in this folder. The routes it calls are covered by `Ansekai/backend/tests/e2e/game_mail.py`, with the mail server of the tests in `mailserver.py`, the rules of templates by `Ansekai/backend/tests/game_mail_test.cpp`, and the QR codes and cut pictures of the server by `Ansekai/backend/tests/mail_pictures_test.cpp`.
 
 ## How to add / change
 
@@ -109,7 +119,8 @@ No test file in this folder. The routes it calls are covered by `Ansekai/backend
 4. New kind of parameter: `ParameterKind`, `kindNames`, and the server with a rule for where its value may stand.
 5. New language to offer: `languageCodes`, and `kFoot` in `page.cpp` for the last lines.
 6. New starter: one entry in `starters`.
-7. A number of how a mail is drawn: `mail-view.tsx` and `page.cpp` together.
-8. New change of a draft: a function in `draft.ts` that returns a new draft, called through `change`, with a `group` when it comes in small pieces.
-9. Anything that shows HTML of a mail goes through `framed` into a frame with `sandbox=""`.
+7. A number of how a mail is drawn: `mail-view.tsx` and `page.cpp` together, for a QR code `qr-picture.tsx` and `qr_picture.cpp`.
+8. New font: the same entry in `fonts.ts` and in `fonts()` in `page.cpp`. New shape of a QR code: `qr-picture.tsx`, `inspector.tsx`, `qr.hpp` and `qr_picture.cpp`.
+9. New change of a draft: a function in `draft.ts` that returns a new draft, called through `change`, with a `group` when it comes in small pieces.
+10. Anything that shows HTML of a mail goes through `framed` into a frame with `sandbox=""`.
 Keep `Suspense` around async server components. Add a CHANGELOG.md line under Unreleased for any change.

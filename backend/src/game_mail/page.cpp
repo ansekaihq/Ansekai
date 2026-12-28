@@ -112,10 +112,13 @@ namespace
         return std::string(text.substr(0, at));
     }
 
-    constexpr std::string_view kFont = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
-    constexpr std::string_view kCodeFont = "font-family:Menlo,Consolas,monospace;font-weight:600;letter-spacing:2px;";
+    // The fonts of a mail. An empty name is the one of the mail, and in the end the one the phone or the computer has for everything
+    std::string font_style(const std::string &name, const std::string &mail)
+    {
+        return "font-family:" + ansekai::game_mail::fonts().at(!name.empty() ? name : !mail.empty() ? mail : "system") + ";";
+    }
 
-    // The page around the parts, in the tables mail apps understand. Nothing in it is loaded from anywhere
+    // The page around the parts, in the tables mail apps understand. Only a picture from a URL is loaded, everything else travels in the mail
     std::string frame(const Template &content, const std::string &language, const std::string &rows, const std::string &below)
     {
         return std::format("<!doctype html><html lang=\"{4}\" dir=\"{5}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"color-scheme\" content=\"light\">"
@@ -147,12 +150,33 @@ namespace
         std::string html = {};
         std::string text = {};
         std::ptrdiff_t lines = 0;
+        int qrs = 0;
+
+        // A picture that travels in the mail has its shape already. For one from elsewhere the mail app has to cut it, not every one can
+        std::pair<std::string, std::string> picture(const Part &part, int place, const std::string &words, const std::string &url)
+        {
+            auto inside = pictures.find(ansekai::game_mail::picture_name(part, place, part.type == Part::Type::Qr ? qrs++ : 0));
+            int width = place * part.width / 100;
+
+            if (url.empty() && inside == pictures.end())
+            {
+                return {"", ""};
+            }
+
+            std::string size = part.height == 0 ? "" : url.empty() ? std::format(";aspect-ratio:{}/{};object-fit:cover", width, part.height) : ";object-fit:cover";
+
+            return {std::format("<img src=\"{}\" alt=\"{}\" width=\"{}\"{} style=\"display:inline-block;vertical-align:top;width:{}%;max-width:{}px;height:{}{};border-radius:{}px\">",
+                                html_text(url.empty() ? inside->second : url), html_text(words), width, part.height == 0 || url.empty() ? "" : std::format(" height=\"{}\"", part.height), part.width, width,
+                                part.height == 0 || url.empty() ? "auto" : std::to_string(part.height) + "px", size, part.corners),
+                    "font-size:0;line-height:0;"};
+        }
 
         // What stands in the cell of a part, and what its cell looks like beside the space around it
         std::pair<std::string, std::string> cell(const Part &part, int place)
         {
             std::string words = without_gaps(ansekai::game_mail::filled(words_of(part.text, language, content.language), content.parameters, values));
             std::string letters = std::format("font-size:{}px;color:{};", part.size, part.ink);
+            std::string font = font_style(part.font, part.type == Part::Type::Code ? "mono" : content.font);
 
             lines += std::ranges::count(words, '\n');
 
@@ -165,39 +189,34 @@ namespace
             {
             case Part::Type::Heading:
                 text += words + "\n\n";
-                return {html_text(words), std::string(kFont) + letters + "line-height:1.25;font-weight:700;"};
+                return {html_text(words), font + letters + "line-height:1.25;font-weight:700;"};
             case Part::Type::Text:
                 text += words + "\n\n";
-                return {html_text(words), std::string(kFont) + letters + "line-height:1.55;"};
+                return {html_text(words), font + letters + "line-height:1.55;"};
             case Part::Type::Button:
             {
                 std::string url = ansekai::game_mail::filled_url(part.url, content.parameters, values);
 
                 text += words + ": " + url + "\n\n";
                 return {std::format("<a href=\"{}\" style=\"{}display:{};padding:13px 24px;border-radius:{}px;background:{};{}line-height:1.4;font-weight:600;text-align:center;text-decoration:none\">{}</a>",
-                                    html_text(url), kFont, part.wide ? "block" : "inline-block", part.corners, part.fill, letters, html_text(words)),
+                                    html_text(url), font, part.wide ? "block" : "inline-block", part.corners, part.fill, letters, html_text(words)),
                         ""};
             }
             case Part::Type::Code:
                 text += words + "\n\n";
-                return {std::format("<div style=\"display:{};padding:14px 22px;border-radius:{}px;background:{};{}{}line-height:1.4;text-align:center\">{}</div>", part.wide ? "block" : "inline-block",
-                                    part.corners, part.fill, kCodeFont, letters, html_text(words)),
+                return {std::format("<div style=\"display:{};padding:14px 22px;border-radius:{}px;background:{};{}font-weight:600;letter-spacing:2px;{}line-height:1.4;text-align:center\">{}</div>",
+                                    part.wide ? "block" : "inline-block", part.corners, part.fill, font, letters, html_text(words)),
                         ""};
             case Part::Type::Image:
-            {
-                auto picture = pictures.find(part.image);
-                int width = place * part.width / 100;
-
                 text += words.empty() || !part.role.empty() ? "" : "[" + words + "]\n\n";
+                return picture(part, place, words, part.url.empty() ? "" : ansekai::game_mail::filled_url(part.url, content.parameters, values));
+            case Part::Type::Qr:
+            {
+                // Whoever can't scan it, on the phone that shows it for example, reads what is in it
+                std::string holds = ansekai::game_mail::filled_qr(part.url, content.parameters, values).value_or("");
 
-                if (picture == pictures.end())
-                {
-                    return {"", ""};
-                }
-
-                return {std::format("<img src=\"{}\" alt=\"{}\" width=\"{}\" style=\"display:inline-block;vertical-align:top;width:{}%;max-width:{}px;height:auto;border-radius:{}px\">", html_text(picture->second),
-                                    html_text(words), width, part.width, width, part.corners),
-                        "font-size:0;line-height:0;"};
+                text += holds + "\n\n";
+                return picture(part, place, holds, "");
             }
             case Part::Type::Line:
                 text += "---\n\n";
@@ -247,6 +266,30 @@ namespace
         }
     };
 } // namespace
+
+/**
+ * The fonts of mails
+ */
+const std::map<std::string, std::string, std::less<>> &ansekai::game_mail::fonts()
+{
+    // Each with the nearest one of the systems that don't have it. The panel shows the same list
+    static const std::map<std::string, std::string, std::less<>> all{
+        {"system", "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"},
+        {"arial", "Arial,Helvetica,sans-serif"},
+        {"verdana", "Verdana,Geneva,'DejaVu Sans',sans-serif"},
+        {"trebuchet", "'Trebuchet MS','Lucida Grande',sans-serif"},
+        {"rounded", "ui-rounded,'SF Pro Rounded','Arial Rounded MT Bold','Hiragino Maru Gothic ProN',Nunito,sans-serif"},
+        {"georgia", "Georgia,'Noto Serif',serif"},
+        {"times", "'Times New Roman',Times,'Noto Serif',serif"},
+        {"palatino", "'Palatino Linotype',Palatino,'Book Antiqua','Noto Serif',serif"},
+        {"impact", "Impact,'Avenir Next Condensed','Arial Narrow','Roboto Condensed',sans-serif-condensed,sans-serif"},
+        {"comic", "'Comic Sans MS','Chalkboard SE',casual,sans-serif"},
+        {"courier", "'Courier New',Courier,monospace"},
+        {"mono", "Menlo,Consolas,'Roboto Mono',monospace"},
+    };
+
+    return all;
+}
 
 /**
  * A text inside of HTML
@@ -326,7 +369,7 @@ Written ansekai::game_mail::write_template(const Template &content, const std::s
     mail.html = frame(content, language, writer.html,
                       std::format("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed;max-width:560px\"><tr><td align=\"center\" "
                                   "style=\"overflow-wrap:anywhere;{}padding:20px 12px 0;font-size:13px;line-height:1.7;color:{}\">{}<br>{}<br>{} &nbsp; {}</td></tr></table>",
-                                  kFont, color, html_text(why), html_text(footer.address), link(footer.link, words.kind), link(footer.link + "&c=address", words.address)));
+                                  font_style("", content.font), color, html_text(why), html_text(footer.address), link(footer.link, words.kind), link(footer.link + "&c=address", words.address)));
 
     if (mail.html.size() > kMaxMail)
     {

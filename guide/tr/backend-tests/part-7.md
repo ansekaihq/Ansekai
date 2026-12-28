@@ -328,7 +328,7 @@ Bir zemini (üst yüzü y 0'da) ve `wall_x` konumunda x ekseni boyunca bir duvar
 
 ### `Ansekai/backend/tests/fuzz/CMakeLists.txt` — fuzzer'lar nasıl derlenir
 
-Yalnızca clang ve `ANSEKAI_FUZZ` açıkken kullanılır. Yorumlar komutları gösterir. `ansekai_add_fuzzer(name)` CMake fonksiyonunu tanımlar: `name.cpp` dosyasından bir çalıştırılabilir, `ansekai_core` ile bağlı, uyarılar açık, `-fsanitize=fuzzer` ile bağlı. `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` hedeflerini üretir. Yorum `luau.dict` ve `world.dict` sözlüklerinden ve bir `seeds/world` tohum klasöründen söz eder; sözlükler ve tohum klasörleri fuzzer'ların yanında bulunur (içerikleri burada ele alınmaz).
+Yalnızca clang ve `ANSEKAI_FUZZ` açıkken kullanılır. Yorumlar komutları gösterir. `ansekai_add_fuzzer(name)` CMake fonksiyonunu tanımlar: `name.cpp` dosyasından bir çalıştırılabilir, `ansekai_core` ile bağlı, uyarılar açık, `-fsanitize=fuzzer` ile bağlı. `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz` hedeflerini üretir. Yorum `luau.dict` ve `world.dict` sözlüklerinden ve bir `seeds/world` tohum klasöründen söz eder; sözlükler ve tohum klasörleri fuzzer'ların yanında bulunur (içerikleri burada ele alınmaz).
 
 ### `Ansekai/backend/tests/fuzz/check.hpp` — `FUZZ_CHECK` makrosu
 
@@ -394,6 +394,19 @@ Bir gövde seçenek tablosu kurar: bir maske baytı `size, position, rotation, v
 
 #### `LLVMFuzzerTestOneInput(data, size)`
 Her biri `try(function() ... end)` içine sarılmış (bir `pcall`, yani hata yalnızca API'nin cevabıdır ve sonraki çağrı devam eder) en fazla 64 çağrı üretir. Her üçüncü çağrı tick başına bölüme gider, diğerleri en üste. Program, tick başına çağrıları çalıştıran, tüm world'leri tick saniyesiyle ilerleten ve sonra bir sözü kontrol eden bir `ansekai.tick(...)` ile biter: geçerli bir gövdenin her konumu, hızı ve dönüşü sonlu olmalı, aksi halde `ansekai.fail("fuzz-physics-not-finite")`. (Yorumdaki neden: konumdaki bir NaN odadaki her oyuncuya yayılırdı.) `FUZZ_PRINT` ortam değişkenini ayarlamak üretilen kaynağı yazdırır. `fuzz::run_loop(source, 4, 1.0/60)` çalıştırır.
+
+### `Ansekai/backend/tests/fuzz/picture_fuzz.cpp` — maillerin resimlerini fuzz eder
+
+Bir geliştirici, bir mail için herhangi bir dosyayı resim olarak yükleyebilir; bu yüzden PNG okuyucusu var olan her bayta dayanmalıdır.
+
+#### `number(value)`, `chunk(name, data)`, `packed(lines)`
+Dört baytlık bir sayı, doğru toplamıyla bir PNG parçası ve zlib ile sıkıştırılmış satırlar.
+
+#### `file_of(input)`
+Gerisinin ne olduğunu ilk bayta göre seçer: bütün bir dosya, toplamlarını burada alan parçaları ya da bir kenarı en çok 40 nokta olan küçük bir resmin başı ve satırları. Böylece fuzzer, rastgele baytların çoğunun takıldığı toplamları ve zlib'i geçer.
+
+#### `LLVMFuzzerTestOneInput(data, size)`
+Dosyayı `clean_png`'ye ve `read_png`'ye verir. Sözler: `clean_png`'nin tuttuğu şeyin bir kenarı en çok 1200 noktadır. `read_png`'nin aldığı bir resmin tam olarak kenarlarının söylediği kadar noktası vardır, `write_png`'den sonra aynı şekilde geri okunur ve `cut_to` en az bir noktası ve doğru sayıda baytı olan bir resim verir. Girdinin ilk baytları (`kMaxQrText`) aynı zamanda bir QR kodun metnidir. Aynı zamanda resim olan kısa bir girdide resim, o koda logosu olarak çizilir ve sonuç aynı şekilde geri okunur. Sözlük ve tohum yoktur: `file_of` iyi başları kendisi yazar.
 
 ### `Ansekai/backend/tests/fuzz/websocket_fuzz.cpp` — WebSocket çerçeve okuyucusunu fuzz eder
 
@@ -463,6 +476,7 @@ Her biri tek satırlık düşmanca bir betiktir, fuzzer için bir başlangıç n
 | Fuzz tick'i | bütçe 50 ms, hız 60, tick sayısı 3 ya da 4 | `run_loop` |
 | `luau_fuzz` girdi sınırı | 4096 bayt | daha büyük olan 0 döndürür |
 | `physics_fuzz` çağrıları | en fazla 64 | girdi başına |
+| `picture_fuzz` çizimi | 60 bayttan kısa girdi | daha uzunu da bir QR kod yapar ama çizilmez |
 | Wire etiketleri | 0 null, 1 false, 2 true, 3 int, 4 double, 5 metin, 6 liste, 7 map, 8 vektör | `wire_value` |
 | Oda paketi türleri | `0x81` istek, `0x91` cevap, `0x92` olay, `0x85` hareket, `0x95` snapshot | Player sınıfı |
 | `FUZZ_PRINT` | ortam değişkeni | üretilen ya da başarısız olan kodu yazdırır |

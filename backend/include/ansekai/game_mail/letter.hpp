@@ -27,9 +27,10 @@ namespace ansekai::game_mail
     std::string write_letter(const Letter &letter);
 
     // The mail with a code of a player: reset, verify, change for the new address and move for the one it leaves. The words are of this server, whoever has
-    // the game: people learn to trust them, and a game can't ask for anything else here. It designs how they look, the pictures are the bytes of PNGs by their id
+    // the game: people learn to trust them, and a game can't ask for anything else here. It designs how they look. The pictures come later, here are the names
+    // the HTML calls them by
     Letter code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, const std::string &code, bool tr,
-                       const Template &design, const std::map<std::string, std::string> &pictures = {});
+                       const Template &design, const std::map<std::string, std::string> &names = {});
 
     // The words of such a mail by their roles, and its subject. The panel shows them while somebody designs it
     struct CodeWords

@@ -13,9 +13,12 @@ Kelimeler: **hesap**, geliştiricinin sunucusu ve girişiyle birlikte bir mail a
 | Bağlantı | `smtp.hpp`, `smtp.cpp` | libcurl üzerinden tek bir mail sunucusuyla konuşma; `Watch` süresi dolan soketleri bitirir |
 | Mektup | `letter.hpp`, `letter.cpp` | Bir mailin baytlarını yazar, kod ve deneme maillerinin sözleri buradadır |
 | Şablon | `template.hpp`, `template.cpp` | Bir şablonu ve kodlu bir mailin tasarımını okur ve kontrol eder, bir mailin dilini seçer |
-| Sayfa | `page.cpp` | Bir mailin HTML'ini ve metnini, altındaki satırlarla yazar |
-| Doldurma | `filling.hpp`, `filling.cpp` | Değerleri metinlere ve adreslere koyar, renkleri karşılaştırır |
+| Sayfa | `page.cpp` | Bir mailin HTML'ini ve metnini, altındaki satırlarla yazar, yazı tiplerini bilir |
+| Doldurma | `filling.hpp`, `filling.cpp` | Değerleri metinlere, adreslere ve QR kodlara koyar, renkleri karşılaştırır |
 | Resim | `picture.cpp` | PNG temizler |
+| Noktalar | `pixels.hpp`, `pixels.cpp` | Bir PNG'nin noktalarını zlib ile okur ve yazar, bir resmi keser ve küçültür |
+| QR kod | `qr.hpp`, `qr.cpp`, `qr_picture.cpp` | Bir metni QR koda çevirir ve ortasında bir logoyla çizer |
+| Çizim | `drawing.cpp` | Tek bir mailin taşıdığı resimleri yapar, sonraki mailin yeniden isteyeceğini saklar |
 | Şablonlar | `templates.hpp`, `templates.cpp` | Şablonlar, sürümler, resimler ve kodlu maillerin tasarımları, veritabanında |
 | Hesaplar | `accounts.hpp`, `accounts.cpp` | Bir oyunun mail hesapları ve kilitli parolaları |
 | Sipariş | `order.hpp`, `order.cpp` | Sunucu kodunun `ansekai.mail.send` çağrısı: bütün kontroller, sonra kuyrukta bir satır |
@@ -114,11 +117,21 @@ POST /api/game/mail/template/save              POST /api/game/mail/codes/save
         v                                              v
   mail_template_versions, yeni bir sürüm         mail_code_designs, her tür için bir satır
         |                                              |
+        +-- drawn (drawing.cpp): ikisinin resimleri ---+
+        |                                              |
         v                                              v
   write_template (page.cpp)                      write_code (page.cpp)
 ```
 
-Önizleme, bir deneme ve mailin kendisi aynı iki fonksiyondan çıkar.
+Önizleme, bir deneme ve mailin kendisi aynı üç fonksiyondan çıkar.
+
+Resimler bir maile üç yoldan girer:
+
+- **Mailin içinde.** Bir PNG olarak gider ve HTML onu `cid:` ile anar. Parçanın bir yüksekliği varsa sunucu resmin ortasını o şekle keser. Önizleme onu bütün alır, bir tarayıcı kendisi keser.
+- **Bir adresten.** Parçanın `url`'i, host'un arkasında parametrelerle, ya da adresin tamamı olan, `picture` türünde tek bir parametre. Oyuncu maili açınca onu mail uygulaması yükler, parçanın bir yüksekliği varsa keser.
+- **Bir QR kod.** Sunucu onu şekilleri, renkleri ve bir logoyla PNG olarak çizer. Bir link ya da bir kod taşır. İçinde bir parametre olan, her oyuncu için çizilir.
+
+Bütün oyuncuların mailinde aynı olan şey, yani kesilmiş bir resim, küçültülmüş bir logo ya da parametresiz bir QR kod, bir kez yapılır ve bellekte tutulur.
 
 Veritabanındaki bir şablon her okunduğunda yeniden kontrol edilir. Orada iki biçim durur: dilleri olan satırlar ve 1.21.0'ın kaydettiği, tek dilli parça listesi. `read_template` ikisini de alır.
 
@@ -145,6 +158,7 @@ POST /api/mail/choices?t=...   what = template | address, wish = stop | allow
 | Kodların biletleri | `player_codes` (players modülü) | Bir gün, bir günün mailleri buradan sayılır |
 | Dakikalar, reddedilen girişler, gönderecek bir şeyi olmayan hesaplar | bellek (`Sender`) | Sunucu durana kadar |
 | Test sunucusu, sitenin adresi | bellek, `configure` ayarlar | Sunucu durana kadar |
+| Kesilmiş resimler, küçültülmüş logolar, herkes için aynı olan QR kodlar | bellek (`drawing.cpp` içindeki `Kept`) | Birlikte 16 MB, en uzun süredir kullanılmayan önce gider. Sunucu durana kadar |
 
 Migration'lar: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.sql`, `191_mail_refusals.sql`, `192_mail_template_images.sql`, `193_mail_queue.sql`, `194_mail_accounts_apart.sql`, `197_mail_languages.sql`. Bütün satırlar oyunun home'undadır.
 
@@ -155,6 +169,7 @@ Migration'lar: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.
 - Veritabanıyla her şeyi tek bir thread yapar (`game_mail::run`, `main.cpp` başlatır). Gönderen thread'ler ona hiç dokunmaz; bu yüzden yavaş bir mail sunucusu hiçbir veritabanı bağlantısını tutmaz ve bir mail gönderilirken açık bir transaction olmaz.
 - Çabuk cevap veren hesaplar için 48, yeni hesaplar ve 5 saniye ya da daha uzun sürenler için 16, denemeler için 8 thread vardır. Yavaş bir sunucu yalnız başka yavaşlarla karşılaşır.
 - `Sender::done_mutex` biten işlerin listesini korur. Genel `mutex` test sunucusunu ve `wake` bayrağını korur. `Watch`'ın 256 yeri için kendi mutex'i vardır.
+- QR kodlar, maili gönderen thread'de ya da önizleme isteğinin thread'inde çizilir, resimler orada kesilir. Bütün oyunların maillerini alan tek thread yalnız yapılacakları şeyleri verir. `drawing.cpp` içindeki `Kept`'in listesini bir mutex korur, bir resim yapılırken serbesttir.
 - Bir saat thread'i her saniye `Watch::look` çağırır. Bir temizlik thread'i dakikada bir kendi bağlantısıyla `clean` çalıştırır.
 - Göndericinin transaction'ları bir satır için en çok 1 saniye, bir ifade için 5 saniye bekler (`kPatience`). `settle` önce hesabın satırını `NOWAIT` ile alır: hesabını birinin tuttuğu bir iş sonraki turda yazılır, diğerleri onu beklemez.
 - Bir oyunun hesap ve şablon değişiklikleri tek sırada durur (`game mail <oyun>` ile `db::line_up`), böylece sayılar ve ana hesap doğrudur.
@@ -174,6 +189,8 @@ Migration'lar: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.
 | Veritabanına ulaşılamıyor | Sonuçlar bellekte kalır ve sonra yazılır |
 | Veritabanının hiç almadığı bir sonuç | Ulaşmış olabilecek mailler `unsure` olur ve bir daha gitmez |
 | Bir mail, şablonunda olmayan bir dilde bekliyor | Şablonun ilk dilinde gider |
+| Yüksekliği olan bir resim burada açılamıyor, renk başına on altı bitlik biri gibi | Olduğu gibi gider, onu mail uygulaması keser |
+| Bir QR kodun logosu yok | Kod onsuz gider, aynı şekilde okunur |
 | Bir hesap kaldırıldı | Bekleyen mailler başarısız olur; yolda olan `unsure` olur ve sonucu bilinene kadar key'ini tutar |
 | Anahtar dosyası başka biri | Hiçbir parola açılmaz, hesap `password` aşamasıyla bir saat dinlenir ve bağlantı kurulmaz |
 | Sunucu duruyor | Yeni mail almaz, yoldakilerin 8 saniyesi vardır, başlamayanlar satırlarında bekler |
@@ -185,8 +202,11 @@ Migration'lar: `188_game_mail.sql`, `189_player_codes.sql`, `190_mail_templates.
 - **Parola.** Sunucunun anahtar dosyasıyla, hesabın id'si, host, port ve kullanıcı adıyla birlikte AES-256-GCM ile kilitlenir (`locked_text`). `login_of` onu yalnız tam olarak bunlar için açar. Hiçbir route'un cevabında yoktur.
 - **Bir soket nereye gider.** Her soketin adresine açılırken bakılır (`open_socket`, `may_connect`): yalnız herkese açık internetin IPv4'ü, bir mail için bir adres. Adın daha önce söylediği bir şey sayılmaz.
 - **Bir mail sunucusu ne yapabilir.** Girişten önce TLS 1.2 ya da yenisi ve o ada ait bir sertifika gerekir, TLS'ten önceki cevaplar unutulur, yalnız PLAIN ve LOGIN konuşulur, giriş istemeyen bir sunucu metni almaz. Bir konuşmanın 30, metnin cevabının 120 saniyesi, bir maile verilen bütün cevapların 64 KiB'ı vardır. Sözleri asla gösterilmez ya da saklanmaz, yalnız üç rakam.
-- **Bir maile ne girer.** Her adres, satır ve ad kaydedilirken ve `write_letter` içinde yeniden `forms.cpp`'den geçer. Her gövde base64'tür. HTML yalnız `page.cpp` içinde yazılır ve her metin `html_text`'ten geçer. Bir görünüm altı rakamlı bir renk, sınırları olan bir sayı ya da birkaç sabit kelimeden biridir; bir stile başka hiçbir şey ulaşmaz. `player` türündeki bir değere, link'e dönüşmesini önleyen işaretler konur. Resimler mailin içindeki PNG'lerdir, hiçbir yerden bir şey yüklenmez.
-- **Kodlu maillerin sözleri.** Sunucunundurlar ve hiçbir tabloda yokturlar. Bir tasarım, geliştiricinin yazdığı bir metni ya da bir parametreyi almaz. Beş sözün her biri tam bir kez, arkasındaki renkle yeterli karşıtlıkla (`kReadable`) durur; resimler ve boşluklar onları birbirinden uzağa itemez (`kFarthestApart`).
+- **Bir maile ne girer.** Her adres, satır ve ad kaydedilirken ve `write_letter` içinde yeniden `forms.cpp`'den geçer. Her gövde base64'tür. HTML yalnız `page.cpp` içinde yazılır ve her metin `html_text`'ten geçer. Bir görünüm altı rakamlı bir renk, sınırları olan bir sayı ya da bir yazı tipinin adı gibi birkaç sabit kelimeden biridir; bir stile başka hiçbir şey ulaşmaz. `player` türündeki bir değere, link'e dönüşmesini önleyen işaretler konur.
+- **Bir resim nereden gelir.** Ya mailin içindeki bir PNG'dir ya da geliştiricinin adını verdiği bir host'ta bir `https` adresinde durur. Bir değer, yalnız `picture` türündeki bir parametre olarak ve yalnız örneğinin host'unda adresin tamamı olabilir (`picture_from`).
+- **Bir QR kod ne taşır.** Bir telefonun kamerası adrese benzeyen her şeyi açar. Bu yüzden bir kod, arkasında `link` türünden değerlerle geliştiricinin bir host'una giden bir link ya da harf, rakam, boşluk, `-` ve `_`'den oluşan bir metin taşır. İçinde değerler varken yeniden bakılır (`filled_qr`). Bir oyuncunun yazdığı asla girmez ve kodun taşıdığı şey, resminin alt metninde ve mailin metin sürümünde durur.
+- **Sunucunun açtığı resimler.** `read_png` önce kenarlara bakar, en çok 1200 nokta, ve tam olarak onların istediği kadar bayta açar ya da hiç açmaz.
+- **Kodlu maillerin sözleri.** Sunucunundurlar ve hiçbir tabloda yokturlar. Bir tasarım, geliştiricinin yazdığı bir metni, bir parametreyi, bir QR kodu ya da bir adresten gelen bir resmi almaz. Beş sözün her biri tam bir kez, arkasındaki renkle yeterli karşıtlıkla (`kReadable`) durur; resimler ve boşluklar onları birbirinden uzağa itemez (`kFarthestApart`).
 - **Paneldeki resimler.** `GET /api/game/mail/image` bir resmi yalnız sahibin kendisine verir. O, bu sunucunun bir araya getirdiği bir PNG'dir; `nosniff` ve hiçbir şeyi çalıştırmayan bir politikayla gider.
 - **Sunucu kodu ne öğrenir.** Asla bir adres değil. Kodun mailleri yalnız oyuncunun kanıtladığı bir adrese gider ve istemiyorum diyen birine asla gitmez.
 - **Mailin altındaki linkler.** 256 bitlik rastgele bir anahtarları vardır, bu sunucunun bir anahtarıyla kilitlidir. Birini açmak hiçbir şeyi değiştirmez. Link, mailin gittiği posta kutusundan söz eder.
@@ -210,17 +230,24 @@ Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.
 | Bir oyunun şablonları, resimleri | 50, 100 | `kMostTemplates`, `kMostImages` |
 | Bir şablonun parçaları, yan yana duran parçaları, parametreleri | 30, 3, 20 | `kMaxParts`, `kMaxBeside`, `kMaxParameters` |
 | Diller, tek dildeki ve hepsindeki metinler | 20, 64 KB, 160 KB | `kMaxLanguages`, `kMaxTexts`, `kMaxAllTexts` |
-| Bir şablonun resimleri, durdukları yerler | 3, 10 | `kMaxImages`, `kMaxPictures` |
-| Bir resim | 200 KB, her kenarda 1200 nokta, mailde 1000 nokta yükseklik, bir mailde toplam 300 KB | `kMaxImageBytes`, `kMaxPictureSide`, `kHighestPicture`, `kMaxImagesOfMail` |
+| QR kodlarının logolarıyla bir şablonun resimleri, resimlerin durduğu yerler | 3, 10 | `kMaxImages`, `kMaxPictures` |
+| Bir şablonun QR kodları, birinin taşıdığı | 3, 200 bayt | `kMaxQrs`, `kMaxQrText` |
+| Bir resim | 200 KB, her kenarda 1200 nokta, mailde 1000 nokta yükseklik | `kMaxImageBytes`, `kMaxPictureSide`, `kHighestPicture` |
+| Bir şablonun resimleri birlikte, saklandıkları ve mailin taşıdığı haliyle | 300 KB | `kMaxImagesOfMail` |
+| Bir parçanın bir resme verdiği yükseklik | 600 nokta | `template.cpp` içindeki `kinds()` |
+| Bir QR kodun arkasındakiyle karşıtlığı | en az 3, ve daha koyu | `kScannable` |
+| Bellekte tutulan resimler | 16 MB | `kMaxKept` |
 | Kodlu bir mailin resimleri ve boşlukları | birlikte 700 nokta | `kFarthestApart` |
 | Bir mail | 95 KB HTML, 400 satır | `kMaxMail`, `kMaxLines` |
-| Panel, bir sahip için | saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon | `routes.cpp` |
+| Panel, bir sahip için | saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, QR kodlu 60 önizleme, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon | `routes.cpp` |
 | Bir linkin düğmeleri | dakikada 30 | `kPresses` |
 
 ## 8. Nasıl test edilir
 
 - `backend/tests/game_mail_test.cpp`: biçimler, özel aralıkların iki ucu ve komşularıyla koruma, test sunucusunun ayarı, iki biçimin de her alanı yanlış şablonları, diller, görünümler, kodlu maillerin sözleri, linkler, bir mailin boyutu ve her baytı değiştirilmiş resimler.
-- `backend/tests/e2e/game_mail.py`: gerçek bir sunucu, kötü alışkanlıkları olan bir mail sunucusu (`mailserver.py`), Web SDK ve native SDK ile on yedi test. Hesapları, göndermeyi, reddedilen girişleri, kodları, adres taşımayı, şablonları, dilleri, kodlu maillerin tasarımlarını, tercihleri, ele geçirilmiş bir hesabı, bir node'u, limitsiz bir sunucuyu, şeritleri, bir durmayı, kaldırılan bir hesabı ve şablon adlarını kapsar.
+- `backend/tests/mail_pictures_test.cpp`: yazılıp geri okunan PNG'ler, bozuk olanlar, kesilenler ve küçültülenler, başka bir kütüphaneninkiyle karşılaştırılan bir QR kod, bir kameranın gördüğü haliyle her şekil, bir mailin taşıdığı resimler, başka yere götürmeye çalışan değerler ve bir QR kodun, bir yazı tipinin ve bir adresten gelen resmin her yanlış alanı.
+- `backend/tests/fuzz/picture_fuzz.cpp`: resim olarak herhangi baytlar; açılır, yeniden yazılır, kesilir ve bir QR koda çizilir.
+- `backend/tests/e2e/game_mail.py`: gerçek bir sunucu, kötü alışkanlıkları olan bir mail sunucusu (`mailserver.py`), Web SDK ve native SDK ile on sekiz test. Hesapları, göndermeyi, reddedilen girişleri, kodları, adres taşımayı, şablonları, dilleri, kodlu maillerin tasarımlarını, QR kodları ve resimleri, tercihleri, ele geçirilmiş bir hesabı, bir node'u, limitsiz bir sunucuyu, şeritleri, bir durmayı, kaldırılan bir hesabı ve şablon adlarını kapsar.
 - Bkz. [backend/tests/ARCHITECTURE.tr.md](../../tests/ARCHITECTURE.tr.md).
 
 ## 9. Nasıl eklenir ya da değiştirilir
@@ -228,7 +255,8 @@ Diğer modüllerle bütün resim [tehdit modelindedir](../../../THREAT_MODEL.tr.
 1. **Şablona yeni bir parça.** Onu `Part::Type`'a, harfleri, görünümleri ve ilk değerleriyle `template.cpp` içindeki `kinds()`'a, HTML ve metin için `page.cpp` içindeki `Writer::cell`'e bir `case` olarak ekleyin. Her metin `html_text`'ten geçer. Unit teste ve maili aynı sayılarla çizen panel editörüne de ekleyin.
 2. **Kodlu yeni bir mail.** Amacı `players/codes.hpp`'ye, sözlerini `code_words`'e, türü yeni bir migration ile `game_mails.type` CHECK'ine, adresi `take`'in seçtiği yere ekleyin. Hangi tasarımı taşıdığını `code_look` söyler; kendi tasarımı `kCodeKinds`'ta ve `mail_code_designs.kind` CHECK'inde bir tür ister.
 3. **Kodun bir mailini reddetmek için yeni bir sebep.** Satır yazılmadan önce `place` içinde `refuse` ile döndürün, cümlesini `log_line`'a ekleyin ve kelimeyi SDK'ların belgelerine koyun.
-4. **Başka bir sınır.** Sabitler `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp` ve `routes.cpp` dosyalarının başındadır. Bir planın hesap sayısı `auth/plans.cpp` içindedir.
+4. **Başka bir sınır.** Sabitler `sender.cpp`, `order.cpp`, `templates.cpp`, `template.cpp`, `page.cpp`, `filling.cpp`, `picture.cpp`, `pixels.cpp`, `qr_picture.cpp`, `drawing.cpp` ve `routes.cpp` dosyalarının başında ve `qr.hpp` içindedir. Bir planın hesap sayısı `auth/plans.cpp` içindedir.
 5. **Mail sayfası için yeni bir route.** `caller_of` ya da `designer_of`, `too_often` ile bir kural ve `RouteMode::Blocking` kullanın. Maillerin gittiği yeri değiştiriyorsa yolunu `tell_owner`'a ekleyin.
 6. **Mailin altındaki satırlar için yeni bir dil.** `page.cpp` içindeki `kFoot`'ta bir satır, sağdan başlıyorsa `right_to_left` içinde adı.
 7. **Yeni bir sütun.** Sonraki numarayla yeni bir migration. `game_id` taşıyan yeni bir tablo `games/games.cpp` içindeki `kTables`'a da girer.
+8. **Yeni bir yazı tipi ya da bir QR kod için yeni bir şekil.** Bir yazı tipi, `page.cpp` içindeki `fonts()`'ta ve panelin `mail/fonts.ts`'inde birer satırdır. Bir şekil, `kQrDots` ya da `kQrEyes` içinde bir ad, `qr_picture.cpp` içinde çizimi ve `mail/qr-picture.tsx` içinde aynısıdır. Birim testi bütün şekilleri gezer.

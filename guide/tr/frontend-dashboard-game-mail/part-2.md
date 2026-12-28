@@ -35,7 +35,7 @@ Bir e-posta, düz metinli bilinen parçaların listesidir. Kimse HTML yazmaz: su
                                 POST codes/save    { gameId, kinds, content }            kod taşıyan e-posta
                Send it to me -> değişen varsa kaydeder, sonra POST test { gameId, accountId, language, templateId ya da codes }
                                 -> her 700 ms GET test?id=G&test=N
-               bir resim     -> pictureOf(file) -> POST image { gameId, data } -> { image }
+               bir resim, bir logo -> pictureOf(file) -> POST image { gameId, data } -> { image }
 ```
 
 İçeriği değişen şablon kaydedilince yeni bir sürüm alır. Zaten bekleyen bir e-posta yazıldığı sürümü korur.
@@ -63,6 +63,7 @@ Bir istemci bileşenidir. Durum: `ready` (yüklenene kadar null) ve `error`.
 
 - Yükleme effect'i: hesapları, listeyi ve kayıtlı bir şablonda şablonu aynı anda ister. Biri reddedilirse ya da cevap daha eski bir sunucudan gelmişse bir metin bunu söyler ve Mail'e dönüş yolu verir. Denemeler için ana hesap kullanılır, ana hesap yoksa ilki.
 - Kod taşıyan bir e-posta da taslağa dönüşür: dilleri `en` ve `tr`'dir, konusu ve parametresi yoktur.
+- Cevapta `fonts` varsa düzenleyici `today`'i alır. Yoksa oyunun sunucusu daha eskidir.
 - `new` için "Start with" başlığını ve küçük resimler halinde başlangıçları gösterir. Basılan başlangıç kopyalanır (`structuredClone`) ve düzenleyicide açılır.
 
 ### `draft.ts`: taslak ve onu değiştirenler
@@ -79,7 +80,7 @@ Bir satırda 3 parça, bir e-postada 30 parça, 100 geri adım, tek adım sayıl
 Bir parçaya anahtarını verir, bir dizi satırın bütün parçalarına anahtarlarını verir, bütün parçaları tek listede döndürür, anahtarı verilen parçayı bulur.
 
 #### `contentOf(draft)`, `designOf(draft)`, `plain`, `onlyIn` (son ikisi özel)
-Sunucuya giden. `contentOf` anahtarları ve adı çıkarır, boş metinleri ve şablonda artık olmayan dillerdeki metinleri bırakır. Böyle bir metin taslakta kalır, bu yüzden geri alma onu getirir. `designOf` kod taşıyan bir e-posta içindir: yalnızca iki renk ve satırlar, hiçbir metin olmadan.
+Sunucuya giden. `contentOf` anahtarları ve adı çıkarır, boş metinleri ve şablonda artık olmayan dillerdeki metinleri bırakır. Böyle bir metin taslakta kalır, bu yüzden geri alma onu getirir. `designOf` kod taşıyan bir e-posta içindir: yalnızca iki renk, yazı tipi ve satırlar, hiçbir metin olmadan.
 
 #### `lacks(part, language, first)` ve `unwritten(draft, language)`
 Bir metnin bir dilde eksik olup olmadığı. `{code}` gibi yalnızca parametre ve işaretten oluşan bir metin bütün dillerde aynıdır ve orada hiçbir zaman eksik sayılmaz. `unwritten` bunu konu ve bütün parçalar için sorar, düzenleyicideki küçük noktalar buradan gelir.
@@ -93,7 +94,10 @@ Bir metnin bir dilde eksik olup olmadığı. `{code}` gibi yalnızca parametre v
 - `movePart(draft, key, by)`: bir yukarı ya da bir aşağı, tuşlar için. Başkalarının yanında duran bir parça önce kendi satırını alır.
 
 #### `renameParameter(draft, from, to)` ve `inAll` (özel)
-Bir parametreye başka bir ad verir ve bunu bütün dillerde her metne, konuya ve düğmelerin adreslerine yazar.
+Bir parametreye başka bir ad verir ve bunu bütün dillerde her metne ve konuya, düğmelerin ve resimlerin adreslerine ve QR kodlarına yazar.
+
+#### `freshNames` (özel) ve `withParameter(draft, key, kind)`
+Bir adresin tamamı olan bir parametre yapar: parametre e-postaya eklenir ve parçanın `url`'sinde tek başına durur. Resimde türü `picture`, adı `picture`, `avatar` ya da `banner` olur ve en fazla 500 harftir. QR kodunda türü `text`, adı `code`, `ticket` ya da `coupon` olur ve en fazla 100 harftir. İkisi de bir örnekle gelir. Bu adlar kullanılıyorsa adı `value_` ve bir sayı olur, 20 parametre varken hiçbir şey değişmez.
 
 #### `useDraft(start)`
 Adımlarıyla taslak. `draft`, `change(update, group)`, `undo`, `redo`, `canUndo` ve `canRedo` döndürür. Aynı `group` ile 1500 ms içinde birbirini izleyen değişiklikler tek adımdır: bir metnin harfleri ya da çekilen bir sürgü. Aynı taslağı döndüren bir değişiklik değişiklik sayılmaz.
@@ -103,15 +107,15 @@ Adımlarıyla taslak. `draft`, `change(update, group)`, `undo`, `redo`, `canUndo
 Bir istemci bileşenidir.
 
 #### `type Codes`, `type EditorProps`, `type Note`
-`Codes`, kod taşıyan bir e-postanın türü ve sözleridir. Prop'lar `gameId`, `start` (ilk taslak), `id` (şablon yeniyken boş), `codes`, `feet` ve `account`'tur (hiç bağlı değilse null). `Note` alttaki bir metindir, `bad` onu kırmızı yapar.
+`Codes`, kod taşıyan bir e-postanın türü ve sözleridir. Prop'lar `gameId`, `start` (ilk taslak), `id` (şablon yeniyken boş), `codes`, `feet`, `today` (oyunun sunucusu yazı tiplerini, QR kodlarını, resimlerin adresini ve yüksekliğini biliyor) ve `account`'tur (hiç bağlı değilse null). `Note` alttaki bir metindir, `bad` onu kırmızı yapar.
 
 #### Sabitler
-`sheetBelow` 1060'tır: daha küçük bir pencerede bileşenler alttan gelir. `drawerNames` çekmecelerin başlıklarıdır. `offered` bütün parça türleri, `offeredForCodes` yalnızca resim, çizgi ve boşluktur.
+`sheetBelow` 1060'tır: daha küçük bir pencerede bileşenler alttan gelir. `drawerNames` çekmecelerin başlıklarıdır. `offered` bütün parça türleridir, `today` yoksa QR kodu sunulmaz. `offeredForCodes` yalnızca resim, çizgi ve boşluktur.
 
 #### `hidesViolet(color)`, `isTyping(target)` (özel)
 Bir parametrenin moru bir rengin üzerinde kaybolur mu, öyleyse harflerin rengini alır. İmleç bir alanda mı.
 
-#### `Editor({ gameId, start, id, codes, feet, account })`
+#### `Editor({ gameId, start, id, codes, feet, today, account })`
 Durum: `useDraft`'tan gelen taslak, `saved` (sunucudaki haliyle id ve taslak), `language` (gösterilen dil), `picked` (bir parçanın anahtarı), `drawer`, `phone`, `looking` (göz açık), `real` (sunucunun HTML'i), `note`, `pending` ve `leaving` (emin olununca nereye gidileceği). `dirty`, gönderilecek olanı kaydedilenle karşılaştırır.
 
 Effect'ler:
@@ -128,7 +132,7 @@ Fonksiyonlar:
 - `send(route, body)`: `/api/game/mail/<route>`'a POST eder, işin olup olmadığını ve cevabı döndürür.
 - `save(all)`: şablon `template/save`'e, kod taşıyan e-posta kendi türüyle `codes/save`'e gider; `all` doğruysa üç türün hepsiyle. Id'yi ya da null döndürür. Bir şablonun ilk kaydı tarayıcıda yalnızca adresi `history.replaceState` ile değiştirir: gerçek bir geçiş, denemenin ortasında sayfayı baştan başlatırdı. Reddedilen bir ad ayar çekmecesini açar.
 - `test()`: değişen varsa kaydeder, sonra gösterilen dildeki e-postayı örnek değerleriyle sahibin e-postasına gönderir. 700 ms'de bir, en fazla 180 kez, ona ne olduğunu sorar. Ret `stageText` ile söze çevrilir.
-- `putPicture(key, file)`: `pictureOf` ile bir PNG yapar, `/api/game/mail/image`'e gönderir ve id'yi parçaya koyar.
+- `putPicture(key, file)`: `pictureOf` ile bir PNG yapar, `/api/game/mail/image`'e gönderir ve id'yi parçaya koyar. Resim de QR kodunun logosu da bu yoldan gelir.
 - `addLanguage(code)`: bir dil ekler ve onu gösterir.
 - `leave(event, to)`: düzenleyiciden çıkan her bağlantı, kaydedilmemiş bir şey varsa önce sorar.
 
@@ -184,49 +188,66 @@ Bir parça taşınırken pencereyi dinler, `carry` (null ya da taşınan şey ve
 ### `inspector.tsx`: parçanın bileşenleri
 
 #### `roleNames`, `readable` (özel)
-Kod taşıyan e-postanın sözlerinin adları ve 3: bu kontrastın altında renk seçici "Hard to read, make it darker or lighter" der.
+Kod taşıyan e-postanın sözlerinin adları ve 3: bu kontrastın altında renk seçici "Hard to read, make it darker or lighter" der. QR kodunun kareleri ve köşeleri için "Too close to what is behind it for a camera, make it darker" der, arkalarındakinden açık olduklarında da.
 
-#### `Inspector({ draft, part, language, pending, codes, onChange, onInsert, onPicture })`
+#### `Inspector({ draft, part, language, pending, codes, today, onChange, onInsert, onParameter, onPicture })`
 Parçanın adını ve gösterilen dilde yazılıp yazılmadığını söyleyen bir başlık, sonra türünün bileşenleri:
 
 | Bileşen | Parçalar | Alanlar |
 |---|---|---|
-| Text | başlık, metin, düğme, kod kutusu | boy, renk, düğmeler halinde parametreler |
+| Text | başlık, metin, düğme, kod kutusu | yazı tipi, boy, renk, düğmeler halinde parametreler |
 | Link | düğme | adres |
 | Box | düğme, kod kutusu | dolgu, köşeler, tam genişlik |
-| Picture | resim | dosya, onu göremeyenler için bir metin (kod taşıyan e-postada yoktur), genişlik, köşeler |
+| Picture | resim | bir dosya ("In the mail") ya da bir adres ("From a URL"), onu göremeyenler için bir metin, genişlik, kendi yüksekliği, köşeler. Kod taşıyan e-postada yalnızca dosya vardır, metin yoktur |
+| What it holds | QR kodu | bir bağlantı ya da kod, düğmeler halinde parametreler |
+| Shapes | QR kodu | kareler, köşeler |
+| Logo | QR kodu | dosya ve onu çıkaran bir düğme |
+| Colors | QR kodu | kareler, köşeler, arkası |
+| Box | QR kodu | genişlik, yuvarlaklık |
 | Line | çizgi | renk, kalınlık |
 | Space | boşluk | yükseklik |
 | Position | boşluk dışında hepsi | hiza (çizgide yoktur), üstteki ve alttaki boşluk |
 
-Kod taşıyan e-postanın sözlerinde, sözlerin bize ait olduğunu söyleyen bir satır vardır. Renk seçiciler e-postada zaten kullanılan renkleri sunar, en fazla 14 tane.
+Kod taşıyan e-postanın sözlerinde, sözlerin bize ait olduğunu söyleyen bir satır vardır. Renk seçiciler e-postada zaten kullanılan renkleri sunar, en fazla 14 tane. `today` yoksa yazı tipleri, dosya ile URL arasındaki seçim ve resmin yüksekliği görünmez.
+
+- **Resmin adresi ya da QR kodunun içi.** Alanın altında oraya uyan parametreler durur: resimde `link` ve `picture`, QR kodunda `text` ve `link`. `link` adresin sonuna eklenir, diğer türler adresin tamamı olur. Son düğme ("From your code", "A code from your code") `onParameter`'ı çağırır: düzenleyici `withParameter` ile bir parametre yapar ve parametre çekmecesini açar.
+- **Resmin yüksekliği.** "Own height" 200 noktayla başlar, 20 ile 600 arasındadır. E-postayla giden resmi sunucu keser, resmin ortası bu biçimi doldurur. URL'den gelen resmi e-posta uygulaması keser, bazıları kesmek yerine sıkıştırır. Zaten bu biçimde olan bir resim her yerde düzgün görünür.
+- **QR kodunun uzunluğu.** Örnek değerlerle sayılınca 90 harfi geçerse bir ipucu karelerin küçüldüğünü söyler.
+
+#### `sample`, `dotIn`, `dotShapes`, `eyeShapes`, `Shapes` (özel)
+QR kodunun şekilleri, aralarından seçilecek bir sıra küçük resim olarak. `../qr-picture.tsx` içindeki `dotsPath` ve `eyePath` ile çizilirler, yani düğme kodun alacağı şekli gösterir.
+
+#### `FontSelect({ value, fallback, onChange })`
+`../fonts.ts` yazı tipleriyle bir `Select`, her ad kendi yazı tipiyle yazılır. İlk seçenek `fallback`'tir ve yazı tipi seçilmediği anlamına gelir: bir parçada "Of the mail", kod kutusunda "Mono", bütün e-postada "System".
 
 #### `Component`, `Field`, `Toggle`, `Slider` (sonuncusu özel)
-Açılıp kapanan bir blok, girdisiyle bir etiket, bir anahtar ve arkasında sayısı duran bir sürgü. Çekmeceler de `Field` ile `Toggle`'ı kullanır.
+Açılıp kapanan bir blok, girdisiyle bir etiket, bir anahtar ve arkasında sayısı duran bir sürgü. Çekmeceler de `FontSelect`, `Field` ve `Toggle`'ı kullanır.
 
 ### `drawers.tsx`: katmanlar, parametreler ve ayarlar
 
 #### `Layers({ draft, language, words, picked, onPick })`
-Yukarıdan aşağıya bütün parçalar, küçük bir boşluk gibi tıklaması zor olanlar da. Aynı satırdaki parçalar "Side by side" başlığıyla birlikte durur. Bir nokta, her dilde yazılmamış bir parçayı gösterir.
+Yukarıdan aşağıya bütün parçalar, küçük bir boşluk gibi tıklaması zor olanlar da. Aynı satırdaki parçalar "Side by side" başlığıyla birlikte durur. QR kodunun adı, içinde taşıdığı şeydir. Bir nokta, her dilde yazılmamış bir parçayı gösterir.
 
-#### `Parameters({ draft, onChange })` ve `ParameterName` (özel)
+#### `Parameters({ draft, today, onChange })` ve `ParameterName` (özel)
 Parametreler: adı, değerin nereden geldiği (`kindNames`) ve bir örnek. Yeni eklenen, kodun yazdığı en fazla 2000 harflik bir metindir. `ParameterName`, alandan çıkılınca geçerli olur, çünkü ad onu taşıyan her metne girer. Kullanılan ya da biçimi yanlış olan bir ad bırakılır.
+
+"Address of a picture" türünün örneği tam bir `https` adresidir. Resimlerin nerede durduğunu söyler: kod, örneğin alan adındaki her resmi gönderebilir, başka yerdekileri gönderemez. Bu tür seçilince `most` 500 olur, `today` yoksa bu tür sunulmaz.
 
 #### `LanguagePicker({ draft, label, className, onAdd })`
 Şablonda olmayan dillerle bir `Select`.
 
-#### `Settings({ draft, onChange, onAdd })`
+#### `Settings({ draft, today, onChange, onAdd })`
 Bütün şablon için geçerli olanlar:
 
 - Kod ve Kumi için adı. Küçük harf, rakam ve tire alır, yazarken başka her işaret tireye döner.
 - Dilleri. Biri ilk dildir: bütün metinleri yazılmış olmalıdır ve başka bir dilde eksik olan metnin yerine onunki durur. "Make it the first" ilk dili değiştirir, çarpı bir dili çıkarır.
 - "When the language isn't in here": e-postayı ilk dilde gönder ya da hiç gönderme. İkincisinde kod `no_language` alır ve bir anahtar, kayıtlara uyarı yazılıp yazılmayacağına karar verir. Yakın bir dil aynı sayılır: `pt-BR`'si olan bir şablon `pt` için de cevap verir.
-- İki renk, `Colors`'a bakın.
+- Yazı tipi ve iki renk, `WholeMail`'e bakın.
 
-Kod taşıyan bir e-postada bunun yerinde kısa bir çekmece vardır: renkler ve taslağı kod taşıyan üç e-postaya birden kaydeden "Use this look for all three".
+Kod taşıyan bir e-postada bunun yerinde kısa bir çekmece vardır: yazı tipi, renkler ve taslağı kod taşıyan üç e-postaya birden kaydeden "Use this look for all three".
 
-#### `Colors({ draft, onChange })`
-Arka plan ve parçaların arkasındaki kart, ikisi de sitenin `ColorPicker`'ıyla.
+#### `WholeMail({ draft, today, onChange })`
+E-postanın yazı tipi (yalnızca `today` varsa), arka plan ve parçaların arkasındaki kart; iki renk sitenin `ColorPicker`'ıyla seçilir.
 
 ### `icons.tsx`: simgeler
 
@@ -235,7 +256,7 @@ Arka plan ve parçaların arkasındaki kart, ikisi de sitenin `ColorPicker`'ıyl
 
 ### `editor.module.css`: düzenleyicinin stilleri
 
-`own` adıyla içe aktarılır. Gruplar: üst çubuk (`top`, `languageBar`, `segments`, `save`, `quiet`, `look`), sol çubuk ve çekmeceler (`side`, `dock`, `drawer`, `layers`, `parameters`, `languages`, `options`), e-posta (`stage`, `subject`, `sheet`, `row`, `part`, `words`, `token`, `bar`, `line`, `foot`, `real`), bileşenler (`inspector`, `head`, `component`, `field`, `slider`, `toggle`), üstte yüzenler (`menu`, `ghost`, `note`) ve düzenleyiciden önceki ekran (`gate`, `starters`). 1060 ile 1400 nokta arasında e-posta, açık çekmeceye ve bileşenlere yer açmak için yana kayar. 1060 noktanın altında sol çubuk pencerenin altına iner, bileşenler oradan gelir ve bileşenlerle çekmeceden yalnızca biri açık olur. Az hareket isteyen biri için hiçbir şey kaymaz.
+`own` adıyla içe aktarılır. Gruplar: üst çubuk (`top`, `languageBar`, `segments`, `save`, `quiet`, `look`), sol çubuk ve çekmeceler (`side`, `dock`, `drawer`, `layers`, `parameters`, `languages`, `options`), e-posta (`stage`, `subject`, `sheet`, `row`, `part`, `words`, `token`, `bar`, `line`, `foot`, `real`), bileşenler (`inspector`, `head`, `component`, `field`, `slider`, `toggle`, `chips`, `source`, `shapes`), üstte yüzenler (`menu`, `ghost`, `note`) ve düzenleyiciden önceki ekran (`gate`, `starters`). 1060 ile 1400 nokta arasında e-posta, açık çekmeceye ve bileşenlere yer açmak için yana kayar. 1060 noktanın altında sol çubuk pencerenin altına iner, bileşenler oradan gelir ve bileşenlerle çekmeceden yalnızca biri açık olur. Az hareket isteyen biri için hiçbir şey kaymaz.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -251,17 +272,22 @@ Arka plan ve parçaların arkasındaki kart, ikisi de sitenin `ColorPicker`'ıyl
 | metin / düğmenin yazısı / kod kutusu | en fazla 5000 / 60 / 100 harf | her dilde |
 | resmin metni | en fazla 150 harf | boş olabilir |
 | düğmenin adresi | en fazla 500 harf, `https` | yalnızca `link` türünden parametreler, alan adından sonra |
+| resmin adresi | en fazla 500 harf, `https` | düğmeninki gibi, ya da `picture` türünden tek bir parametre |
+| QR kodu | içindeki değerlerle birlikte en fazla 200 harf | `link` türünden parametrelerle bir `https` bağlantısı, ya da `text` ve `link` türünden parametrelerle harf, rakam, boşluk, `-` ve `_` |
+| bir e-postanın QR kodları | 3 | `too_many_qrs`, sunucu kontrol eder |
 | harflerin boyu, köşeler | 11 ile 44, 0 ile 40 | nokta |
 | üstteki ve alttaki boşluk | 0 ile 80 | nokta |
-| çizgi / boşluk / resim | 1 ile 12 / 4 ile 120 nokta / yüzde 10 ile 100 | kalınlık, yükseklik, genişlik |
+| çizgi / boşluk / resim / QR kodu | 1 ile 12 / 4 ile 120 nokta / yüzde 10 ile 100 / yüzde 20 ile 100 | kalınlık, yükseklik, genişlik, genişlik |
+| resmin kendi yüksekliği | 20 ile 600 nokta | sunucu 20'den azını da kabul eder |
 | diller | 20 | sunucu kontrol eder |
 | bütün metinler | bir dilde 64 KB, hepsinde 160 KB | sunucu kontrol eder, `mail_too_large` |
 | parametreler | 20, adı en fazla 40 işaret | küçük harf, rakam ve `_`, önce bir harf |
 | yeni bir parametrenin değeri | en fazla 2000 harf | `most`; bir e-postanın değerleri birlikte 16 KB'tır |
-| bir e-postanın resimleri | en fazla 10 yerde 3 resim, birlikte 300 KB | sunucu kontrol eder |
+| bir e-postanın resimleri | en fazla 10 yerde 3 resim, birlikte 300 KB | sunucu kontrol eder. Logolar resim olarak, URL'den gelen resimler yalnızca yer olarak sayılır |
 | bir resmin yüksekliği | çizildiği haliyle 1000 nokta | `image_too_tall`, sunucu kontrol eder |
 | e-postanın HTML'i | 95 KB | `mail_too_large`, e-posta uygulamaları daha uzun olanın sonunu gizler |
 | `readable` | kontrast 3 | düzenleyici bunun altında uyarır |
+| QR kodunun renkleri | kontrast 3 ve arkasındakinden koyu | `hard_to_scan`, sunucu başkasını reddeder |
 | kod taşıyan e-postanın sözleri | kontrast 2,5 | `hard_to_read`, sunucu daha azını reddeder |
 | kod taşıyan e-postanın resimleri ve boşlukları | birlikte 700 nokta | `words_too_far`, sunucu kontrol eder |
 
@@ -274,8 +300,12 @@ Arka plan ve parçaların arkasındaki kart, ikisi de sitenin `ColorPicker`'ıyl
 - `save` reddedilirse null döndürür ve `test` orada durur. Deneme her zaman kayıtlı olanı gönderir, taslağı asla.
 - Başka bir dilde boş kalan metin hata değildir. E-postada onun yerinde ilk dilin metni durur, düzenleyicide de bir nokta bunu söyler.
 - Çıkarılan bir dilin metinleri, düzenleyici kapanana kadar taslakta kalır. Kaydedilmezler.
-- Parametrenin türü, değerinin ne yapabileceğine karar verir. `player` değeri bağlantıya dönüşemez, düğmenin adresinde yalnızca `link` değeri durabilir ve orada yanlış bir tür `invalid_url` verir.
-- Silinen bir parametre metinlerde `{name}` olarak kalır ve öyle gider.
+- Parametrenin türü, değerinin ne yapabileceğine karar verir. `player` değeri bağlantıya dönüşemez ve QR kodunda duramaz. Bir adreste, alan adından sonra, yalnızca `link` değeri durabilir. `picture` değeri bir resmin adresinin tamamıdır. Yanlış bir tür `invalid_url`, `invalid_picture_url` ya da `invalid_qr` verir.
+- Kodun gönderdiği değerler de kontrol edilir. Örnektekinden başka bir alan adındaki resim ya da QR kodunu bağlantı veya kod olmaktan çıkaran bir değer koda `bad_param` döndürür ve e-posta gitmez.
+- Silinen bir parametre metinlerde `{name}` olarak kalır ve öyle gider. Bir adreste ya da QR kodunda kalırsa sunucu onu reddeder.
+- Alanı boş bırakılan "From a URL", `invalid_picture_url` verir. Bir resmin ya `image`'ı ya da `url`'si vardır, bu yüzden aralarında geçiş yapmak diğerini siler.
+- E-posta uygulaması, URL'den gelen bir resmi yüklemeden önce oyuncuya sorabilir. Hemen görülmesi gereken bir resmi e-postanın içine koyun.
+- QR kodunu tarayamayan biri içindekini okur: resmin metni odur ve e-postanın düz metninde de yazar.
 - Kod taşıyan bir e-postada beş sözün hepsi birer kez bulunmalıdır. Kod bir kod kutusunda, diğerleri bir başlıkta ya da metinde durur.
 - Seçilip hiçbir e-postayla kaydedilmeyen resmi sunucu bir gün sonra siler.
 - Şablonun adını değiştirmek eski adla gönderen kodu bozar, o kod bundan sonra `unknown_template` alır.
@@ -285,8 +315,9 @@ Arka plan ve parçaların arkasındaki kart, ikisi de sitenin `ColorPicker`'ıyl
 
 1. **Parça türü eklemek.** `../templates.ts` içinde `PartType`, `partNames`, `fresh` ve sözü varsa `hasWords` ile `mostLetters`. `../mail-view.tsx` içindeki `boxOf`'ta çizin, bir simge ve `inspector.tsx`'te bileşenini verin. Sunucuda `backend/include/ansekai/game_mail/template.hpp` içindeki `Part::Type`, `template.cpp` içindeki `kinds`'a bir girdi ve `page.cpp` içindeki `cell`'e bir durum.
 2. **Bir parçaya görünüm eklemek.** `Part` ve `fresh` içine bir alan, `inspector.tsx`'e bir sürgü ya da renk, `boxOf` ya da `placeOf`. Sunucuda `Part` içindeki alan, `kinds` içinde `Number`'ı ya da rengi ve `page.cpp`.
-3. **Parametre türü eklemek.** `../templates.ts` içindeki `ParameterKind` ve `kindNames`, sunucuda da `ParameterKind` ve `kKinds`; değerinin nerede durabileceğine dair bir kuralla birlikte.
-4. **Sınır değiştirmek.** `mostLetters`, `inspector.tsx` içindeki sayılar ya da `draft.ts` sabitleri ve `template.cpp`'nin ya da `templates.cpp`'nin başındaki sabit. Metni `templateErrors` içindedir.
-5. **Çekmece eklemek.** `DrawerName` ve `drawerNames`'e bir ad, `drawers.tsx`'e bir bileşen, bir simge ve sol çubuktaki satırı.
-6. **Tuş eklemek.** `editor.tsx` içindeki `keys.current`'e bir dal. Yazı yazmayı, pencereleri ve başka harfleri olan klavyeleri düşünün.
-7. **Çerçevenin yapabildiklerini değiştirmek.** Yalnızca `../templates.ts` içindeki `guard` ve çerçevenin `sandbox`'ı. İkisini de kapalı tutun.
+3. **Parametre türü eklemek.** `../templates.ts` içindeki `ParameterKind` ve `kindNames`, sunucuda da `ParameterKind` ve `kKinds`; değerinin nerede durabileceğine dair bir kuralla birlikte. Bir adreste ya da QR kodunda durabiliyorsa `inspector.tsx` içindeki `address` çağrılarının türlerine de ekleyin.
+4. **QR koduna şekil eklemek.** `../qr-picture.tsx` içinde `QrDots` ya da `QrEyes` ve yolu, `inspector.tsx` içinde `dotShapes` ya da `eyeShapes`. Sunucuda `backend/include/ansekai/game_mail/qr.hpp` içindeki `kQrDots` ya da `kQrEyes` ve `qr_picture.cpp`.
+5. **Sınır değiştirmek.** `mostLetters`, `inspector.tsx` içindeki sayılar ya da `draft.ts` sabitleri ve `template.cpp`'nin ya da `templates.cpp`'nin başındaki sabit. Metni `templateErrors` içindedir.
+6. **Çekmece eklemek.** `DrawerName` ve `drawerNames`'e bir ad, `drawers.tsx`'e bir bileşen, bir simge ve sol çubuktaki satırı.
+7. **Tuş eklemek.** `editor.tsx` içindeki `keys.current`'e bir dal. Yazı yazmayı, pencereleri ve başka harfleri olan klavyeleri düşünün.
+8. **Çerçevenin yapabildiklerini değiştirmek.** Yalnızca `../templates.ts` içindeki `guard` ve çerçevenin `sandbox`'ı. Çerçeve `https` üzerinden resim yükler, geri kalan her şeyi kapalı tutun.

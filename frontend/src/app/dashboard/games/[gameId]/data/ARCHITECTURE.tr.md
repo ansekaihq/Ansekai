@@ -10,6 +10,7 @@ Sembol sembol ayrıntı: `Ansekai/guide/tr/frontend-dashboard-game-data/part-1.m
 | `data-settings.tsx` (`DataSettings`) | tarayıcı | `ModuleSettings`'i sarar, `AccessRules` içeren "Keys" sekmesini ekler |
 | `data-browser.tsx` (`DataBrowser`, `Search`) | tarayıcı | Oyuncu listesi, key tablosu, tüm veri çekme, `ValueEditor`'ı açar |
 | `../value-editor`, `../access-rules`, `../module-settings` | tarayıcı | Bu klasörün dışındaki ortak kardeşler |
+| `@/components/ui/empty` içindeki `Empty` | tarayıcı | Oyuncusu olmayan oyun, key'i olmayan oyuncu |
 | backend route'ları | sunucu (C++) | `backend/src/games/routes.cpp` içinde `player_list`; `backend/src/data/routes.cpp` içinde `panel_list` ve `change_rules` |
 
 ```
@@ -29,6 +30,7 @@ URL -> Next.js -> DataPage -> Suspense -> Data
 DataBrowser açılır:
    GET /api/game/players?id&search&page -> {players,total,perPage}
    playerName() email'i yeniden yazar (misafir adı) -> page state
+   oyuncu yok ve arama yok -> SDK sayfasına bağlantı veren tek bir Empty kartı, iki yarı çizilmez
    player = chosen ?? ilk oyuncu
    GET /api/game/data?id&playerId -> {entries} -> loaded {playerId, entries}
 ```

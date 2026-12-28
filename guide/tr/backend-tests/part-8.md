@@ -1,8 +1,8 @@
-# backend-tests — bölüm 8: http, limits, link, realtime, rooms, shares, thread pool ve tokens testleri
+# backend-tests — bölüm 8: http, limits, link, mailler, realtime, rooms, shares, thread pool ve tokens testleri
 
 ## Bu bölüm ne işe yarar
 
-Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on üçünü anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
+Ansekai oyun backend'idir (oyunlara hesap, oda, eklenti, depolama gibi şeyler veren bir C++ sunucusu). `Ansekai/backend/tests` klasörü küçük test programlarını tutar. Bu bölüm bunlardan on dördünü anlatır: `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp`, `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp` ve `tokens_test.cpp`.
 
 Her dosya kendi `main()` fonksiyonu olan ayrı bir programdır. Test çatısı (framework) yoktur (GoogleTest da yok, Catch de). Her dosya aynı `ANSEKAI_CHECK(condition)` makrosunu tanımlar. Koşul yanlışsa stderr'e `file:line: check failed: <koşulun metni>` yazar ve `std::abort()` çağırır. `assert` kullanmaz; bu yüzden release derlemelerinde de çalışır (orada `assert` kapalıdır). Test fonksiyonları isimsiz bir namespace (anonymous namespace) içindedir ve `main()` onları tek tek çağırır. Sıfır olmayan çıkış (abort) testin başarısız olduğu anlamına gelir.
 
@@ -21,6 +21,7 @@ ctest
   |-- http_test         -> HTTP parser, Router, response head, JSON depth
   |-- limits_test       -> rate limiter, IP networks, policy parsing
   |-- link_test         -> messages, answers and shares of the sessions of TCP and UDP
+  |-- mail_pictures_test -> QR codes, cut pictures, fonts and pictures from an address
   |-- members_test      -> waits between members that end in time, certificates, headers
   |-- realtime_test     -> path rules, WebSocket frames, Hub
   |-- rooms_test        -> binary wire values, Replica deltas, History (hit checks)
@@ -29,7 +30,7 @@ ctest
   `-- tokens_test       -> JWT / PASETO issue and check
 ```
 
-Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `game_mail_test` `game mail tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
+Her program: `main()` test fonksiyonlarını sırayla çalıştırır. İlk başarısız `ANSEKAI_CHECK` programın tamamını abort eder. Hepsi geçerse `cache_test` ve `http_test` `ok`, `code_test` `code tests passed`, `crashes_test` `crashes tests passed`, `game_mail_test` `game mail tests passed`, `mail_pictures_test` `mail pictures tests passed`, `rooms_test` `rooms tests passed`, `shares_test` `shares tests passed`, `members_test` `members tests passed`, `thread_pool_test` `thread pool tests passed`, `link_test` `link tests passed` yazar. Diğerleri bir şey yazmaz ve 0 döndürür.
 
 ## Dosyalar
 
@@ -174,6 +175,34 @@ Kodlu bir mailin tasarımı görünüşünü değiştirir, söylediğini asla. �
 
 #### `pictures_are_only_pictures()`
 Tek noktalık bir PNG: herhangi bir yerinden kesilince ya da herhangi bir baytı değişince resim değildir, sonundan sonraki hiçbir şey saklanmaz.
+
+### `Ansekai/backend/tests/mail_pictures_test.cpp`: maillerin QR kodları ve resimleri
+
+[game_mail](../backend-game-mail/part-1.md#pixelshpp-ve-pixelscpp-bir-resmin-noktaları)'in resimlerini sınar: `pixels.hpp`, `qr.hpp`, `drawing.cpp` ve `template.hpp` içindeki yazı tipleri, QR kodlar ve resim adresleri. Veritabanı yoktur.
+
+#### `painted(...)`, `with_sum(...)`, `png_with(...)`, `head_of(...)`, `card()`
+Özel yardımcılar: iki renkten ya da gürültüden oluşan, saydam noktalı ya da noktasız bir resim. Elle yazılmış, toplamları hep doğru olan bir PNG parçası, dosyası ve başı. `card()`, iki QR kodu, iki şekilde duran bir resmi ve bir parametreden gelen bir resmi olan bir şablondur.
+
+#### `pictures_come_back()`
+`write_png`'nin yazdığı şey, yazabildiği her yol için aynı şekilde geri okunur ve `clean_png` içinde hiçbir şeyi değiştirmez.
+
+#### `broken_pictures_are_none()`
+Toplamları doğru, içeriği yanlış dosyalar: bayttan çok nokta, fazla bayt, 0 ve 1201 noktalık kenarlar, on altı bit, kademeler, var olmayan bir tür ve bir filtre, palette olmayan bir renk, kesilmiş bir dosya ve iki başı olan bir dosya. `read_png` hiçbirini almaz.
+
+#### `pictures_get_a_shape()`
+`cut_to` ortayı alır, bir nokta yüksekliğindeki bir resimde de. `fit_into` geniş bir resmin şeklini korur, üstünde ve altında saydam noktalar bırakır.
+
+#### `codes_are_right()`
+`ABCD-1234`'ün QR kodu, kare kare, başka bir kütüphanenin aynı maskeyle yaptığı gibi. Boş bir metin ve `kMaxQrText`'ten uzun bir metin hiçbir şey vermez. Güçlü bir kod hiçbir uzunlukta zayıf olandan küçük değildir.
+
+#### `codes_can_be_seen()`
+Karelerin her şekli, köşelerin her şekliyle, logolu ve logosuz. Her karenin ortasında resim, kodun dediği kadar koyu olmalıdır. Bir logo karelerin yirmide birini gizleyebilir, yuvarlak bir köşe kenarlarını kaybedebilir.
+
+#### `mails_carry_them()`
+`drawn`, `card()` için dört resim verir: iki QR kod, resmin bütünü ve aynısının kesilmiş hali. Önizleme kesilmiş olanı bütün alır ve bir QR kod logosuz da QR koddur. HTML'de ve metinde kodların taşıdığı şey vardır. Sonra başka yere götüren değerlerin bir listesi, her biri kendi parametresinin adıyla `bad_param`.
+
+#### `only_what_a_camera_can_read()`
+Bir QR kodun, bir yazı tipinin, bir yüksekliğin ve bir resim adresinin her yanlış alanı, kelimesiyle. Dördüncü bir QR kod `too_many_qrs` verir. Kodlu bir mailin tasarımı bir yazı tipi alır, ama ne bir QR kod ne de bir adresten gelen bir resim. Yazı tipi kullanmayan bir tasarım bu alan olmadan kaydedilir.
 
 ### `Ansekai/backend/tests/http_test.cpp` — HTTP parser, router ve response head
 
@@ -512,6 +541,7 @@ Beş testi çalıştırır.
 | `ThreadPool(4, {32, 4, 8, 2})` | thread, kuyruk, şerit, grup, çalışan | `group_limits`'in pool'u |
 | `ThreadPool(4, {32, 8, 16, 0, 2})` | aynısı, sonra `lane_running` | `lane_threads`'in pool'u |
 | `kClaims` | game, player, session, 1000, 2000 | token testlerinde kullanılan claim'ler |
+| `kMaxQrText` | 200 bayt | bir QR kodun en uzun metni, `codes_are_right` her uzunluğu dener |
 
 ## Isıran şeyler
 

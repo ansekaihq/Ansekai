@@ -35,6 +35,7 @@ list(REMOVE_ITEM ANSEKAI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3.2 REQUIRED) # Argon2 comes with 3.2
+find_package(ZLIB REQUIRED)         # The pictures of mails
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PQ REQUIRED IMPORTED_TARGET libpq)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
@@ -113,7 +114,7 @@ target_compile_definitions(box2d PRIVATE B2_MAX_WORLDS=4096)
 add_library(ansekai_core STATIC ${ANSEKAI_SOURCES})
 
 target_include_directories(ansekai_core PUBLIC include)
-target_link_libraries(ansekai_core PUBLIC tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
+target_link_libraries(ansekai_core PUBLIC tsunagi kura Threads::Threads OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB PkgConfig::PQ PkgConfig::CURL PkgConfig::QUIC PkgConfig::CASSANDRA nlohmann_json::nlohmann_json Luau.VM Luau.Compiler Jolt box2d)
 target_compile_options(ansekai_core PRIVATE -Wall -Wextra)
 target_compile_definitions(ansekai_core PRIVATE ANSEKAI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(ansekai_core PUBLIC ANSEKAI_VERSION="${PROJECT_VERSION}") # Members tell each other which build they run

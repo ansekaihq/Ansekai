@@ -1,8 +1,8 @@
-# backend-migrations — part 2: migrations 128 to 198 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
+# backend-migrations — part 2: migrations 128 to 199 (Content, member keys, billing fixes, worlds, sync, codes and mails, limits, counters, mails of games)
 
 ## What this part is
 
-Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 198, in number order.
+Ansekai is the game backend of this project: accounts, saves, a realtime database, files, rooms and more. Its main database is PostgreSQL. Every change to the database shape is a small `.sql` file in `Ansekai/backend/migrations/`, named with a number, for example `128_content.sql`. This part covers files 128 to 199, in number order.
 
 Most files here are of two kinds. The first kind changes the database: new tables, columns, triggers. The second kind, the ones ending in `_docs.sql`, only change the text of pages in the `docs` table (the Docs site that is written in the admin Docs tab). Docs pages are data, so changing them is a migration too. Those files use `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'`: if the old text is not found, nothing changes and nothing fails.
 
@@ -328,6 +328,9 @@ The languages of a template need no column: its texts stand in the `content` of 
 ### `198_mail_languages_docs.sql`: the docs of languages, the editor and the looks
 Changes `mail` with `replace`: where addresses are connected (the settings of a game, tab Mail), the editor and its parts, languages and what happens with one that is missing, preview and test, the mails with codes, `language` and `no_language` of `ansekai.mail.send`, and Kumi. `authentication` and `errors` say too that the address is in the settings. Must come after 196.
 
+### `199_mail_pictures_docs.sql`: the docs of QR codes, fonts and pictures
+Changes `mail` with `replace`: the QR code in the list of parts, fonts for the whole mail and for a part, what a QR code holds and how it looks, a picture in the mail or from a URL, its own height, and the parameter **Address of a picture**. No table changes: a font, a QR code, an address and a height of a picture stand in the `content` of a template or a design. Must come after 198.
+
 ## Settings, constants and limits
 
 | Name | Value | Meaning |
@@ -355,11 +358,11 @@ Changes `mail` with `replace`: where addresses are connected (the settings of a 
 - 139's trigger is the only place plan history is written; do not insert by hand.
 - 134 only touches descriptions equal to the old default.
 - 154 and 162 depend on the docs text containing the tag.
-- 198 depends on the text of the page `mail` from 196.
+- 198 depends on the text of the page `mail` from 196, and 199 on the text from 198.
 
 ## How to change it
 
-1. Add a table or column: create the next file, e.g. `199_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
+1. Add a table or column: create the next file, e.g. `200_name.sql`, use `IF NOT EXISTS` where possible, update the C++ in the matching `src/` module.
 2. Change a docs page: new `NNN_name_docs.sql` with `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; copy the old text exactly.
 3. Add a docs page: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Count new stored bytes for a plan: a bytes column and a helper like in 143, triggers for each statement like in 177, a backfill, and update `leave_storage()`.

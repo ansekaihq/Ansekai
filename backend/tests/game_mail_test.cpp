@@ -367,9 +367,9 @@ namespace
         {
             for (bool tr : {false, true})
             {
-                auto letter = code_letter(type, "a@studio.example.com", "", "b@example.com", "Cube <b> Party", "ABCDEFGH", tr, *read_code_design(design, wrong), {{picture, "PNG"}});
+                auto letter = code_letter(type, "a@studio.example.com", "", "b@example.com", "Cube <b> Party", "ABCDEFGH", tr, *read_code_design(design, wrong), {{picture, "cid:" + picture}});
 
-                ANSEKAI_CHECK(letter.html.contains("ABCD EFGH") && letter.text.contains("ABCD EFGH") && letter.html.contains("cid:" + picture) && letter.pictures.size() == 1 && !letter.html.contains("Cube <b>"));
+                ANSEKAI_CHECK(letter.html.contains("ABCD EFGH") && letter.text.contains("ABCD EFGH") && letter.html.contains("cid:" + picture) && !letter.html.contains("Cube <b>"));
                 ANSEKAI_CHECK(letter.html.contains("alt=\"Cube &lt;b&gt; Party\"") && !letter.text.contains("["));
                 ANSEKAI_CHECK(letter.html.contains(tr ? "30 dakika" : "30 minutes") && !letter.html.contains("choices") && !letter.subject.contains("ABCD"));
             }

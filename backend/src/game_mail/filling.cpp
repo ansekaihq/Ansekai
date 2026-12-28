@@ -1,5 +1,7 @@
 #include "ansekai/game_mail/filling.hpp"
 
+#include "ansekai/game_mail/qr.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -104,7 +106,8 @@ std::string ansekai::game_mail::filled_url(const std::string &url, const std::ve
     {
         auto value = values.find(parameter.name);
 
-        out += value == values.end() ? "" : percent(value->second);
+        // The one kind that is an address and not a piece of one, it was looked at when it came
+        out += value == values.end() ? "" : parameter.kind == ParameterKind::Picture ? value->second : percent(value->second);
 
         if (out.size() > kMaxFilledUrl)
         {
@@ -113,6 +116,28 @@ std::string ansekai::game_mail::filled_url(const std::string &url, const std::ve
     });
 
     return out;
+}
+
+/**
+ * Is a text a code and never an address
+ */
+bool ansekai::game_mail::is_code(std::string_view text)
+{
+    return std::ranges::all_of(text, [](char sign)
+    {
+        return (sign >= 'a' && sign <= 'z') || (sign >= 'A' && sign <= 'Z') || (sign >= '0' && sign <= '9') || sign == ' ' || sign == '-' || sign == '_';
+    });
+}
+
+/**
+ * What a QR code holds
+ */
+std::optional<std::string> ansekai::game_mail::filled_qr(const std::string &holds, const std::vector<Parameter> &parameters, const std::map<std::string, std::string> &values)
+{
+    bool address = holds.starts_with("https://");
+    std::string text = address ? filled_url(holds, parameters, values) : filled(holds, parameters, values);
+
+    return !text.empty() && text.size() <= kMaxQrText && (address ? !steps_out(text) : is_code(text)) ? std::optional(std::move(text)) : std::nullopt;
 }
 
 /**

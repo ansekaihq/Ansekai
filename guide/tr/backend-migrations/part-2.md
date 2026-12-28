@@ -1,8 +1,8 @@
-# backend-migrations — bölüm 2: 128 ile 198 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
+# backend-migrations — bölüm 2: 128 ile 199 arası migration'lar (Content, üye anahtarları, faturalama düzeltmeleri, world'ler, sync, kodlar ve mailler, limitler, sayaçlar, oyunların mailleri)
 
 ## Bu bölüm nedir
 
-Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 198 arasındaki dosyaları numara sırasıyla kapsar.
+Ansekai, bu projenin oyun backend'idir: hesaplar, kayıtlar (save), gerçek zamanlı veritabanı, dosyalar, odalar ve daha fazlası. Ana veritabanı PostgreSQL'dir. Veritabanı şeklindeki her değişiklik `Ansekai/backend/migrations/` içinde, numarayla adlandırılmış küçük bir `.sql` dosyasıdır, örneğin `128_content.sql`. Bu bölüm 128 ile 199 arasındaki dosyaları numara sırasıyla kapsar.
 
 Buradaki dosyaların çoğu iki türdendir. Birinci tür veritabanını değiştirir: yeni tablolar, sütunlar, tetikleyiciler (trigger). İkinci tür, adı `_docs.sql` ile bitenler, yalnızca `docs` tablosundaki sayfaların metnini değiştirir (admin panelinin Docs sekmesinde yazılan Docs sitesi). Docs sayfaları veridir, bu yüzden onları değiştirmek de bir migration'dır. Bu dosyalar `UPDATE docs SET body = replace(body, old, new) WHERE slug = '...'` kullanır: eski metin bulunamazsa hiçbir şey değişmez ve hiçbir hata çıkmaz.
 
@@ -328,6 +328,9 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 ### `198_mail_languages_docs.sql`: dillerin, editörün ve görünümlerin belgeleri
 `mail` sayfasını `replace` ile değiştirir: adreslerin nerede bağlandığı (oyunun ayarları, Mail sekmesi), editör ve parçaları, diller ve eksik bir dilde ne olduğu, önizleme ve deneme, kodlu mailler, `ansekai.mail.send` çağrısının `language`'i ve `no_language`'i, bir de Kumi. `authentication` ve `errors` da adresin ayarlarda olduğunu söyler. 196'dan sonra gelmelidir.
 
+### `199_mail_pictures_docs.sql`: QR kodların, yazı tiplerinin ve resimlerin belgeleri
+`mail` sayfasını `replace` ile değiştirir: parça listesindeki QR kod, mailin tamamı ve bir parça için yazı tipleri, bir QR kodun ne taşıdığı ve nasıl göründüğü, mailin içindeki ya da bir URL'den gelen bir resim, resmin kendi yüksekliği ve **Address of a picture** parametresi. Hiçbir tablo değişmez: bir yazı tipi, bir QR kod, bir resmin adresi ve yüksekliği bir şablonun ya da bir tasarımın `content`'inde durur. 198'den sonra gelmelidir.
+
 ## Ayarlar, sabitler ve sınırlar
 
 | Ad | Değer | Anlam |
@@ -355,11 +358,11 @@ Bir şablonun dilleri sütun istemez: metinleri bir sürümün `content`'inde du
 - 139'un tetikleyicisi plan geçmişinin yazıldığı tek yerdir; elle insert yapmayın.
 - 134 yalnızca eski varsayılana eşit açıklamalara dokunur.
 - 154 ve 162, docs metninin etiketi içermesine bağlıdır.
-- 198, `mail` sayfasının 196'daki metnine bağlıdır.
+- 198, `mail` sayfasının 196'daki metnine, 199 da 198'deki metnine bağlıdır.
 
 ## Nasıl değiştirilir
 
-1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `199_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
+1. Tablo ya da sütun eklemek: sonraki dosyayı oluşturun, örneğin `200_name.sql`, mümkün olan yerde `IF NOT EXISTS` kullanın, ilgili `src/` modülündeki C++ kodunu güncelleyin.
 2. Bir docs sayfasını değiştirmek: yeni `NNN_name_docs.sql`, içinde `UPDATE docs SET body = replace(body, $old$...$old$, $new$...$new$) WHERE slug = '...'`; eski metni birebir kopyalayın.
 3. Bir docs sayfası eklemek: `INSERT INTO docs (slug, title, section, position, body, published) ... ON CONFLICT (slug) DO NOTHING`.
 4. Bir plan için yeni depolanan baytları saymak: 143'teki gibi bir bayt sütunu ve bir yardımcı, 177'deki gibi ifade başına tetikleyiciler, bir backfill ve `leave_storage()` güncellemesi.

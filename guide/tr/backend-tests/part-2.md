@@ -369,8 +369,11 @@ Her biri öncekinin üstüne kurulu üç yardımcı. `Panel`, bir oyunu ve onun 
 #### `text_of`, `html_of`, `code_in`, `open_link`, `links_in`, `until`, `server_took`
 Bir mailin iki sürümü, içindeki kod, bir tarayıcının bir mail linkiyle yaptığı, bir mailin altındaki iki link ve beklemenin iki yolu.
 
-#### `png`, `noisy_png`, `line_png`
-Üç resim: içinde metin olan küçük bir resim, hiçbir şeyin küçültemediği rastgele noktalardan bir resim (nokta başına yaklaşık üç bayt) ve tek nokta genişliğinde bir resim.
+#### `png`, `noisy_png`, `deep_png`, `line_png`
+Dört resim: içinde metin olan küçük bir resim, hiçbir şeyin küçültemediği rastgele noktalardan bir resim (nokta başına yaklaşık üç bayt), hiçbir tarayıcının yapmadığı, renk başına on altı bitlik bir resim ve tek nokta genişliğinde bir resim.
+
+#### `carried(mail)`
+Bir mailin taşıdığı resimler, içindeki adlarıyla; her biri genişliği, yüksekliği ve baytlarıyla.
 
 #### `design(**changes)`, `news(**changes)`
 İki şablon. `design`, 1.21.0'ın kaydettiği gibidir, tek dil ve bir parça listesiyle: böyle sürümler veritabanlarında durur ve sunucu onları alır. `news`'te İngilizce ve Türkçe, görünümler ve yan yana iki parça vardır.
@@ -398,6 +401,9 @@ Tek bir tasarımın birçok dil konuştuğunu kanıtlar. Bir dilde eksik olan me
 
 #### `test_game_mail_code_looks()`
 Kodlu maillerin şablonlar gibi tasarlandığını ve sözlerini koruduğunu kanıtlar. 1.21.0'ın tuttuğu renk ve logo, bir tasarım olana kadar geçerlidir. Sözlerinden biri eksik, bir sözü okunmayan, geliştiricinin metnini taşıyan, sözleri birbirinden uzak ya da başka bir oyunun resmini gösteren bir tasarım reddedilir. Bir kod kaydedilen görünümle gelir, tek bir tür ya da üçü için. Oyunun bir resmini yalnız sahibi görür; sahip, kimsede olmayan bir kodla bir deneme de alır.
+
+#### `test_game_mail_pictures()`
+Bir mailin sözlerinin yanında gösterdiklerini kanıtlar; içinde iki QR kod, kesilmiş bir resim ve bir adresten gelen bir resim vardır. Panelin sayfası yazı tiplerini sayar ve kaydedilen şey, bir QR kodun ilk değerleriyle geri gelir. Önizlemede hepsi vardır. Üç mail gider: aynı kodlu ikisi aynı QR kodu, başka kodlu olan başka bir QR kodu taşır ve bu parametreyi taşımayan QR kod üçünde de aynıdır. Resim kesilir, ezilmez. Bir QR kodun taşıdığı şey, alt metninde ve mailin metninde durur. Sonra başka yere götüren altı değerin her biri `bad_param` olur: kod yerine bir adres, bir linkte `..`, başka host'lardan ya da başka bir şemayla resimler. Başka bir oyunun logosu yoktur. `invalid_logo`, `invalid_qr`, `hard_to_scan` ve `invalid_part`'ın her birinin bir örneği vardır. Kodlu bir mail yazı tipiyle ve kesilmiş bir resimle gider, QR kod almaz.
 
 #### `test_game_mail_choices()`
 Bir mailin altındaki sayfayı kanıtlar. Açmak hiçbir şeyi değiştirmez, değiştirilmiş linkler hiçbir şey açmaz, mail uygulamasının düğmesi çalışır. Bir hayır yeni bir ad, yeniden aynı ad ve yeniden bağlanan bir adres için geçerlidir. Kodlar hep gelir. Bir oyuncunun eski posta kutusunu tutan hiçbir şeyi değiştirmez ve adresi bilen her şey oyuncuyla birlikte gider.

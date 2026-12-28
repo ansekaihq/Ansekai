@@ -36,7 +36,7 @@ packages -> eval versions from install.sh -> build nghttp3, ngtcp2, cassandra in
  -> grep sanitizer text in log -> findings/ ; non-empty findings => exit 1
 ```
 
-Fuzz run: build six fuzz targets, run each for `FUZZ_SECONDS` with a persistent corpus, delete `*slow-unit-*`, fail if `findings/` is not empty.
+Fuzz run: build seven fuzz targets, run each for `FUZZ_SECONDS` with a persistent corpus, delete `*slow-unit-*`, fail if `findings/` is not empty.
 
 ## State and where it lives
 
@@ -74,7 +74,7 @@ Timeouts: cli 10, panel 15, fuzz 90, e2e 120, sanitizers 180 minutes. ccache max
 
 ## How it is tested
 
-This module is itself the test runner. It runs: `backend/tests/*_test.cpp` (auth, billing, http, limits, realtime, rooms, thread_pool, tokens) through the e2e/ctest path (unclear: how unit tests are invoked, `backend-ci.sh` calls `python tests/e2e` only), `backend/tests/e2e`, the fuzzers `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, and `npm test` in `SDKs/cli`. Suppressions: `backend/tests/lsan.supp`, `tsan.supp`, `ubsan.supp`. Nothing tests the workflows except running them.
+This module is itself the test runner. It runs: `backend/tests/*_test.cpp` (auth, billing, http, limits, realtime, rooms, thread_pool, tokens) through the e2e/ctest path (unclear: how unit tests are invoked, `backend-ci.sh` calls `python tests/e2e` only), `backend/tests/e2e`, the fuzzers `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, and `npm test` in `SDKs/cli`. Suppressions: `backend/tests/lsan.supp`, `tsan.supp`, `ubsan.supp`. Nothing tests the workflows except running them.
 
 ## The docs/ folder
 

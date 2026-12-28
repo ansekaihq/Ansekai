@@ -36,7 +36,7 @@ paketler -> install.sh'den eval ile sürümler -> nghttp3, ngtcp2, cassandra .ci
  -> log'da sanitizer metni ara -> findings/ ; findings boş değilse exit 1
 ```
 
-Fuzz çalışması: altı fuzz hedefini derle, her birini kalıcı corpus ile `FUZZ_SECONDS` süre çalıştır, `*slow-unit-*` dosyalarını sil, `findings/` boş değilse başarısız ol.
+Fuzz çalışması: yedi fuzz hedefini derle, her birini kalıcı corpus ile `FUZZ_SECONDS` süre çalıştır, `*slow-unit-*` dosyalarını sil, `findings/` boş değilse başarısız ol.
 
 ## Durum ve nerede yaşar
 
@@ -74,7 +74,7 @@ Zaman aşımları: cli 10, panel 15, fuzz 90, e2e 120, sanitizers 180 dakika. cc
 
 ## Nasıl test edilir
 
-Bu modül kendisi test çalıştırıcısıdır. Şunları çalıştırır: `backend/tests/*_test.cpp` (auth, billing, http, limits, realtime, rooms, thread_pool, tokens) (belirsiz: birim testleri nasıl çağrılıyor; `backend-ci.sh` yalnızca `python tests/e2e` çağırır), `backend/tests/e2e`, fuzzer'lar `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz` ve `SDKs/cli` içinde `npm test`. Bastırma dosyaları: `backend/tests/lsan.supp`, `tsan.supp`, `ubsan.supp`. İş akışlarını çalıştırmaktan başka test eden yoktur.
+Bu modül kendisi test çalıştırıcısıdır. Şunları çalıştırır: `backend/tests/*_test.cpp` (auth, billing, http, limits, realtime, rooms, thread_pool, tokens) (belirsiz: birim testleri nasıl çağrılıyor; `backend-ci.sh` yalnızca `python tests/e2e` çağırır), `backend/tests/e2e`, fuzzer'lar `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz` ve `SDKs/cli` içinde `npm test`. Bastırma dosyaları: `backend/tests/lsan.supp`, `tsan.supp`, `ubsan.supp`. İş akışlarını çalıştırmaktan başka test eden yoktur.
 
 ## docs/ klasörü
 

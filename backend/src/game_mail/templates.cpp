@@ -2,6 +2,7 @@
 
 #include "ansekai/core/ids.hpp"
 #include "ansekai/core/json.hpp"
+#include "ansekai/game_mail/pixels.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -9,6 +10,7 @@
 #include <format>
 #include <iostream>
 #include <map>
+#include <ranges>
 
 /**
  * Usings
@@ -28,7 +30,7 @@ constexpr int kMostImages = 100;
 constexpr int kKeptNames = 20;    // Of a template
 constexpr int kKeptVersions = 5; // Of a template, beside the ones a mail waits with
 constexpr std::size_t kMaxImageBytes = 200 * 1000;
-constexpr int kMaxImagesOfMail = 300 * 1000; // Together: every mail carries them
+constexpr std::size_t kMaxImagesOfMail = 300 * 1000; // Together: every mail carries them
 constexpr double kHighestPicture = 1000;     // Points, as it is drawn
 constexpr double kFarthestApart = 700;       // Points of pictures and spaces in a mail with a code: who never asked for it has to see the line that says so
 
@@ -87,38 +89,70 @@ namespace
                        {game_id, std::to_string(kKeptNames * kMostTemplates)});
     }
 
-    // The pictures of a mail as an array of PostgreSQL. A picture of another game would leave with the mails of this one, and all of them travel in every mail.
-    // One that is as narrow as a line would be drawn as high as a house and push everything below it out of sight
+    // The pictures of a mail as an array of PostgreSQL. A picture of another game would leave with the mails of this one, and all of them travel in every mail, so
+    // they are made here once like for a player. One that is as narrow as a line would be drawn as high as a house and push everything below it out of sight
     std::string pictures_of(Database &database, const std::string &game_id, const Template &content, bool codes, std::string &wrong)
     {
-        std::map<std::string, double> shapes; // Their heights for a width of one
+        std::vector<std::string> wanted = ansekai::game_mail::images_of(content);
+        std::map<std::string, std::string> images = ansekai::game_mail::images(database, game_id, wanted);
         std::string ids = "{";
-        int bytes = 0;
+        std::size_t bytes = 0;
 
-        for (const std::string &image : ansekai::game_mail::images_of(content))
+        for (const std::string &image : wanted)
         {
-            auto rows = database.query("SELECT width, height, octet_length(data) FROM mail_images WHERE id = $1 AND game_id = $2", {image, game_id});
-
-            if (rows.empty())
+            if (!images.contains(image))
             {
                 wrong = "image_not_found";
                 return "";
             }
 
-            shapes.emplace(image, std::stod(*rows.front()[1]) / std::max(std::stod(*rows.front()[0]), 1.0));
-            bytes += std::stoi(*rows.front()[2]);
+            bytes += images[image].size();
             ids += (ids.size() > 1 ? "," : "") + image;
         }
 
+        // What is drawn or cut has to be one this server can take apart. Any other one is only handed on
+        for (const Part &part : content.rows | std::views::join)
+        {
+            if (!part.image.empty() && (part.type == Part::Type::Qr || part.height > 0) && !ansekai::game_mail::read_png(images[part.image]))
+            {
+                wrong = part.type == Part::Type::Qr ? "invalid_logo" : "invalid_shape";
+                return "";
+            }
+        }
+
+        if (bytes > kMaxImagesOfMail)
+        {
+            wrong = "images_too_large";
+            return "";
+        }
+
+        std::map<std::string, std::string> made = ansekai::game_mail::drawn(content, ansekai::game_mail::samples(content), images);
         double apart = 0; // What stands between the words of a mail with a code
+
+        bytes = 0;
+
+        for (const auto &[name, png] : made)
+        {
+            bytes += png.size();
+        }
 
         for (const auto &beside : content.rows)
         {
+            int place = ansekai::game_mail::place_of(beside.size());
             double highest = 0;
 
             for (const Part &part : beside)
             {
-                double height = part.type == Part::Type::Image ? ansekai::game_mail::place_of(beside.size()) * part.width / 100.0 * shapes.at(part.image) : 0;
+                double width = place * part.width / 100.0;
+                double height = part.type == Part::Type::Qr ? width : part.type == Part::Type::Image ? part.height : 0;
+
+                // By the sides it really has: a line can't be cut to every shape
+                if (part.type == Part::Type::Image && !part.image.empty())
+                {
+                    auto picture = ansekai::game_mail::clean_png(made[ansekai::game_mail::picture_name(part, place, 0)]);
+
+                    height = picture ? width * picture->height / picture->width : kHighestPicture + 1;
+                }
 
                 wrong = wrong.empty() && height > kHighestPicture ? "image_too_tall" : wrong;
                 highest = std::max(highest, height + part.above + part.below + (part.type == Part::Type::Space ? part.height : 0));

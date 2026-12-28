@@ -8,7 +8,7 @@ Ansekai is the game backend platform of this repository. Its web site and its pa
 - `legal`: the cookie notice, links to legal documents, and the shared legal page.
 - `motion`: page transition, reveal on scroll, smooth scroll, tilt card.
 - `pages`: the template of the engine pages, comparisons and guides, with the slider and the fold it uses, and the foot of the site.
-- `ui`: small reusable controls (arrow, checkbox, color picker, select, switch, dialog, menu...).
+- `ui`: small reusable controls (arrow, checkbox, color picker, select, switch, dialog, menu, a place with nothing in it...).
 - `world`: the 3D particle globe on the landing page.
 
 They are not one feature. They are small shared pieces that bigger pages use. Each folder is its own section in the part file.
@@ -62,6 +62,7 @@ All details are in [part-1.md](part-1.md).
 | `ui/check.tsx` | `Check` | [ui](part-1.md#ui) |
 | `ui/color-picker.tsx` | `ColorPicker`: a color field, the hue, the code and the colors that are used already | [ui](part-1.md#ui) |
 | `ui/confirm-dialog.tsx` | `ConfirmDialog` | [ui](part-1.md#ui) |
+| `ui/empty.tsx` | `Empty`: a place with nothing in it yet, with the next step | [ui](part-1.md#ui) |
 | `ui/segmented.tsx` | `Segmented` | [ui](part-1.md#ui) |
 | `ui/select.tsx` | `Select`, `listHeight` | [ui](part-1.md#ui) |
 | `ui/side-menu.tsx` | `SideMenu`, `icons`, `MenuLink` | [ui](part-1.md#ui) |

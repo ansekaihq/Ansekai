@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type MouseEvent } from "react";
 
 import { Arrow } from "@/components/ui/arrow";
+import { Empty } from "@/components/ui/empty";
 import { MoreIcon } from "@/components/ui/more-icon";
 import { playerName, timeAgo, toneOf } from "@/lib/format";
 
@@ -21,6 +23,7 @@ export type Player = {
 };
 
 type Page = {
+  search: string; // It belongs to a search, the next one has its answer later
   players: Player[];
   total: number;
   perPage: number;
@@ -74,10 +77,10 @@ export function UserList({ gameId }: { gameId: string }) {
           throw new Error(`Loading failed with ${response.status}`);
         }
 
-        const answer = (await response.json()) as Omit<Page, "players"> & { players: (Omit<Player, "email"> & { email: string | null })[] };
+        const answer = (await response.json()) as Omit<Page, "players" | "search"> & { players: (Omit<Player, "email"> & { email: string | null })[] };
 
         // A guest has no email, the list names it by the start of its id
-        setPage({ ...answer, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
+        setPage({ ...answer, search, players: answer.players.map((player) => ({ ...player, email: playerName(player) })) });
         setFailed(false);
       })
       .catch((error: Error) => {
@@ -130,7 +133,26 @@ export function UserList({ gameId }: { gameId: string }) {
           </ul>
         )}
 
-        {page && page.players.length === 0 && <p className={styles.none}>{search ? "No user matches this search." : "No users yet. Players show up here when they sign up."}</p>}
+        {page && page.players.length === 0 && (page.total > 0 || page.search !== "") && <p className={styles.none}>{page.search ? "No user matches this search." : "Nobody is left on this page."}</p>}
+
+        {page && page.total === 0 && page.search === "" && (
+          <Empty
+            icon={
+              <>
+                <circle cx="9" cy="8" r="3.500" />
+                <path d="M3 19c.5-3.500 3-5 6-5s5.500 1.500 6 5M16 5a3 3 0 010 6M17.500 14.500c2 .5 3.200 2 3.500 4.500" />
+              </>
+            }
+            title="No users yet"
+            action={
+              <Link href={`/dashboard/games/${gameId}/sdk`}>
+                Connect your game
+              </Link>
+            }
+          >
+            Players show up here when they sign up or play as a guest.
+          </Empty>
+        )}
 
         {page && page.players.length > 0 && (
           <>

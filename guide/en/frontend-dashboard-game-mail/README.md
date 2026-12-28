@@ -10,8 +10,9 @@ The addresses the mails go out from are connected on the Mail tab of the setting
 
 Plain words:
 
-- **Template**: a mail made of parts (heading, text, button, code box, picture, line, space) with **parameters** like `{player}` that the code of the game fills in.
+- **Template**: a mail made of parts (heading, text, button, code box, picture, QR code, line, space) with **parameters** like `{player}` that the code of the game fills in.
 - **Row**: the parts of a mail stand in rows, up to three beside each other.
+- **QR code**: a picture the camera of a phone reads. It holds a link or a code of letters and digits. With a parameter in it every player gets one of their own.
 - **Components**: what belongs to one part: its text, its box, its link, its place. The word is the one of game engines.
 - **First language**: the language of a template that has all of its texts. Others may miss some.
 - **Mail with a code**: the mail for a forgotten password, for proving an email and for a new email. Its words are the ones of the server, its look belongs to the game.
@@ -31,7 +32,7 @@ MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/route
 ```
 
 - Callers: Next.js routing. The game menu links here through the `mail` entry of `gameModules` in `@/lib/modules`, with the icon `mail` of the side menu.
-- It calls: `getGame` from `@/lib/auth`, `contrast` and `lettersOn` from `@/lib/color`, the shared UI `ConfirmDialog`, `Select` and `ColorPicker`, and the routes below `/api/game/mail`: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`.
+- It calls: `getGame` from `@/lib/auth`, `contrast` and `lettersOn` from `@/lib/color`, the shared UI `ConfirmDialog`, `Select` and `ColorPicker`, `encode` of the library `uqr` for the QR codes in the panel, and the routes below `/api/game/mail`: `GET /api/game/mail`, `GET templates`, `GET template`, `POST template/save`, `template/delete`, `codes/save`, `GET image`, `POST image`, `preview`, `test`, `GET test`.
 - Who uses it: `../settings/mail-accounts.tsx` takes the words of the server from `words.ts`. `../kumi-area.tsx` takes the type `Listed` and `languageName` from `templates.ts` for its Send mail nodes. The other way round, this folder takes the type `Account` from `../settings/mail-accounts`.
 - The server side is in [backend-game-mail](../backend-game-mail/README.md). What code writes to send a mail (`ansekai.mail.send`) and the node of Kumi are in [frontend-dashboard-game-root](../frontend-dashboard-game-root/README.md) and [frontend-kumi](../frontend-kumi/README.md).
 
@@ -42,6 +43,8 @@ MailTemplates, OpenEditor > Editor ---------------+  backend/src/game_mail/route
 | `page.tsx` | server page of the first screen: title, subtitle, the list | [part-1.md](part-1.md#pagetsx-the-server-page-of-mail) |
 | `mail-templates.tsx` | the templates and the mails with codes as cards, and the note why no mail goes out | [part-1.md](part-1.md#mail-templatestsx-the-templates-and-the-mails-with-codes) |
 | `mail-view.tsx` | draws a mail in the panel, small in the list and whole in the editor | [part-1.md](part-1.md#mail-viewtsx-a-mail-drawn-in-the-panel) |
+| `fonts.ts` | the fonts of a mail by their names | [part-1.md](part-1.md#fontsts-the-fonts-of-a-mail) |
+| `qr-picture.tsx` | draws a QR code in the panel, with its shapes, colors and logo | [part-1.md](part-1.md#qr-picturetsx-a-qr-code-drawn-in-the-panel) |
 | `templates.ts` | types of a mail, how a part looks at first, languages, error texts, the three starters, the guard of a preview | [part-1.md](part-1.md#templatests-what-a-mail-is-made-of) |
 | `words.ts` | the texts for refused saves and failed mails, a first guess for the mails of a day | [part-1.md](part-1.md#wordsts-what-the-codes-of-the-server-mean) |
 | `picture.ts` | turns any picture into a small PNG in base64 | [part-1.md](part-1.md#picturets-a-small-png-from-any-picture) |
@@ -63,10 +66,11 @@ Source folder: [mail/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/ma
 
 ## Key concepts
 
-- **One design, many languages.** Every text of a template is a map from a language to its words. Colors, places and pictures are the same in all of them.
+- **One design, many languages.** Every text of a template is a map from a language to its words. Colors, fonts, places, pictures and QR codes are the same in all of them.
 - **The template decides about a missing language.** Code asks for a language, and a template that lacks it goes out in its first one or not at all.
-- **The server writes the HTML.** The panel sends parts and parameters. What a player gets, and what the eye of the editor shows, is written by the same code on the server. The mail one types into is drawn by the panel with the same numbers.
-- **The words of a mail with a code are fixed.** The editor moves and colors them, and it adds pictures, lines and spaces. It can't change, copy or remove them.
+- **The server writes the HTML.** The panel sends parts and parameters. What a player gets, and what the eye of the editor shows, is written by the same code on the server. The mail one types into is drawn by the panel with the same numbers, the same fonts and the same shapes of QR codes.
+- **The words of a mail with a code are fixed.** The editor moves and colors them, gives them a font, and adds pictures, lines and spaces. It can't change, copy or remove them, and no QR code stands beside them.
+- **A picture travels in the mail or lies elsewhere.** One that is picked goes along in every mail and is there at once. One from a URL is loaded by the mail app of the player. Its address can come from the code of the game.
 - **A draft has steps.** Every change is a function from one draft to the next, so undo and redo work for everything, also for typing.
 - **A test is two requests.** The first puts a mail in line and gives a number, the page then asks for that number until the mail is sent or refused.
 - **Codes of the server become words.** `templateErrors` and the stages in `words.ts` say what went wrong and what to do.
@@ -76,6 +80,6 @@ Source folder: [mail/](../../../frontend/src/app/dashboard/games/%5BgameId%5D/ma
 
 1. This README, then "How it works" in [part-1.md](part-1.md#how-it-works-from-start-to-finish).
 2. `templates.ts`: the types, everything else is about them.
-3. `mail-templates.tsx`, `mail-view.tsx`, `words.ts`, `picture.ts`.
+3. `mail-templates.tsx`, `mail-view.tsx` with `fonts.ts` and `qr-picture.tsx`, `words.ts`, `picture.ts`.
 4. [part-2.md](part-2.md): `draft.ts` first, then `editor.tsx` and its pieces.
 5. ARCHITECTURE.md for flows, failures and "how to change" recipes.

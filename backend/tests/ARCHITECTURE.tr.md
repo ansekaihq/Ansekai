@@ -10,7 +10,7 @@ Bu dosya Ansekai backend'inin test klasörünün nasıl kurulduğunu, parçalar�
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modlar e2e | tsan | asan | fuzz)
   v                              v                    |
-15 birim programı          e2e çalıştırıcı <----------+
+16 birim programı          e2e çalıştırıcı <----------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -19,6 +19,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  members_test, code_test,    |
  crashes_test,               |
  game_mail_test,             |
+ mail_pictures_test,         |
  thread_pool_test)           |
    |                         +--> harness.py   ortak taban: portlar, call(), check(), SQL, node'lar, sahte Google, sahte SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (mühürlü), Socket (WebSocket), CliKem
@@ -88,7 +89,7 @@ test -> proxies["database"].set("down")  -> FaultProxy açık her çifti kapatı
 ```
 libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
    http_request_fuzz -> parse_request + route'ların kullandığı yardımcılar; websocket_fuzz -> read_frame döngüsü; wire_fuzz -> wire::Reader skip/json;
-   world_fuzz -> worlds::parse; luau_fuzz / physics_fuzz -> gerçek sandbox içinde fuzz::run_loop(source, ticks, seconds)
+   world_fuzz -> worlds::parse; picture_fuzz -> clean_png, read_png, write_png ve bir QR kod; luau_fuzz / physics_fuzz -> gerçek sandbox içinde fuzz::run_loop(source, ticks, seconds)
    bozulan kural -> FUZZ_CHECK -> std::abort() -> libFuzzer girdiyi findings/ içine kaydeder
 ```
 
@@ -130,7 +131,7 @@ libFuzzer baytları -> LLVMFuzzerTestOneInput(data, size)
 Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sınır değildir. Testlerin neye güvendiği ve neyi kontrol ettiği:
 
 - **Testlerin güvendikleri**: yerel makine, parolasız PostgreSQL kullanıcısı `postgres` (`ADMIN` argümanları), kendi yapılmış bir günlük TLS sertifikası (`tls_context`'te doğrulama kapalı), `ANSEKAI_INSECURE_NETWORK=true` (üyeler arasında her test sunucusu düz HTTP konuşur), sahte frontend sırrı `test-frontend-secret`.
-- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), paylaşılan bir sunucuda tek oyunun zamanı ve kodu (`shares_test`, `rooms.test_room_fairness`), birbirini bekleyen çalıştırmalar (`server_code.check_waits`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Testlerin kontrol ettikleri** (örnekler; tam liste aşağıdaki katalogdadır): parola hash'i ve salt'lar (`auth_test`), token sahteciliği ve `alg:none` numaraları (`tokens_test`), SQL enjeksiyonu (`accounts.test_sql_injection`), CORS, e-posta kodu deneme saldırısı ve spam sınırları (`test_codes`, `security.py`), UDP link'lerinde tekrar oynatma, sahtecilik ve amplifikasyon (`connections.test_links`, `test_link_new_address`), modül başına hız sınırları ve IP izin/engel listeleri (`limits_test`, `connections.test_limits`), ikinci faktör, yavaş ve sessiz istemciler, bir adresin bağlantıları ve üye portundaki yabancılar (`security.py`), bir link oturumunun neyi tutabildiği (`link_test`), paylaşılan bir sunucuda tek oyunun zamanı ve kodu (`shares_test`, `rooms.test_room_fairness`), birbirini bekleyen çalıştırmalar (`server_code.check_waits`), webhook imzaları ve para saldırıları (`billing.test_payment_attacks`), düşman Luau kodu ve düşman argümanlar (`server_code.py`, `luau_fuzz`, `physics_fuzz`), sahte peer ve gossip çağrıları (`network.py`), senkron nesnelerde hile (`sync.py`), düşman world dosyaları (`world_fuzz`, `worlds.py`), maillerin düşman resimleri (`picture_fuzz`, `mail_pictures_test`), düşman HTTP ve WebSocket baytları (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Ürün davranışı olmayan, sadece teste özel kestirmeler**: `give_plan` planı doğrudan PostgreSQL'e yazar; sahte Google sadece `code=good` ve `client_secret=test-secret` kabul eder; `FakeSmtp` her maili tutar.
 
 ## 7. Performans sınırları
@@ -145,10 +146,10 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 (unclear: testlerin testi yoktur.) Onları koruyan şeyler: çalıştırıcı ilk yanlış kontrolde yüksek sesle düşer; `named=True` ağır testleri varsayılan çalışmadan uzak tutar; CI işleri tüm planı her gece temiz bir Debian 13 konteynerinde koşar; sanitizer işleri aynı planın üstüne yarış ve bellek kontrolü ekler. Test dosyaları çeşidine göre:
 
-- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ birim testleri: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (sanitizer ile değil), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (`e2e/` içindeki tüm `.py` dosyaları).
 - Node betikleri: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
-- Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
+- Fuzzer'lar: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`; tohumlar `fuzz/seeds/` içinde, sözlükler `luau.dict` ve `world.dict`.
 
 ## 9. Nasıl eklenir ya da değiştirilir
 
@@ -164,7 +165,7 @@ Testler, ürünün sınırlarının kontrol edildiği yerdir; kendileri bir sın
 
 **Node betiği ekleme.** `sdk_x.mjs` dosyasını diğerlerinin yanına koyun, Python testinden `subprocess` ile çalıştırın, JSON basın ve çıktıyı Python'da kontrol edin.
 
-**Fuzzer ekleme.** `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)` ile `fuzz/my_fuzz.cpp` yazın, `check.hpp`'yi include edin ve `FUZZ_CHECK` kullanın; `fuzz/CMakeLists.txt` içine `ansekai_add_fuzzer(my_fuzz)` ekleyin; adını `backend-ci.sh`'teki (fuzz modu) `cmake --build ... --target` listesine ekleyin. Girdi anahtar kelimeler içeriyorsa `fuzz/seeds/` altına tohumlar ve bir `.dict` ekleyin.
+**Fuzzer ekleme.** `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)` ile `fuzz/my_fuzz.cpp` yazın, `check.hpp`'yi include edin ve `FUZZ_CHECK` kullanın; `fuzz/CMakeLists.txt` içine `ansekai_add_fuzzer(my_fuzz)` ekleyin; adını `backend-ci.sh`'teki (fuzz modu) `cmake --build ... --target` listesine ve `for fuzzer` döngüsüne ekleyin. Girdi anahtar kelimeler içeriyorsa `fuzz/seeds/` altına tohumlar ve bir `.dict` ekleyin.
 
 **Bastırma ekleme.** Sadece üçüncü taraf kod için ve nedenini söyleyen bir yorumla: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` vb.). Tek istisna `ubsan-no-descriptors.supp`, yalnızca `test_file_limit`'in sunucusu için: her descriptor kullanımdayken UBSan bir tipi kontrol edemez ve her birini yanlış bildirir.
 
@@ -286,6 +287,7 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `test_game_mail_templates`: Şablonlar, resimler, önizleme ve bir mailin gitmemesinin her sebebiyle `ansekai.mail.send`.
 - `test_game_mail_languages`: Birçok dilde tek tasarım, kodun istediği dil ve şablonda o dil yoksa ne olduğu.
 - `test_game_mail_code_looks`: Oyunun tasarımındaki kodlu mailler: sözler durur ve okunur, başka bir oyunun resmi resim değildir.
+- `test_game_mail_pictures`: Logolu ve her oyuncu için ayrı QR kodlar, kesilen resimler, bir adresten gelen resimler ve yazı tipleri; hiçbir değer başka yere götürmez.
 - `test_game_mail_choices`: Bir mailin altındaki sayfa: açmak hiçbir şeyi değiştirmez, uydurma linkler hiçbir şey açmaz, bir hayır yeni bir ad ve yeni bir adres için de geçerlidir.
 - `test_game_mail_sdks`: Aynı çağrılar Node'da Web SDK ve C fonksiyonlarıyla native SDK üzerinden.
 - `test_game_mail_takeover`: Başkasının eline geçmiş bir hesap sahibine döner ve kimse bir posta kutusunun günde on mailini aşamaz.
@@ -593,6 +595,12 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 
 [part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzphysics_fuzzcpp--oyun-kodunun-fizik-apisini-fuzz-eder)
 
+### `fuzz/picture_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Bir PNG, onun parçaları ya da satırları olarak herhangi baytlar, ilk bayta göre seçilir. Alınan bir resmin tam olarak kenarlarının söylediği kadar noktası vardır, yazıldıktan sonra aynı şekilde geri okunur, kesilebilir ve bir QR koda çizilebilir.
+
+[part 7](../../guide/tr/backend-tests/part-7.md#ansekaibackendtestsfuzzpicture_fuzzcpp--maillerin-resimlerini-fuzz-eder)
+
 ### `fuzz/websocket_fuzz.cpp`
 
 - `LLVMFuzzerTestOneInput`: Girdiyi kopyalar; `Done` olmayan bir `FrameStatus` gelene kadar `ansekai::http::read_frame` çağıran bir döngü çalıştırır.
@@ -668,6 +676,18 @@ Her test fonksiyonu için bir satır: ne kanıtladığı. Sıra dosyaları izler
 - `pictures_are_only_pictures`: Herhangi bir baytı değişmiş ya da kesilmiş bir PNG resim değildir, sonundan sonraki hiçbir şey kalmaz.
 
 [part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-bir-maile-ne-girebilir-ve-nereye-gidebilir)
+
+### `mail_pictures_test.cpp`
+
+- `pictures_come_back`: `write_png`'nin yazdığı şey aynı şekilde geri okunur.
+- `broken_pictures_are_none`: Toplamları doğru, içeriği yanlış dosyalar; `read_png` hiçbirini almaz.
+- `pictures_get_a_shape`: Bir resmin ortası ve şeklini koruyarak bir kutuya sığan bir resim.
+- `codes_are_right`: Kare kare, başka bir kütüphanenin yaptığı gibi bir QR kod ve her uzunlukta metinler.
+- `codes_can_be_seen`: Her şekil, logolu ve logosuz, bir kameranın baktığı yerde koyudur.
+- `mails_carry_them`: Bir mailin resimleri adlarıyla; başka yere götüren değerler `bad_param` olur.
+- `only_what_a_camera_can_read`: Bir QR kodun, bir yazı tipinin, bir yüksekliğin ve bir adresin her yanlış alanı kelimesini verir.
+
+[part 8](../../guide/tr/backend-tests/part-8.md#ansekaibackendtestsmail_pictures_testcpp-maillerin-qr-kodları-ve-resimleri)
 
 ### `http_test.cpp`
 

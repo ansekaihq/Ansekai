@@ -24,7 +24,7 @@ Next.js router --> page.tsx (sunucu) --> getGame()  (@/lib/auth)
 ```
 
 - Kim çağırır: sadece Next.js (`page.tsx`'i o sunar); `page.tsx` de iki istemci bileşenini çağırır.
-- Neyi çağırır: sunucuda `getGame`; tarayıcıdan backend HTTP route'ları; kardeş bileşenler `ValueEditor`, `AccessRules`, `ModuleSettings`; `@/lib/format` ve `@/lib/modules` yardımcıları.
+- Neyi çağırır: sunucuda `getGame`; tarayıcıdan backend HTTP route'ları; kardeş bileşenler `ValueEditor`, `AccessRules`, `ModuleSettings`; `@/components/ui` içinden `Arrow` ve `Empty`; `@/lib/format` ve `@/lib/modules` yardımcıları.
 
 ## Dosyalar
 

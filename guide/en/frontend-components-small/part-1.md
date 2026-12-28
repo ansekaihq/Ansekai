@@ -357,6 +357,17 @@ Asks before something that cannot be undone. It uses the native `<dialog>`: an e
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.module.css`
 Styles `.modal`, `.subject`, `.text`, `.actions`, `.cancel`, `.danger`.
 
+### `Ansekai/frontend/src/components/ui/empty.tsx`
+
+#### `EmptyProps`
+`icon` (the paths of an icon on a 24 grid), `title`, `children` (what will be here and how it gets here), optional `action` (a button or a link, it gets its look here), `card` (default false; true when it is the whole card and doesn't stand in one).
+
+#### `Empty(props)`
+A place that has nothing in it yet. It says what comes there and offers the next step: the icon in a rounded box, the title as an `h3`, the text and the action, all in the middle. It has no state. Used for a game without players (`user-list.tsx`, `data-browser.tsx`), a player without saved keys (`data-browser.tsx`) and a game without deploy keys (`deploy-keys.tsx`). A search or a filter that finds nothing is no such place, there a line of text is enough.
+
+### `Ansekai/frontend/src/components/ui/empty.module.css`
+Styles `.empty` and `.icon`. `data-card` gives it the color of a card and a height of at least `24rem`. A link or a button right inside of `.empty` is a dark pill.
+
 ### `Ansekai/frontend/src/components/ui/more-icon.tsx`
 
 #### `MoreIcon()`
@@ -376,7 +387,7 @@ Styles `.segmented` and the sliding `.thumb`. On a phone long names go over more
 ### `Ansekai/frontend/src/components/ui/select.tsx`
 
 #### `SelectOption`
-`{ value, label, color? }`. `color` draws a small swatch.
+`{ value, label, color?, font? }`. `color` draws a small swatch. `font` is a CSS `font-family`, the label is written in it, in the list and on the button.
 
 #### `SelectProps`
 `label`, `value`, `options`, `placeholder` (default "Choose…"), `small`, `className`, `onChange(value)`.
@@ -400,7 +411,7 @@ Inner functions:
 - `choose(next)`: closes, gives focus back to the button, and calls `onChange` only if the value actually changed.
 - `keys(event)`: ArrowDown, ArrowUp, Home, End move the active item (or open the list if closed); Enter or Space chooses (or opens); Escape closes and stops propagation (so a parent dialog does not also close); Tab closes.
 
-The list sets `data-lenis-prevent` so smooth scroll leaves its wheel alone. With no options it shows "Nothing to choose yet". Items use `aria-selected` and ids `${id}-${index}` for `aria-activedescendant`. Used in module limits, apply form, access rules, exclusive switch, Kumi area, plugin editor and more.
+The list sets `data-lenis-prevent` so smooth scroll leaves its wheel alone. With no options it shows "Nothing to choose yet". Items use `aria-selected` and ids `${id}-${index}` for `aria-activedescendant`. Used in module limits, apply form, access rules, exclusive switch, Kumi area, plugin editor, mail editor (its fonts use `font`) and more.
 Edge: the list text "Nothing to choose yet" and the default placeholder are English only (not translated here).
 
 ### `Ansekai/frontend/src/components/ui/select.module.css`

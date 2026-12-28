@@ -238,7 +238,7 @@ Açıklama: **Key** = geçerli `X-Ansekai-Key`. **Token** = geçerli oyuncu otur
 | `/api/auth/*`, `/api/account/*` | herkes (kayıt, giriş, sıfırlama) / girişli kullanıcı | kod ve parola kontrolleri, `is_json`; Google state çerezi | IP başına `auth_limit` 30/dk; e-posta başına posta, hesap başına yanlış parola, adres başına kayıt |
 | `/api/games`, `/api/game`, `/api/game/*` (modüller, limitler, sdk'lar, tokenlar, oyuncular, plugin'ler, loop'lar, odalar, world'ler, data, cache, storage, content, usage, metrics) | oyun sahibi | `request_user` + sahiplik; `refuse_held`; kilitli oyun 423; sahibi olmayan 404 | IP başına `site_limit` 3000/dk |
 | `/api/deploy-keys*` | sahip (yalnız çerez oturumu) | bir anahtar asla anahtar yönetemez | site sınırı |
-| `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
+| `/api/game/mail*` | sahibin kendisi | giriş ve sahiplik, deploy anahtarı ve program değil; node'da bir insanın bileti | sahip başına: saatte 60 değişiklik ve 10 deneme, dakikada 240 tasarım, QR kodlu 60 önizleme, 120 bakış ve 600 resim, 10 dakikada 120 kaydedilen şablon |
 | `/api/deploy/whoami` ve 26 `kRoutes` | deploy anahtarı | anahtar özeti, kapsam read/write/publish/delete, oyun id; node'da ve banlı sahip için reddedilir (`auth/deploy_keys.cpp`) | route kapsamı |
 | `/api/billing*` | sahip | giriş, ödemeler açık, şartlar, aralıklar, oyun sahipliği | hesap başına saatte: 10 bakiye yükleme, 20 checkout, 20 müşteri sayfası, reddedilen tahsilat için 3 yeniden deneme |
 | `/api/billing/paddle` | yalnız Paddle | `ts:rawbody` üzerinde HMAC-SHA256, sabit zamanlı, 300 sn pencere | imza dışında yok |
@@ -554,10 +554,12 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 ### Bir maile ne girer
 
 - Her adres, satır ve ad, kaydedilirken ve mail yazılırken yeniden tek bir katı biçimden geçer (`game_mail/forms.cpp`, `write_letter`): tek adres, satır sonu yok, kontrol karakteri yok, metni çeviren işaret yok, gönderen adında adres yok. Her gövde base64'tür.
-- Geliştirici bilinen parçaları bir araya koyar ve asla HTML yazmaz. Her alanı sunucu kontrol eder (`game_mail/template.cpp`) ve HTML'i sunucu yazar (`game_mail/page.cpp`). Her metin, her dilinde `html_text`'ten geçer ve bilinmeyen bir alan şablonu reddettirir. Bir parçanın görünümü altı rakamlı bir renk, sınırları olan bir sayı ya da birkaç sabit kelimeden biridir, bir stile başka hiçbir şey ulaşmaz. Bir düğme `https`'e ve geliştiricinin bir host'una gider, bir parametre yalnız host'un arkasında durabilir. Bir oyuncunun yazdığı bir değere, link'e dönüşmesini önleyen işaretler konur.
-- Resimler, parçalarına ayrılmış ve yalnız görünmesi için gerekeni taşıyan PNG'lerdir. Mailin içinde giderler, hiçbir yerden bir şey yüklenmez. Panel onları yalnız sahibe gösterir: `image/png` olarak, `nosniff` ve hiçbir şeyi çalıştırmayan bir politikayla.
+- Geliştirici bilinen parçaları bir araya koyar ve asla HTML yazmaz. Her alanı sunucu kontrol eder (`game_mail/template.cpp`) ve HTML'i sunucu yazar (`game_mail/page.cpp`). Her metin, her dilinde `html_text`'ten geçer ve bilinmeyen bir alan şablonu reddettirir. Bir parçanın görünümü altı rakamlı bir renk, sınırları olan bir sayı ya da bir yazı tipinin adı gibi birkaç sabit kelimeden biridir, bir stile başka hiçbir şey ulaşmaz. Bir düğme `https`'e ve geliştiricinin bir host'una gider, bir parametre yalnız host'un arkasında durabilir. Bir oyuncunun yazdığı bir değere, link'e dönüşmesini önleyen işaretler konur.
+- Bir adresten gelen bir resim, geliştiricinin tasarımda adını verdiği bir host'ta `https` ile durur. Sunucu kodunun bir değeri, yalnız `picture` türündeki bir parametre olarak ve yalnız örneğinin host'unda adresin tamamı olabilir (`game_mail/template.cpp` içindeki `picture_from`). Böyle bir resmi mail uygulaması yükler, bu sunucu asla.
+- Bir QR kod, geliştiricinin bir host'una giden bir link ya da harf, rakam, boşluk, `-` ve `_`'den oluşan bir kod taşır. İçinde değerler varken bir kez daha bakılır (`game_mail/filling.cpp` içindeki `filled_qr`), çünkü bir telefonun kamerası adrese benzeyen her şeyi açar. Bir oyuncunun yazdığı bir değer asla girmez ve kodun taşıdığı şey, resminin alt metninde ve mailin metin sürümünde durur.
+- Mailin içinde giden resimler, parçalarına ayrılmış ve yalnız görünmesi için gerekeni taşıyan PNG'lerdir. Sunucu birini keserken ya da bir logo çizerken önce kenarlara bakar, en çok 1200 nokta, ve tam olarak onların istediği kadar bayta açar ya da hiç açmaz (`game_mail/pixels.cpp` içindeki `read_png`). Panel onları yalnız sahibe gösterir: `image/png` olarak, `nosniff` ve hiçbir şeyi çalıştırmayan bir politikayla.
 - Ağdaki bir sunucunun adının altındaki bir adres gönderen olamaz (`of_the_site`).
-- Kodlu maillerin sözleri sunucunundur, İngilizce ya da Türkçe; nasıl göründüklerini oyun tasarlar. Bir tasarım, geliştiricinin yazdığı bir metni ya da bir parametreyi almaz. Her söz içinde tam bir kez ve arkasındaki renkle yeterli karşıtlıkla durur; resimler ve boşluklar sözleri birbirinden uzağa itemez (`game_mail/template.cpp` içindeki `read_code_design`, `game_mail/templates.cpp` içindeki `pictures_of`).
+- Kodlu maillerin sözleri sunucunundur, İngilizce ya da Türkçe; nasıl göründüklerini oyun tasarlar. Bir tasarım, geliştiricinin yazdığı bir metni, bir parametreyi, bir QR kodu ya da bir adresten gelen bir resmi almaz. Her söz içinde tam bir kez ve arkasındaki renkle yeterli karşıtlıkla durur; resimler ve boşluklar sözleri birbirinden uzağa itemez (`game_mail/template.cpp` içindeki `read_code_design`, `game_mail/templates.cpp` içindeki `pictures_of`).
 
 ### Oyuncuların kodları
 
@@ -581,11 +583,14 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 | S | Bir kod tahmin edilir | 40 bit, bilet başına beş deneme, oyuncu, adres ve hat başına sınırlar |
 | T | Bir değerde satır sonu ya da HTML | iki kez katı biçimler, base64, `html_text` |
 | T | Bir değer düğmeyi başka yere götürür | yalnız link türündeki parametreler, host'un arkasında, `%XX` olarak, `..` yok |
+| T | Bir değer bir QR kodu ya da bir resmi başka yere götürür | bir kod harf ve rakamlar ya da tasarımın host'una giden bir link taşır, bir resmin adresinin host'u örneğininkidir, ikisine de içinde değerler varken bakılır |
 | R | Bir sahip değişikliği inkâr eder | sitenin bu değişiklik hakkındaki maili |
 | I | Veritabanının bir kopyasındaki girişler | içinde olmayan bir anahtar dosyasıyla kilitli |
 | I | Hangi adreslerin oyuncusu olduğu | herkes için aynı cevap, aynı bilet ve aynı sınırlar |
 | I | Sunucu kodu ya da loglar adres öğrenir | bir kelime alırlar, asla bir adres değil; biten bir mail değerlerini ve biletini unutur |
 | D | Hiçbir şey demeyen ya da hiç durmayan bir mail sunucusu | süre ve boyut sınırları, soketi bitiren bir saat, şeritler |
+| D | Dev bir resme açılan küçük bir resim | her kenarda 1200 nokta, tam olarak onların istediği baytlar, okuyucunun üzerinde bir fuzzer |
+| D | Bir oyun, resimleriyle göndericiyi meşgul eder | bir mailde üç boyut ve üç QR kod, şablon kaydedilirken ortaya çıkan sayılır, çizim gönderen thread'lerde yapılır, asla bütün oyunlar için çalışanda değil |
 | D | Bir müşteri kuyruğu doldurur | aynı anda bir oyunun 2, bir müşterinin 6 hesabı, 1000 ya da 10000 bekleyen mail, dakika başına bir hız, en uzun bekleyen sıradadır |
 | D | Bir posta kutusu mail seline uğrar | kimsenin kanıtlamadığı bir adrese günde on kodlu mail, bir oyuncuya günde on kod maili |
 | D | Yabancılar bir hesabın gününü tüketir | kimsenin kanıtlamadığı adreslere kodlar yüzde 90'da, kodun mailleri yüzde 80'de durur |
@@ -593,7 +598,7 @@ Bir geliştirici oyununa kendi mail hesaplarını bağlar; oyuncuların kodları
 
 ---
 
-Bu belge 2026-12-22 tarihindeki kod durumundan, bölüm 12 ise 2026-12-26 tarihindekinden yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
+Bu belge 2026-12-22 tarihindeki kod durumundan, bölüm 12 ise 2026-12-27 tarihindekinden yazılmıştır. Bir güven sınırı, route veya limit değiştiğinde güncelleyin.
 
 ## Bildirim
 

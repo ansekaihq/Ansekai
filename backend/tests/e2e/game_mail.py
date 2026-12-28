@@ -512,6 +512,14 @@ def noisy_png(side):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
+def deep_png():
+    """Sixteen bits for a color, no browser makes one."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 16, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress((b"\0" + b"\x5b\x4b" * 12) * 4)) + chunk(b"IEND", b"")
+
+
 def line_png(height):
     """One point wide."""
     def chunk(kind, data):
@@ -771,6 +779,93 @@ def test_game_mail_languages():
     sql(DATABASE, f"UPDATE game_mails SET locale = 'xx' WHERE game_id = '{owner.game}' AND params->>'player' = 'Old'")
     sql(DATABASE, f"UPDATE game_mail_accounts SET rest_until = NULL WHERE game_id = '{owner.game}'")
     check(until(15, lambda: len(server.mails) == 2) and {mail["subject"] for mail in server.mails} == {"Lina, haberler var", "News for Old"}, "both arrive")
+
+
+def carried(mail):
+    """The pictures a mail carries by their names, with their sides."""
+    parts = {part["Content-ID"].strip("<>"): part.get_payload(decode=True) for part in mail["message"].walk() if part.get_content_type() == "image/png"}
+    return {name: (*struct.unpack(">II", data[16:24]), data) for name, data in parts.items()}
+
+
+def test_game_mail_pictures():
+    # QR codes with a logo, one for each player, pictures that get a shape or lie elsewhere, and fonts
+    reset()
+    game = Writer("pictures.owner@example.com")
+    owner = game.panel
+    page = json.loads(call("GET", f"/api/game/mail/templates?id={owner.game}", cookie=owner.cookie)[2])
+    check({"system", "georgia", "impact"} <= set(page["fonts"]), f"the fonts a server knows, got {page.get('fonts')}")
+
+    image = owner.post("image", {"data": base64.b64encode(noisy_png(200)).decode()})[1]["image"]
+    parameters = [{"name": "code", "kind": "text", "sample": "ABCD-1234", "most": 40}, {"name": "id", "kind": "link", "sample": "42", "most": 40},
+                  {"name": "avatar", "kind": "picture", "sample": "https://cdn.example.com/mia.png", "most": 500}]
+    qr = {"type": "qr", "url": "{code}", "image": image, "dots": "smooth", "eyes": "drop", "accent": "#5b4bff", "width": 50}
+    rows = [[qr, {"type": "qr", "url": "https://cube.example.com/join/{id}"}], [{"type": "image", "image": image, "width": 50, "height": 62}], [{"type": "image", "url": "{avatar}", "text": {"en": "Mia"}}],
+            [{"type": "text", "text": {"en": "Scan it"}, "font": "impact"}]]
+    content = news(subject={"en": "Come in"}, languages=["en"], parameters=parameters, rows=rows, font="georgia")
+    saved = game.template("come-in", content)
+    check(saved["content"]["font"] == "georgia" and saved["content"]["rows"][0][0] == {**qr, "align": "center", "ink": "#17151f", "fill": "#ffffff", "corners": 14, "above": 4, "below": 18}, f"it is kept, got {saved}")
+
+    status, shown = owner.post("preview", {"content": content})
+    check(status == 200 and shown["html"].count("data:image/png") == 3 and 'alt="ABCD-1234"' in shown["html"] and 'src="https://cdn.example.com/mia.png"' in shown["html"] and "font-family:Georgia" in shown["html"], f"the preview has all of it, got {status}")
+
+    token, player = game.proven("mia@example.com")
+    mails = []
+    for code in ("AAAA-1111", "BBBB-2222", "AAAA-1111"):
+        with server.lock:
+            server.mails.clear()
+        check(game.send(token, template="come-in", params={"code": code, "id": "8f3a", "avatar": "https://cdn.example.com/leo.png?size=2"}) == (True, None), "a mail with pictures")
+        mail = game.mail("mia@example.com")
+        mails.append(carried(mail))
+        check(all(f'src="cid:{name}"' in html_of(mail) for name in mails[-1]) and html_of(mail).count("cid:") == 3, f"every picture stands in it, got {list(mails[-1])}")
+        check(f'alt="{code}"' in html_of(mail) and code in text_of(mail) and "https://cube.example.com/join/8f3a" in text_of(mail) and 'src="https://cdn.example.com/leo.png?size=2"' in html_of(mail), "whoever can't scan it reads it")
+
+    first, second, again = mails
+    check(set(first) == {"qr-0", "qr-1", f"{image}-248x62"} and first["qr-0"][0] == first["qr-0"][1] >= 200, f"two codes and a picture, got { {name: one[:2] for name, one in first.items()} }")
+    check(first["qr-0"] != second["qr-0"] and first["qr-0"] == again["qr-0"] and first["qr-1"] == second["qr-1"], "each player has a code of their own")
+    check(first[f"{image}-248x62"][:2] == (200, 50), f"the picture is cut and not pressed, got {first[f'{image}-248x62'][:2]}")
+
+    # A value is a code, a piece of an address, or a picture from where the sample lies. The camera of a phone would open anything else
+    good = {"code": "AAAA", "id": "8f3a", "avatar": "https://cdn.example.com/leo.png"}
+    for name, value in (("code", "https://evil.example.org"), ("code", "evil.example.org/x"), ("id", ".."), ("avatar", "https://evil.example.org/leo.png"), ("avatar", "https://cdn.example.com.evil.example.org/x"), ("avatar", "javascript:alert(1)")):
+        got = game.send(token, template="come-in", params={**good, name: value})
+        check(got == (False, "bad_param"), f"{name} as {value}, got {got}")
+
+    # The logo is of this game, and one this server can draw
+    other = Panel("pictures.other@example.com")
+    check(other.post("template/save", {"name": "steal", "content": content})[1]["error"] == "image_not_found" and other.post("preview", {"content": content})[1]["html"].count("data:image/png") == 2, "a logo of another game isn't there")
+    deep = owner.post("image", {"data": base64.b64encode(deep_png()).decode()})
+    check(deep[0] == 201, f"a picture of 16 bits is one for a mail, got {deep}")
+    for wrong, changed in (("invalid_logo", {**qr, "image": deep[1]["image"]}), ("invalid_qr", {**qr, "url": "http://cube.example.com"}), ("hard_to_scan", {**qr, "ink": "#eeeeee"}), ("invalid_part", {**qr, "text": {"en": "x"}})):
+        status, body = owner.post("template/save", {"name": "wrong", "content": {**content, "rows": [[changed]]}})
+        check(status == 400 and body["error"] == wrong, f"{wrong}, got {status} {body}")
+
+    # Every shape is another file in the mail, and a picture has the height it really gets: a line stays one, whatever height it is told
+    shaped = lambda picture, *heights: {**content, "rows": [[{"type": "image", "image": picture, "height": height}] for height in heights]}
+    line = owner.post("image", {"data": base64.b64encode(line_png(1200)).decode()})[1]["image"]
+    for wrong, changed in (("too_many_shapes", shaped(image, 50, 51, 52, 53)), ("invalid_shape", shaped(deep[1]["image"], 40))):
+        status, body = owner.post("template/save", {"name": "wrong", "content": changed})
+        check(status == 400 and body["error"] == wrong, f"{wrong}, got {status} {body}")
+    large = owner.post("image", {"data": base64.b64encode(noisy_png(250)).decode()})[1]["image"]
+    status, body = owner.post("template/save", {"name": "wrong", "content": shaped(large, 400, 450, 496)})
+    check(status == 400 and body["error"] == "images_too_large", f"what is made of a picture counts, got {status} {body}")
+
+    # The mails with codes have fonts and shapes too, and nothing whose words nobody sees
+    look = next(code["content"] for code in page["codes"] if code["kind"] == "reset")
+    look = {**look, "font": "verdana", "rows": [[{"type": "image", "image": image, "width": 40, "height": 50}], *look["rows"]]}
+    check(owner.post("codes/save", {"kinds": ["reset"], "content": look})[0] == 200, "a look with a font and a cut picture")
+    check(owner.post("codes/save", {"kinds": ["reset"], "content": {**look, "rows": [[qr], *look["rows"]]}})[1]["error"] == "invalid_part", "no QR code beside the code")
+    apart = [[{"type": "image", "image": line, "height": 1}], [{"type": "image", "image": line, "height": 1}]]
+    check(owner.post("codes/save", {"kinds": ["reset"], "content": {**look, "rows": [*look["rows"][:3], *apart, *look["rows"][3:]]}})[1]["error"] == "words_too_far", "nor something high between the words")
+
+    # Previews that draw have a limit of their own, the others go on
+    answers = [owner.post("preview", {"content": content})[0] for _ in range(62)]
+    check(answers.count(429) >= 1 and answers[0] == 200 and owner.post("preview", {"content": news()})[0] == 200, f"previews with QR codes have an end, got {answers.count(200)}")
+    with server.lock:
+        server.mails.clear()
+    status, _, text = call("POST", "/api/players/forgot", {"email": "mia@example.com"}, extra=game.key)
+    check(status in (200, 202), f"a code is asked for, got {status} {text}")
+    mail = game.mail("mia@example.com")
+    check("font-family:Verdana" in html_of(mail) and [one[:2] for one in carried(mail).values()] == [(200, 51)], f"it goes out like that, got {[one[:2] for one in carried(mail).values()]}")
 
 
 def test_game_mail_code_looks():

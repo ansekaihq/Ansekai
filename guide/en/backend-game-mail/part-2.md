@@ -102,7 +102,7 @@ Reads a stored template with `read_template`, so it is checked again on its way 
 Keeps the last 20 names of a template. A template that is made with an old name again is the same thing for who said no to it. When another template that is still there had this name, the name is taken from it: from then on they are two things.
 
 #### `pictures_of(database, game_id, content, codes, wrong)` (private)
-The pictures of a mail as an array for SQL, when all of them fit. They are of this game (`image_not_found`), none is drawn higher than 1000 points (`image_too_tall`), and together they are small enough (`images_too_large`). In a mail with a code the pictures and spaces take at most 700 points (`words_too_far`): a player who never asked for it has to see the line that says so.
+The pictures of a mail as an array for SQL, when all of them fit. They are of this game (`image_not_found`), the logo of a QR code and a picture with a height are ones `read_png` takes (`invalid_logo`, `invalid_shape`), none is drawn higher than 1000 points (`image_too_tall`), and together they are small enough (`images_too_large`). They are made here once with the samples, like for a player: what comes out counts, its bytes and its sides. In a mail with a code the pictures and spaces take at most 700 points (`words_too_far`): a player who never asked for it has to see the line that says so.
 
 #### `templates(database, game_id)`
 The list. The number of players who said no is read once for all, by the id, by the name and by the names a template had.
@@ -123,7 +123,7 @@ Keeps a picture after `clean_png` and gives its id. The words are `image_too_lar
 How the mails with codes of a kind look. The mail to the address an account leaves (`move`) has the design of `change`. A design is checked again on its way out. When there is none, it is the one of `code_design` with the color and the logo of `mail_looks`, where 1.21.0 kept them, or with `#5b4bff` and no logo. `save_code_look` saves one design for one kind or for several at once, after `pictures_of`.
 
 #### `clean_templates(database)`
-Versions nobody reads any more go after an hour. A picture goes when no template and no design of a mail with a code shows it, but not on its first day: its template may not be saved yet. 200 of each at once.
+Versions nobody reads any more go after an hour. A picture goes when no template and no design of a mail with a code shows it, also not as a logo, but not on its first day: its template may not be saved yet. 200 of each at once.
 
 ### `order.hpp` and `order.cpp`: a mail of server code
 
@@ -226,7 +226,7 @@ A mail on its way with its `outcome`, and an account with a few of its mails. `s
 Is it the account that can't send now, whichever mail it is: the stages up to the sender, and a full day. The first line of an error, the lines below it show a row of the database. The word for the column `stage`.
 
 #### `send_all(job, watch, stopping, test)` (private)
-Runs on a thread of a lane. It sends the mails of a job over one `Connection` and stops when the server stops, when the account can't send, or when an account of the fast lane turned out to be slow. `crashes::Running` writes down for whose game the thread works.
+Runs on a thread of a lane. It makes the pictures of a mail that needs drawing (`Item::draw`), beside the other jobs and never on the one thread that works for all games. It sends the mails of a job over one `Connection` and stops when the server stops, when the account can't send, or when an account of the fast lane turned out to be slow. `crashes::Running` writes down for whose game the thread works.
 
 #### `class Paces` (private)
 How many mails of code went out in the last minute, in memory. A restart gives a minute away.
@@ -253,7 +253,7 @@ Writes down how a job went, in one transaction. It takes the row of the account 
 A mail that isn't sent after all: `template` is gone, `no_address`, `opted_out`, or `late` for a ticket that was used.
 
 #### `template_letter(...)` (private)
-Writes the mail of a template. Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited. The pictures of a job are read once. The language is the one of the row, or the first one of the template when it isn't there. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
+Writes the mail of a template. Everything about the player is read now: the address, whether it is proven, and what the player said no to while the mail waited. The pictures of a job are read once. The HTML gets only their names, what they are made of goes into a `Drawing`. The language is the one of the row, or the first one of the template when it isn't there. The headers `List-Unsubscribe` and `List-Unsubscribe-Post` go in when the link is https.
 
 #### `code_mail(...)`, `kind_of(params)` (private)
 `code_mail` writes a mail with a code in the design of the game. The designs and the pictures of a job are read once. `kind_of` says which of these mails a test shows, `{"codes": "reset"}` in the `params` of its row.
@@ -305,10 +305,10 @@ What became of a test, for the page that waits for it.
 Who asks and for which game. Only the signed in owner: with an `Authorization` header it is a deploy key or a program and gets 401. On a node the ticket of the main has to say that it was a person. A game of somebody else is 404.
 
 #### `too_often(rule, what, caller, refusal)` (private)
-A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kPictures` 600 a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
+A limit of one owner: `kSaves` 60 an hour, `kTests` 10 an hour, `kDesigns` 240 a minute, `kLooks` 120 a minute, `kPictures` 600 a minute, `kDrawings` 60 previews with a QR code a minute, `kTemplates` 120 in 10 minutes. 429 with `retryAfter`.
 
 #### `text_field`, `number_field`, `accounts_json`, `templates_json`, `code_words_json`, `template_answer`, `base64_of` (private)
-Fields that never throw, and the answers. `most` is how many accounts the plan has, `testTo` where a test goes. `templates_json` is what the Mail page shows: `templates` with their languages, their parameters and a `card` for a small picture, `codes` with the design and the words of each mail with a code, `feet` with the lines below a mail in every language that has its own, and `reach`, how many players have a proven address.
+Fields that never throw, and the answers. `most` is how many accounts the plan has, `testTo` where a test goes. `templates_json` is what the Mail page shows: `templates` with their languages, their parameters and a `card` for a small picture, `codes` with the design and the words of each mail with a code, `feet` with the lines below a mail in every language that has its own, `fonts` with the names of the fonts, and `reach`, how many players have a proven address. The panel offers fonts, QR codes, and addresses and heights of pictures only when `fonts` is there: while a network gets an update, the home of a game may be older than the panel.
 
 #### `show`, `change`, `save`, `delete_one`, `main_one` (private)
 The accounts. `change` is the way of all three changes: read the body, know the caller, change, tell the owner, show how it is now.
@@ -323,7 +323,7 @@ The templates and the editor. `keep_codes` saves the design of the mails with co
 A picture comes as base64 in JSON and gets an id. `show_image` gives it to the editor as `image/png` with `nosniff` and a policy that lets nothing run. Its id names it for good, so a browser keeps it for a day.
 
 #### `names_of(pictures)`, `shown(written, pictures)`, `preview` (private)
-`preview` writes the mail with the same code that sends it, in the language the body asks for, or a mail with a code when it has `codes`. A preview has no parts beside its HTML, so `shown` puts the pictures into it as `data:` once the mail is written: they don't count for how long it may be. It puts one only where `Writer` made an `<img>`, a text that names a picture stays a text.
+`preview` writes the mail with the same code that sends it, in the language the body asks for, or a mail with a code when it has `codes`. `drawn` makes its pictures with the samples as values and leaves them whole, the browser cuts them. A preview has no parts beside its HTML, so `shown` puts the pictures into it as `data:` once the mail is written: they don't count for how long it may be. It puts one only where `Writer` made an `<img>`, a text that names a picture stays a text. A picture from an address stays an address.
 
 #### `tell_owner(request, user_id, game_id, status)`
 A mail of the site to the owner after a change of the accounts, whatever server the game is on. The main calls it, from `change` for its own games and from `homes::forward` for the others. When a node gives no answer, that counts like a yes. Three in ten minutes for each kind of change. Only a save names an address in it, and only one that passes `strict_address`.

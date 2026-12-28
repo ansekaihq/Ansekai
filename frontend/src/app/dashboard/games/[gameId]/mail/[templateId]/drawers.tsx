@@ -5,11 +5,12 @@ import { useState } from "react";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { Select } from "@/components/ui/select";
 
+import { fonts } from "../fonts";
 import { kindNames, languageCodes, languageName, partNames, type CodeWords, type Parameter, type ParameterKind } from "../templates";
 import { lacks, partsOf, renameParameter, unwritten, type Draft } from "./draft";
 import own from "./editor.module.css";
 import { Icon } from "./icons";
-import { Field, Toggle } from "./inspector";
+import { Field, FontSelect, Toggle } from "./inspector";
 
 export type DrawerName = "layers" | "parameters" | "settings";
 export type Change = (update: (draft: Draft) => Draft, group?: string) => void;
@@ -35,7 +36,7 @@ export function Layers({ draft, language, words, picked, onPick }: LayersProps) 
             return (
               <button key={part.key} type="button" data-beside={row.length > 1} aria-current={part.key === picked} onClick={() => onPick(part.key)}>
                 <Icon name={part.type} />
-                <span>{text || partNames[part.type]}</span>
+                <span>{text || (part.type === "qr" && part.url?.replace(/^https:\/\/|[{}]/g, "")) || partNames[part.type]}</span>
                 {missing && <i className={own.dot} title="Not written in every language" />}
               </button>
             );
@@ -46,7 +47,7 @@ export function Layers({ draft, language, words, picked, onPick }: LayersProps) 
   );
 }
 
-export function Parameters({ draft, onChange }: { draft: Draft; onChange: Change }) {
+export function Parameters({ draft, today, onChange }: { draft: Draft; today: boolean; onChange: Change }) {
   const set = (name: string, change: Partial<Parameter>, group?: string) => onChange((now) => ({ ...now, parameters: now.parameters.map((one) => (one.name === name ? { ...one, ...change } : one)) }), group);
 
   function add() {
@@ -73,13 +74,14 @@ export function Parameters({ draft, onChange }: { draft: Draft; onChange: Change
             <Select
               label={`Where ${parameter.name} comes from`}
               value={parameter.kind}
-              options={(Object.keys(kindNames) as ParameterKind[]).map((kind) => ({ value: kind, label: kindNames[kind] }))}
-              onChange={(kind) => set(parameter.name, { kind: kind as ParameterKind })}
+              options={(Object.keys(kindNames) as ParameterKind[]).filter((kind) => today || kind !== "picture").map((kind) => ({ value: kind, label: kindNames[kind] }))}
+              onChange={(kind) => set(parameter.name, { kind: kind as ParameterKind, ...(kind === "picture" ? { most: 500 } : {}) })}
             />
             <label>
               <span>Sample</span>
-              <input className={own.input} maxLength={parameter.most} value={parameter.sample} onChange={(event) => set(parameter.name, { sample: event.target.value }, `sample-${parameter.name}`)} />
+              <input className={own.input} maxLength={parameter.most} placeholder={parameter.kind === "picture" ? "https://cdn.yourgame.com/mia.png" : ""} value={parameter.sample} onChange={(event) => set(parameter.name, { sample: event.target.value }, `sample-${parameter.name}`)} />
             </label>
+            {parameter.kind === "picture" && <p className={own.hint}>Your code can send any picture from the domain of the sample, and none from elsewhere.</p>}
           </li>
         ))}
       </ul>
@@ -122,7 +124,7 @@ export function LanguagePicker({ draft, label, className, onAdd }: { draft: Draf
   return <Select label={label} className={className} value="" placeholder={label} options={left} onChange={onAdd} />;
 }
 
-export function Settings({ draft, onChange, onAdd }: { draft: Draft; onChange: Change; onAdd: (language: string) => void }) {
+export function Settings({ draft, today, onChange, onAdd }: { draft: Draft; today: boolean; onChange: Change; onAdd: (language: string) => void }) {
   const first = languageName(draft.language);
 
   return (
@@ -200,16 +202,21 @@ export function Settings({ draft, onChange, onAdd }: { draft: Draft; onChange: C
       )}
 
       <h3>The whole mail</h3>
-      <Colors draft={draft} onChange={onChange} />
+      <WholeMail draft={draft} today={today} onChange={onChange} />
     </>
   );
 }
 
-export function Colors({ draft, onChange }: { draft: Draft; onChange: Change }) {
+export function WholeMail({ draft, today, onChange }: { draft: Draft; today: boolean; onChange: Change }) {
   const swatches = [...new Set([draft.background, draft.card, ...partsOf(draft).flatMap((part) => [part.fill, part.ink])])].filter((color): color is string => !!color).slice(0, 14);
 
   return (
     <>
+      {today && (
+        <Field label="Font">
+          <FontSelect value={draft.font} fallback={fonts.system.label} onChange={(font) => onChange((now) => ({ ...now, font }))} />
+        </Field>
+      )}
       <Field label="Background">
         <ColorPicker label="Background" value={draft.background} swatches={swatches} onChange={(background) => onChange((now) => ({ ...now, background }), "background")} />
       </Field>

@@ -4,7 +4,7 @@ Detail per symbol: [guide/en/backend-root/part-1.md](../guide/en/backend-root/pa
 
 ## Parts and how they talk
 
-- `CMakeLists.txt`: builds `ansekai_core` (static, all `src/*.cpp` except `main.cpp`) and the executable `ansekai` (`src/main.cpp`). Pulls in `tsunagi` (io_uring engine) and `kura` (object store) from sibling folders, system libs (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra), and pinned downloads: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
+- `CMakeLists.txt`: builds `ansekai_core` (static, all `src/*.cpp` except `main.cpp`) and the executable `ansekai` (`src/main.cpp`). Pulls in `tsunagi` (io_uring engine) and `kura` (object store) from sibling folders, system libs (OpenSSL 3.2, libpq, libcurl, ngtcp2/nghttp3, cassandra, zlib), and pinned downloads: nlohmann_json 3.12.0, Luau 0.746, Jolt v5.3.0, Box2D v3.1.1.
 - `cmake/luau-saturate.cmake`: run once per fresh Luau download. Replaces the double-to-int and double-to-int64 conversion macros in `VM/src/lnumutils.h` with clamping inline functions (NaN becomes 0).
 - `cmake/luau-time.cmake`: run after it. Functions of the Luau library with long loops of their own (`string.find`, patterns, `string.split`, `table.sort`) ask for the time like the code does, so they end with it.
 - `cmake/box2d-pairs.cmake`, `cmake/box2d-hits.cmake`: run once per fresh Box2D download. A 2D world that has all pairs it may have looks for no more in that step, walls and platforms have pairs of their own, and the look of a fast body for what it hits ends with the time of the step.
@@ -94,7 +94,7 @@ SIGTERM -> signal thread
 
 ## How it is tested
 
-`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
+`backend/tests/CMakeLists.txt` defines unit tests that link `ansekai_core`: `http_test.cpp`, `auth_test.cpp`, `limits_test.cpp`, `tokens_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `billing_test.cpp`, `thread_pool_test.cpp`, `link_test.cpp`, `shares_test.cpp`, `cache_test.cpp`, `members_test.cpp`, `code_test.cpp`, `game_mail_test.cpp`, `mail_pictures_test.cpp`, `crashes_test.cpp`; and `e2e` (Python, runs the built `ansekai`, needs local PostgreSQL, timeout 900). With `ANSEKAI_FUZZ=ON`, `tests/fuzz` is built (fuzzers: http_request, luau, physics, picture, websocket, wire, world). `main.cpp` itself has no unit test; e2e covers startup. See also `tests/ARCHITECTURE.md`.
 
 ## How to add or change
 

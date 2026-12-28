@@ -18,6 +18,7 @@ açılış sayfasının altı -> PageLinks
 login, checkout, balance -> LegalLinks
 hesap + oyun ayarları -> SpendLimit
 birçok sayfa -> ui/*
+içi boşken oyuncular, kayıtlı veri, deploy key'ler -> Empty
 ```
 
 ## Veri akışları
@@ -120,3 +121,4 @@ Bu bileşenleri kapsayan test dosyası yok. Frontend `npm test` yalnızca `src/l
 7. Sitenin alt kısmı: `PageLinks`. Listenin yeni sayfaları orada kendiliğinden yer alır.
 8. Iris hızı: `closeMs`, `openMs` ve CSS süreleri birlikte.
 9. Yeni hareket kodu `prefers-reduced-motion` değerine uymalı. Yeni kontrol: `ui` içinde bir `.tsx` ve bir `.module.css`, uygun `aria` rolüyle.
+10. Boş olabilen bir liste: bir simge, oraya ne geleceği ve sonraki adımla `Empty`. `action` düz bir düğme ya da bağlantıdır, görünümü `empty.module.css`'ten gelir.

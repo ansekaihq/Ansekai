@@ -19,9 +19,10 @@ page.tsx (sunucu) --> getGame, oyun yoksa redirect
    '-- OpenEditor (istemci) --> templates.ts başlangıçları, SmallMail
             '-- Editor --> draft.ts (useDraft ve bütün değişiklikler)
                   |-- MailText (yazma)    |-- use-carry.ts (sürükleme)
-                  |-- Inspector (parçanın bileşenleri) --> ColorPicker, picture.ts
+                  |-- Inspector (parçanın bileşenleri) --> ColorPicker, Select (yazı tipleri), qr-picture.tsx (şekiller), picture.ts
                   |-- Layers, Parameters, Settings (drawers.tsx)
                   '-- mail-view.tsx (PartView), templates.ts (framed), words.ts (stageText)
+mail-view.tsx --> fonts.ts (stackOf), qr-picture.tsx (QrPicture) --> uqr kütüphanesi
 ../settings/mail-accounts.tsx --> words.ts ; Account türü burada kullanılır
 ../kumi-area.tsx --> languageName ve Listed türü
 ```
@@ -30,12 +31,14 @@ Sunucu bileşenleri yalnızca kimlikleri geçirir. İstemci bileşenleri `/api/g
 
 E-posta iki kez çizilir: tıklanacak ve içine yazılacak bir şey olarak `mail-view.tsx`, oyuncu için `backend/src/game_mail/page.cpp` tarafından. İkisi aynı sayıları kullanır. Düzenleyicinin gözü ikincisini gösterir.
 
+İki şey daha iki tarafta da vardır. QR kodu panelde `qr-picture.tsx`'in çizdiği bir SVG, e-postada `qr_picture.cpp`'nin çizdiği bir PNG'dir. `fonts.ts` içindeki yazı tipleri `page.cpp` içindeki `fonts()` ile aynıdır, e-posta yalnızca adlarını saklar.
+
 ## Ana veri akışları
 
 Sayfayı açma:
 
 ```
-aynı anda GET templates + GET mail -> { reach, templates, codes, feet } + { accounts }
+aynı anda GET templates + GET mail -> { reach, templates, codes, feet, fonts } + { accounts }
    accounts -> MailNote: bağlı adres yok | biri durmuş | ana adres denenmemiş | hiçbir şey
    templates, codes -> kartlar (altı satır, ilk dil), resimler GET image'dan
 ```
@@ -49,7 +52,9 @@ Save  -> POST template/save {templateId ya da "", name, content} -> kaydedilen �
       -> kod taşıyan e-posta için POST codes/save {kinds, content}, tek tür ya da üçü birden
 Send it to me -> değişen varsa kaydeder -> POST test {accountId, language, templateId ya da codes} -> {test: numara}
       her 700 ms GET test?test=numara -> waiting | sent | unsure | failed + aşama + üç rakam
-resim -> pictureOf(dosya): base64 olarak küçük PNG -> POST image -> id -> part.image
+resim, QR kodunun logosu -> pictureOf(dosya): base64 olarak küçük PNG -> POST image -> id -> part.image
+URL'den resim -> part.url, içinde parametrelerle ya da tamamı tek bir parametre -> panel örneklerle, oyuncunun e-posta uygulaması değerlerle yükler
+QR kodu -> part.url -> panelde bir SVG, sunucudan her oyuncu için bir PNG
 ```
 
 Eksik bir dil; kod gönderirken sunucu karar verir:
@@ -78,6 +83,8 @@ Tarayıcı kodu tek thread'lidir. Yeni bir önizleme başlayınca öncekini bir 
 - Oyun yoksa: iki sayfa da `/dashboard`'a yönlendirir.
 - Liste ya da düzenleyici yüklenmezse (örneğin oyunun sunucusu güncellenirken, daha eski bir sunucuyu `isOfToday` fark eder): bir metin bunu söyler, sayfayı yeniden yüklemek yeterlidir.
 - Daha yeni bir sunucunun kaydettiği şablon: kartı, bu sunucunun onu gösteremediğini söyler.
+- `fonts` göndermeyen daha eski bir sunucu: düzenleyici yazı tipleri, QR kodları, resim adresleri ve yükseklikleri olmadan çalışır (`today` false'tur).
+- URL'den gelen ve yüklenmeyen bir resim: yerinde bir simge durur.
 - Reddedilen kayıt: kodun metni düzenleyicinin altında görünür, taslak olduğu gibi kalır. Reddedilen bir ad ayarları açar.
 - Göz açıkken sunucunun reddettiği taslak: metni görünür, son iyi önizleme kalır.
 - Kaydedilmemiş değişikliklerle çıkmak; bağlantıyla, Geri ile ya da sekmeyi kapatarak: önce sorulur.
@@ -87,19 +94,22 @@ Tarayıcı kodu tek thread'lidir. Yeni bir önizleme başlayınca öncekini bir 
 ## Güvenlik sınırları
 
 - Güvendiği: backend. Her route yalnızca oturum açmış oyun sahibini kabul eder, deploy anahtarı ya da bir program oraya giremez.
-- Panel e-postanın HTML'ini yazmaz ve kendi sayfasına koymaz. Sunucunun yazdığı, `sandbox=""` olan ve betiğe de isteğe de izin vermeyen bir Content Security Policy taşıyan çerçeveye girer.
+- Panel e-postanın HTML'ini yazmaz ve kendi sayfasına koymaz. Sunucunun yazdığı, `sandbox=""` olan ve betiğe izin vermeyen, istek olarak da yalnızca `https` üzerinden resimlere izin veren bir Content Security Policy taşıyan çerçeveye girer.
 - Birinin e-postaya yazdığı ya da yapıştırdığı her şey metin düğümü olur, asla HTML değil. Yalnızca bilinen parametre parçaları birer öğedir.
 - Kod taşıyan e-postaların sözleri sunucunundur. Bunlardan biri eksik olan ya da sözleri kendi renginde okunamayan bir tasarım orada reddedilir.
 - Resimler tarayıcıdan yeniden çizilmiş bir PNG olarak çıkar, sunucu da yalnızca onu görmek için gerekeni saklar. `image/png` olarak ve yalnızca sahibine geri gelirler.
+- URL'den gelen bir resim, tasarımda yazan ya da parametresinin örneğindeki alan adında durur. Sunucu başka alan adı taşıyan bir değeri reddeder. `mail-view.tsx` bu resimleri referrer göndermeden ister.
+- QR kodu bir `https` bağlantısı ya da harf ve rakamlardan oluşan bir kod taşır. Oyuncunun yazdığı bir parametre orada duramaz, sunucu her e-postanın değerleriyle onu yeniden kontrol eder.
+- Kod taşıyan e-postada QR kodu da URL'den resim de yoktur, yani içindeki hiçbir şey bir yere götürmez.
 - Buradaki kontroller (harf sayısı, adetler, kontrast, sürgülerin aralıkları) kolaylık içindir. Sunucu her alanı yeniden kontrol eder.
 
 ## Performans sınırları
 
-Deneme 700 ms'de bir sorulur. Önizleme yalnızca göz açıkken, değişiklikten 150 ms sonra istenir. Bir resim yola çıkmadan önce en fazla 1000 piksel genişliğinde ve 195.000 bayttır. Bir oyunun en fazla 50 şablonu vardır, bu yüzden liste sayfalı değildir; bir kart tek dilde altı satır taşır. Bileşenler seçili parçayı yeniden çizimle değil, iki stil ayarlayarak izler.
+Deneme 700 ms'de bir sorulur. Önizleme yalnızca göz açıkken, değişiklikten 150 ms sonra istenir. Bir resim yola çıkmadan önce en fazla 1000 piksel genişliğinde ve 195.000 bayttır. Bir oyunun en fazla 50 şablonu vardır, bu yüzden liste sayfalı değildir; bir kart tek dilde altı satır taşır. Bileşenler seçili parçayı yeniden çizimle değil, iki stil ayarlayarak izler. QR kodlarını panel kendisi çizer, sunucudan istemez; kareleri yalnızca metin, şekiller ya da logo değişince yeniden hesaplanır.
 
 ## Testler
 
-Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tests/e2e/game_mail.py` kapsar, testlerin e-posta sunucusu `mailserver.py` içindedir; şablon kurallarını `Ansekai/backend/tests/game_mail_test.cpp` dener.
+Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tests/e2e/game_mail.py` kapsar, testlerin e-posta sunucusu `mailserver.py` içindedir; şablon kurallarını `Ansekai/backend/tests/game_mail_test.cpp`, sunucunun QR kodlarını ve kestiği resimleri `Ansekai/backend/tests/mail_pictures_test.cpp` dener.
 
 ## Nasıl eklenir / değiştirilir
 
@@ -109,7 +119,8 @@ Bu klasörde test dosyası yok. Çağırdığı route'ları `Ansekai/backend/tes
 4. Yeni parametre türü: `ParameterKind`, `kindNames` ve değerinin nerede durabileceğine dair bir kuralla sunucu.
 5. Sunulacak yeni dil: `languageCodes`, son satırlar için de `page.cpp` içindeki `kFoot`.
 6. Yeni başlangıç şablonu: `starters` içine bir girdi.
-7. E-postanın çizimindeki bir sayı: `mail-view.tsx` ve `page.cpp` birlikte.
-8. Taslakta yeni bir değişiklik: `draft.ts` içinde yeni taslak döndüren bir fonksiyon, `change` ile çağrılır, küçük küçük geliyorsa bir `group` ile.
-9. Bir e-postanın HTML'ini gösteren her şey `framed`'den geçip `sandbox=""` olan bir çerçeveye girer.
+7. E-postanın çizimindeki bir sayı: `mail-view.tsx` ve `page.cpp` birlikte, QR kodunda `qr-picture.tsx` ve `qr_picture.cpp`.
+8. Yeni yazı tipi: `fonts.ts` içine ve `page.cpp` içindeki `fonts()`'a aynı girdi. QR koduna yeni şekil: `qr-picture.tsx`, `inspector.tsx`, `qr.hpp` ve `qr_picture.cpp`.
+9. Taslakta yeni bir değişiklik: `draft.ts` içinde yeni taslak döndüren bir fonksiyon, `change` ile çağrılır, küçük küçük geliyorsa bir `group` ile.
+10. Bir e-postanın HTML'ini gösteren her şey `framed`'den geçip `sandbox=""` olan bir çerçeveye girer.
 Async sunucu bileşenlerinin etrafında `Suspense` tut. Her değişiklik için CHANGELOG.md'de Unreleased altına bir satır ekle.

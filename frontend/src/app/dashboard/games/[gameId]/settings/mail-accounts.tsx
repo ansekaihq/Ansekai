@@ -287,6 +287,7 @@ export function MailAccounts({ gameId }: { gameId: string }) {
                   value={form.password}
                   onChange={(event) => set({ password: event.target.value })}
                 />
+                <small>Kept locked and never shown again. Better than the password of a mailbox is a key that can only send, like the SMTP key of Brevo.</small>
               </label>
               <label>
                 <span>Mails a day your provider takes</span>

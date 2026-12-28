@@ -23,6 +23,20 @@ const paths = {
       <path d="M4 17l5-5 4 4 3-3 4 4" />
     </>
   ),
+  qr: (
+    <>
+      <rect x="4" y="4" width="6" height="6" rx="1.500" />
+      <rect x="14" y="4" width="6" height="6" rx="1.500" />
+      <rect x="4" y="14" width="6" height="6" rx="1.500" />
+      <path d="M14 14h2.500M20 14v2.500M14 20v-2M17.500 17.500H20V20h-2.500" />
+    </>
+  ),
+  color: (
+    <>
+      <path d="M12 4c4 4.500 6 7.300 6 10a6 6 0 01-12 0c0-2.700 2-5.500 6-10z" />
+      <path d="M9.500 14.500A2.500 2.500 0 0012 17" />
+    </>
+  ),
   line: <path d="M4 12h16" />,
   space: <path d="M5 5h14M5 19h14M12 9v6" />,
   layers: <path d="M12 4l8 4-8 4-8-4zM4 13l8 4 8-4" />,

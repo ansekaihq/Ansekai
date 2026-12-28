@@ -357,6 +357,17 @@ Geri alınamayacak bir şeyden önce sorar. Yerel `<dialog>` kullanır: bir effe
 ### `Ansekai/frontend/src/components/ui/confirm-dialog.module.css`
 `.modal`, `.subject`, `.text`, `.actions`, `.cancel`, `.danger` sınıflarını biçimlendirir.
 
+### `Ansekai/frontend/src/components/ui/empty.tsx`
+
+#### `EmptyProps`
+`icon` (24'lük ızgarada bir simgenin yolları), `title`, `children` (burada ne olacağı ve buraya nasıl geleceği), isteğe bağlı `action` (bir düğme ya da bağlantı, görünümünü buradan alır), `card` (varsayılan false; bir kartın içinde durmayıp kartın kendisi olduğunda true).
+
+#### `Empty(props)`
+İçinde henüz bir şey olmayan bir yer. Oraya ne geleceğini söyler ve sonraki adımı sunar: yuvarlak köşeli bir kutuda simge, `h3` olarak başlık, metin ve düğme ya da bağlantı, hepsi ortada. State'i yoktur. Oyuncusu olmayan bir oyunda (`user-list.tsx`, `data-browser.tsx`), kayıtlı anahtarı olmayan bir oyuncuda (`data-browser.tsx`) ve deploy key'i olmayan bir oyunda (`deploy-keys.tsx`) kullanılır. Bir şey bulamayan arama ya da süzgeç böyle bir yer değildir, orada bir satır metin yeter.
+
+### `Ansekai/frontend/src/components/ui/empty.module.css`
+`.empty` ve `.icon` sınıflarını biçimlendirir. `data-card` ona kart rengini ve en az `24rem` yükseklik verir. Doğrudan `.empty` içindeki bir bağlantı ya da düğme koyu bir hap olur.
+
 ### `Ansekai/frontend/src/components/ui/more-icon.tsx`
 
 #### `MoreIcon()`
@@ -376,7 +387,7 @@ Yerel select yerine bir hap (pill) sırası. `radio` düğmelerinden oluşan bir
 ### `Ansekai/frontend/src/components/ui/select.tsx`
 
 #### `SelectOption`
-`{ value, label, color? }`. `color`, küçük bir renk örneği (swatch) çizer.
+`{ value, label, color?, font? }`. `color`, küçük bir renk örneği (swatch) çizer. `font` bir CSS `font-family` değeridir; etiket hem listede hem düğmede onunla yazılır.
 
 #### `SelectProps`
 `label`, `value`, `options`, `placeholder` (varsayılan "Choose…"), `small`, `className`, `onChange(value)`.
@@ -400,7 +411,7 @@ Effect'ler:
 - `choose(next)`: kapatır, odağı düğmeye geri verir ve `onChange` fonksiyonunu yalnızca değer gerçekten değiştiyse çağırır.
 - `keys(event)`: ArrowDown, ArrowUp, Home, End etkin öğeyi taşır (liste kapalıysa açar); Enter ya da Space seçer (ya da açar); Escape kapatır ve yayılmayı durdurur (böylece üstteki bir pencere de kapanmaz); Tab kapatır.
 
-Liste, yumuşak kaydırma tekerleğine karışmasın diye `data-lenis-prevent` ayarlar. Seçenek yoksa "Nothing to choose yet" gösterir. Öğeler `aria-selected` ve `aria-activedescendant` için `${id}-${index}` kimliklerini kullanır. Modül limitleri, apply form, access rules, exclusive switch, Kumi area, plugin editor ve daha fazlasında kullanılır.
+Liste, yumuşak kaydırma tekerleğine karışmasın diye `data-lenis-prevent` ayarlar. Seçenek yoksa "Nothing to choose yet" gösterir. Öğeler `aria-selected` ve `aria-activedescendant` için `${id}-${index}` kimliklerini kullanır. Modül limitleri, apply form, access rules, exclusive switch, Kumi area, plugin editor, e-posta düzenleyicisi (yazı tiplerinde `font` ile) ve daha fazlasında kullanılır.
 Uç durum: "Nothing to choose yet" liste metni ve varsayılan placeholder yalnızca İngilizcedir (burada çevrilmemiştir).
 
 ### `Ansekai/frontend/src/components/ui/select.module.css`

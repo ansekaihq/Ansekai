@@ -10,7 +10,7 @@ Short words first. **Ansekai** is the game backend (the server program `ansekai`
 CTest ---------------------------+       .github/scripts/backend-ci.sh
   |                              |         (modes e2e | tsan | asan | fuzz)
   v                              v                    |
-15 unit programs           e2e runner  <--------------+
+16 unit programs           e2e runner  <--------------+
 (http_test, auth_test,     e2e/__main__.py            |
  limits_test, tokens_test,   |                        v
  realtime_test, rooms_test,  |                  fuzz/*_fuzz.cpp (libFuzzer)
@@ -19,6 +19,7 @@ CTest ---------------------------+       .github/scripts/backend-ci.sh
  members_test, code_test,    |
  crashes_test,               |
  game_mail_test,             |
+ mail_pictures_test,         |
  thread_pool_test)           |
    |                         +--> harness.py   shared base: ports, call(), check(), SQL, nodes, fake Google, fake SMTP
    v                         +--> clients.py   Link/TcpLink/UdpLink (sealed), Socket (WebSocket), CliKem
@@ -88,7 +89,7 @@ test -> proxies["database"].set("down")  -> FaultProxy closes every open pair, r
 ```
 libFuzzer bytes -> LLVMFuzzerTestOneInput(data, size)
    http_request_fuzz -> parse_request + the helpers routes use; websocket_fuzz -> read_frame loop; wire_fuzz -> wire::Reader skip/json;
-   world_fuzz -> worlds::parse; luau_fuzz / physics_fuzz -> fuzz::run_loop(source, ticks, seconds) in the real sandbox
+   world_fuzz -> worlds::parse; picture_fuzz -> clean_png, read_png, write_png and a QR code; luau_fuzz / physics_fuzz -> fuzz::run_loop(source, ticks, seconds) in the real sandbox
    a broken rule -> FUZZ_CHECK -> std::abort() -> libFuzzer saves the input to findings/
 ```
 
@@ -130,7 +131,7 @@ Switches of the runner (environment): `E2E_ONLY` (one test), `E2E_SLOT` (a numbe
 The tests are the place where the boundaries of the product are checked, not a boundary themselves. What the tests trust and what they check:
 
 - **Trusted by the tests**: the local machine, PostgreSQL user `postgres` without a password (`ADMIN` args), a self-made one-day TLS certificate (`tls_context` has verification off), `ANSEKAI_INSECURE_NETWORK=true` (every test server speaks plain HTTP between members), the fake frontend secret `test-frontend-secret`.
-- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), the time and the code of one game on a shared server (`shares_test`, `rooms.test_room_fairness`), runs that wait for each other (`server_code.check_waits`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
+- **Checked by the tests** (examples; the full list is in the catalog below): password hashing and salts (`auth_test`), token forgery and `alg:none` tricks (`tokens_test`), SQL injection (`accounts.test_sql_injection`), CORS, email-code brute force and spam limits (`test_codes`, `security.py`), replay, forgery and amplification on UDP links (`connections.test_links`, `test_link_new_address`), per-module rate limits and IP allow/block lists (`limits_test`, `connections.test_limits`), second factor, slow and silent clients, connections of one address and strangers on the port of members (`security.py`), what a session of the link may keep (`link_test`), the time and the code of one game on a shared server (`shares_test`, `rooms.test_room_fairness`), runs that wait for each other (`server_code.check_waits`), webhook signatures and money attacks (`billing.test_payment_attacks`), hostile Luau code and hostile arguments (`server_code.py`, `luau_fuzz`, `physics_fuzz`), forged peer and gossip calls (`network.py`), cheating in synced objects (`sync.py`), hostile world files (`world_fuzz`, `worlds.py`), hostile pictures of mails (`picture_fuzz`, `mail_pictures_test`), hostile HTTP and WebSocket bytes (`http_request_fuzz`, `websocket_fuzz`, `e2e/fuzz.py`).
 - **Test-only shortcuts that are not product behavior**: `give_plan` writes the plan straight into PostgreSQL; fake Google accepts only `code=good` and `client_secret=test-secret`; `FakeSmtp` keeps every mail.
 
 ## 7. Performance limits
@@ -145,10 +146,10 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 (unclear: there are no tests of the tests.) What protects them: the runner fails loudly on the first false check; `named=True` keeps heavy tests out of the default run; the CI jobs run the whole plan on a clean Debian 13 container every night; the sanitizer jobs add race and memory checks on top of the same plan. Test files by kind:
 
-- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
+- C++ unit tests: `auth_test.cpp`, `billing_test.cpp`, `cache_test.cpp`, `code_test.cpp`, `crashes_test.cpp` (not with a sanitizer), `game_mail_test.cpp`, `http_test.cpp`, `limits_test.cpp`, `link_test.cpp`, `mail_pictures_test.cpp`, `members_test.cpp`, `realtime_test.cpp`, `rooms_test.cpp`, `shares_test.cpp`, `thread_pool_test.cpp`, `tokens_test.cpp`.
 - Python e2e: `accounts`, `alerts`, `billing`, `connections`, `content`, `faults`, `fuzz`, `game_mail`, `games`, `kumi`, `latency`, `load`, `members`, `metrics`, `native`, `network`, `oauth`, `operations`, `players`, `realtime`, `rooms`, `security`, `server_code`, `soak`, `storage`, `stress`, `sync`, `usage`, `website`, `worlds` (all `.py` in `e2e/`).
 - Node scripts: `kumi.mjs`, `load_room.mjs`, `sdk_cubes.mjs`, `sdk_files.mjs`, `sdk_fps.mjs`, `sdk_room.mjs`, `sdk_sync.mjs`.
-- Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
+- Fuzzers: `http_request_fuzz`, `websocket_fuzz`, `wire_fuzz`, `physics_fuzz`, `luau_fuzz`, `world_fuzz`, `picture_fuzz`, with seeds in `fuzz/seeds/` and dictionaries `luau.dict` and `world.dict`.
 
 ## 9. How to add or change things
 
@@ -164,7 +165,7 @@ The tests are the place where the boundaries of the product are checked, not a b
 
 **Add a Node script.** Place `sdk_x.mjs` next to the others, run it from the Python test with `subprocess`, print JSON, and check the output in Python.
 
-**Add a fuzzer.** Create `fuzz/my_fuzz.cpp` with `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`, include `check.hpp` and use `FUZZ_CHECK`; add `ansekai_add_fuzzer(my_fuzz)` in `fuzz/CMakeLists.txt`; add its name to the `cmake --build ... --target` list in `backend-ci.sh` (fuzz mode). Add seeds under `fuzz/seeds/` and a `.dict` if the input has keywords.
+**Add a fuzzer.** Create `fuzz/my_fuzz.cpp` with `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`, include `check.hpp` and use `FUZZ_CHECK`; add `ansekai_add_fuzzer(my_fuzz)` in `fuzz/CMakeLists.txt`; add its name to the `cmake --build ... --target` list and to the `for fuzzer` loop in `backend-ci.sh` (fuzz mode). Add seeds under `fuzz/seeds/` and a `.dict` if the input has keywords.
 
 **Add a suppression.** Only for third-party code, with a comment saying why: `lsan.supp` (`leak:`), `tsan.supp` (`called_from_lib:`), `ubsan.supp` (`float-cast-overflow:` etc.). The one exception is `ubsan-no-descriptors.supp`, only for the server of `test_file_limit`: with every descriptor in use UBSan can't check a type and reports every one as wrong.
 
@@ -286,6 +287,7 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `test_game_mail_templates`: Templates, pictures, the preview and `ansekai.mail.send` with each reason why a mail doesn't go out.
 - `test_game_mail_languages`: One design in many languages, the language code asks for, and what happens when a template lacks it.
 - `test_game_mail_code_looks`: The mails with codes in a design of the game: the words stay and can be read, and the picture of another game is none.
+- `test_game_mail_pictures`: QR codes with a logo and one for each player, cut pictures, pictures from an address and fonts, and no value that leads elsewhere.
 - `test_game_mail_choices`: The page below a mail: opening it changes nothing, made up links open nothing, a no holds for a new name and a new address.
 - `test_game_mail_sdks`: The same calls through the Web SDK in Node and the native SDK through its C functions.
 - `test_game_mail_takeover`: An account somebody else had goes back to its owner, and nobody walks around the ten mails a day of a mailbox.
@@ -593,6 +595,12 @@ One line per test function: what it proves. Order follows the files. A longer de
 
 [part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzphysics_fuzzcpp--fuzzes-the-physics-api-of-game-code)
 
+### `fuzz/picture_fuzz.cpp`
+
+- `LLVMFuzzerTestOneInput`: Any bytes as a PNG, as its chunks or as its lines, picked by the first byte. A picture that is taken has exactly the points its sides say, reads back the same after it is written, and can be cut and drawn into a QR code.
+
+[part 7](../../guide/en/backend-tests/part-7.md#ansekaibackendtestsfuzzpicture_fuzzcpp--fuzzes-the-pictures-of-mails)
+
 ### `fuzz/websocket_fuzz.cpp`
 
 - `LLVMFuzzerTestOneInput`: Copies the input; loops calling `ansekai::http::read_frame` until it is not `FrameStatus::Done`.
@@ -668,6 +676,18 @@ One line per test function: what it proves. Order follows the files. A longer de
 - `pictures_are_only_pictures`: A PNG with any byte changed or cut is none, nothing behind its end stays.
 
 [part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsgame_mail_testcpp-what-may-go-into-a-mail-and-where-it-may-go)
+
+### `mail_pictures_test.cpp`
+
+- `pictures_come_back`: What `write_png` writes reads back the same.
+- `broken_pictures_are_none`: Files with right sums and wrong content, `read_png` takes none.
+- `pictures_get_a_shape`: The middle of a picture, and a picture in a box that keeps its shape.
+- `codes_are_right`: A QR code square by square as another library makes it, and texts of every length.
+- `codes_can_be_seen`: Every shape, with a logo and without, is dark where a camera looks for it.
+- `mails_carry_them`: The pictures of a mail by their names, and values that lead elsewhere are `bad_param`.
+- `only_what_a_camera_can_read`: Each wrong field of a QR code, a font, a height and an address gives its word.
+
+[part 8](../../guide/en/backend-tests/part-8.md#ansekaibackendtestsmail_pictures_testcpp-qr-codes-and-pictures-of-mails)
 
 ### `http_test.cpp`
 

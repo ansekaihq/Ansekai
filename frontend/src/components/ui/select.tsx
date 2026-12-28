@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 
 import styles from "./select.module.css";
 
-export type SelectOption = { value: string; label: string; color?: string };
+export type SelectOption = { value: string; label: string; color?: string; font?: string };
 
 type SelectProps = {
   label: string; // Read by screen readers, the button shows the choice
@@ -139,7 +139,9 @@ export function Select({ label, value, options, placeholder = "Choose…", small
         onKeyDown={keys}
       >
         {chosen?.color && <i className={styles.swatch} style={{ background: chosen.color }} aria-hidden="true" />}
-        <span className={chosen ? "" : styles.placeholder}>{chosen?.label ?? placeholder}</span>
+        <span className={chosen ? "" : styles.placeholder} style={{ fontFamily: chosen?.font }}>
+          {chosen?.label ?? placeholder}
+        </span>
         <svg className={styles.chevron} viewBox="0 0 16 16" aria-hidden="true">
           <path d="M4 6l4 4 4-4" />
         </svg>
@@ -170,7 +172,7 @@ export function Select({ label, value, options, placeholder = "Choose…", small
                 onClick={() => choose(item)}
               >
                 {option.color && <i className={styles.swatch} style={{ background: option.color }} aria-hidden="true" />}
-                <span>{option.label}</span>
+                <span style={{ fontFamily: option.font }}>{option.label}</span>
                 <svg className={styles.tick} viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3.5 8.5l3 3 6-7" />
                 </svg>

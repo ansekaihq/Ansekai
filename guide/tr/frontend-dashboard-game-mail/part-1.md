@@ -18,7 +18,7 @@ E-postalar oyunun sahibinin hesabından çıkar. Ansekai bunların hiçbirini ke
 /dashboard/games/G/mail                    (page.tsx, sunucu bileşeni)
    getGame(G)  -> bulunamadı mı? redirect /dashboard
    '-- MailTemplates  (istemci)
-         GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet }
+         GET  /api/game/mail/templates?id=G  -> { reach, templates, codes, feet, fonts }
          GET  /api/game/mail?id=G            -> { accounts, most, testTo }, not için
          MailNote       -> /dashboard/games/G/settings?tab=mail bağlantısı
          bir kart       -> SmallMail, bağlantısı /mail/<şablonun id'si> ya da /mail/<kodun türü>
@@ -81,49 +81,81 @@ Bu sunucunun okuyamadığı bir şablonda resmin yerinde bir metin durur. Bu, on
 
 ### `mail-view.tsx`: panelde çizilen e-posta
 
-Düzenleyicinin tıklanabilen ve içine yazılabilen bir e-postaya, listenin de küçük resimlere ihtiyacı vardır. Bu yüzden bu dosya parçaları React ile, `backend/src/game_mail/page.cpp` ile aynı sayıları kullanarak çizer. Oyuncunun aldığı her zaman sunucunun e-postasıdır, düzenleyici onu da gösterebilir.
+Düzenleyicinin tıklanabilen ve içine yazılabilen bir e-postaya, listenin de küçük resimlere ihtiyacı vardır. Bu yüzden bir istemci modülü olan bu dosya parçaları React ile, `backend/src/game_mail/page.cpp` ile aynı sayıları kullanarak çizer. Oyuncunun aldığı her zaman sunucunun e-postasıdır, düzenleyici onu da gösterebilir.
 
 #### `pictureUrl(gameId, image)`
 Oyunun bir resminin adresi: `/api/game/mail/image?id=...&image=...`. Onu yalnızca oturum açmış sahip alır.
 
 #### `logical(align)` (özel), `placeOf(part)`, `boxOf(part)`
-Bir parçanın stilleri. `placeOf`, çevresindeki boşluk ve kendi yerinde nerede durduğudur. `boxOf` parçanın kendisidir: harflerinin boyu ve rengi, dolgusu, köşeleri. Düğme ve kod kutusu sözleri kadar geniştir, `wide` ile de yerleri kadar. `logical`, sol ve sağı satırın başına ve sonuna çevirir; böylece Arapça ya da İbranice bir e-posta aynadaki gibi durur.
+Bir parçanın stilleri. `placeOf`, çevresindeki boşluk ve kendi yerinde nerede durduğudur. `boxOf` parçanın kendisidir: harflerinin boyu, rengi ve yazı tipi, dolgusu, köşeleri. Düğme ve kod kutusu sözleri kadar geniştir, `wide` ile de yerleri kadar. Kendi yazı tipi olmayan kod kutusu `mono` kullanır. `height`'ı olan bir resim bu biçimi ortasıyla doldurur (`object-fit: cover`). `logical`, sol ve sağı satırın başına ve sonuna çevirir; böylece Arapça ya da İbranice bir e-posta aynadaki gibi durur.
 
-#### `PartView({ part, gameId, children })`
-Tek bir parça, sözlerinin yerinde `children` ile: listede düz metin, düzenleyicide içine yazılabilen bir metin. Resmi olmayan bir resim parçası boş bir kutuda bir simge gösterir.
+#### `PartView({ part, gameId, parameters, children })`
+Tek bir parça, sözlerinin yerinde `children` ile: listede düz metin, düzenleyicide içine yazılabilen bir metin. `parameters`, `url` içinde duranlar içindir, örnek değerleri oraya konur:
+
+- QR kodunu `QrPicture` çizer. İçinde henüz bir şey yokken bir örnek gösterir ve soluktur (`data-unset`).
+- Resim oyundan gelir (`pictureUrl`) ya da `url`'den, örnek değerler konunca ortaya bir `https` adresi çıkıyorsa.
+
+#### `Picture({ source, style })` (özel)
+Bir resmin `<img>`'i. Adres yoksa ya da resim yüklenmezse boş bir kutuda bir simge durur. İstek referrer taşımaz. Resim gelene kadar yeri en az 90 nokta yüksekliktedir.
 
 #### `withSamples(text, parameters)`
-Parametrelerin örnek değerlerini metne koyar. Parametre olmayan bir `{name}` olduğu gibi kalır.
+Parametrelerin örnek değerlerini bir metne, bir adrese ya da QR kodunun içindekine koyar. Parametre olmayan bir `{name}` olduğu gibi kalır.
 
 #### `SmallMail({ gameId, design, language, parameters, words })`
 Boyunun yüzde 36'sında, altı kesik bir e-posta. İçinde hiçbir şeye tıklanamaz ve ekran okuyucular onu atlar. `words` kod taşıyan e-postanın sözleridir, bir parçanın `role`'ü olduğu yerde dururlar. Yeni bir şablonun başlangıçları için de kullanılır.
+
+### `fonts.ts`: bir e-postanın yazı tipleri
+
+#### `fonts`, `type Font`, `stackOf(font)`
+E-posta uygulamaları yazı tipi yüklemez, bu yüzden bir e-posta yalnızca telefonda ya da bilgisayarda zaten bulunanları kullanabilir. `fonts` bunlardan on ikisini adıyla tutar: `system`, `arial`, `verdana`, `trebuchet`, `rounded`, `georgia`, `times`, `palatino`, `impact`, `comic`, `courier` ve `mono`. Her birinin sayfada görünen bir `label`'ı ve bir `stack`'i vardır: yazı tipinin kendisi, arkasında da onu taşımayan sistemler için en yakın olanlar.
+
+E-posta yalnızca adı saklar. Aynı liste sunucuda `page.cpp` içindeki `fonts()`'tadır, sunucu başka her adı `invalid_font` ile reddeder. `stackOf` bir adın stack'ini verir, ad yoksa `system`'inkini.
+
+### `qr-picture.tsx`: panelde çizilen QR kodu
+
+E-postada hiçbir şey çalışmaz ve çoğu e-posta uygulaması SVG çizmez, bu yüzden sunucu QR kodunu PNG olarak çizer (`backend/src/game_mail/qr_picture.cpp`). Bu dosya aynısını, aynı sayılarla SVG olarak çizer. Böylece kod düzenleyicideki her değişikliği istek göndermeden, anında izler.
+
+#### `type QrDots`, `type QrEyes`, `quiet`, `hole`, `mostText`
+`QrDots` karelerin şekilleridir: `square`, `soft` (biraz yuvarlak), `round` ve `smooth` (birbirine akar). `QrEyes`, kameranın aradığı üç büyük köşenin şekilleridir: `square`, `soft`, `round` ve `drop` (ortayı gösterir). `quiet`, kodun çevresindeki 4 boş karedir. `hole` logonun yeridir, bir kenarın yüzde 22'si ve en az 5 kare. `mostText` 200 bayttır, daha uzun bir metin burada kesilir, sunucuda reddedilir.
+
+#### `Corners`, `box`, `all` (özel), `eyePath(shape, x, y, right, below)`, `dotsPath(shape, side, dark, from)`
+SVG'nin yollarını yazarlar. `eyePath` üç köşeden biridir: yedi karelik bir halka ve içinde üç karelik bir kutu. `dotsPath` bütün koyu karelerdir. Düzenleyici şekil düğmelerini de bu ikisiyle çizer.
+
+#### `QrPicture({ holds, dots, eyes, ink, accent, fill, logo })`
+Kodun tamamı. Hangi karelerin koyu olduğunu `uqr` kütüphanesinin `encode` fonksiyonu söyler. Logosuz bir kod yüzde 15'i kaybolsa da okunur; logoluda yüzde 30'unu kaybedebilen daha güçlü bir kod kullanılır. Logonun altındaki kareler boş kalır. Logonun köşeleri yuvarlaktır, `square` karelerle keskindir. Boş metin `https://yourgame.com` kodunu gösterir. Kareler yalnızca metin, şekiller ya da logo değişince yeniden hesaplanır (`useMemo`).
 
 ### `templates.ts`: bir e-posta nelerden oluşur
 
 İki ekranın ve Kumi'nin kullandığı, React'sız düz bir modül.
 
 #### `type Part` ve küçük türleri
-`PartType`; `heading`, `text`, `button`, `code`, `image`, `line` ya da `space` olur. `Texts` her dil için bir metindir, örneğin `{ en: "Hi", tr: "Selam" }`. Bir parçanın yalnızca kendi türünün alanları vardır, sunucu başka her alanı reddeder:
+`PartType`; `heading`, `text`, `button`, `code`, `image`, `qr`, `line` ya da `space` olur. `Texts` her dil için bir metindir, örneğin `{ en: "Hi", tr: "Selam" }`. Bir parçanın yalnızca kendi türünün alanları vardır, sunucu başka her alanı reddeder:
 
 | Alan | Hangi türler | Anlamı | Değerler |
 |---|---|---|---|
 | `text` | heading, text, button, code, image | sözleri, resimde resmin ne gösterdiği | `Texts` |
 | `role` | kod taşıyan e-postanın heading, text ve code parçaları | burada sunucunun hangi sözü durur | `what`, `code`, `life`, `not_you`, `game` |
-| `url` | button | nereye götürdüğü | bir `https` adresi |
-| `image` | image | bir resmin id'si | |
+| `url` | button, image, qr | düğmenin nereye götürdüğü, e-postada olmayan resmin nerede durduğu, QR kodunun içindeki | bir `https` adresi, QR kodunda `ABCD-1234` gibi bir kod da |
+| `image` | image, qr | bir resmin id'si, QR kodunda ortasındaki logonun | |
 | `align` | line ve space dışında hepsi | kendi yerinde nerede durduğu | `left`, `center`, `right` |
-| `ink` | heading, text, button, code | harflerin rengi | `#rrggbb` |
-| `fill` | button, code, line | kutunun ya da çizginin rengi | `#rrggbb` |
+| `font` | heading, text, button, code | harflerin yazı tipi, yoksa e-postanınki, kod kutusunda `mono` | `fonts`'tan bir ad |
+| `ink` | heading, text, button, code, qr | harflerin ya da karelerin rengi | `#rrggbb` |
+| `fill` | button, code, line, qr | kutunun ya da çizginin rengi, QR kodunda arkasındaki renk | `#rrggbb` |
+| `dots` | qr | karelerinin şekli | `square`, `soft`, `round`, `smooth` |
+| `eyes` | qr | üç köşesinin şekli | `square`, `soft`, `round`, `drop` |
+| `accent` | qr | üç köşesinin rengi | `#rrggbb` |
 | `size` | heading, text, button, code | harflerin boyu | 11 ile 44 |
-| `corners` | button, code, image | ne kadar yuvarlak olduğu | 0 ile 40 |
+| `corners` | button, code, image, qr | ne kadar yuvarlak olduğu | 0 ile 40 |
 | `above`, `below` | space dışında hepsi | çevresindeki boşluk | 0 ile 80 |
-| `height` | line, space | kalınlığı ya da yüksekliği | 1 ile 12, 4 ile 120 |
-| `width` | image | yerinin yüzdesi | 10 ile 100 |
+| `height` | line, space, image | kalınlığı ya da yüksekliği, resimde yoksa resmin kendi biçimindeki yükseklik | 1 ile 12, 4 ile 120, en fazla 600 |
+| `width` | image, qr | yerinin yüzdesi | 10 ile 100, 20 ile 100 |
 | `wide` | button, code | bütün yerini kaplar | true ya da false |
 
+Bir resmin ya `image`'ı ya da `url`'si vardır. Kod taşıyan e-postada `image`'ı olur.
+
 #### `Parameter`, `Design`, `Content`, `Template`, `Listed`
-- `ParameterKind`: `text` (kod yazdı), `player` (bir oyuncu yazdı), `link` (bir adresin sonu). `Parameter`, `{ name, kind, sample, most }` biçimindedir: `sample` önizlemede durur, `most` değerin en fazla kaç harf olabileceğidir.
-- `Design` bir e-postanın görünümüdür: `background`, `card` (parçaların arkasındaki renk) ve her birinde en fazla üç parça olan `rows`.
+- `ParameterKind`: `text` (kod yazdı), `player` (bir oyuncu yazdı), `link` (bir adresin sonu), `picture` (bir resmin bütün adresi, `sample` ile aynı alan adından). `Parameter`, `{ name, kind, sample, most }` biçimindedir: `sample` önizlemede durur, `most` değerin en fazla kaç harf olabileceğidir.
+- `Design` bir e-postanın görünümüdür: `background`, `card` (parçaların arkasındaki renk), `font` (yoksa `system`) ve her birinde en fazla üç parça olan `rows`.
 - `Content` şablonun tamamıdır: `subject` (`Texts`), `languages`, `language` (ilk dil), `missing` (kod olmayan bir dil isterse `default` ilk dille gönderir, `stop` hiç göndermez), `warn` (o zaman kayıtlara yazar) ve `parameters` alanları olan bir `Design`.
 - `Template`, `{ id, name, version, content }`.
 - `Listed` listenin bir satırıdır. `parameters` ve `languages` ad listeleridir. `card`, ilk altı satırı ilk dilde taşıyan bir `Content`'tir, sunucu şablonu okuyamıyorsa null.
@@ -131,7 +163,7 @@ Boyunun yüzde 36'sında, altı kesik bir e-posta. İçinde hiçbir şeye tıkla
 #### `CodeKind`, `CodeWords`, `CodeMail`, `Foot`, `TemplatesPage`
 - `CodeKind`; `reset`, `verify` ya da `change` olur. `CodeWords` bir dilin sözlerini rollerine göre ve konuyu tutar. `CodeMail`, `{ kind, content, words }` biçimindedir: oyunun verdiği `Design` ve İngilizce ile Türkçe sözler.
 - `Foot`, sunucunun bir şablon e-postasının altına yazdığıdır: neden geldiği (`why`) ve e-postaları kapatan iki bağlantı (`kind`, `address`).
-- `TemplatesPage`, `GET /api/game/mail/templates` cevabıdır: `templates`, `codes`, `feet` (dile göre bir `Foot`) ve `reach`.
+- `TemplatesPage`, `GET /api/game/mail/templates` cevabıdır: `templates`, `codes`, `feet` (dile göre bir `Foot`), `reach` ve sunucunun bildiği yazı tiplerinin adları olan `fonts`. Daha eski sürümdeki bir sunucu `fonts` göndermez. QR kodlarını, resimlerin adresini ve yüksekliğini de bilmez, bu yüzden düzenleyici orada bunların hiçbirini sunmaz.
 
 #### `isOfToday(page)`
 Cevapta `codes` ve `feet` olup olmadığını söyler. Bir ağın sunucuları birbiri ardına güncellenir, bu yüzden birkaç dakika boyunca biri daha eski bir sürüm gibi cevap verebilir. İki ekran da o zaman sunucunun güncellendiğini söyler.
@@ -140,7 +172,7 @@ Cevapta `codes` ve `feet` olup olmadığını söyler. Bir ağın sunucuları bi
 Kod taşıyan üç e-postanın sayfadaki adları ("Password reset", "Email check", "New email") ve adresin son parçasının bunlardan biri olup olmadığı.
 
 #### `guard` (özel) ve `framed(html)`
-`framed`, HTML çerçeveye girmeden önce başına bir Content Security Policy koyar: betik yok, istek yok, yalnızca HTML'in içindeki resimler ve kendi stilleri. Çerçeve `sandbox=""` olduğu için bağlantılar hiçbir yere açılmaz. Sunucu HTML'i zaten kontrol edilmiş parçalardan yazmıştır, çerçeve ikinci kilittir.
+`framed`, HTML çerçeveye girmeden önce başına bir Content Security Policy koyar: betik yok, kendi stilleri var, istek olarak da yalnızca `https` üzerinden resimler. Çerçeve `sandbox=""` olduğu için bağlantılar hiçbir yere açılmaz. Sunucu HTML'i zaten kontrol edilmiş parçalardan yazmıştır, çerçeve ikinci kilittir.
 
 #### `partNames`, `kindNames`, `hasWords(type)`, `mostLetters`
 Parçaların ve parametre türlerinin sayfadaki adları, örneğin `code` "Code box", `player` ise "Typed by a player" olarak görünür. `hasWords`; başlık, metin, düğme ve kod kutusu için doğrudur. `mostLetters`, her türün metninin ne kadar uzun olabileceğidir.
@@ -152,7 +184,7 @@ Bir parçanın ilk eklendiğindeki görünümü. Bunlar, sunucunun eksik bir ala
 Düzenleyicinin sunduğu 31 dil. Sunucu aynı biçimdeki başka her kodu da kabul eder. `languageName` bir dilin kendi dilindeki adıdır, `de` için "Deutsch" gibi. `isRightToLeft`; Arapça, İbranice, Farsça ve Urduca için doğrudur.
 
 #### `templateErrors`
-Şablon route'larının kodları için metinler, `invalid_name` ve `name_taken`'dan `hard_to_read`, `words_too_far` ve `mail_too_large`'a kadar. Düzenleyici ve liste aynı metinleri kullanır.
+Şablon route'larının kodları için metinler, `invalid_name` ve `name_taken`'dan `invalid_qr`, `hard_to_scan`, `hard_to_read`, `words_too_far` ve `mail_too_large`'a kadar. Düzenleyici ve liste aynı metinleri kullanır.
 
 #### `player`, `base`, `say` (özel) ve `starters`
 Başlanacak üç şablon: `gift` (adı `gift-code`, parametreleri `player` ve `code`), `ban` (adı `account-notice`, parametreleri `player`, `reason` ve `until`) ve `empty`. Dilleri İngilizcedir. Özel yardımcılar ortak parametreyi, ortak renkleri ve dilleri, bir de tek parçalı bir satırı kısaca yazmanın yolunu tutar.
@@ -193,13 +225,13 @@ Birkaç sağlayıcının sade hesaplarının günde ne kadar aldığı: `smtp.gm
 195.000 bayt ve 1000 piksel. Sunucu bir resim için 200 KB alır.
 
 #### `pictureOf(file, most = widest)`
-Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç çok büyükse ya da yüksekliği 1200 pikseli geçiyorsa genişliğin yüzde 80'iyle yeniden dener, en fazla 12 kez ve 16 pikselin altına inmeden. Baytları base64 olarak döndürür. Dosya resim değilse ya da yeterince küçülmüyorsa hata fırlatır. Her e-posta resimlerini kendi içinde taşır, bu yüzden küçük olmaları gerekir.
+Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç çok büyükse ya da yüksekliği 1200 pikseli geçiyorsa genişliğin yüzde 80'iyle yeniden dener, en fazla 12 kez ve 16 pikselin altına inmeden. Baytları base64 olarak döndürür. Dosya resim değilse ya da yeterince küçülmüyorsa hata fırlatır. Her e-posta seçilen resimleri kendi içinde taşır, bu yüzden küçük olmaları gerekir. QR kodunun logosu da buradan geçer.
 
 ### `mail.module.css` ve `mail-view.module.css`: stiller
 
 `mail.module.css` ilk ekrandır, `own` adıyla içe aktarılır: yüklenirken duran boş kutu (`loading`), not (`note`, `data-stopped` onu turuncu yapar), gruplar (`group`) ve kartlar (`cards`, `card`, `fresh`, `unread`, `tags`, `off`, `drop`). Bir kartın silme düğmesi, işaretçi üzerindeyken, klavyeyle ona gelince ve dokunmatik ekranda her zaman görünür. `40rem`'de notun bağlantısı metnin altına iner.
 
-`mail-view.module.css` çizilen e-postadır, iki ekran da kullanır: `mail`, bir e-posta uygulamasının harfleriyle 560 noktalık karttır; `row` ve `part`, aralarında 14 nokta boşlukla en fazla üç parçayı yan yana koyar; `picture` ve `noPicture` resimler içindir; `small`, listedeki küçük resimdir.
+`mail-view.module.css` çizilen e-postadır, iki ekran da kullanır: `mail`, bir e-posta uygulamasının harfleriyle 560 noktalık karttır; `row` ve `part`, aralarında 14 nokta boşlukla en fazla üç parçayı yan yana koyar; `picture` ve `noPicture` resimler içindir; `data-unset`, içinde henüz bir şey olmayan QR kodunu soluklaştırır; `small`, listedeki küçük resimdir.
 
 ## Ayarlar, sabitler ve sınırlar
 
@@ -213,10 +245,15 @@ Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç 
 | `mostLetters` | başlık 150, metin 5000, düğme 60, kod kutusu 100, resim 150 | her dilde bir metnin harfleri |
 | `mostBytes` / `widest` | 195.000 bayt / 1000 piksel | `pictureOf` |
 | bir oyunun resimleri | en fazla 100 | sunucu kontrol eder |
+| `fonts` | 12 | `page.cpp` içindeki `fonts()` ile aynı liste |
+| `quiet` / `hole` | 4 kare / bir kenarın yüzde 22'si | QR kodunun boş kenarı ve logosunun yeri |
+| `mostText` | 200 bayt | bir QR kodunun taşıdığı, sunucuda `kMaxQrText` |
 
 ## Dikkat edilecek yerler
 
-- `mail-view.tsx` ve `page.cpp` aynı sayıları tutar; `fresh` ile `template.cpp` içindeki tür listesi de öyle. İki tarafı birlikte değiştirin, yoksa düzenleyici oyuncunun aldığından başka bir e-posta gösterir.
+- `mail-view.tsx` ve `page.cpp` aynı sayıları tutar. `fresh` ile `template.cpp` içindeki tür listesi, `fonts.ts` ile `page.cpp` içindeki `fonts()`, `qr-picture.tsx` ile `qr_picture.cpp` de öyle. İki tarafı birlikte değiştirin, yoksa düzenleyici oyuncunun aldığından başka bir e-posta gösterir.
+- Bir yazı tipi ancak cihazda varsa görünür. Onu taşımayan bir telefonda e-posta başka görünür, yerinde stack'teki sonraki yazı tipi durur.
+- URL'den gelen bir resmi, adresine örnek değerleri koyarak, panel kendisi yükler; listede de düzenleyicide de.
 - Liste iki cevabı da ister. Şablonları verip hesapları vermeyen bir sunucuda `missing` metni görünür.
 - `MailNote` her seferinde tek bir şey söyler. İki sorunu olan bir oyun ikincisini, birincisi çözülünce görür.
 - Dinlenen bir hesap, diğerleri çalışsa bile "stopped" der. E-postaları bekler, kaybolmaz.
@@ -230,6 +267,7 @@ Dosyayı `createImageBitmap` ile okur, bir canvas'a çizer ve PNG yapar. Sonuç 
 1. **Sunucunun yeni bir koduna metin eklemek.** Bir adresin reddedilen kaydı `words.ts` içindeki `saveErrors`'a, bir e-postanın durabileceği adım aynı dosyadaki `stages`'e, şablon route'unun kodu `templates.ts` içindeki `templateErrors`'a girer. Metni olmayan kod genel bir metin alır.
 2. **Başlangıç şablonu eklemek.** `starters` içine, sunucunun kabul ettiği bir adla (küçük harf, rakam ve tire) bir girdi. Metinlerindeki her parametre `parameters` içinde de olmalıdır.
 3. **Başka bir dil sunmak.** `languageCodes` içine bir kod. Adı tarayıcıdan gelir. Sunucunun son satırları için dili `backend/src/game_mail/page.cpp` içindeki `kFoot`'a ekleyin, eklemezseniz İngilizce olurlar. Sağdan sola yazılıyorsa `isRightToLeft`'e ve `page.cpp` içindeki aynı listeye de ekleyin.
-4. **Bir parçanın çizimini değiştirmek.** Buradaki `boxOf` ve `placeOf`, `page.cpp` içinde de `cell` ve `cell_html`.
-5. **Bir sağlayıcı için tahmin eklemek.** `guessPerDay` içine bir satır.
-6. Her değişiklikten sonra `CHANGELOG.md` içinde Unreleased altına bir satır ekleyin.
+4. **Bir parçanın çizimini değiştirmek.** Buradaki `boxOf` ve `placeOf`, `page.cpp` içinde de `cell`, `picture` ve `cell_html`. QR kodu için burada `qr-picture.tsx`, orada `qr_picture.cpp`.
+5. **Yazı tipi eklemek.** `fonts` içine bir girdi, `page.cpp` içindeki `fonts()`'a da aynı adla ve aynı yazı tipleriyle bir girdi.
+6. **Bir sağlayıcı için tahmin eklemek.** `guessPerDay` içine bir satır.
+7. Her değişiklikten sonra `CHANGELOG.md` içinde Unreleased altına bir satır ekleyin.

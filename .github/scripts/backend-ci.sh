@@ -77,7 +77,7 @@ if [[ "$mode" == "fuzz" ]]; then
     say "Fuzzers"
     cmake -S "$BACKEND" -B "$KEEP/build-fuzz" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DANSEKAI_FUZZ=ON
-    cmake --build "$KEEP/build-fuzz" --target http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz world_fuzz
+    cmake --build "$KEEP/build-fuzz" --target http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz world_fuzz picture_fuzz
 
     # The corpus grows night by night, a finding goes to findings/ for the workflow to keep
     mkdir -p "$WORK/findings"
@@ -87,7 +87,7 @@ if [[ "$mode" == "fuzz" ]]; then
     export UBSAN_OPTIONS="suppressions=$BACKEND/tests/ubsan.supp print_stacktrace=1"
     failed=0
 
-    for fuzzer in http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz world_fuzz; do
+    for fuzzer in http_request_fuzz websocket_fuzz wire_fuzz physics_fuzz luau_fuzz world_fuzz picture_fuzz; do
         corpus="$KEEP/corpus/${fuzzer%_fuzz}"
         extra=()
         mkdir -p "$corpus"

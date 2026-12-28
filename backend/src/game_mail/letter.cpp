@@ -146,20 +146,13 @@ ansekai::game_mail::CodeWords ansekai::game_mail::code_words(const std::string &
  * The mail with a code
  */
 Letter ansekai::game_mail::code_letter(const std::string &type, const std::string &from, const std::string &sender_name, const std::string &to, const std::string &game, const std::string &code, bool tr,
-                                       const Template &design, const std::map<std::string, std::string> &pictures)
+                                       const Template &design, const std::map<std::string, std::string> &names)
 {
     CodeWords words = code_words(type, game, code, tr);
-    std::map<std::string, std::string> names;
-
-    for (const auto &[id, data] : pictures)
-    {
-        names.emplace(id, "cid:" + id);
-    }
-
     Written written = write_code(design, words.words, words.subject, tr ? "tr" : "en", names);
 
     return {.from = from, .sender_name = sender_name, .to = to, .subject = std::move(words.subject), .text = std::move(written.text), .html = std::move(written.html),
-            .pictures = {pictures.begin(), pictures.end()}, .token = "", .headers = {}};
+            .pictures = {}, .token = "", .headers = {}};
 }
 
 /**

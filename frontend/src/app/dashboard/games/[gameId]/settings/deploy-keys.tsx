@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { Empty } from "@/components/ui/empty";
+
 import styles from "../game.module.css";
 
 type Scope = "read" | "write" | "publish" | "delete";
@@ -127,6 +129,15 @@ export function DeployKeys({ gameId }: { gameId: string }) {
     setPending(false);
   }
 
+  function make() {
+    setName("");
+    setPicked(["read", "write"]);
+    setSecret(null);
+    setProblem(null);
+    setOpen("new");
+    making.current?.showModal();
+  }
+
   async function copy() {
     if (secret) {
       await navigator.clipboard.writeText(secret);
@@ -138,20 +149,11 @@ export function DeployKeys({ gameId }: { gameId: string }) {
     <section className={styles.card}>
       <div className={styles.cardHead}>
         <h2>Deploy keys</h2>
-        <button
-          className={styles.quietButton}
-          type="button"
-          onClick={() => {
-            setName("");
-            setPicked(["read", "write"]);
-            setSecret(null);
-            setProblem(null);
-            setOpen("new");
-            making.current?.showModal();
-          }}
-        >
-          New key
-        </button>
+        {keys && keys.length > 0 && (
+          <button className={styles.quietButton} type="button" onClick={make}>
+            New key
+          </button>
+        )}
       </div>
 
       <p className={styles.hint}>
@@ -198,7 +200,24 @@ export function DeployKeys({ gameId }: { gameId: string }) {
         </ul>
       )}
 
-      {keys && keys.length === 0 && <p className={styles.deployEmpty}>No keys yet.</p>}
+      {keys && keys.length === 0 && (
+        <Empty
+          icon={
+            <>
+              <circle cx="8" cy="15" r="4" />
+              <path d="M11 12l8-8M16 7l3 3M14 9l2 2" />
+            </>
+          }
+          title="No keys yet"
+          action={
+            <button type="button" onClick={make}>
+              Make the first one
+            </button>
+          }
+        >
+          The CLI, your CI and the editor plugins sign in with one. It is shown a single time, so keep it somewhere safe.
+        </Empty>
+      )}
       {problem && open === null && <p className={styles.error}>{problem}</p>}
 
       <dialog ref={making} className={styles.smallModal} aria-labelledby="deploy-new" onClose={() => setOpen(null)}>

@@ -31,6 +31,7 @@ Kullanıcı listesi:
 ```
 typed --250 ms--> search, page=1 --> GET /api/game/players?id&search&page (AbortController)
        --> page {players,total,perPage,stats} --> satırlar
+       --> oyuncu yok --> aramada bir satır metin, yoksa SDK sayfasına bağlantı veren Empty (components/ui)
 satır menüsü --> UserActions --> POST /api/game/player/{delete|reset-sessions|reset-password|email}
        --> onChanged() --> version++ --> yeniden çek
 ```

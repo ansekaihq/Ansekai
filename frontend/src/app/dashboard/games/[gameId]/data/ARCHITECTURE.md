@@ -10,6 +10,7 @@ Detail per symbol: `Ansekai/guide/en/frontend-dashboard-game-data/part-1.md`. In
 | `data-settings.tsx` (`DataSettings`) | browser | Wraps `ModuleSettings` and adds the "Keys" tab with `AccessRules` |
 | `data-browser.tsx` (`DataBrowser`, `Search`) | browser | Players list, keys table, all fetching, opens `ValueEditor` |
 | `../value-editor`, `../access-rules`, `../module-settings` | browser | Shared siblings, outside this folder |
+| `Empty` in `@/components/ui/empty` | browser | A game without players, a player without keys |
 | backend routes | server (C++) | `player_list` in `backend/src/games/routes.cpp`; `panel_list` and `change_rules` in `backend/src/data/routes.cpp` |
 
 ```
@@ -29,6 +30,7 @@ URL -> Next.js -> DataPage -> Suspense -> Data
 DataBrowser mounts:
    GET /api/game/players?id&search&page -> {players,total,perPage}
    playerName() rewrites email (guest name) -> page state
+   no player and no search -> one Empty card with a link to the SDK page, no halves
    player = chosen ?? first player
    GET /api/game/data?id&playerId -> {entries} -> loaded {playerId, entries}
 ```

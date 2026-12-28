@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <deque>
 #include <format>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -91,6 +92,7 @@ namespace
         std::string type;
         std::string to;
         std::string message;
+        std::function<std::string()> draw = {}; // Makes the message on the thread that sends it, for a mail whose pictures take time
         int attempts = 0;
         std::optional<Outcome> outcome; // None when it wasn't tried any more
     };
@@ -152,6 +154,12 @@ namespace
                 if (stopping)
                 {
                     return;
+                }
+
+                if (item.draw)
+                {
+                    item.message = item.draw();
+                    item.draw = {};
                 }
 
                 item.outcome = connection.send(job.from, item.to, item.message);
@@ -420,9 +428,41 @@ namespace
         const char *stage;
     };
 
+    using Images = std::map<std::string, std::string>; // The bytes of pictures by their ids
+
+    // Everything the pictures of one mail are made of
+    struct Drawing
+    {
+        ansekai::game_mail::Template content;
+        std::map<std::string, std::string> values;
+        std::shared_ptr<const Images> images;
+    };
+
+    std::map<std::string, std::string> names_in(const Drawing &drawing)
+    {
+        std::map<std::string, std::string> names;
+
+        for (const std::string &name : ansekai::game_mail::names_of_pictures(drawing.content, drawing.values, *drawing.images))
+        {
+            names.emplace(name, "cid:" + name);
+        }
+
+        return names;
+    }
+
+    // The mail with its pictures in it
+    std::string message_of(Letter letter, const Drawing &drawing)
+    {
+        auto pictures = ansekai::game_mail::drawn(drawing.content, drawing.values, *drawing.images);
+
+        letter.pictures.assign(std::make_move_iterator(pictures.begin()), std::make_move_iterator(pictures.end()));
+
+        return ansekai::game_mail::write_letter(letter);
+    }
+
     // The mail of a template, for a player or for the owner who has a look at it
     Letter template_letter(Database &database, const Job &job, Item &item, const std::string &sender_name, const std::string &game_name, const std::string &player, const std::string &template_id,
-                           int version, const std::string &params, const std::string &language, std::map<std::string, std::string> &pictures)
+                           int version, const std::string &params, const std::string &language, const std::shared_ptr<Images> &pictures, Drawing &drawing)
     {
         auto content = ansekai::game_mail::template_version(database, template_id, version);
         std::string link;
@@ -458,35 +498,25 @@ namespace
         }
 
         std::map<std::string, std::string> values;
-        std::map<std::string, std::string> names;
         std::vector<std::string> wanted = ansekai::game_mail::images_of(*content);
         std::vector<std::string> missing;
 
-        std::ranges::copy_if(wanted, std::back_inserter(missing), [&pictures](const std::string &id) { return !pictures.contains(id); });
-        pictures.merge(ansekai::game_mail::images(database, job.game, missing));
-
-        for (const std::string &id : wanted)
-        {
-            if (pictures.contains(id))
-            {
-                names.emplace(id, "cid:" + id);
-            }
-        }
+        std::ranges::copy_if(wanted, std::back_inserter(missing), [&pictures](const std::string &id) { return !pictures->contains(id); });
+        pictures->merge(ansekai::game_mail::images(database, job.game, missing));
 
         for (const auto &[name, value] : ansekai::core::parse_json(params).items())
         {
             values.emplace(name, value.is_string() ? value.get<std::string>() : "");
         }
 
+        values = item.type == "test" ? ansekai::game_mail::samples(*content) : values;
+
+        drawing = {.content = *content, .values = values, .images = pictures};
+
         // A mail that waited since a version that knew no languages has none that is there
-        auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, item.type == "test" ? ansekai::game_mail::samples(*content) : values, names, {.game = game_name, .address = job.from, .link = link});
+        auto written = ansekai::game_mail::write_template(*content, std::ranges::contains(content->languages, language) ? language : content->language, values, names_in(drawing), {.game = game_name, .address = job.from, .link = link});
         Letter letter{.from = job.from, .sender_name = sender_name, .to = item.to, .subject = std::move(written.subject), .text = std::move(written.text), .html = std::move(written.html),
                       .pictures = {}, .token = "", .headers = {}};
-
-        for (const auto &[id, name] : names)
-        {
-            letter.pictures.emplace_back(id, pictures.at(id));
-        }
 
         // The button mail apps show beside the sender. Only over https, they take no other link
         if (item.type == "custom" && link.starts_with("https://"))
@@ -500,7 +530,7 @@ namespace
 
     // A mail with a code in the design of the game. The designs and the pictures of a job are read once
     Letter code_mail(Database &database, const Job &job, const std::string &type, const std::string &to, const std::string &sender_name, const std::string &game_name, const std::string &code, bool tr,
-                     std::map<std::string, ansekai::game_mail::Template> &looks, std::map<std::string, std::string> &pictures)
+                     std::map<std::string, ansekai::game_mail::Template> &looks, const std::shared_ptr<Images> &pictures, Drawing &drawing)
     {
         auto look = looks.find(type);
 
@@ -509,22 +539,17 @@ namespace
             look = looks.emplace(type, ansekai::game_mail::code_look(database, job.game, type)).first;
         }
 
-        std::map<std::string, std::string> inside;
-
         for (const std::string &id : ansekai::game_mail::images_of(look->second))
         {
-            if (!pictures.contains(id))
+            if (!pictures->contains(id))
             {
-                pictures.merge(ansekai::game_mail::images(database, job.game, {id}));
-            }
-
-            if (pictures.contains(id))
-            {
-                inside.emplace(id, pictures.at(id));
+                pictures->merge(ansekai::game_mail::images(database, job.game, {id}));
             }
         }
 
-        return ansekai::game_mail::code_letter(type, job.from, sender_name, to, game_name, code, tr, look->second, inside);
+        drawing = {.content = look->second, .values = {}, .images = pictures};
+
+        return ansekai::game_mail::code_letter(type, job.from, sender_name, to, game_name, code, tr, look->second, names_in(drawing));
     }
 
     // Which of the mails with codes a test shows, empty is another test
@@ -602,24 +627,25 @@ namespace
         {
             std::ranges::sort(taken, [](const auto &one, const auto &other) { return std::pair(std::stoi(*one[6]), std::stoll(*one[0])) < std::pair(std::stoi(*other[6]), std::stoll(*other[0])); });
 
-            std::map<std::string, std::string> pictures; // Of the templates of this job, by their ids
+            auto pictures = std::make_shared<Images>(); // Of the templates of this job
             std::map<std::string, ansekai::game_mail::Template> looks; // Of the mails with codes, by their kinds
 
             for (const auto &mail : taken)
             {
-                Item item{.id = *mail[0], .type = *mail[1], .to = mail[2].value_or(""), .message = "", .attempts = std::stoi(*mail[4]), .outcome = std::nullopt};
+                Item item{.id = *mail[0], .type = *mail[1], .to = mail[2].value_or(""), .message = "", .draw = {}, .attempts = std::stoi(*mail[4]), .outcome = std::nullopt};
 
                 try
                 {
                     Letter letter;
+                    Drawing drawing;
 
                     if (mail[9])
                     {
-                        letter = template_letter(database, *job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], *mail[5], pictures);
+                        letter = template_letter(database, *job, item, sender_name, game_name, mail[8].value_or(""), *mail[9], std::stoi(*mail[10]), *mail[11], *mail[5], pictures, drawing);
                     }
                     else if (std::string kind = item.type == "test" ? kind_of(*mail[11]) : ""; !kind.empty())
                     {
-                        letter = code_mail(database, *job, kind, item.to, sender_name, game_name, "ABCDEFGH", *mail[5] == "tr", looks, pictures);
+                        letter = code_mail(database, *job, kind, item.to, sender_name, game_name, "ABCDEFGH", *mail[5] == "tr", looks, pictures, drawing);
                     }
                     else if (item.type == "test")
                     {
@@ -636,11 +662,23 @@ namespace
                         }
 
                         item.to = item.type == "move" ? *ticket.front()[2] : *ticket.front()[1];
-                        letter = code_mail(database, *job, item.type, item.to, sender_name, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), *mail[5] == "tr", looks, pictures);
+                        letter = code_mail(database, *job, item.type, item.to, sender_name, game_name, ansekai::players::codes::code_of(item.type, *mail[7], item.to), *mail[5] == "tr", looks, pictures, drawing);
                     }
 
                     letter.token = *mail[3];
-                    item.message = ansekai::game_mail::write_letter(letter);
+
+                    // One that isn't in its form is found out here, where it can be written down. Drawing is for the thread that sends it: this one works for every
+                    // game, and the codes of the others don't wait for the pictures of one
+                    if (ansekai::game_mail::needs_drawing(drawing.content))
+                    {
+                        ansekai::game_mail::write_letter(letter);
+                        item.draw = [letter, drawing] { return message_of(letter, drawing); };
+                    }
+                    else
+                    {
+                        item.message = drawing.images ? message_of(letter, drawing) : ansekai::game_mail::write_letter(letter);
+                    }
+
                     job->items.push_back(std::move(item));
 
                     if (*mail[1] == "custom")
