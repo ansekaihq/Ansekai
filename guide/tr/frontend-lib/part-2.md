@@ -67,6 +67,7 @@ Tüm açılış metninin şekli. Bölümler, tipteki sırayla:
 - `developers`: başlık, metin ve docs düğmesinin etiketi.
 - `engines`: `name`, `status`, `state`, `text`, `install`, `link`, `href` içeren SDK kartlarının listesi. Bir yorum, status değerinin `ready`, `progress` veya `soon` olduğunu ve etiketin rengini seçtiğini söyler; boş bir `href` bağlantı göstermez.
 - `demos`: Ansekai ile yapılmış oyunlar (`name`, `tags`, `text`, `uses`, `download`, `href`, `store`).
+- `jams`: başlık, metin ve game jam şeritlerinin kelimeleri (`{date}` ile `until`, `game`, `{count}` ile `rooms`, `roomTicks`, `loops` ve `loopTicks`, `more`). Jam'lerin kendisi admin'in Game Jams sayfasından gelir, bölüm yalnızca biri açılış sayfası için seçiliyken görünür. Bkz. [ana sayfadaki şeritler](../frontend-jams/part-1.md#ana-sayfadaki-şeritler).
 - `stories`: müşteri alıntıları (`quote`, `name`, `role`, `studio`).
 - `pricing`: başlık, etiketler (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `{time}`, `{price}`, `{every}` içeren `trial` şablonu, birim kelimeleri (`day`, `days`, `week`, `weeks`, `month`, `months`) ve `plans` (her biri `name`, `price`, `note`, `action`, `perks` listesi içerir). Yorum, ödemeler açıkken fiyatların ve deneme sürelerinin Paddle'dan geldiğini söyler; kelimeler yöneticinin kalır.
 - `faq`: başlık ve `{ question, answer }` öğelerinden oluşan `items`.
@@ -94,7 +95,7 @@ Aynı yapı Türkçe olarak. Aynı bayraklar (stats ve stories gizli), aynı pla
 `{ en: english, tr: turkish }`. Burada `landingContent` tarafından ve `admin-panel.tsx` tarafından kullanılır (yönetici editörü varsayılanları gösterir ve neyin değiştiğini hesaplar).
 
 #### `export const sectionOrder: SectionId[]`
-Bölümlerin sayfada ve yönetici editöründe görünme sırası: seo, nav, hero, stats, highlights, quickstart, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. `LandingContent`'in her anahtarı bu listede olmalıdır, yoksa yönetici onu sırayla düzenleyemez (belirsiz: kod bunu otomatik olarak denetlemez).
+Bölümlerin sayfada ve yönetici editöründe görünme sırası: seo, nav, hero, stats, highlights, quickstart, jams, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. `LandingContent`'in her anahtarı bu listede olmalıdır, yoksa yönetici onu sırayla düzenleyemez (belirsiz: kod bunu otomatik olarak denetlemez).
 
 #### `function isObject(value)` (özel)
 Tip koruyucu (type guard): null olmayan ve dizi olmayan bir nesne için true. `merge`, `changedFrom` ve `landingContent` tarafından kullanılır.
@@ -122,7 +123,7 @@ Sayfaların çağırdığı tek işlev. `stored`, `site.content`'tir (tipi unkno
 Üç yasal sayfanın metnini ve kimin sattığını dolduran bir işlevi barındırır. Satıcının bilgilerini yönetici girer; metinde `{name}`, `{address}`, `{email}`, `{country}` ve `{site}` (alan adı) yer tutucuları vardır. Backend, bir kullanıcının hangi sürümü kabul ettiğini saklar ve aynı sürüm string'ine sahiptir.
 
 #### `export const legalVersion`
-`"2026-12-08"`: yasal metindeki son değişikliğin günü. Yorum, backend'in bunu her kabulle birlikte sakladığını ve aynısına sahip olduğunu söyler. Yasal metni değiştirirseniz bu tarihi değiştirin ve backend'deki kopyayı da değiştirin (belirsiz: backend'in bunu tam olarak nerede tuttuğu; bu dosya yalnızca "aynısına sahip" der). `components/legal/legal-page.tsx` tarafından kullanılır.
+`"2026-12-28"`: yasal metindeki son değişikliğin günü. Yorum, backend'in bunu her kabulle birlikte sakladığını ve aynısına sahip olduğunu söyler. Yasal metni değiştirirseniz bu tarihi değiştirin ve backend'deki kopyayı da değiştirin (belirsiz: backend'in bunu tam olarak nerede tuttuğu; bu dosya yalnızca "aynısına sahip" der). `components/legal/legal-page.tsx` tarafından kullanılır.
 
 #### `export type LegalDocument`
 `"terms" | "privacy" | "refunds"`.
@@ -331,13 +332,19 @@ Bir dinleyici ekler ve onu kaldıran bir işlev döndürür. Bir `useEffect` iç
 
 ### `frontend/src/lib/return-to.ts` — bir oturum açmanın devam ettiği yer
 
-Oturum açtıktan sonra site, kişiyi bir programın onay sayfasına (OAuth, bkz. `/connect`) yönlendirebilir. Yalnızca o sayfaya izin verilir, aksi halde bir bağlantı insanları herhangi bir sayfaya gönderebilirdi.
+Oturum açtıktan sonra site, kişiyi bir programın onay sayfasına (OAuth, bkz. `/connect`), bir game jam'in sayfasına ya da paneldeki game jam'lere yönlendirebilir. Yalnızca bunlara izin verilir, aksi halde bir bağlantı insanları herhangi bir sayfaya gönderebilirdi.
 
 #### `export const returnKey`
 `"ansekai-return"`: sessionStorage anahtarı.
 
 #### `export function safeReturn(value)`
-Değeri yalnızca `^/connect\?request=[0-9a-f-]{36}$` ile tam olarak eşleşirse (UUID biçimli bir id) döndürür, aksi halde `null`. null/undefined'ı da işler. Çağıranlar: `login/page.tsx`, `auth-form.tsx`.
+Değeri yalnızca tam olarak şunlardan biriyse döndürür, aksi halde `null`: UUID biçimli bir id ile `/connect?request=`, `?code=` olan ya da olmayan `/jam/<ad>`, `?jam=` ve `&code=` olan ya da olmayan `/dashboard/jams`. Ad ve kodun biçimleri `lib/jams.ts` içindedir. null/undefined'ı da işler. Çağıranlar: `login/page.tsx`, `auth-form.tsx`.
+
+#### `export function invitation(value)`
+Bir jam'in linkiyle gelen kayıt için böyle bir adresten jam'i ve kodunu çıkarır. Kod yoksa `null`.
+
+#### `export function keptReturn()`
+Tutulana bakar ve yerinde bırakır: Google'da başarısız olan bir giriş, adreste o olmadan geri gelir.
 
 #### `export function takeReturn()`
 Anahtarı `sessionStorage`'dan okur, `safeReturn` ile doğrular, anahtarı siler, değeri veya `null` döndürür. "Bir kez alınır". try/catch içine alınmıştır (depolama engellenmiş olabilir) ve hatada `null` döndürür. Yorum, oturum açma Google üzerinden gidip geri gelirken değerin sekmede tutulduğunu söyler. Çağıranlar: `auth-form.tsx`, `components/motion/return-after-sign-in.tsx`.
@@ -442,7 +449,7 @@ XML başlık satırı artı `body`, `Content-Type: application/xml; charset=utf-
 XML için `& < > "` karakterlerini kaçışlar (kesme işaretini değil).
 
 #### `export const sitemapParts`
-`["pages", "legal"]` (salt okunur demet, tuple); dizin her parçayı adlandırır.
+`["pages", "jams", "legal"]` (salt okunur demet, tuple); dizin her parçayı adlandırır, `jams` parçasını yalnızca açılış sayfasında bir game jam varken.
 
 #### `export type SitemapPart`
 Bu adların birleşimi (union).
@@ -514,7 +521,7 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 
 | Ad | Değer | Anlamı |
 |---|---|---|
-| `legalVersion` | `"2026-12-08"` | Yasal metindeki son değişikliğin günü; backend her kabulle aynısını saklar |
+| `legalVersion` | `"2026-12-28"` | Yasal metindeki son değişikliğin günü; backend her kabulle aynısını saklar |
 | `backendUrl` | env `ANSEKAI_BACKEND_URL`, varsayılan `http://127.0.0.1:4000` | Next sunucusunun backend ile nerede konuştuğu |
 | `ANSEKAI_FRONTEND_SECRET` | env, varsayılan boş | Backend ziyaretçi adresine inansın diye `x-ansekai-frontend` olarak gönderilen gizli değer |
 | `fallbackSite` | kapalı site | Backend'e ulaşılamadığında kullanılır |
@@ -522,10 +529,10 @@ Panel editörünün kaydettiği şekilde ilkellerden (primitive) oluşan bir dos
 | `rounds` (use-regions.ts) | 5 | Bölge başına tur; ilki atılır; medyan ping'dir |
 | `speedOf` limitleri | 80 ms, 180 ms | fast, ok, slow |
 | `returnKey` | `"ansekai-return"` | Oturum açma sonrası dönüş için sessionStorage anahtarı |
-| dönüş deseni | `^/connect\?request=[0-9a-f-]{36}$` | Bir oturum açmanın dönebileceği tek sayfa |
+| dönüş desenleri | `^/connect\?request=[0-9a-f-]{36}$`, `?code=` olan ya da olmayan `/jam/<ad>`, `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams` | Bir oturum açmanın dönebileceği tek sayfalar |
 | `scriptUrl` (paddle.ts) | `https://cdn.paddle.com/paddle/v2/paddle.js` | Paddle.js'in yüklendiği tek yer |
 | Dünya dosyası biçimi | magic `AWLD`, sürüm 1, little endian, 4 bayta hizalı veri | Bkz. `readWorld` ve `writeWorld` |
-| `sitemapParts` | `pages`, `legal` | Site haritası dizininin parçaları |
+| `sitemapParts` | `pages`, `jams`, `legal` | Site haritası dizininin parçaları |
 | Site haritası önbelleği | `public, max-age=60` | Bir dakika |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Yasal sayfa URL'leri |
 | Plan fiyatları | `$0`, `$49`, `$299` | `plans` içinde ve iki dilin fiyat metninde |

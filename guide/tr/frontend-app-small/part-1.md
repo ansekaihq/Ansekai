@@ -27,8 +27,8 @@ Bu route'lardan herhangi biri çalışmadan önce `src/proxy.ts` (Next.js proxy'
 /terms /privacy /refunds  -> LegalPage(document, ?lang=)
 /llms.txt                 -> text built from site + plans + offers
 /share-image              -> ImageResponse PNG
-/sitemap.xml              -> index listing /sitemaps/pages.xml and /sitemaps/legal.xml
-/sitemaps/pages.xml|legal.xml -> urlset
+/sitemap.xml              -> index listing /sitemaps/pages.xml, /sitemaps/jams.xml (while there is a jam) and /sitemaps/legal.xml
+/sitemaps/pages.xml|jams.xml|legal.xml -> urlset
 ```
 
 Makine tarafından okunan üç herkese açık route (`llms.txt`, `sitemap.xml`, `sitemaps/*`) tek bir kuralı paylaşır: yalnızca `listed(site)` doğruysa cevap verirler; yani site herkese açıktır, bir tanıtım sayfası vardır ve tanıtım SEO ayarı görünürdür. Aksi halde 404 (veya boş bir index) döndürürler.
@@ -157,14 +157,14 @@ Siteyi `fetchSite(header x-ansekai-client)` ile yükler; site dili için tanıt�
 ### `Ansekai/frontend/src/app/sitemap.xml/route.ts` — site haritası indeksi
 
 #### `GET()`
-Site ve origin'i alır. `listed(site)` ise `sitemapParts` (`pages`, `legal`) her girdisi için `<origin>/sitemaps/<part>.xml` adresine işaret eden bir `<sitemap><loc>` üretir; aksi halde indeks boştur. `xml()` üzerinden döndürür. Dokümantasyon sitesinin kendi site haritası vardır ve kendi `robots.txt` dosyası onu adıyla belirtir.
+Site ve origin'i alır. `listed(site)` ise `sitemapParts` (`pages`, `jams`, `legal`; `jams` sadece ana sayfa bir jam gösterirken) her girdisi için `<origin>/sitemaps/<part>.xml` adresine işaret eden bir `<sitemap><loc>` üretir; aksi halde indeks boştur. `xml()` üzerinden döndürür. Dokümantasyon sitesinin kendi site haritası vardır ve kendi `robots.txt` dosyası onu adıyla belirtir.
 
 ### `Ansekai/frontend/src/app/sitemaps/[name]/route.ts` — site haritasının bir parçası
 
 `[name]` klasörü dinamik bir segmenttir: `/sitemaps/pages.xml` için `name = "pages.xml"` olur.
 
-#### `GET(_request, { params })`
-Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya site `listed` değilse 404 metni döndürür. `pages` parçası: tek bir URL, tanıtım sayfası `/`, `weekly`, öncelik 1.0, `/share-image` adresine işaret eden bir `image:image` ile; ardından `lib/pages` içindeki her sayfa `<lastmod>` ve resimlerinin her biri için bir `image:image` ile (`worldOf`: geniş olan ve yakın olanlar), ama yalnızca origin `siteAddress` (`https://ansekai.dev`) ise: başka bir sunucuda bu sayfalar, canonical'ı oraya giden kopyalardır. `legal` parçası: `legalPaths` içindeki her yol için iki URL; sade adreste site dili, `?lang=<other>` adresinde diğer dil; her biri iki dil için `xhtml:link` alternatifleri artı `x-default` taşır (sade adres); `yearly`, öncelik 0.3. Tüm URL'ler `escape()` üzerinden geçer.
+#### `GET(request, { params })`
+Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya site `listed` değilse 404 metni döndürür. `pages` parçası: tek bir URL, tanıtım sayfası `/`, `weekly`, öncelik 1.0, `/share-image` adresine işaret eden bir `image:image` ile; ardından `lib/pages` içindeki her sayfa `<lastmod>` ve resimlerinin her biri için bir `image:image` ile (`worldOf`: geniş olan ve yakın olanlar), ama yalnızca origin `siteAddress` (`https://ansekai.dev`) ise: başka bir sunucuda bu sayfalar, canonical'ı oraya giden kopyalardır. `jams` parçası: ana sayfanın gösterdiği game jam'ler (`fetchShownJams`), her biri kodu olmadan `/jam/<ad>` adresinde, `daily`, öncelik 0.8, resmiyle; hiç yoksa 404 döner. Bir jam, admin onu ana sayfaya koyunca kendiliğinden girer, bitince çıkar. `legal` parçası: `legalPaths` içindeki her yol için iki URL; sade adreste site dili, `?lang=<other>` adresinde diğer dil; her biri iki dil için `xhtml:link` alternatifleri artı `x-default` taşır (sade adres); `yearly`, öncelik 0.3. Tüm URL'ler `escape()` üzerinden geçer.
 
 ### Kullanılan yardımcılar (bu parçada değil, bilgi için)
 `src/lib/sitemaps.ts` içinde `xml(body)` (XML başlığını, `application/xml` ve `max-age=60` ekler), `escape(text)` (`& < > "` karakterlerini varlıklara (entity) çevirir) ve `sitemapParts` bulunur. `src/lib/listing.ts` içinde `listed`, `publicOffers`, `monthlyPrice` bulunur.
@@ -180,7 +180,7 @@ Addan `.xml` uzantısını çıkarır. Ad `sitemapParts` içinde değilse veya s
 | site haritası önbelleği (`xml`) | `max-age=60` | 1 dakika |
 | paylaşım resmi boyutu | 1200 x 630 | Discord, X'in beklediği boyut |
 | resimdeki motorlar | ilk 4 | `slice(0, 4)` |
-| `sitemapParts` | `pages`, `legal` | Site haritası parçaları |
+| `sitemapParts` | `pages`, `jams`, `legal` | Site haritası parçaları |
 | hukuki changefreq / öncelik | yearly / 0.3 | Site haritasında |
 | tanıtım sayfası changefreq / öncelik | weekly / 1.0 | Site haritasında |
 | istek id kontrolü | `/^[0-9a-f-]{36}$/` | `getOAuthRequest` içinde |

@@ -86,8 +86,8 @@ Returns `"down"` (none healthy), `"partial"` (some healthy) or `"healthy"`. It g
 #### `closeOnBackdrop(event)`
 Click handler on the `<dialog>`. A native dialog's backdrop counts as a click on the dialog element itself. The function checks that the click target is the dialog and that the click coordinates are outside the dialog's box (`getBoundingClientRect`), and only then calls `close()`. This stops clicks inside the form from closing it.
 
-#### `GamesPanel({ games, gameLimit, regions, defaultRegion })`
-The component. State and refs:
+#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion })`
+The component. `places` are the game jams of the account that hold no game yet: while there is one, the window for a new game asks which jam the game is for ([frontend-jams](../frontend-jams/part-1.md#which-jam-a-game-is-for)), and the plan counts as full without them. `plan` is the name of the plan. State and refs:
 - `router` from `useRouter()`, used for `refresh()`.
 - `modal` ref to the `<dialog>`.
 - `name`, `region`, `error`, `pending` (a request is in flight), `pings` (map region name to milliseconds, or null for no answer).

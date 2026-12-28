@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 
+import { JamChoice } from "@/components/jams/jam-choice";
 import type { Game, Region } from "@/lib/auth";
+import type { JamPlace } from "@/lib/jams";
 import { speedOf, timePing } from "@/lib/ping";
 import { pictureAlt } from "@/lib/site-data";
 
@@ -13,7 +15,9 @@ import styles from "./dashboard.module.css";
 
 type GamesPanelProps = {
   games: Game[];
-  gameLimit: number | null;
+  gameLimit: number | null; // With the places of the game jams
+  places: JamPlace[]; // Of the game jams that hold no game yet
+  plan: string; // The name of the plan
   regions: Region[];
   defaultRegion: string;
 };
@@ -22,6 +26,8 @@ const errorMessages: Record<string, string> = {
   invalid_name: "Use a name of 1 to 60 characters.",
   name_taken: "You already have a game with this name.",
   game_limit: "Your plan has no room for another game.",
+  unknown_jam: "That jam is over or you aren't in it any more. Pick another place.",
+  jam_place_taken: "That jam holds a game of yours already. Pick another place.",
   unknown_region: "That region has no server anymore. Pick another one.",
   region_down: "Every server of that region is down right now. Pick another one or try again soon.",
   node_down: "The server picked for this game didn't answer. Try again.",
@@ -67,19 +73,22 @@ function closeOnBackdrop(event: MouseEvent<HTMLDialogElement>) {
   }
 }
 
-export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPanelProps) {
+export function GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion }: GamesPanelProps) {
   const router = useRouter();
   const modal = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [region, setRegion] = useState(defaultRegion);
+  const [jam, setJam] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [pings, setPings] = useState<Record<string, number | null>>({});
 
-  const full = gameLimit !== null && games.length >= gameLimit;
+  const planFull = gameLimit !== null && games.length >= gameLimit - places.length; // What is left belongs to the jams
+  const full = planFull && places.length === 0; // A free place of a jam takes a game, also of an account above its plan
 
   function open() {
     setName("");
+    setJam(places[0]?.slug ?? null); // Who joined a jam makes a game for it first
     setRegion(regions.some((item) => item.name === defaultRegion && item.healthy > 0) ? defaultRegion : (regions.find((item) => item.healthy > 0)?.name ?? defaultRegion));
     setError(null);
     setPings({});
@@ -102,7 +111,7 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
       const response = await fetch("/api/games", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, ...(regions.length > 0 ? { region } : {}) }),
+        body: JSON.stringify({ name, ...(regions.length > 0 ? { region } : {}), ...(jam ? { jam } : {}) }),
       });
 
       if (response.ok) {
@@ -149,6 +158,18 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
             <span>Name</span>
             <input value={name} maxLength={60} required autoFocus placeholder="My new game" onChange={(event) => setName(event.target.value)} />
           </label>
+
+          {places.length > 0 && (
+            <JamChoice
+              name="jam"
+              label="What is it for?"
+              places={places}
+              none={{ text: planFull ? `${plan} is full, so this game has to be for a jam` : `A game of ${plan} like any other`, full: planFull }}
+              value={jam}
+              disabled={pending}
+              onPick={setJam}
+            />
+          )}
 
           {regions.length > 0 && (
             <fieldset className={styles.regions}>
@@ -224,7 +245,10 @@ export function GamesPanel({ games, gameLimit, regions, defaultRegion }: GamesPa
                 </span>
                 <span className={styles.gameName}>
                   <b>{game.name}</b>
-                  <small>Created {createdOn(game.createdAt)}</small>
+                  <small>
+                    Created {createdOn(game.createdAt)}
+                    {game.jam && <span className={styles.forJam}>For {game.jam}</span>}
+                  </small>
                   {game.locked && <small className={styles.down}>Stopped: over the game limit of your plan.</small>}
                   {game.pending && <small>Opening on a server of {game.region}…</small>}
                   {game.down && !game.pending && <small className={styles.down}>This node has a problem, we are working on it.</small>}

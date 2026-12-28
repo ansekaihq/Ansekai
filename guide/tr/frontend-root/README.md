@@ -22,7 +22,7 @@ tarayıcı / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrite, src/proxy.
 ```
 
 - Onu kim çağırır: tarayıcı, üretimde Caddy. `deploy/systemd/ansekai-panel.service` birimi `node server.mjs` çalıştırır.
-- O kimi çağırır: backend'i HTTP ile, `src/lib/site-fetch.ts` içindeki `fetchSite` ve `adminState` (bu modülün dışında) ve rewrite kuralları üzerinden. Proxy ayrıca motor sayfalarının, karşılaştırmaların ve rehberlerin listesini (`src/lib/pages/index.ts`) ve `listed`'i (`src/lib/listing.ts`) okur.
+- O kimi çağırır: backend'i HTTP ile, `src/lib/site-fetch.ts` içindeki `fetchSite`, `fetchJam` ve `adminState` (bu modülün dışında) ve rewrite kuralları üzerinden. Proxy ayrıca motor sayfalarının, karşılaştırmaların ve rehberlerin listesini (`src/lib/pages/index.ts`) ve `listed`'i (`src/lib/listing.ts`) okur.
 
 ## Dosya tablosu
 

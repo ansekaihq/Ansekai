@@ -67,6 +67,7 @@ The shape of all landing text. Sections, in the order of the type:
 - `developers`: title, text and the label of the docs button.
 - `engines`: a list of SDK cards with `name`, `status`, `state`, `text`, `install`, `link`, `href`. A comment says status is `ready`, `progress` or `soon` and picks the colour of the tag; an empty `href` shows no link.
 - `demos`: games made with Ansekai (`name`, `tags`, `text`, `uses`, `download`, `href`, `store`).
+- `jams`: title, text and the words on the strips of the game jams (`until` with `{date}`, `game`, `rooms`, `roomTicks`, `loops` and `loopTicks` with `{count}`, `more`). The jams themselves come from the admin page Game Jams, the section only shows while one of them is meant for the landing. See [the strips on the landing](../frontend-jams/part-1.md#the-strips-on-the-landing).
 - `stories`: customer quotes (`quote`, `name`, `role`, `studio`).
 - `pricing`: title, labels (`popular`, `monthly`, `yearly`, `perMonth`, `perYear`), `trial` template with `{time}`, `{price}`, `{every}`, unit words (`day`, `days`, `week`, `weeks`, `month`, `months`), and `plans` (each with `name`, `price`, `note`, `action`, `perks` list). The comment says prices and trials come from Paddle when payments are on; the words stay the admin's.
 - `faq`: title and `items` of `{ question, answer }`.
@@ -94,7 +95,7 @@ The same structure in Turkish. Same flags (stats and stories hidden), same plans
 `{ en: english, tr: turkish }`. Used by `landingContent` here and by `admin-panel.tsx` (the admin editor shows defaults and computes what changed).
 
 #### `export const sectionOrder: SectionId[]`
-The order the sections appear on the page and in the admin editor: seo, nav, hero, stats, highlights, quickstart, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. Every key of `LandingContent` should be in this list, otherwise the admin cannot edit it in order (unclear: the code does not check this automatically).
+The order the sections appear on the page and in the admin editor: seo, nav, hero, stats, highlights, quickstart, jams, marquee, world, worlds, games, features, rooms, physics, kumi, connections, panel, network, engine, files, testing, developers, engines, demos, stories, pricing, faq, closing, footer. Every key of `LandingContent` should be in this list, otherwise the admin cannot edit it in order (unclear: the code does not check this automatically).
 
 #### `function isObject(value)` (private)
 Type guard: true for a non-null object that is not an array. Used by `merge`, `changedFrom` and `landingContent`.
@@ -122,7 +123,7 @@ The one function pages call. `stored` is `site.content` (type unknown, from the 
 Holds the text of three legal pages and a function that fills in who sells. The admin sets the seller's details; the text has placeholders `{name}`, `{address}`, `{email}`, `{country}` and `{site}` (the domain). The backend stores which version a user accepted and has the same version string.
 
 #### `export const legalVersion`
-`"2026-12-08"`: the day of the last change to the legal text. The comment says the backend keeps it with every acceptance and has the same one. If you change the legal text, change this date, and change the backend copy too (unclear: where exactly the backend keeps it; this file only says it "has the same one"). Used by `components/legal/legal-page.tsx`.
+`"2026-12-28"`: the day of the last change to the legal text. The comment says the backend keeps it with every acceptance and has the same one. If you change the legal text, change this date, and change the backend copy too (unclear: where exactly the backend keeps it; this file only says it "has the same one"). Used by `components/legal/legal-page.tsx`.
 
 #### `export type LegalDocument`
 `"terms" | "privacy" | "refunds"`.
@@ -331,13 +332,19 @@ Adds a listener and returns a function that removes it. Use it in a `useEffect` 
 
 ### `frontend/src/lib/return-to.ts` — where a sign in goes on to
 
-After sign-in, the site may send a person on to the consent page of a program (OAuth, see `/connect`). Only that page is allowed, otherwise a link could send people to any page.
+After sign-in, the site may send a person on to the consent page of a program (OAuth, see `/connect`), to the page of a game jam or to the game jams of the panel. Only these are allowed, otherwise a link could send people to any page.
 
 #### `export const returnKey`
 `"ansekai-return"`: the sessionStorage key.
 
 #### `export function safeReturn(value)`
-Returns the value only if it matches `^/connect\?request=[0-9a-f-]{36}$` exactly (a UUID-shaped id), else `null`. Handles null/undefined. Callers: `login/page.tsx`, `auth-form.tsx`.
+Returns the value only if it is exactly `/connect?request=` with a UUID-shaped id, `/jam/<name>` with or without `?code=`, or `/dashboard/jams` with or without `?jam=` and `&code=`, else `null`. Name and code have the shapes of `lib/jams.ts`. Handles null/undefined. Callers: `login/page.tsx`, `auth-form.tsx`.
+
+#### `export function invitation(value)`
+The jam and its code out of such an address, for a sign up that came with the link of a jam. `null` without a code.
+
+#### `export function keptReturn()`
+Looks at what is kept and leaves it there: a sign in that failed at Google comes back without it in the address.
 
 #### `export function takeReturn()`
 Reads the key from `sessionStorage`, validates with `safeReturn`, removes the key, returns the value or `null`. "Taken once". Wrapped in try/catch (storage may be blocked) and returns `null` on error. The comment says it is kept in the tab while the sign in goes through Google and back. Callers: `auth-form.tsx`, `components/motion/return-after-sign-in.tsx`.
@@ -442,7 +449,7 @@ Returns a `Response` with the XML header line plus `body`, `Content-Type: applic
 Escapes `& < > "` for XML (not the apostrophe).
 
 #### `export const sitemapParts`
-`["pages", "legal"]` (readonly tuple); the index names each part.
+`["pages", "jams", "legal"]` (readonly tuple); the index names each part, `jams` only while the landing names a game jam.
 
 #### `export type SitemapPart`
 Union of those names.
@@ -514,7 +521,7 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 
 | Name | Value | Meaning |
 |---|---|---|
-| `legalVersion` | `"2026-12-08"` | Day of last legal text change; the backend keeps the same one with each acceptance |
+| `legalVersion` | `"2026-12-28"` | Day of last legal text change; the backend keeps the same one with each acceptance |
 | `backendUrl` | env `ANSEKAI_BACKEND_URL`, default `http://127.0.0.1:4000` | Where the Next server talks to the backend |
 | `ANSEKAI_FRONTEND_SECRET` | env, default empty | Secret sent as `x-ansekai-frontend` so the backend believes the visitor address |
 | `fallbackSite` | closed site | Used when the backend can't be reached |
@@ -522,10 +529,10 @@ Makes a file of primitives the way the panel editor saves it: no binary data, so
 | `rounds` (use-regions.ts) | 5 | Rounds per region; first dropped; median is the ping |
 | `speedOf` limits | 80 ms, 180 ms | fast, ok, slow |
 | `returnKey` | `"ansekai-return"` | sessionStorage key for the post-login return |
-| return pattern | `^/connect\?request=[0-9a-f-]{36}$` | The only page a sign in may return to |
+| return patterns | `^/connect\?request=[0-9a-f-]{36}$`, `/jam/<name>` with or without `?code=`, `/dashboard/jams` with or without `?jam=` and `&code=` | The only pages a sign in may return to |
 | `scriptUrl` (paddle.ts) | `https://cdn.paddle.com/paddle/v2/paddle.js` | Only place Paddle.js loads from |
 | World file format | magic `AWLD`, version 1, little endian, 4-byte aligned data | See `readWorld` and `writeWorld` |
-| `sitemapParts` | `pages`, `legal` | Parts of the sitemap index |
+| `sitemapParts` | `pages`, `jams`, `legal` | Parts of the sitemap index |
 | Sitemap cache | `public, max-age=60` | One minute |
 | `legalPaths` | `/terms`, `/privacy`, `/refunds` | Legal page URLs |
 | Plan prices | `$0`, `$49`, `$299` | In `plans` and in the pricing text of both languages |

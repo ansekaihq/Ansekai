@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 
 import type { Billing } from "@/lib/billing";
 import type { Costs } from "@/lib/costs";
-import { backendHeaders, backendUrl } from "@/lib/site-fetch";
+import type { CustomPlan, GameJams, JamPlace, Jams, PublicJam } from "@/lib/jams";
+import { backendHeaders, backendUrl, fetchJam } from "@/lib/site-fetch";
 import type { PlanId } from "@/lib/site-data";
 
 export type User = {
@@ -14,7 +15,9 @@ export type User = {
   displayName: string;
   avatar: string | null; // The address of the picture of the account, it changes with the picture
   plan: PlanId | "unlimited"; // Unlimited when the admin lifted every limit for everyone
-  gameLimit: number | null; // Null means no limit
+  custom?: CustomPlan | null; // Game jams give it more than its plan
+  gameLimit: number | null; // With the places of its game jams, null means no limit
+  jamPlaces?: JamPlace[]; // Those of its jams that hold no game yet
   isAdmin: boolean;
   adminPath?: string; // Only the admin gets it
   lockedGames: number; // Games over the game limit of the plan, stopped until the plan has room again
@@ -28,6 +31,7 @@ export type Game = {
   id: string;
   name: string;
   locked?: boolean; // Over the game limit: stopped, its settings can't change
+  jam?: string | null; // The name of the game jam it is for
   createdAt: string;
   region: string; // Picked once, the game stays on a server of it
   down: boolean; // The server that holds it stopped answering
@@ -101,7 +105,7 @@ export type StorageSettings = {
   fileRoad?: FileRoad; // Where the bytes of files go, auto follows the connection of the module
 };
 
-export type GameDetail = Game & {
+export type GameDetail = Omit<Game, "jam"> & GameJams & {
   apiKey: string;
   modules: { auth: ModuleConfig & { token: ModuleToken }; data: ModuleConfig & { settings: DataSettings }; realtime: ModuleConfig & { settings: RealtimeSettings }; plugins: ModuleConfig; storage: ModuleConfig & { settings: StorageSettings }; cache: ModuleConfig; content: ModuleConfig };
   authMethods: { emailPassword: boolean; guest: boolean; guestDays: number; google: boolean; googleClients: string[] }; // Guests not seen for guestDays go, 0 keeps them
@@ -159,6 +163,22 @@ export async function getCosts(): Promise<Costs | null> {
   } catch {
     return null;
   }
+}
+
+// The game jams this account can join or is in, with its itch.io account. Null when they can't be told right now
+export async function getJams(): Promise<Jams | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/jams`, { headers: await backendRequest(), cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as Jams) : null;
+  } catch {
+    return null;
+  }
+}
+
+// One jam as everybody sees it. Null means that there is no such jam, undefined that it can't be told right now
+export async function getJam(slug: string): Promise<PublicJam | null | undefined> {
+  return fetchJam(slug, (await headers()).get("x-ansekai-client"));
 }
 
 export type PlanRequest = {

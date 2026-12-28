@@ -35,6 +35,7 @@ Onları kim çağırır: tarayıcılar, tarayıcı botları ve (`/connect` için
 |---|---|---|
 | `connect/consent-form.tsx` | İstemci formu: scope anahtarları, oyun seçimi, İzin ver / Reddet | [part-1](part-1.md#ansekaifrontendsrcappconnectconsent-formtsx--istemci-tarafı-onay-formu) |
 | `connect/page.tsx` | Sunucu sayfası: isteği, girişi, süre dolmasını kontrol eder | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--connect-sunucu-sayfası) |
+| `jam/[slug]/page.tsx` | Bir game jam'in sayfası | [frontend-jams](../frontend-jams/part-1.md#bir-jamin-sayfası) |
 | `engines`, `compare`, `guides`: `[slug]/page.tsx` | Motor sayfalarının, karşılaştırmaların ve rehberlerin üç rotası | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
 | `llms.txt/route.ts` | Modeller için metin: planlar, fiyatlar, bağlantılar | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--dil-modelleri-için-metin) |
 | `privacy/page.tsx` | Gizlilik sayfası | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--gizlilik-sayfası) |
@@ -42,7 +43,7 @@ Onları kim çağırır: tarayıcılar, tarayıcı botları ve (`/connect` için
 | `terms/page.tsx` | Kullanım şartları sayfası | [part-1](part-1.md#ansekaifrontendsrcapptermspagetsx--kullanım-şartları-sayfası) |
 | `share-image/route.tsx` | Bağlantı önizleme PNG'si | [part-1](part-1.md#ansekaifrontendsrcappshare-imageroutetsx--bağlantı-önizleme-resmi) |
 | `sitemap.xml/route.ts` | Site haritası indeksi | [part-1](part-1.md#ansekaifrontendsrcappsitemapxmlroutets--site-haritası-indeksi) |
-| `sitemaps/[name]/route.ts` | `pages` ve `legal` harita parçaları | [part-1](part-1.md#ansekaifrontendsrcappsitemapsnameroutets--site-haritasının-bir-parçası) |
+| `sitemaps/[name]/route.ts` | `pages`, `jams` ve `legal` harita parçaları | [part-1](part-1.md#ansekaifrontendsrcappsitemapsnameroutets--site-haritasının-bir-parçası) |
 
 [part-1](part-1.md) içindeki diğer bölümler: [genel bakış](part-1.md#bu-bölüm-nedir), [akış](part-1.md#baştan-sona-nasıl-çalışır), [sabitler ve sınırlar](part-1.md#ayarlar-sabitler-ve-sınırlar), [tuzaklar](part-1.md#dikkat-edilecek-tuzaklar), [nasıl değiştirilir](part-1.md#nasıl-değiştirilir).
 

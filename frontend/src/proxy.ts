@@ -1,17 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isSlug } from "@/lib/jams";
 import { listed } from "@/lib/listing";
 import { pageGroups, pagePaths } from "@/lib/pages";
-import { adminState, fetchSite } from "@/lib/site-fetch";
+import { adminState, fetchJam, fetchSite } from "@/lib/site-fetch";
 
 // A path that no page has, so the visitor gets the usual 404 page with a 404 status
 const missing = "/_/missing";
 
 // The first part of every path that has its own page, any other single part could only be the admin side
-const pages = new Set(["", "dashboard", "login", "connect", "setup", "share-image", "robots.txt", "sitemap.xml", "sitemaps", "llms.txt", "manifest.webmanifest", "terms", "privacy", "refunds"]);
+const pages = new Set(["", "dashboard", "login", "connect", "jam", "setup", "share-image", "robots.txt", "sitemap.xml", "sitemaps", "llms.txt", "manifest.webmanifest", "terms", "privacy", "refunds"]);
 
 // The pages of the admin side below its home
-const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "plan-requests", "incidents", "operations", "observe", "stats"]);
+const adminPages = new Set(["setup", "landing", "docs", "network", "users", "pre-registrations", "plan-requests", "jams", "incidents", "operations", "observe", "stats"]);
 
 // Decides before any page renders: setup first, then who may see the site at all
 export async function proxy(request: NextRequest) {
@@ -68,6 +69,11 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  // A game jam has one page under its name and nothing beside it. The page is on its way before it knows its jam, so a 404 has to come from here
+  if (parts[0] === "jam" && (parts.length !== 2 || !isSlug(parts[1]) || (await fetchJam(parts[1], request.headers.get("x-ansekai-client"))) === null)) {
+    return NextResponse.rewrite(new URL(missing, request.url), { status: 404 });
+  }
+
   // Only the signed in admin with the right path gets past this, a guess sees the same 404 as a typo
   // The admin side has its home and a few pages below it, all behind the same check
   if (parts.length >= 1 && !pages.has(parts[0]) && (parts.length === 1 || (parts.length === 2 && adminPages.has(parts[1])))) {
@@ -84,5 +90,5 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // The API, OAuth and the MCP server have their own gate in the backend, files of the public folder are only pictures
   // Only names with a dot are files: /models/users would reach the admin side without the check above, and so would a favicon.ico nobody made
-  matcher: ["/((?!api/|oauth/|mcp$|\\.well-known/oauth-|_next/|(?:characters|models|landing|worlds|draco)/.*\\.|logo\\.svg$|icon\\.svg$).*)"],
+  matcher: ["/((?!api/|oauth/|mcp$|\\.well-known/oauth-|_next/|(?:characters|models|landing|worlds|jams|draco)/.*\\.|logo\\.svg$|icon\\.svg$).*)"],
 };

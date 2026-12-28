@@ -88,6 +88,8 @@ export type LandingContent = {
   // status is ready, progress or soon and picks the colour of the tag, an empty href shows no link
   engines: { visible: boolean; title: string; text: string; items: Item<"name" | "status" | "state" | "text" | "install" | "link" | "href">[] };
   demos: { visible: boolean; title: string; text: string; items: Item<"name" | "tags" | "text" | "uses" | "download" | "href" | "store">[] };
+  // The jams come from the admin page Game Jams, the section only shows while one of them is meant for the landing
+  jams: { visible: boolean; title: string; text: string; until: string; game: string; rooms: string; roomTicks: string; loops: string; loopTicks: string; more: string };
   stories: { visible: boolean; title: string; items: Item<"quote" | "name" | "role" | "studio">[] };
   // Prices and trials come from Paddle when payments are on, the words of the plans stay those of the admin
   pricing: {
@@ -364,6 +366,18 @@ const english: LandingContent = {
     ],
   },
   // Only words of real people go here; the row stays empty until a studio says something
+  jams: {
+    visible: true,
+    title: "Game jams with free extra limits",
+    text: "Join one of these jams and you get one more game, with higher limits than the free plan for as long as the jam runs.",
+    until: "Free until {date}",
+    game: "One more game",
+    rooms: "{count} rooms at once",
+    roomTicks: "{count} ticks a second in rooms",
+    loops: "{count} loops at once",
+    loopTicks: "{count} ticks a second in loops",
+    more: "See the jam",
+  },
   stories: {
     visible: false,
     title: "What developers say",
@@ -654,6 +668,18 @@ const turkish: LandingContent = {
       },
     ],
   },
+  jams: {
+    visible: true,
+    title: "Ücretsiz ek limitli game jam'ler",
+    text: "Bu jam'lerden birine katıl, jam sürdüğü sürece ücretsiz plandan yüksek limitlerle bir oyun daha aç.",
+    until: "{date} tarihine kadar ücretsiz",
+    game: "Bir oyun daha",
+    rooms: "Aynı anda {count} oda",
+    roomTicks: "Odalarda saniyede {count} tick",
+    loops: "Aynı anda {count} loop",
+    loopTicks: "Loop'larda saniyede {count} tick",
+    more: "Jam'i gör",
+  },
   stories: {
     visible: false,
     title: "Geliştiriciler ne diyor",
@@ -700,7 +726,7 @@ const turkish: LandingContent = {
 export const defaultContent: Record<Language, LandingContent> = { en: english, tr: turkish };
 
 // The order of the sections on the page, the admin edits them in this order too
-export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "marquee", "world", "worlds", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "demos", "stories", "pricing", "faq", "closing", "footer"];
+export const sectionOrder: SectionId[] = ["seo", "nav", "hero", "stats", "highlights", "quickstart", "jams", "marquee", "world", "worlds", "games", "features", "rooms", "physics", "kumi", "connections", "panel", "network", "engine", "files", "testing", "developers", "engines", "demos", "stories", "pricing", "faq", "closing", "footer"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

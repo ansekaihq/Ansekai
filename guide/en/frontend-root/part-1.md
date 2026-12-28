@@ -23,7 +23,8 @@ Next request handler
    v
 src/proxy.ts  (not run for api/, oauth/, mcp, _next/, static files)
    |  fetchSite()  -> GET backend /api/site
-   |  setup? role? public? landing? admin path?
+   |  setup? role? public? landing? jam? admin path?
+   |  fetchJam()   -> GET backend /api/jam (only for /jam/<name>)
    |  adminState() -> GET backend /api/admin/state
    v
 page renders   (or 404 rewrite / redirect)
@@ -121,10 +122,10 @@ Next 16 calls this file `proxy` (formerly "middleware"). It runs before pages re
 `"/_/missing"`: a path no page owns. Rewriting to it gives the normal 404 page with a 404 status, so a hidden thing looks the same as a typo.
 
 #### `pages` (constant, Set)
-First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
+First path segments that have their own real page: empty (home), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Any other single first segment is assumed to be the hidden admin path.
 
 #### `adminPages` (constant, Set)
-Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `incidents`, `operations`, `observe`, `stats`.
+Second segments below the admin home: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (exported, async)
 Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:
@@ -135,11 +136,12 @@ Parameter: a `NextRequest`. Returns a `NextResponse`. Order of decisions:
 5. `!site.public && !site.local`: 404 rewrite (private site closed to the internet).
 6. Path is `/` and no landing page: redirect to `/login`.
 7. Split the path. When the first part is one of `pageGroups` (`engines`, `compare`, `guides`) and there are two or more parts: a path that isn't in `pagePaths`, or a site without a landing, gets the 404 rewrite. A known page passes with the cache header of `next.config.ts`, and with `X-Robots-Tag: noindex, nofollow` when `listed(site)` is false: these pages are built before anybody knows whether the site wants to be found. When the site isn't public, so only this machine sees it, the page gets `private, no-store`: a cache in front would hand it to the internet. One part alone, like `/guides`, is no page and goes on to the next check.
-8. If there is a first part that is not in `pages` AND (it is the only part, OR it has exactly two parts and the second is in `adminPages`): call `adminState(parts[0], cookie, client)` (`GET /api/admin/state` with header `x-ansekai-admin` set to the path and the visitor's cookie). If it returns null (wrong path, not signed in, error), 404 rewrite.
-9. Otherwise `NextResponse.next()`.
-Redirects and rewrites are built with `new URL(..., request.url)`. Calls `fetchSite` on each request, so one backend call per navigation (extra one for admin paths). Edge case: three or more parts, or a two-part path whose second part is not in `adminPages`, is not checked here (it falls through to Next, where pages or the 404 handle it). A new admin subpage must be added to `adminPages`: without it the page still asks `adminState` by itself and shows nothing, but a guess gets a 200 with the title of the admin side instead of the usual 404.
+8. The first part is `jam`: only `/jam/<name>` with a clean name (`isSlug`) goes on, and only when `fetchJam(name, client)` doesn't say that there is no such jam. Everything else gets the 404 rewrite. It has to come from here, the page is on its way before it knows its jam. See [the page of a jam](../frontend-jams/part-1.md#the-page-of-a-jam).
+9. If there is a first part that is not in `pages` AND (it is the only part, OR it has exactly two parts and the second is in `adminPages`): call `adminState(parts[0], cookie, client)` (`GET /api/admin/state` with header `x-ansekai-admin` set to the path and the visitor's cookie). If it returns null (wrong path, not signed in, error), 404 rewrite.
+10. Otherwise `NextResponse.next()`.
+Redirects and rewrites are built with `new URL(..., request.url)`. Calls `fetchSite` on each request, so one backend call per navigation (extra one for admin paths and for the page of a jam). Edge case: three or more parts, or a two-part path whose second part is not in `adminPages`, is not checked here (it falls through to Next, where pages or the 404 handle it). A new admin subpage must be added to `adminPages`: without it the page still asks `adminState` by itself and shows nothing, but a guess gets a 200 with the title of the admin side instead of the usual 404.
 
-Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chunk, summary only): `fetchSite(client)` also returns `fallbackSite` when the backend answers with a non-OK status or invalid JSON, merges the answer over `fallbackSite`, and forces `language` to `"en"` if it is not a known language. `backendHeaders(client)` returns `x-ansekai-frontend` (the secret) and `x-ansekai-client`, but only when `client` is not null; with no client it sends neither, so the backend treats the call as a stranger. `adminState(path, cookie, client)` returns the parsed JSON on an OK answer, otherwise `null`.
+Helpers from `@/lib/site-fetch` that `proxy` uses (that file is outside this chunk, summary only): `fetchSite(client)` also returns `fallbackSite` when the backend answers with a non-OK status or invalid JSON, merges the answer over `fallbackSite`, and forces `language` to `"en"` if it is not a known language. `backendHeaders(client)` returns `x-ansekai-frontend` (the secret) and `x-ansekai-client`, but only when `client` is not null; with no client it sends neither, so the backend treats the call as a stranger. `adminState(path, cookie, client)` returns the parsed JSON on an OK answer, otherwise `null`. `fetchJam(slug, client)` asks `GET /api/jam`: `null` means that there is no such jam, `undefined` that it can't be told right now, then the page goes on.
 
 #### `config` (exported, Next matcher)
 `matcher` with a regex that skips: `api/`, `oauth/`, `mcp` (exact), `.well-known/oauth-`, `_next/`, the files below `characters/`, `models/`, `landing/`, `worlds/` and `draco/`, `logo.svg` and `icon.svg`. Reason: the API, OAuth and MCP have their own gate in the backend, and the public files are only pictures, videos or models. A file is a name with a dot: `/models/users` goes through the proxy like any other path. There is no `favicon.ico`, so it is a missing page and not skipped, else the route `[admin]` would answer it even on a closed site.

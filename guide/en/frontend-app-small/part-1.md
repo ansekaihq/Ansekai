@@ -27,8 +27,8 @@ Before any of these routes runs, `src/proxy.ts` (the Next.js proxy, a gate that 
 /terms /privacy /refunds  -> LegalPage(document, ?lang=)
 /llms.txt                 -> text built from site + plans + offers
 /share-image              -> ImageResponse PNG
-/sitemap.xml              -> index listing /sitemaps/pages.xml and /sitemaps/legal.xml
-/sitemaps/pages.xml|legal.xml -> urlset
+/sitemap.xml              -> index listing /sitemaps/pages.xml, /sitemaps/jams.xml (while there is a jam) and /sitemaps/legal.xml
+/sitemaps/pages.xml|jams.xml|legal.xml -> urlset
 ```
 
 The three public machine-readable routes (`llms.txt`, `sitemap.xml`, `sitemaps/*`) share one rule: they answer only when `listed(site)` is true, that is, the site is public, has a landing page, and the landing SEO setting is visible. Otherwise they answer 404 (or an empty index).
@@ -157,14 +157,14 @@ Loads the site with `fetchSite(header x-ansekai-client)`, gets the landing conte
 ### `Ansekai/frontend/src/app/sitemap.xml/route.ts` — the sitemap index
 
 #### `GET()`
-Gets site and origin. If `listed(site)` it makes one `<sitemap><loc>` per entry of `sitemapParts` (`pages`, `legal`) pointing to `<origin>/sitemaps/<part>.xml`; otherwise the index is empty. Returns through `xml()`. The docs site has its own sitemap and its own `robots.txt` names it.
+Gets site and origin. If `listed(site)` it makes one `<sitemap><loc>` per entry of `sitemapParts` (`pages`, `jams`, `legal`; `jams` only while the landing names a jam) pointing to `<origin>/sitemaps/<part>.xml`; otherwise the index is empty. Returns through `xml()`. The docs site has its own sitemap and its own `robots.txt` names it.
 
 ### `Ansekai/frontend/src/app/sitemaps/[name]/route.ts` — one part of the sitemap
 
 The `[name]` folder is a dynamic segment: `/sitemaps/pages.xml` gives `name = "pages.xml"`.
 
-#### `GET(_request, { params })`
-Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `listed`, answers 404 text. Part `pages`: one URL, the landing `/`, `weekly`, priority 1.0, with an `image:image` pointing to `/share-image`, and behind it every page of `lib/pages` with `<lastmod>` and an `image:image` for each of its pictures (`worldOf`: the wide one and the closer ones), but only when the origin is `siteAddress` (`https://ansekai.dev`): on another server these pages are copies whose canonical leads there. Part `legal`: for each path in `legalPaths` two URLs, the site language at the plain address and the other language at `?lang=<other>`; each carries `xhtml:link` alternates for both languages plus `x-default` (the plain address); `yearly`, priority 0.3. All URLs go through `escape()`.
+#### `GET(request, { params })`
+Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `listed`, answers 404 text. Part `pages`: one URL, the landing `/`, `weekly`, priority 1.0, with an `image:image` pointing to `/share-image`, and behind it every page of `lib/pages` with `<lastmod>` and an `image:image` for each of its pictures (`worldOf`: the wide one and the closer ones), but only when the origin is `siteAddress` (`https://ansekai.dev`): on another server these pages are copies whose canonical leads there. Part `jams`: the game jams the landing names (`fetchShownJams`), each at `/jam/<name>` without its code, `daily`, priority 0.8, with its picture; without one it answers 404. A jam comes in by itself when the admin puts it on the landing and leaves with its end. Part `legal`: for each path in `legalPaths` two URLs, the site language at the plain address and the other language at `?lang=<other>`; each carries `xhtml:link` alternates for both languages plus `x-default` (the plain address); `yearly`, priority 0.3. All URLs go through `escape()`.
 
 ### Helpers used (not in this chunk, for reference)
 `src/lib/sitemaps.ts` holds `xml(body)` (adds the XML header, `application/xml`, `max-age=60`), `escape(text)` (turns `& < > "` into entities) and `sitemapParts`. `src/lib/listing.ts` holds `listed`, `publicOffers`, `monthlyPrice`.
@@ -180,7 +180,7 @@ Strips `.xml` from the name. If it is not in `sitemapParts` or the site is not `
 | sitemap cache (`xml`) | `max-age=60` | 1 minute |
 | share image size | 1200 x 630 | Size Discord, X expect |
 | engines on the picture | first 4 | `slice(0, 4)` |
-| `sitemapParts` | `pages`, `legal` | Sitemap parts |
+| `sitemapParts` | `pages`, `jams`, `legal` | Sitemap parts |
 | legal changefreq / priority | yearly / 0.3 | In sitemap |
 | landing changefreq / priority | weekly / 1.0 | In sitemap |
 | request id check | `/^[0-9a-f-]{36}$/` | In `getOAuthRequest` |

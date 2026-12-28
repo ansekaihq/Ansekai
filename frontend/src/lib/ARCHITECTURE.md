@@ -158,7 +158,7 @@ What it trusts:
 What it checks:
 - `backendHeaders` sends nothing when there is no visitor, so a request without `server.mjs` is a stranger to the backend.
 - `getOAuthRequest` sends only ids that match `/^[0-9a-f-]{36}$/`.
-- `safeReturn` allows only `^/connect\?request=[0-9a-f-]{36}$`.
+- `safeReturn` allows three shapes and nothing else: `^/connect\?request=[0-9a-f-]{36}$`, `/jam/<name>` with or without `?code=`, and `/dashboard/jams` with or without `?jam=` and `&code=`. Name and code have to match `slugShape` and `codeShape` of `jams.ts`.
 - `pages/` holds constants only. The proxy imports `pages/index.ts` and `listing.ts`, neither may read a header.
 - `hero.ts` puts values of the admin into a `<style>` and a `<script>`: only UUIDs, a color of `#` and six hex letters and a number from 0 to 100 get there, and `heroPick` escapes `<`. The server checks the same before it saves.
 - `markdown.ts` escapes raw HTML and uses `safeSrc` and `safeHref` allow-lists.

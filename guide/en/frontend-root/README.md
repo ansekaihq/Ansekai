@@ -22,7 +22,7 @@ browser / Caddy  ->  server.mjs  ->  Next (next.config.ts rewrites, src/proxy.ts
 ```
 
 - Who calls it: the browser, or Caddy in production. The systemd unit `deploy/systemd/ansekai-panel.service` runs `node server.mjs`.
-- What it calls: the backend over HTTP, through `fetchSite` and `adminState` in `src/lib/site-fetch.ts` (outside this module) and through the rewrites. The proxy also reads the list of the engine pages, comparisons and guides (`src/lib/pages/index.ts`) and `listed` (`src/lib/listing.ts`).
+- What it calls: the backend over HTTP, through `fetchSite`, `fetchJam` and `adminState` in `src/lib/site-fetch.ts` (outside this module) and through the rewrites. The proxy also reads the list of the engine pages, comparisons and guides (`src/lib/pages/index.ts`) and `listed` (`src/lib/listing.ts`).
 
 ## File table
 

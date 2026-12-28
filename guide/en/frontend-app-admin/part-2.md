@@ -4,7 +4,7 @@
 
 Ansekai is a game backend (a service that hosts accounts, rooms, scripts and data for games). Its website has a hidden admin area. The URL of that area starts with a secret word, the "admin path" (for example `/some-secret/docs`). In the code the folder is `frontend/src/app/[admin]`, and `[admin]` is the Next.js dynamic segment that holds this secret word.
 
-This part covers two kinds of files. First, seven client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations and revenue. Second, twelve tiny `page.tsx` files, one for each admin tab URL. Each page only checks that the caller is really the admin and then renders the shared `AdminPanel` component (it lives in `admin-panel.tsx`, in part 1) with a `tab` name. The big shell, the tab bar and the other tabs are in part 1.
+This part covers two kinds of files. First, seven client components that draw one admin tab each (or a piece of one): the docs editor, the game picker, incidents, operations (with the "stores behind" banner), plan requests, pre-registrations and revenue. Second, thirteen tiny `page.tsx` files, one for each admin tab URL. Each page only checks that the caller is really the admin and then renders the shared `AdminPanel` component (it lives in `admin-panel.tsx`, in part 1) with a `tab` name. The big shell, the tab bar and the other tabs are in part 1.
 
 Every component talks to the server the same way. It calls `fetch("/api/admin/...")` and always sends the header `X-Ansekai-Admin` with the admin path as its value. Without that header the server refuses. The words on screen come in through a `words` prop, which is a slice of the translation dictionary (English or Turkish) picked by the parent. CSS comes from CSS modules (a `.module.css` file whose class names are made unique per file).
 
@@ -22,6 +22,7 @@ browser opens /<admin>/<tab>
    |    tab=docs               -> <DocsEditor>
    |    tab=pre-registrations  -> <PreRegistrations>
    |    tab=plan-requests      -> <PlanRequests>
+   |    tab=jams               -> <Jams> (frontend-jams)
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
    |    every tab except operations -> <StoresBehind> banner
@@ -241,6 +242,7 @@ Every one of these pages also checks `state.secondStep`. When it is `false` (the
 | `[admin]/page.tsx` | `site` |
 | `[admin]/docs/page.tsx` | `docs` |
 | `[admin]/incidents/page.tsx` | `incidents` |
+| `[admin]/jams/page.tsx` | `jams` |
 | `[admin]/landing/page.tsx` | `landing` |
 | `[admin]/network/page.tsx` | `network` |
 | `[admin]/observe/page.tsx` | `observe` |

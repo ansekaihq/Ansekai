@@ -4,7 +4,7 @@ import type { Language } from "@/lib/i18n";
 // Who sells is set on the admin side and fills {name}, {address}, {email} and {country}, {site} is the domain of this site
 // The version is the day of the last change, the backend keeps it with every acceptance and has the same one
 
-export const legalVersion = "2026-12-08";
+export const legalVersion = "2026-12-28";
 
 export type LegalDocument = "terms" | "privacy" | "refunds";
 
@@ -100,7 +100,7 @@ const english: Record<LegalDocument, Text> = {
       {
         heading: "2. What we collect",
         paragraphs: [
-          "Account: your email, display name, a hash of your password (never the password itself) or your Google account if you sign in with Google.",
+          "Account: your email, display name, a hash of your password (never the password itself) or your Google account if you sign in with Google. If you join a game jam with your itch.io account, its number, name and page.",
           "Use of the service: your games and their settings, your code, the usage of your plan, and the logs the service needs to run and stay secure, including IP addresses and times of sign ins.",
           "Payments: Paddle collects your payment details as the Merchant of Record. We receive your customer number, the subscription, its status and invoices, never your card.",
           "Mails: the codes, notices and answers we send you and you send us.",
@@ -115,7 +115,7 @@ const english: Record<LegalDocument, Text> = {
       {
         heading: "4. Who receives it",
         paragraphs: [
-          "Paddle, for payments, taxes and invoices; the companies that host our servers; our mail provider, for the mails we send; Google, only if you sign in with Google. Each of them only gets what it needs and is bound to protect it. We give data to authorities only when the law requires it.",
+          "Paddle, for payments, taxes and invoices; the companies that host our servers; our mail provider, for the mails we send; Google, only if you sign in with Google; itch.io, only if you sign in there for a game jam. Each of them only gets what it needs and is bound to protect it. We give data to authorities only when the law requires it.",
           "Some of them work outside your country. Where data leaves it, we rely on the safeguards the law requires, such as standard contractual clauses.",
         ],
       },
@@ -261,7 +261,7 @@ const turkish: Record<LegalDocument, Text> = {
       {
         heading: "2. İşlenen veriler",
         paragraphs: [
-          "Hesap: e-posta adresin, görünen adın, şifrenin özeti (şifrenin kendisi asla) ya da Google ile giriş yapıyorsan Google hesabın.",
+          "Hesap: e-posta adresin, görünen adın, şifrenin özeti (şifrenin kendisi asla) ya da Google ile giriş yapıyorsan Google hesabın. Bir game jam'e itch.io hesabınla katılırsan o hesabın numarası, adı ve sayfası.",
           "Hizmetin kullanımı: oyunların ve ayarları, kodun, planının kullanımı ve hizmetin çalışması ve güvenliği için gereken kayıtlar; giriş zamanları ve IP adresleri dahil.",
           "Ödemeler: ödeme bilgilerini satıcı (Merchant of Record) olarak Paddle toplar. Biz yalnızca müşteri numaranı, aboneliğini, durumunu ve faturalarını alırız; kart bilgilerin bize hiç gelmez.",
           "E-postalar: sana gönderdiğimiz kodlar, bildirimler ve cevaplar ile senin bize yazdıkların.",
@@ -275,12 +275,12 @@ const turkish: Record<LegalDocument, Text> = {
       },
       {
         heading: "4. Toplama yöntemi",
-        paragraphs: ["Veriler, kayıt ve giriş formları, panel, API ve SDK'lar, Google ile giriş ve Paddle'ın ödeme ekranı üzerinden elektronik ortamda toplanır."],
+        paragraphs: ["Veriler, kayıt ve giriş formları, panel, API ve SDK'lar, Google ve itch.io ile giriş ve Paddle'ın ödeme ekranı üzerinden elektronik ortamda toplanır."],
       },
       {
         heading: "5. Aktarılan taraflar ve yurt dışına aktarım",
         paragraphs: [
-          "Ödemeler, vergiler ve faturalar için Paddle'a; sunucularımızı barındıran şirketlere; gönderdiğimiz e-postalar için e-posta sağlayıcımıza; yalnızca Google ile giriş yapıyorsan Google'a. Her biri yalnızca ihtiyaç duyduğunu alır ve korumakla yükümlüdür. Yetkili kurumlara yalnızca yasa gerektirdiğinde veri veririz.",
+          "Ödemeler, vergiler ve faturalar için Paddle'a; sunucularımızı barındıran şirketlere; gönderdiğimiz e-postalar için e-posta sağlayıcımıza; yalnızca Google ile giriş yapıyorsan Google'a; yalnızca bir game jam için itch.io'da oturum açarsan itch.io'ya. Her biri yalnızca ihtiyaç duyduğunu alır ve korumakla yükümlüdür. Yetkili kurumlara yalnızca yasa gerektirdiğinde veri veririz.",
           "Bu taraflardan bazıları yurt dışındadır. Verilerin yurt dışına aktarıldığında KVKK m. 9'daki şartlara ve standart sözleşmeler gibi yasanın öngördüğü güvencelere dayanırız.",
         ],
       },

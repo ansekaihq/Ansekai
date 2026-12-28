@@ -1,5 +1,6 @@
 import type { SavedHero } from "@/lib/hero";
 import { isLanguage, type Language } from "@/lib/i18n";
+import type { PublicJam, ShownJams } from "@/lib/jams";
 import type { Legal } from "@/lib/legal";
 
 // Kept apart from the helpers of pages, the proxy runs it before any page and can't read their headers
@@ -52,6 +53,32 @@ export async function fetchSite(client: string | null): Promise<Site> {
     return { ...site, language: isLanguage(site.language) ? site.language : "en" };
   } catch {
     return fallbackSite;
+  }
+}
+
+// The game jams the landing names. None when they can't be told right now, the landing is there without them
+export async function fetchShownJams(client: string | null): Promise<ShownJams | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/jams/shown`, { headers: backendHeaders(client), cache: "no-store" });
+
+    return response.ok ? ((await response.json()) as ShownJams) : null;
+  } catch {
+    return null;
+  }
+}
+
+// What anyone may know of a game jam. Null means that there is no such jam, undefined that it can't be told right now
+export async function fetchJam(slug: string, client: string | null): Promise<PublicJam | null | undefined> {
+  try {
+    const response = await fetch(`${backendUrl}/api/jam?slug=${encodeURIComponent(slug)}`, { headers: backendHeaders(client), cache: "no-store" });
+
+    if (response.status === 404) {
+      return null;
+    }
+
+    return response.ok ? ((await response.json()) as PublicJam) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

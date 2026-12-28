@@ -110,6 +110,7 @@ Saf render. `content` açılış içeriğidir (`c` olarak yeniden adlandırılı
    - **Pricing** (`#pricing`): `PricingPlans`. Plan id'leri ve öne çıkarma bayrakları, `lib/site-data` içindeki statik `plans` listesinden index ile gelir (`plans[index]?.id`, `Boolean(plans[index]?.featured)`). `offers` yalnızca `offers?.enabled` ise geçirilir. Ödemeler açıksa ve herhangi bir planın `"year"` aralığı varsa `yearly` true olur.
    - **FAQ** (`#faq`): `Faq`.
    - **Closing** (`c.closing`): bir başlık ve bir `StartLink` daha (etiket `c.closing.button`, açık metni `c.nav.open`).
+   Üç adımdan sonra admin'in ana sayfada gösterdiği game jam'ler gelir: `fetchShownJams`'in okuduğuyla `JamCards`, sadece en az bir tane varsa ([frontend-jams](../frontend-jams/part-1.md#ana-sayfadaki-şeritler)).
 4. **Footer** (`c.footer.visible`): `components/pages/page-links.tsx` içindeki `PageLinks`; motor sayfalarının, karşılaştırmaların ve rehberlerin altında duran da odur. Dili, docs adresini ve fiyat bölümünün görünüp görünmediğini alır (`pricing={c.pricing.visible}`, yoksa bağlantısı boşa giderdi). Logoyu, sitenin bağlantılarını, `lib/pages` içindeki her sayfayı üç grupta ve yasal bağlantıları çizer. İçeriğin isteğe bağlı notu ve künyesi (credit) onun çocuklarıdır, en altta küçük yazı olarak durur.
 
 Kenar durumlar: nav'daki bölüm id'leri aşağıdaki bölüm id'leriyle eşleşmelidir. Physics bölümünün `physics` id'si var ama nav bağlantısı yok. `connections`, `network`, `files`, `testing`, `engines`, `demos`, `stories` için de nav bağlantısı yok.

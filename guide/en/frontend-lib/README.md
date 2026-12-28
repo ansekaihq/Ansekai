@@ -60,6 +60,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | `i18n.ts` | All panel texts in English and Turkish, `Language`, `isLanguage` | [part-1](part-1.md#ansekaifrontendsrclibi18nts--texts-of-the-site-in-english-and-turkish) |
 | `initials.ts` | Two letters for an account without a picture | [part-1](part-1.md#ansekaifrontendsrclibinitialsts--letters-for-an-avatar) |
 | `known-apps.ts` | Logos of AI apps that connect over MCP, `knownApp` | [part-1](part-1.md#ansekaifrontendsrclibknown-appsts--logos-of-ai-apps) |
+| `jams.ts`, `jam-scenes.ts` | Types and texts of the game jams, their pictures | [frontend-jams](../frontend-jams/part-1.md#libjamsts) |
 | `landing.ts` | Every word of the landing page, both languages, and the merge of admin edits | [part-2](part-2.md#frontendsrcliblandingts--every-word-of-the-landing-page-in-english-and-turkish-plus-the-merge-logic) |
 | `legal.ts` | Terms, privacy and refund text, both languages, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--terms-privacy-policy-and-refund-policy-in-english-and-turkish) |
 | `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--what-paddle-sells-and-whether-search-engines-may-list-the-site) |
@@ -69,7 +70,7 @@ Part 1 is [part-1.md](part-1.md), part 2 is [part-2.md](part-2.md).
 | `pages/` | The engine pages, comparisons and guides: the list, their content and types, and the place (pictures and colors) of each | [part-2](part-2.md#frontendsrclibpages-engine-pages-comparisons-and-guides) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, checkout types | [part-2](part-2.md#frontendsrclibpaddlets--loads-paddlejs-and-shares-its-events) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--measure-the-ping-from-this-browser-to-a-server) |
-| `return-to.ts` | `safeReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--where-a-sign-in-goes-on-to) |
+| `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--where-a-sign-in-goes-on-to) |
 | `site-data.ts` | `siteDescription`, `pictureAlt`, demo pictures, chart numbers, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--pictures-chart-numbers-plan-table-code-samples) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--ask-the-backend-about-the-site-and-the-admin-state) |
 | `site.ts` | Page-side `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--the-page-side-version-of-fetchsite) |
@@ -90,7 +91,7 @@ Each part file also ends with three sections: "Settings, constants and limits", 
 - **Landing text merge.** The admin saves only what changed (`changedFrom`); the page lays it over the defaults (`merge`, `landingContent`).
 - **Plan numbers live in several places** (`landing.ts`, `site-data.ts`, `legal.ts`, the backend) and do not update each other.
 - **Safe Markdown.** `markdown.ts` escapes raw HTML and allow-lists link and image addresses.
-- **Return address.** After sign in only `/connect?request=<uuid>` is allowed as a destination (`safeReturn`).
+- **Return address.** After sign in only three destinations are allowed (`safeReturn`): `/connect?request=<uuid>`, `/jam/<name>` with or without `?code=`, and `/dashboard/jams` with or without `?jam=` and `&code=`.
 
 ## Reading order for a newcomer
 

@@ -24,6 +24,7 @@ async function Overview() {
   const [games, regions] = await Promise.all([getGames(), getRegions()]);
   const unlimited = user.plan === "unlimited";
   const plan = plans.find((item) => item.id === user.plan) ?? plans[0];
+  const jams = user.custom ? (user.custom.jams.length > 1 ? `${user.custom.jams.length} game jams` : user.custom.jams[0]?.name) : null; // Who is in jams has them beside the plan
   const used = user.gameLimit === null ? 0 : Math.min(games.length / user.gameLimit, 1);
 
   return (
@@ -34,13 +35,20 @@ async function Overview() {
       </div>
 
       <div className={styles.overview}>
-        <GamesPanel games={games} gameLimit={user.gameLimit} regions={regions.regions} defaultRegion={regions.default} />
+        <GamesPanel
+          games={games}
+          gameLimit={user.gameLimit}
+          places={user.jamPlaces ?? []}
+          plan={unlimited ? "Unlimited" : plan.name}
+          regions={regions.regions}
+          defaultRegion={regions.default}
+        />
 
         <aside className={styles.planCard}>
           <Image className={styles.guide} src="/characters/mage.webp" width={720} height={900} alt={pictureAlt.en.mage} priority />
 
           <small>Your plan</small>
-          <h2>{unlimited ? "Unlimited" : plan.name}</h2>
+          <h2>{unlimited ? "Unlimited" : (jams ?? plan.name)}</h2>
           <p className={styles.planPrice}>
             {unlimited ? (
               <>
@@ -48,7 +56,7 @@ async function Overview() {
               </>
             ) : (
               <>
-                {plan.price} <span>{plan.note}</span>
+                {plan.price} <span>{jams ? `${user.plan === "solo" ? "" : `${plan.note}, `}beside ${plan.name}` : plan.note}</span>
               </>
             )}
           </p>

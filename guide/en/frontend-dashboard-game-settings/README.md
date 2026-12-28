@@ -23,6 +23,7 @@ It lets the developer:
 | File | What it holds | Part and anchor |
 |---|---|---|
 | `page.tsx` | server page: `metadata`, `tabs`, `createdOn`, `Settings`, `SettingsPage` | [part-1](part-1.md#ansekaifrontendsrcappdashboardgamesgameidsettingspagetsx--the-server-page-with-the-tabs) |
+| `game-jam.tsx` | `GameJam`: which game jam the game is for | [frontend-jams](../frontend-jams/part-1.md#which-jam-a-game-is-for) |
 | `room-regions.tsx` | `RoomRegions` card, `multiplierOf`, `serversOf`, `healthOf`, `problems` | [part-1](part-1.md#ansekaifrontendsrcappdashboardgamesgameidsettingsroom-regionstsx--choose-where-rooms-may-open) |
 | `mail-accounts.tsx` | `MailAccounts` card, `Row`, the type `Account` | [part-2](part-2.md#mail-accountstsx-the-connected-addresses) |
 | `deploy-keys.tsx` | `DeployKeys` card, `scopes`, `problems`, `when`, `send` | [part-1](part-1.md#ansekaifrontendsrcappdashboardgamesgameidsettingsdeploy-keystsx--make-restrict-and-delete-deploy-keys) |

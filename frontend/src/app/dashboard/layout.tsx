@@ -49,7 +49,7 @@ async function HeldNotice() {
   );
 }
 
-// Games stopped for the game limit of the plan, or a payment that failed: the way to pay again is one click away
+// Games stopped for the game limit of the plan, also after a game jam, or a payment that failed: the way out is one click away
 async function PlanNotice() {
   const [site, user] = await Promise.all([getSite(), getCurrentUser()]);
 
@@ -62,7 +62,7 @@ async function PlanNotice() {
   return (
     <p className={styles.held} role="alert">
       {(user.lockedGames ? (user.lockedByPayment ? words.gamesLockedPayment : words.gamesLocked) : words.paymentFailed).replace("{count}", String(user.lockedGames))}{" "}
-      {user.plan !== "unlimited" && <Link href="/dashboard/plans">{words.payAgain}</Link>}
+      {user.plan !== "unlimited" && <Link href="/dashboard/plans">{user.lockedByPayment || user.paymentFailed ? words.payAgain : words.seePlans}</Link>}
     </p>
   );
 }

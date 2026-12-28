@@ -87,6 +87,8 @@ Render başında hesaplanan değerler:
 - `redirectError`: `error` sorgu değeri. Doluysa ve `pre_registration_pending` değilse, başlangıçtaki `error` durumu `words.errors[redirectError] ?? words.fallback` olur.
 - `secondFromGoogle`: `second` sorgu değeri tam olarak 64 küçük harfli hex karakter ise o değer, değilse `""`. Doluysa form `second` adımında, bu değer bilet olarak başlar.
 - `waitingFromGoogle`: `error` değeri `pre_registration_pending` olduğunda true (yalnızca istek bırakan bir Google kaydı). İlk adımda hata yerine bir bildirim gösterir.
+- `invited`: dönüş adresindeki game jam ve kodu (`invitation`, `next` içinden ya da saklanandan), yoksa `null`. Kayıt ikisini de e-postayla gelen kodla birlikte gönderir, Google bağlantısı onları sorgusunda taşır. Arka uç o zaman ön kayıt açıkken de hesabı hemen oluşturur.
+- `waitlist`: ön kayıt açık ve kimse `invited` değil. Form yalnızca o zaman bir istekten söz eder.
 
 Durum değişkenleri: `mode`, `displayName`, `email`, `password`, `showPassword`, `pending` (bir istek yolda), `typingPassword` (parola alanı odakta; maskot için kullanılır), `error`, `waitingFor` (az önce giden ön kaydın e-postası), `step`, `ticket`, `codeFor` (kodun gönderildiği e-posta), `code`, `notice` (yeşil bilgi satırı), `accepted` (şartlar onay kutusu), `recovery` (ikinci adım uygulama kodu yerine kurtarma kodu alır).
 
@@ -135,7 +137,7 @@ Parola etiketi + girişi + göster/gizle düğmesini döndürür. `fresh` true i
 - Kart, yukarıda sayılan beş görünümden biri. Bekleme kartı bir onay simgesi, `preDoneTitle`, `{email}` değiştirilmiş `preDoneText` ve `waitingFor` değerini temizleyip giriş sekmesine dönen `preBack` düğmesini gösterir.
 - E-posta kodu görünümleri: giriş `pattern="[0-9 ]{6,7}"`, `maxLength=7`, sayısaldır. Düğmeler: gönder, "tekrar" (`pending` iken devre dışı) ve "geri" (`reset` içinden `forgot` adımına, diğer durumlarda `form` adımına gider).
 - `second` görünümü: başlık `words.secondTitle`; simge ve iki satırlı lavanta renkli bir `.from` satırı: telefon simgesi, `secondOpen` ve `secondApps` (küçük) ile sağda `CodeWindow` (etiket `secondLeft`), ya da kurtarma modunda anahtar simgesi, `secondRecovery` ve `secondRecoveryText`, pencere yok. Altında `CodeBoxes` (etiket `secondDigits`, `pending` iken `disabled`, `onFull` hemen gönderir), ya da kurtarma modunda `secondRecovery` etiketli bir metin alanı (`maxLength=24`, `autoComplete="off"`, placeholder `abcd-ef12-3456-7890`, `autoFocus`). Sonra hata satırı, `words.signIn` gönder düğmesi (`pending` iken `words.wait`) ve "geri" (`form` adımına) ile `recovery` değerini çeviren, kodu ve hatayı temizleyen `secondUseRecovery` / `secondUseApp` düğmesini içeren bir `.links` satırı. Burada "tekrar" düğmesi yoktur. `forgot` görünümünde bir e-posta girişi (`type="email"`), bir gönder düğmesi ve `form` adımına dönen bir "geri" düğmesi vardır. `Site` (`getSite()` türü) `lib/site-fetch.ts` içinde tanımlıdır ve `lib/site.ts` tarafından yeniden dışa aktarılır.
-- İlk adım: başlık (ön kayıt başlığı, katılma başlığı veya "tekrar hoş geldin"), Google bildirimi, sekmeler (`role="group"`; `signUpOpen` false iken kayıt sekmesi `disabled` olur ve `closedSignUp` araç ipucu (tooltip) gösterir; etiketi `preRegister` veya `create`), düz bir `<a href="/api/auth/google">` (tam sayfa gezinmesi, çünkü arka uç Google'a yönlendirir; html bağlantıları için eslint kuralı o satırda kapatılmıştır), `LegalLinks` ile şartlar metni, bir ayırıcı, sonra form: isteğe bağlı ipucu (ön kayıt), açılıp kapanabilen ad alanı (`data-open={signingUp}`, kapalıyken odaklanamasın diye `tabIndex` -1), e-posta (kayıtta `email` türü, girişte `text`, çünkü giriş e-posta veya kullanıcı adı kabul eder, etiket `emailOrName`), parola, bir "unuttum" bağlantısı (yalnızca giriş), şartlar onay kutusu (yalnızca kayıt, `required`), hata satırı ve gönder düğmesi.
+- İlk adım: başlık (ön kayıt başlığı, katılma başlığı veya "tekrar hoş geldin"), Google bildirimi, sekmeler (`role="group"`; `signUpOpen` false iken kayıt sekmesi `disabled` olur ve `closedSignUp` araç ipucu (tooltip) gösterir; etiketi `preRegister` veya `create`), düz bir `<a href="/api/auth/google">`, `invited` olan için `?jam=&jamCode=` ile (tam sayfa gezinmesi, çünkü arka uç Google'a yönlendirir), `LegalLinks` ile şartlar metni, bir ayırıcı, sonra form: isteğe bağlı ipucu (ön kayıt), açılıp kapanabilen ad alanı (`data-open={signingUp}`, kapalıyken odaklanamasın diye `tabIndex` -1), e-posta (kayıtta `email` türü, girişte `text`, çünkü giriş e-posta veya kullanıcı adı kabul eder, etiket `emailOrName`), parola, bir "unuttum" bağlantısı (yalnızca giriş), şartlar onay kutusu (yalnızca kayıt, `required`), hata satırı ve gönder düğmesi.
 
 ### `Ansekai/frontend/src/app/login/second-step.tsx` — altı kod kutusu ve 30 saniyelik pencere
 
@@ -160,7 +162,7 @@ Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping anima
 | Ad | Değer | Anlamı |
 |---|---|---|
 | `returnKey` | `"ansekai-return"` | dönüş adresini tutan sessionStorage anahtarı (`@/lib/return-to` içinden) |
-| güvenli dönüş deseni | `^/connect\?request=[0-9a-f-]{36}$` | yalnızca bir programın onay sayfası dönüş adresi olabilir |
+| güvenli dönüş desenleri | `^/connect\?request=[0-9a-f-]{36}$`, `?code=` olan ya da olmayan `/jam/<ad>`, `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams` | yalnızca bir programın onay sayfası, bir game jam'in sayfası ve paneldeki game jam'ler dönüş adresi olabilir |
 | `second` sorgu deseni | `^[0-9a-f]{64}$` | geçerli bir Google ikinci faktör biletinin görünümü |
 | parola uzunluğu | en az 8 (yeni parola), en çok 128 | yalnızca input öznitelikleri |
 | e-posta kodu | `[0-9A-Za-z \-]{8,10}`, en çok 10 karakter | sekiz harf ve rakam, araya boşluk ya da tire girebilir, örn. `K7QM 4TXP` |
@@ -186,7 +188,7 @@ Tek satırda: sayfa yerleşimi, header/main, maskot ve onun ducked/hopping anima
 - URL'deki bilet (`second`) `replaceState` ile kaldırılır, ama önce render sırasında okunur; bu sıra korunmalıdır.
 - `sessionStorage` fırlatabilir (gizli mod); hem okumalar hem yazmalar try/catch içindedir. Bu korunmalıdır.
 - `{email}` içeren metinler `String.replace` ile yalnızca ilk geçtiği yerde değiştirilir.
-- Kayıt sekmesi metni: ön kayıtta etiket ve düğme değişir, arka uç oturum yerine 202 cevabı verir.
+- Kayıt sekmesi metni: ön kayıtta etiket ve düğme değişir, arka uç oturum yerine 202 cevabı verir. Bir game jam'in koduyla gelen için öyle değildir (`waitlist`).
 - İstemci bileşeninde `useSearchParams`, üst bileşende `Suspense` ister; bunu `page.tsx` sağlar.
 - `Image` `priority` değerindedir, `alt` metni sunucu sayfasından yazılarla birlikte gelir.
 - Bu Next.js sürümü bilinenden farklıdır (bkz. `Ansekai/frontend/AGENTS.md`): `searchParams` bir Promise'tir ve `PageProps<"/login">` kullanılır; sayfa kurallarını değiştirmeden önce `node_modules/next/dist/docs/` klasörünü okuyun.

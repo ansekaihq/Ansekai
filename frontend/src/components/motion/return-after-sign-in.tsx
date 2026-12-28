@@ -9,7 +9,10 @@ export function ReturnAfterSignIn() {
   useEffect(() => {
     const back = takeReturn();
 
-    if (back) {
+    // A sign in through Google that came from a game jam ends on its page, and that led here already
+    const there = window.location.pathname === "/dashboard/jams" && !back?.startsWith("/connect");
+
+    if (back && !there) {
       window.location.replace(back);
     }
   }, []);

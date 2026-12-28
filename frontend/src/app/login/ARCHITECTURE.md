@@ -31,7 +31,7 @@ Sign in or sign up:
 submit -> send(firstPath, {email,password,displayName[,acceptTerms]})
   answer.secondFactor -> step "second" -> POST /api/auth/login/second {ticket,code}
                          (sixth digit in CodeBoxes sends by itself; recovery mode: a text field and the button)
-  answer.code         -> step "code"   -> POST {firstPath}/code {ticket,code}
+  answer.code         -> step "code"   -> POST {firstPath}/code {ticket,code[,jam,jamCode]}
   status 202          -> "waiting" card (pre-registration)
   response.ok         -> irisNavigate(takeReturn() ?? "/dashboard")
   error               -> words.errors[answer.error] ?? words.fallback
@@ -73,7 +73,7 @@ None in this module. Only the browser event loop. `pending` is set during a `fet
 ## Security boundaries
 
 - Trusts: the backend for all decisions. The form only follows its answers.
-- Checks on the client: `safeReturn` (only `^/connect\?request=[0-9a-f-]{36}$`), the `second` query must match `^[0-9a-f]{64}$`. This is the guard against open redirects.
+- Checks on the client: `safeReturn` (only `/connect?request=<uuid>`, `/jam/<name>` with or without `?code=`, and `/dashboard/jams` with or without `?jam=` and `&code=`, see [return-to.ts](../../../../guide/en/frontend-lib/part-2.md#export-function-safereturnvalue)), the `second` query must match `^[0-9a-f]{64}$`. This is the guard against open redirects.
 - Input limits (`maxLength`, `minLength`, `pattern`) are only browser attributes, not a gate. The backend must check them.
 - Password is never stored outside React state; it is cleared after forgot and after a 202.
 - Texts with `{email}` are inserted as React text, not HTML.

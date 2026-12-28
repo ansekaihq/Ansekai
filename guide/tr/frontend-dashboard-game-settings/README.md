@@ -23,6 +23,7 @@ Geliştirici bu sayfada şunları yapar:
 | Dosya | İçeriği | Bölüm ve bağlantı |
 |---|---|---|
 | `page.tsx` | sunucu sayfası: `metadata`, `tabs`, `createdOn`, `Settings`, `SettingsPage` | [part-1](part-1.md) |
+| `game-jam.tsx` | `GameJam`: oyunun hangi game jam için olduğu | [frontend-jams](../frontend-jams/part-1.md#bir-oyun-hangi-jam-için) |
 | `room-regions.tsx` | `RoomRegions` kartı, `multiplierOf`, `serversOf`, `healthOf`, `problems` | [part-1](part-1.md) |
 | `mail-accounts.tsx` | `MailAccounts` kartı, `Row`, `Account` türü | [part-2](part-2.md#mail-accountstsx-bağlı-adresler) |
 | `deploy-keys.tsx` | `DeployKeys` kartı, `scopes`, `problems`, `when`, `send` | [part-1](part-1.md) |

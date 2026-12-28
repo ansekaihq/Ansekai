@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
-import { getGame } from "@/lib/auth";
+import { getCurrentUser, getGame } from "@/lib/auth";
+import { planName } from "@/lib/billing";
 import { dictionaries } from "@/lib/i18n";
 import { getSite } from "@/lib/site";
 
@@ -8,6 +9,7 @@ import styles from "./game.module.css";
 import { GameMenu } from "./game-menu";
 import { DeleteGame } from "./delete-game";
 import { KeepOpen } from "./keep-open";
+import { GameJam } from "./settings/game-jam";
 
 export default function GameLayout({ children, params }: LayoutProps<"/dashboard/games/[gameId]">) {
   return (
@@ -42,6 +44,7 @@ async function Content({ params, children }: { params: Promise<{ gameId: string 
   }
 
   const words = dictionaries[site.language].dashboard;
+  const user = game.jams.length > 0 ? await getCurrentUser() : null;
 
   return (
     <>
@@ -50,6 +53,10 @@ async function Content({ params, children }: { params: Promise<{ gameId: string 
           <p>{words.gameLocked}</p>
           <KeepOpen gameId={gameId} label={words.keepOpen} failed={words.keepOpenFailed} />
         </div>
+        {/* The place of a jam opens it as well, and its own tab lies among what is off */}
+        {user && user.plan !== "unlimited" && (
+          <GameJam gameId={gameId} name={game.name} plan={planName(user.plan)} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />
+        )}
         <DeleteGame gameId={gameId} name={game.name} />
       </div>
       <fieldset className={styles.locked} disabled>

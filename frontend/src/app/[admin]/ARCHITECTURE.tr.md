@@ -18,7 +18,7 @@ proxy.ts (ara katman) ---> [admin]/<tab>/page.tsx (sunucu bileşeni)
    setup kartları Network    Users   Observe   AdminMetrics  bölüm 2 sekmeleri  StoresBehind
  (alerts,email, +AdminServers                                (docs, incidents, operations
   legal,payments +AdminRollout                                +Revenue, plan-requests,
-  +prices,security)                                           pre-registrations, GamePicker)
+  +prices,security)                                           pre-registrations, Jams, GamePicker)
    landing sekmesi: AdminHero (video-file.ts) + bölüm editörü
       \___________ her biri fetch("/api/admin/...", başlık X-Ansekai-Admin) ____________/
 ```

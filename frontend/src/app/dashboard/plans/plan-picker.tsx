@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { everyText, money, priceText, trialText, twelveMonthsText, type Interval, type Offers, type Subscription } from "@/lib/billing";
+import type { CustomPlan } from "@/lib/jams";
 import { plans, type PlanId } from "@/lib/site-data";
 
+import { PlanJams } from "./plan-jams";
 import styles from "./plans.module.css";
 
 type PlanPickerProps = {
@@ -13,10 +15,11 @@ type PlanPickerProps = {
   subscription: Subscription | null;
   yearly: boolean; // Paddle sells years too
   offers: Offers | null; // Prices and trials as Paddle sells them
+  custom: CustomPlan | null; // Game jams give the account more, then none of the three is all it has
 };
 
 // Every change goes through the payment page, a plan never changes with one click
-export function PlanPicker({ current, subscription, yearly, offers }: PlanPickerProps) {
+export function PlanPicker({ current, subscription, yearly, offers, custom }: PlanPickerProps) {
   const [interval, pickInterval] = useState<Interval>(subscription?.interval ?? "month");
   const currentIndex = plans.findIndex((plan) => plan.id === current);
 
@@ -38,13 +41,13 @@ export function PlanPicker({ current, subscription, yearly, offers }: PlanPicker
           const active = plan.id === current && (free || !subscription || subscription.interval === interval);
           // A trial is for a first subscription
           const trial = free || subscription ? "" : trialText(offers?.[plan.id]?.[interval]?.trial ?? null);
-          const label = active ? "Your plan" : index > currentIndex ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
+          const label = active ? (custom ? "Yours, with a jam beside it" : "Your plan") : index > currentIndex ? `Upgrade to ${plan.name}` : `Move to ${plan.name}`;
 
           return (
-            <li key={plan.id} className={`${styles.plan} ${plan.id === current ? styles.active : ""}`}>
+            <li key={plan.id} className={`${styles.plan} ${plan.id === current && !custom ? styles.active : ""}`}>
               <h2>
                 {plan.name}
-                {plan.id === current && <span>Current plan</span>}
+                {plan.id === current && !custom && <span>Current plan</span>}
               </h2>
               {/* A trial strikes the price through: nothing for its time, the price after it */}
               <p className={styles.price}>
@@ -74,6 +77,8 @@ export function PlanPicker({ current, subscription, yearly, offers }: PlanPicker
           );
         })}
       </ul>
+
+      {custom && <PlanJams custom={custom} current={current} />}
 
       <p className={styles.billing}>
         {subscription && "A subscription keeps its plan until it ends. To move to another plan or to yearly, cancel it above: you keep it until the end of the period, then you can pick a new one. "}

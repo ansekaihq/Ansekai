@@ -482,6 +482,12 @@
   font-size: 0.85rem;
 }
 
+.gameName .forJam {
+  margin-left: 0.7rem;
+  color: var(--brand);
+  font-weight: 600;
+}
+
 .gameName .down {
   color: #b83a3a;
   font-weight: 600;

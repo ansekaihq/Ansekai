@@ -18,7 +18,7 @@ proxy.ts (middleware) ---> [admin]/<tab>/page.tsx (server component)
    setup cards  Network     Users   Observe   AdminMetrics  part-2 tabs  StoresBehind
  (alerts,email, +AdminServers                                (docs, incidents, operations
   legal,payments +AdminRollout                                +Revenue, plan-requests,
-  +prices,security)                                           pre-registrations, GamePicker)
+  +prices,security)                                           pre-registrations, Jams, GamePicker)
    landing tab: AdminHero (video-file.ts) + section editor
       \___________ each fetch("/api/admin/...", header X-Ansekai-Admin) ____________/
 ```

@@ -23,7 +23,8 @@ Next request handler
    v
 src/proxy.ts  (not run for api/, oauth/, mcp, _next/, static files)
    |  fetchSite()  -> GET backend /api/site
-   |  setup? role? public? landing? admin path?
+   |  setup? role? public? landing? jam? admin path?
+   |  fetchJam()   -> GET backend /api/jam (only for /jam/<name>)
    |  adminState() -> GET backend /api/admin/state
    v
 page renders   (or 404 rewrite / redirect)
@@ -121,10 +122,10 @@ Next 16 bu dosyaya `proxy` der (eskiden "middleware"). Sayfalar çizilmeden önc
 `"/_/missing"`: hiçbir sayfanın sahip olmadığı bir yol. Buraya rewrite etmek, 404 durumuyla normal 404 sayfasını verir; böylece gizli bir şey bir yazım hatasıyla aynı görünür.
 
 #### `pages` (sabit, Set)
-Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
+Kendi gerçek sayfası olan ilk yol parçaları: boş (ana sayfa), `dashboard`, `login`, `connect`, `jam`, `setup`, `share-image`, `robots.txt`, `sitemap.xml`, `sitemaps`, `llms.txt`, `manifest.webmanifest`, `terms`, `privacy`, `refunds`. Bunların dışındaki her tek ilk parça gizli yönetici yolu sayılır.
 
 #### `adminPages` (sabit, Set)
-Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `incidents`, `operations`, `observe`, `stats`.
+Yönetici ana adresinin altındaki ikinci parçalar: `setup`, `landing`, `docs`, `network`, `users`, `pre-registrations`, `plan-requests`, `jams`, `incidents`, `operations`, `observe`, `stats`.
 
 #### `proxy(request)` (dışa aktarılan, async)
 Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:
@@ -135,11 +136,12 @@ Parametre: bir `NextRequest`. Bir `NextResponse` döndürür. Karar sırası:
 5. `!site.public && !site.local`: 404 rewrite (internete kapalı özel site).
 6. Yol `/` ve landing sayfası yok: `/login`'e yönlendir.
 7. Yolu parçala. İlk parça `pageGroups` içindeyse (`engines`, `compare`, `guides`) ve iki ya da daha çok parça varsa: `pagePaths` içinde olmayan bir yol ya da açılış sayfası kapalı bir site 404 rewrite alır. Bilinen bir sayfa `next.config.ts` içindeki önbellek başlığıyla geçer; `listed(site)` false ise `X-Robots-Tag: noindex, nofollow` da eklenir: bu sayfalar, sitenin bulunmak isteyip istemediği bilinmeden önce derlenir. Site herkese açık değilse, yani onu yalnızca bu makine görüyorsa, sayfa `private, no-store` alır: öndeki bir önbellek onu internete verirdi. `/guides` gibi tek parça bir sayfa değildir ve sonraki kontrole gider.
-8. İlk parça varsa ve `pages` içinde değilse VE (tek parça ise YA DA tam iki parça ise ve ikincisi `adminPages` içindeyse): `adminState(parts[0], cookie, client)` çağrılır (`GET /api/admin/state`, `x-ansekai-admin` başlığı yola ve ziyaretçinin çerezine ayarlanır). null dönerse (yanlış yol, giriş yapılmamış, hata) 404 rewrite.
-9. Aksi halde `NextResponse.next()`.
-Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her istekte `fetchSite` çağrılır; yani gezinme başına bir backend çağrısı (yönetici yollarında bir tane daha). Sınır durumu: üç ya da daha fazla parça, ya da ikinci parçası `adminPages` içinde olmayan iki parçalı bir yol burada kontrol edilmez (Next'e düşer; orada sayfalar ya da 404 devreye girer). Yeni bir yönetici alt sayfası `adminPages`'e eklenmelidir: eklenmezse sayfa yine kendisi `adminState` sorar ve bir şey göstermez, ama bir tahmin her zamanki 404 yerine yönetici tarafının başlığını taşıyan bir 200 alır.
+8. İlk parça `jam` ise: yalnızca temiz bir adla `/jam/<ad>` (`isSlug`) devam eder, o da `fetchJam(ad, client)` böyle bir jam olmadığını söylemezse. Geri kalan her şey 404 rewrite alır. 404 buradan gelmek zorundadır, sayfa jam'ini bilmeden yola çıkar. Bkz. [bir jam'in sayfası](../frontend-jams/part-1.md#bir-jamin-sayfası).
+9. İlk parça varsa ve `pages` içinde değilse VE (tek parça ise YA DA tam iki parça ise ve ikincisi `adminPages` içindeyse): `adminState(parts[0], cookie, client)` çağrılır (`GET /api/admin/state`, `x-ansekai-admin` başlığı yola ve ziyaretçinin çerezine ayarlanır). null dönerse (yanlış yol, giriş yapılmamış, hata) 404 rewrite.
+10. Aksi halde `NextResponse.next()`.
+Yönlendirmeler ve rewrite'lar `new URL(..., request.url)` ile kurulur. Her istekte `fetchSite` çağrılır; yani gezinme başına bir backend çağrısı (yönetici yollarında ve bir jam'in sayfasında bir tane daha). Sınır durumu: üç ya da daha fazla parça, ya da ikinci parçası `adminPages` içinde olmayan iki parçalı bir yol burada kontrol edilmez (Next'e düşer; orada sayfalar ya da 404 devreye girer). Yeni bir yönetici alt sayfası `adminPages`'e eklenmelidir: eklenmezse sayfa yine kendisi `adminState` sorar ve bir şey göstermez, ama bir tahmin her zamanki 404 yerine yönetici tarafının başlığını taşıyan bir 200 alır.
 
-`proxy`'nin kullandığı `@/lib/site-fetch` yardımcıları (bu dosya bu parçanın dışında, yalnızca özet): `fetchSite(client)`, backend OK olmayan bir durumla ya da geçersiz JSON ile yanıt verdiğinde de `fallbackSite` döndürür, yanıtı `fallbackSite` üzerine birleştirir ve `language` bilinen bir dil değilse onu `"en"` yapar. `backendHeaders(client)`, `x-ansekai-frontend` (sır) ve `x-ansekai-client` döndürür, ama yalnızca `client` null değilse; istemci yoksa ikisini de göndermez ve backend çağrıyı yabancı sayar. `adminState(path, cookie, client)`, OK yanıtta ayrıştırılmış JSON'u döndürür, aksi halde `null`.
+`proxy`'nin kullandığı `@/lib/site-fetch` yardımcıları (bu dosya bu parçanın dışında, yalnızca özet): `fetchSite(client)`, backend OK olmayan bir durumla ya da geçersiz JSON ile yanıt verdiğinde de `fallbackSite` döndürür, yanıtı `fallbackSite` üzerine birleştirir ve `language` bilinen bir dil değilse onu `"en"` yapar. `backendHeaders(client)`, `x-ansekai-frontend` (sır) ve `x-ansekai-client` döndürür, ama yalnızca `client` null değilse; istemci yoksa ikisini de göndermez ve backend çağrıyı yabancı sayar. `adminState(path, cookie, client)`, OK yanıtta ayrıştırılmış JSON'u döndürür, aksi halde `null`. `fetchJam(slug, client)`, `GET /api/jam` sorar: `null` böyle bir jam yok, `undefined` şu anda söylenemiyor demektir, o zaman sayfa devam eder.
 
 #### `config` (dışa aktarılan, Next matcher)
 Şunları atlayan bir regex'li `matcher`: `api/`, `oauth/`, `mcp` (tam eşleşme), `.well-known/oauth-`, `_next/`, `characters/`, `models/`, `landing/`, `worlds/` ve `draco/` altındaki dosyalar, `logo.svg` ve `icon.svg`. Neden: API, OAuth ve MCP'nin backend'de kendi kapısı vardır ve herkese açık dosyalar yalnızca resim, video ya da modeldir. Dosya, noktalı bir addır: `/models/users` her yol gibi proxy'den geçer. `favicon.ico` yoktur, bu yüzden atlanmaz ve eksik bir sayfadır; atlansaydı kapalı bir sitede bile ona `[admin]` rotası cevap verirdi.

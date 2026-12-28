@@ -6,10 +6,12 @@ import { Suspense } from "react";
 import { SpendLimit } from "@/components/billing/spend-limit";
 import { CostsView } from "@/components/costs/costs-view";
 import { getBilling, getCosts, getCurrentUser, getGame } from "@/lib/auth";
+import { planName } from "@/lib/billing";
 
 import { DeleteGame } from "../delete-game";
 import styles from "../game.module.css";
 import { DeployKeys } from "./deploy-keys";
+import { GameJam } from "./game-jam";
 import { MailAccounts } from "./mail-accounts";
 import { RoomRegions } from "./room-regions";
 import own from "./settings.module.css";
@@ -20,6 +22,7 @@ export const metadata: Metadata = {
 
 const tabs = [
   { id: "general", label: "General" },
+  { id: "jam", label: "Game jam" },
   { id: "regions", label: "Room regions" },
   { id: "mail", label: "Mail" },
   { id: "keys", label: "Deploy keys" },
@@ -43,8 +46,9 @@ async function Settings({ params, searchParams }: { params: Promise<{ gameId: st
   const [{ gameId }, { tab: asked }] = await Promise.all([params, searchParams]);
   const [game, billing, user] = await Promise.all([getGame(gameId), getBilling(), getCurrentUser()]);
 
-  // Nothing costs anything on a server that lifted every limit
-  const shown = tabs.filter((one) => one.id !== "costs" || user?.plan !== "unlimited");
+  // Nothing costs anything on a server that lifted every limit, and only who is in a game jam has one to pick
+  const limited = user?.plan !== "unlimited";
+  const shown = tabs.filter((one) => (one.id === "costs" ? limited : one.id === "jam" ? limited && game && game.jams.length > 0 : true));
   const tab = shown.find((one) => one.id === asked)?.id ?? "general";
 
   if (!game) {
@@ -91,6 +95,7 @@ async function Settings({ params, searchParams }: { params: Promise<{ gameId: st
           <DeleteGame gameId={game.id} name={game.name} />
         </>
       )}
+      {tab === "jam" && user && user.plan !== "unlimited" && <GameJam gameId={game.id} name={game.name} plan={planName(user.plan)} jam={game.jam} jams={game.jams} planLimits={game.planLimits} planFull={game.planFull} />}
       {tab === "regions" && <RoomRegions gameId={game.id} />}
       {tab === "mail" && <MailAccounts gameId={game.id} />}
       {tab === "keys" && <DeployKeys gameId={game.id} />}

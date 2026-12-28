@@ -4,7 +4,7 @@
 
 Ansekai bir oyun backend'idir (oyunlar için hesapları, odaları, scriptleri ve veriyi barındıran bir servis). Web sitesinde gizli bir admin alanı vardır. Bu alanın adresi gizli bir kelimeyle başlar, buna "admin path" (admin yolu) denir (örneğin `/some-secret/docs`). Kodda klasör `frontend/src/app/[admin]` olarak durur ve `[admin]`, bu gizli kelimeyi tutan Next.js dinamik segmentidir (dynamic segment).
 
-Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen yedi client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar ve gelir. İkincisi, her admin sekme adresi için bir tane olan on iki küçük `page.tsx` dosyası. Bu sayfaların her biri yalnızca çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx` içinde, bölüm 1'de) bir `tab` adıyla çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'dedir.
+Bu bölüm iki tür dosyayı kapsar. Birincisi, her biri bir admin sekmesini (ya da sekmenin bir parçasını) çizen yedi client bileşeni: docs editörü, oyun seçici, olaylar (incidents), operasyonlar ("stores behind" bannerı ile birlikte), plan istekleri, ön kayıtlar ve gelir. İkincisi, her admin sekme adresi için bir tane olan on üç küçük `page.tsx` dosyası. Bu sayfaların her biri yalnızca çağıranın gerçekten admin olduğunu kontrol eder ve ortak `AdminPanel` bileşenini (`admin-panel.tsx` içinde, bölüm 1'de) bir `tab` adıyla çizer. Büyük iskelet, sekme çubuğu ve diğer sekmeler bölüm 1'dedir.
 
 Her bileşen sunucuyla aynı şekilde konuşur. `fetch("/api/admin/...")` çağırır ve her zaman `X-Ansekai-Admin` başlığını (header) değer olarak admin yoluyla gönderir. Bu başlık olmadan sunucu reddeder. Ekrandaki yazılar `words` prop'u ile gelir; bu, üst bileşenin seçtiği çeviri sözlüğünün (İngilizce ya da Türkçe) bir dilimidir. CSS, CSS modüllerinden gelir (sınıf adları dosya başına benzersiz yapılan bir `.module.css` dosyası).
 
@@ -22,6 +22,7 @@ browser opens /<admin>/<tab>
    |    tab=docs               -> <DocsEditor>
    |    tab=pre-registrations  -> <PreRegistrations>
    |    tab=plan-requests      -> <PlanRequests>
+   |    tab=jams               -> <Jams> (frontend-jams)
    |    tab=incidents          -> <Incidents>
    |    tab=operations         -> <Revenue> + <Operations>
    |    every tab except operations -> <StoresBehind> banner
@@ -241,6 +242,7 @@ Bu sayfaların hepsi `state.secondStep` değerini de kontrol eder. `false` ise (
 | `[admin]/page.tsx` | `site` |
 | `[admin]/docs/page.tsx` | `docs` |
 | `[admin]/incidents/page.tsx` | `incidents` |
+| `[admin]/jams/page.tsx` | `jams` |
 | `[admin]/landing/page.tsx` | `landing` |
 | `[admin]/network/page.tsx` | `network` |
 | `[admin]/observe/page.tsx` | `observe` |

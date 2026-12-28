@@ -110,6 +110,7 @@ Pure rendering. `content` is the landing content (renamed `c`), `docsUrl` is the
    - **Pricing** (`#pricing`): `PricingPlans`. Plan ids and featured flags come from the static list `plans` in `lib/site-data` by index (`plans[index]?.id`, `Boolean(plans[index]?.featured)`). `offers` is passed only when `offers?.enabled`. `yearly` is true when payments are enabled and any plan has a `"year"` interval.
    - **FAQ** (`#faq`): `Faq`.
    - **Closing** (`c.closing`): a title and another `StartLink` (label `c.closing.button`, open text `c.nav.open`).
+   After the three steps come the game jams the admin shows on the landing, `JamCards` with what `fetchShownJams` read, only when there is one ([frontend-jams](../frontend-jams/part-1.md#the-strips-on-the-landing)).
 4. **Footer** (`c.footer.visible`): `PageLinks` from `components/pages/page-links.tsx`, the same foot that the engine pages, comparisons and guides have. It gets the language, the docs address and whether the pricing section is shown (`pricing={c.pricing.visible}`, else its link would lead nowhere). It draws the logo, the links of the site, every page of `lib/pages` in three groups and the legal links. The optional note and the credit of the content are its children, small print below them.
 
 Edge cases: the section ids in the nav must match the section ids below. The Physics section has an id `physics` but no nav link. `connections`, `network`, `files`, `testing`, `engines`, `demos`, `stories` also have no nav link.

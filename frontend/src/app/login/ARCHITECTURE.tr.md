@@ -31,7 +31,7 @@ Giriş veya kayıt:
 submit -> send(firstPath, {email,password,displayName[,acceptTerms]})
   answer.secondFactor -> adım "second" -> POST /api/auth/login/second {ticket,code}
                          (CodeBoxes altıncı rakamda kendisi gönderir; kurtarma modu: metin alanı ve düğme)
-  answer.code         -> adım "code"   -> POST {firstPath}/code {ticket,code}
+  answer.code         -> adım "code"   -> POST {firstPath}/code {ticket,code[,jam,jamCode]}
   durum 202           -> "bekliyor" kartı (ön kayıt)
   response.ok         -> irisNavigate(takeReturn() ?? "/dashboard")
   hata                -> words.errors[answer.error] ?? words.fallback
@@ -73,7 +73,7 @@ Bu modülde yok. Yalnızca tarayıcının olay döngüsü var. `fetch` sürerken
 ## Güvenlik sınırları
 
 - Güvenir: tüm kararlar için arka uca. Form yalnızca cevaplarını izler.
-- İstemcide denetler: `safeReturn` (yalnızca `^/connect\?request=[0-9a-f-]{36}$`), `second` sorgusu `^[0-9a-f]{64}$` olmalı. Bu, açık yönlendirmeye (open redirect) karşı korumadır.
+- İstemcide denetler: `safeReturn` (yalnızca `/connect?request=<uuid>`, `?code=` olan ya da olmayan `/jam/<ad>` ve `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams`, bkz. [return-to.ts](../../../../guide/tr/frontend-lib/part-2.md#export-function-safereturnvalue)), `second` sorgusu `^[0-9a-f]{64}$` olmalı. Bu, açık yönlendirmeye (open redirect) karşı korumadır.
 - Girdi sınırları (`maxLength`, `minLength`, `pattern`) sadece tarayıcı öznitelikleridir, kapı değildir. Arka uç da denetlemelidir.
 - Şifre React durumu dışında saklanmaz; forgot ve 202 sonrası temizlenir.
 - `{email}` içeren metinler HTML olarak değil, React metni olarak eklenir.

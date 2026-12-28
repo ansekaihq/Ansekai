@@ -22,7 +22,7 @@ const nextConfig: NextConfig = {
       // Models, the characters, the logo and the pictures of the landing and its pages change rarely, a visitor who comes back doesn't fetch them again for a week
       // They are files of the public folder without a word of any account in them, so a cache in front may keep them as well
       // Only names with a dot: /models/users has no file, the admin side would answer it and no cache may keep that
-      ...["/(models|landing|worlds|characters)/(.*\\.[a-z0-9]+)", "/logo.svg"].map((source) => ({
+      ...["/(models|landing|worlds|jams|characters)/(.*\\.[a-z0-9]+)", "/logo.svg"].map((source) => ({
         source,
         headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
       })),

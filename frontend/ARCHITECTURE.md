@@ -6,7 +6,7 @@ Scope: `server.mjs`, `src/proxy.ts`, `next.config.ts`, `package.json` in `Anseka
 
 - `server.mjs`: node `http` server that hosts Next. Stamps headers.
 - Next request handler: applies `headers()` and `rewrites()` from `next.config.ts`.
-- `src/proxy.ts`: gate before pages. Uses `fetchSite` and `adminState` from `src/lib/site-fetch.ts`, the list of `src/lib/pages/index.ts` and `listed` from `src/lib/listing.ts`.
+- `src/proxy.ts`: gate before pages. Uses `fetchSite`, `fetchJam` and `adminState` from `src/lib/site-fetch.ts`, the list of `src/lib/pages/index.ts` and `listed` from `src/lib/listing.ts`.
 - The C++ backend (port 4000, or `ANSEKAI_BACKEND_URL`): the only thing the panel calls.
 
 ## Main data flow
@@ -27,6 +27,8 @@ proxy.ts (skipped by matcher for api/, oauth/, mcp, _next/, files of characters/
    |     "/" without landing -> redirect /login
    |     /engines/*, /compare/*, /guides/*: known page and landing on -> pass, next.config.ts sets Cache-Control for shared caches
    |       (+ X-Robots-Tag noindex when not listed, no-store when not public), else 404
+   |-- /jam/<name> -> fetchJam() ---> GET /api/jam
+   |     no such jam, or anything else below /jam -> 404
    |-- admin-shaped path -> adminState() ---> GET /api/admin/state (+cookie, x-ansekai-admin)
    |     null -> 404
    v
@@ -58,7 +60,7 @@ One node process, one event loop. No locks, no workers. Top-level `await app.pre
 
 ## Performance limits
 
-One backend call per navigation (`/api/site`), two on admin paths. Static models, the pictures and videos of the landing, the pictures of the pages, the characters and the logo are cached one week (`max-age=604800`, `stale-while-revalidate=86400`). The pages of `src/lib/pages` are plain HTML from the build; the proxy still asks whether the site is open, `next.config.ts` lets a cache in front keep them for a minute (`public, max-age=0, s-maxage=60`), and a 404 keeps `no-store`. A request of the router of Next (header `RSC`) gets `no-store` too: its answer is data or a redirect under the same address. The landing itself is rendered with every request, without `"use cache"`: React would still have to turn the kept result into HTML. (unclear: any measured numbers; none in code.)
+One backend call per navigation (`/api/site`), two on admin paths and on the page of a jam. Static models, the pictures and videos of the landing, the pictures of the pages, the characters and the logo are cached one week (`max-age=604800`, `stale-while-revalidate=86400`). The pages of `src/lib/pages` are plain HTML from the build; the proxy still asks whether the site is open, `next.config.ts` lets a cache in front keep them for a minute (`public, max-age=0, s-maxage=60`), and a 404 keeps `no-store`. A request of the router of Next (header `RSC`) gets `no-store` too: its answer is data or a redirect under the same address. The landing itself is rendered with every request, without `"use cache"`: React would still have to turn the kept result into HTML. (unclear: any measured numbers; none in code.)
 
 ## Tests
 

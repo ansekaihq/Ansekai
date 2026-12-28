@@ -31,7 +31,7 @@ Klasör `Ansekai/frontend/src/app/login`. İçinde dört dosya var: bir sunucu s
 - **İkinci faktör**: uygulaması olan hesaplar için doğrulayıcı uygulama kodu. Adım onu altı kutuda alır ve altıncı rakamda gönderir; kurtarma kodunun (kaydedilen 10 koddan biri) kendi düğmesi vardır.
 - **TOTP penceresi**: uygulama kodu saate göre 30 saniye yaşar; `CodeWindow` kaç saniye kaldığını gösterir.
 - **Ön kayıt (pre-registration)**: kayıt olmanın sadece bir istek bıraktığı site modu (HTTP 202), oturum açılmaz.
-- **Dönüş adresi**: `safeReturn` süzgecinden geçen `next` değeri (yalnızca `/connect?request=<uuid>`). `returnKey` anahtarıyla `sessionStorage` içinde tutulur.
+- **Dönüş adresi**: `safeReturn` süzgecinden geçen `next` değeri (yalnızca `/connect?request=<uuid>`, `?code=` olan ya da olmayan `/jam/<ad>` ve `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams`). `returnKey` anahtarıyla `sessionStorage` içinde tutulur.
 - **Iris**: panelin sayfa geçişi. `irisNavigate` koddan sayfadan çıkar.
 - **Sözlük**: tüm metinler `words` içinden gelir (`Dictionary["login"]`, İngilizce ve Türkçe).
 

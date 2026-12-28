@@ -32,6 +32,7 @@ client components --Paddle.js--> Paddle (card, tax)   Paddle --webhook--> backen
 | `page.tsx` | plans page gate and layout | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanspagetsx--the-plans-page-server-component) |
 | `plan-picker.tsx` | one box per plan, month/year switch | [part-1](part-1.md#ansekaifrontendsrcappdashboardplansplan-pickertsx--one-box-per-plan-client-component) |
 | `subscription-card.tsx` | subscription box, portal, cancel, resume, usage charges | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanssubscription-cardtsx--the-subscription-box-client-component) |
+| `plan-jams.tsx` | the game jams of the account, below the plans | [frontend-jams](../frontend-jams/part-1.md#the-jams-on-the-page-plan) |
 | `plans.module.css` | styles of the three above | [part-1](part-1.md#ansekaifrontendsrcappdashboardplansplansmodulecss--styles-of-the-plans-page) |
 | `checkout/page.tsx` | checkout gate (redirects) | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanscheckoutpagetsx--checkout-gate-server-component) |
 | `checkout/checkout-form.tsx` | Paddle inline checkout, polling, free downgrade | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanscheckoutcheckout-formtsx--the-payment-page-client-component) |

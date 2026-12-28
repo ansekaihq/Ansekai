@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getBilling, getCurrentUser } from "@/lib/auth";
+import { getBilling, getCurrentUser, getJams } from "@/lib/auth";
 
 import { PlanPicker } from "./plan-picker";
 import styles from "./plans.module.css";
@@ -30,8 +31,24 @@ async function Plans() {
   return (
     <>
       {billing.enabled && <SubscriptionCard subscription={subscription} others={billing.otherSubscriptions} charges={billing.charges} offers={billing.offers} />}
-      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} />
+      <PlanPicker current={user.plan} subscription={subscription} yearly={yearly} offers={billing.enabled ? billing.offers : null} custom={user.custom ?? null} />
     </>
+  );
+}
+
+// Only while there is a jam to join, it gives a game more without a payment. Who is in one finds the way back to all of them here
+async function JamLine() {
+  const [answer, user] = await Promise.all([getJams(), getCurrentUser()]);
+
+  // A plan without a game limit has more than any jam gives
+  if (!user?.custom && (user?.gameLimit === null || !answer?.jams.some((jam) => jam.state === "open"))) {
+    return null;
+  }
+
+  return (
+    <p className={styles.jam}>
+      {user?.custom ? "Every game jam you join gives you one more game." : "Are you in a game jam? It gives you one more game with higher limits, for free until it ends."} <Link href="/dashboard/jams">See the jams</Link>
+    </p>
   );
 }
 
@@ -43,6 +60,9 @@ export default function PlansPage() {
 
       <Suspense fallback={null}>
         <Plans />
+      </Suspense>
+      <Suspense fallback={null}>
+        <JamLine />
       </Suspense>
     </div>
   );

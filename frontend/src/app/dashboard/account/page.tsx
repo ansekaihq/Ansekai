@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { SpendLimit } from "@/components/billing/spend-limit";
 import { Notifications } from "@/components/notifications/notifications";
 import { getBilling, getCurrentUser, getGames } from "@/lib/auth";
+import { jamNames } from "@/lib/jams";
 import { plans } from "@/lib/site-data";
 
 import styles from "./account.module.css";
@@ -28,7 +29,8 @@ async function Account() {
   // Only once somebody is signed in: without an account the list of games is an error and not an empty one
   const [billing, games] = await Promise.all([getBilling(), getGames()]);
 
-  const plan = user.plan === "unlimited" ? "Unlimited" : (plans.find((item) => item.id === user.plan)?.name ?? user.plan);
+  const named = plans.find((item) => item.id === user.plan)?.name ?? user.plan;
+  const plan = user.plan === "unlimited" ? "Unlimited" : user.custom ? `${named}, with ${jamNames(user.custom.jams)}` : named;
 
   return (
     <>

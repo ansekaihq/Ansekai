@@ -1,15 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { LegalLinks } from "@/components/legal/legal-links";
 
 
 import { irisNavigate } from "@/components/motion/iris-navigate";
 import type { Dictionary } from "@/lib/i18n";
-import { returnKey, safeReturn, takeReturn } from "@/lib/return-to";
+import { invitation, keptReturn, returnKey, safeReturn, takeReturn } from "@/lib/return-to";
 
 import styles from "./login.module.css";
 import { CodeBoxes, CodeWindow } from "./second-step";
@@ -20,13 +20,29 @@ type Step = "form" | "code" | "forgot" | "reset" | "second"; // A sign in and a 
 // What the auth routes answer, a step that mailed a code gives the ticket that goes with it
 type Answer = { error?: string; code?: { ticket: string; email: string }; secondFactor?: { ticket: string } } | null;
 
-export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words: Dictionary["login"]; mascot: string; signUpOpen: boolean; preRegistration: boolean }) {
+function subscribeNever() {
+  return () => {};
+}
+
+type AuthFormProps = { words: Dictionary["login"]; mascot: string; signUpOpen: boolean; preRegistration: boolean };
+
+// The page stays alive behind the others, a new visit starts with an empty form and in the mode its link asks for
+export function AuthForm(props: AuthFormProps) {
+  return <Form key={useRouter().bfcacheId} {...props} />;
+}
+
+function Form({ words, mascot, signUpOpen, preRegistration }: AuthFormProps) {
   const searchParams = useSearchParams();
   const redirectError = searchParams.get("error");
   const secondFromGoogle = /^[0-9a-f]{64}$/.test(searchParams.get("second") ?? "") ? (searchParams.get("second") as string) : ""; // Google sends an account with an authenticator app back here
   const waitingFromGoogle = redirectError === "pre_registration_pending";
 
-  const [mode, setMode] = useState<Mode>("signin");
+  // Who comes with the link of a game jam and its code gets in at once, a waitlist is not for them
+  const kept = useSyncExternalStore(subscribeNever, keptReturn, () => null);
+  const invited = invitation(safeReturn(searchParams.get("next")) ?? kept);
+  const waitlist = preRegistration && !invited;
+
+  const [mode, setMode] = useState<Mode>(signUpOpen && searchParams.get("mode") === "signup" ? "signup" : "signin");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -150,7 +166,7 @@ export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words
     } else if (step === "reset") {
       void send("/api/auth/reset", { ticket, code, password }, "reset");
     } else {
-      void send(`${firstPath}/code`, { ticket, code });
+      void send(`${firstPath}/code`, { ticket, code, ...(signingUp ? invited : null) });
     }
   }
 
@@ -370,7 +386,7 @@ export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words
         </form>
       ) : (
       <>
-      <h1 className={styles.title}>{signingUp ? (preRegistration ? words.preTitle : words.joinTitle) : words.backTitle}</h1>
+      <h1 className={styles.title}>{signingUp ? (waitlist ? words.preTitle : words.joinTitle) : words.backTitle}</h1>
 
       {waitingFromGoogle && (
         <p className={styles.notice} role="status">
@@ -383,13 +399,12 @@ export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words
           {words.signIn}
         </button>
         <button type="button" aria-pressed={signingUp} disabled={!signUpOpen} title={signUpOpen ? undefined : words.closedSignUp} onClick={() => changeMode("signup")}>
-          {preRegistration ? words.preRegister : words.create}
+          {waitlist ? words.preRegister : words.create}
         </button>
       </div>
 
       {/* The backend answers with a redirect to Google, so the browser has to leave this page */}
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a className={styles.google} href="/api/auth/google">
+      <a className={styles.google} href={`/api/auth/google${invited ? `?${new URLSearchParams(invited)}` : ""}`}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1Z" />
           <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.24 1.06-3.71 1.06-2.86 0-5.28-1.93-6.15-4.53H2.18v2.84A11 11 0 0 0 12 23Z" />
@@ -407,7 +422,7 @@ export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words
       </p>
 
       <form className={styles.form} onSubmit={submit}>
-        {signingUp && preRegistration && <p className={styles.hint}>{words.preHint}</p>}
+        {signingUp && waitlist && <p className={styles.hint}>{words.preHint}</p>}
 
         <div className={styles.collapse} data-open={signingUp}>
           <label className={styles.field}>
@@ -458,7 +473,7 @@ export function AuthForm({ words, mascot, signUpOpen, preRegistration }: { words
         {errorLine}
 
         <button className={`button ${styles.submit}`} type="submit" disabled={pending}>
-          {pending ? words.wait : signingUp ? (preRegistration ? words.preSend : words.create) : words.signIn}
+          {pending ? words.wait : signingUp ? (waitlist ? words.preSend : words.create) : words.signIn}
         </button>
       </form>
       </>

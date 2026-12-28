@@ -87,6 +87,8 @@ Values computed at the top of the render:
 - `redirectError`: the `error` query value. If it is set and not `pre_registration_pending`, the initial `error` state is `words.errors[redirectError] ?? words.fallback`.
 - `secondFromGoogle`: the `second` query value if it is exactly 64 lowercase hex characters, otherwise `""`. If set, the form starts at step `second` with that value as the ticket.
 - `waitingFromGoogle`: true when `error` is `pre_registration_pending` (a Google sign up that only left a request). Shows a notice on the first step instead of an error.
+- `invited`: the game jam and its code out of the return address (`invitation`, from `next` or from what is kept), or `null`. A sign up sends both along with the mailed code, the link to Google has them in its query. The backend then makes the account at once, also with pre-registration on.
+- `waitlist`: pre-registration is on and nobody is `invited`. Only then the form speaks of a request.
 
 State variables: `mode`, `displayName`, `email`, `password`, `showPassword`, `pending` (a request is in flight), `typingPassword` (password input focused; used for the mascot), `error`, `waitingFor` (email of a pre-registration that just went in), `step`, `ticket`, `codeFor` (email the code was sent to), `code`, `notice` (a green info line), `accepted` (terms checkbox), `recovery` (the second step takes a recovery code instead of the app code).
 
@@ -135,7 +137,7 @@ A `<p role="alert">` showing `error`. It has `key={error}` so a new message remo
 - The card, one of five views as listed above. The waiting card shows a check icon, `preDoneTitle`, `preDoneText` with `{email}` replaced, and a button `preBack` that clears `waitingFor` and goes to the sign in tab.
 - Mailed code views: the input `pattern="[0-9 ]{6,7}"`, `maxLength=7`, numeric. Buttons: send, "again" (disabled while pending), and "back" (goes to `forgot` from `reset`, otherwise to `form`).
 - The `second` view: title `words.secondTitle`; a lavender `.from` row with an icon and two lines: a phone icon, `secondOpen` and `secondApps` (small) plus `CodeWindow` (label `secondLeft`) on the right, or in recovery mode a key icon, `secondRecovery` and `secondRecoveryText` and no window. Under it `CodeBoxes` (label `secondDigits`, `disabled` while pending, `onFull` sends at once), or in recovery mode a text field labelled `secondRecovery` (`maxLength=24`, `autoComplete="off"`, placeholder `abcd-ef12-3456-7890`, `autoFocus`). Then the error line, a submit button `words.signIn` (`words.wait` while pending), and a `.links` row with "back" (to `form`) and a toggle `secondUseRecovery` / `secondUseApp` that flips `recovery` and clears the code and the error. No "again" button here. The `forgot` view has an email input (`type="email"`), a send button and a "back" button to `form`. `Site` (the type of `getSite()`) is defined in `lib/site-fetch.ts` and re-exported by `lib/site.ts`.
-- First step: title (pre-registration title, join title or "welcome back"), the Google notice, the tabs (`role="group"`; the sign up tab is `disabled` with a tooltip `closedSignUp` when `signUpOpen` is false; its label is `preRegister` or `create`), a plain `<a href="/api/auth/google">` (a full page navigation, because the backend redirects to Google; the eslint rule for html links is disabled on that line), the terms text with `LegalLinks`, a divider, then the form: optional hint (pre-registration), a collapsible name field (`data-open={signingUp}`, `tabIndex` -1 when closed so it cannot be focused), email (type `email` on sign up, `text` on sign in, because sign in accepts an email or a user name, label `emailOrName`), password, a "forgot" link (sign in only), the terms checkbox (sign up only, `required`), the error line, and the submit button.
+- First step: title (pre-registration title, join title or "welcome back"), the Google notice, the tabs (`role="group"`; the sign up tab is `disabled` with a tooltip `closedSignUp` when `signUpOpen` is false; its label is `preRegister` or `create`), a plain `<a href="/api/auth/google">`, with `?jam=&jamCode=` for who is `invited` (a full page navigation, because the backend redirects to Google), the terms text with `LegalLinks`, a divider, then the form: optional hint (pre-registration), a collapsible name field (`data-open={signingUp}`, `tabIndex` -1 when closed so it cannot be focused), email (type `email` on sign up, `text` on sign in, because sign in accepts an email or a user name, label `emailOrName`), password, a "forgot" link (sign in only), the terms checkbox (sign up only, `required`), the error line, and the submit button.
 
 ### `Ansekai/frontend/src/app/login/second-step.tsx` — six code boxes and the 30-second window
 
@@ -160,7 +162,7 @@ One line: the CSS module with the page layout, header/main, mascot and its ducke
 | Name | Value | Meaning |
 |---|---|---|
 | `returnKey` | `"ansekai-return"` | sessionStorage key that keeps the return address (from `@/lib/return-to`) |
-| safe return pattern | `^/connect\?request=[0-9a-f-]{36}$` | only the consent page of a program may be a return address |
+| safe return patterns | `^/connect\?request=[0-9a-f-]{36}$`, `/jam/<name>` with or without `?code=`, `/dashboard/jams` with or without `?jam=` and `&code=` | only the consent page of a program, the page of a game jam and the game jams of the panel may be a return address |
 | `second` query pattern | `^[0-9a-f]{64}$` | what a valid Google second-factor ticket looks like |
 | password length | min 8 (new password), max 128 | input attributes only |
 | mailed code | `[0-9A-Za-z \-]{8,10}`, max 10 chars | eight letters and digits, a space or a dash in between, e.g. `K7QM 4TXP` |
@@ -186,7 +188,7 @@ One line: the CSS module with the page layout, header/main, mascot and its ducke
 - A ticket in the URL (`second`) is removed by `replaceState`, but it is read first during render; keep that order.
 - `sessionStorage` can throw (private mode); both reads and writes are in try/catch. Keep that.
 - Words with `{email}` are replaced with `String.replace` on the first occurrence only.
-- The sign up tab text: with pre-registration the label and button change, and the backend answers 202 instead of a session.
+- The sign up tab text: with pre-registration the label and button change, and the backend answers 202 instead of a session. Not for who came with the code of a game jam (`waitlist`).
 - `useSearchParams` in a client component needs the parent `Suspense`, which `page.tsx` provides.
 - `Image` is `priority`, its `alt` comes from the server page with the words.
 - This Next.js version differs from the usual one (see `Ansekai/frontend/AGENTS.md`): `searchParams` is a Promise and `PageProps<"/login">` is used; read `node_modules/next/dist/docs/` before changing page conventions.

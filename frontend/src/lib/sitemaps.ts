@@ -10,5 +10,5 @@ export function escape(text: string): string {
 }
 
 // The parts of the sitemap of the site, the index names each of them
-export const sitemapParts = ["pages", "legal"] as const;
+export const sitemapParts = ["pages", "jams", "legal"] as const;
 export type SitemapPart = (typeof sitemapParts)[number];

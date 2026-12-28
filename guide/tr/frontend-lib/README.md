@@ -60,6 +60,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | `i18n.ts` | Panelin tüm metinleri İngilizce ve Türkçe, `Language`, `isLanguage` | [part-1](part-1.md#ansekaifrontendsrclibi18nts--sitenin-ingilizce-ve-türkçe-metinleri) |
 | `initials.ts` | Resmi olmayan hesap için iki harf | [part-1](part-1.md#ansekaifrontendsrclibinitialsts--avatar-için-harfler) |
 | `known-apps.ts` | MCP ile bağlanan yapay zekâ uygulamalarının logoları, `knownApp` | [part-1](part-1.md#ansekaifrontendsrclibknown-appsts--yapay-zekâ-uygulamalarının-logoları) |
+| `jams.ts`, `jam-scenes.ts` | Game jam'lerin tipleri ve metinleri, resimleri | [frontend-jams](../frontend-jams/part-1.md#libjamsts) |
 | `landing.ts` | Açılış sayfasının her kelimesi, iki dil, ve yönetici düzenlemelerinin birleştirilmesi | [part-2](part-2.md#frontendsrcliblandingts--açılış-sayfasının-her-kelimesi-ingilizce-ve-türkçe-ve-birleştirme-mantığı) |
 | `legal.ts` | Şartlar, gizlilik ve iade metni, iki dil, `legalVersion`, `legalText` | [part-2](part-2.md#frontendsrcliblegalts--kullanım-şartları-gizlilik-politikası-ve-iade-politikası-ingilizce-ve-türkçe) |
 | `listing.ts` | `publicOffers`, `listed`, `monthlyPrice` | [part-2](part-2.md#frontendsrcliblistingts--paddleın-ne-sattığı-ve-arama-motorlarının-siteyi-listeleyip-listeleyemeyeceği) |
@@ -69,7 +70,7 @@ Bölüm 1 [part-1.md](part-1.md), bölüm 2 [part-2.md](part-2.md). Başlıklar�
 | `pages/` | Motor sayfaları, karşılaştırmalar ve rehberler: liste, içerikleri, tipleri ve her birinin yeri (resimler ve renkler) | [part-2](part-2.md#frontendsrclibpages-motor-sayfaları-karşılaştırmalar-ve-rehberler) |
 | `paddle.ts` | `loadPaddle`, `onPaddleEvent`, ödeme tipleri | [part-2](part-2.md#frontendsrclibpaddlets--paddlejsi-yükler-ve-olaylarını-paylaşır) |
 | `ping.ts` | `timePing`, `speedOf` | [part-2](part-2.md#frontendsrclibpingts--bu-tarayıcıdan-bir-sunucuya-ping-ölçer) |
-| `return-to.ts` | `safeReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--bir-oturum-açmanın-devam-ettiği-yer) |
+| `return-to.ts` | `safeReturn`, `invitation`, `keptReturn`, `takeReturn`, `returnKey` | [part-2](part-2.md#frontendsrclibreturn-tots--bir-oturum-açmanın-devam-ettiği-yer) |
 | `site-data.ts` | `siteDescription`, `pictureAlt`, demo resimler, grafik sayıları, `plans`, `planStats`, `codeSamples` | [part-2](part-2.md#frontendsrclibsite-datats--resimler-grafik-sayıları-plan-tablosu-kod-örnekleri) |
 | `site-fetch.ts` | `Site`, `fetchSite`, `adminState`, `adminNetwork`, `backendHeaders`, `fallbackSite` | [part-2](part-2.md#frontendsrclibsite-fetchts--backende-site-ve-yönetici-durumunu-sorar) |
 | `site.ts` | Sayfa tarafı `getSite`, `siteOrigin`, `originOf` | [part-2](part-2.md#frontendsrclibsitets--fetchsiteın-sayfa-tarafı-sürümü) |
@@ -90,7 +91,7 @@ Her bölüm dosyası ayrıca üç bölümle biter: "Ayarlar, sabitler ve limitle
 - **Açılış metni birleştirme.** Yönetici sadece değişeni kaydeder (`changedFrom`); sayfa onu varsayılanların üstüne koyar (`merge`, `landingContent`).
 - **Plan sayıları birçok yerde durur** (`landing.ts`, `site-data.ts`, `legal.ts`, backend) ve birbirini güncellemez.
 - **Güvenli Markdown.** `markdown.ts` ham HTML'i kaçırır (escape) ve link ile resim adreslerini izin listesine bağlar.
-- **Dönüş adresi.** Girişten sonra tek izinli hedef `/connect?request=<uuid>`'dir (`safeReturn`).
+- **Dönüş adresi.** Girişten sonra yalnızca üç hedefe izin vardır (`safeReturn`): `/connect?request=<uuid>`, `?code=` olan ya da olmayan `/jam/<ad>` ve `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams`.
 
 ## Yeni gelen için okuma sırası
 

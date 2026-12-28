@@ -150,7 +150,7 @@ The biggest file. It defines `AdminPanel` (exported, used by every `page.tsx` in
 Imports worth noting: CSS modules `admin.module.css` (`styles`), `../dashboard/dashboard.module.css` (`panel`, the page frame shared with the player dashboard) and `../dashboard/games/[gameId]/game.module.css` (`game`, reused for lists, stats, pager and row menus). It reuses `DashboardNav`, `SignOutButton`, `Logo`, `SideMenu`, `Segmented`, `SwitchRow`, `ConfirmDialog`, `MoreIcon`, `Arrow`.
 
 #### `type Tab`
-Union of the twelve tabs: setup, site, landing, docs, network, users, pre-registrations, plan-requests, incidents, operations, observe, stats. Each `page.tsx` passes its own value.
+Union of the thirteen tabs: setup, site, landing, docs, network, users, pre-registrations, plan-requests, jams, incidents, operations, observe, stats. Each `page.tsx` passes its own value.
 
 #### `type Observed`
 Shape of `/api/admin/observe`: `server` (name, role, region, software version, `format`, uptime seconds), `games` (counts: active, pending, deleted, purged, held, homeNotTold), `accounts` (total, suspended, banned), `scylla` (enabled, connected, lastShared; ScyllaDB is the replicated database for usage and logs), `members` (each with name, role, region, self, status, software, games, and for other servers optional `calls`: total, failed, averageMs, inFlight, leftAlone, lastFailure). `format` is the version number of the data format; "home" in `homeNotTold` is the node that is the home of a game (unclear: this file does not define "home"; the label is `notTold`).
@@ -224,13 +224,13 @@ The exported shell. `state` is `AdminState` from `@/lib/site-fetch`; `network` i
 - `changeSection(id, value)`: replaces one section in `content` and clears `status`.
 - `saveSetup()`: POST `/api/admin/setup` with language, public, landing, region, name. The admin account is not touched. If the server answers an error code known in `words.setupErrors`, that text is shown.
 - `saveContent()`: stores only what differs from the defaults: `changedFrom(defaultContent[editing], content) ?? {}` under the language key, then POST `/api/admin/content` `{ content: next }`; on success updates `stored`.
-- Render: header (`Logo`, `DashboardNav`, `SignOutButton`), `SideMenu` with two groups (site, setup, landing, docs; then network, users, pre-registrations, plan-requests, incidents, operations, observe, stats), a title and lead chosen by `tab`, the missing-email banner (every tab but setup), `StoresBehind` (every tab but operations), and then the tab body:
-  - docs: `DocsEditor`; pre-registrations: `PreRegistrations`; plan-requests: `PlanRequests` (open flag from `state.planRequests`); incidents: `Incidents`; operations: `Revenue` and `Operations`; users: `Users`; observe: `Observe`; stats: `AdminMetrics` (all from part 2 except the last three).
+- Render: header (`Logo`, `DashboardNav`, `SignOutButton`), `SideMenu` with two groups (site, setup, landing, docs; then network, users, pre-registrations, plan-requests, jams, incidents, operations, observe, stats), a title and lead chosen by `tab`, the missing-email banner (every tab but setup), `StoresBehind` (every tab but operations), and then the tab body:
+  - docs: `DocsEditor`; pre-registrations: `PreRegistrations`; plan-requests: `PlanRequests` (open flag from `state.planRequests`); jams: `Jams` (see [frontend-jams](../frontend-jams/part-1.md#the-page-of-the-admin)); incidents: `Incidents`; operations: `Revenue` and `Operations`; users: `Users`; observe: `Observe`; stats: `AdminMetrics` (all from part 2 except `Jams` and the last three).
   - setup: `AdminEmail`, `AdminSecurity`, `AdminAlerts`, `AdminPayments`, `AdminLegal`, then a card with language, access (local or public), landing switch, region (`maxLength` 40), server name (disabled when `state.nameLocked`), role text, save.
   - network: `Network`.
   - site: switches `signIn`, `signUp`, `preRegistration`, `unlimited`; inputs `docsUrl` and `heartbeatUrl` (both `type=url`, `maxLength` 300, trimmed on change); shows the admin path as `/<adminPath>`; save posts all of `settings` to `/api/admin/settings`.
   - landing: if `settings.landing` is off, a note; otherwise `AdminHero` with the hero section of the language that is being edited, then language switch, save, and an ordered list of `sectionOrder`. Each section has an expander (preview), a visibility switch (`role="switch"`), and when open a `Field` tree wrapped in `AdminPathContext` (gives `GamePicker` the admin path), and a reset button that restores the default text but keeps the visibility.
-Callers: each `page.tsx` of the folder (`docs`, `pre-registrations`, `incidents`, `landing`, root `page.tsx`, `users`, `operations`, `network`, `setup`, `plan-requests`, `stats`, `observe`).
+Callers: each `page.tsx` of the folder (`docs`, `pre-registrations`, `incidents`, `landing`, root `page.tsx`, `users`, `operations`, `network`, `setup`, `plan-requests`, `jams`, `stats`, `observe`).
 Gotcha: the tab title and lead are long nested ternaries. A new tab must be added to both.
 
 ### `Ansekai/frontend/src/app/[admin]/admin-payments.tsx` — Paddle on/off, sandbox or production, trials

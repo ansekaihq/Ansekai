@@ -1,17 +1,25 @@
+import { sceneOf, scenePicture } from "@/lib/jam-scenes";
+import { jamPage } from "@/lib/jams";
 import { legalPaths } from "@/lib/legal";
 import { listed } from "@/lib/listing";
 import { pages, siteAddress } from "@/lib/pages";
 import { worldOf } from "@/lib/pages/worlds";
 import { getSite, siteOrigin } from "@/lib/site";
+import { fetchShownJams } from "@/lib/site-fetch";
 import { escape, sitemapParts, xml, type SitemapPart } from "@/lib/sitemaps";
 
-// A part of the sitemap: the landing with its share image and the pages of lib/pages with their pictures, or every legal page in both languages, each pointing at the other
-export async function GET(_request: Request, { params }: { params: Promise<{ name: string }> }) {
+function missing() {
+  return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+// A part of the sitemap: the landing with its share image and the pages of lib/pages with their pictures, the game jams the landing names,
+// or every legal page in both languages, each pointing at the other
+export async function GET(request: Request, { params }: { params: Promise<{ name: string }> }) {
   const part = (await params).name.replace(/\.xml$/, "") as SitemapPart;
   const [site, origin] = await Promise.all([getSite(), siteOrigin()]);
 
   if (!sitemapParts.includes(part) || !listed(site)) {
-    return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    return missing();
   }
 
   const head = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
@@ -42,6 +50,28 @@ export async function GET(_request: Request, { params }: { params: Promise<{ nam
     });
 
     return xml(`${head}\n${[...page, ...entries].join("\n")}\n</urlset>`);
+  }
+
+  // A jam comes in once the admin puts it on the landing, and leaves with its end. Its address stands here without the code
+  if (part === "jams") {
+    const shown = await fetchShownJams(request.headers.get("x-ansekai-client"));
+
+    if (!shown || shown.jams.length === 0) {
+      return missing();
+    }
+
+    const entries = shown.jams.map((jam) =>
+      [
+        "  <url>",
+        `    <loc>${escape(`${origin}${jamPage(jam.slug)}`)}</loc>`,
+        "    <changefreq>daily</changefreq>",
+        "    <priority>0.8</priority>",
+        `    <image:image><image:loc>${escape(`${origin}${scenePicture(sceneOf(jam))}`)}</image:loc></image:image>`,
+        "  </url>",
+      ].join("\n"),
+    );
+
+    return xml(`${head}\n${entries.join("\n")}\n</urlset>`);
   }
 
   // The language of the site has the plain address, the other one ?lang=

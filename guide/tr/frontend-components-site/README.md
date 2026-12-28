@@ -34,6 +34,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `kumi-preview.tsx` | Çizilmiş Kumi düğüm grafiği (kartlar, teller, pinler) | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-previewtsx--bir-editör-penceresi-içinde-çizilmiş-kumi-grafiği) |
 | `kumi-tour.tsx` | KumiPreview'u `data-kumi-step` ile yöneten sekmeli tur | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-tourtsx--kumipreviewu-yöneten-sekmeli-tur) |
 | `lost-page.tsx` | 404, hata ve genel hata için ortak düzen | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelost-pagetsx--404-hata-ve-genel-hata-sayfaları-için-ortak-düzen) |
+| `jam-cards.tsx` | Ana sayfanın game jam'leri, açılan şeritler olarak | [frontend-jams](../frontend-jams/part-1.md#ana-sayfadaki-şeritler) |
 | `missing-page.tsx` | 404 sayfası: tarayıcının sorduğu yazılar ve doküman adresiyle `LostPage` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitemissing-pagetsx-sitenin-dilinde-404-sayfası) |
 | `network-status.tsx` | `/api/site/status` ile ping çubukları ve günlük uptime şeridi | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--canlı-ping-çubukları-ve-günlük-çalışma-süresi-uptime-şeridi) |
 | `physics-2d.tsx` | Canvas üzerinde Box2D (wasm) fiziğiyle yağmurlu sokak | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitephysics-2dtsx--box2d-ile-simüle-edilmiş-yağmurlu-gece-sokağı) |

@@ -28,7 +28,7 @@ type Unexplained = { region: string; day: string; minutes: number };
 type Draft = { id: string | null; kind: Kind; title: string; body: string; region: string; startedAt: string; endedAt: string; hidden: boolean };
 
 // The value of a datetime-local field in the time of this browser, and back to a moment for the server
-function localValue(iso: string) {
+export function localValue(iso: string) {
   const date = new Date(iso);
 
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

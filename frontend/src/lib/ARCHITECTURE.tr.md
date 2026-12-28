@@ -158,7 +158,7 @@ Neye güvenir:
 Neyi denetler:
 - `backendHeaders`, ziyaretçi yoksa hiçbir şey göndermez; `server.mjs`'siz bir istek backend için yabancıdır.
 - `getOAuthRequest` sadece `/^[0-9a-f-]{36}$/`'e uyan id'leri gönderir.
-- `safeReturn` sadece `^/connect\?request=[0-9a-f-]{36}$`'e izin verir.
+- `safeReturn` sadece üç biçime izin verir: `^/connect\?request=[0-9a-f-]{36}$`, `?code=` olan ya da olmayan `/jam/<ad>` ve `?jam=` ile `&code=` olan ya da olmayan `/dashboard/jams`. Ad ve kod, `jams.ts` içindeki `slugShape` ve `codeShape`'e uymalıdır.
 - `pages/` yalnızca sabitler tutar. Proxy `pages/index.ts` ve `listing.ts`'i içe alır, ikisi de başlık okuyamaz.
 - `hero.ts`, yöneticinin değerlerini bir `<style>` ve bir `<script>` içine koyar: oraya yalnızca UUID'ler, `#` ve altı hex harften oluşan bir renk ve 0 ile 100 arası bir sayı girer, `heroPick` de `<` karakterini kaçırır. Sunucu kaydetmeden önce aynısını denetler.
 - `markdown.ts` ham HTML'i kaçırır ve `safeSrc` ile `safeHref` izin listeleri kullanır.

@@ -47,7 +47,7 @@ A React Server Component. It is the only file that reads the game on the server.
 Next.js page metadata. Sets the browser tab title to "Settings · Ansekai". Read by Next.js only.
 
 #### `tabs` (constant)
-The five tabs with their id and label: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Costs is missing on a server that lifted every limit. The id stands in the address as `?tab=`, General has none.
+The six tabs with their id and label: `general` "General", `jam` "Game jam" (only for who is in a running game jam, see [frontend-jams](../frontend-jams/part-1.md#which-jam-a-game-is-for)), `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Costs is missing on a server that lifted every limit. The id stands in the address as `?tab=`, General has none.
 
 #### `createdOn(date: string)`
 Private helper. Turns an ISO date string into a long English date like "December 21, 2026", always in UTC so server and browser agree. Used once, for the "Created" fact.

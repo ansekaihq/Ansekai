@@ -32,6 +32,7 @@ client component --Paddle.js--> Paddle (kart, vergi)   Paddle --webhook--> backe
 | `page.tsx` | planlar sayfasının kapısı ve düzeni | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanspagetsx--planlar-sayfası-sunucu-bileşeni) |
 | `plan-picker.tsx` | her plan için kutu, aylık/yıllık anahtarı | [part-1](part-1.md#ansekaifrontendsrcappdashboardplansplan-pickertsx--her-plan-için-bir-kutu-istemci-bileşeni) |
 | `subscription-card.tsx` | abonelik kutusu, portal, iptal, devam, kullanım ücretleri | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanssubscription-cardtsx--abonelik-kutusu-istemci-bileşeni) |
+| `plan-jams.tsx` | hesabın game jam'leri, planların altında | [frontend-jams](../frontend-jams/part-1.md#plan-sayfasındaki-jamler) |
 | `plans.module.css` | yukarıdakilerin stilleri | [part-1](part-1.md#ansekaifrontendsrcappdashboardplansplansmodulecss--planlar-sayfasının-stilleri) |
 | `checkout/page.tsx` | ödeme kapısı (yönlendirmeler) | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanscheckoutpagetsx--ödeme-geçidi-sunucu-bileşeni) |
 | `checkout/checkout-form.tsx` | Paddle inline ödeme, yoklama, ücretsiz plana geçiş | [part-1](part-1.md#ansekaifrontendsrcappdashboardplanscheckoutcheckout-formtsx--ödeme-sayfası-istemci-bileşeni) |

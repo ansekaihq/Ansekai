@@ -11,7 +11,7 @@ Detailed per-symbol docs: [guide/en/frontend-app-small](../../../guide/en/fronte
    engines|compare|guides/[slug]/page.tsx -> components/pages/article (Article, articleMetadata, articleSlugs) -> lib/pages
    llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent, pages
    share-image/route.tsx -> fetchSite, landingContent, originOf, next/og ImageResponse
-   sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, sitemapParts, xml, escape
+   sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, fetchShownJams, sitemapParts, xml, escape
 ```
 
 Each folder is thin. Text, pictures and colors of the engine pages, comparisons and guides are in `lib/pages`, their look is in `components/pages`; text of legal pages in `lib/legal`, consent texts in `lib/i18n`, landing text in `lib/landing`, plans in `lib/site-data`.
@@ -30,8 +30,8 @@ program -> backend /oauth/authorize -> browser /connect?request=<id>
 
 Machine-readable:
 ```
-crawler -> /sitemap.xml -> index of /sitemaps/pages.xml, /sitemaps/legal.xml
-        -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image, and the pages of lib/pages with lastmod and their pictures, on ansekai.dev only; legal: 2 languages per path with hreflang)
+crawler -> /sitemap.xml -> index of /sitemaps/pages.xml, /sitemaps/jams.xml (while the landing names a game jam), /sitemaps/legal.xml
+        -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image, and the pages of lib/pages with lastmod and their pictures, on ansekai.dev only; jams: the page of each jam the landing names, without its code, with its picture; legal: 2 languages per path with hreflang)
 model   -> /llms.txt -> site + plans (price from Paddle offers if payments on, else static) + legal links + the pages of lib/pages
 chat app-> /share-image -> PNG 1200x630
 ```

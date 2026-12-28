@@ -35,6 +35,7 @@ Who calls them: browsers, crawlers and the backend `/oauth/authorize` redirect (
 |---|---|---|
 | `connect/consent-form.tsx` | Client form: scope switches, games choice, Allow / Deny | [part-1](part-1.md#ansekaifrontendsrcappconnectconsent-formtsx--the-client-side-consent-form) |
 | `connect/page.tsx` | Server page: checks request, login, expiry | [part-1](part-1.md#ansekaifrontendsrcappconnectpagetsx--the-connect-server-page) |
+| `jam/[slug]/page.tsx` | The page of a game jam | [frontend-jams](../frontend-jams/part-1.md#the-page-of-a-jam) |
 | `engines`, `compare`, `guides`: `[slug]/page.tsx` | The three routes of the engine pages, comparisons and guides | [part-1](part-1.md#ansekaifrontendsrcappenginescompareguidesslugpagetsx-engine-pages-comparisons-and-guides) |
 | `llms.txt/route.ts` | Text for language models: plans, prices, links | [part-1](part-1.md#ansekaifrontendsrcappllmstxtroutets--text-for-language-models) |
 | `privacy/page.tsx` | Privacy page | [part-1](part-1.md#ansekaifrontendsrcappprivacypagetsx--the-privacy-page) |
@@ -42,7 +43,7 @@ Who calls them: browsers, crawlers and the backend `/oauth/authorize` redirect (
 | `terms/page.tsx` | Terms of service page | [part-1](part-1.md#ansekaifrontendsrcapptermspagetsx--the-terms-of-service-page) |
 | `share-image/route.tsx` | Link preview PNG | [part-1](part-1.md#ansekaifrontendsrcappshare-imageroutetsx--the-link-preview-picture) |
 | `sitemap.xml/route.ts` | Sitemap index | [part-1](part-1.md#ansekaifrontendsrcappsitemapxmlroutets--the-sitemap-index) |
-| `sitemaps/[name]/route.ts` | `pages` and `legal` sitemap parts | [part-1](part-1.md#ansekaifrontendsrcappsitemapsnameroutets--one-part-of-the-sitemap) |
+| `sitemaps/[name]/route.ts` | `pages`, `jams` and `legal` sitemap parts | [part-1](part-1.md#ansekaifrontendsrcappsitemapsnameroutets--one-part-of-the-sitemap) |
 
 Other sections of [part-1](part-1.md): [overview](part-1.md#what-this-part-is), [flow](part-1.md#how-it-works-from-start-to-finish), [constants and limits](part-1.md#settings-constants-and-limits), [pitfalls](part-1.md#things-that-bite), [how to change](part-1.md#how-to-change-it).
 

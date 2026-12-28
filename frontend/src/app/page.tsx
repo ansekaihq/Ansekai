@@ -12,6 +12,7 @@ import { CodeTabs } from "@/components/site/code-tabs";
 import { ConnectionLanes } from "@/components/site/connection-lanes";
 import { Faq } from "@/components/site/faq";
 import { GameMarquee } from "@/components/site/game-marquee";
+import { JamCards } from "@/components/site/jam-cards";
 import { KumiPreview } from "@/components/site/kumi-preview";
 import { KumiTour } from "@/components/site/kumi-tour";
 import { Gauge } from "@/components/site/gauge";
@@ -34,12 +35,14 @@ import type { Language } from "@/lib/i18n";
 import { landingContent, type LandingContent } from "@/lib/landing";
 import { crew, panelChart, panelGames, pictureAlt, plans, type PlanId } from "@/lib/site-data";
 import { listed, monthlyPrice, publicOffers, type PublicOffers } from "@/lib/listing";
+import type { ShownJams } from "@/lib/jams";
 import { getSite, siteOrigin } from "@/lib/site";
+import { fetchShownJams } from "@/lib/site-fetch";
 
 import styles from "./page.module.css";
 
 // Every word comes from the content of the site, the admin can change it and hide whole sections
-function Landing({ content: c, docsUrl, language, offers, hero }: { content: LandingContent; docsUrl: string; language: Language; offers: PublicOffers | null; hero?: SavedHero }) {
+function Landing({ content: c, docsUrl, language, offers, hero, jams }: { content: LandingContent; docsUrl: string; language: Language; offers: PublicOffers | null; hero?: SavedHero; jams: ShownJams | null }) {
   const scenes = heroScenes(hero, language);
   // A row left empty in the admin isn't a story
   const stories = c.stories.items.filter((story) => story.quote.trim() && story.name.trim());
@@ -99,6 +102,9 @@ function Landing({ content: c, docsUrl, language, offers, hero }: { content: Lan
             </ol>
           </section>
         )}
+
+        {c.jams.visible && jams && jams.jams.length > 0 && <JamCards jams={jams} words={c.jams} language={language} />}
+
         {c.marquee.visible && c.marquee.games.length > 0 && <GameMarquee label={c.marquee.label} games={c.marquee.games} />}
 
         {c.world.visible && <ScrollWorld stops={c.world.steps} />}
@@ -675,13 +681,14 @@ async function StructuredData({ content, offers, docsUrl }: { content: LandingCo
 }
 
 async function SiteLanding() {
-  const [site, offers] = await Promise.all([getSite(), publicOffers((await headers()).get("x-ansekai-client"))]);
+  const client = (await headers()).get("x-ansekai-client");
+  const [site, offers, jams] = await Promise.all([getSite(), publicOffers(client), fetchShownJams(client)]);
   const content = landingContent(site.language, site.content);
 
   return (
     <>
       {listed(site) && <StructuredData content={content} offers={offers} docsUrl={site.docsUrl ?? ""} />}
-      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} hero={site.hero} />
+      <Landing content={content} docsUrl={site.docsUrl ?? ""} language={site.language} offers={offers} hero={site.hero} jams={jams} />
     </>
   );
 }

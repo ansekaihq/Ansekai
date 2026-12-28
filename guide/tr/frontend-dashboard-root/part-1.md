@@ -86,8 +86,8 @@ Bölge adının altındaki metin. `healthy` 0 ise: "Down right now". Değilse "N
 #### `closeOnBackdrop(event)`
 `<dialog>` üzerindeki tıklama işleyicisidir. Yerleşik bir dialog'un arka planına (backdrop) tıklamak, dialog öğesinin kendisine tıklamak sayılır. Fonksiyon, tıklama hedefinin dialog olduğunu ve tıklama koordinatlarının dialog'un kutusunun dışında kaldığını (`getBoundingClientRect`) denetler, ancak ondan sonra `close()` çağırır. Bu, formun içindeki tıklamaların onu kapatmasını önler.
 
-#### `GamesPanel({ games, gameLimit, regions, defaultRegion })`
-Bileşenin kendisi. State ve ref'ler:
+#### `GamesPanel({ games, gameLimit, places, plan, regions, defaultRegion })`
+Bileşenin kendisi. `places`, hesabın henüz oyunu olmayan game jam'leridir: bir tane bile varsa yeni oyun penceresi oyunun hangi jam için olduğunu sorar ([frontend-jams](../frontend-jams/part-1.md#bir-oyun-hangi-jam-için)), planın doluluğu da onlar sayılmadan hesaplanır. `plan`, planın adıdır. State ve ref'ler:
 - `router`, `useRouter()` ile alınır, `refresh()` için kullanılır.
 - `modal`, `<dialog>` öğesine ref.
 - `name`, `region`, `error`, `pending` (bir istek yolda), `pings` (bölge adından milisaniyeye eşleme, cevap yoksa null).

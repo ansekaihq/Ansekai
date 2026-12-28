@@ -31,7 +31,7 @@ Also in part 1: [settings and limits](part-1.md#settings-constants-and-limits), 
 - **Second factor**: an extra code from an authenticator app for accounts that have one. The step takes it in six boxes and sends at the sixth digit; a recovery code (one of the 10 saved ones) has its own switch.
 - **TOTP window**: an app code lives 30 seconds by the clock; `CodeWindow` shows how many are left.
 - **Pre-registration**: a site mode where sign up only leaves a request (HTTP 202), no session.
-- **Return address**: a `next` value that passes `safeReturn` (only `/connect?request=<uuid>`). Kept in `sessionStorage` under `returnKey`.
+- **Return address**: a `next` value that passes `safeReturn` (only `/connect?request=<uuid>`, `/jam/<name>` with or without `?code=`, and `/dashboard/jams` with or without `?jam=` and `&code=`). Kept in `sessionStorage` under `returnKey`.
 - **Iris**: the panel page transition. `irisNavigate` leaves by code.
 - **Dictionary**: all texts come from `words` (`Dictionary["login"]`, English and Turkish).
 

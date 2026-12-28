@@ -47,7 +47,7 @@ Bir React Server Component'tir. Oyunu sunucuda okuyan tek dosyadır. Ortak still
 Next.js sayfa metadata'sı. Tarayıcı sekmesi başlığını "Settings · Ansekai" yapar. Yalnızca Next.js tarafından okunur.
 
 #### `tabs` (sabit)
-Kimlikleri ve etiketleriyle beş sekme: `general` "General", `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Bütün sınırları kaldıran bir sunucuda Costs yoktur. Kimlik adreste `?tab=` olarak durur, General'da yoktur.
+Kimlikleri ve etiketleriyle altı sekme: `general` "General", `jam` "Game jam" (sadece süren bir game jam'de olan için, bkz. [frontend-jams](../frontend-jams/part-1.md#bir-oyun-hangi-jam-için)), `regions` "Room regions", `mail` "Mail", `keys` "Deploy keys", `costs` "Costs". Bütün sınırları kaldıran bir sunucuda Costs yoktur. Kimlik adreste `?tab=` olarak durur, General'da yoktur.
 
 #### `createdOn(date: string)`
 Özel (private) yardımcı fonksiyon. ISO tarih metnini "December 21, 2026" gibi uzun bir İngilizce tarihe çevirir; sunucu ve tarayıcı aynı sonucu görsün diye her zaman UTC kullanır. Yalnızca bir kez, "Created" bilgisi için kullanılır.

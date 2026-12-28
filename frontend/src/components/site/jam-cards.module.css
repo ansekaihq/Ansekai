@@ -1,0 +1,95 @@
+.section {
+  padding-top: clamp(4.5rem, 10vw, 8rem);
+  scroll-margin-top: 3rem;
+}
+
+.section h2 {
+  max-width: 19ch;
+  font-size: clamp(2.4rem, 5.2vw, 4.25rem);
+}
+
+.text {
+  max-width: 44rem;
+  margin-top: 1rem;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
+.strips {
+  margin-top: 2rem;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.logo {
+  flex: none;
+  max-width: 6.5rem;
+  max-height: 3.4rem;
+  border-radius: 0.7rem;
+  object-fit: contain;
+}
+
+.name {
+  min-width: 0;
+  font-family: var(--display);
+  font-size: clamp(1.5rem, 2.3vw, 2rem);
+  font-weight: 600;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.about {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-soft);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.gives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.4rem;
+  color: var(--deep);
+}
+
+.gives b {
+  font-weight: 700;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1.5rem;
+  color: var(--ink-soft);
+}
+
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.more svg {
+  transition: transform 300ms var(--ease-out);
+}
+
+a:hover .more svg {
+  transform: translateX(0.25rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .more svg {
+    transition: none;
+  }
+}

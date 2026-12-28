@@ -11,7 +11,7 @@ Sembol sembol ayrıntılı anlatım: [guide/tr/frontend-app-small](../../../guid
    engines|compare|guides/[slug]/page.tsx -> components/pages/article (Article, articleMetadata, articleSlugs) -> lib/pages
    llms.txt/route.ts -> getSite, siteOrigin, publicOffers, listed, monthlyPrice, landingContent, pages
    share-image/route.tsx -> fetchSite, landingContent, originOf, next/og ImageResponse
-   sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, sitemapParts, xml, escape
+   sitemap.xml/route.ts, sitemaps/[name]/route.ts -> getSite, siteOrigin, listed, fetchShownJams, sitemapParts, xml, escape
 ```
 
 Her klasör incedir. Motor sayfalarının, karşılaştırmaların ve rehberlerin metni, resimleri ve renkleri `lib/pages` içinde, görünüşleri `components/pages` içinde, hukuki sayfa metinleri `lib/legal` içinde, onay metinleri `lib/i18n` içinde, tanıtım metinleri `lib/landing` içinde, planlar `lib/site-data` içindedir.
@@ -30,8 +30,8 @@ program -> backend /oauth/authorize -> tarayıcı /connect?request=<id>
 
 Makine tarafından okunanlar:
 ```
-bot   -> /sitemap.xml -> /sitemaps/pages.xml ve /sitemaps/legal.xml indeksi
-      -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image ve yalnızca ansekai.dev'de lastmod ve resimleriyle lib/pages sayfaları; legal: her yol için hreflang'lı 2 dil)
+bot   -> /sitemap.xml -> /sitemaps/pages.xml, /sitemaps/jams.xml (tanıtım sayfasında bir game jam varken) ve /sitemaps/legal.xml indeksi
+      -> /sitemaps/<name>.xml -> urlset (pages: "/" + share-image ve yalnızca ansekai.dev'de lastmod ve resimleriyle lib/pages sayfaları; jams: tanıtım sayfasındaki her jam'in sayfası, kodu olmadan, resmiyle; legal: her yol için hreflang'lı 2 dil)
 model -> /llms.txt -> site + planlar (ödeme açıksa Paddle fiyatı, değilse sabit fiyat) + hukuki bağlantılar + lib/pages sayfaları
 sohbet uygulaması -> /share-image -> 1200x630 PNG
 ```

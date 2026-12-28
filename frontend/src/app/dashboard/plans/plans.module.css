@@ -160,6 +160,78 @@
   text-align: center;
 }
 
+/* What an account in a game jam has, below the three plans as wide as all of them */
+/* The jams of the account below the plans, as strips. What stands on the sheet of the open one */
+.jams {
+  margin-top: 1rem;
+}
+
+.jamTag {
+  justify-self: start;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.jamName {
+  font-family: var(--display);
+  font-size: clamp(1.4rem, 2vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.jamPrice {
+  color: var(--ink-soft);
+}
+
+.jamPrice b {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.jamGives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1.2rem;
+  color: var(--deep);
+  font-weight: 700;
+}
+
+.jamFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.5rem;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-soft);
+}
+
+.jamFoot b {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  color: var(--ink);
+}
+
+.jam {
+  margin-top: 1.25rem;
+  padding: 1rem 1.6rem;
+  border-radius: 1.4rem;
+  background: var(--card);
+  text-align: center;
+}
+
+.jam a {
+  color: var(--brand);
+  font-weight: 600;
+}
+
 @media (max-width: 860px) {
   .plans {
     grid-template-columns: minmax(0, 1fr);

@@ -34,6 +34,7 @@ components/legal/cookie-notice.tsx -> useWords
 | `kumi-preview.tsx` | Drawn Kumi node graph (cards, wires, pins) | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-previewtsx--a-drawn-kumi-graph-inside-an-editor-window) |
 | `kumi-tour.tsx` | Tabbed tour that drives KumiPreview through `data-kumi-step` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitekumi-tourtsx--tabbed-tour-that-drives-kumipreview) |
 | `lost-page.tsx` | Shared layout for 404, error and global error | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitelost-pagetsx--shared-layout-for-404-error-and-global-error-pages) |
+| `jam-cards.tsx` | The game jams of the landing as strips that open | [frontend-jams](../frontend-jams/part-1.md#the-strips-on-the-landing) |
 | `missing-page.tsx` | The 404 page: `LostPage` with the words and the docs address the browser asked for | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitemissing-pagetsx-the-404-page-in-the-language-of-the-site) |
 | `network-status.tsx` | Ping bars and per-day uptime strip from `/api/site/status` | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitenetwork-statustsx--live-ping-bars-and-a-per-day-uptime-strip) |
 | `physics-2d.tsx` | Rainy street with Box2D (wasm) physics on a canvas | [part-1.md](part-1.md#ansekaifrontendsrccomponentssitephysics-2dtsx--rainy-night-street-simulated-with-box2d) |

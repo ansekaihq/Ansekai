@@ -50,9 +50,10 @@ Its architecture is in [ARCHITECTURE.md](../../../frontend/src/app/%5Badmin%5D/A
 | `[admin]/incidents.tsx` | Outages, maintenance, notices for the public status | [part](part-2.md#ansekaifrontendsrcappadminincidentstsx--outages-maintenance-and-notices-for-the-public-status) |
 | `[admin]/operations.tsx` | SDK store versions, AWS costs, paid servers, `StoresBehind` | [part](part-2.md#ansekaifrontendsrcappadminoperationstsx--sdk-store-versions-aws-costs-and-paid-servers) |
 | `[admin]/plan-requests.tsx` | Decide on plan requests | [part](part-2.md#ansekaifrontendsrcappadminplan-requeststsx--decide-on-requests-for-a-plan) |
+| `[admin]/jams.tsx`, `jam-details.tsx`, `jam-editor.tsx`, `jam-itch.tsx`, `jam-parts.tsx`, `jam-tools.ts`, `copy-button.tsx` | The page Game Jams: add, edit, link, members | [frontend-jams](../frontend-jams/part-1.md#the-page-of-the-admin) |
 | `[admin]/pre-registrations.tsx` | Let people in while sign-up is gated | [part](part-2.md#ansekaifrontendsrcappadminpre-registrationstsx--let-people-in-while-sign-up-is-gated) |
 | `[admin]/revenue.tsx` | Money received through Paddle | [part](part-2.md#ansekaifrontendsrcappadminrevenuetsx--money-received-through-paddle) |
-| `[admin]/*/page.tsx` | The twelve thin `page.tsx` files (one per tab URL) | [part](part-2.md#thin-tab-pages-pagetsx) |
+| `[admin]/*/page.tsx` | The thirteen thin `page.tsx` files (one per tab URL) | [part](part-2.md#thin-tab-pages-pagetsx) |
 | `*.module.css` | CSS modules of this folder | [part](part-2.md#css-modules-in-this-folder-used-by-the-files-above) |
 
 ## Key concepts
